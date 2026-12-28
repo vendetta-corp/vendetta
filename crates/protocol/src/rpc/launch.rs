@@ -169,8 +169,13 @@ pub struct CreateAgent {
     /// `{checked: true}`.
     #[serde(default, skip_serializing_if = "off")]
     pub check_only: bool,
+    /// With `chat`: save the first message on the agent's computer before anything starts, also with
+    /// `check_only`, under the chat's id as its `request`. It goes to the agent once that runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_first: Option<SaveFirst>,
     /// The id of the chat it is started for, a UUID its caller made: the agent
-    /// carries it in its environment, and `list_agents` returns it as `chat`.
+    /// carries it in its environment, and `list_agents` returns it as `chat`. A harness declaring
+    /// `session_at_launch` takes it as its conversation's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
     /// The agent that creates it, by conversation or process key, for a caller
@@ -181,9 +186,19 @@ pub struct CreateAgent {
 
 request!(CreateAgent = "create_agent" => Created);
 
-/// Whether `error` is a worker's refusal of a create's `chat`, a field it is too old to know.
+/// How a first message is saved ([`CreateAgent::save_first`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveFirst {
+    /// The files its words name, as `send_message` takes them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+}
+
+/// Whether `error` is a worker's refusal of a field of a new chat's create, which it is too old to
+/// know.
 pub fn refuses_chat(error: &str) -> bool {
-    error.contains("unknown field `chat`")
+    error.contains("unknown field `chat`") || error.contains("unknown field `save_first`")
 }
 
 /// [`refuses_chat`], as the owner reads it: `what` is `computer NAME` or `sandbox NAME`.
@@ -205,6 +220,9 @@ pub enum Created {
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Checked {
     pub checked: bool,
+    /// The conversation its first message is saved for (`save_first`): it goes once the agent runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
     /// The project sandbox it would start in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<String>,
@@ -306,6 +324,9 @@ pub struct Managed {
     /// and goes once it takes input while its process runs.
     #[serde(default, skip_serializing_if = "off")]
     pub prompt_held: bool,
+    /// Its first message is saved (`save_first`), whatever `prompted` and `prompt_held` say.
+    #[serde(default, skip_serializing_if = "off")]
+    pub saved: bool,
     /// It is a manager.
     #[serde(default, skip_serializing_if = "off")]
     pub manager: bool,

@@ -367,8 +367,10 @@ fn forward(
 /// model, and effort, whether files go with its first message, which the
 /// sharer's sandbox refuses, and whether it is only a check, which starts
 /// nothing at the sharer's either.
+///
+/// A chat created over a share is always a new one: no id of one goes with it.
 pub(super) fn shared_create(args: &Value, mut base: Value) -> Value {
-    for field in ["provider", "name", "model", "effort", "chat"] {
+    for field in ["provider", "name", "model", "effort"] {
         if let Some(value) = args.get(field).filter(|value| value.is_string()) {
             base[field] = value.clone();
         }
@@ -878,7 +880,8 @@ mod tests {
     #[test]
     fn a_create_across_a_share_carries_its_check_and_its_files() {
         let args = json!({"person": "ana", "project": "atlas", "provider": "claude",
-            "check_only": true, "files": true, "cwd": "/x", "group": "g1"});
+            "check_only": true, "files": true, "cwd": "/x", "group": "g1",
+            "chat": "0b4f6a1e-3c1d-4d53-9a58-0d5f2c7e9b11"});
         assert_eq!(
             shared_create(&args, json!({"project": "atlas"})),
             json!({"project": "atlas", "provider": "claude", "check_only": true, "files": true})

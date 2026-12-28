@@ -12,7 +12,7 @@ mod titles;
 mod tools;
 mod usage;
 
-pub use usage::{EFFORTS, Switch, effort_of, switches};
+pub use usage::{EFFORTS, Switch, compacted_since, effort_of, switches};
 
 pub use usage::{cached_account, config_root, live_limits, merge_limits};
 
@@ -154,6 +154,7 @@ impl Plugin for Claude {
                 DeliversNow,
                 NativeReports,
                 NamesAtLaunch,
+                SessionAtLaunch,
                 ResumesFromFile,
                 ChangesModelLive,
                 SessionProfiles,
@@ -170,6 +171,9 @@ impl Plugin for Claude {
                 RepeatsFinals,
                 IdleBookkeeping,
                 SystemInstructions,
+                NamesMessages,
+                SavesMessages,
+                RestartsUnknown,
             ],
             detect: Detect {
                 names: owned(&["claude"]),
@@ -197,6 +201,7 @@ impl Plugin for Claude {
                     "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent."
                         .into(),
                 ),
+                ..Refusals::default()
             },
             status_source: "hook".into(),
             logins: vec![vendetta_protocol::LoginProvider::Claude],
@@ -304,6 +309,10 @@ impl Plugin for Claude {
 
     fn name_arguments(&self, name: &str) -> Vec<String> {
         vec!["--name".into(), name.into()]
+    }
+
+    fn session_arguments(&self, id: &str) -> Vec<String> {
+        vec!["--session-id".into(), id.into()]
     }
 
     /// Vendetta launches are explicit: a new project does not stop at

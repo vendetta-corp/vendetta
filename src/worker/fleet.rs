@@ -588,7 +588,7 @@ fn numbered(mut local: Value, method: &str, list: &str) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, method, &json!({})) {
-        for mut entry in joins::numbered(&id, list, &result) {
+        for mut entry in joins::numbered(&id, list, &result, false) {
             // Set there for an agent of this worker's.
             if let Some(own) = entry["conversation_key"].as_str().and_then(own_key) {
                 entry["conversation_key"] = json!(own);
@@ -608,7 +608,7 @@ pub fn live(mut local: Value) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, "live", &json!({})) {
-        added.extend(joins::activities(&id, &result));
+        added.extend(joins::activities(&id, &result, false));
     }
     extend(&mut local, "activities", added);
     local
@@ -1519,6 +1519,12 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         control.require_owner_or_worker("create_agent")?;
     }
     let mut forwarded = args.clone();
+    if args["chat"].is_string() && !control.goes_on_with_a_chat()? {
+        // It may be in use there: that computer makes one.
+        forwarded
+            .as_object_mut()
+            .map(|fields| fields.remove("chat"));
+    }
     // A manager's agent runs with its team's model and effort, as one it
     // starts here does: decided here, where the team is, and named there.
     if let Some(manager) = &manager {

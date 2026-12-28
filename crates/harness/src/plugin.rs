@@ -31,6 +31,8 @@ pub struct Capabilities {
     pub native_reports: bool,
     /// Takes a conversation's display name as a launch argument.
     pub names_at_launch: bool,
+    /// Takes its new conversation's id, a UUID, as a launch argument.
+    pub session_at_launch: bool,
     /// Resumes an exact conversation from its transcript file.
     pub resumes_from_file: bool,
     /// `/new` from a chat resets its idle conversation in the same process.
@@ -83,6 +85,12 @@ pub struct Capabilities {
     /// It reads off its terminal's cells what has the keys there (`holds`),
     /// which stands in for `blocker` and says where typed text goes.
     pub terminal_holds: bool,
+    /// A message goes to it under the log's id, which names its record.
+    pub names_messages: bool,
+    /// Its bridge tells what became of each message, gives it back, and runs one given again once.
+    pub saves_messages: bool,
+    /// One whose state stays unknown is restarted.
+    pub restarts_unknown: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -104,6 +112,7 @@ impl Capabilities {
             has_mod: has(Capability::ModBridge),
             native_reports: has(Capability::NativeReports),
             names_at_launch: has(Capability::NamesAtLaunch),
+            session_at_launch: has(Capability::SessionAtLaunch),
             resumes_from_file: has(Capability::ResumesFromFile),
             resets_from_chat: has(Capability::ResetsFromChat),
             queues_prompts: has(Capability::QueuesPrompts),
@@ -128,6 +137,9 @@ impl Capabilities {
             screen_prompts: has(Capability::ScreenPrompts),
             idle_until_recorded: has(Capability::IdleUntilRecorded),
             terminal_holds: has(Capability::TerminalHolds),
+            names_messages: has(Capability::NamesMessages),
+            saves_messages: has(Capability::SavesMessages),
+            restarts_unknown: has(Capability::RestartsUnknown),
         }
     }
 }
@@ -309,6 +321,12 @@ pub trait Plugin: Send + Sync {
     }
 
     fn name_arguments(&self, _name: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The arguments that give a new conversation its id, for a harness that declares
+    /// `session_at_launch`.
+    fn session_arguments(&self, _id: &str) -> Vec<String> {
         Vec::new()
     }
 

@@ -155,6 +155,8 @@ pub enum Capability {
     NativeReports,
     /// Takes a conversation's display name as a launch argument.
     NamesAtLaunch,
+    /// Takes the id of its new conversation, a UUID, as a launch argument.
+    SessionAtLaunch,
     /// Resumes an exact conversation from its transcript file.
     ResumesFromFile,
     /// `/new` from a chat resets its idle conversation in the same process.
@@ -222,6 +224,16 @@ pub enum Capability {
     IdleUntilRecorded,
     /// It reads off its terminal's cells what has the keys there.
     TerminalHolds,
+    /// A message goes to it under the id the message log has it by, and its bridge or its own
+    /// record says which record that became.
+    NamesMessages,
+    /// Its bridge answers a send with the id it holds the message by, says by that what became of
+    /// it, gives it back, and runs one given again under one id once: messages are saved before
+    /// they are given. Needs `names_messages`.
+    SavesMessages,
+    /// One whose state stays unknown, though its bridge had reported, is restarted once nothing
+    /// is open: its records name its background work, and its prompt is read off the screen.
+    RestartsUnknown,
     /// One this build does not know.
     #[serde(other)]
     Other,
@@ -458,11 +470,15 @@ pub struct Detect {
 
 /// A harness whose terminals may be clients of one of its `services`, which
 /// runs their conversations, hooks and tools; it says which each shows
-/// (`clients`).
+/// (`clients`), unless each terminal records its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharedServer {
     /// The environment variable a conversation's tools run with, its id.
     pub session_variable: String,
+    /// Each terminal says which conversation it shows in its own process's
+    /// status record: the harness is never asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recorded: bool,
 }
 
 /// A script a runtime runs: the runtime's family, the script's file name,
@@ -533,6 +549,9 @@ pub struct Refusals {
     /// Why a chat's `/new` cannot start a new conversation of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<String>,
+    /// Why a launch cannot name a model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// A harness's look as clients get it: the logo by hash, which

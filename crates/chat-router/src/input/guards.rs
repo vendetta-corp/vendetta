@@ -22,6 +22,18 @@ impl Router {
         let index = target.index;
         let ordinary_prompt = target.ordinary_prompt;
         let restore_prompt = ordinary_prompt && self.state.topics[index].session_known;
+        if restore_prompt && initial.is_none() {
+            let ended = self.ended_target(index, update);
+            if let Some(agent) = self.input_preflight(update, ended)? {
+                if self.state.topics[index].cursor.is_none()
+                    && self.state.topics[index].pending.is_none()
+                {
+                    // What it answers now is told from what it said before.
+                    let _ = self.drain(index, &agent);
+                }
+                return Ok(Some(agent));
+            }
+        }
         if restore_prompt && initial.is_none() && self.restarting(index) {
             let process = self.state.topics[index].process_key.clone();
             return done(self.hold_for_exit(update, &key, &process));
@@ -31,7 +43,7 @@ impl Router {
                 match self.prompt_target(
                     index,
                     update.sequence,
-                    Duration::from_secs(30),
+                    crate::timer("RESUME_READY", Duration::from_secs(30)),
                     update
                         .album_target
                         .as_ref()
@@ -182,17 +194,16 @@ impl Router {
             } else {
                 Image::read(&path)?
             };
-            self.state.notices.push(NoticeIntent {
-                destination: update.destination.clone(),
-                chunk: 0,
+            let sent = self.say(&update.destination, |transport| {
+                transport.send_image(&update.destination, &image, None)
+            })?;
+            return done(match sent {
+                Some(_) => Ok(()),
+                None => self.notice(
+                    &update.destination,
+                    "The photo may not have arrived. Send /photo again if you don't see it.",
+                ),
             });
-            self.save()?;
-            self.active()?;
-            self.delivery()?
-                .send_image(&update.destination, &image, None)
-                .map_err(|_| anyhow::anyhow!("Requested photo delivery outcome is uncertain"))?;
-            self.state.notices.pop();
-            return done(self.save());
         }
         // A Stop or restart from elsewhere is ending it: nothing reaches it now.
         if waiting::stopping(&current) && initial.is_none() {

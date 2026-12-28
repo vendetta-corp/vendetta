@@ -1,7 +1,7 @@
 ---
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -334,6 +334,11 @@ it**:
 
 - A prompt (text, voice, photos, or a question answer) is marked on its own message
   as possibly not arrived. The chat takes your next message at once.
+- A notice of Vendetta's own holds nothing up, whether or not it arrived.
+- What asks you something (a question, a terminal dialog, an approval, a secret
+  request, a `/session` menu) is shown again until it arrives or closes: after 15
+  seconds, then at longer waits of up to an hour, and at once when you write in the
+  chat. It says that it is shown again, and once it has arrived only its buttons work.
 - For anything else the affected conversation pauses. On Telegram and in the app,
   after 15 minutes the operation is retired with a notice asking you to check the
   agent terminal. An uncertain reply is dropped without one.

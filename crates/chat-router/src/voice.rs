@@ -324,8 +324,8 @@ impl Router {
         Ok(())
     }
 
-    /// A settled send is refused as handle_input would: a deleted chat or one
-    /// with an uncertain notice gets its outcome and no notice.
+    /// A settled send is refused as handle_input would: a deleted chat gets its
+    /// outcome and no notice.
     #[track_caller]
     pub(super) fn refuse_settled(
         &mut self,
@@ -337,7 +337,7 @@ impl Router {
             self.state.topics.iter().any(|topic| {
                 topic.deleted && topic.destination.as_ref() == Some(&update.destination)
             });
-        if deleted || self.notice_pending(&update.destination) {
+        if deleted {
             return self.refuse_input(update, reason);
         }
         self.rejected_input(update, reason, why)
@@ -537,7 +537,7 @@ impl Router {
             self.state.topics.iter().any(|topic| {
                 topic.deleted && topic.destination.as_ref() == Some(&update.destination)
             });
-        if !retryable || deleted || self.notice_pending(&update.destination) {
+        if !retryable || deleted {
             return self.refuse_settled(update, reason, why);
         }
         self.refuse_input(update, reason)?;
@@ -555,22 +555,10 @@ impl Router {
         ensure!(parts.len() == 1, "Invalid voice retry rendering");
         parts[0].payload["reply_markup"] =
             json!({"inline_keyboard": [[{"text": "Retry", "callback_data": token}]]});
-        // An uncertain send is never repeated, and offers nothing to press.
-        self.active()?;
-        self.state.notices.push(NoticeIntent {
-            destination: update.destination.clone(),
-            chunk: 0,
-        });
-        self.save()?;
-        self.active()?;
-        let message_id = self
-            .delivery()?
-            .send_tracked(&update.destination, &parts[0])
-            .map_err(|_| {
-                anyhow::anyhow!("Messaging notice outcome is uncertain; it will not be replayed")
-            })?;
-        self.state.notices.pop();
-        self.save()?;
+        // One that may not have arrived offers nothing to press: why is said instead.
+        let Some(message_id) = self.say_tracked(&update.destination, &parts[0])? else {
+            return self.notice(&update.destination, why);
+        };
         let now = Instant::now();
         self.voice_retries.retain(|retry| retry.expires > now);
         if self.voice_retries.len() >= MAX_VOICE_RETRIES {
@@ -645,15 +633,12 @@ impl Router {
             Err(error) => {
                 delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
                 self.active()?;
-                if sandboxes::refused(&error).is_some() {
-                    self.release_refused(update, &error)?;
+                if self.release_known(update, &error)? {
                     None
                 } else {
-                    if !self.notice_pending(&update.destination)
-                        && !self.state.topics.iter().any(|topic| {
-                            topic.deleted && topic.destination.as_ref() == Some(&update.destination)
-                        })
-                    {
+                    if !self.state.topics.iter().any(|topic| {
+                        topic.deleted && topic.destination.as_ref() == Some(&update.destination)
+                    }) {
                         let _ = self.notice(&update.destination, "This message could not be completed and will not be replayed. If its input was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying.");
                     }
                     Some(error)

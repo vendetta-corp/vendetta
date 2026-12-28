@@ -1,5 +1,6 @@
 //! Interactive session-creation wizard state machine and paging.
 
+use super::notices::{OLDER, marked, wait};
 use super::*;
 
 const PAGE: usize = 6;
@@ -70,11 +71,28 @@ pub struct Wizard {
     harnesses: vendetta_protocol::Harnesses,
     step: Step,
     auto_bind: bool,
+    unseen: Option<Again>,
+}
+
+/// A menu that may not have arrived: the tries after its first, and when the next is.
+#[derive(Clone, Copy)]
+struct Again {
+    tries: u32,
+    at: Instant,
+}
+
+impl Again {
+    fn after(unseen: Option<Self>) -> Option<Self> {
+        let tries = unseen.map_or(0, |unseen| unseen.tries.saturating_add(1));
+        let at = Instant::now() + wait(tries);
+        Some(Self { tries, at })
+    }
 }
 
 pub(super) struct Initial {
     update: Incoming,
     pub(super) expires: Instant,
+    unseen: Option<Again>,
     confirmation: Option<(String, String, Agent)>,
 }
 
@@ -242,8 +260,33 @@ impl Router {
             harnesses: self.harnesses().clone(),
             step: Step::Projects(0),
             auto_bind: false,
+            unseen: None,
         });
         self.show_session_wizard()
+    }
+
+    /// Shows the menu again where its last send may not have arrived, and leaves
+    /// the owner their time to choose.
+    pub(super) fn session_menu_again(&mut self) -> Result<()> {
+        let now = Instant::now();
+        let Some(wizard) = &mut self.session_wizard else {
+            return Ok(());
+        };
+        if wizard.unseen.is_none_or(|unseen| now < unseen.at) {
+            return Ok(());
+        }
+        wizard.expires = now + MENU_IDLE_TIMEOUT;
+        self.show_session_wizard()
+    }
+
+    /// The time to show the session menus again has come.
+    #[cfg(test)]
+    pub(super) fn menus_due_again(&mut self) {
+        let wizard = self.session_wizard.iter_mut().map(|one| &mut one.unseen);
+        let initial = self.initial_sessions.iter_mut().map(|one| &mut one.unseen);
+        for unseen in wizard.chain(initial).flatten() {
+            unseen.at = Instant::now();
+        }
     }
 
     fn show_session_wizard(&mut self) -> Result<()> {
@@ -253,6 +296,9 @@ impl Router {
             .context("Session menu expired")?;
         wizard.token = nonce()?;
         wizard.receipt = None;
+        wizard.text_receipt = None;
+        let again = wizard.unseen.is_some();
+        wizard.unseen = Again::after(wizard.unseen);
         let mut rows = Vec::new();
         let button = |text: String, action: String| json!([{"text":text,"callback_data":format!("w:{}:{action}", wizard.token)}]);
         let text = match wizard.step {
@@ -306,30 +352,26 @@ impl Router {
         }
         rows.push(button("Cancel".into(), "cancel".into()));
         let destination = wizard.destination.clone();
-        let mut parts = self.transport.render(&text, Format::Plain)?;
+        let mut parts = self
+            .transport
+            .render(&marked(&text, again), Format::Plain)?;
         ensure!(parts.len() == 1, "Invalid session menu rendering");
         parts[0].payload["reply_markup"] = json!({"inline_keyboard":rows});
-        ensure!(
-            !self.notice_pending(&destination),
-            "Earlier menu delivery uncertain"
-        );
-        self.state.notices.push(NoticeIntent {
-            destination: destination.clone(),
-            chunk: 0,
-        });
-        self.save()?;
-        let id = self.delivery()?.send_tracked(&destination, &parts[0])?;
+        let Some(id) = self.say_tracked(&destination, &parts[0])? else {
+            return Ok(());
+        };
         ensure!(bounded(&id, 128), "Invalid menu receipt");
         self.state.session_receipts.push(Receipt {
             destination: destination.clone(),
             id: id.clone(),
         });
         self.state.retire_session_receipts();
-        self.state.notices.pop();
         self.save()?;
         self.session_wizard.as_mut().unwrap().receipt = Some(id);
         if matches!(self.session_wizard.as_ref().unwrap().step, Step::Text) {
-            let id = self.request_reply(&destination, "Enter an existing project name or absolute directory path. This is project selection, not an agent prompt.")?;
+            let Some(id) = self.request_reply(&destination, "Enter an existing project name or absolute directory path. This is project selection, not an agent prompt.")? else {
+                return Ok(());
+            };
             self.state.session_receipts.push(Receipt {
                 destination,
                 id: id.clone(),
@@ -339,6 +381,7 @@ impl Router {
             // Keep the menu receipt for Back/Cancel; the text prompt is separately owned.
             self.session_wizard.as_mut().unwrap().text_receipt = Some(id);
         }
+        self.session_wizard.as_mut().unwrap().unseen = None;
         Ok(())
     }
 
@@ -444,7 +487,6 @@ impl Router {
                 || update.voice.is_some())
             && self.valid_incoming_destination(&update.destination)
             && (update.destination.thread.is_some() || !self.has_master)
-            && !self.notice_pending(&update.destination)
             && !self
                 .state
                 .topics
@@ -483,6 +525,7 @@ impl Router {
             self.initial_sessions.push(Initial {
                 update: update.clone(),
                 expires: Instant::now() + Duration::from_secs(900),
+                unseen: None,
                 confirmation: None,
             });
             return Ok(true);
@@ -682,6 +725,8 @@ impl Router {
                     "Cancelled."
                 } else if changed {
                     "Updated."
+                } else if wizard.unseen.is_some() {
+                    OLDER
                 } else {
                     "Stale or invalid session control."
                 },
@@ -760,9 +805,12 @@ impl Router {
         }
         if changed {
             wizard.expires = Instant::now() + MENU_IDLE_TIMEOUT;
+            wizard.unseen = None;
         }
+        // The owner is here, and may not have the menu.
+        let show = changed || wizard.unseen.is_some();
         self.session_wizard = Some(wizard);
-        if changed {
+        if show {
             self.show_session_wizard()?;
         }
         Ok(true)
@@ -988,9 +1036,7 @@ impl Router {
             .position(|initial| initial.expires <= Instant::now())
         {
             let initial = self.initial_sessions.remove(index);
-            if !self.notice_pending(&initial.update.destination) {
-                self.notice(&initial.update.destination, "Your retained first message expired. It will not be submitted. Finish session selection or send a new prompt after binding.")?;
-            }
+            self.notice(&initial.update.destination, "Your retained first message expired. It will not be submitted. Finish session selection or send a new prompt after binding.")?;
         }
         for index in 0..self.state.session_launches.len() {
             let launch = &self.state.session_launches[index];
@@ -1015,7 +1061,14 @@ impl Router {
             }) {
                 continue;
             }
-            // Claim before display: a lost receipt must never mint another confirmation.
+            if self.initial_sessions.iter().any(|initial| {
+                initial.update.destination == destination
+                    && initial
+                        .unseen
+                        .is_some_and(|unseen| Instant::now() < unseen.at)
+            }) {
+                continue;
+            }
             self.state.session_launches[index].initial_claimed = true;
             self.save()?;
             let Some(initial_index) = self.initial_sessions.iter().position(|initial| {
@@ -1025,28 +1078,31 @@ impl Router {
                 continue;
             };
             let token = nonce()?;
-            let mut parts = self.transport.render("Use your first message as the initial prompt? Yes submits its text, photo, file or voice and any replied-to media to this exact new agent. No sends nothing.", Format::Plain)?;
-            ensure!(
-                parts.len() == 1 && !self.notice_pending(&destination),
-                "Initial prompt confirmation unavailable"
+            let initial = &mut self.initial_sessions[initial_index];
+            let again = initial.unseen.is_some();
+            initial.unseen = Again::after(initial.unseen);
+            let text = marked(
+                "Use your first message as the initial prompt? Yes submits its text, photo, file or voice and any replied-to media to this exact new agent. No sends nothing.",
+                again,
             );
+            let mut parts = self.transport.render(&text, Format::Plain)?;
+            ensure!(parts.len() == 1, "Initial prompt confirmation unavailable");
             parts[0].payload["reply_markup"] = json!({"inline_keyboard":[[
                 {"text":"Yes","callback_data":format!("i:{token}:yes")},
                 {"text":"No","callback_data":format!("i:{token}:no")}
             ]]});
-            self.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk: 0,
-            });
-            self.save()?;
-            let receipt = self.delivery()?.send_tracked(&destination, &parts[0])?;
+            let Some(receipt) = self.say_tracked(&destination, &parts[0])? else {
+                // Offered again: only the newest one's buttons are known.
+                self.state.session_launches[index].initial_claimed = false;
+                self.save()?;
+                continue;
+            };
             ensure!(bounded(&receipt, 128), "Invalid initial prompt receipt");
             self.state.session_receipts.push(Receipt {
                 destination,
                 id: receipt.clone(),
             });
             self.state.retire_session_receipts();
-            self.state.notices.pop();
             self.save()?;
             self.initial_sessions[initial_index].confirmation =
                 Some((token, receipt, agent.clone()));

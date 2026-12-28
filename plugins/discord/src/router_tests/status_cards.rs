@@ -279,10 +279,6 @@ fn refresh_remains_available_during_approval_and_uncertain_operations() {
     assert_eq!(harness.lock().calls.len(), calls);
     router.state.topics[0].pending = Some(Pending::Interrupt { sequence: 42 });
     router.state.topics[0].question_pending = true;
-    router.state.notices.push(NoticeIntent {
-        destination: refresh.destination.clone(),
-        chunk: 0,
-    });
     router.status_callback(&refresh).unwrap();
     assert_eq!(harness.lock().calls.len(), calls);
     assert!(matches!(

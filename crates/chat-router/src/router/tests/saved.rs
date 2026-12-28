@@ -866,7 +866,7 @@ fn a_message_cancelled_as_its_last_try_was_refused_is_told_as_its_worker_says() 
     for ran in [true, false] {
         let (directory, there, harness) = desk();
         let mut router = at_desk(&directory, &harness);
-        router.send_timeout = Duration::from_secs(3);
+        router.send_timeout = Duration::from_secs(1);
         there.lock().unwrap().saves = true;
         there.lock().unwrap().keeps = ran.then_some("read");
         say(&harness, &router, 1, "sentinel");
@@ -955,4 +955,143 @@ fn assert_not_asked_again(mut router: Router, harness: &Arc<Mutex<Harness>>, req
     }
     let lost = format!("{:?}", harness.lock().lost);
     assert!(!lost.contains(request), "{lost}");
+}
+
+/// The agent of the chat exited, and `closed` says whether someone closed it.
+fn ended(harness: &Arc<Mutex<Harness>>, closed: bool) {
+    prepare_dead_resume(harness);
+    let mut h = harness.lock();
+    h.history[0]["saves_messages"] = json!(true);
+    h.history[0]["closed"] = json!(closed);
+    let agent = &mut h.resumed_agents.as_mut().unwrap()[0];
+    (agent["state"], agent["saves_messages"]) = (json!("idle"), json!(true));
+    if closed {
+        h.ended.insert("process-a".into(), "stopped");
+    }
+    if let Some(receipt) = &mut h.input_receipt {
+        receipt["id"] = json!("archive-a");
+    }
+}
+
+/// Its worker started the agent again.
+fn started(harness: &Arc<Mutex<Harness>>) {
+    let mut h = harness.lock();
+    h.agents = h.resumed_agents.clone().unwrap();
+}
+
+/// The handles that messages went to.
+fn sent_to(harness: &Harness) -> Vec<String> {
+    let calls = harness.calls.iter();
+    let sent = calls.filter(|(name, _)| name == "send_message");
+    sent.map(|(_, args)| args["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// A message to a chat whose agent ended goes to its worker at once, which starts the agent for it:
+/// nothing is resumed or held here, and the next one goes to the agent that runs then.
+#[test]
+fn a_message_to_an_ended_agent_goes_to_its_worker() {
+    for closed in [false, true] {
+        let (_directory, harness, mut router) = saving("idle", waits(None));
+        ended(&harness, closed);
+        for seen in [false, true] {
+            if seen {
+                router.tick().unwrap();
+            }
+        }
+        say(&harness, &router, 1, "sentinel");
+        until(&mut router, &harness, |h| {
+            h.input_deliveries.last()
+                == Some(&("1".into(), Some(crate::app_wire::Receipt::Waiting)))
+        });
+        assert_eq!(sent_to(&harness.lock()), ["archive-a"], "{closed}");
+        assert!(router.held_prompts.is_empty() && router.state.topics[0].pending.is_none());
+        started(&harness);
+        router.tick().unwrap();
+        assert_eq!(router.state.topics[0].process_key, "process-resumed");
+        assert!(!router.state.topics[0].closed);
+        harness.lock().input_receipt = None;
+        say(&harness, &router, 2, "next");
+        until(&mut router, &harness, |h| h.sent_as.len() == 2);
+        assert_eq!(sent_to(&harness.lock()), ["archive-a", "resumed"]);
+        assert!(resume_calls(&harness).is_empty());
+    }
+}
+
+/// The same while a /stop of the chat's, or a stop from elsewhere, still ends it. The chat's own stop
+/// goes on to its end.
+#[test]
+fn a_message_sent_while_its_agent_stops_goes_to_its_worker() {
+    for own in [true, false] {
+        let (_directory, harness, mut router) = saving("running", waits(None));
+        if own {
+            harness.lock().close_stopping = true;
+            say(&harness, &router, 1, "/stop");
+        } else {
+            harness.lock().agents[0]["stopping_ms"] = json!(vendetta_protocol::now_ms_i64());
+        }
+        router.tick().unwrap();
+        say(&harness, &router, 2, "sentinel");
+        until(&mut router, &harness, |h| h.sent_as == ["request-2"]);
+        router.tick().unwrap();
+        assert_eq!(sent_to(&harness.lock()), ["live-a"], "{own}");
+        assert!(router.held_prompts.is_empty());
+        let stops = matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Terminate { .. })
+        );
+        assert_eq!(stops, own);
+        ended(&harness, true);
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none());
+        started(&harness);
+        router.tick().unwrap();
+        assert!(!router.state.topics[0].closed);
+        assert_eq!(harness.lock().sent_as.len(), 1);
+        assert!(resume_calls(&harness).is_empty());
+    }
+}
+
+/// The stop that ended its agent before it came drops nothing of a message, also where its worker
+/// answers only at a later try.
+#[test]
+fn an_earlier_stop_does_not_drop_a_message_on_its_way() {
+    let (_directory, harness, mut router) = saving("idle", waits(None));
+    ended(&harness, true);
+    router.tick().unwrap();
+    harness.lock().fail_input = true;
+    say(&harness, &router, 1, "sentinel");
+    say(&harness, &router, 2, "behind");
+    until(&mut router, &harness, |h| h.sent_as.len() > 1);
+    harness.lock().fail_input = false;
+    until(&mut router, &harness, |h| {
+        h.sent_as.last().is_some_and(|sent| sent == "request-2")
+    });
+    assert!(
+        harness
+            .lock()
+            .sent_as
+            .iter()
+            .any(|sent| sent == "request-1")
+    );
+    assert!(
+        !sent_text(&harness)
+            .iter()
+            .any(|said| said.contains("dropped"))
+    );
+}
+
+/// A /stop takes back a message whose agent is yet to start.
+#[test]
+fn a_stop_takes_back_a_message_that_starts_its_agent() {
+    let (_directory, harness, mut router) = saving("idle", waits(None));
+    ended(&harness, true);
+    router.tick().unwrap();
+    harness.lock().prompts = vec![json!({"prompt":"request-1","delivery":"waiting"})];
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| h.sent_as.len() == 1);
+    say(&harness, &router, 2, "/stop");
+    until(&mut router, &harness, |h| {
+        h.input_deliveries.last() == Some(&("1".into(), Some(crate::app_wire::Receipt::Cancelled)))
+    });
 }

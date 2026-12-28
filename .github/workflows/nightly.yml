@@ -284,11 +284,11 @@ jobs:
             "https://github.com/google-antigravity/antigravity-cli/releases/download/$(pin AGY_VERSION)/agy_cli_linux_x64.tar.gz"
           echo "$(pin AGY_SHA256_AMD64)  /tmp/agy.tar.gz" | sha256sum -c
           tar xzf /tmp/agy.tar.gz -C /tmp && install -m 755 /tmp/antigravity "$bin/agy"
-          # OpenCode's release, where its installer puts it; the installer's npm packages changed layout.
-          $retry curl -fsSL -o /tmp/opencode.tar.gz \
-            https://github.com/anomalyco/opencode/releases/download/v1.17.7/opencode-linux-x64.tar.gz
-          echo '60fe5a92dc9af64ec079348fedde17e12da6a867efe7e8353be8038480607924  /tmp/opencode.tar.gz' | sha256sum -c
-          mkdir -p "$HOME/.opencode/bin" && tar xzf /tmp/opencode.tar.gz -C "$HOME/.opencode/bin" opencode
+          # OpenCode's npm package, its program where its installer puts it.
+          $retry curl -fsSL -o /tmp/opencode.tgz \
+            https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz
+          echo 'fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab  /tmp/opencode.tgz' | sha256sum -c
+          mkdir -p "$HOME/.opencode/bin" && tar xzf /tmp/opencode.tgz -C "$HOME/.opencode/bin" --strip-components=2 package/bin/opencode
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
           PATH="$bin:$HOME/.opencode/bin:$PATH"
           claude --version && omp --version && codex --version && opencode --version

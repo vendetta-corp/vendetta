@@ -463,6 +463,9 @@ pub fn check(provider: &str, choice: &Choice) -> Result<()> {
         .filter(|harness| harness.capabilities.launchable)
         .ok_or_else(|| anyhow::anyhow!("Unsupported launch provider: {provider}"))?;
     if let Some(model) = &choice.model {
+        if let Some(refusal) = &harness.declaration.refusals.model {
+            anyhow::bail!("{refusal}");
+        }
         anyhow::ensure!(
             valid_model(model),
             "model must be one word of at most 256 bytes, not starting with -"
@@ -579,6 +582,17 @@ pub fn name_arguments(provider: &str, name: &str) -> Result<Vec<String>> {
         .get()
         .launch(&LaunchRequest {
             name: Some(name.into()),
+            ..LaunchRequest::default()
+        })?
+        .arguments)
+}
+
+/// The arguments that give `provider`'s new conversation the id `session`.
+pub fn session_arguments(provider: &str, session: &str) -> Result<Vec<String>> {
+    Ok(harness_link::held(provider)?
+        .get()
+        .launch(&LaunchRequest {
+            session: Some(session.into()),
             ..LaunchRequest::default()
         })?
         .arguments)

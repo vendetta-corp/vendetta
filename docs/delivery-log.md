@@ -36,13 +36,13 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `unconfirmed` | Sent, but its delivery could not be confirmed: marked, never resent. |
 | `handler_failed` | — |
 | `reaction_failed` | — |
+| `notice_unconfirmed` | A message of Vendetta's own to this chat was not confirmed: not repeated, unless it asks something of you. |
 
 ## Reasons
 
 | Code | Meaning |
 | --- | --- |
 | `deleted` | The chat was deleted. |
-| `notice_pending` | An earlier notice to this chat is still uncertain. |
 | `mixed_voice` | Voice with text, photos, or a question answer. |
 | `mixed_command` | A slash command with media or a reply. |
 | `invalid_command` | — |
@@ -121,6 +121,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_disk_full` | The disk of the agent's computer has no room to save the message. |
 | `worker_ended` | The agent isn't running; what waits for it goes once it runs again. |
 | `worker_files_gone` | A file the message names is no longer there. |
+| `worker_not_started` | The agent the message was to start did not start, or ended before it took it. |
 
 ## Causes
 

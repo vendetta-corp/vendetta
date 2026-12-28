@@ -59,6 +59,13 @@ pub(super) struct InFlightSend {
     pub(super) dropped: bool,
 }
 
+impl InFlightSend {
+    /// Whether it was sent once its agent had ended or was being stopped: that drops nothing of it.
+    pub(super) fn after_stop(&self) -> bool {
+        self.again.as_ref().is_some_and(|prompt| prompt.ended)
+    }
+}
+
 /// The conversation an input goes to.
 pub(super) struct Target {
     root: bool,
@@ -169,13 +176,6 @@ impl Router {
             self.refuse_input(update, Refusal::Deleted)?;
             return Ok(None);
         }
-        if self.notice_pending(&update.destination) {
-            self.refuse_input(update, Refusal::NoticePending)?;
-        }
-        ensure!(
-            !self.notice_pending(&update.destination),
-            "This destination has an uncertain notice delivery"
-        );
         if update.voice.is_some()
             && (update.photo.is_some()
                 || update.document.is_some()

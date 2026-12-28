@@ -259,6 +259,7 @@ fn list(shared: &Shared, worker: &str) -> Result<()> {
 
 /// The chats of `worker` whose conversation is known, by that as this endpoint names it.
 fn kept(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<(String, KeptChat)> {
+    super::people::know_me(shared, chats.iter().filter_map(|chat| chat.said.as_ref()));
     let kept = chats.into_iter().filter_map(|chat| {
         // Let go between chats: there may be hundreds.
         let state = shared.hub.lock();
@@ -327,6 +328,7 @@ pub(super) fn replied_to(
     };
     let found: rpc::OneLogRow = log::call(shared, people, &asked)?;
     let row = found.row.context(GONE)?;
+    super::people::know_me(shared, [&row]);
     let topic = topic.map(str::to_owned);
     let message = shared.hub.log_message(&shared.hub.lock(), &topic, &row);
     let mut message = message.context(GONE)?;

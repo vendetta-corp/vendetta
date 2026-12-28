@@ -304,6 +304,7 @@ fn conversation(shared: &Shared, worker: &str, chat: &str) -> Option<String> {
 }
 
 fn rows(shared: &Shared, worker: &str, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
+    super::people::know_me(shared, &rows);
     let mut topics: HashMap<String, Option<String>> = HashMap::new();
     for row in &rows {
         if !topics.contains_key(&row.chat) {

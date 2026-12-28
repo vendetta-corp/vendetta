@@ -67,6 +67,11 @@ pub const SHARED: &str = "shared";
 pub const SERVES: &str = "31";
 pub const SHARED_SESSION: &str = "FIXTURE_SHARED_SESSION";
 
+/// As [`SHARED`], with terminals that each record the conversation they show
+/// (`recorded`, as OpenCode 2); [`SELF_ASKED`] counts how often it is asked.
+pub const SELF_SHOWN: &str = "self-shown";
+pub static SELF_ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// By pid, what each client of [`SHARED`]'s server shows, none where that is
 /// not certain.
 pub static SHOWN: Mutex<BTreeMap<u32, Option<Shown>>> = Mutex::new(BTreeMap::new());
@@ -101,6 +106,8 @@ pub fn serve() {
             &Screened,
             &Keyed,
             &Shared,
+            &SelfShown,
+            &Routed,
         ])
     });
 }
@@ -120,8 +127,12 @@ impl Plugin for Bridged {
                 "mod_bridge",
                 "native_interaction",
                 "names_at_launch",
+                "session_at_launch",
                 "idle_bookkeeping",
                 "titles_pane",
+                "names_messages",
+                "saves_messages",
+                "restarts_unknown",
             ],
             "detect": {"names": ["bridged-agent"]},
         }))
@@ -456,6 +467,55 @@ impl Plugin for Shared {
         }
         ENDED.lock().unwrap().push(turn.clone());
         Ok(())
+    }
+}
+
+struct SelfShown;
+
+impl Plugin for SelfShown {
+    fn id(&self) -> &'static str {
+        SELF_SHOWN
+    }
+    fn declaration(&self) -> Declaration {
+        serde_json::from_value(serde_json::json!({
+            "id": SELF_SHOWN,
+            "name": "Self shown",
+            "icon": {"glyph": "O", "fallback": "Self shown", "color": "#789abc"},
+            "capabilities": ["launch"],
+            "detect": {
+                "names": ["self-agent"],
+                "services": {"commands": [SERVES]},
+                "shared_server": {"session_variable": SHARED_SESSION, "recorded": true},
+            },
+            "status_source": "plugin",
+        }))
+        .unwrap()
+    }
+    fn clients(&self, _query: &ClientsQuery) -> anyhow::Result<Clients> {
+        SELF_ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Clients::default())
+    }
+}
+
+/// Uses Codex's and Google's logins; launches where a test's config gives it a command.
+pub const ROUTED: &str = "routed";
+
+struct Routed;
+
+impl Plugin for Routed {
+    fn id(&self) -> &'static str {
+        ROUTED
+    }
+    fn declaration(&self) -> Declaration {
+        serde_json::from_value(serde_json::json!({
+            "id": ROUTED,
+            "name": "Routed",
+            "icon": {"glyph": "R", "fallback": "Routed", "color": "#89abcd"},
+            "capabilities": ["launch", "sandboxes"],
+            "detect": {"names": ["routed-agent"]},
+            "logins": ["codex", "google"],
+        }))
+        .unwrap()
     }
 }
 

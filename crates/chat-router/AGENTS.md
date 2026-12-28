@@ -46,7 +46,8 @@ The owner's rules: change only when asked; add new ones here.
 - /stop ends only the exact agent process, keeping conversation and topic. Exit, crash, or /stop leaves it restorable.
 - Never infer termination or deletion authority from Telegram errors, native topic deletion, or a process disappearing.
 - Keep tombstones and uncertain shutdown/delete intents across restarts; never recreate deleted topics or replay uncertain operations. A deleted conversation resumed by a new process (old one confirmed exited) gets a new topic in its binding's place.
-- Fences and notice intents still uncertain after 15 minutes retire without replay, with an audit receipt and owner notice; an uncertain deletion settles as deleted. A blocked request whose process is gone, history entry deleted, and agent unlisted deletes its chats as a ready one does.
+- Fences still uncertain after 15 minutes retire without replay, with an audit receipt and owner notice; an uncertain deletion settles as deleted. A blocked request whose process is gone, history entry deleted, and agent unlisted deletes its chats as a ready one does.
+- A send of our own nobody confirmed (`src/notices.rs`) holds nothing up. A plain notice is never repeated; what asks the owner is shown again, marked, until confirmed or closed, and a press never reaches another question, approval or secret request.
 
 ### Voice, replies, and images in
 
@@ -62,7 +63,7 @@ The owner's rules: change only when asked; add new ones here.
 - Across OMP transcript rewrites, resume only after an unchanged, unambiguous consumed record within the bounded scan, never a header alone or a partially delivered final.
 - Progress edits the exact running-message receipt with commentary and reasoning (`[messaging.progress]`, both on by default): newest 4,000 UTF-16 units, throttled, a held edit published before the final reply. The app always gets readable reasoning (marked thinking) and continues a turn past 8,000 units in a new message, never dropping a shown response.
 - Eligible reasoning: OMP/Claude thinking text, readable Codex summaries. Never export encrypted/redacted reasoning, signatures, or tool output. Tool calls only with opt-in `tool_calls` (the app always gets them), one shortened `⏺ Tool(summary)` line each; no tool start/finish/failure notices.
-- At a stop, a request that sends nothing is left (`vendetta_http::cut`), and a send not begun answers `Refused` with a `retry_after`; notices, question menus and approval cards still count as uncertain.
+- At a stop, a request that sends nothing is left (`vendetta_http::cut`), and a send not begun answers `Refused` with a `retry_after`; notices and cards still count as unconfirmed.
 - Telegram/Discord render reasoning in headingless quote blocks, commentary outside. Final answers stay separate. Progress text stays in memory; failed progress retries with backoff, blocking nothing.
 
 ### Questions, bridges, and interrupts

@@ -17,8 +17,7 @@ impl Router {
             return Ok(());
         }
         self.active()?;
-        let mut changed = !self.state.notices.is_empty();
-        self.state.notices.clear();
+        let mut changed = false;
         let mut lacking = Vec::new();
         for topic in &mut self.state.topics {
             let Some(Pending::Reply { message_id, .. }) = &topic.pending else {

@@ -164,6 +164,14 @@ both! {
     append(&path, &[token_count(resumed.clone(), resumed, Value::Null)]);
     let (info, _) = read("codex", CODEX_ID, Some(&path)).unwrap();
     assert_eq!(info.context.unwrap().used, 540);
+
+    // Compacted: what Codex counts right after it, never what was before.
+    let compacted = json!({"timestamp":"2026-10-30T01:00:07.000Z","type":"compacted","payload":{"message":"never kept"}});
+    append(&path, &[compacted]);
+    assert_eq!(read("codex", CODEX_ID, Some(&path)).unwrap().0.context, None);
+    append(&path, &[token_count(codex_usage(500, 0, 0, 50, 10), codex_usage(120, 0, 0, 0, 0), Value::Null)]);
+    let (info, _) = read("codex", CODEX_ID, Some(&path)).unwrap();
+    assert_eq!(info.context.unwrap().used, 120);
     assert_eq!(
         info.session,
         Some(Session {

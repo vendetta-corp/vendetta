@@ -146,6 +146,24 @@ def main() -> None:
         assert "going back is free" in said and "1 `kept` marks of stops or deletions under way: Boat (1)" in said, said
         run()
         assert own.read_bytes() == ending(b"")
+        # What asked something and may not have arrived is asked anew: nothing counts it as told.
+        def asking(told):
+            value = json.loads(chats())
+            first, second = value["topics"]
+            first.update(state="approval" if told else None, question_id="q" if told else None, question_pending=told, dialog={"id": "d"})
+            second.update(state="approval", question_id="q", question_pending=True, **({"dialog": {"id": "d"}} if told else {}))
+            if told:
+                asks = (("question", "t0", "q"), ("approval", "t0", ""), ("dialog", "t1", "d"), ("approval", "t1", "a"), ("secret", "t1", "r"))
+                value["unseen"] = [{"ask": ask, "destination": place(thread), "id": one, "tries": 0} for ask, thread, one in asks]
+            return compact(value)
+        for path in (own, ann, edge):
+            write(path, asking(True))
+        said = run("--look")
+        assert "going back is free" in said and "5 marks of what asked something and may not have arrived (it is asked anew): Boat (3), Groceries – März (2)" in said, said
+        run()
+        assert [path.read_bytes() for path in (own, ann, edge)] == [asking(False)] * 3
+        write(edge, chats())
+        write(ann, chats())
         write(own, carded(False))
         # Updates for a manager elsewhere are counted, on going back too, and left there.
         updates = state / "vendetta/updates.json"
@@ -163,19 +181,20 @@ def main() -> None:
         log = sqlite3.connect(path)
         log.executescript("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;"
                           "CREATE TABLE chat (no INTEGER, title TEXT);"
-                          "CREATE TABLE row (chat INTEGER, state TEXT, request TEXT, text TEXT, data TEXT);"
+                          "CREATE TABLE row (chat INTEGER, state TEXT, request TEXT, text TEXT, data TEXT, id INTEGER PRIMARY KEY, n INTEGER, rev INTEGER, why TEXT);"
+                          "CREATE TABLE log (rev INTEGER); INSERT INTO log VALUES (40);"
                           "INSERT INTO chat VALUES (1, 'Groceries'), (2, NULL);")
         kept = json.dumps({"kept": {"owners": True}, "attempt": "a"})
         before = {name: raw for name, raw in files().items() if name.parent != path.parent}
-        log.executemany("INSERT INTO row VALUES (?, ?, ?, ?, ?)", [
+        log.executemany("INSERT INTO row (chat, state, request, text, data) VALUES (?, ?, ?, ?, ?)", [
             (1, "read", "r1", WORDS, kept), (1, "given", "r2", WORDS, json.dumps({"attempt": "a"})), (1, "given", None, WORDS, None)])
         log.commit()
         assert "going back is free" in run("--look")
-        log.execute("INSERT INTO row VALUES (2, 'given', 'r0', ?, '{\"kept\":null}')", (WORDS,))
+        log.execute("INSERT INTO row (chat, state, request, text, data) VALUES (2, 'given', 'r0', ?, '{\"kept\":null}')", (WORDS,))
         log.commit()
         assert "1 saved messages are with their agents" in run("--look", ok=False)
         log.execute("DELETE FROM row WHERE request = 'r0'")
-        log.executemany("INSERT INTO row VALUES (?, ?, ?, ?, ?)", [
+        log.executemany("INSERT INTO row (chat, state, request, text, data) VALUES (?, ?, ?, ?, ?)", [
             (1, "waiting", "r3", WORDS, kept), (1, "waiting", "r4", WORDS, kept), (2, "waiting", "r5", WORDS, kept), (2, "given", "r6", WORDS, kept)])
         log.commit()
         said = run("--look", ok=False)
@@ -184,14 +203,25 @@ def main() -> None:
         assert log.execute("SELECT count(*) FROM row").fetchone() == (7,)
         # One an older version marked, with no process noted, is told of; one that was given to a process is settled.
         given = json.dumps({"kept": {"owners": True, "to": [7, "start"]}, "attempt": "a"})
-        log.executemany("INSERT INTO row VALUES (?, ?, ?, ?, ?)", [(2, "may_have_arrived", "r8", WORDS, kept), (1, "may_have_arrived", "r9", WORDS, given)])
+        log.executemany("INSERT INTO row (chat, state, request, text, data) VALUES (?, ?, ?, ?, ?)", [(2, "may_have_arrived", "r8", WORDS, kept), (1, "may_have_arrived", "r9", WORDS, given)])
         log.commit()
         said = run("--look", ok=False)
         assert "1 saved messages were marked by an older version, may never have been given, and are not sent again: tell their owner: a chat" in said, said
-        # Said on going back too, whose services are stopped by then.
-        assert "3 saved messages were never given" in run()
+        # Said on going back too, whose services are stopped by then. A new chat's first message ends there, in its place.
+        first = json.dumps({"kept": {"owners": True, "starts_by": 9}})
+        log.execute("INSERT INTO row (chat, state, request, text, data) VALUES (2, 'waiting', 'first', ?, ?)", (WORDS, first))
+        log.execute("UPDATE row SET n = 5 WHERE request = 'r8'")
+        log.commit()
+        log.close()
+        said = run()
+        assert "1 first messages of new chats whose agent did not get them are marked as not sent" in said, said
+        assert "3 saved messages were never given" in said and "first messages" not in run(), said
+        log = sqlite3.connect(path)
+        ended = "SELECT request, n, rev, why FROM row WHERE state = 'refused'"
+        assert log.execute(ended).fetchall() == [("first", 6, 41, "not_started")]
+        assert log.execute("SELECT rev FROM log").fetchall() == [(41,)]
         # One in a state this program does not know is not free, and stops nothing.
-        log.execute("INSERT INTO row VALUES (1, 'waiting', 'r7', ?, 'cut sho')", (WORDS,))
+        log.execute("INSERT INTO row (chat, state, request, text, data) VALUES (1, 'waiting', 'r7', ?, 'cut sho')", (WORDS,))
         log.commit()
         assert "NOT KNOWN whether 1 saved messages wait" in run()
         log.close()

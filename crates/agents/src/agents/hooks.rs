@@ -10,7 +10,7 @@ use std::{
     sync::{Mutex, mpsc},
 };
 use vendetta_base::harnesses as registry;
-use vendetta_harness::status::HookRecord;
+use vendetta_harness::{status::HookRecord, wire::Process};
 
 pub fn directory() -> PathBuf {
     vendetta_protocol_rt::state_directory()
@@ -247,6 +247,28 @@ pub(super) fn sessions_of(
             process_start,
         ))
         .collect()
+}
+
+/// The conversation that running agent `client` of harness `provider` last
+/// recorded it shows, empty while it shows none; None with no record yet.
+pub(super) fn shown_by(provider: &str, client: &Process) -> Option<String> {
+    let own = format!("{}-", client.pid);
+    let named = |path: &std::path::Path| {
+        path.file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(&own))
+    };
+    vendetta_base::listing::list(&directory(), named)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(path, _)| parsed(&path))
+        .filter(|hook| {
+            !hook.shared
+                && hook.provider == provider
+                && hook.pid == client.pid
+                && hook.process_start == client.start
+        })
+        .max_by_key(|hook| hook.updated_ms)
+        .map(|hook| hook.session_id)
 }
 
 /// The record at `path`, parsed again only once the file is rewritten: by

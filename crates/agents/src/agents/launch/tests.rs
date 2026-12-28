@@ -521,29 +521,39 @@ fn a_pick_stands_in_for_the_same_configured_flag_in_any_form() {
 }
 
 #[test]
-fn a_pick_stands_in_for_the_short_flags_codex_and_opencode_declare() {
+fn a_pick_stands_in_for_the_short_flags_codex_declares() {
     vendetta_base::harnesses::serve_in_process(vec![
         &vendetta_harness_codex::Codex,
         &vendetta_harness_opencode::OpenCode,
     ]);
-    for provider in ["codex", "opencode"] {
-        let choice = crate::agents::harnesses::Choice {
-            model: Some("c/d".into()),
-            effort: None,
-        };
-        let own = crate::agents::harnesses::arguments(provider, &choice).unwrap();
-        for configured in [
-            &["-m", "a/b"][..],
-            &["-ma/b"],
-            &["-m=a/b"],
-            &["--model", "a/b"],
-            &["--model=a/b"],
-        ] {
-            let configured = [&strings(configured)[..], &strings(&["--verbose"])].concat();
-            let left = ChoiceFlags::of(provider).unwrap().beside(&configured, &own);
-            assert_eq!(left, ["--verbose"], "{provider}: {configured:?}");
-        }
+    let provider = "codex";
+    let choice = crate::agents::harnesses::Choice {
+        model: Some("c/d".into()),
+        effort: None,
+    };
+    let own = crate::agents::harnesses::arguments(provider, &choice).unwrap();
+    for configured in [
+        &["-m", "a/b"][..],
+        &["-ma/b"],
+        &["-m=a/b"],
+        &["--model", "a/b"],
+        &["--model=a/b"],
+    ] {
+        let configured = [&strings(configured)[..], &strings(&["--verbose"])].concat();
+        let left = ChoiceFlags::of(provider).unwrap().beside(&configured, &own);
+        assert_eq!(left, ["--verbose"], "{provider}: {configured:?}");
     }
+    // OpenCode's terminal ends on a model's flag.
+    let model = crate::agents::harnesses::Choice {
+        model: Some("c/d".into()),
+        effort: None,
+    };
+    let refused = crate::agents::harnesses::arguments("opencode", &model).unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .starts_with("OpenCode takes no model at launch")
+    );
     // `-c` sets one setting of Codex's many, and is another flag of OpenCode's.
     let effort = crate::agents::harnesses::Choice {
         model: None,
@@ -555,6 +565,17 @@ fn a_pick_stands_in_for_the_short_flags_codex_and_opencode_declare() {
     assert_eq!(flags.beside(&configured, &own), ["-c", "tools.web=true"]);
     let flags = ChoiceFlags::of("opencode").unwrap();
     assert_eq!(flags.split(&strings(&["-c"])).1, ["-c"]);
+}
+
+#[test]
+fn a_resume_drops_a_model_its_harness_refuses_by_now() {
+    vendetta_base::harnesses::serve_in_process(vec![
+        &vendetta_harness_codex::Codex,
+        &vendetta_harness_opencode::OpenCode,
+    ]);
+    let own = || strings(&["--model=a/b", "--auto", "--model", "c/d"]);
+    assert_eq!(flags::still_taken("opencode", own()), ["--auto"]);
+    assert_eq!(flags::still_taken("codex", own()), own());
 }
 
 #[test]
@@ -707,4 +728,31 @@ fn a_launch_readies_the_harness_its_command_runs() {
     );
     assert_eq!(launches(&["env", "A=1"]), None);
     assert_eq!(launches(&["/bin/bash", "-l"]), None);
+}
+
+#[test]
+fn only_the_very_process_a_start_began_is_its() {
+    let desk = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("last-start");
+    instance.set_var("XDG_STATE_HOME", desk.path());
+    let _entered = instance.enter();
+    assert!(last_start("claude", "thread").is_none());
+    let own = std::process::id();
+    let boot = vendetta_protocol_rt::process::boot_id();
+    let receipt = crate::agents::master_start::Receipt {
+        target: "$1:@1.%1".into(),
+        server: format!("/tmp/test,1,1,{}", boot.trim()),
+        pane_pid: own,
+        pane_start: crate::agents::discovery::process_start(own),
+    };
+    let key = launch_key(&["claude", "thread"]);
+    let path = resume_store().unwrap().join(format!("{key}.json"));
+    let intent = ResumeIntent {
+        receipt: Some(receipt),
+    };
+    save_launch_value(&path, &intent).unwrap();
+    let last = last_start("claude", "thread").unwrap();
+    assert!(last.is_process(own) && !last.exited());
+    // One started by hand beside it.
+    assert!(!last.is_process(own + 1));
 }

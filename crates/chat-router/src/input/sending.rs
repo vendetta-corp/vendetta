@@ -204,7 +204,8 @@ impl Router {
             Some(None) => self.sending[index].missed += 1,
             None => {}
         }
-        if over || self.stopped(&agent.process_key) {
+        // A stop before it was sent says nothing of it.
+        if over || !prompt.ended && self.stopped(&agent.process_key) {
             return Ok(Some(outcome));
         }
         let rx = self.spawn_send(&agent, prompt, true)?;
@@ -401,8 +402,12 @@ impl Router {
     /// and waits there, saved: a message of words, photos and files that nothing
     /// sent before it waits here ahead of. An album is one, by its first member.
     pub(in super::super) fn goes_saved(&self, update: &Incoming, agent: &Agent) -> bool {
-        let key = &agent.conversation_key;
-        Self::request_of(update, agent).is_some()
+        Self::request_of(update, agent).is_some() && self.savable(update, &agent.conversation_key)
+    }
+
+    /// Whether `update` may be saved for the conversation `key`, if its worker does that.
+    pub(in super::super) fn savable(&self, update: &Incoming, key: &str) -> bool {
+        update.request.is_some()
             && update.callback.is_none()
             && update.reply_to.is_none()
             && !std::iter::once(update)
@@ -412,7 +417,6 @@ impl Router {
                 .marks
                 .as_ref()
                 .is_none_or(|marks| marks.clips.is_empty())
-            && !waiting::stopping(agent)
             && !self.held_prompts.contains_key(key)
             && !self.held_stops.contains_key(key)
     }
@@ -453,6 +457,7 @@ impl Router {
             text,
             request: own,
             files,
+            ended: waiting::stopping(current),
         };
         let rx = self.spawn_send(current, prompt.clone(), false)?;
         let wait = self.send_wait(current);
@@ -518,10 +523,11 @@ impl Router {
     }
 
     /// Says which row of the message log the owner's message becomes, before its agent gets it. Only
-    /// a Mod tells the log of it then; a command is no message there, unless it is `saved`.
+    /// one of a harness that `names_messages` is there then; a command is no message there, unless
+    /// it is `saved`.
     pub(super) fn name_row(&mut self, update: &Incoming, agent: &Agent, prompt: &str, saved: bool) {
         if let Some(request) = &update.request
-            && self.has(agent.provider.as_str(), Capability::ModBridge)
+            && self.has(agent.provider.as_str(), Capability::NamesMessages)
             && (saved || !prompt.trim_start().starts_with('/'))
         {
             let source = if saved {

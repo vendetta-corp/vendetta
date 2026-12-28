@@ -79,14 +79,9 @@ impl Control {
             None
         };
         let reused = match scan {
-            Some(scan) => {
-                let expected = self
-                    .agents
-                    .get(id)
-                    .context("Unknown agent handle; call list_agents first")?;
-                Self::find(expected, &scan.panes, &scan.unplaced)?
-                    .map(|(pane, agent)| (pane, agent, scan.panes.clone(), scan.processes.clone()))
-            }
+            Some(scan) => self
+                .find_held(id, &scan.panes, &scan.unplaced)?
+                .map(|(pane, agent)| (pane, agent, scan.panes.clone(), scan.processes.clone())),
             _ => None,
         };
         let (pane, agent, panes, processes) = match reused {
@@ -349,10 +344,12 @@ impl Control {
         Ok((current_pane, current))
     }
 
+    /// Stops the agent `id`; with `conversation`, only while it runs that one.
     pub(super) fn close_agent(
         &mut self,
         id: &str,
         guard_state: bool,
+        conversation: Option<&str>,
     ) -> Result<vendetta_protocol::rpc::agents::Closed> {
         use vendetta_protocol::rpc::agents::{Closed, EndedBy};
         let closed = |terminated: bool| Closed {
@@ -396,6 +393,10 @@ impl Control {
             && agent.background.is_none();
         let terminals = self.terminals.clone();
         let keys = self.identity_keys(id)?;
+        // A handle follows its agent into its first conversation.
+        if conversation.is_some_and(|only| only != keys.0) {
+            return Ok(rejected());
+        }
         // Its conversation's work ends with it; not stopped after all, it is not stopping.
         let terminate = || {
             let ended = stopping::begin(&key, &provider, &stopped, &*terminals);
@@ -598,7 +599,8 @@ impl Control {
     /// A bridged agent's composer shows no unsent text, which is activity;
     /// with its bridge stale, nothing else vouches that it shows at all.
     pub(super) fn composer_empty(&self, agent: &Agent, pane: &Pane, stale: bool) -> Result<()> {
-        if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+        let its = vendetta_agents::agents::harness::capabilities(agent.provider.as_str());
+        if !its.has_mod && !its.restarts_unknown {
             return Ok(());
         }
         let composer = self.terminals.screen(pane).ok().and_then(|screen| {
@@ -871,7 +873,10 @@ impl Control {
                 }
                 Ok(receipt(true)?)
             }
-            Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
+            Err(error)
+                if vendetta_agents::agents::interactive::rejected(&error)
+                    || error.downcast_ref() == Some(&InputBlockReason::TerminalDraft) =>
+            {
                 Ok(receipt(false)?)
             }
             Err(error) if vendetta_agents::agents::interactive::never_went(&error) => Err(error),

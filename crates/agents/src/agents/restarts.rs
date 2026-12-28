@@ -149,7 +149,7 @@ impl Seen {
     fn lost(&mut self, key: &str, agent: &Value, now_ms: i64) -> bool {
         let ms = |time: Duration| i64::try_from(time.as_millis()).unwrap_or(i64::MAX);
         let provider = agent["provider"].as_str().unwrap_or_default();
-        if !crate::agents::harness::capabilities(provider).has_mod
+        if !crate::agents::harness::capabilities(provider).restarts_unknown
             || agent["updated_ms"].as_i64().unwrap_or(0) == 0
             || agent["detail"] == crate::agents::discovery::POLICY_WAIT
         {
@@ -623,6 +623,12 @@ mod tests {
             Some(Due::Heal)
         );
         let again = again * 99;
+        // Never one of a harness that is not restarted for it.
+        let mut other = lost.clone();
+        other["conversation_key"] = json!("other");
+        other["provider"] = json!("fixture");
+        assert_eq!(seen.due(&other, 0, false), None);
+        assert_eq!(seen.due(&other, after * 2, false), None);
         // Never one whose Mod has not reported yet, or waits on the policy.
         for (key, value) in [
             ("updated_ms", json!(0)),

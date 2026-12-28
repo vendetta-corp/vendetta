@@ -58,13 +58,19 @@ pub(super) fn words(name: &str, reason: Option<vendetta_protocol::InputBlockReas
     }
 }
 
-/// What a chat that marks no message says of `count` that wait, `why` first.
-pub(super) fn wait_line(why: &str, count: usize, owner_chat: bool) -> String {
+/// Whether `/stop` ends `agent` in the owner's chats: not while it is known to ask.
+pub(super) fn stop_ends(agent: &Agent) -> bool {
+    !agent.question_pending && agent.state != AgentState::Approval
+}
+
+/// What a chat that marks no message says of `count` that wait, `why` first, and
+/// whether `/stop` `ends` the agent there.
+pub(super) fn wait_line(why: &str, count: usize, ends: bool) -> String {
     let goes = match count {
         1 => "Your message goes",
         _ => "Your messages go",
     };
-    let stop = if owner_chat {
+    let stop = if ends {
         "/stop drops what waits and ends the agent."
     } else {
         "/stop drops what waits."
@@ -205,7 +211,7 @@ impl Router {
             self.settle_held(&key, &update);
             self.state.update = None;
             self.save()?;
-            if result.is_err() && !self.notice_pending(&update.destination) {
+            if result.is_err() {
                 self.notice(&update.destination, "The /stop could not be completed and will not be repeated by itself. Check the agent before you send it again.")?;
             }
         }
@@ -316,7 +322,7 @@ impl Router {
             }
             let (key, sequence) = (send.key.clone(), send.update.sequence);
             let process = send.agent.process_key.clone();
-            if !self.stopped(&process) {
+            if send.after_stop() || !self.stopped(&process) {
                 return Ok(Some(index));
             }
             // As this chat's own /stop does: its message still says how it went.
@@ -348,7 +354,7 @@ impl Router {
         let sending = self
             .sending
             .iter()
-            .filter(|send| send.key == key && !send.held.is_empty())
+            .filter(|send| send.key == key && !send.held.is_empty() && !send.after_stop())
             .map(|send| send.agent.process_key.clone());
         held.into_iter().chain(spoken).chain(sending).collect()
     }

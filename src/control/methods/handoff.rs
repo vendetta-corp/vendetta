@@ -1,5 +1,6 @@
 //! Manager briefs, team updates, first-prompt delivery, and launch naming handoffs.
 
+use super::conversation::inbox::First as Stands;
 use super::{
     CalledBy, Control, Duration, InputBlockReason, Instant, Result, ancestors, bail, discovery,
     ensure, may_take_input, process_gone, thread, workflows,
@@ -45,13 +46,46 @@ pub(super) enum Handoff {
     NotSent(String),
 }
 
-/// Ends a hold in `held.json` when its thread ends, however it ends.
-pub(super) struct Ended(pub(super) u64);
+/// A hold in `held.json`, which ends when whoever has it does, however that ends.
+pub(super) struct Ended(u64);
+
+impl Ended {
+    fn begin(kind: vendetta_agents::agents::held::Kind, key: &str) -> Self {
+        Self(vendetta_agents::agents::held::begin(kind, key))
+    }
+
+    /// Its conversation, once known. A method, so that a thread's closure takes
+    /// the hold itself, not its number alone.
+    fn rekey(&self, key: &str) {
+        vendetta_agents::agents::held::rekey(self.0, key);
+    }
+}
 
 impl Drop for Ended {
     fn drop(&mut self) {
         vendetta_agents::agents::held::end(self.0);
     }
+}
+
+/// Notes in the chat of `key` what became of `what`: whoever asked for the agent may be gone.
+fn note(key: &str, what: &str, outcome: &str) {
+    eprintln!("A new agent's {what} {outcome}");
+    vendetta_agents::agents::annotations::worker_note(key, &format!("Its {what} {outcome}"));
+}
+
+/// Nothing was sent: the agent exited first.
+fn not_sent(key: &str, what: &str, why: &str) {
+    note(key, what, &format!("was not sent: {}", unended(why)));
+}
+
+/// Sending it failed: an answer that was cut off says that too, and the agent has it.
+fn may_not_have_arrived(key: &str, what: &str, why: &str) {
+    let why = unended(why);
+    note(
+        key,
+        what,
+        &format!("may not have arrived: {why}. Look at the agent before sending it again."),
+    );
 }
 
 /// A new manager's brief, held until it takes input.
@@ -382,7 +416,7 @@ impl Control {
         // The key quiet turns are kept under: the listed conversation's.
         let mut keyed = manager.to_owned();
         let result = self.as_own(own, |control| -> Result<Option<String>> {
-            // A manager recording its conversation moves to a new handle:
+            // A manager in another conversation (`/clear`) has a new handle:
             // refused before anything was typed, it is found again.
             for _ in 0..3 {
                 let listing = control.call("list_agents", json!({}))?;
@@ -626,6 +660,8 @@ impl Control {
                 if ready {
                     return (key, Ok(id));
                 }
+            } else if process_gone(started).is_ok_and(|(gone, _)| gone) {
+                return (key, Err(format!("The {who} exited before it took input")));
             }
             // A stop ends the wait as its deadline does: the held path takes it.
             if Instant::now() >= deadline || crate::control::server::stopping() {
@@ -638,8 +674,8 @@ impl Control {
     /// Waits for a manager it just launched to take input, then sends its
     /// brief once. One still starting when the wait ends, its process
     /// running, has it held and sent once it takes input (`hold_brief`).
-    /// Its conversation key, and what became of the brief; the team follows
-    /// the agent the pane shows.
+    /// Its conversation key, and what became of the brief, noted in its chat
+    /// when it was not sent; the team follows the agent the pane shows.
     pub(super) fn brief_manager(
         &mut self,
         receipt: &vendetta_agents::terminals::terminal::LaunchReceipt,
@@ -649,8 +685,10 @@ impl Control {
         task: Option<&str>,
     ) -> (String, Handoff) {
         let (server, pane) = launch_pane(receipt);
+        let hold = Ended::begin(vendetta_agents::agents::held::Kind::Brief, started);
         let wait = vendetta_protocol::deadline("BRIEF", BRIEF_TIMEOUT);
         let (key, ready) = self.await_input((&server, &pane), started, "manager", wait);
+        hold.rekey(&key);
         if let Err(reason) = ready {
             if process_gone(started).is_ok_and(|(gone, _)| !gone) {
                 let brief = HeldBrief {
@@ -661,9 +699,10 @@ impl Control {
                     members: members.to_vec(),
                     task: task.map(str::to_owned),
                 };
-                self.hold_brief(brief);
+                self.hold_brief(brief, hold);
                 return (key, Handoff::Held);
             }
+            not_sent(&key, "brief", &reason);
             return (
                 key,
                 Handoff::NotSent(format!("{}; no brief was sent", unended(&reason))),
@@ -671,7 +710,10 @@ impl Control {
         }
         match self.send_brief(&key, project, members, task, &[]) {
             Ok(()) => (key, Handoff::Sent),
-            Err(why) => (key, Handoff::NotSent(why)),
+            Err(why) => {
+                may_not_have_arrived(&key, "brief", &why);
+                (key, Handoff::NotSent(why))
+            }
         }
     }
 
@@ -720,25 +762,21 @@ impl Control {
     /// runs, the team followed to the conversation the pane shows, the brief
     /// written as the team stands when it goes. One that exits first, or
     /// refuses it, gets a note saying it was not sent.
-    pub(super) fn hold_brief(&mut self, mut brief: HeldBrief) {
+    fn hold_brief(&mut self, mut brief: HeldBrief, hold: Ended) {
         let terminals = self.terminals.clone();
-        let hold = vendetta_agents::agents::held::begin(
-            vendetta_agents::agents::held::Kind::Brief,
-            &brief.key,
-        );
         let spawned = vendetta_instance::Builder::new()
             .name("held-brief".into())
             .spawn(move || {
-                let _ended = Ended(hold);
                 let mut control = Control::new(terminals);
                 let why = loop {
                     if process_gone(&brief.started).is_ok_and(|(gone, _)| gone) {
-                        break "The manager exited before it took input".to_owned();
+                        let why = "The manager exited before it took input";
+                        return not_sent(&brief.key, "brief", why);
                     }
                     let at = (brief.at.0.as_str(), brief.at.1.as_str());
                     let (key, ready) =
                         control.await_input(at, &brief.key, "manager", Duration::ZERO);
-                    vendetta_agents::agents::held::rekey(hold, &key);
+                    hold.rekey(&key);
                     brief.key = key;
                     if ready.is_err() {
                         thread::sleep(HELD_CHECK);
@@ -755,41 +793,76 @@ impl Control {
                         Err(why) => break why,
                     }
                 };
-                eprintln!("A new manager's brief was not sent: {why}");
-                vendetta_agents::agents::annotations::worker_note(
-                    &brief.key,
-                    &format!("Its brief was not sent: {why}"),
-                );
+                may_not_have_arrived(&brief.key, "brief", &why);
             });
         if let Err(error) = spawned {
-            vendetta_agents::agents::held::end(hold);
             eprintln!("A new manager's brief was not held: {error}");
         }
     }
 
-    /// Waits for an agent it just launched to take input, then sends it the
-    /// caller's first prompt once, through `send_message`'s guards, as the
-    /// caller would. One still starting when the wait ends, its process
-    /// running, has it held and sent once it takes input (`hold_first`).
-    /// Its conversation key, and what became of the prompt. Never sent twice.
-    pub(super) fn first_prompt(
+    /// A control of the worker's own that sends as this caller does. Asked for
+    /// before an agent is launched: the caller may be gone, its origin no longer
+    /// known, by the time the agent takes its first message.
+    pub(super) fn sending_first(&mut self) -> Result<Self> {
+        let mut control = Control::new(self.terminals.clone()).local_only();
+        control.sending_as = Some(self.prompt_origin(None)?);
+        control.as_written = self.already_written();
+        control.prompts = self.prompts.clone();
+        // The owner's command that opens a panel ran: it is closed for them, and told as sent.
+        // Only for what the owner wrote themselves, as for any other message.
+        if super::conversation::prompts::owners_own(self, "send_message", None)? {
+            control = control.owner(vendetta_agents::agents::owner::Owner::Always);
+        }
+        Ok(control)
+    }
+
+    /// [`Self::first_prompt`] for one saved under `chat`, its conversation's id: the inbox gives it,
+    /// and has it still when this ends its wait.
+    pub(super) fn saved_first(
         &mut self,
+        receipt: &vendetta_agents::terminals::terminal::LaunchReceipt,
+        started: &str,
+        provider: &str,
+        chat: &str,
+    ) -> (String, Handoff) {
+        let conversation = vendetta_protocol::conversation_key("", provider, 0, "", chat);
+        super::conversation::inbox::soon(&conversation);
+        let wait = vendetta_protocol::deadline("FIRST_PROMPT", FIRST_PROMPT_WAIT);
+        let went = super::conversation::inbox::first_went(chat, started, wait);
+        let (server, pane) = launch_pane(receipt);
+        // Its team follows it to its conversation.
+        let (key, _) = self.await_input((&server, &pane), started, "agent", Duration::ZERO);
+        (key, went)
+    }
+
+    /// Waits for an agent just launched to take input, then sends it its
+    /// first prompt once, through `send_message`'s guards, from its creator's
+    /// [`Self::sending_first`]. One still starting when the wait ends, its process
+    /// running, has it held and sent once it takes input (`hold_first`).
+    /// Its conversation key, and what became of the prompt, noted in its chat
+    /// when it was not sent. Never sent twice.
+    pub(super) fn first_prompt(
+        mut self,
         receipt: &vendetta_agents::terminals::terminal::LaunchReceipt,
         started: &str,
         prompt: &str,
         provider: &str,
         images: Vec<vendetta_media::Image>,
     ) -> (String, Handoff) {
+        let hold = Ended::begin(vendetta_agents::agents::held::Kind::Prompt, started);
         let wait = vendetta_protocol::deadline("FIRST_PROMPT", FIRST_PROMPT_WAIT);
         let (server, pane) = launch_pane(receipt);
         let (key, ready) = self.await_input((&server, &pane), started, "agent", wait);
+        hold.rekey(&key);
         let id = match ready {
             Ok(id) => id,
             Err(reason) => {
                 if process_gone(started).is_ok_and(|(gone, _)| !gone) {
-                    self.hold_first(started, Some((server, pane)), prompt, images);
+                    let at = (server, pane);
+                    self.hold_first(started, key.clone(), at, prompt, images, hold);
                     return (key, Handoff::Held);
                 }
+                not_sent(&key, "first message", &reason);
                 return (
                     key,
                     Handoff::NotSent(format!(
@@ -806,87 +879,70 @@ impl Control {
         };
         match self.send_first(&id, provider, &first) {
             Ok(_) => (key, Handoff::Sent),
-            Err(reason) => (key, Handoff::NotSent(reason)),
+            Err(reason) => {
+                may_not_have_arrived(&key, "first message", &reason);
+                (key, Handoff::NotSent(reason))
+            }
         }
     }
 
-    /// Sends a new agent's first message, as this caller would, once the
+    /// Sends a new agent's first message, as this control does, once the
     /// agent takes input, on a thread of its own, as `create_agent` returns:
     /// held in memory while its process runs, through dialogs the owner
     /// answers in its terminal, never sent twice. One that exits first, or
-    /// refuses it, gets a note saying it was not sent.
-    pub(super) fn hold_first(
-        &mut self,
+    /// refuses it, gets a note saying so, under the last `conversation` it had.
+    fn hold_first(
+        mut self,
         started: &str,
-        pane: Option<(String, String)>,
+        mut conversation: String,
+        pane: (String, String),
         prompt: &str,
         images: Vec<vendetta_media::Image>,
+        hold: Ended,
     ) {
         use vendetta_protocol::rpc::launch::FirstOutcome;
-        // The agent runs already: whoever asked, its prompt is not lost. One
-        // that cannot be told now is no owner.
-        use vendetta_agents::agents::prompts::{Origin, OriginKind};
-        let origin = self
-            .prompt_origin(None)
-            .unwrap_or_else(|_| Origin::of(OriginKind::Agent, None));
-        let as_written = self.already_written();
-        let terminals = self.terminals.clone();
         let key = started.to_owned();
         let prompt = prompt.to_owned();
-        let hold =
-            vendetta_agents::agents::held::begin(vendetta_agents::agents::held::Kind::Prompt, &key);
         let spawned = vendetta_instance::Builder::new()
             .name("first-prompt".into())
             .spawn(move || {
-                let _ended = Ended(hold);
-                let mut control = Control::new(terminals).local_only();
-                control.sending_as = Some(origin);
-                control.as_written = as_written;
-                let pane = pane
-                    .as_ref()
-                    .map(|(server, pane)| (server.as_str(), pane.as_str()));
+                let pane = Some((pane.0.as_str(), pane.1.as_str()));
                 loop {
                     let first = First {
                         text: &prompt,
                         images: &images,
                         request: None,
                     };
-                    let delivered =
-                        control.deliver_first(&key, pane, &first, false, Duration::ZERO);
-                    if let Some(conversation) = &delivered.conversation_key {
-                        vendetta_agents::agents::held::rekey(hold, conversation);
+                    let delivered = self.deliver_first(&key, pane, &first, false, Duration::ZERO);
+                    if let Some(listed) = delivered.conversation_key {
+                        hold.rekey(&listed);
+                        conversation = listed;
                     }
-                    let why = match delivered.outcome {
-                        FirstOutcome::Sent | FirstOutcome::Ready => return,
+                    let why = delivered.reason.as_deref().unwrap_or("It did not take it");
+                    match delivered.outcome {
+                        FirstOutcome::Sent | FirstOutcome::Ready => {}
                         FirstOutcome::Waiting | FirstOutcome::NeedsYou => {
                             thread::sleep(HELD_CHECK);
                             continue;
                         }
-                        FirstOutcome::Refused | FirstOutcome::Gone => delivered
-                            .reason
-                            .unwrap_or_else(|| "it did not take it".into()),
-                    };
-                    let conversation = delivered.conversation_key.unwrap_or(key);
-                    eprintln!("A new agent's first message was not sent: {why}");
-                    vendetta_agents::agents::annotations::worker_note(
-                        &conversation,
-                        &format!("Its first message was not sent: {why}"),
-                    );
+                        FirstOutcome::Gone => not_sent(&conversation, "first message", why),
+                        FirstOutcome::Refused => {
+                            may_not_have_arrived(&conversation, "first message", why);
+                        }
+                    }
                     return;
                 }
             });
         if let Err(error) = spawned {
-            vendetta_agents::agents::held::end(hold);
             eprintln!("A new agent's first message was not held: {error}");
         }
     }
 
     /// Sends a new agent its first message once, through `send_message`'s
     /// guards: photos natively where the provider takes images, else as
-    /// private files the prompt names. A harness that takes input before it
-    /// records its conversation (Codex) may record it meanwhile, which moves
-    /// its process to a new handle: refused as unavailable or stale, nothing
-    /// typed, the message goes to the process's new handle.
+    /// private files the prompt names. A wrapper that runs its harness in its
+    /// own place meanwhile moves the process to a new handle: refused as
+    /// unavailable or stale, nothing typed, the message goes to that one.
     pub(super) fn send_first(
         &mut self,
         id: &str,
@@ -920,7 +976,7 @@ impl Control {
     }
 
     /// The listed handle of the process `id` named, once its handle went
-    /// stale (it recorded its conversation).
+    /// stale (it runs another program).
     pub(super) fn rehandled(&mut self, id: &str) -> Option<String> {
         let (_, process) = self.identity_keys(id).ok()?;
         let listing = self.call("list_agents", json!({})).ok()?;
@@ -945,7 +1001,6 @@ impl Control {
             images,
             request,
         } = *first;
-        let before = std::mem::replace(&mut self.past_inbox, true);
         let sent = if images.is_empty()
             || vendetta_agents::agents::harness::capabilities(provider).native_images
         {
@@ -967,9 +1022,9 @@ impl Control {
                 },
             )
         };
-        self.past_inbox = before;
         match sent {
-            Ok(sent) if sent["submitted"] == true => {
+            // Or saved: it goes from there.
+            Ok(sent) if sent["submitted"] == true || sent["delivery"] == "waiting" => {
                 Ok(serde_json::from_value(sent["row"].clone()).unwrap_or_default())
             }
             Ok(sent) => Err((
@@ -1031,6 +1086,18 @@ impl Control {
             conversation_key: conversation,
             row: None,
         };
+        // One saved under its conversation's id goes from the inbox: only its end is told here.
+        let mut saved = first.request.filter(|request| {
+            let stands = super::conversation::inbox::first(request);
+            !matches!(stands, Stands::Unknown)
+        });
+        if let Some(chat) = saved
+            && let Ok(Some(message)) = inbox::find(chat)
+        {
+            super::conversation::inbox::soon(&message.conversation_key());
+        }
+        // Of one this sent into the inbox: its words are not sent again without its row.
+        let mut gone: Option<&str> = None;
         loop {
             let found = self
                 .call("list_agents", json!({}))
@@ -1039,6 +1106,29 @@ impl Control {
                     let agents = listing["agents"].as_array()?;
                     launched(agents, &[key], pane).cloned()
                 });
+            let stands = saved.map(super::conversation::inbox::first);
+            let waits = matches!(stands, Some(Stands::Waits | Stands::Given(_)));
+            match stands {
+                Some(Stands::Unknown) if gone.is_some() => {
+                    return done(FirstOutcome::Refused, gone.map(str::to_owned), conversation);
+                }
+                Some(Stands::Not(why)) => {
+                    return done(FirstOutcome::Refused, Some(why), conversation);
+                }
+                Some(Stands::Went(row)) => {
+                    return Delivered {
+                        row: Some(row),
+                        ..done(FirstOutcome::Sent, None, conversation)
+                    };
+                }
+                Some(Stands::Given(row)) if Instant::now() >= deadline => {
+                    return Delivered {
+                        row: Some(row),
+                        ..done(FirstOutcome::Sent, None, conversation)
+                    };
+                }
+                _ => {}
+            }
             match found {
                 None => {
                     if process_gone(key).is_ok_and(|(gone, _)| gone) {
@@ -1068,7 +1158,7 @@ impl Control {
                         })
                         .flatten();
                     if let Some(status) = status {
-                        if status["input_ready"] == true {
+                        if status["input_ready"] == true && !waits {
                             let asked = Some(first.text).filter(|text| !text.is_empty());
                             if brief
                                 && let Some(sent) = self.brief_deferred(&agent, asked, first.images)
@@ -1106,7 +1196,20 @@ impl Control {
                             if first.text.is_empty() && first.images.is_empty() {
                                 return done(FirstOutcome::Ready, None, conversation);
                             }
-                            return match self.send_first(&id, provider, first) {
+                            let sent = self.send_first(&id, provider, first);
+                            // Saved by that: it goes from there.
+                            if let (Ok(_), Some(request)) = (&sent, first.request)
+                                && inbox::saves(provider)
+                                && matches!(
+                                    super::conversation::inbox::first(request),
+                                    Stands::Waits
+                                )
+                            {
+                                saved = Some(request);
+                                gone = Some("It was deleted before it went");
+                                continue;
+                            }
+                            return match sent {
                                 Ok(row) => Delivered {
                                     row,
                                     ..done(FirstOutcome::Sent, None, conversation)

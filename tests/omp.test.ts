@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
-import { boundedApproval, createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
+import { boundedApproval, createInteractiveBridge, kernel, rejection, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
 import extension, { accountReport, describeApproval, loginExpired, modelFlag, modelMoved, limitResets, planLimits, integrationReplaced, launchName, offeredModels, sourceDigest, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, codexBase, codexModelsPath, codexOrigin, codexPlaceholder, codexUsageAccount, codexUsagePath, sharedClaudeLogin, sharedCodexLogin, workflowReader, googleKey, googleLoadPath, googleOrigin, googlePlaceholder, googleUsageAccount, loginOf, mergeModels, modelsByLogin, providersReached, sharedGoogleLogin, sourceOf, writeModels } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
@@ -909,6 +909,43 @@ test("private bridge refuses unsafe directories and preserves existing socket-pa
     expect(existsSync(path)).toBe(false);
   } finally {
     first.close();
+    if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a bridge with no conversation takes the message that starts one, refuses it over a draft, and ends what it is told to", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-bridge-test-"));
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = dir;
+  const shows = (session_id: string): Identity => ({ provider: "opencode", pid: process.pid, process_start: "1", session_id });
+  let session = "", draft = true;
+  const ended: string[] = [];
+  const bridge = createInteractiveBridge({
+    identity: () => shows(session), inspect: () => ({ question: null, images_supported: true }), answer: async () => {},
+    text: async request => {
+      if (draft) throw rejection("terminal_draft");
+      if (request.text === "lost") { session = "ses_other"; return; }
+      session = "ses_new";
+      return "moved";
+    },
+    end: async request => { ended.push(request.identity.session_id); },
+  });
+  const path = join(dir, "vendetta", "interactive", `opencode-${process.pid}-1.sock`);
+  try {
+    for (let retry = 0; retry < 100 && !existsSync(path); retry++) await delay(2);
+    const send = (text: string) => rpc(path, { v: 1, identity: shows(""), op: "text", text });
+    expect(await send("first")).toMatchObject({ ok: false, rejected: true, error: "terminal_draft" });
+    draft = false;
+    expect(await send("first")).toMatchObject({ ok: true, submitted: true, identity: shows("") });
+    expect(await send("late")).toMatchObject({ ok: false, rejected: true, error: "stale_identity" });
+    expect(await rpc(path, { v: 1, identity: shows("ses_new"), op: "end" })).toMatchObject({ ok: true });
+    expect(ended).toEqual(["ses_new"]);
+    session = "";
+    // Another conversation came up that the message did not start: whether it went there is not known.
+    expect(await send("lost")).toMatchObject({ ok: false });
+  } finally {
+    bridge.close();
     if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
     rmSync(dir, { recursive: true, force: true });
   }
@@ -2026,6 +2063,14 @@ test("omp's models are kept by the login and source they run on", async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("omp's models say how much they hold where omp knows", () => {
+  expect(offeredModels([
+    { provider: "anthropic", id: "opus", name: "Opus", contextWindow: 200_000 },
+    { provider: "anthropic", id: "odd", name: "Odd", contextWindow: Infinity },
+    { provider: "anthropic", id: "none", name: "None", contextWindow: 0 },
+  ])).toEqual([{ id: "anthropic/opus", name: "Opus", window: 200_000 }, { id: "anthropic/odd", name: "Odd" }, { id: "anthropic/none", name: "None" }]);
+});
+
 test("omp offers its session's models to Vendetta's picker", async () => {
   expect(offeredModels([
     { provider: "anthropic", id: "claude-x", name: "Claude X" },
@@ -2299,6 +2344,17 @@ test("a compaction omp starts by itself is told from its start to its end, and i
     await f.emit("auto_compaction_end", { aborted: true, willRetry: false });
     expect(state().compacting_ms).toBeUndefined();
     expect(state().updated_ms).toBe(ended.updated_ms);
+    // Its session file has it: the context there is read again, and the turn's end stays the last news.
+    const before = state().choice_ms ?? 0;
+    await f.emit("session_compact", { fromExtension: false });
+    expect(state().choice_ms).toBeGreaterThan(before);
+    expect(state().updated_ms).toBe(ended.updated_ms);
+    // An end omp never tells is over with the next turn.
+    await f.emit("auto_compaction_start");
+    expect(state().compacting_ms).toBeNumber();
+    await f.emit("agent_start");
+    expect(state().compacting_ms).toBeUndefined();
+    await f.emit("agent_end", { messages: [] });
     // Another session's is not this one's.
     await f.emit("auto_compaction_start");
     await f.switchSession("other");

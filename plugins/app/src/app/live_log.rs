@@ -122,21 +122,23 @@ impl State {
     /// Names the log of each chat whose conversation `of` takes, or no more, and says what a list
     /// says of it.
     pub(super) fn sync_logs(&mut self, of: impl Fn(&str) -> bool) {
-        let topics = self.conversation_keys.iter();
-        let mut topics: Vec<String> = topics
-            .filter(|(_, key)| of(key))
-            .map(|(topic, _)| topic.clone())
+        let launched = self.persisted.topics.keys();
+        let launched = launched.filter(|topic| self.launch_of(topic).is_some());
+        let mut topics: Vec<String> = (self.conversation_keys.keys().chain(launched))
+            .filter(|topic| self.conversation_now(topic).is_some_and(|key| of(key)))
+            .cloned()
             .collect();
         let unbound = self.logs.named.keys();
-        let unbound = unbound.filter(|topic| !self.conversation_keys.contains_key(*topic));
+        let unbound = unbound.filter(|topic| self.conversation_now(topic).is_none());
         topics.extend(unbound.cloned());
         topics.sort_unstable();
+        topics.dedup();
         for topic in topics {
             self.sync_log(&topic);
         }
     }
 
-    fn sync_log(&mut self, topic: &str) {
+    pub(super) fn sync_log(&mut self, topic: &str) {
         let now = self.log_now(topic);
         if now.as_ref() == self.logs.named.get(topic) {
             self.line_moved(topic);
@@ -170,7 +172,13 @@ impl State {
 
     /// The kept chat of the conversation a chat has now.
     fn kept_of(&self, topic: &str) -> Option<&KeptChat> {
-        self.logs.kept.get(self.conversation_keys.get(topic)?)
+        self.logs.kept.get(self.conversation_now(topic)?)
+    }
+
+    /// The conversation a chat has: the one the router bound, else the one its launch begins.
+    fn conversation_now(&self, topic: &str) -> Option<&String> {
+        let launched = || self.launch_of(topic)?.conversation_key.as_ref();
+        self.conversation_keys.get(topic).or_else(launched)
     }
 
     /// The chat of the log a chat is drawn from now. Once it is, it stays so.

@@ -20,14 +20,15 @@ impl Router {
         index: usize,
         master: bool,
     ) -> Result<bool> {
+        if !master && self.goes_saved(update, current) {
+            self.active()?;
+            return Ok(true);
+        }
         if let Ok(fresh) = self.target(&current.conversation_key, master)
             && fresh.id == current.id
             && fresh.process_key == current.process_key
         {
             self.active()?;
-            if self.goes_saved(update, &fresh) {
-                return Ok(true);
-            }
             if self.hold_behind_state(index, update, &fresh)? {
                 return Ok(false);
             }
@@ -188,7 +189,7 @@ impl Router {
     ) -> Result<()> {
         delivery_event(DeliveryEvent::Unconfirmed, update, Some(error));
         self.input_outcome(update, InputOutcome::Rejected)?;
-        if deleted || self.notice_pending(&update.destination) {
+        if deleted {
             return Ok(());
         }
         self.notice(&update.destination, UNCONFIRMED)

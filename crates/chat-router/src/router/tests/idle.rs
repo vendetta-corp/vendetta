@@ -313,7 +313,6 @@ fn idle_timeout_is_invisible_through_archive_and_restart() {
     assert_eq!(idle_close_calls(&harness).len(), 1);
     assert_eq!(router.state.topics[0].name, name);
     assert_eq!(router.state.topics[0].destination, destination);
-    assert!(router.state.notices.is_empty());
 }
 
 #[test]
@@ -772,13 +771,12 @@ fn a_settled_spoken_send_to_a_gone_chat_keeps_the_input_behind_it() {
         let _ = router.tick();
         update(&mut router, &harness, 2, "held behind", false);
         let _ = router.tick();
-        let destination = router.state.topics[0].destination.clone().unwrap();
         match gone {
             "deleted" => router.state.topics[0].deleted = true,
-            _ => router.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk: 0,
-            }),
+            _ => {
+                let mut harness = harness.lock();
+                harness.fail_send_at = Some(harness.send_attempts + 1);
+            }
         }
         let sent = harness.lock().sent.len();
         gate.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -791,7 +789,12 @@ fn a_settled_spoken_send_to_a_gone_chat_keeps_the_input_behind_it() {
             let _ = router.tick();
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Both have their outcome, and no notice went to a chat that takes none.
+        // Both have their outcome. A deleted chat is told nothing; a lost notice
+        // keeps neither the reason nor the message behind it back.
+        let went = match gone {
+            "deleted" => InputOutcome::Rejected,
+            _ => InputOutcome::Accepted,
+        };
         let acknowledged: Vec<(String, InputOutcome)> = harness
             .lock()
             .acknowledgments
@@ -802,13 +805,14 @@ fn a_settled_spoken_send_to_a_gone_chat_keeps_the_input_behind_it() {
             acknowledged,
             [
                 ("owner-message-1".to_owned(), InputOutcome::Rejected),
-                ("owner-message-2".to_owned(), InputOutcome::Rejected)
+                ("owner-message-2".to_owned(), went)
             ],
             "{gone}"
         );
         let after = harness.lock().sent.clone();
+        let through = usize::from(gone == "notice");
         assert_eq!(after.len(), sent, "{gone}: {after:?}");
-        assert!(mutations(&harness).is_empty());
+        assert_eq!(mutations(&harness).len(), through, "{gone}");
         assert!(router.spoken.is_empty());
     }
 }
