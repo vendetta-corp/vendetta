@@ -167,6 +167,8 @@ test("hosts first, then the project's sandbox: one with no checkout clones there
   await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[3]);
   await chat.findByRole("button", { name: "Host: mac" });
   expect(placeNote()).toHaveTextContent("Clones acme-art.shop there first");
+  // Claude may not run there, which is known once what it can start with was read.
+  await chat.findByRole("button", { name: "Harness: Codex" });
   await user.type(chat.getByRole("textbox", { name: "First message" }), "Build it on the Mac");
   await user.click(chat.getByRole("button", { name: "Start the agent in acme-art.shop" }));
   await poll(launched, (l) => expect(l).toEqual([expect.objectContaining({ project_id: recordId("acme-art.shop"), place: "mac", prompt: "Build it on the Mac" })]));
