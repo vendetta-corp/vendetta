@@ -411,6 +411,7 @@ impl Router {
         if let Some(held) = self.held_prompts.remove(key) {
             dropped.extend(held.updates);
         }
+        self.stop_owed(key);
         let saved = self.cancel_saved(key);
         self.dropped(key, &dropped)?;
         Ok(dropped_line(dropped.len() + saved))

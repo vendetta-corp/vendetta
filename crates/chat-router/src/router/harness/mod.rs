@@ -315,6 +315,9 @@ pub struct Harness {
     pub sent_as: Vec<String>,
     /// The messages whose devices were told to send them again.
     pub lost: Vec<String>,
+    /// The platform gives a message again itself, from `rich_updates`; and what it is to keep.
+    pub gives_again: bool,
+    pub kept: Vec<i64>,
     /// Each retried command's method and `request_id`, asks again included;
     /// `calls` has them without it.
     pub request_ids: Vec<(String, String)>,

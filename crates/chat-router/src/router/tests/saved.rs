@@ -1134,3 +1134,149 @@ fn a_command_to_a_sandbox_that_does_not_answer_is_saved() {
     until(&mut router, &harness, |h| !h.waits.is_empty());
     assert_eq!(harness.lock().sent_as, ["request-1"]);
 }
+
+/// As [`saving`], on a platform that gives a message again itself.
+fn giving_again() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = saving("running", None);
+    harness.lock().gives_again = true;
+    router.send_timeout = Duration::from_millis(50);
+    (directory, harness, router)
+}
+
+/// The router ends while what it took is on its way and its worker has none of it.
+fn cut_short(
+    directory: &TempDir,
+    harness: &Arc<Mutex<Harness>>,
+    mut router: Router,
+    messages: usize,
+) -> Router {
+    harness.lock().fail_input = true;
+    let end = Instant::now() + Duration::from_secs(20);
+    while router.sending.is_empty() || router.state.owed.len() < messages {
+        router.tick().unwrap();
+        assert!(Instant::now() < end);
+    }
+    if let Some(last) = router.sending[0].receiver.take() {
+        let _ = last.recv();
+    }
+    drop(router);
+    let mut h = harness.lock();
+    h.fail_input = false;
+    h.sent_as.clear();
+    drop(h);
+    reopen(directory, harness)
+}
+
+/// What the worker never got before a restart is taken anew from the platform, in order and
+/// under the ids it had, and nobody is told anything.
+#[test]
+fn a_platform_that_gives_messages_again_loses_none_over_a_restart() {
+    let (directory, harness, mut router) = giving_again();
+    let told = sent_text(&harness).len();
+    say(&harness, &router, 1, "sentinel");
+    say(&harness, &router, 2, "second");
+    router = cut_short(&directory, &harness, router, 2);
+    // Sent since: it goes after them.
+    say(&harness, &router, 3, "third");
+    until(&mut router, &harness, |h| h.sent_as.len() == 3);
+    let sent = harness.lock().sent_as.clone();
+    assert_eq!(sent, ["request-1", "request-2", "request-3"]);
+    until(&mut router, &harness, |h| h.kept.is_empty());
+    assert_eq!(sent_text(&harness).len(), told, "{:?}", sent_text(&harness));
+}
+
+/// Until its worker has a message, the platform is to keep it.
+#[test]
+fn a_platform_keeps_a_message_until_its_worker_has_it() {
+    let (_directory, harness, mut router) = giving_again();
+    harness.lock().fail_input = true;
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| h.kept == [1]);
+    harness.lock().fail_input = false;
+    until(&mut router, &harness, |h| h.kept.is_empty());
+}
+
+/// A message its platform has no more is told once, and holds up nothing.
+#[test]
+fn a_message_its_platform_lost_is_told() {
+    let (directory, harness, router) = giving_again();
+    say(&harness, &router, 1, "sentinel");
+    let mut router = cut_short(&directory, &harness, router, 1);
+    harness.lock().rich_updates.clear();
+    say(&harness, &router, 2, "second");
+    until(&mut router, &harness, |h| h.sent_as == ["request-2"]);
+    let sent = sent_text(&harness);
+    let told = sent.iter().filter(|said| said.contains("Send it again"));
+    assert_eq!(told.count(), 1, "{sent:?}");
+}
+
+/// What the worker saved before the restart is followed, never sent again.
+#[test]
+fn a_message_its_worker_has_is_not_given_again() {
+    let (directory, harness, router) = giving_again();
+    say(&harness, &router, 1, "sentinel");
+    let mut router = cut_short(&directory, &harness, router, 1);
+    harness.lock().prompts = vec![json!({"prompt":"request-1","delivery":"waiting","why":"busy"})];
+    until(&mut router, &harness, |h| h.kept.is_empty());
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(harness.lock().lost.is_empty());
+    assert!(harness.lock().sent_as.is_empty());
+}
+
+/// A Stop drops what waits to be settled after a restart.
+#[test]
+fn a_stop_after_a_restart_drops_what_was_left() {
+    let (directory, harness, router) = giving_again();
+    say(&harness, &router, 1, "sentinel");
+    let mut router = cut_short(&directory, &harness, router, 1);
+    let key = router.state.topics[0].conversation_key.clone();
+    router.drop_waiting(&key).unwrap();
+    until(&mut router, &harness, |h| h.kept.is_empty());
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(harness.lock().sent_as.is_empty());
+    let sent = sent_text(&harness);
+    assert!(
+        sent.iter().any(|said| said.starts_with("Stopped")),
+        "{sent:?}"
+    );
+}
+
+/// An answer or a command is never done twice: a restart gives neither again.
+#[test]
+fn a_command_is_not_kept_by_its_platform() {
+    let (_directory, harness, mut router) = giving_again();
+    say(&harness, &router, 1, "/status");
+    let update = harness.lock().rich_updates[0].clone();
+    router.owe(&update);
+    let mut answer = update.clone();
+    answer.text = Some("yes".into());
+    answer.reply_to = Some("7".into());
+    router.owe(&answer);
+    assert!(router.state.owed.is_empty());
+}
+
+/// An album cut short goes again whole, as one message.
+#[test]
+fn an_album_is_given_again_whole() {
+    let (directory, harness, mut router) = giving_again();
+    show(&harness, &router, 1..=2);
+    for update in &mut harness.lock().rich_updates {
+        update.request = Some("request-album".into());
+    }
+    say(&harness, &router, 3, "behind");
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(harness.lock().sent_as.is_empty());
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    until(&mut router, &harness, |h| h.lost.len() == 3);
+    quiet_album(&mut router);
+    until(&mut router, &harness, |h| h.sent_as.len() == 2);
+    assert_eq!(harness.lock().sent_as, ["request-album", "request-3"]);
+    assert_eq!(went(&harness.lock()).len(), 2);
+}

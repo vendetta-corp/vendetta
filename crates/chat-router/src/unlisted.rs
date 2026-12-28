@@ -138,6 +138,11 @@ impl Router {
         taken_back
     }
 
+    /// Whether `update` is a message for an agent: no button, answer or command of this chat.
+    pub(super) fn is_for_agent(&self, update: &Incoming) -> bool {
+        update.reply_to.is_none() && self.asks(update) == Asks::Agent
+    }
+
     fn asks(&self, update: &Incoming) -> Asks {
         if let Some(callback) = &update.callback {
             return match callback.data == crate::STOP_WAITING {

@@ -1,7 +1,7 @@
 //! The Discord adapter: one bot, the owner, a private control channel, and a private category of conversation channels per project.
 
 use super::{
-    Callback, Destination, DiscordSettings, Format, HistoryCursor, Incoming, RenameOutcome,
+    Callback, Destination, DiscordSettings, Format, HistoryCursor, Incoming, Lost, RenameOutcome,
     Rendered, ReplyPhoto, ReplyText, StatusCreateOutcome, Transport,
 };
 use super::{discord_components as components, presentation};

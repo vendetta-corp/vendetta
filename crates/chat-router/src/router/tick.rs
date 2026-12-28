@@ -124,6 +124,8 @@ impl Router {
             .collect();
         // What the poll's offset says was consumed is written before it.
         self.commit()?;
+        let owed = self.owed_sequences();
+        self.transport.unrecorded().keep(&owed);
         let mut updates = self
             .transport
             .unrecorded()
@@ -185,6 +187,12 @@ impl Router {
                     delivery_event(DeliveryEvent::Received, update, None);
                 }
                 self.owe(update);
+                if self.wait_behind_owed(update)? {
+                    self.taken(update);
+                    self.state.update = None;
+                    self.save()?;
+                    continue;
+                }
             }
             // Album identity/deferred receipts and the consumed offset must
             // enter the same checkpoint; a crash must not expose partial siblings.
