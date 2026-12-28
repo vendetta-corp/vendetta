@@ -1326,6 +1326,28 @@ fn what_waited_here_goes_to_the_worker_before_what_comes_after() {
     );
 }
 
+/// One its worker can't save keeps its place, and what came after it stays behind it.
+#[test]
+fn what_waited_behind_one_its_worker_cannot_save_stays_behind_it() {
+    let (_directory, harness, mut router) = saving("running", None);
+    harness.lock().agents[0]["state"] = json!("approval");
+    harness.lock().agents[0]["saves_messages"] = json!(false);
+    for (sequence, text) in [(1, "first"), (2, "/compact"), (3, "third")] {
+        say(&harness, &router, sequence, text);
+        router.tick().unwrap();
+    }
+    assert_eq!(router.held_prompts["conversation-a"].len(), 3);
+    harness.lock().agents[0]["saves_messages"] = json!(true);
+    until(&mut router, &harness, |h| h.sent_as.len() == 1);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(harness.lock().sent_as, ["request-1"]);
+    let waits = &router.held_prompts["conversation-a"].updates;
+    let waits: Vec<_> = waits.iter().map(|update| update.sequence).collect();
+    assert_eq!(waits, [2, 3]);
+}
+
 /// The Master's restart ended it: a message in the main chat is saved by its worker, which starts
 /// it, and no other Master is started.
 #[test]
