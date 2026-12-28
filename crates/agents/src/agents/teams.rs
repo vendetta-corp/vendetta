@@ -597,6 +597,16 @@ pub fn brief(
     text
 }
 
+/// The request a [`brief`] carries.
+pub fn request_in(brief: &str) -> Option<&str> {
+    // The first is the brief's own: the request may quote another.
+    ["The owner's", "Your manager's", "Your managers'"]
+        .iter()
+        .filter_map(|from| brief.split_once(&format!("\n\n{from} request:\n")))
+        .min_by_key(|(before, _)| before.len())
+        .map(|(_, request)| request)
+}
+
 /// What a briefed manager is told when it joins `above`'s team; `others`
 /// says whether other managers lead it too.
 pub fn joined(above: &Listed, muted: bool, others: bool) -> String {
@@ -1118,6 +1128,11 @@ mod tests {
             )
             .ends_with("Your managers' request:\nFix it")
         );
+        assert_eq!(request_in(&sub), Some("Fix the API"));
+        assert_eq!(request_in(&empty), None);
+        let quotes = "As asked:\n\nThe owner's request:\nShip it";
+        let quoting = brief("web", &[], Some(quotes), Some((leads, true)));
+        assert_eq!(request_in(&quoting), Some(quotes));
         let waiting = brief("web", &[], None, Some((leads, true)));
         assert!(waiting.ends_with("wait for a request from Release lead."));
         // Several managers are each named, and each hears it.

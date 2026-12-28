@@ -318,32 +318,52 @@ pub(in crate::people::sandboxes) fn told(link: &Link, prompts: &[Value]) {
     message_log::told(&link.sandbox.name, ours.filter_map(fate).collect());
 }
 
-/// The conversation a create's first message is saved for before anything starts there, when it is:
-/// words alone, of a chat whose id its harness takes.
+/// A first message saved here before anything starts in the sandbox.
+pub(super) struct First {
+    pub chat: String,
+    pub conversation: String,
+    /// The create sends it itself, and says what became of it.
+    pub sends: bool,
+}
+
+/// A create's first message, a new manager's brief included, saved before anything starts there,
+/// when it is: words alone, of a chat whose id its harness takes. The chat is the one the create
+/// names, or one of its own when the create itself sends the message.
 pub(super) fn save_first(
     control: &mut dyn Handle,
     link: &Link,
     provider: Option<&str>,
     args: &Value,
-) -> Result<Option<String>> {
-    let (Some(provider), Some(chat)) = (provider, args["chat"].as_str()) else {
+) -> Result<Option<First>> {
+    let Some(provider) = provider else {
         return Ok(None);
     };
     let empty = |field: &Value| field.as_array().is_none_or(Vec::is_empty);
-    let asked = args["save_first"].is_object()
-        && (args["check_only"] == true || args["defer_prompt"] == true)
-        && args["manager"] != true
-        && empty(&args["images"])
-        && empty(&args["save_first"]["files"]);
-    if !asked || link.sandbox.attached || !control.goes_on_with_a_chat()? {
+    let waits = args["check_only"] == true || args["defer_prompt"] == true;
+    let has_first = args["manager"] == true || !text(args, "prompt").is_empty();
+    let sends = !waits && has_first && args["chat"].is_null();
+    let words_alone = empty(&args["images"]) && empty(&args["save_first"]["files"]);
+    let asked = sends || waits && args["save_first"].is_object() && args["chat"].is_string();
+    if !asked || !words_alone || link.sandbox.attached {
         return Ok(None);
     }
+    if !sends && !control.goes_on_with_a_chat()? {
+        return Ok(None);
+    }
+    let chat = match args["chat"].as_str() {
+        Some(chat) => chat.to_owned(),
+        None => vendetta_protocol_rt::process::uuid()?,
+    };
+    let chat = chat.as_str();
     vendetta_agents::agents::session_profiles::check_chat(chat)?;
     let inner = vendetta_protocol::conversation_key("", provider, 0, "", chat);
     let conversation = sandbox_key(&link.sandbox.name, &inner).context("Invalid chat id")?;
-    let saved =
-        control.save_first_for_sandbox(provider, chat, &conversation, text(args, "prompt"))?;
-    Ok(saved.then_some(conversation))
+    let saved = control.save_first_for_sandbox(provider, chat, &conversation, args, waits)?;
+    Ok(saved.then(|| First {
+        chat: chat.to_owned(),
+        conversation,
+        sends,
+    }))
 }
 
 #[cfg(test)]

@@ -291,15 +291,61 @@ impl vendetta_people::people::sandboxes::route::Handle for Control {
         provider: &str,
         chat: &str,
         conversation: &str,
-        words: &str,
+        args: &Value,
+        waits: bool,
     ) -> Result<bool> {
-        conversation::inbox::save_first(
-            self,
-            provider,
-            (chat, conversation),
-            (words, &[], &[]),
-            true,
-        )
+        let words = |field: &str| args[field].as_str();
+        let save = |control: &mut Control, text: &str| {
+            let names = (chat, conversation);
+            conversation::inbox::save_first(control, provider, names, (text, &[], &[]), waits)
+        };
+        if args["manager"] != true {
+            return save(self, words("prompt").unwrap_or_default());
+        }
+        // As its sandbox names the agents, whose own manager may lead it there.
+        let listed = |control: &mut Control, keys: Vec<String>| {
+            let mut listed = control.known(&keys);
+            for agent in &mut listed {
+                if let Some((_, inner)) = vendetta_protocol::sandbox_identity(&agent.key) {
+                    agent.key = inner.to_owned();
+                }
+            }
+            listed
+        };
+        let members = args["members"].as_array().into_iter().flatten();
+        let members = members.filter_map(|key| key.as_str().map(str::to_owned));
+        let members = listed(self, members.collect());
+        let above = self
+            .create_manager(args)?
+            .filter(|_| args["managed_by"].is_string())
+            .filter(|above| vendetta_protocol::sandbox_identity(above).is_some());
+        let above = above.map(|above| (listed(self, vec![above]), true));
+        let project = words("project").unwrap_or_default();
+        self.as_brief(project, &members, words("task"), false, above, save)
+    }
+
+    fn launching_in_sandbox(&self, chat: &str) -> Box<dyn FnOnce()> {
+        let mut launching = conversation::inbox::Launching::of(chat, true);
+        Box::new(move || launching.began())
+    }
+
+    fn first_went_in_sandbox(&mut self, chat: &str, manager: bool, receipt: &mut Value) {
+        let text = |field: &str| receipt[field].as_str().unwrap_or_default();
+        conversation::inbox::soon(text("conversation_key"));
+        let wait = vendetta_protocol::deadline("FIRST_PROMPT", super::handoff::FIRST_PROMPT_WAIT);
+        let went = conversation::inbox::first_went(chat, text("process_key"), wait);
+        let (done, held, error) = match manager {
+            true => ("briefed", "brief_held", "brief_error"),
+            false => ("prompted", "prompt_held", "prompt_error"),
+        };
+        match went {
+            super::handoff::Handoff::Sent => receipt[done] = true.into(),
+            super::handoff::Handoff::Held => receipt[held] = true.into(),
+            super::handoff::Handoff::NotSent(why) => {
+                receipt[done] = false.into();
+                receipt[error] = why.into();
+            }
+        }
     }
 
     fn first_for_sandbox(&mut self, args: &Value) -> Result<Option<Value>> {

@@ -119,6 +119,19 @@ fn told_before(
         .unwrap_or(vendetta_agents::agents::relay::Left::All)
 }
 
+/// What a new manager's brief says was asked: photos alone are the request.
+fn request_of(task: Option<&str>, photos: bool) -> Option<&str> {
+    task.filter(|task| !task.trim().is_empty())
+        .or(photos.then_some("See the photos sent with this."))
+}
+
+/// What Vendetta sends a manager names it only from the `request` in its brief.
+pub(super) fn naming_of(request: Option<&str>) -> vendetta_harness::native::Naming {
+    use vendetta_harness::native::Naming;
+    let request = request.map(str::trim).filter(|request| !request.is_empty());
+    request.map_or(Naming::None, |request| Naming::From(request.to_owned()))
+}
+
 /// `reason` without its full stop, to go on after it.
 pub(super) fn unended(reason: &str) -> &str {
     reason.trim_end_matches('.')
@@ -448,14 +461,7 @@ impl Control {
             };
         }
         let mut quiet = false;
-        self.naming = Some(
-            request
-                .map(str::trim)
-                .filter(|request| !request.is_empty())
-                .map_or(vendetta_harness::native::Naming::None, |request| {
-                    vendetta_harness::native::Naming::From(request.to_owned())
-                }),
-        );
+        self.naming = Some(naming_of(request));
         // The key quiet turns are kept under: the listed conversation's.
         let mut keyed = manager.to_owned();
         let result = self.as_own(own, |control| -> Result<Option<String>> {
@@ -766,6 +772,52 @@ impl Control {
         }
     }
 
+    /// Has `save` save a new manager's brief, as its team is to be, before the manager starts.
+    /// `above` is the manager whose team it joins, and whether it is muted there.
+    pub(super) fn as_brief(
+        &mut self,
+        project: &str,
+        members: &[vendetta_agents::agents::teams::Listed],
+        task: Option<&str>,
+        photos: bool,
+        above: Option<(Vec<vendetta_agents::agents::teams::Listed>, bool)>,
+        save: impl FnOnce(&mut Self, &str) -> Result<bool>,
+    ) -> Result<bool> {
+        let above = above
+            .as_ref()
+            .map(|(listed, muted)| (listed.as_slice(), *muted));
+        let request = request_of(task, photos);
+        let brief = vendetta_agents::agents::teams::brief(project, members, request, above);
+        let before = self.naming.replace(naming_of(task));
+        let saved = self.as_own(Own::ManagerBrief, |control| save(control, &brief));
+        self.naming = before;
+        saved
+    }
+
+    /// Notes that the agent `id` was given `text`, when that is a new manager's brief.
+    pub(super) fn note_briefed(
+        &mut self,
+        id: &str,
+        origin: &vendetta_agents::agents::prompts::Origin,
+        text: &str,
+    ) {
+        if *origin != Own::ManagerBrief.origin() {
+            return;
+        }
+        let Ok((conversation, process)) = self.identity_keys(id) else {
+            return;
+        };
+        let unnamed = vendetta_agents::agents::teams::request_in(text).is_none();
+        let pair = [(process, conversation.clone())];
+        let _ = vendetta_agents::agents::teams::update(|teams| {
+            // Its team is kept under its process until its conversation shows.
+            teams.rename(&pair);
+            teams.mark_briefed(&conversation);
+            teams.set_unnamed(&conversation, unnamed);
+            Ok(())
+        });
+    }
+
     /// A new manager's brief as its team stands now, sent once; marked
     /// briefed once it went.
     pub(super) fn send_brief(
@@ -777,10 +829,7 @@ impl Control {
         images: &[vendetta_media::Image],
     ) -> std::result::Result<(), String> {
         let above = self.above(key);
-        // Photos alone are the request.
-        let request = task
-            .filter(|task| !task.trim().is_empty())
-            .or((!images.is_empty()).then_some("See the photos sent with this."));
+        let request = request_of(task, !images.is_empty());
         let brief = self.listed(members).map(|listed| {
             vendetta_agents::agents::teams::brief(
                 project,
