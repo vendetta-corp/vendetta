@@ -765,7 +765,9 @@ def gate(before):
         selected = [(entry, [f'--tier {tier}']) for entry in config['test'] if entry['paths'] and in_tier(entry)
                     and not (tier == 'deploy' and entry['run'] in quarantined)]
         chosen = {entry['run'] for entry, _ in selected}
-        selected = without_missing([(entry, why) for entry, why in selected if entry.get('within') not in chosen])
+        selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
+        if not args.plan:  # its groups run elsewhere, where the programs are
+            selected = without_missing(selected)
     else:
         selected = [(entry, why) for entry, why in select(paths, config)
                     if (entry['paths'] or set(test_files(entry)) & set(paths)) and in_tier(entry)]
@@ -1216,12 +1218,17 @@ def print_trend():
 
 def rerun(entry, code=None):
     """What runs a check that failed with `code` again: its entry's `rerun` with its flags (--gate,
-    -p PACKAGE), which runs a whole run's failures alone; all of it without one, or when the run was
+    -p PACKAGE, the web e2e's specs and shard), which runs a whole run's failures alone; all of it without one, or when the run was
     stopped at its time limit, with tests it had not reached."""
     whole = entry['run']
     if code == TIMED_OUT:
         return whole
-    return whole.replace(RUST_GATE, f'{RUST_GATE} --failed', 1) if whole.startswith(RUST_GATE) else entry.get('rerun', whole)
+    if whole.startswith(RUST_GATE):
+        return whole.replace(RUST_GATE, f'{RUST_GATE} --failed', 1)
+    if 'rerun' in entry and 'bun run e2e' in whole:
+        # web/scripts/e2e.ts knows a run's failures by its arguments: the specs and the shard it was given.
+        return f'{whole.replace("E2E_IMPACT=1 ", "")} --failed'
+    return entry.get('rerun', whole)
 
 
 def budget(entry):
