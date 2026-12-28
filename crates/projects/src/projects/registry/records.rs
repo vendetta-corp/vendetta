@@ -528,7 +528,14 @@ pub(super) fn merge_from(
                 .filter(|checkout| checkout.place != place || !checkout.worker.is_empty())
                 .cloned()
                 .collect();
-            mine.extend(checkouts);
+            // Where they stood: another place's own merge, or a sync, would
+            // else move its own back, and each of them count as a change.
+            let at = known
+                .checkouts
+                .iter()
+                .position(|checkout| checkout.place == place && checkout.worker.is_empty())
+                .unwrap_or(mine.len());
+            mine.splice(at..at, checkouts);
             mine.truncate(MAX_CHECKOUTS);
             known.checkouts = mine;
         }

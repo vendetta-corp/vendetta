@@ -271,6 +271,68 @@ fn a_sandbox_files_its_checkouts_on_its_place_and_nothing_else() {
     assert!(!merge_in(&state, "lab", &twice, 14).unwrap());
 }
 
+/// Each place's report leaves the others where they stand: a project held in two
+/// sandboxes, or in one and on another worker, changes only as a report does.
+#[test]
+fn reports_and_syncs_in_turns_change_nothing_once_filed() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().canonicalize().unwrap().join("state");
+    let on = |place: &str, worker: &str| Checkout {
+        worker: worker.into(),
+        place: place.into(),
+        path: format!("/s/{place}/api"),
+        seen_ms: 5,
+        state: CheckoutState::Present,
+        worktree: false,
+    };
+    let record = |checkouts: Vec<Checkout>| ProjectRecord {
+        id: "git:https://git.example.dev/o/api".into(),
+        name: "api".into(),
+        checkouts,
+        ..ProjectRecord::default()
+    };
+    let (lab, den) = ([record(vec![on("lab", "")])], [record(vec![on("den", "")])]);
+    assert!(merge_in(&state, "lab", &lab, 1).unwrap());
+    assert!(merge_in(&state, "den", &den, 2).unwrap());
+    for now in 3..8 {
+        assert!(!merge_in(&state, "lab", &lab, now).unwrap(), "lab at {now}");
+        assert!(!merge_in(&state, "den", &den, now).unwrap(), "den at {now}");
+    }
+    // Another worker's checkout beside them, as each sync gives it.
+    let reply = ProjectsSyncReply {
+        me: "alpha".into(),
+        records: vec![ProjectRecord {
+            default_place: "lab".into(),
+            created_ms: 1,
+            ..record(vec![on("beta", "bbbb")])
+        }],
+        places: Vec::new(),
+        trust: Default::default(),
+        bindings: Default::default(),
+        workflows: Default::default(),
+        made: Vec::new(),
+        runs: Vec::new(),
+    };
+    assert!(adopt_in(&state, reply.clone()).unwrap());
+    for now in 9..14 {
+        assert!(!merge_in(&state, "lab", &lab, now).unwrap(), "lab at {now}");
+        assert!(!merge_in(&state, "den", &den, now).unwrap(), "den at {now}");
+        assert!(!adopt_in(&state, reply.clone()).unwrap(), "synced at {now}");
+    }
+    // What a report does change still counts, and stays in its place.
+    let moved = [record(vec![Checkout {
+        path: "/s/lab/moved".into(),
+        ..on("lab", "")
+    }])];
+    assert!(merge_in(&state, "lab", &moved, 15).unwrap());
+    let held: Vec<String> = on_disk(&state).projects[0]
+        .checkouts
+        .iter()
+        .map(|checkout| checkout.path.clone())
+        .collect();
+    assert_eq!(held, ["/s/lab/moved", "/s/den/api", "/s/beta/api"]);
+}
+
 /// `sandbox project add --existing` on a project's checkout moves the project into a
 /// sandbox of its own (#161): the sandbox's own project takes the name
 /// and colour of the record it emptied, which goes, whether the sandbox
