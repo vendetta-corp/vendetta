@@ -18,6 +18,7 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
 - State and runtime record folders stay 0700 (`keep_state_private`, `records_directory`).
 - A new socket exchange ends by one deadline through `vendetta_protocol_rt::bounded` (`Within`, `connect`, `CutOff`): a socket timeout alone restarts on every byte a trickling peer sends.
 - A program with a time limit that may start others runs through `vendetta_protocol_rt::child`: `OwnedChild` ends with this process, `LastingChild` goes on, as a write must. Only `crates/harness/src/probe.rs`, which also stops a scope, ends its group itself.
+- A loop waits for what it acts on, at most `vendetta_protocol_rt::QUIET`: `Client::next_event`, `Kept::wait` or `rest`, which the process being asked to end cuts short, or a `Chime` rung by what changes memory. Never a short sleep that looks at a flag; `wake.idle.*` of the nightly holds the sum.
 - The core and clients name no task plugin; they find the `tasks` service in `services {}`.
 - Threads that serve many connections (`crates/base/src/park.rs`, `conduit.rs`, `link/forward.rs`, `crates/link/src/pipes/`, `src/worker/proxies.rs`) never wait on one reader or client. Write a control connection's frames only through its `Conduit`.
 - Personal Hub: each adapter call starts the hub's program, so `gate.rs` skips passes while what it reads is unchanged (a minute at most).

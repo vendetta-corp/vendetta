@@ -88,7 +88,7 @@ fn watch_list(
             if !listens(&shared) {
                 events = None;
                 last = None;
-                thread::sleep(Duration::from_secs(1));
+                thread::sleep(Duration::from_secs(5));
                 continue;
             }
             if resubscribe(&shared, &mut events, &[topic]).is_none() {
