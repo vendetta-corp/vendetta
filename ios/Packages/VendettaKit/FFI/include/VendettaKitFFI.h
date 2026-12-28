@@ -412,6 +412,11 @@ int8_t uniffi_vendetta_kit_fn_method_chatengine_load_meta(void*_Nonnull ptr, Rus
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_load_older(void*_Nonnull ptr, RustBuffer topic, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_SEND
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_SEND
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_load_send(void*_Nonnull ptr, RustBuffer client_id, RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOADING_OLDER
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOADING_OLDER
 int8_t uniffi_vendetta_kit_fn_method_chatengine_loading_older(void*_Nonnull ptr, RustBuffer topic, RustCallStatus *_Nonnull out_status
@@ -514,7 +519,12 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_save_chat(void*_Nonnull ptr,
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_SAVE_META
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_SAVE_META
-RustBuffer uniffi_vendetta_kit_fn_method_chatengine_save_meta(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_save_meta(void*_Nonnull ptr, RustBuffer epoch, uint64_t seq, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_SAVE_SEND
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_SAVE_SEND
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_save_send(void*_Nonnull ptr, RustBuffer client_id, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_SEARCH_MESSAGES
@@ -5219,6 +5229,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_load_older(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_SEND
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_SEND
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_load_send(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOADING_OLDER
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOADING_OLDER
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_loading_older(void
@@ -5342,6 +5358,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_save_chat(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_SAVE_META
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_SAVE_META
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_save_meta(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_SAVE_SEND
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_SAVE_SEND
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_save_send(void
     
 );
 #endif

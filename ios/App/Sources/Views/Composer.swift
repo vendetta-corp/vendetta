@@ -444,7 +444,8 @@ struct Composer: View {
         let pictures = Mention.photoReferences(text, photos: photos.map(\.number))
         model.send(
             text: text, topic: topic, replyTo: replyTo?.replyID, progressItem: replyItem, attachments: attachments,
-            mentions: .array((mentions.array ?? []) + (pictures.array ?? [])))
+            mentions: .array((mentions.array ?? []) + (pictures.array ?? [])), draft: true)
+        drafting?.cancel()
         text = ""
         mentioned = []
         attachments = []

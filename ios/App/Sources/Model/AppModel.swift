@@ -624,6 +624,8 @@ final class AppModel {
     @ObservationIgnored weak var computers: Computers?
     @ObservationIgnored var session: Session?
     @ObservationIgnored var saveTask: Task<Void, Never>?
+    /// When the first change not saved yet came, by the system's uptime.
+    @ObservationIgnored var unsavedSince: TimeInterval?
     @ObservationIgnored var blobWaiters: [String: [CheckedContinuation<URL?, Never>]] = [:]
     /// Each pending fetch's try, so a reply lost to a reconnect fails it, never a later fetch of the same attachment.
     @ObservationIgnored var fetchTries: [String: Int] = [:]
@@ -820,6 +822,13 @@ final class AppModel {
         self.persistence = persistence
         self.blobs = blobs
         chat = persistence.load() ?? ChatState()
+        // The app ended as these went: the message is in its chat, so not in its message box too.
+        for left in persistence.leftDrafts where (self.drafts[left.chat] ?? "", draftAttached[left.chat] ?? 0) == (left.text, left.files) {
+            self.drafts[left.chat] = nil
+            draftAttached[left.chat] = nil
+            defaults.set(self.drafts, forKey: Self.draftsKey)
+            defaults.set(draftAttached, forKey: Self.draftAttachedKey)
+        }
         tab = startTab()
         shownTab = ShownTab(place: tab, id: tab)
         // A send the app ended before Vendetta answered is no longer on its way:

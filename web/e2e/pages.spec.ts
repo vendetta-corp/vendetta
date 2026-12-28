@@ -1,7 +1,7 @@
 // The web client against the mock endpoint: photos, interactive pages, pins, and page links.
 import { readFileSync } from "node:fs";
 import { expect } from "@playwright/test";
-import { MOCK, chatAtRest, open, pageShown, sentFrames, settled, test } from "./helpers";
+import { MOCK, chatAtRest, online, open, pageShown, sentFrames, settled, test } from "./helpers";
 import { postPage } from "./postPage";
 
 test("opens photos in the viewer and steps through them", async ({ page }) => {
@@ -204,6 +204,8 @@ test.describe("under a finger", () => {
     // One that began on the page is the first it hears of.
     await page.touchscreen.tap(point.x, point.y);
     await expect(button).toHaveText("Approved 1");
+    // The tap gives the page the focus, in its own time where the page runs in a process of its own.
+    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
     expect(await tab()).toBe("IFRAME");
     await page.keyboard.press("Enter");
     await expect(button).toHaveText("Approved 2");
@@ -213,7 +215,12 @@ test.describe("under a finger", () => {
 test("a page's saved state comes back when it is opened again, here and after a reload", async ({ page }) => {
   await open(page, "#/topic/t7");
   const openLog = async () => {
-    await page.locator(".page-card", { hasText: "Training log" }).getByRole("button", { name: "Open full size" }).click();
+    const card = page.locator(".page-card", { hasText: "Training log" });
+    await expect(card).toBeVisible();
+    // Each page in the chat takes its height as it is drawn, which moves the button.
+    await expect(page.locator(".chat__scroll[data-growing], .page-card__loading, .page-card .page-frame__loading")).toHaveCount(0);
+    await chatAtRest(page);
+    await card.getByRole("button", { name: "Open full size" }).click();
     const viewer = page.getByRole("dialog", { name: "Training log" });
     await pageShown(viewer);
     return viewer;
@@ -232,6 +239,7 @@ test("a page's saved state comes back when it is opened again, here and after a 
   frame = viewer.frameLocator("iframe");
   await expect(frame.getByRole("list", { name: "Sets" }).getByRole("listitem")).toHaveText(["1. Squat5 × 80 kg", "2. Bench5 × 80 kg"]);
   await page.reload();
+  await online(page);
   viewer = await openLog();
   await expect(viewer.frameLocator("iframe").getByRole("listitem")).toHaveText(["1. Squat5 × 80 kg", "2. Bench5 × 80 kg"]);
 });

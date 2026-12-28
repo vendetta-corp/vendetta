@@ -5,16 +5,18 @@ import UIKit
 extension AppModel {
     var isOnline: Bool { link == .online }
 
-    /// `held` leaves it unsent in the chat, for the owner to send or drop.
+    /// `held` leaves it unsent in the chat, for the owner to send or drop. `draft`: it is the chat's draft, let go
+    /// as the message is kept.
     func send(
         text: String, topic: String?, replyTo: String? = nil, progressItem: ProgressReply? = nil,
-        attachments: [OutgoingAttachment] = [], mentions: JSON = [], clientId: String = UUID().uuidString, held: Bool = false
+        attachments: [OutgoingAttachment] = [], mentions: JSON = [], clientId: String = UUID().uuidString, held: Bool = false,
+        draft: Bool = false
     ) {
         // What it brings has a sheet of its own and is never a message.
         if attachments.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/read" { return inspect(topic: topic) }
         post(
             text: text, topic: topic, replyTo: replyTo, progressItem: progressItem, attachments: attachments, mentions: mentions,
-            clientId: clientId, held: held)
+            clientId: clientId, held: held, draft: draft)
     }
 
     /// How a message sent from a page ended: Vendetta took it under its ID,
@@ -59,6 +61,7 @@ extension AppModel {
             return clientId
         }
         change { $0.addOutgoing(clientId: clientId, topic: topic, text: words, pageMarks: shown) }
+        keep(clientId)
         var frame: [String: JSON] = [
             "type": "send", "client_id": .string(clientId), "topic": .string(topic), "page_marks": PageMarks.json(pageMarks),
         ]
@@ -104,7 +107,8 @@ extension AppModel {
     private func post(
         text: String, topic: String?, replyTo: String? = nil, progressItem: ProgressReply? = nil,
         attachments: [OutgoingAttachment] = [], mentions: JSON = [],
-        page: (blob: String, title: String)? = nil, clientId: String = UUID().uuidString, held: Bool = false
+        page: (blob: String, title: String)? = nil, clientId: String = UUID().uuidString, held: Bool = false,
+        draft: Bool = false
     ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
@@ -175,8 +179,9 @@ extension AppModel {
         Haptics.send()
         let files = attachments.filter(\.uploads)
         // A page hears at once when it was not sent, and asks again itself.
+        if page == nil { change { $0.keepSend(clientId: clientId, frame: .object(frame)) } }
+        keep(clientId, draft: draft ? .some(topic) : nil)
         if page == nil {
-            change { $0.keepSend(clientId: clientId, frame: .object(frame)) }
             if waits(clientId, files: !files.isEmpty) { return true }
         }
         holdAwake(clientId)
@@ -239,6 +244,7 @@ extension AppModel {
         Haptics.send()
         // What it sends is kept with the marks: here, only that it never went.
         change { $0.keepSend(clientId: clientId, frame: [:]) }
+        keep(clientId)
         if waits(clientId, files: false) { return true }
         holdAwake(clientId)
         sendOwned(.object(frame), clientId: clientId)
@@ -319,6 +325,7 @@ extension AppModel {
     func failLocal(clientId: String, message: String) {
         unanswered[clientId] = nil
         change { $0.failLocal(clientId: clientId, why: message) }
+        keep(clientId)
         Haptics.error()
         letSleep(clientId)
         // A page hears that one nothing confirmed may have gone.
@@ -594,6 +601,7 @@ extension AppModel {
         else { return false }
         let text = message.text
         change { $0.discard(clientId: client) }
+        keep(client)
         toast = Toast(text: "Queued: it goes once the agent is ready.")
         Task { @MainActor in
             if await queue("add", topic: topic, text: text) == false {
@@ -627,6 +635,8 @@ extension AppModel {
         lostUploading.remove(client)
         forgetAttempt(client)
         change { $0.place(clientId: client, in: topic, as: next) }
+        keep(next)
+        keep(client)
         scheduleSave()
         sendWaiting()
         push(.topic(topic))
@@ -648,6 +658,7 @@ extension AppModel {
             saveUploadSends()
         }
         change { $0.discard(clientId: client) }
+        keep(client)
         unanswered[client] = nil
         lostUploading.remove(client)
         forgetAttempt(client)

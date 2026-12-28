@@ -744,6 +744,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func loadOlder(topic: String?)  -> KitReport
     
     /**
+     * Takes what `save_send` gave, after the chats are loaded (`Chat::load_send`).
+     */
+    func loadSend(clientId: String, json: String?)  -> KitReport
+    
+    /**
      * Whether the chat's older messages are on their way.
      */
     func loadingOlder(topic: String?)  -> Bool
@@ -850,7 +855,12 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     /**
      * Everything but the messages, as saved.
      */
-    func saveMeta()  -> String
+    func saveMeta(epoch: String, seq: UInt64)  -> String
+    
+    /**
+     * One of the owner's messages, as saved the moment it changes (`Chat::save_send`).
+     */
+    func saveSend(clientId: String)  -> String?
     
     /**
      * Messages a search finds, ranked: with `scoped`, only `topic`'s chat
@@ -1296,6 +1306,18 @@ open func loadOlder(topic: String?) -> KitReport  {
 }
     
     /**
+     * Takes what `save_send` gave, after the chats are loaded (`Chat::load_send`).
+     */
+open func loadSend(clientId: String, json: String?) -> KitReport  {
+    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_load_send(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),
+        FfiConverterOptionString.lower(json),$0
+    )
+})
+}
+    
+    /**
      * Whether the chat's older messages are on their way.
      */
 open func loadingOlder(topic: String?) -> Bool  {
@@ -1539,9 +1561,22 @@ open func saveChat(key: String) -> String  {
     /**
      * Everything but the messages, as saved.
      */
-open func saveMeta() -> String  {
+open func saveMeta(epoch: String, seq: UInt64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_method_chatengine_save_meta(self.uniffiClonePointer(),$0
+    uniffi_vendetta_kit_fn_method_chatengine_save_meta(self.uniffiClonePointer(),
+        FfiConverterString.lower(epoch),
+        FfiConverterUInt64.lower(seq),$0
+    )
+})
+}
+    
+    /**
+     * One of the owner's messages, as saved the moment it changes (`Chat::save_send`).
+     */
+open func saveSend(clientId: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_save_send(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),$0
     )
 })
 }
@@ -34138,6 +34173,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_load_older() != 31390) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_load_send() != 28629) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_chatengine_loading_older() != 37772) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -34198,7 +34236,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_save_chat() != 42442) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_save_meta() != 36359) {
+    if (uniffi_vendetta_kit_checksum_method_chatengine_save_meta() != 68) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_save_send() != 25018) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_search_messages() != 23143) {
