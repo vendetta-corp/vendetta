@@ -166,6 +166,9 @@ struct MessageRow: View, Equatable {
             if message.receipt == .dropped, model.canResend(message) {
                 Button { model.resendDropped(message) } label: { Label("Resend", systemImage: "arrow.clockwise") }
             }
+            if message.isHeld {
+                Button(role: .destructive) { model.cancelWaiting(message) } label: { Label("Cancel", systemImage: "xmark") }
+            }
             if message.offersSendAgain {
                 Button {
                     if model.mayRunTwice(message) { asking = model.sendAgainNote(message) } else { model.resend(message) }
@@ -250,7 +253,7 @@ struct DeliveryMark: View {
 
     var body: some View {
         // Once Vendetta took it, what the agent did with it says more.
-        if let receipt = message.receipt, [.queued, .delivered, .accepted].contains(message.delivery) {
+        if let receipt = message.receipt, message.isHeld || [.queued, .delivered, .accepted].contains(message.delivery) {
             ReceiptMark(message: message, receipt: receipt)
         } else {
             local

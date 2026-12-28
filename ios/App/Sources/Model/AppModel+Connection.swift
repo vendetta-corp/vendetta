@@ -481,7 +481,8 @@ extension AppModel {
             // cleared if Vendetta had it after all. A link that changes and
             // leaves nothing unconfirmed redraws no view. One still uploading
             // goes on with the next link.
-            let again = Set(unanswered.filter { !$0.value.resent }.keys)
+            // One not written yet ends as it finds no link, and waits (`write`).
+            let again = Set(unanswered.filter { !$0.value.resent || writes[$0.key] != nil }.keys)
             var unconfirmed: [String] = []
             change { state in
                 let failed = state.failingUnconfirmed(except: again.union(uploadTasks.keys).sorted())
@@ -489,7 +490,7 @@ extension AppModel {
                 return failed.changes
             }
             unanswered = unanswered.filter { again.contains($0.key) }
-            for client in again { unanswered[client]?.due = true }
+            for client in again where writes[client] == nil { unanswered[client]?.due = true }
             if !unconfirmed.isEmpty {
                 unconfirmed.forEach(letSleep)
                 updateBadge()
@@ -632,6 +633,8 @@ extension AppModel {
             runAsked()
         }
         if opening != nil && !changes.topics.isEmpty { openCreated() }
+        // A chat back in the list brings its messages that waited for it.
+        if changes.unplaced { sendWaiting() }
         // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
         if events.contains(where: { $0["type"] == "welcome" }) {
             offerFetchesAgain()
@@ -749,6 +752,7 @@ extension AppModel {
             case .connected:
                 // What the last connection carried unanswered goes once more, under its own ID.
                 sendUnansweredAgain()
+                sendWaiting()
                 // Changes made while away are not replayed: a new connection,
                 // with a snapshot or only the missed events, asks again.
                 Task { await refreshProjectFiles() }
@@ -813,7 +817,7 @@ extension AppModel {
     }
 
     /// Sends a message the owner wrote, checking a silent link first.
-    /// Offline, it fails at once as not sent. Written, it waits for
+    /// Offline, it waits for its server (`AppModel+Waiting`). Written, it waits for
     /// Vendetta's answer; if its connection drops first, it goes once more
     /// under its own ID on the next (`sendUnansweredAgain`), with `files`
     /// uploaded again first, and fails as unconfirmed only if that too goes
@@ -829,10 +833,17 @@ extension AppModel {
     private func write(_ clientId: String) {
         guard let frame = unanswered[clientId]?.frame else { return }
         let session = session
-        Task(priority: .userInitiated) { [weak self] in
+        writes[clientId] = Task(priority: .userInitiated) { [weak self] in
             let delivery =
                 await session?.sendChecked(frame) { [weak self] in await self?.went(clientId) } ?? .notSent
-            guard let self, let entry = unanswered[clientId] else { return }
+            guard let self else { return }
+            writes[clientId] = nil
+            guard let entry = unanswered[clientId] else { return }
+            // Nothing left this iPhone: it waits, however long, and goes by itself.
+            if delivery == .notSent, waitForServer(clientId) {
+                // The next link may have come before this one was given up.
+                return sendWaiting()
+            }
             switch delivery {
             case .written:
                 return

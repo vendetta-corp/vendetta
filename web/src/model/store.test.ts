@@ -929,6 +929,16 @@ describe("kept voice notes", () => {
     expect(saved.some((k) => k.clientId === first)).toBe(false);
     expect(removedBlobs).toContain(`local-${first}-0`);
   });
+
+  it("keeps every one that waits for its server", async () => {
+    const { store } = await synced();
+    Object.assign(store, { link: { kind: "waiting" } });
+    for (let i = 0; i < 22; i++) store.send("", "t1", undefined, [note]);
+    const first = store.state.messages.t1.find((m) => m.receipt === "waiting")!.clientId;
+    store.keepVoice("t1", note, "Not sent");
+    expect(keptSaves.at(-1)).toHaveLength(23);
+    expect(removedBlobs).not.toContain(`local-${first}-0`);
+  });
 });
 
 describe("the owner's sends", () => {

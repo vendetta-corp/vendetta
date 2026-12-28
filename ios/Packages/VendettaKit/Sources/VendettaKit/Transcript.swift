@@ -43,6 +43,8 @@ public struct QueuedCard: Codable, Equatable, Sendable, Identifiable {
         case queue
         /// The agent's harness has it: `press` on the message.
         case harness
+        /// It waits on this device for its server.
+        case device
     }
 
     public enum Action: String, Codable, Sendable {

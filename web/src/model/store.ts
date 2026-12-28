@@ -481,7 +481,8 @@ export class AppStore {
       const known = new Set(this.kept.map((k) => k.clientId));
       this.kept = [...saved.filter((k) => !known.has(k.clientId)), ...this.kept];
       this.keptReady = true;
-      this.saveKept();
+      // Bounded with the next one kept: which of them still wait is not known before the chats are read.
+      void keptVoice.save(this.kept);
     });
     // Unsent attachments and kept voice notes live only here: ask the browser not to evict them.
     void persistStorage();

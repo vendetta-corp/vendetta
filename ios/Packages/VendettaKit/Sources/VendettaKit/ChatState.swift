@@ -339,6 +339,36 @@ public struct ChatState: Codable, Equatable, Sendable {
         take(own().wentTo(clientId: clientId))
     }
 
+    /// Keeps the `send` of a message just put in its chat, but for its attachments, until it is written: with its
+    /// server away it waits instead of failing.
+    @discardableResult
+    public mutating func keepSend(clientId: String, frame: JSON) -> Changes {
+        take(own().keepSend(clientId: clientId, frame: frame.serialized()))
+    }
+
+    /// Has a message wait for its server, unless it was written or is not kept (`keepSend`).
+    @discardableResult
+    public mutating func hold(clientId: String) -> Changes { take(own().hold(clientId: clientId)) }
+
+    /// Has a message just written wait behind earlier ones of its chat that wait.
+    @discardableResult
+    public mutating func holdBehind(clientId: String) -> Changes { take(own().holdBehind(clientId: clientId)) }
+
+    /// Has a waiting message say it waits for an earlier one, as the server answers.
+    @discardableResult
+    public mutating func holdNext(clientId: String) -> Changes { take(own().holdNext(clientId: clientId)) }
+
+    /// A message that waited goes now.
+    @discardableResult
+    public mutating func go(clientId: String) -> Changes { take(own().go(clientId: clientId)) }
+
+    /// The messages that wait on this device, in the order written; one whose chat the server doesn't list is not
+    /// among them.
+    public var held: [KitHeld] { engine.engine.held() }
+
+    /// Whether a message waits on this device for its server, in a chat listed or not.
+    public func isHeld(clientId: String) -> Bool { engine.engine.isHeld(clientId: clientId) }
+
     /// Puts one of `unplaced` in the chat the owner picked, where it waits as it did, as the new message `newId`.
     @discardableResult
     public mutating func place(clientId: String, in topic: String, as newId: String) -> Changes {

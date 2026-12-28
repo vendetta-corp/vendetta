@@ -496,10 +496,13 @@ export class SendingSlice {
 
   saveKept(this: AppStore) {
     if (!this.keptReady) return;
-    const { kept, dropped } = boundKept(this.kept, Date.now());
-    this.kept = kept;
+    // One that waits for its server is nowhere else: it stays until it goes or is cancelled.
+    const waits = (id: string) => chat.asideHeld(this.state, id) || chat.held(this.state).some((held) => held.clientId === id);
+    const { dropped } = boundKept(this.kept.filter((note) => !waits(note.clientId)), Date.now());
+    const gone = new Set(dropped);
+    this.kept = this.kept.filter((note) => !gone.has(note));
     for (const note of dropped) for (const id of note.blobs) this.blobs.remove(id);
-    void keptVoice.save(kept);
+    void keptVoice.save(this.kept);
   }
 
   /** Takes a waiting message back: one that waits in this browser is gone, and Vendetta drops one it holds. */

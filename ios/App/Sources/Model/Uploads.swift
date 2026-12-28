@@ -571,6 +571,7 @@ extension AppModel {
             self.uploadProgress[clientId] = nil
             let lost = self.lostUploading.contains(clientId)
             if self.takenMeanwhile(clientId, in: topic) { return }
+            if failure == Self.uploadLimits.dropped, !self.isOnline, self.waitForServer(clientId) { return self.sendWaiting() }
             if let failure {
                 self.toast = Toast(text: failure, isError: true)
                 self.failLocal(clientId: clientId, message: failure)
