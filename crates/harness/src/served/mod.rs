@@ -319,6 +319,10 @@ impl Harness for Served {
         transcripts::session_files(self.transcripts()?, session)
     }
 
+    fn project_files(&self, project: &ProjectRef) -> Result<Option<ProjectFiles>> {
+        Ok(transcripts::project_files(self.transcripts()?, project))
+    }
+
     fn said_since(&self, since: &SaidSince) -> Result<bool> {
         transcripts::said_since(self.transcripts()?, since)
     }
