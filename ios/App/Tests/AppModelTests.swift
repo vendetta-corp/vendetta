@@ -1687,10 +1687,19 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(unmuted)
         XCTAssertGreaterThan(model.state.unread("t-running"), 0)
         XCTAssertEqual(model.state.totalUnread, unmutedUnread + model.state.unread("t-running"))
+        // Every event brings the badge up to date: from the counts held, never by counting messages again.
+        KitCalls.counting = true
+        defer { KitCalls.counting = false }
+        let before = KitCalls.count
+        let badge = model.unreadCount
+        XCTAssertEqual(KitCalls.count, before)
+        KitCalls.counting = false
+        XCTAssertEqual(badge, model.state.totalUnread)
         XCTAssertTrue(model.muting.isEmpty)
         await model.setMuted(topic: "t-coach", true)
         let muted = await wait { model.state.topics["t-coach"]?.muted == true }
         XCTAssertTrue(muted)
+        XCTAssertEqual(model.unreadCount, model.state.totalUnread)
         await model.setMuted(topic: "t-coach", false)
         await model.setMuted(topic: "t-running", true)
     }
