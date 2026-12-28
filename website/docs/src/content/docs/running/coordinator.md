@@ -154,8 +154,10 @@ An app connects to the host it was paired with; the [chooser](/using/chooser/#ch
 the coordinator, or to the one you pick. Paired with the coordinator, it shows
 every worker's chats live. It stays there until you choose another computer, in the
 [iPhone app](/using/apps/#which-computer-the-iphone-app-is-on) or the [web app](/using/apps/#web-app).
-Paired with one worker, it stays there, and works in every worker's chats all the same
-while that worker is linked. A chat whose worker can't be reached stays listed, marked
+Paired with one worker, it stays there and shows that worker alone: its agents, those in
+its sandboxes and of the people on it, its projects, timers, alerts and approvals. Agents
+start only there. Chats of other workers' agents kept there are hidden, not deleted. On the
+coordinator, a chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read. When that worker's
 Vendetta is older than the coordinator's, the chat says that it needs the update.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once

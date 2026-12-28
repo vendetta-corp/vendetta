@@ -42,8 +42,9 @@ fn a_workers_own_app_is_answered_with_its_own_alone() {
     let coordinator = Coordinator::start("");
     let a = Worker::with_tmux("a", Some(&forge), |_| toml);
     let b = Worker::with_tmux("b", Some(&forge), |_| String::new());
-    a.join(&coordinator, "a");
+    // The first is the Master's, where a timer that names no place runs.
     let b_id = b.join(&coordinator, "b");
+    let a_id = a.join(&coordinator, "a");
     for (worker, url, name) in [(&a, &urls[0], "here"), (&b, &urls[1], "there")] {
         let checkout = worker.0.dir.join(name);
         forge.clone(url, &checkout);
@@ -131,10 +132,7 @@ fn a_workers_own_app_is_answered_with_its_own_alone() {
     let inner = conversation_key("boot", "fixture", 7, "11", "session");
     let theirs = worker_key(&b_id, &inner).unwrap();
     for (method, args) in [
-        (
-            "send_prompt",
-            json!({"conversation_key": theirs, "text": "hello"}),
-        ),
+        ("send_message", json!({"id": theirs, "text": "hello"})),
         ("list_history", json!({"conversation_keys": [theirs]})),
         (
             "create_agent",
@@ -164,7 +162,9 @@ fn a_workers_own_app_is_answered_with_its_own_alone() {
         },
         || {
             let listed = call("list_schedules", json!({}));
-            (ids(&listed, "schedules", "/schedule/id") == ["on-a", "unplaced"]).then_some(())
+            let mut records = listed["schedules"].as_array()?.iter();
+            let unplaced = records.find(|one| one["schedule"]["id"] == "unplaced")?;
+            (unplaced["target"]["worker"] == a_id.as_str()).then_some(())
         },
     );
     // Another caller still sees every one.

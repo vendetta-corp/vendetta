@@ -203,7 +203,6 @@ fn a_chat_of_an_agent_a_workers_own_app_does_not_show_stays_as_it_is() {
             let mut h = harness.lock();
             h.away_from_worker = false;
             h.own_alone = own_alone;
-            h.calls.clear();
             h.agents.clear();
             h.deleted.insert(on_b());
         }
@@ -224,11 +223,6 @@ fn a_chat_of_an_agent_a_workers_own_app_does_not_show_stays_as_it_is() {
         router.undeletable.clear();
         let _ = router.tick();
         assert_eq!(router.state.topics[0].deleted, !own_alone);
-        let asked = harness.lock().calls.clone();
-        let asked = asked
-            .iter()
-            .any(|(name, args)| name == "list_history" && args.to_string().contains(B));
-        assert_eq!(asked, !own_alone, "its worker is asked of it");
     }
 }
 
