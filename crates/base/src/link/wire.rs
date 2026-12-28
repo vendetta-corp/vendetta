@@ -178,6 +178,16 @@ pub enum Own {
     Agents(super::agents::Told),
     /// Coordinator to worker: its next `agents` line is to be the whole list.
     AgentsAgain {},
+    /// Worker to coordinator: another of its lists, by the method that answers
+    /// it, only the rows that changed ([`super::lists`]).
+    List {
+        list: String,
+        told: super::agents::Told,
+    },
+    /// Coordinator to worker: that list's next line is to be the whole list.
+    ListAgain {
+        list: String,
+    },
 }
 
 pub type Line = vendetta_link::Line<Own>;

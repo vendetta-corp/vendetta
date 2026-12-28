@@ -588,7 +588,7 @@ fn numbered(mut local: Value, method: &str, list: &str) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, method, &json!({})) {
-        for mut entry in joins::numbered(&id, list, &result) {
+        for mut entry in joins::numbered(&id, list, &result, false) {
             // Set there for an agent of this worker's.
             if let Some(own) = entry["conversation_key"].as_str().and_then(own_key) {
                 entry["conversation_key"] = json!(own);
@@ -608,7 +608,7 @@ pub fn live(mut local: Value) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, "live", &json!({})) {
-        added.extend(joins::activities(&id, &result));
+        added.extend(joins::activities(&id, &result, false));
     }
     extend(&mut local, "activities", added);
     local

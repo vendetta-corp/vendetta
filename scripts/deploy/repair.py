@@ -5,9 +5,9 @@
     repair.py --try     whether it runs here; changes nothing
     repair.py --look    whether going back is free, while all runs; changes nothing
 
-It takes out four things, each file copied beside itself first: of the chats' files `owed`, the ids of messages on
+It takes out five things, each file copied beside itself first: of the chats' files `owed`, the ids of messages on
 their way to their computer, the open cards that stand for several computers (a change to `agents_may` then waits for
-`vendetta owner confirm` on each, and shared launch settings are not known there), and `kept` of a stop or deletion under way, which the version before ends as asked without it; and `removed` of computers
+`vendetta owner confirm` on each, and shared launch settings are not known there), and `kept` of a stop or deletion under way, which the version before ends as asked without it; `unseen`, what asked something and may not have arrived, with what counts it as told, so that the version before asks it anew; and `removed` of computers
 the owner took from the coordinator. In the message log, which is too large to copy, a new chat's first message that
 its agent never got is marked as not sent: the version before would keep it waiting for ever. A chat that has no other trace of such a message is marked, so that the version
 before says there that it may not have arrived. A new field gets its rule here: only what it means tells whether it
@@ -96,12 +96,27 @@ def kept_ends(value):
     return [topic for topic in objects(value.get("topics")) if isinstance(topic.get("pending"), dict) and "kept" in topic["pending"]]
 
 
+def ask_anew(value):
+    """Forgets that each question, dialog and approval in `unseen` was told: the version before tells it as new."""
+    for one in objects(value.get("unseen")):
+        for topic in objects(value.get("topics")):
+            if topic.get("destination") != one.get("destination"):
+                continue
+            if one.get("ask") == "question":
+                topic["question_id"], topic["question_pending"] = None, False
+            elif one.get("ask") == "dialog":
+                topic.pop("dialog", None)
+            elif one.get("ask") == "approval" and one.get("id") == "":  # one with an id has a card, noted once it arrived
+                topic["state"] = None
+
+
 def taken_out(path, value):
     """What of a chats file the version before can't read: how many of each, and in which chats."""
     titles = {written(topic.get("destination")): topic.get("title") or topic.get("name") for topic in objects(value.get("topics"))}
     whose = f" of {person(path)}'s" if person(path) else ""
     owed, found = value.get("owed"), []
     for count, what, all_of in ((len(owed) if isinstance(owed, list) else "unreadable", "messages on their way", objects(owed) if "owed" in value else None),
+                                (len(objects(value.get("unseen"))), "marks of what asked something and may not have arrived (it is asked anew)", objects(value.get("unseen")) if "unseen" in value else None),
                                 (len(open_cards(value)), "open cards for several computers (a change to `agents_may` then waits for `vendetta owner confirm` on each, and shared launch settings are not known there)", open_cards(value) or None),
                                 (len(kept_ends(value)), "`kept` marks of stops or deletions under way", kept_ends(value) or None)):
         if all_of is not None:
@@ -172,6 +187,8 @@ def repair_chats(path, stamp):
     except Exception as error:  # the file opens all the same
         print(f"  not every chat says that a message may not have arrived: {why(error)}")
     value.pop("owed", None)
+    ask_anew(value)
+    value.pop("unseen", None)
     for topic in kept_ends(value):
         del topic["pending"]["kept"]
     if cards := open_cards(value):
