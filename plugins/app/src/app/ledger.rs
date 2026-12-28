@@ -11,6 +11,10 @@
 //! (`Lost`): the device that sent it hears so (`lost`), and the same send
 //! again runs. One the router took and its agent's worker never got is lost
 //! the same way, as the router says.
+//!
+//! What it has forgotten it can't tell from what never came: a send first
+//! written before then, by the `ago_ms` it says, may have arrived
+//! (`may_have_arrived`), and runs only as the owner sends it again.
 use super::*;
 
 /// The most commands kept, newest last, and how long one is.

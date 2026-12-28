@@ -197,9 +197,8 @@ export class ServersSlice {
         } catch {
           this.failLocal(id, UNREADABLE);
         }
-        const after = chat.findLocal(this.state, id);
-        // Not even written: this link is ending, or another has just come.
-        if (after && chat.isHeld(after)) await new Promise((resolve) => setTimeout(resolve, 1000));
+        // Not even written, or into a link that ended: this one is ending, or another has just come.
+        if (chat.held(this.state).some((held) => held.clientId === id)) await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     } finally {
       this.waitingChats.delete(topic);

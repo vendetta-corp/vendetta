@@ -93,7 +93,7 @@ test("a send on a link silent past 15 s goes on a fresh one, once", async ({ pag
   await expect(mine(page, "Still with me?")).toHaveCount(1);
 });
 
-test("a send whose link died after it went goes again once on the next, and asks Send this again? when that goes unanswered too", async ({ page }) => {
+test("a send whose link died after it went goes on each next one, and asks Send this again? once Vendetta can't say whether it arrived", async ({ page }) => {
   await open(page, "#/topic/t4");
   // The sends reach Vendetta and go unanswered, on this connection and the next.
   await link("deaf");
@@ -107,15 +107,20 @@ test("a send whose link died after it went goes again once on the next, and asks
   expect(unread.slice(2)).toEqual(unread.slice(0, 2));
   const first = mine(page, "First thought");
   await expect(first.locator(".failed-mark")).toHaveCount(0);
+  // And again on the one after; Vendetta forgot what it took by then.
+  await fetch(`${MOCK}/lost?forget`);
+  await link("drop");
+  await expect.poll(async () => (await link()).unread.length, { timeout: 15_000 }).toBe(6);
+  await expect(first.locator(".failed-mark")).toHaveCount(0);
+  await link("clear");
   await link("drop");
   await expect(first.locator(".failed-mark")).toContainText("Not confirmed", { timeout: 20_000 });
   await expect(mine(page, "Second thought").locator(".failed-mark")).toContainText("Not confirmed");
-  // Nothing goes a third time on its own.
   await online(page);
-  expect((await link("clear")).unread).toHaveLength(4);
+  const { heard } = await link();
   await first.locator(".failed-mark").click();
   const ask = page.getByRole("dialog", { name: "Send this again?" });
-  await expect(ask).toContainText("Sending it again is safe: if Vendetta already has it, it runs once.");
+  await expect(ask).toContainText("Check the chat first: sent again, it may run twice.");
   if (SHOTS) {
     // Once it has faded in.
     await settled(page);
@@ -132,7 +137,7 @@ test("a send whose link died after it went goes again once on the next, and asks
   await page.getByRole("dialog", { name: "Send this again?" }).getByRole("button", { name: "Send again" }).click();
   await expect(second.locator(".receipt")).toHaveText("Read");
   await expect(second).toHaveCount(1);
-  expect((await link()).heard).toHaveLength(1);
+  expect((await link()).heard).toEqual([...heard, unread[1]]);
 });
 
 test("the chat list says the link is down, at phone width too", async ({ page }) => {
