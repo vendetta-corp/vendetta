@@ -701,28 +701,52 @@ struct LaunchChoice<Items: View>: View {
         Menu {
             items
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(Quiet.Fonts.meta)
-                    .foregroundStyle(Quiet.muted)
-                HStack(spacing: 4) {
-                    if let provider, !provider.isEmpty { ProviderIcon(provider: provider, size: 14).accessibilityHidden(true) }
-                    Text(value).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Quiet.muted)
-                }
-                .font(Quiet.Fonts.rowTitle)
-                .foregroundStyle(Quiet.ink)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(Rectangle())
+            LaunchChoiceWords(title: title, value: value, provider: provider)
         }
         .accessibilityLabel(title)
         .accessibilityValue(value)
         .accessibilityIdentifier(id)
+    }
+}
+
+private struct LaunchChoiceWords: View {
+    var title: String
+    var value: String
+    var provider: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(Quiet.Fonts.meta)
+                .foregroundStyle(Quiet.muted)
+            HStack(spacing: 4) {
+                if let provider, !provider.isEmpty { ProviderIcon(provider: provider, size: 14).accessibilityHidden(true) }
+                Text(value).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Quiet.muted)
+            }
+            .font(Quiet.Fonts.rowTitle)
+            .foregroundStyle(Quiet.ink)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(Rectangle())
+    }
+}
+
+/// The same, over a sheet that its agent's work draws again: the open menu stays as it is.
+private struct SteadyChoice: View {
+    var title: String
+    var value: String
+    var id: String
+    var items: () -> [UIMenuElement]
+
+    var body: some View {
+        LaunchChoiceWords(title: title, value: value)
+            .accessibilityHidden(true)
+            .overlay { MenuAsOpened(label: title, hint: "", identifier: id, value: value, items: items) }
     }
 }
 
@@ -764,17 +788,11 @@ struct ModelChoice: View {
 
     var body: some View {
         let unset = LaunchPick.defaultLabel(fallback)
-        LaunchChoice(title: title, value: model.map(choices.name) ?? unset, id: id) {
-            Picker(title, selection: $model) {
-                Text(unset).tag(String?.none)
-                ForEach(choices.models, id: \.id) { Text($0.name).tag(Optional($0.id)) }
-                if let typed = model, !choices.suggests(typed) {
-                    Text(choices.name(typed)).tag(Optional(typed))
-                }
-            }
-            Button(action: other) {
-                Label("Other…", systemImage: "keyboard")
-            }
+        SteadyChoice(title: title, value: model.map(choices.name) ?? unset, id: id) {
+            var offered: [(String, String?)] = [(unset, nil)] + choices.models.map { ($0.name, $0.id) }
+            if let typed = model, !choices.suggests(typed) { offered.append((choices.name(typed), typed)) }
+            let picks = offered.map { name, id in UIAction(title: name, state: model == id ? .on : .off) { _ in model = id } }
+            return [UIMenu(options: .displayInline, children: picks), UIAction("Other…", symbol: "keyboard", run: other)]
         }
     }
 }
@@ -790,10 +808,9 @@ struct EffortChoice: View {
 
     var body: some View {
         let unset = LaunchPick.defaultLabel(fallback)
-        LaunchChoice(title: title, value: effort ?? unset, id: id) {
-            Picker(title, selection: $effort) {
-                Text(unset).tag(String?.none)
-                ForEach(choices.efforts, id: \.self) { Text($0).tag(Optional($0)) }
+        SteadyChoice(title: title, value: effort ?? unset, id: id) {
+            ([(unset, nil)] + choices.efforts.map { ($0, $0) }).map { (name: String, id: String?) in
+                UIAction(title: name, state: effort == id ? .on : .off) { _ in effort = id }
             }
         }
     }
