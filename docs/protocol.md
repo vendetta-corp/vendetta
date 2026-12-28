@@ -2589,7 +2589,7 @@ and its own methods below, and refuses the rest.
 | `list_releases {}` | the owner, on the coordinator | `{releases: [manifest]}`, the newest two per triple. |
 | `rollout_start {revision}` | the owner, on the coordinator | Starts a [rollout](#rollouts): the rollout. |
 | `rollout_status {}` | any, on the coordinator | `{rollout?}`, the current or last. |
-| `coordinator_compare {}` | the owner, on the coordinator | `vendetta coordinator compare`: how the lists the coordinator joins itself differ from the answers one worker gives for the fleet, as counts, keys, and field names, with no title or message. Refused `busy:` while the coordinator is loaded or another runs. |
+| `coordinator_compare {}` | the owner, on the coordinator | `vendetta coordinator compare`: how the lists the coordinator joins itself differ from the answers one worker gives for the fleet, as counts, keys, and field names, with no title or message. `told` says how many lines and rows each linked worker told its lists in. Refused `busy:` while another runs. |
 
 A worker `id` is 16 lowercase hex digits. Every key a coordinator reports of a worker is
 wrapped as that worker's, as a host wraps a sandbox's:
@@ -2613,7 +2613,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-A link speaks link protocol 6 to 10 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
+A link speaks link protocol 6 to 11 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
 that range is refused. Calls between workers go over 8 and newer alone (`CALLS_PROTOCOL`): a worker that
 speaks an older one is linked for its update.
 
@@ -2690,11 +2690,20 @@ A worker tells the coordinator its live agents, only those that changed (from li
 one that speaks less is named with an `error` that it needs the update): `{"agents": {seq,
 whole?, changed?: [[number, agent]], gone?: [number], sum?}}`. The first line on a link is `whole`;
 each later one has the `seq` after the last, and `sum`, of the whole list, comes once a minute.
-`agent` is as `list_agents` gives it without its `id`, and `number` names it on this link. A change
+`agent` is as `list_agents` gives it without its `id`, and `number` names it on this link. A line past
+64 KiB goes in parts from link protocol 11, `more` on all but the last, taken with the last. A change
 goes at once, those within 500 ms of it together. The coordinator answers a missed line or another
 sum `{"agents_again": {}}`: the next line is whole. It sends the other workers an `agents` event
 only when a list changed. A linked worker none of whose lines it could take for 150 s, as one that
 cannot read its own list, is named with an `error` until the next.
+
+From link protocol 11 the worker's `list_agents` for these lines, and only here, holds the agents
+of people who share with it too; `fleet_list` leaves them out. It then tells the lists the
+coordinator joins itself the same way, as `{"list": {list, told}}`, with `list` the method that
+answers it (`list_history`, `overview`, `list_projects`, `project_files`, `alerts`, `agent_notes`,
+`live`, `notifications`) and `told` a line as above. A row is an entry with the field it is in as
+`@in`, or the rest of the answer as `{"@rest": answer}`. The coordinator asks for a whole one with
+`{"list_again": {list}}`.
 
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the
