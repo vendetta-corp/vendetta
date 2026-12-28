@@ -221,14 +221,14 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         ("log_anew", json!({})),
         ("log_at", json!({})),
         ("log_copy", json!({"changes": {}})),
-        ("log_copy_of", json!({"worker": a.id, "chat": "one"})),
+        ("log_copy_of", json!({"conversation": "one"})),
         (
             "log_copy_part",
-            json!({"worker": a.id, "chat": "one", "name": "a", "from": 0}),
+            json!({"conversation": "one", "name": "a", "from": 0}),
         ),
         (
             "log_copy_pieces",
-            json!({"worker": a.id, "chat": "one", "name": "a"}),
+            json!({"conversation": "one", "name": "a"}),
         ),
         ("log_delete", json!({"gone": []})),
         ("log_file", json!({"hash": "0", "offset": 0, "data": null})),

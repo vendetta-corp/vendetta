@@ -21,13 +21,13 @@ fn owner(tmux: &std::path::Path) -> Control {
 
 /// Writes to each of these past chats of `worker`, whose message waits after one try to start it.
 fn written(worker: &Worker, sessions: &[&str]) {
-    let entry = |session: &&str| {
-        json!({"provider": BRIDGED, "session_id": session, "pid": 1, "process_start": session,
+    let entry = |(pid, session): (u32, &&str)| {
+        json!({"provider": BRIDGED, "session_id": session, "pid": pid, "process_start": "1",
             "boot": "before", "server": "", "pane": "", "tmux_session": "p", "project": "p",
             "title": session, "cwd": "/", "state": "idle", "tab": "", "first_ms": 1,
             "updated_ms": chrono::Utc::now().timestamp_millis()})
     };
-    let entries: Vec<Value> = sessions.iter().map(entry).collect();
+    let entries: Vec<Value> = (1..).zip(sessions).map(entry).collect();
     worker.0.run(|| {
         std::fs::create_dir_all(history::directory()).unwrap();
         let journal = history::directory().join("journal.json");
@@ -81,6 +81,22 @@ fn ask(worker: &Worker, method: &str, params: Value) -> Result<Value> {
     })
 }
 
+/// Waits until the coordinator has a copy of `chat`, of which it can't tell whether it is whole, as
+/// these harnesses do not say: how the owner has it moved all the same.
+fn copied(by: &Worker, chat: &str, to: &str, term: i64) -> Value {
+    let mut asked = json!({"chat": chat, "to": to, "term": term});
+    wait(
+        || "its copy is there".into(),
+        || {
+            let error = ask(by, "home_move", asked.clone()).unwrap_err();
+            let error = format!("{error:#}");
+            error.contains("copy_unclear: ").then_some(())
+        },
+    );
+    asked["knowing"] = "copy_unclear".into();
+    asked
+}
+
 fn refused(answer: Result<Value>) {
     let error = format!("{:#}", answer.unwrap_err());
     assert!(error.contains("chat_moved"), "{error}");
@@ -101,11 +117,14 @@ fn a_computer_that_was_off_gives_nothing_to_a_chat_that_moved() {
     // The first to be tried is the one that moves.
     written(&a, &["moved", "stays"]);
 
-    let next = a.0.leave(&[]).unwrap();
     let chat = vendetta_protocol::worker_key(&a_id, &key("moved")).unwrap();
-    let moved = json!({"chat": chat, "to": b_id, "term": 1});
-    let home = ask(&b, "home_move", moved).unwrap();
-    assert_eq!(home["term"], 2, "{home}");
+    let knowing = copied(&b, &chat, &b_id, 1);
+    let next = a.0.leave(&[]).unwrap();
+    let home = ask(&b, "home_move", knowing).unwrap();
+    assert_eq!(
+        (&home["term"], &home["state"]),
+        (&json!(2), &json!("moving"))
+    );
     coordinator.cut();
     back(&mut a, next);
     // It can't know of either, and looks at them all the same: 100 ms apart, and at each change.
@@ -136,20 +155,19 @@ fn a_computer_that_was_off_gives_nothing_to_a_chat_that_moved() {
     a.call("list_agents", json!({}));
     assert_eq!(tries(&a, "moved"), (inbox::State::Waiting, 1));
 
-    // Moved back, it goes on here with what waited, once this one has it.
+    // Given up, it goes on here with what waited.
     coordinator.restore();
     let back = json!({"chat": chat, "to": a_id, "term": 2});
     let back = wait(
         || "it is linked again".into(),
         || ask(&b, "home_move", back.clone()).ok(),
     );
-    let settle = json!({"conversation": key("moved"), "term": back["term"]});
-    assert!(ask(&b, "home_settle", settle.clone()).is_err());
-    assert_eq!(tries(&a, "moved"), (inbox::State::Waiting, 1));
-    wait(
-        || "this one says that it has it".into(),
-        || ask(&a, "home_settle", settle.clone()).ok(),
+    assert_eq!(
+        (&back["term"], &back["state"]),
+        (&json!(3), &json!("settled"))
     );
+    let late = json!({"conversation": key("moved"), "term": 2});
+    refused(ask(&b, "home_settle", late));
     tried_on(&a, "moved");
 }
 
@@ -178,12 +196,7 @@ fn a_chat_that_moved_is_neither_written_to_nor_started_where_it_was() {
     let (moved, there) = agent(&a, "moved");
     let (stays, here) = agent(&a, "stays");
     let chat = vendetta_protocol::worker_key(&a_id, &there).unwrap();
-    ask(
-        &b,
-        "home_move",
-        json!({"chat": chat, "to": b_id, "term": 1}),
-    )
-    .unwrap();
+    ask(&b, "home_move", copied(&b, &chat, &b_id, 1)).unwrap();
     wait(
         || "it hears of it".into(),
         || {
@@ -212,4 +225,79 @@ fn a_chat_that_moved_is_neither_written_to_nor_started_where_it_was() {
     resume(&here).unwrap();
     wait(|| "the other goes on".into(), || live(&a, &here));
     assert!(live(&a, &there).is_none());
+}
+
+/// What `worker` fetched of chats that move to it.
+fn fetched(worker: &Worker) -> usize {
+    let folders = std::fs::read_dir(worker.state().join("moves"));
+    folders.map_or(0, |folders| folders.count())
+}
+
+/// Its computer may be off: what the other gets is the coordinator's copy, as long as it moves.
+#[test]
+fn only_the_computer_a_chat_moves_to_gets_its_copy_and_keeps_it_no_longer() {
+    use vendetta_agents::agents::{homes, message_log::fetch::OWN};
+    let coordinator = Coordinator::start("");
+    let [a, b, c] = ["a", "b", "c"].map(|name| Worker::start(name, ""));
+    let [a_id, b_id, _] =
+        [(&a, "a"), (&b, "b"), (&c, "c")].map(|(w, name)| w.join(&coordinator, name));
+    let (agent, own) = super::message_logs::agent(&a, "one", "said-at-a");
+    let chat = vendetta_protocol::worker_key(&a_id, &own).unwrap();
+    super::message_logs::Copies(&coordinator).transcripts(&a, &a_id, &["said-at-a"]);
+    let fetch = |worker: &Worker| {
+        (worker.0).run(|| {
+            let mut ask = |method: &str, params: Value| {
+                vendetta_base::link::ask_coordinator(method, params, Duration::from_secs(20))
+            };
+            let (place, whole) = homes::fetch(&mut ask, &own)?;
+            assert!(!whole.files.is_empty() && !whole.is_whole());
+            let texts = whole.files.iter().map(|file| {
+                std::fs::read_to_string(place.path().join(OWN).join(&file.name)).unwrap()
+            });
+            Ok(texts.collect::<String>())
+        })
+    };
+    let of = json!({"conversation": own});
+    for worker in [&a, &b, &c] {
+        refused(ask(worker, "log_copy_of", of.clone()));
+        refused(fetch(worker).map(Value::from));
+    }
+
+    let mut asked = copied(&b, &chat, &b_id, 1);
+    let mut moves = || {
+        let home = ask(&b, "home_move", asked.clone()).unwrap();
+        asked["term"] = json!(home["term"].as_i64().unwrap() + 1);
+        let text = wait(|| "b fetches it".into(), || fetch(&b).ok());
+        assert!(text.contains("said-at-a"), "{text}");
+        assert_eq!(fetched(&b), 1);
+        for worker in [&a, &c] {
+            for method in ["log_copy_of", "log_copy_pieces", "log_copy_part"] {
+                refused(ask(worker, method, of.clone()));
+            }
+        }
+        home["term"].clone()
+    };
+    let over = |why: &str| {
+        wait(
+            || format!("{why}: b has {} of it", fetched(&b)),
+            || (fetched(&b) == 0).then_some(()),
+        );
+        refused(ask(&b, "log_copy_of", of.clone()));
+        refused(fetch(&b).map(Value::from));
+    };
+    let term = moves();
+    ask(
+        &c,
+        "home_move",
+        json!({"chat": chat, "to": a_id, "term": term}),
+    )
+    .unwrap();
+    over("given up");
+
+    moves();
+    agent.kill();
+    gone(&[(&a, &own)]);
+    let deleted = a.owner("delete_agent", json!({"agent": own, "exited": true}));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    over("deleted");
 }

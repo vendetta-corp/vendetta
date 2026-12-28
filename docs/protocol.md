@@ -2879,17 +2879,39 @@ in it; the file ends there, so what was after `from` goes. `modified` comes with
 with `log_session_looked {chat, files, left_out}`, answered `{taken}`: how many it has, shared ones too, and how
 many of them the copy has not whole, as one that could not be read.
 
-Another of the owner's own workers gets a chat's copy, for the chat to go on there. `log_copy_of
-{worker, chat}` answers `{copy}`, null where `worker`'s copy has no such chat, else `{files, folder,
-shared, missing, left_out}`: its own files, the project's folder it names and the files there, each as in
+The worker a chat [moves](#chats-that-moved) to gets its copy, that of the worker it leaves, while the move goes on;
+any other is refused `chat_moved`. `log_copy_of {conversation}` answers `{copy}`, null where there is none, else
+`{files, folder, shared, missing, left_out}`: its own files, the project's folder it names and the files there, each as in
 `log_session_at`, and the numbers of the messages and replies the log has after the last one in the
 transcript, null where that cannot be told. A message that waits, or was given and not read yet, has no number
 and is never in `missing`. `left_out` is how many files were not there whole at its worker's last look, null
 where that worker does not say. The copy is whole when each file has its `modified`, `missing` is empty, and
-`left_out` is 0. `log_copy_pieces {worker, chat, folder?, name}` answers as
-`log_session_pieces` does. `log_copy_part {worker, chat, folder?, name, from}` answers `{pieces, data}`: the
+`left_out` is 0. `log_copy_pieces {conversation, folder?, name}` answers as
+`log_session_pieces` does. `log_copy_part {conversation, folder?, name, from}` answers `{pieces, data}`: the
 pieces from `from` on, up to 512 KiB of them, `data` each one's gzip after the other in base64; none at the
 file's end, and `pieces` null where no piece starts at `from`.
+
+#### Chats that moved
+
+The coordinator keeps where each conversation lives that moved to another of the owner's own workers; one with no record
+lives where its key says. A record is `{conversation, home, term, state, past}`: its key without a worker's, the worker it
+lives at or moves to, one more with every change of that, `moving` or `settled`, and the workers it lived at before.
+
+`home_move {chat, to, term, knowing?}` has `chat`, a worker's conversation key, move to worker `to`, and answers the record.
+`term` is the one the caller knows, 1 with no record: with an older one it is refused `chat_moved`, but for the same move
+asked again. Both workers must be the owner's own and have linked with link protocol 14 last, else `worker_unreachable`. The
+copy is looked at before anybody hears of the move: one that surely lacks files or messages is refused `copy_lacks`, saying
+how many, and one of which it can't be told `copy_unclear`. With that code as `knowing`, the owner having been told, it moves
+all the same. While it moves, nobody writes to it. Back to the worker it leaves gives the move up, and it lives there again at
+once; a third is refused. `home_settle {conversation, term}` is the new home's word that it has all of it. A chat deleted at
+the worker it leaves moves no more.
+
+A worker is told the records of the chats it has or had, before anything else on a link and at each change, as `shared` with
+`store: "homes"`. What waits there for a chat that lives elsewhere is given to nobody; to write to it, or to resume it, is
+refused `chat_moved`, and its managers hear nothing of it from there. A worker just started or linked may not have heard yet:
+messages it took before then, and scheduled runs that go on with a conversation, wait for the coordinator's word, a minute at
+most (`coordinator_status`'s `awaits_homes_ms`). What a worker fetched is removed once the chat lives there, or moves there no
+more.
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;

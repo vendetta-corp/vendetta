@@ -448,6 +448,7 @@ pub(super) fn ask(coordinator: &Coordinator, asked: &DeleteAgent) -> Result<Dele
     let enrolled = || coordinator.registry.is_owner_worker(worker);
     let now = super::now_ms();
     let kept = (coordinator.deletions).ask(&asked.agent, asked.exited, now, enrolled)?;
+    coordinator.homes.deleted(agent, worker)?;
     Ok(DeletionAsked {
         computer: coordinator.registry.name(worker),
         ..kept

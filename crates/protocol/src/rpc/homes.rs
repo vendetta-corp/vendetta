@@ -38,7 +38,20 @@ impl ChatHome {
     }
 }
 
-/// `home_move {chat, to, term}`: `chat` is to live at worker `to`.
+/// What the refusals of a move start with whose copy lacks something, or may: the owner is told
+/// which, and may have it moved all the same.
+pub const COPY_LACKS: &str = "copy_lacks";
+pub const COPY_UNCLEAR: &str = "copy_unclear";
+
+/// What the owner was told of the copy and wants moved as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyKnown {
+    CopyLacks,
+    CopyUnclear,
+}
+
+/// `home_move {chat, to, term, knowing?}`: `chat` is to live at worker `to`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HomeMove {
@@ -47,6 +60,8 @@ pub struct HomeMove {
     pub to: String,
     /// The term it has as the asker knows it, 1 of one never moved: another move since is not undone.
     pub term: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowing: Option<CopyKnown>,
 }
 
 /// `home_settle {conversation, term}`: the asking worker has all of it.

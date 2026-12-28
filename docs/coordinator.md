@@ -646,6 +646,8 @@ Everything else keeps working on each worker:
 
 - Each worker still lists its own agents and runs its own schedules; the coordinator hears
   what ran once it is back.
+- A worker that starts while the coordinator can't be reached holds messages that waited there, and
+  scheduled runs that go on with a chat, for a minute: the chat may live on another worker by now.
 - Telegram, Discord, and forges keep running where they were; the Personal Hub stops
   within a minute ([Jobs that run once](#jobs-that-run-once)).
 - Teams, mutes, schedules, and projects still show from each worker's copy. Changing
