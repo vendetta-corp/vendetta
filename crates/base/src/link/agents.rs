@@ -15,8 +15,13 @@ use std::{
 pub const PROTOCOL: u32 = 9;
 
 /// Of one worker's list, the most a copy keeps: entries, and bytes of them.
-const MOST: usize = 4096;
-const MOST_BYTES: usize = 16 * 1024 * 1024;
+const MOST: usize = 65_536;
+pub const MOST_BYTES: usize = 16 * 1024 * 1024;
+/// A line longer than this goes in parts, so that a slow link carries what else
+/// is said between them.
+const PART: usize = 64 * 1024;
+/// Sums told before a list past what a copy keeps is asked for again: an hour.
+const TOO_MUCH_FOR: u32 = 60;
 
 /// How long the changes after one that was told are gathered into the next line.
 pub fn gather() -> Duration {
@@ -60,6 +65,44 @@ pub struct Told {
     /// What the list sums to with this line in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sum: Option<u64>,
+    /// The next line goes on with it: neither is taken without the last.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
+fn size(entry: &Entry) -> usize {
+    serde_json::to_vec(entry).map_or(0, |text| text.len())
+}
+
+impl Told {
+    /// It in parts of about [`PART`], numbered on from its own number.
+    fn parts(self) -> Vec<Self> {
+        let mut parts = vec![Self {
+            seq: self.seq,
+            whole: self.whole,
+            ..Self::default()
+        }];
+        let mut filled = 0;
+        for (number, entry) in self.changed {
+            let size = size(&entry);
+            if filled > 0 && filled + size > PART {
+                let last = parts.last_mut().expect("there is one");
+                last.more = true;
+                let seq = last.seq + 1;
+                parts.push(Self {
+                    seq,
+                    ..Self::default()
+                });
+                filled = 0;
+            }
+            filled += size;
+            let last = parts.last_mut().expect("there is one");
+            last.changed.push((number, entry));
+        }
+        let last = parts.last_mut().expect("there is one");
+        (last.gone, last.sum) = (self.gone, self.sum);
+        parts
+    }
 }
 
 /// A list's sum: of every entry with its number, in their order.
@@ -91,6 +134,14 @@ impl Teller {
     /// The next line tells the whole list.
     pub fn again(&mut self) {
         self.told = None;
+    }
+
+    /// [`Self::line`] as it goes over a link: in parts when it is long.
+    pub fn lines(&mut self, agents: &Value, summed: bool) -> Vec<Told> {
+        let line = self.line(agents, summed);
+        let parts = line.map_or_else(Vec::new, Told::parts);
+        self.seq = parts.last().map_or(self.seq, |last| last.seq);
+        parts
     }
 
     /// The line that tells `agents`, a `list_agents` answer's, with their sum
@@ -140,6 +191,7 @@ impl Teller {
                 changed,
                 gone,
                 sum: summed.then(|| sum(&now)),
+                more: false,
             }
         });
         self.told = Some(now);
@@ -154,7 +206,8 @@ pub enum Took {
     Changed,
     /// It is as it was.
     Same,
-    /// Not taken: a whole list was asked for and has not come.
+    /// Not taken: a whole list was asked for and has not come, or the line's
+    /// last part has not.
     Waiting,
     /// The copy is not what the worker has, and why: the whole list is to be
     /// asked for.
@@ -174,12 +227,31 @@ pub struct Copy {
     /// Each entry's length, and theirs together.
     sizes: HashMap<u32, usize>,
     bytes: usize,
+    /// The parts of a line whose last has not come.
+    part: Option<Part>,
+    /// Sums still to come before a list that was too much is asked for again.
+    too_much: u32,
+}
+
+/// A line, or its parts so far.
+#[derive(Clone, Debug, Default)]
+struct Part {
+    seq: u64,
+    whole: bool,
+    /// With each entry's length, and theirs together.
+    changed: Vec<(u32, Entry, usize)>,
+    bytes: usize,
 }
 
 impl Copy {
     /// Its entries, once the whole list came.
     pub fn entries(&self) -> Option<impl Iterator<Item = &Entry>> {
         self.seq.map(|_| self.entries.values())
+    }
+
+    /// The entry numbered so.
+    pub fn entry(&self, number: u32) -> Option<&Entry> {
+        self.entries.get(&number)
     }
 
     /// What it last had, told by a link that ended or by this one.
@@ -192,34 +264,85 @@ impl Copy {
     pub fn linked_again(&mut self) {
         self.seq = None;
         self.asked = false;
+        self.part = None;
+        self.too_much = 0;
+    }
+
+    /// Whether it was found wrong, and the whole list has not come yet.
+    pub fn wrong(&self) -> bool {
+        self.asked
+    }
+
+    /// The bytes of what it keeps.
+    pub fn bytes(&self) -> usize {
+        self.bytes + self.part.as_ref().map_or(0, |part| part.bytes)
+    }
+
+    fn is_too_much(&mut self) -> Took {
+        *self = Self {
+            asked: true,
+            too_much: TOO_MUCH_FOR,
+            ..Self::default()
+        };
+        Took::TooMuch
     }
 
     /// Takes the next line. A copy found wrong keeps what it has until the
     /// whole list comes.
     pub fn take(&mut self, line: Told) -> Took {
+        self.take_within(line, MOST_BYTES)
+    }
+
+    /// [`Self::take`], keeping at most `most` bytes.
+    pub fn take_within(&mut self, line: Told, most: usize) -> Took {
+        let mut part = self.part.take().filter(|_| !line.whole);
         if !line.whole {
-            let next = self.seq.is_some_and(|seq| line.seq == seq.wrapping_add(1));
-            if self.asked || !next {
+            let last = part.as_ref().map(|part| part.seq).or(self.seq);
+            let next = last.is_some_and(|seq| line.seq == seq.wrapping_add(1));
+            if (self.asked && part.is_none()) || !next {
                 // Asked again each minute, should the asking have been lost.
                 if self.asked && line.sum.is_none() {
+                    return Took::Waiting;
+                }
+                // One that was too much may be shorter after a while.
+                self.too_much = self.too_much.saturating_sub(1);
+                if self.too_much > 0 {
                     return Took::Waiting;
                 }
                 self.asked = true;
                 return Took::Again("a line of it is missing");
             }
         }
+        let line_part = part.get_or_insert_with(|| Part {
+            whole: line.whole,
+            ..Part::default()
+        });
+        line_part.seq = line.seq;
+        for (number, entry) in line.changed {
+            let size = size(&entry);
+            line_part.bytes += size;
+            line_part.changed.push((number, entry, size));
+        }
+        if line_part.changed.len() > MOST || line_part.bytes > most {
+            return self.is_too_much();
+        }
+        if line.more {
+            self.part = part;
+            return Took::Waiting;
+        }
+        let part = part.expect("this line is in it");
         let first = self.seq.is_none();
-        let before = line.whole.then(|| {
+        let before = part.whole.then(|| {
             self.sizes.clear();
             self.bytes = 0;
             std::mem::take(&mut self.entries)
         });
         // Told anew after a copy found wrong, whose last line went unsaid.
         let asked = std::mem::take(&mut self.asked);
-        self.seq = Some(line.seq);
+        self.too_much = 0;
+        self.seq = Some(part.seq);
         let mut changed = false;
-        for (number, entry) in line.changed {
-            let size = serde_json::to_vec(&entry).map_or(0, |text| text.len());
+        for (number, entry, size) in part.changed {
             self.bytes = self.bytes + size - self.sizes.insert(number, size).unwrap_or(0);
             let is_news = self.entries.get(&number) != Some(&entry);
             changed |= is_news;
@@ -229,13 +352,8 @@ impl Copy {
             self.bytes -= self.sizes.remove(&number).unwrap_or(0);
             changed |= self.entries.remove(&number).is_some();
         }
-        if self.entries.len() > MOST || self.bytes > MOST_BYTES {
-            // Asked for again by the minute's line: it may be shorter then.
-            *self = Self {
-                asked: true,
-                ..Self::default()
-            };
-            return Took::TooMuch;
+        if self.entries.len() > MOST || self.bytes > most {
+            return self.is_too_much();
         }
         if line.sum.is_some_and(|told| told != sum(&self.entries)) {
             self.asked = true;
@@ -346,6 +464,59 @@ mod tests {
         assert_eq!(states(&copy), ["4", "idle"]);
     }
 
+    /// `line` with one entry in each part.
+    fn apart(line: Told) -> Vec<Told> {
+        let (seq, whole) = (line.seq, line.whole);
+        let last = line.changed.len().max(1) - 1;
+        let mut changed = line.changed.into_iter();
+        let parts = (0..=last).map(|at| Told {
+            seq: seq + at as u64,
+            whole: whole && at == 0,
+            changed: changed.next().into_iter().collect(),
+            gone: if at == last {
+                line.gone.clone()
+            } else {
+                Vec::new()
+            },
+            sum: line.sum.filter(|_| at == last),
+            more: at < last,
+        });
+        parts.collect()
+    }
+
+    #[test]
+    fn a_long_list_goes_in_parts_and_the_copy_changes_with_the_last() {
+        let (mut teller, mut copy) = (Teller::default(), Copy::default());
+        let list = |state: &str| {
+            let rows =
+                (0..100).map(|n| agent(&format!("p{n}"), &format!("{state}{}", "x".repeat(3000))));
+            json!(rows.collect::<Vec<_>>())
+        };
+        copy.take(teller.line(&json!([agent("old", "old")]), false).unwrap());
+        teller.again();
+        let mut lines = teller.lines(&list("new"), true);
+        assert!(lines.len() > 3, "{}", lines.len());
+        let long = |line: &Told| serde_json::to_vec(line).unwrap().len() > PART + 8 * 1024;
+        assert!(!lines.iter().any(long));
+        let last = lines.pop().unwrap();
+        for line in lines {
+            assert_eq!(copy.take(line), Took::Waiting);
+            assert_eq!(states(&copy), ["old"]);
+        }
+        assert_eq!(copy.take(last), Took::Changed);
+        assert_eq!(copy.entries().unwrap().count(), 100);
+        // The next is numbered on.
+        let next = teller.lines(&json!([]), true).remove(0);
+        assert_eq!(copy.take(next), Took::Changed);
+
+        // A part lost: asked for again, the copy as it was.
+        let mut lines = teller.lines(&list("later"), false);
+        lines.remove(1);
+        let took: Vec<_> = lines.into_iter().map(|line| copy.take(line)).collect();
+        assert!(matches!(took[1], Took::Again(_)), "{took:?}");
+        assert!(copy.wrong() && copy.entries().unwrap().count() == 0);
+    }
+
     /// Any order of changes, lines lost, told twice and swapped, askings lost,
     /// new links: once lines come again, two sums bring the copy right.
     #[test]
@@ -381,9 +552,16 @@ mod tests {
                 }
                 let told = teller.line(&json!(list), step % 6 == 5);
                 let mut lines: Vec<Told> = told.into_iter().collect();
+                // Now and then an entry a line.
+                if random(2) == 0
+                    && let Some(line) = lines.pop()
+                {
+                    lines = apart(line);
+                    teller.seq = lines.last().unwrap().seq;
+                }
                 if lossy && !lines.is_empty() {
                     match random(12) {
-                        0 => lines.clear(),
+                        0 => drop(lines.remove(random(lines.len() as u64) as usize)),
                         1 => lines.push(lines[0].clone()),
                         2 if held.is_none() => held = lines.pop(),
                         _ => {}
@@ -421,9 +599,16 @@ mod tests {
     fn a_list_past_what_a_copy_keeps_is_not_kept() {
         let mut copy = Copy::default();
         let many: Vec<Value> = (0..=MOST).map(|n| json!({"pid": n})).collect();
-        let line = Teller::default().line(&json!(many), false).unwrap();
+        let mut teller = Teller::default();
+        let line = teller.line(&json!(many), false).unwrap();
         assert_eq!(copy.take(line.clone()), Took::TooMuch);
         assert!(copy.entries().is_none());
+        // Its sums do not have it told whole each time.
+        let mut told = || copy.take(teller.line(&json!(many), true).unwrap());
+        for _ in 1..TOO_MUCH_FOR {
+            assert_eq!(told(), Took::Waiting);
+        }
+        assert!(matches!(told(), Took::Again(_)));
         let big = json!([{"title": "x".repeat(MOST_BYTES)}]);
         let line = Teller::default().line(&big, false).unwrap();
         assert_eq!(copy.take(line.clone()), Took::TooMuch);

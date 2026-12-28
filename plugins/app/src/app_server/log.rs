@@ -140,6 +140,7 @@ fn answer(shared: &Shared, connection: u64, action: &str, args: wire::LogArgs) -
         "file" => {
             let asked = rpc::ChatLogFile {
                 worker,
+                chat: None,
                 hash: args.hash.context("Missing file")?,
                 offset: args.offset.unwrap_or_default(),
             };
@@ -224,7 +225,7 @@ fn kept(
 }
 
 fn computers(shared: &Shared) -> Result<wire::LogComputers> {
-    let listed: rpc::ChatLogs = call(shared, &rpc::ChatLog {})?;
+    let listed: rpc::ChatLogs = call(shared, &rpc::ChatLog::default())?;
     let state = shared.hub.lock();
     let computers = listed
         .computers
@@ -522,6 +523,8 @@ fn listen(shared: &Shared) {
             }
         };
         match client.next_event(Duration::from_secs(1)) {
+            // The apps list no person's log yet.
+            Ok(Some(Event::ChatLog { worker })) if rpc::log_person(&worker).is_some() => {}
             Ok(Some(Event::ChatLog { worker })) => {
                 rows_named(shared, &worker);
                 tell(shared, &worker);

@@ -262,7 +262,7 @@ fn answer(answer: impl serde::Serialize) -> Result<Value> {
     Ok(serde_json::to_value(answer)?)
 }
 
-fn link_of(peers: &Peers, person: &str) -> Result<Arc<Link>> {
+pub(super) fn link_of(peers: &Peers, person: &str) -> Result<Arc<Link>> {
     let link = peers
         .links
         .get(person)

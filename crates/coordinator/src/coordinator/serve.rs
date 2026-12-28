@@ -442,7 +442,6 @@ pub fn serve() -> Result<()> {
         coordinator.master.refresh();
         coordinator.settings.refresh();
         coordinator.router.quieted();
-        coordinator.joined.tick(&coordinator);
         // The Master or a lease moved, or a worker left: schedules follow.
         if let Err(error) = coordinator
             .schedules

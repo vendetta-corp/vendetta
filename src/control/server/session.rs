@@ -75,6 +75,7 @@ impl Session {
         peer: Peer,
         coordinator: bool,
         linked_owner: bool,
+        people: bool,
         forget: Option<String>,
         context: &Shared,
     ) -> Result<Self> {
@@ -119,6 +120,7 @@ impl Session {
         .peer(peer.pid)
         .sandbox_link(reporter)
         .coordinator_link(coordinator)
+        .with_people(people)
         .linked_owner(linked_owner)
         .prompts(prompts)
         .sharing_scans(scans);
@@ -203,7 +205,7 @@ impl Session {
             (method, params, None)
         };
         let allowed = super::auth::refuse_linked(control, &method)
-            .and_then(|()| super::auth::refuse_log(peer, &method));
+            .and_then(|()| super::auth::refuse_log(peer, &method, &params));
         if let Err(error) = allowed {
             respond(writer, &mut *reply_buf, id, Err(error))?;
             return Ok(());

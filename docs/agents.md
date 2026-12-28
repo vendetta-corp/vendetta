@@ -109,7 +109,7 @@ args = ["--dangerously-bypass-approvals-and-sandbox"]
 [harnesses.omp]
 args = ["--approval-mode=yolo"]
 [harnesses.opencode]
-env = { OPENCODE_PERMISSION = '"allow"' }
+args = ["--auto"]
 [harnesses.agy]
 args = ["--dangerously-skip-permissions"]
 ```
@@ -140,7 +140,8 @@ Claude's startup message says whether it is on.
 - `models` replaces the models offered at creation and in a chat's model switch. Unset,
   Claude offers the newest model of each family on the login its agents start on (this
   host's own, as its `/model` picker lists them, or the coordinator's), Codex what its
-  `/model` lists, omp the models it can run on its logins, and OpenCode none.
+  `/model` lists, omp the models it can run on its logins, and OpenCode none: a launch on a model is
+  refused, as its terminal takes none.
   Claude's, Codex's and omp's lists are renewed when something asks for them and they are an
   hour old, without using a model: that ask gets the list as it was, and one after the renewal
   the new list. omp's renewal also runs the `!command`s its `models.yml` takes keys from. The
