@@ -9,6 +9,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- A Claude chat whose folder was renamed or moved goes on with `vendetta agent resume KEY --cwd FOLDER`.
 - Starting an agent or cancelling an alert right after a computer connects waits for that computer, instead of being refused.
 - `claude -p` ends with its answer again, not up to a minute after it.
 - Web: just after a chat opens, opening a tool call or scrolling up no longer jumps back toward the end.
@@ -19,9 +20,10 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 - `vendetta agent send` to a Claude that has exited saves the message, starts Claude for it, and answers at once with `delivery: "waiting"`. A restart of Vendetta in between loses nothing and sends nothing twice. `vendetta agent wait` waits for an agent that is starting.
 - With several computers, each reads the others' chats, dashboard, projects, and timers from the coordinator, which has them already. One that is slow or hangs no longer holds up the lists on the rest.
 - Older chats of a [sandbox](/running/sandboxes/#its-chats) are saved on your computer too, once it runs. A chat is saved up to 4 GB, and says so in the chat where saving stopped.
-- A picture that an agent on another computer sends with its reply stays in the chat after a restart or an update.
 - Deleting an agent that just started, in the chooser, asks again with the chat it got meanwhile, instead of only refusing.
 - A Claude turn that fails at once, as when its login expired, says so in its chat and alerts you.
+- A picture that an agent on another computer sends with its reply stays in the chat after a restart or an update.
+- The project of a [sandbox](/running/sandboxes/) keeps its folder and its Git origin when the sandbox holds another repository too, or lists its own twice.
 - A chat of a sandbox that was just removed can be deleted at once, instead of being refused because its sandbox "is stopped".
 - The web app opens chats with less work. With Match project colors on, the color changes at once instead of fading.
 - The iPhone app keeps a message on the phone, with its files, the moment you tap Send. If the app ends right after, the message goes by itself at the next start, once. What agents write is saved at least once a minute, also while they work without a pause.
