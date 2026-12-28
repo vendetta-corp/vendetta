@@ -68,7 +68,7 @@ pub(super) fn gone(workers: &[(&Worker, &str)]) {
 }
 
 /// `vendetta agent ARGS` on `worker`, by a program that is not its owner.
-fn cli(worker: &Worker, args: &[&str]) -> Result<()> {
+pub(super) fn cli(worker: &Worker, args: &[&str]) -> Result<()> {
     let words = ["vendetta", "agent"].iter().chain(args);
     let cli = <crate::Cli as clap::Parser>::try_parse_from(words).unwrap();
     let Some(crate::Action::Agent { command }) = cli.command else {

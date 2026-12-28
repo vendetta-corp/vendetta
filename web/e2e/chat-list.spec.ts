@@ -2,7 +2,7 @@
 // clock and visibility. The queue, search, history, new agents, pins, renames, and usage read
 // once: src/ui/chat-list.test.tsx.
 import { expect } from "@playwright/test";
-import { MOCK, frames, open, online, steady, test } from "./helpers";
+import { chatTitle, frames, MOCK, online, open, steady, test } from "./helpers";
 
 test("keeps usage current while it shows, and says when its figures were read", async ({ page }) => {
   await page.addInitScript(() => {
@@ -30,7 +30,7 @@ test("keeps usage current while it shows, and says when its figures were read", 
   await open(page, "#/topic/t1", { inspectorOpen: "false" }, { "agents.info": 300 });
   await expect(page.getByRole("main", { name: "Web client parity" })).toContainText("Opus");
   expect(reads.count).toBe(1);
-  await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
+  await chatTitle(page, "Web client parity").click();
   await page.getByRole("menuitem", { name: "Usage & context" }).click();
   const dialog = page.getByRole("dialog", { name: "Web client parity" });
   const updated = dialog.locator(".usage__read");

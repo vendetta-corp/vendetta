@@ -1331,11 +1331,17 @@ export interface Topic {
 	 */
 	permission_mode?: string;
 	/**
-	 * When the model or effort its agent's next prompt runs with last changed:
-	 * a client that shows them reads `info` again when this moves; live state,
-	 * never history.
+	 * When the model or effort its agent's next prompt runs with last changed, or
+	 * its context was compacted: a client that shows them reads `info` again when
+	 * this moves; live state, never history.
 	 */
 	choice_ms?: number;
+	/**
+	 * While its agent compacts its conversation, as its harness says: when that
+	 * began. Clients say "Compacting…" where they show it at work, whatever its
+	 * `state`; its messages stay as they are. Live state, never history.
+	 */
+	compacting_ms?: number;
 	/**
 	 * When the owner's Stop reached its agent, while it has not exited: clients
 	 * show it stopping, and Force stop (`agents force_stop`) once

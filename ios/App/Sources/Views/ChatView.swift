@@ -306,7 +306,7 @@ struct ChatView: View {
         .onChange(of: replyTo?.id) { _, id in if id != nil { replyItem = nil } }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { chatToolbar(title: title, running: running) }
+        .toolbar { chatToolbar(title: title) }
         .modifier(LimitClock(topic: topic))
         .modifier(ChatAlerts(
             topic: topic ?? "", title: title, stoppingMs: info?.stoppingMs, renaming: $renaming, stopNow: $stopNow,
@@ -343,21 +343,23 @@ struct ChatView: View {
     }
 
     @ToolbarContentBuilder
-    private func chatToolbar(title: String, running: Bool) -> some ToolbarContent {
+    private func chatToolbar(title: String) -> some ToolbarContent {
             ToolbarItem(placement: .principal) {
                 // The system bar keeps a title item it already shows, at the size it
                 // first had: a new name, as after a rename, or a new width builds a new one.
-                ChatTitle(topic: topic, title: title, width: ChatTitle.width(in: chatWidth)) { inspecting = .agent }
-                    .id("\(title) \(Int(chatWidth))")
+                let room = ChatTitleWidth.afterBack(chatWidth)
+                ChatTitle(topic: topic, title: title, width: room.width, middle: room.middle) {
+                    ChatMenuHead(topic: topic, title: title) { inspecting = .agent }
+                    ChatBarMenuItems(
+                        topic: topic, stopNow: stopNow, photos: $photos, refreshes: $refreshes, finds: $finds,
+                        inspecting: $inspecting, mode: $modeSetting, changes: $viewingChanges, renaming: $renaming, choosingManagers: $choosingManagers,
+                        choosingTeam: $choosingTeam, addingToTeam: $addingToTeam, picturing: $picturing,
+                        confirmStop: $confirmStop, confirmForceStop: $confirmForceStop, restartAsking: $restartAsking,
+                        confirmDelete: $confirmDelete)
+                }
+                .id("\(title) \(Int(chatWidth))")
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                ChatMenu(
-                    topic: topic, running: running, stopNow: stopNow, photos: $photos, refreshes: $refreshes,
-                    finds: $finds, inspecting: $inspecting, mode: $modeSetting, changes: $viewingChanges, renaming: $renaming, choosingManagers: $choosingManagers,
-                    choosingTeam: $choosingTeam, addingToTeam: $addingToTeam, picturing: $picturing, confirmStop: $confirmStop,
-                    confirmForceStop: $confirmForceStop, confirmDelete: $confirmDelete, restartAsking: $restartAsking)
-            }
-            }
+    }
 
     /// The chat left the screen: its presence goes, and the tool calls opened in it are forgotten.
     private func closed() {

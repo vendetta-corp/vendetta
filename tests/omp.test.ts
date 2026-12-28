@@ -2026,6 +2026,14 @@ test("omp's models are kept by the login and source they run on", async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("omp's models say how much they hold where omp knows", () => {
+  expect(offeredModels([
+    { provider: "anthropic", id: "opus", name: "Opus", contextWindow: 200_000 },
+    { provider: "anthropic", id: "odd", name: "Odd", contextWindow: Infinity },
+    { provider: "anthropic", id: "none", name: "None", contextWindow: 0 },
+  ])).toEqual([{ id: "anthropic/opus", name: "Opus", window: 200_000 }, { id: "anthropic/odd", name: "Odd" }, { id: "anthropic/none", name: "None" }]);
+});
+
 test("omp offers its session's models to Vendetta's picker", async () => {
   expect(offeredModels([
     { provider: "anthropic", id: "claude-x", name: "Claude X" },
@@ -2278,5 +2286,41 @@ test("a model or effort changed between turns is told as omp writes it to its se
     appendFileSync(file, "{}\n");
     await delay(100); // sleep-ok: nothing may be told of it
     expect(told()).toBe(last);
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("a compaction omp starts by itself is told from its start to its end, and is no news of the turn", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  const state = () => JSON.parse(readFileSync(f.stateFile, "utf8"));
+  try {
+    await f.emit("agent_start");
+    await f.emit("agent_end", { messages: [] });
+    const ended = state();
+    await f.emit("auto_compaction_start", { reason: "threshold", action: "context-full" });
+    expect(state().compacting_ms).toBeNumber();
+    expect(state().state).toBe(ended.state);
+    expect(state().updated_ms).toBe(ended.updated_ms);
+    await f.emit("auto_compaction_end", { aborted: true, willRetry: false });
+    expect(state().compacting_ms).toBeUndefined();
+    expect(state().updated_ms).toBe(ended.updated_ms);
+    // Its session file has it: the context there is read again, and the turn's end stays the last news.
+    const before = state().choice_ms ?? 0;
+    await f.emit("session_compact", { fromExtension: false });
+    expect(state().choice_ms).toBeGreaterThan(before);
+    expect(state().updated_ms).toBe(ended.updated_ms);
+    // An end omp never tells is over with the next turn.
+    await f.emit("auto_compaction_start");
+    expect(state().compacting_ms).toBeNumber();
+    await f.emit("agent_start");
+    expect(state().compacting_ms).toBeUndefined();
+    await f.emit("agent_end", { messages: [] });
+    // Another session's is not this one's.
+    await f.emit("auto_compaction_start");
+    await f.switchSession("other");
+    expect(state().compacting_ms).toBeUndefined();
   } finally { await f.close(); global[ownerKey] = owner; }
 });

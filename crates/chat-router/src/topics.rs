@@ -1076,9 +1076,14 @@ impl Router {
             })
             .and_then(|entries| {
                 let more = entries.len() >= PROMPT_HISTORY;
-                let mut prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
+                let oldest = entries.iter().position(|entry| entry.owner);
+                let mut prompts = entries;
+                let before: Vec<_> = prompts.drain(..oldest.unwrap_or(0)).collect();
+                prompts.retain(|entry| entry.owner);
                 self.label_prompts(&agent.conversation_key, &mut prompts);
-                let joined = self.effect()?.show_prompts(destination, &prompts, more)?;
+                let joined = self
+                    .effect()?
+                    .show_prompts(destination, &before, &prompts, more)?;
                 if more && !joined {
                     // Others came before them: its history read again brings those.
                     self.read_again(&agent.conversation_key, destination);
@@ -1293,7 +1298,7 @@ impl Router {
     }
 
     /// The history entry that records conversation `key`'s agent as exited.
-    fn exit_entry(&mut self, key: &str) -> Result<Option<Value>> {
+    pub(super) fn exit_entry(&mut self, key: &str) -> Result<Option<Value>> {
         let mut listed = self.call("list_history", json!({"conversation_key": key}))?;
         Ok(listed["entries"]
             .as_array_mut()
@@ -1325,6 +1330,10 @@ impl Router {
         }
         // A restart's old process is no exit while its new one is yet to be listed.
         if !self.state.topics[index].closed && self.restarting(index) {
+            return Ok(false);
+        }
+        // It runs, though no list has it, as while its worker starts: no exit either.
+        if !self.state.topics[index].closed && self.history_running(&key)? {
             return Ok(false);
         }
         // Its history says first: a worker or sandbox that can't be asked proves

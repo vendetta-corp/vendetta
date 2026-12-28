@@ -41,7 +41,7 @@ The owner's rules: change only when asked.
 - Fleet routing is the outermost route (`Control::call` at depth 0, `worker/fleet.rs`):
   a call the worker makes while serving another stays its own.
 - The coordinator's channels into a worker (`Server::fleet_hooks`) have owner rights but
-  no fleet route and no people: a worker answers with its own entries and sandboxes only and
+  no fleet route and no people but shared chats' (`owners_worker`): a worker answers with its own entries and sandboxes only and
   never passes on what the coordinator gave it. Fleet events reach only subscribers
   (`Hub::deliver_event`), never the tap that sends its own up.
 - A worker's live agents reach the coordinator only as `base::link::agents` lines, and others only

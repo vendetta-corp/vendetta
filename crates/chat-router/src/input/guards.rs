@@ -22,6 +22,18 @@ impl Router {
         let index = target.index;
         let ordinary_prompt = target.ordinary_prompt;
         let restore_prompt = ordinary_prompt && self.state.topics[index].session_known;
+        if restore_prompt && initial.is_none() {
+            let ended = self.ended_target(index, update);
+            if let Some(agent) = self.input_preflight(update, ended)? {
+                if self.state.topics[index].cursor.is_none()
+                    && self.state.topics[index].pending.is_none()
+                {
+                    // What it answers now is told from what it said before.
+                    let _ = self.drain(index, &agent);
+                }
+                return Ok(Some(agent));
+            }
+        }
         if restore_prompt && initial.is_none() && self.restarting(index) {
             let process = self.state.topics[index].process_key.clone();
             return done(self.hold_for_exit(update, &key, &process));

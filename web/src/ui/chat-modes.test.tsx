@@ -1,6 +1,6 @@
 // The web chat's header switch, numbered question keys, queued cards and composer chips.
 import { expect, test } from "vitest";
-import { all, mock, openApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
+import { all, chatTitle, mock, openApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
 
 const header = () => within(document.querySelector<HTMLElement>(".chat__head")!);
 const composerField = () => document.querySelector<HTMLElement>(".composer .composer__field")!;
@@ -55,10 +55,22 @@ test("a running chat's queued message shows at once on the message box, with a w
   await waitFor(() => expect(screen.queryByRole("list", { name: "Queued messages" })).toBeNull());
 });
 
-test("the composer shows the model as text and the context as a percent", async () => {
-  await openApp("#/topic/t2");
-  await waitFor(() => expect(document.querySelector(".composer__context")).not.toBeNull());
-  expect(all(".composer__context")[0]).toHaveTextContent(/^\d+% context$/);
+test("the composer shows the model as text and how full the context is, which opens the agent's details", async () => {
+  const { user } = await openApp("#/topic/t2");
+  const figure = await screen.findByRole("button", { name: "67% of the context used" });
+  expect(figure).toHaveTextContent(/^67%$/);
+  expect(figure.previousElementSibling).toHaveTextContent(/^GPT-5\.5 Codex · high/);
+  await user.click(figure);
+  const details = await screen.findByRole("dialog", { name: /^About / });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(details).not.toBeInTheDocument());
+  expect(figure).toHaveFocus();
+});
+
+test("a harness that doesn't tell how much its model holds shows no figure", async () => {
+  await openApp("#/topic/t3");
+  await waitFor(() => expect(document.querySelector(".composer__setting")).toHaveTextContent(/^Sonnet 5 · medium/));
+  expect(document.querySelector(".composer__context")).toBeNull();
 });
 
 test("Ctrl+Enter answers the recommended option and opens the next chat that needs the owner", async () => {
@@ -93,7 +105,7 @@ test("tool calls opened by All close again in Normal", async () => {
 
 test("on a phone the View choice leads the chat's menu", async () => {
   const { user } = await openApp("#/topic/t1", { width: 390, height: 844 });
-  await user.click(await waitFor(() => header().getByRole("button", { name: /^More/ })));
+  await user.click(await waitFor(() => chatTitle()));
   await user.click(await screen.findByText("View: Reply"));
   expect(localStorage.getItem("vendetta.chatMode")).toBe('"reply"');
 });
@@ -150,7 +162,7 @@ test("Ctrl+Enter does nothing while the chat's menu is open", async () => {
   const frames = sentFrames(["press"]);
   const { user } = await openApp("#/topic/t2");
   await waitFor(() => expect(document.querySelector(".question")).not.toBeNull());
-  await user.click(header().getByRole("button", { name: /^More/ }));
+  await user.click(chatTitle());
   await screen.findByRole("menu");
   (document.activeElement as HTMLElement | null)?.blur();
   await user.keyboard("{Control>}{Enter}{/Control}");

@@ -253,7 +253,7 @@ struct LogChatView: View {
                 Text(says?.title ?? "").font(.system(size: 16, weight: .semibold)).foregroundStyle(Quiet.ink).lineLimit(1)
                 if let chat = says?.chat { PlaceLine(parts: chat.place, provider: chat.harness, font: .system(size: 12.5), logo: 12) }
             }
-            .frame(width: ChatTitle.width(in: width))
+            .frame(width: ChatTitleWidth.between(width))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("log-title")
             // The bar keeps a title it shows at the size it first had.

@@ -78,6 +78,7 @@ fn host() -> Host {
             auth_failed: false,
             permission_mode: None,
             turn: None,
+            compacting: false,
         }),
         healthy: Some(Instant::now()),
         pending: None,
@@ -98,6 +99,7 @@ fn host() -> Host {
         held: None,
         header: None,
         switching: None,
+        compacted: None,
         switches: Default::default(),
         choice_ms: None,
     }
@@ -1241,6 +1243,95 @@ fn a_new_helper_tells_only_of_a_switch_the_last_one_did_not() {
     s.output("Set effort level to max", 0);
     s.header(json!({"model":"Sonnet 5.6","level":"max"}));
     assert!(s.look() > told);
+}
+/// A compaction is told from its start until the Mod no longer reports it, by the next helper too.
+#[test]
+fn a_compaction_is_told_from_its_start_to_its_end() {
+    let mut s = Switched::new();
+    let report = |s: &mut Switched, session: &str, compacting: bool| {
+        s.seq += 1;
+        let mut state = json!({"v":1,"seq":s.seq,"session_id":session,"cwd":"/tmp","state":"idle","can_submit":true});
+        if compacting {
+            state["compacting"] = json!(true);
+        }
+        s.host
+            .control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+        next_ms();
+        let read = fs::read(&s.host.hook).unwrap();
+        let record: HookRecord = serde_json::from_slice(&read).unwrap();
+        assert_eq!(record.state, State::Idle);
+        record.compacting_ms
+    };
+    assert_eq!(report(&mut s, "session", false), None);
+    let since = report(&mut s, "session", true);
+    assert!(since.is_some());
+    assert_eq!(report(&mut s, "session", true), since);
+    // While its state is unknown none is told, and its start is kept.
+    s.host.snapshot.as_mut().unwrap().state = State::Unknown;
+    s.host.write(false).unwrap();
+    let read = fs::read(&s.host.hook).unwrap();
+    let unknown: HookRecord = serde_json::from_slice(&read).unwrap();
+    assert_eq!(
+        (unknown.state, unknown.compacting_ms),
+        (State::Unknown, None)
+    );
+    assert_eq!(report(&mut s, "session", true), since);
+    // A deploy replaces the helper.
+    let mut next = host();
+    next.hook = s.host.hook.with_extension("next.json");
+    next.observed = carried(&[(s.host.hook.clone(), true)], CLAUDE, "1");
+    s.host = next;
+    assert_eq!(report(&mut s, "session", true), since);
+    assert_eq!(report(&mut s, "session", false), None);
+}
+/// A compaction's end is told once the transcript has it: an app that then reads
+/// `agent_info` never gets how full the context was before.
+#[test]
+fn a_compactions_end_is_told_once_the_transcript_has_it() {
+    let mut s = Switched::new();
+    let say = |s: &mut Switched, compacting: bool| {
+        s.seq += 1;
+        let state = json!({"v":1,"seq":s.seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,
+            "compacting":compacting});
+        s.host
+            .control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+        s.host.switches.transcript = Some(s.dir.path().join("session.jsonl"));
+    };
+    let look = |s: &mut Switched| {
+        s.host.compacted.as_mut().unwrap().look = Instant::now();
+        s.look()
+    };
+    let boundary = |s: &Switched, ago: i64| {
+        let at = chrono::Utc::now() - chrono::Duration::milliseconds(ago);
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(s.dir.path().join("session.jsonl"))
+            .unwrap();
+        let line = json!({"type":"system","subtype":"compact_boundary","isSidechain":false,
+            "sessionId":"session","timestamp":at.to_rfc3339()});
+        writeln!(file, "{line}").unwrap();
+    };
+    boundary(&s, 60_000);
+    say(&mut s, false);
+    assert!(s.host.compacted.is_none());
+    say(&mut s, true);
+    say(&mut s, false);
+    assert_eq!(look(&mut s), None, "only an earlier one's line is there");
+    boundary(&s, 0);
+    let first = look(&mut s);
+    assert!(first.is_some());
+    assert!(s.host.compacted.is_none());
+
+    // One that failed writes nothing: told all the same, once.
+    next_ms();
+    say(&mut s, true);
+    say(&mut s, false);
+    assert_eq!(look(&mut s), first);
+    s.host.compacted.as_mut().unwrap().until = Instant::now();
+    assert!(look(&mut s) > first);
+    assert!(s.host.compacted.is_none());
 }
 /// Without `CLAUDE_CONFIG_DIR`, Claude keeps its transcripts in the home folder.
 #[test]

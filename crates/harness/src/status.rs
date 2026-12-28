@@ -63,10 +63,16 @@ pub struct HookRecord {
     /// …), kept across records that omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
-    /// When the model or effort its next prompt runs with last changed, once the
-    /// harness's own records tell of it.
+    /// When the model or effort its next prompt runs with last changed, or its
+    /// context was compacted, once the harness's own records tell of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_ms: Option<i64>,
+    /// While it compacts its conversation, as its harness says it began and
+    /// until it says it ended, failed or was cut off: since when. A fact beside
+    /// `state`, which stays what it was: a compaction is no turn, and its end
+    /// no turn's end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacting_ms: Option<i64>,
     /// The harness's id of the turn this record belongs to, where it names
     /// one: a new id while running is a new turn, even with no idle between.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -342,6 +348,7 @@ mod tests {
             policy_wait: false,
             permission_mode: None,
             choice_ms: None,
+            compacting_ms: None,
             turn: None,
             unseen: None,
             model_moved: None,
@@ -383,6 +390,7 @@ mod tests {
             background: Vec::new(),
             limit_resets_ms: None,
             choice_ms: None,
+            compacting_ms: None,
             auth_failed: None,
             policy_wait: false,
             background_since_ms: None,

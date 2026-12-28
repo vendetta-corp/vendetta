@@ -35,8 +35,9 @@ const BEAT: Duration = Duration::from_secs(2);
 /// Below Claude's own limit of a request, 30 s. A Claude that hangs, not stopped by
 /// a signal, reads live for this and [`FRESH`] more.
 const HOLD: Duration = Duration::from_secs(20);
-/// How long Claude's transcript may take to tell of a switch its header names, and
-/// how often it is looked at meanwhile. Claude writes it about 0.15 s after.
+/// How long Claude's transcript may take to tell of a switch its header names or of a
+/// compaction that ended, and how often it is looked at meanwhile. Claude writes it about
+/// 0.15 s after.
 const SWITCH_WAIT: Duration = Duration::from_secs(2);
 const SWITCH_LOOK: Duration = Duration::from_millis(50);
 /// How long, and how often, a line that took longer is still looked for.
@@ -151,6 +152,8 @@ pub(super) struct Observed {
     pub(super) permission_mode: Option<String>,
     /// When the model or effort last changed.
     pub(super) choice_ms: Option<i64>,
+    /// When the compaction it was in began.
+    pub(super) compacting_ms: Option<i64>,
     /// When the helper that said so was last there.
     pub(super) heard: i64,
     pub(super) at: i64,
@@ -190,6 +193,7 @@ pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Op
                 turn: record.hook.turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
                 choice_ms: record.hook.choice_ms,
+                compacting_ms: record.hook.compacting_ms,
                 heard: record.hook.heartbeat_ms,
                 at: record.hook.updated_ms,
             })
@@ -415,6 +419,9 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
     if let Some(switching) = &host.switching {
         deadline = deadline.min(switching.look);
     }
+    if let Some(compacted) = &host.compacted {
+        deadline = deadline.min(compacted.look);
+    }
     if let Some(held) = &host.held {
         deadline = deadline.min(held.deadline);
     } else if let Some(healthy) = host.healthy {
@@ -547,6 +554,7 @@ pub(crate) fn run() -> Result<()> {
         held: None,
         header: None,
         switching: None,
+        compacted: None,
         switches: Default::default(),
         choice_ms: None,
     };

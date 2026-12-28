@@ -49,6 +49,7 @@ struct ProgressCursor {
     provider: String,
     session_id: String,
     path_hash: u64,
+    /// Never compared, as in [`super::read_final`].
     device: u64,
     inode: u64,
     offset: u64,
@@ -127,8 +128,7 @@ pub(crate) fn read_progress(
             if cursor.conversation == conversation
                 && cursor.provider == provider.id
                 && cursor.session_id == session_id
-                && cursor.path_hash == path_hash
-                && cursor.device == metadata.dev() =>
+                && cursor.path_hash == path_hash =>
         {
             if cursor.inode == metadata.ino()
                 && cursor.offset <= len

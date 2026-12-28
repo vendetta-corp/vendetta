@@ -79,11 +79,11 @@ pub(super) fn person(
 }
 
 /// One caller on a link socket a worker serves: hello as `claim`, then plain frames.
-pub(super) struct Linked(std::io::BufReader<std::os::unix::net::UnixStream>, u64);
+pub(crate) struct Linked(std::io::BufReader<std::os::unix::net::UnixStream>, u64);
 
 impl Linked {
     /// The admin's socket for `caller`, once it serves it.
-    pub(super) fn to_admin(admin: &Worker, caller: &str, claim: &str) -> Self {
+    pub(crate) fn to_admin(admin: &Worker, caller: &str, claim: &str) -> Self {
         let runtime = PathBuf::from(admin.instance.var_os("XDG_RUNTIME_DIR").unwrap());
         let link = runtime
             .join("vendetta/links")
@@ -95,7 +95,7 @@ impl Linked {
         Self::open(&link, claim)
     }
 
-    pub(super) fn open(path: &Path, claim: &str) -> Self {
+    pub(crate) fn open(path: &Path, claim: &str) -> Self {
         let stream = std::os::unix::net::UnixStream::connect(path).unwrap();
         stream
             .set_read_timeout(Some(std::time::Duration::from_secs(30)))
@@ -110,7 +110,7 @@ impl Linked {
         linked
     }
 
-    pub(super) fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    pub(crate) fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         use std::io::{BufRead, Write};
         self.1 += 1;
         let request = json!({"type": "request", "id": self.1, "method": method, "params": params});

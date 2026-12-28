@@ -2,9 +2,9 @@
 
 use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
-    Call, CommandList, Ended, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS,
-    Operation, Pending, Poll, Queued, Settle, Settlement, Snapshot, Stored, SwitchLines, Switching,
-    command_id,
+    Call, CommandList, Compacted, Ended, External, Fate, HeaderEffort, Held, Identity,
+    MAX_OUTPUT_CHARS, Operation, Pending, Poll, Queued, Settle, Settlement, Snapshot, Stored,
+    SwitchLines, Switching, command_id,
 };
 use super::{
     BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
@@ -69,7 +69,9 @@ pub(super) struct Host {
     pub(super) header: Option<HeaderEffort>,
     pub(super) switching: Option<Switching>,
     pub(super) switches: SwitchLines,
-    /// When either last changed, as the record tells it.
+    /// A compaction that ended, until the transcript tells of it.
+    pub(super) compacted: Option<Compacted>,
+    /// When either last changed, or the context was compacted, as the record tells it.
     pub(super) choice_ms: Option<i64>,
 }
 
@@ -297,15 +299,32 @@ impl Host {
             }
         };
     }
+    /// Notes that the compaction last told of is over, as this state says.
+    fn note_compacted(&mut self) {
+        let session = &self.identity.session_id;
+        let was = self.observed.as_ref().filter(|was| was.session == *session);
+        let compacts = self.snapshot.as_ref().is_some_and(|s| s.compacting);
+        if let Some(since) = was.and_then(|was| was.compacting_ms).filter(|_| !compacts) {
+            self.compacted = Some(Compacted::new(since));
+        }
+    }
     /// Tells of a noted change once `agent_info` answers with it, else after
-    /// [`super::SWITCH_WAIT`] and again if its line comes later.
+    /// [`super::SWITCH_WAIT`] and again if a switch's line comes later.
     pub(super) fn settle_switch(&mut self) -> Result<()> {
-        let Some(switching) = &mut self.switching else {
-            return Ok(());
-        };
-        let (tell, over) = switching.look(&mut self.switches, &self.identity.session_id);
-        if over {
-            self.switching = None;
+        let session = &self.identity.session_id;
+        let mut tell = false;
+        if let Some(switching) = &mut self.switching {
+            let (now, over) = switching.look(&mut self.switches, session);
+            tell = now;
+            if over {
+                self.switching = None;
+            }
+        }
+        if let Some(compacted) = &mut self.compacted
+            && compacted.look(&mut self.switches, session)
+        {
+            self.compacted = None;
+            tell = true;
         }
         if tell {
             let now = chrono::Utc::now().timestamp_millis();
@@ -443,6 +462,17 @@ impl Host {
                 .as_ref()
                 .and_then(|was| was.permission_mode.clone())
         });
+        // Told by the Mod alone, and by each of its reports: one that is not there says nothing,
+        // so none is left behind. Beside an unknown state it waits: the last known one keeps its start.
+        let compacting_ms = fresh
+            .filter(|s| s.compacting && state != State::Unknown)
+            .map(|_| {
+                self.observed
+                    .as_ref()
+                    .filter(|was| was.session == self.identity.session_id)
+                    .and_then(|was| was.compacting_ms)
+                    .unwrap_or(now)
+            });
         let updated_ms = match &self.observed {
             Some(was) if state == State::Unknown => was.at,
             Some(was)
@@ -487,6 +517,7 @@ impl Host {
             policy_wait: waiting,
             permission_mode,
             choice_ms: self.choice_ms,
+            compacting_ms,
             turn: turn.clone(),
             unseen: fresh.and_then(|s| s.unseen.clone()),
             model_moved: None,
@@ -581,6 +612,7 @@ impl Host {
                 turn: turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
                 choice_ms: record.hook.choice_ms,
+                compacting_ms,
                 heard: record.hook.heartbeat_ms,
                 at: updated_ms,
             });
@@ -637,11 +669,13 @@ impl Host {
                     self.commands = None;
                     self.header = None;
                     self.switching = None;
+                    self.compacted = None;
                     self.identity.session_id = snapshot.session_id.clone();
                 }
                 self.seq = snapshot.seq;
                 self.snapshot = Some(snapshot);
                 self.note_header();
+                self.note_compacted();
                 self.healthy = Some(Instant::now());
                 self.judge_servers(Instant::now());
                 self.persist()?;

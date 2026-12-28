@@ -703,10 +703,13 @@ export function integrationReplaced(path: string, loaded: string, typed: unknown
   return !!current && current !== loaded;
 }
 
+/** `window`: how many tokens it holds, where omp knows. */
+export type OfferedModel = { id: string; name: string; window?: number };
+
 /** The models a session can run, as Vendetta's model picker offers them: at most
  * 512, each `provider/id` (what `--model` takes) and its name, one line each. */
-export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; name?: unknown }>): Array<{ id: string; name: string }> {
-  const offered: Array<{ id: string; name: string }> = [];
+export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; name?: unknown; contextWindow?: unknown }>): OfferedModel[] {
+  const offered: OfferedModel[] = [];
   const seen = new Set<string>();
   for (const model of models) {
     if (typeof model?.provider !== "string" || typeof model.id !== "string") continue;
@@ -715,7 +718,8 @@ export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; 
     const name = typeof model.name === "string" && model.name.trim() && model.name.length <= 256 && !/\p{Cc}/u.test(model.name)
       ? model.name.trim() : id;
     seen.add(id);
-    offered.push({ id, name });
+    const window = model.contextWindow;
+    offered.push({ id, name, ...(Number.isSafeInteger(window) && (window as number) > 0 ? { window: window as number } : {}) });
     if (offered.length >= 512) break;
   }
   return offered;
@@ -751,14 +755,14 @@ export function sourceOf(provider: string, env: Record<string, string | undefine
 }
 
 /** `as_of_ms`: when omp last asked every provider for its models for this list. */
-export type LoginModels = { default?: string; as_of_ms?: number; models: Array<{ id: string; name: string }> };
+export type LoginModels = { default?: string; as_of_ms?: number; models: OfferedModel[] };
 export type ModelsByLogin = Partial<Record<LoginName, Partial<Record<LoginSourceName, LoginModels>>>>;
 
 /** This session's models by login and source (`omp-models.json`), each with
  * its default there (`defaults`, omp's per provider) when listed: a routed
  * provider's are the coordinator account's. Every login and source this
  * session has is written, an empty one too, so a stale list goes. */
-export function modelsByLogin(listed: Array<{ provider?: unknown; id?: unknown; name?: unknown }>, defaults: Record<string, string> = {},
+export function modelsByLogin(listed: Array<{ provider?: unknown; id?: unknown; name?: unknown; contextWindow?: unknown }>, defaults: Record<string, string> = {},
   env: Record<string, string | undefined> = process.env): ModelsByLogin {
   const grouped: ModelsByLogin = {};
   const entry = (login: LoginName, source: LoginSourceName) =>
@@ -827,7 +831,7 @@ export function providersReached(listed: Array<{ provider?: unknown }>, registry
 /** Writes this session's models into `omp-models.json` in `dir`, by login
  * and source, beside what other sessions wrote there. `asOf` is given when omp
  * just asked every provider for them. */
-export async function writeModels(dir: string, listed: Array<{ provider?: unknown; id?: unknown; name?: unknown }>,
+export async function writeModels(dir: string, listed: Array<{ provider?: unknown; id?: unknown; name?: unknown; contextWindow?: unknown }>,
   env: Record<string, string | undefined> = process.env, defaults: Defaults = builtinDefaults, asOf?: number) {
   let known: Record<string, string> = {};
   try { known = await defaults(); } catch { /* No default first. */ }
@@ -958,6 +962,13 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   function readChoice(): string {
     try { return `${context?.model?.provider}/${context?.model?.id} ${pi.getThinkingLevel?.() ?? ""}`; } catch { return choice; }
   }
+  // A compaction the session file's next write may be of.
+  let compacted = false;
+  /** What `agent_info` reads of the session has changed. */
+  function choiceMoved(at?: number) {
+    choiceMs = Math.max(Date.now(), (choiceMs ?? 0) + 1);
+    publish(at);
+  }
   /** Looks at each write of the session file, in memory alone; again after omp replaced it. */
   function watchChoice() {
     if (choiceWatch?.path === sessionFile) return;
@@ -968,10 +979,10 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       const watcher = watch(sessionFile, (event) => {
         if (event === "rename") { watcher.close(); if (choiceWatch?.watcher === watcher) { choiceWatch = undefined; watchChoice(); } }
         const now = readChoice();
-        if (now === choice || !session) return;
-        choice = now;
-        choiceMs = Math.max(Date.now(), (choiceMs ?? 0) + 1);
-        publish();
+        if (!session) return;
+        if (now !== choice) { choice = now; choiceMoved(); }
+        else if (compacted) choiceMoved(published || Date.now());
+        compacted = false;
       });
       watcher.on("error", () => { watcher.close(); if (choiceWatch?.watcher === watcher) choiceWatch = undefined; });
       watcher.unref?.();
@@ -1456,6 +1467,15 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     }, 2000);
     backgroundTimer.unref?.();
   }
+  // Since when omp compacts by itself. It tells an extension how that ends however it does; of a
+  // `/compact` only that it began and that it succeeded, so one of those is not said to go on.
+  let compactingMs: number | undefined;
+  function compacts(since?: number) {
+    if (since === compactingMs) return;
+    compactingMs = since;
+    // No news of the agent: the record keeps its time, by which one turn's end is told from another's.
+    publish(published || Date.now());
+  }
   function publish(at = Date.now()) {
     if (!session) return;
     try {
@@ -1477,6 +1497,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       ...(work.length ? { background: work } : {}),
       ...(moved ? { model_moved: moved } : {}),
       ...(choiceMs ? { choice_ms: choiceMs } : {}),
+      ...(compactingMs ? { compacting_ms: compactingMs } : {}),
       ...(state === "limited" && resets ? { limit_resets_ms: resets } : {}),
       // omp reads its stored login again for each request: signing in again
       // needs no new process, so the login never reads renewed.
@@ -1539,6 +1560,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     turn = "";
     moved = undefined;
     phase = "started";
+    compactingMs = undefined;
     refused = false;
     resets = undefined;
     detail = active ? "Working" : "Ready for a prompt";
@@ -1668,6 +1690,8 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     if (!root(ctx)) return;
     refused = false; resets = undefined;
     if (!turn) nextTurn();
+    // Should omp not have told a compaction's end.
+    compactingMs = undefined;
     active = true; phase = "working"; detail = "Working"; publish();
   });
   pi.on("agent_end", (event, ctx) => {
@@ -1765,6 +1789,15 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     if (!root(ctx)) return;
     active = true; phase = "working"; detail = "Retrying provider request"; publish();
   });
+  pi.on("auto_compaction_start", (_event, ctx) => { if (root(ctx)) compacts(Date.now()); });
+  pi.on("auto_compaction_end", (_event, ctx) => { if (root(ctx)) compacts(); });
+  // Compacted, by `/compact` too: what the session file says of the context is read again now,
+  // and once more should omp write it only later.
+  pi.on("session_compact", (_event, ctx) => {
+    if (!root(ctx)) return;
+    choiceMoved(published || Date.now());
+    compacted = true;
+  });
   pi.on("session_shutdown", async (_event, ctx) => {
     // Vendetta's `omp models refresh` ends without a session, its models just
     // asked for: none at all is its answer too. Unless a provider surely
@@ -1781,7 +1814,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     bridge?.close(); bridge = undefined;
     choiceWatch?.watcher.close(); choiceWatch = undefined;
     context = undefined;
-    active = false; phase = "stopped"; detail = "Session ended";
+    active = false; phase = "stopped"; detail = "Session ended"; compactingMs = undefined;
     questions.clear(); approvals.clear(); requested.clear(); callInputs.clear(); answerable = undefined; review = undefined;
     taskAgents.clear(); publish();
     const approving = approveHost[approveKey];
