@@ -109,6 +109,7 @@ fn an_action_waits_for_the_list_it_decides_by_and_goes_on_once_it_comes() {
         let start = vendetta_instance::scoped(scope, || {
             a.try_owner("start_declared", json!({"folder": FOLDER, "id": "writer"}))
         });
+        // sleep-ok: nothing shows that the start waits for the list.
         thread::sleep(MOMENT);
         assert!(!start.is_finished(), "{:?}", start.join().unwrap());
         // What only shows a list answers meanwhile.
@@ -125,6 +126,7 @@ fn an_action_waits_for_the_list_it_decides_by_and_goes_on_once_it_comes() {
     thread::scope(|scope| {
         let cancel =
             vendetta_instance::scoped(scope, || a.try_owner("cancel_alert", json!({"id": id})));
+        // sleep-ok: nothing shows that the cancel waits for the list.
         thread::sleep(MOMENT);
         assert!(!cancel.is_finished(), "{:?}", cancel.join().unwrap());
         lab.tell("alerts");
@@ -210,6 +212,7 @@ fn only_a_read_that_says_how_long_waits_for_a_list() {
         assert!(took >= Duration::from_millis(50), "{method}: {took:?}");
         thread::scope(|scope| {
             let waits = scope.spawn(|| read(method, 15_000));
+            // sleep-ok: nothing shows that the read waits for the list.
             thread::sleep(Duration::from_millis(50));
             assert!(!waits.is_finished(), "{method}");
             lab.tell(method);
@@ -231,6 +234,7 @@ fn only_a_read_that_says_how_long_waits_for_a_list() {
             asks.call("fleet_list", asked).unwrap();
             began.elapsed()
         });
+        // sleep-ok: nothing shows that the read waits for the list.
         thread::sleep(Duration::from_millis(50));
         assert!(!waits.is_finished());
         linked.close();
@@ -240,7 +244,7 @@ fn only_a_read_that_says_how_long_waits_for_a_list() {
 }
 
 #[test]
-fn the_apps_calls_wait_for_a_list_beside_its_others() {
+fn the_apps_cancel_waits_for_a_list_beside_its_other_calls() {
     quick("15000");
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (coordinator, socket) = bridged(scratch.path(), "app");
@@ -249,35 +253,64 @@ fn the_apps_calls_wait_for_a_list_beside_its_others() {
     let _linked = stand_in.link_just_now(&coordinator, lab.answer());
     let app = connect(&socket);
     let marked = alert_id(&stand_in.id, ALERT);
-    let calls = [
-        ("cancel_alert", json!({"id": marked}), "alerts"),
-        ("cancel_alert", json!({"id": ALERT}), "alerts"),
-        ("picture_read", json!({"id": "drawn"}), "pictures"),
-    ];
-    for (method, params, list) in calls {
-        lab.held.lock().unwrap().insert(list);
+    for id in [marked, ALERT] {
         lab.asked.lock().unwrap().clear();
         thread::scope(|scope| {
-            let waits = scope.spawn(|| app.call(method, params.clone()));
+            let waits = scope.spawn(|| app.call("cancel_alert", json!({"id": id})));
             // On the same connection, after it.
+            // sleep-ok: nothing shows that the call is there, before those after it.
             thread::sleep(Duration::from_millis(50));
             let began = Instant::now();
             app.call("list_agents", json!({})).unwrap();
             app.call("alerts", json!({})).unwrap();
-            assert!(began.elapsed() < WAIT / 4, "{:?}", began.elapsed());
-            if lab.asked(method).is_none() {
-                lab.tell(list);
+            // A picture is never waited for: it is asked for again.
+            if id == marked {
+                let picture = app.call("picture_read", json!({"id": "drawn"}));
+                let said = format!("{:#}", picture.unwrap_err());
+                assert!(said.contains("not told this list yet"), "{said}");
             }
-            waits.join().unwrap().unwrap();
+            assert!(began.elapsed() < WAIT / 4, "{:?}", began.elapsed());
+            lab.tell("alerts");
+            assert_eq!(waits.join().unwrap().unwrap()["id"], id);
         });
-        let own = lab.asked(method).unwrap();
-        let named = if list == "alerts" {
-            json!(ALERT)
-        } else {
-            json!("drawn")
-        };
-        assert_eq!(own["id"], named);
+        assert_eq!(lab.asked("cancel_alert").unwrap()["id"], ALERT);
     }
+    lab.tell("pictures");
+    wait(
+        || "the picture is not read".into(),
+        || app.call("picture_read", json!({"id": "drawn"})).ok(),
+    );
+    assert_eq!(lab.asked("picture_read").unwrap()["id"], "drawn");
+}
+
+/// What starts by a project or its file, and an alert's plain number, go by the
+/// owner's computers alone: a made host's list is not waited for there.
+#[test]
+fn a_made_hosts_list_is_waited_for_only_where_it_may_decide() {
+    quick("15000");
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let lab = StandIn::join(&coordinator, "lab");
+    let asks = lab.link_listing(&coordinator, Lab::holding(&[]).answer());
+    let host = super::contained::made(&coordinator, &lab, &asks, "made");
+    let held = Lab::holding(&["list_projects", "project_files", "alerts"]);
+    let _host = host.link_just_now(&coordinator, held.answer());
+    let read = |method: &str, wait_ms: u64| {
+        let began = Instant::now();
+        let asked = json!({"method": method, "params": {}, "wait_ms": wait_ms});
+        let listed = asks.call("fleet_list", asked).unwrap();
+        assert!(listed["workers"][0]["error"].is_string(), "{listed}");
+        began.elapsed()
+    };
+    for method in ["list_projects", "project_files"] {
+        let took = read(method, 15_000);
+        assert!(took < WAIT / 4, "{method}: {took:?}");
+    }
+    assert!(read("alerts", 50) >= Duration::from_millis(50));
+    let app = connect(&socket);
+    let began = Instant::now();
+    let _ = app.call("cancel_alert", json!({"id": 7}));
+    assert!(began.elapsed() < WAIT / 4, "{:?}", began.elapsed());
 }
 
 #[test]

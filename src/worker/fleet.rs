@@ -1476,7 +1476,9 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
                 None => {
                     let asked = asked_to_act(link, "list_projects", &json!({}));
                     // One that is off has its projects in the records.
-                    let silent = asked.unanswered.iter().filter(|worker| worker.linked);
+                    let made = vendetta_projects::projects::registry::made();
+                    let silent = (asked.unanswered.iter())
+                        .filter(|worker| worker.linked && !made.contains(&worker.name));
                     let silent: Vec<_> = silent.map(|worker| worker.name.clone()).collect();
                     let listed = projects(control, &json!({}), asked)?;
                     let Some(place) = listed["projects"]

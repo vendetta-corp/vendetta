@@ -203,35 +203,21 @@ fn ask(coordinator: &Coordinator, plugin: &str, call: Direct) -> Result<Value> {
     Ok(answer)
 }
 
-/// The worker a call is for and what `id` names there; `None` when no list
+/// The worker that set an alert and its own number of it; `None` when no list
 /// tells, and the Master's worker is asked.
-type Place = Result<Option<(String, Value)>>;
+type Place = Result<Option<(String, u64)>>;
 
-/// Finds what a call names, waiting so long at most for the lists that are on
-/// their way, and says whether one still is that may have it.
-type Finds = fn(&Coordinator, &Value, Duration) -> (Place, bool);
-
-/// The calls that name something only a worker's list places.
-const PLACED: &[(&str, Finds)] = &[
-    ("cancel_alert", place_alert),
-    ("picture_read", place_picture),
-];
-
-/// Asks `method` of the worker `on` names, of what it is there.
-fn ask_placed(
+/// Cancels the alert `params` name as its worker `on` numbers it.
+fn cancel_on(
     coordinator: &Coordinator,
     plugin: &str,
-    method: &str,
     params: &Value,
-    (worker, own): (String, Value),
+    (worker, own): (String, u64),
 ) -> Result<Value> {
-    let mut call = Direct::to(&worker, method, params);
-    call.params["id"] = own;
-    let mut answer = ask(coordinator, plugin, call)?;
-    if method == "cancel_alert" {
-        answer["id"] = params["id"].clone();
-    }
-    Ok(answer)
+    let call = Direct::to(&worker, "cancel_alert", &json!({"id": own}));
+    let mut cancelled = ask(coordinator, plugin, call)?;
+    cancelled["id"] = params["id"].clone();
+    Ok(cancelled)
 }
 
 /// `why` the worker `name` can't say whether it has what a call names.
@@ -240,7 +226,8 @@ fn unsaid((name, why): (String, &str)) -> anyhow::Error {
 }
 
 /// The worker that set the alert `params` name, by its number in the joined
-/// list or that worker's own.
+/// list or that worker's own, waiting so long at most for a list on its way; and
+/// whether one still is that may have it.
 fn place_alert(coordinator: &Coordinator, params: &Value, most: Duration) -> (Place, bool) {
     let Some(id) = params["id"].as_u64() else {
         return (Ok(None), false);
@@ -251,7 +238,7 @@ fn place_alert(coordinator: &Coordinator, params: &Value, most: Duration) -> (Pl
         // Off now: its list is as it last was.
         match joined.away(coordinator, &worker) {
             Some(away) => Err(unsaid(away)),
-            None => Ok(Some((worker, json!(own)))),
+            None => Ok(Some((worker, own))),
         }
     };
     if id & joins::ELSEWHERE != 0 {
@@ -271,27 +258,10 @@ fn place_alert(coordinator: &Coordinator, params: &Value, most: Duration) -> (Pl
         Some(found) if silent.is_none() || its(&found.0) => return (place(found), false),
         _ => {}
     }
-    match silent.or_else(|| joined.wait(coordinator, "alerts", most, |_| true)) {
+    let owners = |worker: &str| coordinator.registry.is_owner_worker(worker);
+    match silent.or_else(|| joined.wait(coordinator, "alerts", most, owners)) {
         Some(silent) => (Err(unsaid(silent)), true),
         None => (find().map_or(Ok(None), place), false),
-    }
-}
-
-/// The worker that drew the picture `params` name.
-fn place_picture(coordinator: &Coordinator, params: &Value, most: Duration) -> (Place, bool) {
-    let id = params["id"].as_str().unwrap_or_default();
-    let joined = &coordinator.joined;
-    let find = || {
-        let drew = joined.drew(coordinator, id);
-        drew.map(|worker| (worker, params["id"].clone()))
-    };
-    if let Some(drew) = find() {
-        return (Ok(Some(drew)), false);
-    }
-    let silent = joined.wait(coordinator, "pictures", most, |_| true);
-    match (find(), silent) {
-        (None, Some(silent)) => (Err(unsaid(silent)), true),
-        (drew, _) => (Ok(drew), false),
     }
 }
 
@@ -393,7 +363,7 @@ impl App {
         if LISTS.contains(&method) && whole(method, &params) {
             return Ok(Some(self.list(method, &params)));
         }
-        if self.later(id, method, &params)? {
+        if method == "cancel_alert" && self.cancel_later(id, &params)? {
             return Ok(None);
         }
         if let Some(answer) = self.direct(method, &params)? {
@@ -462,14 +432,27 @@ impl App {
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         };
-        if let Some((_, place)) = PLACED.iter().find(|(placed, _)| *placed == method) {
-            let on = place(&coordinator, params, Duration::ZERO).0?;
-            let ask = |on| ask_placed(&coordinator, &self.plugin, method, params, on);
-            return on.map(ask).transpose();
-        }
         match method {
             "prompts" => return self.prompts(params),
             "list_history" => return self.history(params),
+            "cancel_alert" => {
+                let on = place_alert(&coordinator, params, Duration::ZERO).0?;
+                let cancel = |on| cancel_on(&coordinator, &self.plugin, params, on);
+                return on.map(cancel).transpose();
+            }
+            // Never waited for: the app reads one between a device's frames, and
+            // devices ask again.
+            "picture_read" => {
+                let joined = &coordinator.joined;
+                let Some(worker) = joined.drew(&coordinator, handle) else {
+                    let all = |_: &str| true;
+                    return match joined.wait(&coordinator, "pictures", Duration::ZERO, all) {
+                        Some(silent) => Err(unsaid(silent)),
+                        None => Ok(None),
+                    };
+                };
+                return ask(Direct::to(&worker, method, params)).map(Some);
+            }
             "cancel_prompt" | "edit_prompt" | "hear_prompt" => {
                 let prompt = params["prompt"].as_str().unwrap_or_default();
                 let worker = vendetta_protocol::prompt_worker(prompt);
@@ -653,31 +636,28 @@ impl App {
         Ok(Some(listing))
     }
 
-    /// Answers request `id`, one of [`PLACED`], on a thread of its own once the
-    /// lists that say whose it is have come: the calls after it on this
-    /// connection go on. False when none is on its way.
-    fn later(&self, id: u64, method: &str, params: &Value) -> Result<bool> {
-        let Some(&(_, place)) = PLACED.iter().find(|(placed, _)| *placed == method) else {
-            return Ok(false);
-        };
-        if !place(&self.coordinator, params, Duration::ZERO).1 {
+    /// Cancels the alert `params` name on a thread of its own, once the lists that
+    /// say whose it is have come, and answers request `id`: the calls after it on
+    /// this connection go on. False when none is on its way.
+    fn cancel_later(&self, id: u64, params: &Value) -> Result<bool> {
+        if !place_alert(&self.coordinator, params, Duration::ZERO).1 {
             return Ok(false);
         }
         let (coordinator, plugin) = (self.coordinator.clone(), self.plugin.clone());
-        let (conduit, method, params) = (self.conduit.clone(), method.to_owned(), params.clone());
+        let (conduit, params) = (self.conduit.clone(), params.clone());
         vendetta_instance::Builder::new()
             .name("coord-app-waits".into())
             .spawn(move || {
                 let most = super::joined::longest_wait();
-                let answer = (place(&coordinator, &params, most).0)
+                let answer = (place_alert(&coordinator, &params, most).0)
                     .and_then(|on| match on {
                         Some(on) => Ok(on),
                         // As the rest goes: the Master's worker says what it knows of it.
-                        None => (super::joined::master(&coordinator))
-                            .map(|master| (master, params["id"].clone()))
+                        None => super::joined::master(&coordinator)
+                            .zip(params["id"].as_u64())
                             .context("worker_unreachable: the Master's worker is not known"),
                     })
-                    .and_then(|on| ask_placed(&coordinator, &plugin, &method, &params, on));
+                    .and_then(|on| cancel_on(&coordinator, &plugin, &params, on));
                 let _ = respond(&conduit, &mut Reply::default(), id, answer);
             })?;
         Ok(true)

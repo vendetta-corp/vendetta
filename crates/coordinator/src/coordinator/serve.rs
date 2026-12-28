@@ -1097,7 +1097,11 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
             coordinator.router.wait_for_agents(id, most);
         }
         if super::joined::Joined::holds(listing, asked) {
-            (coordinator.joined).wait(coordinator, listing, most, |of| of != id);
+            // What starts by a project or its file goes by the owner's computers alone.
+            let theirs = ["project_files", "list_projects"].contains(&listing);
+            (coordinator.joined).wait(coordinator, listing, most, |of| {
+                of != id && (!theirs || coordinator.registry.is_owner_worker(of))
+            });
             return Ok((coordinator.joined).others(coordinator, id, listing, asked));
         }
         return (coordinator.router).handle(id, !contained, method, params);
