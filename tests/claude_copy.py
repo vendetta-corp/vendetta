@@ -172,7 +172,7 @@ def main():
             keys = {agent['cwd']: agent['conversation_key'] for agent in json.loads(cli('agent', 'list'))['agents']}
             cli('agent', 'delete', keys[str(tree)])
             wait(lambda: own() == [['transcript']], lambda: f'Their own: {own()}', LISTED)
-            assert shared() == {'FIRST.md': both['FIRST.md']}, shared()
+            wait(lambda: shared() == {'FIRST.md': both['FIRST.md']}, lambda: f'Of the memory: {shared()}')
             cli('agent', 'delete', keys[str(repo)])
             wait(lambda: not copied(state), lambda: f'Left in the copy: {list(copied(state))}', LISTED)
             print('PASS the memory stays with the last conversation and goes with it')

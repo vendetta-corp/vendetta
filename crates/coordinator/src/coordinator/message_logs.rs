@@ -158,7 +158,7 @@ impl MessageLogs {
                     Err(Error::NoChat | Error::Gone) => None,
                     files => Some(files?),
                 };
-                return Ok(json!({ "files": files }));
+                return Ok(json!({"files": files, "folder": params.folder}));
             }
             "log_session_pieces" => {
                 let params: SessionPieces = read(params, method)?;

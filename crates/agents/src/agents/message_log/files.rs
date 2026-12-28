@@ -85,6 +85,8 @@ struct Put {
 struct Known {
     /// None when the copy has no such chat.
     files: Option<Vec<SessionCopy>>,
+    /// The folder they are of, as it was asked for.
+    folder: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -118,9 +120,11 @@ fn project_of(cwd: &Path) -> Option<PathBuf> {
     let Some(root) = project_identity::root(&cwd) else {
         return Some(cwd);
     };
-    // One without a common folder of its own is a checkout, or a submodule. A worktree is known to
+    // One without a common folder of its own is a checkout, or a submodule. A worktree is kept by
     // its repository, or any folder could say it is one.
-    let worktree = root.git.canonicalize().is_ok_and(|git| git != root.common)
+    let kept = root.common.join("worktrees").canonicalize().ok();
+    let worktree = (root.git.canonicalize())
+        .is_ok_and(|git| kept.is_some() && git.parent() == kept.as_deref())
         && std::fs::read_to_string(root.git.join("gitdir")).is_ok_and(|known| {
             let known = root.git.join(known.trim()).canonicalize();
             known.is_ok_and(|known| known == root.top.join(".git"))
@@ -157,6 +161,8 @@ pub(super) struct Files {
     sent: HashMap<String, HashMap<String, Sent>>,
     /// The chats whose folder the copy was told on this link, with it.
     shares: HashSet<(String, String)>,
+    /// The coordinator on this link knows no such folders, being older.
+    unshared: bool,
     /// The chats that failed on this link, and how often in a row: they go behind the others.
     failed: HashMap<Key, u32>,
     /// By chat: how many of its files could not be read, as was said.
@@ -174,6 +180,7 @@ impl Files {
     pub(super) fn ask_again(&mut self) {
         self.sent.clear();
         self.shares.clear();
+        self.unshared = false;
         self.failed.clear();
     }
 
@@ -253,6 +260,9 @@ impl Files {
         owner: Owner,
         files: &SessionFiles,
     ) -> Result<u64, W::Stop> {
+        if owner.folder.is_some() && self.unshared {
+            return Ok(0);
+        }
         let place = place(owner);
         let share = (owner.folder).map(|folder| (owner.chat.to_owned(), folder.to_owned()));
         let told = share
@@ -260,9 +270,15 @@ impl Files {
             .is_none_or(|share| self.shares.contains(share));
         if !told || !self.sent.contains_key(place) {
             let known: Known = answer(way.ask("log_session_at", about(owner, json!({})))?)?;
-            let Some(known) = known.files else {
+            let Known { files, folder } = known;
+            let Some(known) = files else {
                 return Ok(0);
             };
+            // It took no notice of the folder: these are the chat's own files.
+            if folder.as_deref() != owner.folder {
+                self.unshared = true;
+                return Ok(0);
+            }
             let mut before = self.sent.remove(place).unwrap_or_default();
             let known = known.into_iter().map(|file| {
                 let same = before
@@ -298,19 +314,20 @@ impl Files {
         Ok(left_out)
     }
 
-    /// Has the copy drop what is in the folder no more. One with nothing in it at all says nothing:
-    /// it may be a disk that was lost.
+    /// Has the copy drop what is in the folder no more, or empty. One with nothing in it at all says
+    /// nothing: it may be a disk that was lost.
     fn keep<W: Way>(
         &mut self,
         way: &mut W,
         owner: Owner,
         files: &SessionFiles,
     ) -> Result<(), W::Stop> {
-        let names: HashSet<&str> = files.files.iter().map(|file| file.name.as_str()).collect();
+        let full = files.files.iter().filter(|file| file.size > 0);
+        let names: HashSet<&str> = full.map(|file| file.name.as_str()).collect();
         let Some(sent) = self.sent.get_mut(place(owner)) else {
             return Ok(());
         };
-        if names.is_empty() || sent.keys().all(|name| names.contains(name.as_str())) {
+        if files.files.is_empty() || sent.keys().all(|name| names.contains(name.as_str())) {
             return Ok(());
         }
         let asked = about(owner, json!({ "names": names }));
@@ -496,6 +513,8 @@ mod tests {
         /// Run while the first piece is on its way, and before the second is read.
         during: Option<Box<dyn FnOnce()>>,
         between: Option<Box<dyn FnOnce()>>,
+        /// It is one from before folders were shared.
+        old: bool,
     }
 
     impl Direct {
@@ -526,6 +545,7 @@ mod tests {
                 asked: Vec::new(),
                 during: None,
                 between: None,
+                old: false,
             }
         }
 
@@ -543,7 +563,7 @@ mod tests {
             self.asked.push(method.to_owned());
             let text = |name: &str| params[name].as_str().unwrap_or_default();
             let name = text("name");
-            let folder = params["folder"].as_str();
+            let folder = params["folder"].as_str().filter(|_| !self.old);
             let chat = Owner {
                 chat: text("chat"),
                 folder,
@@ -553,12 +573,12 @@ mod tests {
                     if let Some(folder) = folder {
                         self.copy.share_folder(chat.chat, folder)?;
                     }
-                    json!({"files": self.copy.session_files(chat).ok()})
+                    json!({"files": self.copy.session_files(chat).ok(), "folder": folder})
                 }
                 "log_session_pieces" => {
                     json!({"pieces": self.copy.session_pieces(chat, name)?})
                 }
-                "log_session_keep" => {
+                "log_session_keep" if !self.old => {
                     let names: Vec<String> = serde_json::from_value(params["names"].clone())?;
                     (self.copy).keep_shared(chat.chat, folder.unwrap(), &names)?;
                     json!({"taken": true})
@@ -805,7 +825,39 @@ mod tests {
             (vec!["log_session_keep".into()], vec!["one.md".into()])
         );
         assert_eq!(send(&mut own, "a", &[]).1, ["one.md"]);
+        // One emptied is as good as removed, be it the last.
+        fs::write(&one, "").unwrap();
+        assert_eq!(send(&mut own, "a", &[&one]).1, [] as [&str; 0]);
         assert_eq!(way.copy.session_files("a").unwrap(), []);
+    }
+
+    #[test]
+    fn an_older_coordinator_gets_the_chats_own_files_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut way = Direct::new(dir.path());
+        way.old = true;
+        let (own, memory) = (dir.path().join("one.jsonl"), dir.path().join("one.md"));
+        let shared = Owner {
+            chat: "a",
+            folder: Some("/memory"),
+        };
+        let mut sent = Files::default();
+        fs::write(&memory, "one").unwrap();
+        // The second time it is not asked of the folder again.
+        for (text, asks) in [("a", 3), ("ab", 1)] {
+            fs::write(&own, text).unwrap();
+            (sent.send(&mut way, Owner::from("a"), &files(&[&own]))).unwrap();
+            assert_eq!(sent.send(&mut way, shared, &files(&[&memory])).unwrap(), 0);
+            assert_eq!(std::mem::take(&mut way.asked).len(), asks);
+            let there = way.copy.session_files("a").unwrap();
+            assert_eq!(there.len(), 1);
+            assert_eq!(way.copied(), text.as_bytes());
+        }
+        // Another one may stand there at the next link.
+        way.old = false;
+        sent.ask_again();
+        sent.send(&mut way, shared, &files(&[&memory])).unwrap();
+        assert_eq!(way.copy.session_files(shared).unwrap().len(), 1);
     }
 
     #[test]
@@ -841,6 +893,14 @@ mod tests {
         ] {
             assert_eq!(project_of(&dir.join(cwd)), Some(dir.join(project)));
         }
+        // One the repository does not keep, though it points back.
+        write(
+            "other/gitdir",
+            &format!("{}\n", dir.join("alone/.git").display()),
+        );
+        write("other/commondir", "../repo/.git\n");
+        write("alone/.git", "gitdir: ../other\n");
+        assert_eq!(project_of(&dir.join("alone")), Some(dir.join("alone")));
         write("plain/in/file", "");
         assert_eq!(
             project_of(&dir.join("plain/in")),
