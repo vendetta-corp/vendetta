@@ -125,14 +125,10 @@ pub struct Message {
     /// Web links in the text, in order and without repeats.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
-    /// Content keys: a history message sharing one with a live message is
-    /// the same message.
+    /// Content keys: what a message says and which files it brings, by which its row in the message
+    /// log is known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub same: Vec<String>,
-    /// On a live message, the ID its transcript entry has as a history message, once the server
-    /// knows it: that entry's only live copy, whatever else shares its content keys.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub copy_of: Option<String>,
     /// An agent's alert: clients play this sound when the message arrives
     /// live, even with notifications muted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -500,7 +496,6 @@ impl Message {
             routine: false,
             links: Vec::new(),
             same: Vec::new(),
-            copy_of: None,
             alert: None,
             page: None,
             timer: None,

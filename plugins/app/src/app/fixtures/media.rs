@@ -26,8 +26,7 @@ fn tracks() -> Vec<wire::Subtitle> {
 
 /// A marked send suggesting changes to a video's narration and on-screen
 /// text: a change, a removal, a new cue, an on-screen change, and a note
-/// spoken on a cue; live, then its transcript, then its history copy, which
-/// the live message stands for.
+/// spoken on a cue; live, then its transcript.
 pub(super) fn media_subtitles() -> Value {
     use crate::app_wire::CueEdit;
     use vendetta_media::subtitles::Cue;
@@ -137,7 +136,7 @@ pub(super) fn media_subtitles() -> Value {
     );
     let mut live = message("600", Some("t1"), Sender::Owner, "Tighten the script");
     live.reply_to = Some("550".into());
-    live.marks = marks.clone();
+    live.marks = marks;
     live.marked = vec![video.clone()];
     live.spoken = vec![wire::Spoken {
         mark: Some(5),
@@ -159,28 +158,13 @@ pub(super) fn media_subtitles() -> Value {
     heard.spoken[0].transcript = Some("different footage under this line".into());
     heard.same.push(crate::marks::key(&block));
     heard.outcome = Some(wire::Outcome::Accepted);
-    let mut copy = history(message(
-        "601",
-        Some("t1"),
-        Sender::Owner,
-        "Tighten the script",
-    ));
-    copy.marks = marks;
-    copy.marked = vec![video];
-    copy.spoken = vec![wire::Spoken {
-        mark: Some(5),
-        blob: None,
-        transcript: Some("different footage under this line".into()),
-    }];
-    copy.same.push(crate::marks::key(&block));
     let frames = vec![
         snapshot("a", 1, vec![chat], vec![]),
         event(2, json!({"type": "message", "message": live})),
         event(3, json!({"type": "edit", "message": heard})),
-        event(4, json!({"type": "messages", "messages": [copy]})),
     ];
     json!({
-        "description": "A marked send suggesting changes to a video's narration and on-screen text tracks: a changed cue, a removed one, a new one, an on-screen change, and a spoken note on a cue. Its `marked` video lists the tracks the marks name; an edit brings the transcript and the marks key, and its history copy is dropped for the live message.",
+        "description": "A marked send suggesting changes to a video's narration and on-screen text tracks: a changed cue, a removed one, a new one, an on-screen change, and a spoken note on a cue. Its `marked` video lists the tracks the marks name; an edit brings the transcript and the marks key.",
         "frames": frames,
         "expect": {
             "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
@@ -277,29 +261,18 @@ fn media_reply() -> Value {
         frame_rate: None,
     }];
     crate::app_wire::derive(&mut speech);
-    let frames = vec![
-        snapshot(
-            "a",
-            3,
-            vec![chat.clone()],
-            vec![
-                reply("401", text, &[]),
-                attached("402", Kind::Image, &photo),
-                attached("403", Kind::Video, &video),
-                attached("404", Kind::Audio, &sample),
-                speech.clone(),
-            ],
-        ),
-        // After a restart the transcript's copy of the reply carries both as
-        // blobs: it shares keys with the live text, photo, and video, so it
-        // is dropped and nothing shows twice.
-        snapshot(
-            "b",
-            4,
-            vec![chat],
-            vec![history(reply("350", text, &[&photo, &video, &sample]))],
-        ),
-    ];
+    let frames = vec![snapshot(
+        "a",
+        3,
+        vec![chat],
+        vec![
+            reply("401", text, &[]),
+            attached("402", Kind::Image, &photo),
+            attached("403", Kind::Video, &video),
+            attached("404", Kind::Audio, &sample),
+            speech,
+        ],
+    )];
     // A chat that holds only the history copy keeps it, with both.
     let lone = vec![
         snapshot(
@@ -310,11 +283,11 @@ fn media_reply() -> Value {
         ),
         event(
             2,
-            json!({"type": "messages", "messages": [history(reply("350", text, &[&photo, &video, &sample]))]}),
+            json!({"type": "message", "message": history(reply("350", text, &[&photo, &video, &sample]))}),
         ),
     ];
     json!({
-        "description": "A final reply's photos, videos, and audio files come live as `image`, `video`, and `audio` messages after its text (an audio message's text is its link's text), and in its history copy as `blobs` on the reply; every one carries a media key (`r…`) of the reply's anchor and its blob, so a history copy of a reply the chat holds live is dropped, and one it does not hold stays whole. A `speech` message is the reply read aloud, fetched with `blob`. `lone` is a second sequence: only the history copy.",
+        "description": "A final reply's photos, videos, and audio files come live as `image`, `video`, and `audio` messages after its text (an audio message's text is its link's text), and in a history copy as `blobs` on the reply; every one carries a media key (`r…`) of the reply's anchor and its blob. A `speech` message is the reply read aloud, fetched with `blob`. `lone` is a second sequence: only the history copy.",
         "frames": frames,
         "expect": {
             "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
@@ -338,7 +311,7 @@ pub(super) fn media_without_lone() -> Value {
     let mut fixture = media_reply();
     fixture.as_object_mut().unwrap().remove("lone");
     fixture["description"] = json!(
-        "A final reply's photos, videos, and audio files come live as `image`, `video`, and `audio` messages after its text (an audio message's text is its link's text), and in its history copy as `blobs` on the reply; each carries a media key (`r…`) over the reply's anchor and its blob. After a restart the history copy shares keys with the live text, photo, video, and audio, so it is dropped: nothing shows twice, nothing is lost. A `speech` message is the reply read aloud, fetched with `blob`."
+        "A final reply's photos, videos, and audio files come live as `image`, `video`, and `audio` messages after its text (an audio message's text is its link's text), and in a history copy as `blobs` on the reply; each carries a media key (`r…`) over the reply's anchor and its blob. A `speech` message is the reply read aloud, fetched with `blob`."
     );
     fixture
 }
@@ -363,8 +336,7 @@ pub(super) fn media_history() -> Value {
 }
 
 /// A marked send with typed text, a spoken note on a video frame, and a typed
-/// note on an audio file's segment: live, then its transcript, then its
-/// history copy, which the live message stands for.
+/// note on an audio file's segment: live, then its transcript.
 pub(super) fn media_voice() -> Value {
     let chat = topic("t1", "✓ vendetta / Fix it", Some("g1"), 0);
     let video = wire::BlobRef {
@@ -470,7 +442,7 @@ pub(super) fn media_voice() -> Value {
     );
     let mut live = message("500", Some("t1"), Sender::Owner, "Fix the intro");
     live.reply_to = Some("450".into());
-    live.marks = marks.clone();
+    live.marks = marks;
     live.marked = vec![video.clone(), sample.clone()];
     live.spoken = vec![wire::Spoken {
         mark: Some(1),
@@ -481,23 +453,13 @@ pub(super) fn media_voice() -> Value {
     heard.spoken[0].transcript = Some("slow this down".into());
     heard.same.push(crate::marks::key(&block));
     heard.outcome = Some(wire::Outcome::Accepted);
-    let mut copy = history(message("501", Some("t1"), Sender::Owner, "Fix the intro"));
-    copy.marks = marks;
-    copy.marked = vec![video, sample];
-    copy.spoken = vec![wire::Spoken {
-        mark: Some(1),
-        blob: None,
-        transcript: Some("slow this down".into()),
-    }];
-    copy.same.push(crate::marks::key(&block));
     let frames = vec![
         snapshot("a", 1, vec![chat], vec![]),
         event(2, json!({"type": "message", "message": live})),
         event(3, json!({"type": "edit", "message": heard})),
-        event(4, json!({"type": "messages", "messages": [copy]})),
     ];
     json!({
-        "description": "A marked send with a spoken note on a video frame and a typed note on an audio file's segment: its clip plays live, an edit brings the transcript and the marks key, and its history copy, which carries the transcript without audio, is dropped for the live message.",
+        "description": "A marked send with a spoken note on a video frame and a typed note on an audio file's segment: its clip plays live, and an edit brings the transcript and the marks key.",
         "frames": frames,
         "expect": {
             "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],

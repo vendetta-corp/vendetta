@@ -165,7 +165,6 @@ A message the server took carries the `client_id` it was sent with. When a `send
 | `message {message}` | A new message |
 | `edit {message}` | A full message that replaces the one with its `id` |
 | `progress {…}` | A running turn grew; see [Synchronization](/building/app-protocol/#synchronization) for how to apply it |
-| `messages {messages}` | A chat's history from its transcript, added at once |
 
 A message has `id`, `topic`, `from` (`agent` or `owner`), `ts`, `kind`, `text`, and `format`. Final replies are `markdown`, and nothing else is. A running turn is one `progress` message that the server keeps changing.
 

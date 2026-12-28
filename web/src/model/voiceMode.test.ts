@@ -203,7 +203,7 @@ describe("voice mode", () => {
     const answer = c.reply("Deploy waits on **approval**.");
     c.frame({ type: "edit", message: { ...answer, text: "Deploy waits on **approval** in its terminal." } });
     const older = { id: "500", topic, from: "agent", ts: note.ts - 30_000, kind: "text", text: "An older reply.", format: "markdown", history: true };
-    c.frame({ type: "messages", messages: [older, { ...answer, history: true }] });
+    for (const message of [older, { ...answer, history: true }]) c.frame({ type: "message", message });
     c.agent(false);
     c.speaker.done();
     await tick();
@@ -418,7 +418,7 @@ describe("an open line", () => {
     const c = open();
     c.voice.start();
     await tick();
-    c.frame({ type: "messages", messages: [{ id: "90", topic, from: "agent", ts: Date.now() - 120_000, kind: "text", text: "Old news.", format: "markdown", history: true }] });
+    c.frame({ type: "message", message: { id: "90", topic, from: "agent", ts: Date.now() - 120_000, kind: "text", text: "Old news.", format: "markdown", history: true } });
     expect(c.voice.read).toEqual([]);
   });
 });

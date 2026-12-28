@@ -693,15 +693,10 @@ export interface Message {
 	/** Web links in the text, in order and without repeats. */
 	links?: string[];
 	/**
-	 * Content keys: a history message sharing one with a live message is
-	 * the same message.
+	 * Content keys: what a message says and which files it brings, by which its row in the message
+	 * log is known.
 	 */
 	same?: string[];
-	/**
-	 * On a live message, the ID its transcript entry has as a history message, once the server
-	 * knows it: that entry's only live copy, whatever else shares its content keys.
-	 */
-	copy_of?: string;
 	/**
 	 * An agent's alert: clients play this sound when the message arrives
 	 * live, even with notifications muted.
