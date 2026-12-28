@@ -13,6 +13,10 @@ use vendetta_protocol::rpc::conversation::{
     Recorded, Refused, SendMessage, SendRefusal, Sent, SetAgentChoice,
 };
 
+/// Without its words a message goes nowhere.
+pub(in crate::control::methods) const NOT_HEARD: &str =
+    "Recordings are not taken for this message: transcribe them first";
+
 /// `send_message`: from the owner (their terminal, the app, Telegram,
 /// Discord), a read-only panel holding a Mod-bridged agent's terminal is
 /// closed with Esc and the message sent then, its receipt naming the panel;
@@ -27,6 +31,7 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
     if let Some(sent) = super::inbox::take(control, name, &args)? {
         return Ok(serde_json::to_value(sent)?);
     }
+    ensure!(args.recordings.is_empty(), NOT_HEARD);
     // However often it is given here, or tried again under its sender's id, it is one message.
     let mut message = Sending::of(args.request);
     let mut sent = deliver(control, name, arguments, &mut message)?;
@@ -60,10 +65,25 @@ fn give_under(control: &mut Control, name: &str, arguments: Value, given: String
         })?);
     }
     let mut message = Sending::under(given.clone());
-    let before = control.given_as.replace(given);
+    // A new manager's brief names it by its request alone, and is noted here, where its team is.
+    let brief = args
+        .origin
+        .clone()
+        .filter(|origin| *origin == vendetta_protocol::prompt_lines::Own::ManagerBrief.origin());
+    let naming = brief.as_ref().map(|_| {
+        let request = vendetta_agents::agents::teams::request_in(&args.text);
+        super::super::handoff::naming_of(request)
+    });
+    let before = (
+        control.given_as.replace(given),
+        std::mem::replace(&mut control.naming, naming),
+    );
     let sent = deliver(control, name, arguments, &mut message);
-    control.given_as = before;
+    (control.given_as, control.naming) = before;
     let went = message.went();
+    if let Some(origin) = brief.filter(|_| went == Went::Yes) {
+        control.note_briefed(&args.id, &origin, &args.text);
+    }
     let mut sent = match sent {
         Err(error) if went != Went::Yes => {
             let mut sent = Sent::refused(&args.id);

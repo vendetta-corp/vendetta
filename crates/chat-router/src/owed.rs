@@ -81,6 +81,10 @@ impl State {
         self.owed = owed;
     }
 
+    pub(super) fn owes(&self, message: &str) -> bool {
+        self.owed.iter().any(|owed| owed.message == message)
+    }
+
     pub(super) fn valid_owed(&self) -> bool {
         self.owed.iter().all(|owed| {
             owed.sequence >= 0

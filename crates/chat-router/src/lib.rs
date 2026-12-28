@@ -9,6 +9,7 @@ pub mod inbox;
 mod line;
 pub mod linked_files;
 pub mod marks;
+mod places;
 pub mod plugin;
 pub mod questions;
 pub mod references;

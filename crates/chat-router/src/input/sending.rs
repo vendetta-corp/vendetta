@@ -401,11 +401,14 @@ impl Router {
                 .any(Incoming::has_file)
         };
         // Files reach a sandbox as bytes with the call, which nothing keeps.
-        (agent.saves_messages && (agent.sandbox.is_none() || words())).then_some(request)
+        (agent.saves_messages
+            && (agent.sandbox.is_none() || words())
+            && (agent.saves_voice || !hearing::has_unheard(update)))
+        .then_some(request)
     }
 
     /// Whether `update` goes to the worker of `agent` whatever that agent does,
-    /// and waits there, saved: a message of words, photos and files that nothing
+    /// and waits there, saved: a message of words, voice, photos and files that nothing
     /// sent before it waits here ahead of. An album is one, by its first member.
     pub(in super::super) fn goes_saved(&self, update: &Incoming, agent: &Agent) -> bool {
         Self::request_of(update, agent).is_some() && self.savable(update, &agent.conversation_key)
@@ -416,13 +419,6 @@ impl Router {
         update.request.is_some()
             && update.callback.is_none()
             && update.reply_to.is_none()
-            && !std::iter::once(update)
-                .chain(&update.album)
-                .any(|member| member.voice.is_some() || member.reply_voice.is_some())
-            && update
-                .marks
-                .as_ref()
-                .is_none_or(|marks| marks.clips.is_empty())
             && !self.held_prompts.contains_key(key)
             && !self.held_stops.contains_key(key)
     }
@@ -433,7 +429,7 @@ impl Router {
         (update, own): (&Incoming, bool),
         key: &str,
         current: &Agent,
-        (text, files): (String, Vec<String>),
+        (words, files): (crate::places::Words, Vec<String>),
         voice_transcript: Option<String>,
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
@@ -441,7 +437,7 @@ impl Router {
         if own.is_none() && !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
             let receipt = self.call(
                 "send_message",
-                json!({"id": current.id, "text": text, "request": update.request}),
+                json!({"id": current.id, "text": words.text, "request": update.request}),
             );
             return self.finish_send_message(
                 SendTarget {
@@ -459,8 +455,10 @@ impl Router {
         }
         self.active()?;
         self.commit_durable()?;
+        self.keep_recordings(update, &words.places);
         let prompt = Prompt {
-            text,
+            text: words.text,
+            recordings: words.places,
             request: own,
             files,
             ended: waiting::stopping(current),
@@ -780,17 +778,7 @@ impl Router {
             }
         }
         for (what, ran, heard) in cut {
-            let ran = match ran.filter(|ran| *ran > heard) {
-                Some(ran) => format!("ran {}", crate::spoken::clock(ran)),
-                None => format!("ran past {}", crate::spoken::clock(heard)),
-            };
-            self.notice(
-                &update.destination,
-                &format!(
-                    "{what} {ran}; the first {} was transcribed and sent. The rest was not.",
-                    crate::spoken::clock(heard)
-                ),
-            )?;
+            self.notice(&update.destination, &super::cut_line(what, ran, heard))?;
         }
         Ok(())
     }

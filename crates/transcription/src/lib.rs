@@ -65,6 +65,33 @@ impl Settings {
     }
 }
 
+/// Why a recording has no transcript, nor ever will: nothing can be made out in it, or the service
+/// won't take it. Any other error may pass, and another try do better.
+#[derive(Debug)]
+pub struct NotHeard(String);
+
+impl NotHeard {
+    /// What the speech service puts before one, for its callers.
+    pub const CODE: &str = "speech_not_heard: ";
+
+    pub(crate) fn new(why: impl Into<String>) -> Self {
+        Self(why.into())
+    }
+
+    /// The one `error` says, if it does.
+    pub fn of(error: &anyhow::Error) -> Option<&Self> {
+        error.downcast_ref()
+    }
+}
+
+impl std::fmt::Display for NotHeard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotHeard {}
+
 /// What a recording said, and how much of it was heard.
 pub struct Transcript {
     pub text: String,
@@ -158,7 +185,7 @@ pub(crate) fn check_running(stop: &AtomicBool, deadline: Instant) -> Result<()> 
 fn bounded_text(text: String) -> Result<String> {
     ensure!(
         text.len() <= MAX_TEXT_BYTES,
-        "Transcription service returned oversized text"
+        NotHeard::new("Transcription service returned oversized text")
     );
     Ok(text)
 }
@@ -166,8 +193,12 @@ fn bounded_text(text: String) -> Result<String> {
 /// Trim a transcript and bound it; the text itself never enters an error.
 fn clean_text(mut text: String) -> Result<String> {
     ensure!(
-        text.len() <= MAX_TEXT_BYTES && !text.trim().is_empty(),
-        "Transcription service returned empty or oversized text"
+        !text.trim().is_empty(),
+        NotHeard::new("nothing could be made out in it")
+    );
+    ensure!(
+        text.len() <= MAX_TEXT_BYTES,
+        NotHeard::new("Transcription service returned oversized text")
     );
     let trimmed_end = text.trim_end().len();
     text.truncate(trimmed_end);

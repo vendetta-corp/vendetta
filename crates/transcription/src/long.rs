@@ -51,7 +51,7 @@ pub(crate) fn transcribe(
             ensure!(
                 texts.iter().map(|t: &String| t.len() + 1).sum::<usize>() + text.len()
                     <= crate::MAX_TEXT_BYTES,
-                "Transcription service returned empty or oversized text"
+                crate::NotHeard::new("Transcription service returned oversized text")
             );
             texts.push(text.to_owned());
         }

@@ -6,7 +6,10 @@ use super::{
     recent_read, serialized_key,
 };
 use serde_json::{Value, json};
-use vendetta_agents::agents::{message_log::Sending, stopping};
+use vendetta_agents::agents::{
+    message_log::{Sending, inbox},
+    stopping,
+};
 use vendetta_harness::wire::Process;
 
 /// How long a stop waits for the signalled agent to exit before it reports an
@@ -811,6 +814,31 @@ impl Control {
         Ok(closed(true))
     }
 
+    /// Sends `text` with `images` written here as private files it names.
+    fn send_photo_files(
+        &mut self,
+        id: &str,
+        images: &[vendetta_media::Image],
+        text: &str,
+        request: Option<&str>,
+    ) -> Result<Value> {
+        // The words are written first, and the files named after them.
+        let origin = self.prompt_origin(None)?;
+        let written = match self.already_written() {
+            true => text.to_owned(),
+            false => vendetta_protocol::prompt_lines::written(&origin, text),
+        };
+        let (text, files) =
+            vendetta_people::people::sandboxes::inside::photo_prompt(images, &written)?;
+        let before = std::mem::replace(&mut self.as_written, true);
+        let sent = self.call(
+            "send_message",
+            json!({"id": id, "text": text, "files": files, "request": request}),
+        );
+        self.as_written = before;
+        sent
+    }
+
     /// Sends `images` with the words `text`, as `prompt_lines` writes them
     /// unless they are already (`as_written`). `request` is the message's own id.
     pub(crate) fn send_image(
@@ -829,6 +857,13 @@ impl Control {
                 ..Default::default()
             })
         };
+        // Its agent's messages are saved, or this one was before: whatever the agent does, it waits.
+        let saves = self.agents.get(id).is_some_and(|identity| {
+            !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
+        });
+        if saves || request.is_some_and(|request| matches!(inbox::find(request), Ok(Some(_)))) {
+            return self.send_photo_files(id, images, text, request);
+        }
         let (_, agent) = match self.writable(id, true) {
             Ok(target) => target,
             Err(_) => return Ok(receipt(false)?),
@@ -842,23 +877,13 @@ impl Control {
         } else {
             vendetta_protocol::prompt_lines::written(&origin, text)
         };
-        let text = written.as_str();
+        let (words, text) = (text, written.as_str());
         // A provider with no native images gets them as files written here,
         // as a messaging plugin on this machine writes them: whoever sent the
         // bytes (a sandbox's host, another worker, the coordinator's app) has
         // no path on this disk.
         if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_images {
-            let prompt = vendetta_people::people::sandboxes::inside::photo_prompt(images, text)?;
-            let before = (
-                std::mem::replace(&mut self.as_written, true),
-                std::mem::replace(&mut self.past_inbox, true),
-            );
-            let sent = self.call(
-                "send_message",
-                json!({"id": id, "text": prompt, "request": request}),
-            );
-            (self.as_written, self.past_inbox) = before;
-            return sent;
+            return self.send_photo_files(id, images, words, request);
         }
         let start = &self
             .agents

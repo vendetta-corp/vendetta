@@ -173,8 +173,8 @@ pub(super) fn create(
         takes_chat(&link, args)?;
         let first = saved::save_first(control, &link, known.as_deref(), args)?;
         let mut checked = json!({"checked": true, "sandbox": name});
-        if let Some(conversation) = first {
-            checked["conversation_key"] = json!(conversation);
+        if let Some(first) = first {
+            checked["conversation_key"] = json!(first.conversation);
         }
         return Ok(Some(checked));
     }
@@ -211,10 +211,15 @@ pub(super) fn create(
     let first = saved::save_first(control, &link, Some(provider), args)?;
     if let Some(fields) = forwarded.as_object_mut() {
         fields.remove("save_first");
-        if first.is_some() {
-            fields.remove("prompt");
+        if let Some(first) = &first {
+            fields.remove(saved_words(args));
+            fields.insert("chat".into(), json!(first.chat));
+            fields.insert("defer_prompt".into(), json!(true));
         }
     }
+    // Its first message waits for this launch, and ends with one that failed.
+    let sends = first.as_ref().filter(|first| first.sends);
+    let began = sends.map(|first| control.launching_in_sandbox(&first.chat));
     if args["chat"].is_string() && !control.goes_on_with_a_chat()? {
         // It may be in use there: the sandbox makes one.
         forwarded
@@ -297,6 +302,9 @@ pub(super) fn create(
         forwarded.clone(),
         timeout("create_agent", &forwarded),
     );
+    if let Some(began) = began.filter(|_| may_run(&receipt)) {
+        began();
+    }
     let mut receipt = receipt.map_err(|error| older(&link, error))?;
     wrap(&name, &mut receipt);
     if let (Some(joining), Some(key)) = (&joining, receipt["process_key"].as_str()) {
@@ -305,10 +313,10 @@ pub(super) fn create(
     if chats {
         receipt["project"] = json!(vendetta_protocol::CHATS);
     }
-    if let Some(conversation) = first {
+    if let Some(first) = &first {
         receipt["saved"] = json!(true);
         if receipt["conversation_key"].is_null() {
-            receipt["conversation_key"] = json!(conversation);
+            receipt["conversation_key"] = json!(first.conversation);
         }
     }
     host_receipt(control, links, &link, &mut receipt);
@@ -320,7 +328,27 @@ pub(super) fn create(
             control.tell_new_member(&manager, &key, caller.as_deref());
         }
     }
+    if let Some(first) = first.filter(|first| first.sends) {
+        control.first_went_in_sandbox(&first.chat, args["manager"] == true, &mut receipt);
+    }
     Ok(Some(receipt))
+}
+
+/// The words of a create that its saved first message has: any others are its sandbox's to refuse.
+fn saved_words(args: &Value) -> &'static str {
+    match args["manager"] == true {
+        true => "task",
+        false => "prompt",
+    }
+}
+
+/// Whether a create's agent runs there, or may: then its first message waits for it, also when the
+/// link was cut before the sandbox answered.
+fn may_run(receipt: &Result<Value>) -> bool {
+    match receipt {
+        Ok(receipt) => receipt["process_key"].is_string(),
+        Err(error) => vendetta_base::link::settled::cut_off(error),
+    }
 }
 
 /// A refusal of a create's `chat` by a sandbox too old to know it, in words.
@@ -640,4 +668,30 @@ pub(super) fn delete_history(
         sandbox.refresh_now(links);
     }
     Ok(Some(serde_json::to_value(deleted)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_first_message_waits_for_an_agent_whose_launch_nobody_answered() {
+        let lost = vendetta_protocol_rt::Uncertain("the link ended".into());
+        assert!(may_run(&Err(lost.into())));
+        assert!(may_run(&Err(anyhow::anyhow!(
+            "worker_uncertain: m did not answer"
+        ))));
+        assert!(may_run(&Ok(json!({"process_key": "p"}))));
+        assert!(!may_run(&Ok(json!({"rejected": true}))));
+        assert!(!may_run(&Err(anyhow::anyhow!("no such login"))));
+    }
+
+    #[test]
+    fn only_the_words_that_are_saved_stay_out_of_a_create() {
+        assert_eq!(
+            saved_words(&json!({"manager": true, "prompt": "p", "task": "t"})),
+            "task"
+        );
+        assert_eq!(saved_words(&json!({"prompt": "p"})), "prompt");
+    }
 }

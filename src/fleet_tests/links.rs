@@ -133,7 +133,7 @@ fn a_link_passes_while_a_worker_that_may_hold_it_does_not_answer() {
         "list_history" => Ok(json!({"entries": []})),
         _ => bail!("The stand-in serves no {method}"),
     });
-    let empty = other.link(&coordinator, nothing);
+    let empty = other.link_listing(&coordinator, nothing);
     // As every worker does once linked, which names it to the others.
     empty
         .call("projects_sync", json!({"places": [{"place": "host"}]}))
@@ -142,21 +142,23 @@ fn a_link_passes_while_a_worker_that_may_hold_it_does_not_answer() {
     empty.close();
     says("with it not linked", &[malformed]);
 
-    // It hangs until released: the answer comes first, with A's own words.
-    let (asked, released) = (
-        Arc::new(AtomicBool::new(false)),
-        Arc::new(AtomicBool::new(false)),
-    );
+    // It hangs until released, and holds nobody up: its lists are not told.
+    let released = Arc::new(AtomicBool::new(false));
     let hung = other.link(&coordinator, {
-        let (asked, released) = (asked.clone(), released.clone());
+        let released = released.clone();
         Arc::new(move |method, _| {
-            asked.store(true, Ordering::Release);
             while !released.load(Ordering::Acquire) {
                 thread::sleep(Duration::from_millis(5));
             }
             bail!("The stand-in serves no {method}")
         })
     });
+    let started = Instant::now();
+    says("with it hung", &[malformed]);
+    assert!(started.elapsed() < BUDGET, "it was waited for");
+    released.store(true, Ordering::Release);
+    drop(hung);
+
     // Until one that waited its whole time: a listing kept from before, or a
     // link just gone, answers at once.
     let waits = |what: &str| {
@@ -171,11 +173,6 @@ fn a_link_passes_while_a_worker_that_may_hold_it_does_not_answer() {
             },
         );
     };
-    waits("the hung worker");
-    assert!(asked.load(Ordering::Acquire));
-    released.store(true, Ordering::Release);
-    drop(hung);
-
     // Before it says anything more, which the worker would keep a while.
     coordinator.hold(true);
     waits("the hung coordinator");

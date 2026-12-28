@@ -2546,14 +2546,6 @@ fn a_message_that_a_full_disk_hides_is_neither_refused_nor_unknown() {
     let again = json!({"id": "gone", "text": "words", "request": "device-1"});
     let error = owner.call("send_message", again).unwrap_err();
     assert_eq!(error.to_string(), "the disk is full");
-    // A photo's words are not saved, so they don't ask for it.
-    owner.past_inbox = true;
-    let past = json!({"id": "gone", "text": "words", "request": "device-1"});
-    let past = owner.call("send_message", past);
-    assert_ne!(
-        past.err().map(|error| error.to_string()),
-        Some("the disk is full".into())
-    );
     let args = serde_json::from_value(json!({"prompts": ["device-1"]})).unwrap();
     let stands = hub::prompts(&Mutex::new(Hub::default()), &args);
     assert_eq!(stands.unanswered, ["device-1"]);
@@ -2608,6 +2600,7 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
         starts: None,
         cancelled: false,
         files: Vec::new(),
+        recordings: Vec::new(),
     };
     let chat = (agent.provider.to_string(), agent.session_id.clone());
     let sent = inbox::accept(&chat, "sent", "words", &kept).unwrap();

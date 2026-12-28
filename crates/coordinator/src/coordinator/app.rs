@@ -371,7 +371,7 @@ impl App {
             "prompts" => return self.prompts(params),
             "list_history" => return self.history(params),
             "cancel_alert" => return self.cancel_alert(params),
-            "cancel_prompt" | "edit_prompt" => {
+            "cancel_prompt" | "edit_prompt" | "hear_prompt" => {
                 let prompt = params["prompt"].as_str().unwrap_or_default();
                 let worker = vendetta_protocol::prompt_worker(prompt);
                 let call = worker.map(|(worker, _)| Direct::to(worker, method, params));
@@ -626,7 +626,7 @@ impl App {
 }
 
 /// Whether `params` ask for all of `method`'s list.
-fn whole(method: &str, params: &Value) -> bool {
+pub(super) fn whole(method: &str, params: &Value) -> bool {
     let mut fields = params.as_object().into_iter().flatten();
     fields.all(|(field, value)| {
         value.is_null() || method == "list_history" && field == "limit" && value.is_u64()
@@ -701,9 +701,9 @@ pub(super) fn heard(coordinator: &Coordinator, id: &str, event: &Event) {
     }
 }
 
-/// A worker's list `method` is another now.
-pub(super) fn list_told(coordinator: &Coordinator, method: &str) {
-    let events: &[Event] = match method {
+/// What is read again once a worker's list `method` is another.
+pub(super) fn events_of(method: &str) -> &'static [Event] {
+    match method {
         "list_history" => &[Event::History],
         "list_projects" => &[Event::Projects],
         "project_files" => &[Event::ProjectFiles],
@@ -715,8 +715,12 @@ pub(super) fn list_told(coordinator: &Coordinator, method: &str) {
         // The overview is read again after these.
         "overview" => &[Event::Agents],
         _ => &[],
-    };
-    for event in events {
+    }
+}
+
+/// A worker's list `method` is another now.
+pub(super) fn list_told(coordinator: &Coordinator, method: &str) {
+    for event in events_of(method) {
         coordinator.subscribers.publish(event);
     }
 }

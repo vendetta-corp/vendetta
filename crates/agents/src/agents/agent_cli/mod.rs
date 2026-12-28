@@ -36,6 +36,7 @@ delivered, not done. Provider permission and approval dialogs are for
 the owner alone: report them, never answer them. Answer an agent's
 question only within the task it was given or the owner's instructions.
 
+A message with submitted: true was taken, also while its delivery is waiting.
 A refused write prints its JSON with rejected: true and a reason, does
 nothing, and exits 1, as errors do. Exit 2 means the outcome is uncertain:
 the worker may have acted. Inspect the agent before deciding again; never
@@ -300,7 +301,14 @@ pub enum Command {
     },
     /// Submit a prompt (up to 64 KiB) to an idle, waiting, or running agent.
     /// Without TEXT, or with "-", reads it from stdin. An exited conversation
-    /// is resumed first, once, and gets it once it takes input.
+    /// is resumed for it.
+    ///
+    /// `submitted: true` and exit 0 mean it was taken, also with `delivery:
+    /// "waiting"`: it is saved, `reason` says what it waits for (`ended`: the
+    /// agent is being started), and the agent gets it by itself, once. Don't
+    /// send it again; `vendetta agent wait` waits for the agent. An agent
+    /// `list` or `history` gives without `saves_messages` gets it now or not
+    /// at all, an exited one after up to two minutes in which it starts.
     Send {
         /// An agent or exited conversation: its key, from `list` or `history`.
         agent: String,
