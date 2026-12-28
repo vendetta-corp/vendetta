@@ -1208,7 +1208,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         threads = collections.Counter({key: value - threads_before.get(key, 0)
                                        for key, value in threads_after.items()})
         # Not the message log's reading of the old conversations, nor the harness's part in it:
-        # that is work, which ends. `thread CPU` and `thread wake-ups` have both.
+        # work, most of it done some minutes after a start. `thread CPU` and `thread wake-ups` have both.
         reading = {('vendetta', 'message-log'), ('vendetta-harnes', 'harness-connect')}
         for thread in reading:
             by[thread[0]] -= threads[thread]
