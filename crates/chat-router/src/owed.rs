@@ -396,11 +396,14 @@ impl Router {
                     continue;
                 }
             };
+            // Its agent can't be looked for: it stays noted until it can.
+            if self.reopen_album(&updates[0]).is_err() {
+                continue;
+            }
             for owed in &mut self.state.owed {
                 owed.ask &= owed.request != request;
             }
             for update in &updates {
-                self.reopen_album(update)?;
                 if !self.collect_album(update)? {
                     self.dispatch_collected_input(update)?;
                 }
