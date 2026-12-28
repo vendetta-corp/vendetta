@@ -7,7 +7,7 @@ use super::{
     Line, Own,
     link::{
         Link,
-        agents::{Copy, Entry, MOST_BYTES, PROTOCOL, Told, Took, quiet_after},
+        agents::{Copy, Entry, MOST_BYTES, Told, Took, quiet_after},
     },
     now_ms,
 };
@@ -64,9 +64,8 @@ pub(super) enum News {
 pub(super) struct Agents(Mutex<HashMap<String, Worker>>);
 
 impl Agents {
-    /// Worker `id` linked, speaking `protocol`: its list comes.
-    pub(super) fn linked(&self, id: &str, link: &Arc<Link>, protocol: u32) {
-        let old = "it needs the update: its Vendetta is older than the coordinator's";
+    /// Worker `id` linked: its list comes.
+    pub(super) fn linked(&self, id: &str, link: &Arc<Link>) {
         let mut workers = self.0.lock().unwrap();
         let known = workers.remove(id);
         // One whose link this replaces was right until now.
@@ -80,7 +79,7 @@ impl Agents {
             heard: (Instant::now(), now_ms()),
             quiet: false,
             deleted: Vec::new(),
-            why: (protocol < PROTOCOL).then_some(old),
+            why: None,
             news: false,
             logged: false,
         };
@@ -311,7 +310,7 @@ mod tests {
         let run = |process: &str, state: &str| json!([{"process_key": process, "conversation_key": "c", "state": state}]);
         let one = |state: &str| run("p", state);
         let asked = || agents.processes("lab", "c");
-        agents.linked("lab", &link, PROTOCOL);
+        agents.linked("lab", &link);
         agents.told(
             "lab",
             "lab",
@@ -380,7 +379,7 @@ mod tests {
             )
         };
         quiet("0");
-        agents.linked("lab", &link, PROTOCOL);
+        agents.linked("lab", &link);
         assert!(agents.quieted().is_empty(), "it has listed nothing yet");
         let before = now_ms();
         tell(&list, false);
@@ -421,7 +420,7 @@ mod tests {
         };
         let list = |title: &str| json!([{"process_key": "p", "title": title}]);
         let (first, mut teller) = (link(), Teller::default());
-        agents.linked("lab", &first, PROTOCOL);
+        agents.linked("lab", &first);
         assert_eq!(titles(), None, "it told none yet");
         let news = agents.told(
             "lab",
@@ -441,7 +440,7 @@ mod tests {
 
         // Linked again it is as it was, until its whole list came.
         let (next, mut teller) = (link(), Teller::default());
-        agents.linked("lab", &next, PROTOCOL);
+        agents.linked("lab", &next);
         assert_eq!(titles(), Some((vec![json!("1")], until)));
         assert!(agents.listed("lab").is_err(), "it told none on this link");
         agents.left("lab", &first, true);
@@ -460,7 +459,7 @@ mod tests {
         // One no longer enrolled has none, whichever goes first.
         agents.forget("lab");
         assert_eq!(titles(), None);
-        agents.linked("lab", &next, PROTOCOL);
+        agents.linked("lab", &next);
         agents.told(
             "lab",
             "lab",
@@ -485,7 +484,7 @@ mod tests {
             let line = teller.line(&json!(list), false).unwrap();
             agents.told("lab", "lab", &link, line, true)
         };
-        agents.linked("lab", &link, PROTOCOL);
+        agents.linked("lab", &link);
         assert_eq!(tell("1", Some("1")), News::Everyone);
         assert_eq!(tell("1", Some("2")), News::App);
         assert_eq!(tell("1", None), News::App);

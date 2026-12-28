@@ -317,7 +317,7 @@ pub(super) fn try_handle(
             // The coordinator's plugin serves the coordinator, never this
             // worker's plugins: only which of its chats are bound to a
             // conversation, under its own name, so a deletion here
-            // deletes its chats too (docs/dev/coordinator-apps.md, "Relay").
+            // deletes its chats too (docs/dev/coordinator-apps.md, "Calls").
             if plugin.starts_with("coordinator-")
                 && !args.services.iter().all(|service| {
                     service.name == plugin

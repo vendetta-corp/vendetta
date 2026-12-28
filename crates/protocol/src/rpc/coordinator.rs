@@ -31,9 +31,6 @@ pub const CALLS_PROTOCOL: u32 = 8;
 /// speaks an older one hears of the coordinator alone, its update first.
 pub const WORKERS_PROTOCOL: u32 = 12;
 
-/// The oldest link protocol a waiting deletion goes over.
-pub const DELETIONS_PROTOCOL: u32 = 10;
-
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
 /// A call that reached another worker, whose answer did not come: it may have run.

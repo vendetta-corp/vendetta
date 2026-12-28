@@ -4094,19 +4094,6 @@ Options:
       --json             Print JSON
 ```
 
-### `vendetta coordinator compare`
-
-Compare the lists this coordinator joins itself with today's answers, which one worker gives for all: counts, keys, and the fields that differ
-
-```text
-vendetta coordinator compare [OPTIONS]
-```
-
-```text
-Options:
-      --json             Print JSON
-```
-
 ### `vendetta coordinator releases`
 
 The releases workers uploaded (`vendetta release publish`), newest first

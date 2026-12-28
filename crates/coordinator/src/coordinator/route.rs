@@ -138,10 +138,10 @@ impl Router {
         }
     }
 
-    /// Worker `id`'s newest link, which speaks `protocol`. One it replaces ends at once, with every
+    /// Worker `id`'s newest link. One it replaces ends at once, with every
     /// channel on it, so nothing waits on a link its worker left.
-    pub fn add(&self, id: &str, name: &str, link: Arc<Link>, protocol: u32) {
-        self.agents.linked(id, &link, protocol);
+    pub fn add(&self, id: &str, name: &str, link: Arc<Link>) {
+        self.agents.linked(id, &link);
         let older = self.sessions.lock().unwrap().insert(
             id.to_owned(),
             Session {
@@ -759,7 +759,7 @@ mod tests {
             Box::new(|| bail!("no channel of the worker's")),
             Box::new(|_| {}),
         );
-        router.add(id, "old", link, spoken);
+        router.add(id, "old", link);
         assert!(router.linked(id).is_some());
         assert_eq!(router.all().len(), 1);
         let refused = format!("{:#}", router.link(id).err().unwrap());

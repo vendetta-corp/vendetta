@@ -164,9 +164,7 @@ impl Session {
             folders_at: Instant::now() - FOLDERS,
         };
         coordinator.joined.linked(id, &link);
-        coordinator
-            .router
-            .add(id, name, link.clone(), peer_protocol);
+        coordinator.router.add(id, name, link.clone());
         super::proxies::linked(coordinator, id);
         coordinator.deletions.linked(id);
         // Every other worker rereads: this one's agents joined the fleet, and

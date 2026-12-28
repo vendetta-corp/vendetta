@@ -103,6 +103,20 @@ test("a chat of a worker that is out of reach is listed and reads, but takes no 
   expect(sentFrames(["send", "press"])).toHaveLength(0);
 });
 
+test("a chat of a worker older than the coordinator's says its worker needs the update", async () => {
+  await openApp("#/topic/t2", {
+    width: 1280,
+    height: 900,
+    before: async () => {
+      await mock("/fleet?on");
+      await mock("/fleet?vm=old");
+      await mock("/on-workers?vm=t2,t3");
+    },
+  });
+  expect(await screen.findByText(/^vm needs the update: /)).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+});
+
 test("a worker's pairing names its own worker and is no coordinator's", async () => {
   await openApp("#/", { before: () => mock("/fleet?paired") });
   const { store } = await import("../model/store");

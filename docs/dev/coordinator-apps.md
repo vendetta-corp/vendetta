@@ -1,4 +1,4 @@
-# Coordinator: apps, relay, ntfy, webhooks, and pushes
+# Coordinator: apps, calls, ntfy, webhooks, and pushes
 
 Also the devices workers share with it, and the apps' fallback when it is down. Read
 `coordinator.md` first. Contracts: docs/protocol.md, "Coordinator", and docs/app-protocol.md,
@@ -10,9 +10,9 @@ The owner's rules: change only when asked.
 
 - When the coordinator is down, apps reach the workers directly with the same token (the
   `workers` list). An empty `workers`, as after a restart, never clears the list an app knows.
-- The coordinator's app, ntfy, and webhooks are the shipped plugins, never reimplemented; the
-  app is relayed. A webhook's `trigger_schedule` runs each schedule on its target, as any worker's
-  does; a hook's secret is `env` or `command`, since `secret_config` reads the relay worker's config.
+- The coordinator's app, ntfy, and webhooks are the shipped plugins, never reimplemented: the
+  coordinator answers their calls. A webhook's `trigger_schedule` runs each schedule on its target, as any worker's
+  does; a hook's secret is `env` or `command`, since `secret_config` reads the config of the worker that answers the rest.
 - One push per alert: while a worker is linked, the coordinator's plugins push for the whole
   fleet and the worker's own app and ntfy push nothing (no Live Activity either).
 - Apps get no address where nothing serves (`client::app_answers`); one it can't judge stays.
@@ -34,37 +34,52 @@ Answered by the coordinator (`coordinator::served`), the calls they make alone.
   (`plugins::Channel`), never the owner's, and carries no secret references.
 - A worker keeps its alerts for the coordinator's ntfy while that is away, and remembers which were
   sent (`Hub::sent`): an alert is lost only when its worker restarts or it expires.
-- With updated workers and a coordinator of the version before, its ntfy sends only the alerts of
-  the worker it is relayed to.
 - A made host's alerts last a minute, and six are sent in one (`joined::Pushed`).
 - A run given to a worker is never given again; `coordinator_unreachable` is said only of one that
   was given to none, and the hook waits then.
 
-## Relay
+## Calls
 
-All control connections of the coordinator's app go over link channels to one linked
-worker (the Master's first) and are served there, in the worker's process, as plugin
-`coordinator-NAME` (`src/worker/relay.rs`), which sees the fleet. Rules:
+The coordinator serves its app's control connections (`coordinator::app`), each call in one of
+three ways:
 
-- A relayed connection has the plugin's rights, never the owner's. The owner gate and pairing
-  decide what a device may do, as on a worker.
+- **Lists** (agents, history, overview, alerts, activities, notifications, projects, project files,
+  notes) come from the copies each worker tells (`coordinator::joined`), and no worker is asked. A
+  worker that is off has no rows, but its projects; one that linked and has not told its rows yet makes
+  the list `partial` or `incomplete`, so no chat is taken for gone.
+- **What a worker has** (an agent by its handle or key, a prompt, an alert, a picture, notes between
+  people, what `at` names) is one whole call on that worker.
+- **The rest** (teams, order, pins, schedules, speech, tasks, plugin pages, `create_agent`,
+  `delete_agent`, the vault, the services the app declares) goes over a channel to one linked worker,
+  the Master's first, which serves it in its own process as plugin `coordinator-NAME`
+  (`src/worker/relay.rs`), seeing the fleet: below, the rest's worker.
+
+Rules:
+
+- Each has the plugin's rights on the worker, never the owner's. The owner gate and pairing
+  decide what a device may do, as on a worker. The coordinator decides no right itself.
+- An event goes to the app once the list it is about is here. Changes in the agents of people who share
+  with a worker go to the app alone, never to the other workers.
+- A worker older than the coordinator (`WORKERS_PROTOCOL`) is asked nothing and shown as needing the
+  update.
 - The coordinator's app serves the fleet's Master as though its config had `[master.start]`;
-  starting it is the relay worker's `master_start` to allow.
-- Every key and prompt a relayed plugin has names its worker (`computers`), the relay worker's too:
+  starting it is the rest's worker's `master_start` to allow.
+- Every key and prompt the app has names its worker (`computers`), the rest's worker's too:
   compare them whole.
-- Secrets: the relay hello carries the `{ secret }` references of `coordinator.toml`, names only,
-  never values. The relay worker reads them as its own, for `coordinator-NAME` alone. The
+- Secrets: the rest's hello carries the `{ secret }` references of `coordinator.toml`, names only,
+  never values. The rest's worker reads them as its own, for `coordinator-NAME` alone. The
   coordinator never reads a vault.
 - No app shows or changes `config.toml` or the shared layer: `[[shared]]` is edited in
   `coordinator.toml`, and a fleet install is confirmed from a terminal (`plugin-install.md`).
 - No loops: a relayed channel sees the fleet; the coordinator's routing channels see only the
   worker's own and never relay.
-- Failover: a link that drops, flaps or hangs never ends a plugin (`Kept`); its connections move
-  together to the next linked worker, and stay there while one is open.
+- Failover: a link that drops, flaps or hangs never ends the app (`Kept`). Its connections that use
+  the rest move together to the next linked worker, and stay there while one is open. With none linked
+  only the rest fails; the app connects anew once one links.
 - Badge: one read state. A linked worker's app writes read markers by `fleet_key` (a deleted
   chat's at its last message) and sends them whole on its link (`reads`); the coordinator merges
   them and its app reads its chats up to them. Format: `vendetta_protocol_rt::app_reads`.
-- Deletes: the relay worker registers a relayed plugin's service only as `coordinator-app` with
+- Deletes: the rest's worker registers the app's service only as `coordinator-app` with
   `bound_topics`, and refuses any other. Only that router acts on deletions tagged with it. A
   worker that deletes its own conversations (any path through `deletion::carry_out`) tells the
   coordinator (`fleet_chats_deleted`; `deleted-untold.json` until answered), which keeps them

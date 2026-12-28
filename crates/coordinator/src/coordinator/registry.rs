@@ -545,12 +545,6 @@ impl Registry {
         Ok(())
     }
 
-    /// Whether worker `id` is linked by link protocol `protocol` or a newer one.
-    pub fn speaks(&self, id: &str, protocol: u32) -> bool {
-        let spoken = self.spoken.lock().unwrap().get(id).copied();
-        self.linked(id) && spoken.is_some_and(|spoken| spoken >= protocol)
-    }
-
     /// A worker's `hello`: its link session, once its token checks.
     pub fn link(&self, hello: &LinkHello) -> Result<u64> {
         ensure!(

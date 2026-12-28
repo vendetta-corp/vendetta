@@ -607,7 +607,7 @@ On a coordinator's app, `agents projects` names every place by its worker: the w
 it is relayed through by its name, never `host`, and its sandboxes `WORKER/SANDBOX`, as
 another worker's are. `create` and `project_set` take those names back.
 
-`workers` is `[{id, name, os, icon?, run?, url?, state}]`: every worker of the server's
+`workers` is `[{id, name, os, icon?, run?, url?, state, needs_update?}]`: every worker of the server's
 [coordinator](/building/protocol/#coordinator), absent from a worker with no coordinator. `os` is
 the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`, `apple`,
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
@@ -615,7 +615,8 @@ the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`
 `projects` gives it: its chats carry its name and mark. `url` is its endpoint's `wss://…/v1`, only
 on the coordinator's app, absent for a worker with no app endpoint, or an address where the
 coordinator finds nothing serving, and for a [host](/running/hosts/) a worker made; `state` is `linked` or
-`unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
+`unreachable`, as the coordinator's registry has it, `needs_update` with it when the worker is
+linked but its Vendetta is older than the coordinator's. A worker's app serves the list it last
 heard from the coordinator: while its link is down, every worker reads `unreachable`, itself too.
 A `workers` event carries the whole list again whenever it changes, as a worker links or
 drops off or its icon changes.

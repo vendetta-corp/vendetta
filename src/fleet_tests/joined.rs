@@ -393,3 +393,58 @@ fn the_app_hears_of_a_change_once_its_lists_have_it() {
     let rows = rows(&app, "list_history", "entries");
     assert!(rows.iter().any(|row| row["title"] == "turn 1"), "{rows:?}");
 }
+
+/// The link goes while B stops its agent for the app: the coordinator asks B
+/// again once it is back, and the app hears of the stop B made once.
+#[test]
+fn a_call_of_the_apps_cut_off_is_asked_again_and_runs_once() {
+    timers(QUICK);
+    timers(&[("CLOSE_EXIT", "15000")]);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    // Its answer about the rest never matters here.
+    let one = StandIn::join(&coordinator, "one");
+    let _one = one.link_listing(&coordinator, listing("one"));
+    let b = Worker::start("b", "");
+    b.join(&coordinator, "b");
+    let agent = b.0.start_agent(&b.0.dir, "theirs");
+    let app = connect(&socket);
+    let rows = has(&app, "list_agents", "agents", &[("b", 1), ("one", 1)]);
+    let its = rows
+        .iter()
+        .find(|row| row["worker"]["name"] == "b")
+        .unwrap();
+    let stops = || {
+        let saved = std::fs::read(b.state().join("requests.json")).unwrap_or_default();
+        let saved: Vec<Value> = serde_json::from_slice(&saved).unwrap_or_default();
+        let stops = saved.iter().filter(|one| one["method"] == "close_agent");
+        stops.count()
+    };
+    let pid = i32::try_from(agent.pid).unwrap();
+    // It ends only once it runs again, so its stop is under way meanwhile.
+    // SAFETY: the test's own agent.
+    unsafe { libc::kill(pid, libc::SIGSTOP) };
+    let closed = thread::scope(|scope| {
+        let close = json!({"id": its["id"], "request_id": "once"});
+        let closing = scope.spawn(|| app.call_timeout("close_agent", close, WAIT));
+        wait(
+            || "B began to stop it".into(),
+            || (stops() == 1).then_some(()),
+        );
+        coordinator.cut();
+        wait(
+            || "B is not linked".into(),
+            || (b.status()["state"] != "linked").then_some(()),
+        );
+        coordinator.restore();
+        wait(
+            || "B is linked again".into(),
+            || (b.status()["state"] == "linked").then_some(()),
+        );
+        // SAFETY: the test's own agent.
+        unsafe { libc::kill(pid, libc::SIGCONT) };
+        closing.join().unwrap().unwrap()
+    });
+    assert_eq!(closed["terminated"], true, "{closed}");
+    assert_eq!(stops(), 1);
+}

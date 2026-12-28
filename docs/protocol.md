@@ -2327,7 +2327,7 @@ caller is `owner_only`. The client is `vendetta_secrets::client`.
 
 On a coordinator, a `local://` reference (any scheme one of its providers serves) is read by the
 coordinator itself, with no worker linked, once the owner confirmed it on the Master's worker; any other scheme is read by that worker
-(`secret_config`), through the references the coordinator lists in each relayed connection's hello, which
+(`secret_config`), through the references the coordinator lists in the hello of each such channel of its app's, which
 include the plugins' declarations as `coordinator-PLUGIN`'s. A coordinator's provider plugin
 connects to its socket and declares `secrets-SCHEME` with `set_services`, `service_take` and
 `service_reply`, as on a worker. The coordinator asks the Master's worker `secret_confirmed {reference}`
@@ -2874,14 +2874,26 @@ again. `trigger_schedule` goes to the first worker that answers, the Master's fi
 webhooks' rights: `coordinator_unreachable` when none was given it, `worker_uncertain` when one was
 and its answer did not come.
 
-All of the app's control
-connections are relayed to one linked owner worker (never one on a host another worker
-made), `master_worker` first, else the first enrolled: the coordinator opens a channel, says `hello {plugin: "relay:NAME"}`, and
-passes the plugin's frames through, with the worker's id on each key and prompt that worker names as its own, and off it again on the way in. The worker serves the channel in its own process
-as the supervised plugin `coordinator-NAME` with the shipped plugin's manifest, so its calls carry that plugin's rights and see the fleet; the channels the
-coordinator opens for routing stay owner calls that see only that worker's own. The
-coordinator answers `list_workers` and `worker_set_icon` itself, the latter for the app alone (`admin_only:` for any other plugin). When the relayed worker's link ends, so do
-the plugin's connections, and it connects again through the next linked worker, which it keeps while a connection is open.
+The coordinator answers its app's control connections itself. `list_agents`, `list_history`,
+`overview`, `alerts`, `live`, `notifications`, `list_projects`, `project_files` and `agent_notes` come
+from what each worker told: every row names its `worker`, a worker that is off has none but its projects'
+places, and while a worker that just linked has not told its rows `list_agents` is `partial` and
+`list_history` `incomplete`. A call about an agent, a conversation, a prompt, an alert (by its number in
+`alerts` or its worker's own) or a picture, and one with `at`, is one `fleet_call` to that worker on a channel whose
+hello is `{plugin: "relay:NAME", whole: true}`: the worker runs it with the rights of its shipped
+plugin NAME, for its own agents alone. `list_workers` and `worker_set_icon` are the coordinator's, the latter for
+the app alone (`admin_only:` for any other plugin).
+
+Every other call goes to one linked owner worker (never one on a host another worker made),
+`master_worker` first, else the first enrolled: the coordinator opens a channel, says
+`hello {plugin: "relay:NAME"}`, and passes the app's frames through, with the worker's id on each key and
+prompt that worker names as its own, and off it again on the way in. The worker serves the channel in
+its own process as the supervised plugin `coordinator-NAME` with the shipped plugin's manifest, so its
+calls carry that plugin's rights and see the fleet; the channels the coordinator opens for routing stay
+owner calls that see only that worker's own. When that worker's link ends, so do the app's connections
+that used it, and it connects again, to the next linked worker, which it keeps while a connection is
+open. With none linked these calls fail `coordinator_unreachable`, but `subscribe`, `set_services`,
+`report_health` and `hold_alerts` are taken, and the connection ends once a worker links.
 
 A relay hello may carry `references`, as the app's does and one told the Master's worker as it links: every `{ secret = REF }` in
 `coordinator.toml`'s plugin tables, as `ConfigReference`s whose `plugin` is
