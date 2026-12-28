@@ -157,6 +157,7 @@ impl ChatView {
                 match act {
                     Act::SendAgain => self.model.send_again(&found),
                     Act::Discard => self.model.discard_failed(&found),
+                    Act::Cancel if found.is_held() => self.model.cancel_waiting(&found),
                     Act::SendNow => {
                         self.model.press(Some(&topic), &found.id, actions::SEND_NOW);
                     }

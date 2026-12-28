@@ -476,6 +476,9 @@ pub struct Topic {
     #[cfg(not(feature = "testing"))]
     pub(crate) cursor: Option<String>,
     pub(super) supported: Option<bool>,
+    /// The chat was told that its terminal runs without the plugin that writes its transcript.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) unplugged_told: bool,
     #[serde(default)]
     pub(super) progress: Vec<Progress>,
     #[cfg(feature = "testing")]

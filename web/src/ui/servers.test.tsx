@@ -354,7 +354,7 @@ test("a message stopped by a move the browser had no room for goes after all", a
   const { store } = await open();
   vi.spyOn(store, "leave").mockImplementation(async () => {
     store.send("Written meanwhile", "t4");
-    await waitFor(() => expect(store.held.size).toBe(1));
+    await waitFor(() => expect(Object.values(store.state.messages).flat().filter((m) => m.unsent && m.receipt === "waiting")).toHaveLength(1));
     return false;
   });
   await store.moveTo((await import("../model/servers")).places()[1]);
@@ -372,7 +372,7 @@ test("nor does one stay on its way whose link check ended during such a move", a
   await waitFor(() => expect(check).toHaveBeenCalled());
   vi.spyOn(store, "leave").mockImplementation(async () => {
     checked("notSent");
-    await waitFor(() => expect(store.held.size).toBe(1));
+    await waitFor(() => expect(Object.values(store.state.messages).flat().filter((m) => m.unsent && m.receipt === "waiting")).toHaveLength(1));
     return false;
   });
   await store.moveTo((await import("../model/servers")).places()[1]);

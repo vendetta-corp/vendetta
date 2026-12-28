@@ -149,7 +149,8 @@ every worker's chats live. It stays there until you choose another computer, in 
 [iPhone app](apps.md#which-computer-the-iphone-app-is-on) or the [web app](apps.md#web-app).
 Paired with one worker, it stays there, and works in every worker's chats all the same
 while that worker is linked. A chat whose worker can't be reached stays listed, marked
-unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
+unreachable, and read-only: you can open and read it, pin, mute, and mark it read. When that worker's
+Vendetta is older than the coordinator's, the chat says that it needs the update.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
 it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
 worker's alerts the same way, and what came due while the coordinator restarted once it is back.
@@ -710,8 +711,8 @@ A token in these tables can be a password manager reference,
 `coordinator.toml` turns on (`[plugins.local-secrets]`, `local://VAULT/ITEM`, which start with it
 and need no worker) and reads their references itself, so a restart with no worker linked
 still reads them. While `local-secrets` starts, a `local://` read waits for it, then fails; the Master's
-worker never answers one. Any other scheme (`pass://`) is read by the worker its app relays to, the
-Master's. You confirm every reference on that worker, whoever reads it: `vendetta secret confirm` there lists
+worker never answers one. Any other scheme (`pass://`) is read by the Master's worker, else the next linked
+one. You confirm every reference on that worker, whoever reads it: `vendetta secret confirm` there lists
 it as `coordinator-NAME · PATH` and confirms it, and an agent there that runs
 `vendetta secret confirm` shows it on a card in its chat. The
 coordinator remembers that a reference was confirmed (hashes only, in
@@ -729,16 +730,17 @@ coordinator's `local://`.
 <!-- /generated -->
 
 Each of your computers copies its message log here, so your chats outlive it: conversations
-with Claude and omp, with their pictures, readable by the coordinator's user alone. Their session files are
+with Claude, omp and Antigravity, with their pictures, readable by the coordinator's user alone. Their session files are
 copied too, whole: Claude's transcript, its subagents, large tool outputs, the task list, uploaded files, and the
-versions `/rewind` goes back to; omp's transcript, its subagents, large tool outputs, and pictures. They hold
-everything tools gave back. They stay when Claude or omp has cleaned up its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
+versions `/rewind` goes back to; omp's transcript, its subagents, large tool outputs, and pictures; Antigravity's transcript, its plans,
+pictures, and its entry in the list of conversations, without the database `agy` resumes from. They hold
+everything tools gave back. They stay when the agent's program has cleaned up its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
 delete the chat. A chat you delete while its computer is off stays until the computer is back and
 confirms it; then the computer's own history and the copies all go. Until then the chat says which
 computer it waits for, and **Take back** keeps it. If the computer keeps it, as its
 agent is at work, the chat was used or started again since you deleted it, or you keep the chat there, nothing is
 deleted, and an alert tells you why. Anything said to it is use (by you, a schedule, another agent, or
-Vendetta going on after a usage limit); approving a tool without words is not. Claude's and omp's own files are never touched. You are alerted once when a
+Vendetta going on after a usage limit); approving a tool without words is not. The files of Claude, omp and Antigravity are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
 coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
 computers keep everything and catch up then.

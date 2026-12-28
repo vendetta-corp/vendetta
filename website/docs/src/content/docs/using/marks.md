@@ -103,7 +103,7 @@ An audio file shows as a waveform. **Time** marks the current moment; **In** and
 
 **Send** shows a summary, such as "3 marks on 2 pictures · 1 spoken", a box for an optional message, and **Send marks**.
 
-Your draft, with its pictures and recordings, stays on the device until the agent's side accepts the send. A send that fails or is refused goes again whole with **Retry** or **Send again**; nothing is sent again by itself. If anything in a send is invalid, the whole send fails and nothing reaches the agent.
+Your draft, with its pictures and recordings, stays on the device until the agent's side accepts the send. One sent while the server can't be reached waits, and goes by itself. A send that fails or is refused goes again whole with **Retry** or **Send again**; nothing is sent again by itself. If anything in a send is invalid, the whole send fails and nothing reaches the agent.
 
 ## What the agent receives
 

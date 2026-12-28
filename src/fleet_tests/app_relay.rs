@@ -1,28 +1,14 @@
-//! The coordinator's plugins while the worker they are relayed to drops off, flaps or hangs: a
-//! plugin's connection moves to another worker, and the plugin goes on.
+//! The coordinator's plugins while the worker that answers the rest for them drops off, flaps or
+//! hangs: the rest moves to another worker, the lists stay, and the plugin goes on.
 
 use super::app_delete::BRIDGE;
 use super::*;
 use vendetta_protocol_rt::{Client, Heartbeat, Kept};
 
-/// The worker `client` is relayed to: its own agents come without its label,
-/// every agent's key with its computer.
-fn relayed_to(client: &Client, workers: &[(&str, &str)]) -> Option<String> {
-    let listed = client
-        .call_timeout("list_agents", json!({}), Duration::from_secs(15))
-        .ok()?;
-    let agents = listed["agents"].as_array()?;
-    for agent in agents {
-        let key = agent["conversation_key"].as_str().unwrap();
-        assert!(vendetta_protocol::worker_identity(key).is_some(), "{key}");
-    }
-    let own = agents.iter().find(|agent| agent["worker"].is_null())?["title"]
-        .as_str()?
-        .to_owned();
-    workers
-        .iter()
-        .find(|(_, title)| *title == own)
-        .map(|(name, _)| (*name).to_owned())
+/// The worker that answers the rest of `client`'s calls, by the name it has itself.
+fn relayed_to(client: &Client) -> Option<String> {
+    let status = client.call_timeout("coordinator_status", json!({}), Duration::from_secs(15));
+    status.ok()?["worker_name"].as_str().map(str::to_owned)
 }
 
 #[test]
@@ -44,18 +30,6 @@ fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators()
         a.0.start_agent(&a.0.dir, "relay-a"),
         b.0.start_agent(&b.0.dir, "relay-b"),
     ];
-    let title = |worker: &Worker| {
-        wait(
-            || "a worker lists its agent".into(),
-            || {
-                worker.call("list_agents", json!({}))["agents"][0]["title"]
-                    .as_str()
-                    .map(str::to_owned)
-            },
-        )
-    };
-    let titles = [title(&a), title(&b)];
-    let workers = [("a", titles[0].as_str()), ("b", titles[1].as_str())];
     // A, the Master's, dials through the relay the test cuts; B dials past it.
     a.join(&coordinator, "a");
     b.0.enroll(
@@ -83,8 +57,7 @@ fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators()
             || {
                 assert!(kept.running(&heartbeat).unwrap(), "the plugin ends");
                 let client = kept.client();
-                (!client.closed() && relayed_to(client, &workers).as_deref() == Some(name))
-                    .then_some(())
+                (!client.closed() && relayed_to(client).as_deref() == Some(name)).then_some(())
             },
         );
     };
@@ -98,7 +71,7 @@ fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators()
         a.0.linked_to(&coordinator.world, "a");
         on(&mut kept, "b");
         let fresh = Client::connect(&scratch.path().join("app.sock"), "app").unwrap();
-        assert_eq!(relayed_to(&fresh, &workers).as_deref(), Some("b"));
+        assert_eq!(relayed_to(&fresh).as_deref(), Some("b"));
         // Once none is open, the next goes to the Master's worker again.
         drop(fresh);
         kept.client().close();
@@ -115,12 +88,16 @@ fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators()
         .collect();
     for fresh in together {
         let fresh = fresh.join().unwrap();
-        assert_eq!(relayed_to(&fresh, &workers).as_deref(), Some("b"));
+        // The lists wait for no worker.
+        let began = Instant::now();
+        fresh.call("list_agents", json!({})).unwrap();
+        assert!(began.elapsed() < Duration::from_millis(300));
+        assert_eq!(relayed_to(&fresh).as_deref(), Some("b"));
     }
     for _ in 0..2 {
         let began = Instant::now();
         let fresh = Client::connect(&scratch.path().join("app.sock"), "app").unwrap();
-        assert_eq!(relayed_to(&fresh, &workers).as_deref(), Some("b"));
+        assert_eq!(relayed_to(&fresh).as_deref(), Some("b"));
         assert!(began.elapsed() < Duration::from_secs(15));
     }
     coordinator.hold(false);

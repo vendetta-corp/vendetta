@@ -191,12 +191,15 @@ pub(super) fn live_or_exited(client: &Client, reference: &str) -> Result<Target>
     }
 }
 
-/// How long an agent that runs may take to be listed: its worker may have just started.
+/// How long an agent that runs may take to be listed once its worker, which may
+/// have just started, had its [`vendetta_protocol::starting_limit`].
 const LISTED_SOON: Duration = Duration::from_secs(5);
 
 /// The handle of the live agent `reference` names, which runs, once it is listed.
 fn listed_soon(client: &Client, reference: &str) -> Result<Value> {
-    let until = Instant::now() + vendetta_protocol::scaled(LISTED_SOON);
+    let until = Instant::now()
+        + vendetta_protocol::starting_limit()
+        + vendetta_protocol::scaled(LISTED_SOON);
     loop {
         match resolve(client, reference, Scope::Live) {
             Ok(id) => return Ok(id),

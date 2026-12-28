@@ -39,7 +39,7 @@ fn private_topic_survives_quit_restart_and_resume_without_lifecycle_rpc() {
 
 #[test]
 fn dead_terminal_resume_does_not_export_startup_snapshot() {
-    let provider = "opencode";
+    let provider = "agy";
     let (_directory, harness, mut router) = fixture("idle");
     harness.lock().agents[0]["provider"] = json!(provider);
     harness.lock().agents[0]["updated_ms"] = json!(1);

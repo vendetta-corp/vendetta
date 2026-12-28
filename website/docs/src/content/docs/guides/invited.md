@@ -84,8 +84,7 @@ message; the agent doesn't.
 ## When it says Offline
 
 Their computer is off, asleep, or out of reach. Tap the bar to try again. A message
-that says **Offline. Not sent.** has a **Retry** button; nothing is sent again by
-itself.
+you write meanwhile waits, and goes by itself once the computer is back and the app is open.
 
 ## What you can't do
 

@@ -9,8 +9,12 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- A chat whose agent goes on with no new message now says "Continued by itself".
+- A message written while the server can't be reached waits and goes by itself, once, when it answers: in the iPhone and web apps and the chooser, with its photos, files, and voice notes, in the order written. It shows what it waits for, stays over a restart of the app, and can be cancelled.
 - The apps stay on the server they are connected to. When it can't be reached, they say so, keep showing what they had, and offer your other computers; they move only when you choose one. A message on its way goes to its own server, once.
 - [Chats in the chooser](/using/chooser/#chats) opens on the coordinator when it runs an app, so a computer that is away doesn't take its chats with it. What you pick with Ctrl+t is remembered.
+- OpenCode's replies, tool calls, and questions come into its chat as they are said, like Claude's, in place of snapshots of its terminal. A chat keeps them, with the history from before you opened it here. Run `vendetta install opencode`: open terminals load it. The chat of a terminal without the plugin, or with an older one, says so.
+- Agents of OpenCode in your projects are stopped when idle for the time you set, and schedules reach them, as Claude's, omp's, and Codex's.
 - OpenCode 2: each terminal is an agent with its own chat, state, and questions, also on macOS. A message starts a conversation on its start screen, and stopping the agent ends what it runs. It needs OpenCode 2.6 or newer. `OPENCODE_PERMISSION` in your config no longer works: use `args = ["--auto"]` under `[harnesses.opencode]`.
 - A message to a Claude that has stopped is saved first, then starts it. A restart of Vendetta in between loses nothing and sends nothing twice. After three starts that fail, the chat says that it was not sent. A message that was already waiting when you closed the chat doesn't start it again.
 - The first message of a new Claude chat is saved before Claude starts. After a restart of Vendetta in between, the start goes on and the message goes once; if Claude can't start, the chat says that it was not sent.
@@ -19,12 +23,15 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 - After Escape in Claude's terminal, your message from the apps, Telegram, or Discord continues the chat, as if you typed it there. A draft in the terminal's message box stays. Messages from agents and schedules still don't go through until you write.
 - A Claude agent that stays unknown after an update reads its state again by itself. If it can't, it is restarted at rest, in the same conversation. An agent you started by hand is left alone, and its chat says what you can do; so is one whose login was renewed.
 - The apps no longer miss new messages, or a whole chat, after a worker's link to the coordinator drops. The coordinator's app, ntfy, and webhooks keep running when a link drops or hangs.
+- The coordinator's app answers from the lists it keeps of every worker, so the apps stay full while any one worker is away or restarts. A worker whose Vendetta is older than the coordinator's shows in the apps as needing the update, and so does a [host you made](/running/hosts/): update it with `vendetta host update NAME`.
 - What is said in a [sandbox](/running/sandboxes/#its-chats) is kept on its computer, as other chats are: you read it while the sandbox is stopped and after it is removed, until you delete the chat. Update your sandboxes to have it.
 - After a restart, a chat whose history isn't loaded yet says "Loading history" instead of "No messages yet". The chat you open loads first.
 - The same words sent twice, as "continue" or "yes", show each time in the apps after a reconnect.
 - A GitHub run on `ubuntu-24.04` no longer sometimes fails with "The agent ended, and how is not known" once its agent has ended.
 - [`vendetta coordinator rollout`](/running/coordinator/#update-every-host) leaves out the [hosts you made](/running/hosts/) and names them. With one in the fleet, every rollout failed and went back. Once it is done, update each with `vendetta host update NAME`.
 - Notes to the people you share a chat with work from the app, Telegram, or Discord on any of your computers, whichever one runs the chat. Before, only that one took them.
+- `vendetta agent send` to an agent whose computer is just starting waits for it, instead of saying that Vendetta can't see where it runs.
+- A computer that joined a moment ago and doesn't answer is named beside the open requests.
 
 ## 0.3.0
 

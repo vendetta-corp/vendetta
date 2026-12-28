@@ -404,8 +404,14 @@ export class AppStore {
    * Vendetta runs at most once. `again` once it has. @internal
    */
   unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean; server?: string }>();
-  /** Sends with files no connection has carried yet, their files being read: one that drops takes none of them. @internal */
-  preparing = new Set<string>();
+  /** Sends on their way to a connection, their files read or going up: one that drops takes none of them. @internal */
+  underWay = new Map<string, Promise<void>>();
+  /** The chats whose waiting messages are going now, one after another. @internal */
+  waitingChats = new Set<string | undefined>();
+  /** Each chat's newest message being written to the connection: the next goes after it. */
+  writing = new Map<string | undefined, Promise<unknown>>();
+  /** Messages on their way as their chat was deleted, said and forgotten: the server's refusal says nothing more. */
+  gone = new Set<string>();
   /** Sends a restart lost that this browser could not send again, said once per page load. @internal */
   lostUnsendable = new Set<string>();
   /** Pages' sends waiting for Vendetta to take them, by client ID. @internal */
@@ -479,7 +485,8 @@ export class AppStore {
       const known = new Set(this.kept.map((k) => k.clientId));
       this.kept = [...saved.filter((k) => !known.has(k.clientId)), ...this.kept];
       this.keptReady = true;
-      this.saveKept();
+      // Bounded with the next one kept: which of them still wait is not known before the chats are read.
+      void keptVoice.save(this.kept);
     });
     // Unsent attachments and kept voice notes live only here: ask the browser not to evict them.
     void persistStorage();

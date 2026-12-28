@@ -15,11 +15,11 @@ export function find(state: ChatState, topic: string | undefined, messageId: str
 /** A local placeholder for a message being sent. */
 export function addOutgoing(
   state: ChatState,
-  outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string; page?: string } & Pick<Message, "marks" | "marked" | "spoken" | "pageMarks" | "progressItem">,
+  outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string; page?: string } & Pick<Message, "marks" | "marked" | "spoken" | "pageMarks" | "progressItem"> & { ts?: number },
 ): ChatState {
   const wire = {
     topic: outgoing.topic,
-    ts: Date.now(),
+    ts: outgoing.ts ?? Date.now(),
     kind: outgoing.kind,
     text: outgoing.text,
     blobs: outgoing.blobs.map((b) => ({
@@ -66,6 +66,46 @@ export function wentTo(state: ChatState, clientId: string): ChatState {
   return call(state, (e) => e.wentTo(clientId))[0];
 }
 
+/** A message that waits in this browser, to write now: its `send` but for its attachments. */
+export interface Held {
+  clientId: string;
+  topic?: string | null;
+  frame: Record<string, unknown>;
+}
+
+/** Whether a message waits in this browser for its server, which never had it: Cancel discards it here. */
+export const isHeld = (message: Message): boolean => !!message.unsent && message.receipt === "waiting";
+
+/** Keeps the `send` of a message just put in its chat, until it is written: it then waits for its server instead of failing. */
+export function keepSend(state: ChatState, clientId: string, frame: Record<string, unknown>): ChatState {
+  return call(state, (e) => e.keepSend(clientId, JSON.stringify(frame)))[0];
+}
+
+/** Has a message wait for its server, unless it was written or is not kept (`keepSend`). */
+export function hold(state: ChatState, clientId: string): ChatState {
+  return call(state, (e) => e.hold(clientId))[0];
+}
+
+/** Has a message just written wait behind earlier ones of its chat that wait. */
+export function holdBehind(state: ChatState, clientId: string): ChatState {
+  return call(state, (e) => e.holdBehind(clientId))[0];
+}
+
+/** Has a waiting message say it waits for an earlier one, as the server answers. */
+export function holdNext(state: ChatState, clientId: string): ChatState {
+  return call(state, (e) => e.holdNext(clientId))[0];
+}
+
+/** A message that waited goes now. */
+export function go(state: ChatState, clientId: string): ChatState {
+  return call(state, (e) => e.go(clientId))[0];
+}
+
+/** The messages that wait in this browser, in the order written; one whose chat the server doesn't list is not among them. */
+export function held(state: ChatState): Held[] {
+  return JSON.parse(engineOf(state).held()) as Held[];
+}
+
 /** Fails a send that did not leave this browser; one that went before, unanswered, stays not confirmed. */
 export function failLocal(state: ChatState, clientId: string, why: string): ChatState {
   return call(state, (e) => e.failLocal(clientId, why))[0];
@@ -88,6 +128,11 @@ export function replyEntry(state: ChatState, topic: string | undefined, id: stri
 /** Whether a send in a chat a snapshot set aside, which no chat shows, still waits for Vendetta; undefined when it is in none. */
 export function asideSending(state: ChatState, clientId: string): boolean | undefined {
   return engineOf(state).asideSending(clientId);
+}
+
+/** Whether a send in a chat set aside waits in this browser: it goes once its chat is back. */
+export function asideHeld(state: ChatState, clientId: string): boolean {
+  return engineOf(state).asideHeld(clientId);
 }
 
 /** A failed message is only ever resent by the owner, never automatically. */

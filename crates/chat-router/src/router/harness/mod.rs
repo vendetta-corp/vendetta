@@ -77,7 +77,16 @@ pub(super) fn fixture_harnesses_json() -> Value {
         harness(
             "opencode",
             "OpenCode",
-            &["launch", "native_images", "native_interaction"],
+            &[
+                "launch",
+                "transcripts",
+                "plugin_transcripts",
+                "defers_baseline",
+                "reads_since_start",
+                "names_messages",
+                "native_images",
+                "native_interaction"
+            ],
             true
         ),
         harness("agy", "Antigravity", &[], false),
@@ -277,6 +286,8 @@ pub struct Harness {
     /// What `agent_info` answers; unset, it fails.
     pub info: Option<Value>,
     pub after_todos: Option<Vec<Value>>,
+    /// Told of the agents `after_todos` lists, while they are read.
+    pub hears_todos: Option<Arc<crate::inbox::Inbox>>,
     /// Each chat's Progress strip as shown, in order: `null` when cleared.
     pub strips: Vec<(Destination, Value)>,
     /// What `read_agent_todos` says of support; else whether `todos` is set.
@@ -362,6 +373,8 @@ pub struct Harness {
     pub reject_answer: bool,
     pub answer_receipt: Option<Value>,
     pub question_call: Option<String>,
+    /// The conversations have no transcript of their plugin's.
+    pub unwritten: bool,
     pub sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
     /// Linked documents attach, as on a chat service, up to 1 KiB each.
     pub takes_files: bool,

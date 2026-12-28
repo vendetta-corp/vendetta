@@ -336,7 +336,7 @@ impl Topic {
             snoozed_until_ms: topic.snoozed_until_ms,
             settled: topic.settled,
             git: topic.git,
-            log: topic.log,
+            log: topic.log.or(topic.shared_log),
         }
     }
 }
@@ -447,6 +447,9 @@ pub struct Message {
     /// moved to by itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub went_to: Vec<String>,
+    /// The `send` of one never written to a server, as JSON without its attachments (`chat/held.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<String>,
     /// Why the worker refused it, while `rejected`.
     pub reason: Option<String>,
     pub refusal: Option<wire::Refusal>,
@@ -665,6 +668,7 @@ impl Message {
             receipt: message.receipt,
             error: None,
             went_to: Vec::new(),
+            unsent: None,
             reason,
             refusal: None,
             history: message.history,

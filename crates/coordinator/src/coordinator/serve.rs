@@ -150,6 +150,10 @@ pub struct Coordinator {
     pub app_relay: std::sync::Mutex<Option<super::plugins::AppRelay>>,
     /// The one worker all of a plugin's connections go to, by plugin.
     pub relays: super::plugins::Relays,
+    /// Its connections that say what they are to no worker yet.
+    pub app_waits: super::app::Waits,
+    /// What its rows were last marked with.
+    pub app_marks: Mutex<super::app::Marks>,
     pub projects: super::projects::Projects,
     pub schedules: super::schedules::Schedules,
     /// The workers' lists joined here.
@@ -280,6 +284,8 @@ pub fn serve() -> Result<()> {
             .any(|(name, _)| name == vendetta_plugins::APP),
         app_relay: Default::default(),
         relays: Default::default(),
+        app_waits: Default::default(),
+        app_marks: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),
@@ -447,7 +453,12 @@ pub fn serve() -> Result<()> {
         }
         coordinator.master.refresh();
         coordinator.settings.refresh();
-        coordinator.router.quieted();
+        if coordinator.router.quieted() {
+            coordinator
+                .subscribers
+                .publish(&vendetta_protocol::Event::Agents);
+        }
+        super::app::marks_changed(&coordinator);
         // The Master or a lease moved, or a worker left: schedules follow.
         if let Err(error) = coordinator
             .schedules
@@ -609,19 +620,22 @@ fn accept_control(listener: UnixListener, coordinator: Arc<Coordinator>, clients
             }
         };
         let plugin = coordinator.supervision.plugin(pid);
-        // The coordinator's own app: relayed to a worker.
+        // The coordinator's own app, on a thread of each connection's own.
         if let Some(plugin) = plugin.as_ref().filter(|plugin| {
             !super::served::serves(plugin) && vendetta_base::link::wire::relayed(plugin).is_some()
         }) {
             let (coordinator, plugin, open) =
                 (coordinator.clone(), plugin.clone(), clients.open.clone());
+            let outgoing = clients.outgoing.clone();
             open.fetch_add(1, Ordering::AcqRel);
             let spawned = vendetta_instance::Builder::new()
-                .name("coord-relay".into())
+                .name("coord-app".into())
                 .spawn({
                     let open = open.clone();
                     move || {
-                        if let Err(error) = super::plugins::relay(stream, &plugin, &coordinator) {
+                        if let Err(error) =
+                            super::app::serve(stream, &plugin, &coordinator, &outgoing)
+                        {
                             eprintln!("Coordinator: a client: {error:#}");
                         }
                         open.fetch_sub(1, Ordering::AcqRel);
@@ -1029,6 +1043,17 @@ pub(super) fn worker_call(
     method: &str,
     params: Value,
 ) -> Result<Value> {
+    let answer = call_of(coordinator, id, method, params);
+    if method.starts_with("shared_")
+        || method.contains("deletion")
+        || method == "fleet_delete_later"
+    {
+        super::app::marks_changed(coordinator);
+    }
+    answer
+}
+
+fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> Result<Value> {
     let contained = super::policy::admit(coordinator, id, method)?;
     // An older one asks in words of its own: it hears of its update, and why.
     if method.starts_with("fleet_") {
@@ -1097,6 +1122,7 @@ pub(super) fn worker_call(
             coordinator
                 .router
                 .event(id, vendetta_protocol::Event::Projects);
+            super::app::list_told(coordinator, "list_projects");
         }
         return Ok(answer);
     }
@@ -1314,7 +1340,11 @@ fn hosts_call(
 /// conversations by its own keys. One that left may join again with all of them,
 /// so it is only away. A removed one has none any more, and each named counts as
 /// deleted; nor has a run that ended.
-fn history_of_former(coordinator: &Coordinator, worker: &str, args: &Value) -> Result<Value> {
+pub(super) fn history_of_former(
+    coordinator: &Coordinator,
+    worker: &str,
+    args: &Value,
+) -> Result<Value> {
     let former = coordinator.registry.former(worker);
     let removed = former.as_ref().is_some_and(|former| former.removed);
     if let Some(former) = former.filter(|_| !removed) {

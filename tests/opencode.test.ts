@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 import plugin from "../plugins/harness-opencode/integrations/opencode";
 import terminalPlugin from "../plugins/harness-opencode/integrations/vendetta/tui";
+import { callKey } from "../crates/harness/integrations/interactive";
 import type { Identity } from "../crates/harness/integrations/interactive";
 import type { Message, Session, State } from "./fixtures/opencode_terminal";
 
@@ -478,6 +479,228 @@ test("a terminal whose process cannot be named at first is told of once it can",
   await at.show(showing("ses_b", { ses_b: {} }));
   expect(at.signal()).toMatchObject({ session_id: "ses_b" });
   expect(await at.ask("text", { text: "hello" })).toMatchObject({ ok: true });
+});
+
+/** The lines of the file a session's conversation is kept in. */
+const file = (dir: string, session: string) => join(dir, "vendetta/transcripts/opencode", `${session}.jsonl`);
+const kept = (dir: string, session: string): any[] => existsSync(file(dir, session))
+  ? readFileSync(file(dir, session), "utf8").trimEnd().split("\n").map(line => JSON.parse(line)) : [];
+/** What its lines say, short: the header left out. */
+const said = (dir: string, session: string) => kept(dir, session).slice(1).map(({ message: { role, content = [], stopReason, command, name, job } }) =>
+  [role, content.map((part: any) => part.text ?? part.thinking ?? part.name ?? part.type).join("|") || command || name || job || "", ...(stopReason ? [stopReason] : [])].join(": "));
+const until = async <T>(read: () => T, wanted: T) => {
+  for (const end = Date.now() + 5000; !Bun.deepEquals(read(), wanted) && Date.now() < end;) await Bun.sleep(5);
+  expect(read()).toEqual(wanted);
+};
+const T = Date.UTC(2026, 0, 2);
+const asks = (id: string, text: string, extra: object = {}) => ({ type: "user", id, time: { created: T }, text, ...extra });
+const says = (id: string, content: object[], extra: object = {}) => ({ type: "assistant", id, content, finish: "stop",
+  time: { created: T, streamed: T + 1000, completed: T + 2000 }, ...extra });
+const words = (text: string) => ({ type: "text", text });
+const tool = (id: string, name: string, state: object) => ({ type: "tool", id, name, state: { input: {}, ...state }, time: { created: T, completed: T + 1500 } });
+const over = { type: "session.execution.succeeded", data: { sessionID: "ses_a" } };
+
+test("an old conversation is kept whole and in order at once, for the owner alone, with its own times", async () => {
+  const dir = folder("kept");
+  const old = Array.from({ length: 450 }, (_, n) => [asks(`msg_u${n}`, `<ask> ${n}`), says(`msg_a${n}`, [words(`reply ${n}`)]), idle("succeeded", n)]).flat();
+  const at = await terminal(dir, { route: { type: "home" }, sessions: {} });
+  // Told of it once it runs: too much for an argument on Linux.
+  await at.show(showing("ses_a", { ses_a: { messages: old } }));
+  await until(() => kept(dir, "ses_a").length, 901);
+  expect(kept(dir, "ses_a")[0]).toEqual({ type: "session", id: "ses_a", cwd: "/w/app" });
+  expect(said(dir, "ses_a").slice(0, 4)).toEqual(["user: <ask> 0", "assistant: reply 0: stop", "user: <ask> 1", "assistant: reply 1: stop"]);
+  expect(kept(dir, "ses_a").slice(1).every(line => line.timestamp.startsWith("2026-01-02T00:00:0"))).toBe(true);
+  expect(statSync(file(dir, "ses_a")).mode & 0o777).toBe(0o600);
+  for (const above of ["vendetta/transcripts", "vendetta/transcripts/opencode"]) expect(statSync(join(dir, above)).mode & 0o777).toBe(0o700);
+  // Nothing is left of how it came there, and what is there is not written again.
+  expect(readdirSync(join(dir, "vendetta/transcripts/opencode"))).toEqual(["ses_a.jsonl"]);
+  const was = readFileSync(file(dir, "ses_a"), "utf8");
+  await at.show(showing("ses_a", { ses_a: { messages: [...old, asks("msg_new", "next")] } }));
+  await at.send({ event: { type: "session.inbox.delivered", data: { sessionID: "ses_a" } } });
+  await until(() => kept(dir, "ses_a").length, 902);
+  expect(readFileSync(file(dir, "ses_a"), "utf8").startsWith(was)).toBe(true);
+});
+
+test("each kind of message is kept as it ends, a call's result apart from its call, and nothing past one still open", async () => {
+  const dir = folder("kinds");
+  const running = says("msg_2", [{ type: "reasoning", text: "hm" }, words("Looking."), tool("call_1", "shell", { status: "running", input: { command: "ls" } })],
+    { finish: "tool-calls", time: { created: T, streamed: T + 1 } });
+  const go = asks("msg_1", "<b>go</b>", { metadata: { vendetta: "a".repeat(32) }, files: [{ data, mime: "image/png" }] });
+  const messages = [go, running, { type: "shell", id: "msg_3", time: { created: T }, command: "pwd", status: "exited" }];
+  const at = await terminal(dir, showing("ses_a", { ses_a: { running: true, messages } }));
+  await until(() => said(dir, "ses_a"), ["user: <b>go</b>|image", "assistant: hm|Looking.|shell: toolUse"]);
+  const long = Array.from({ length: 5000 }, (_, n) => `line ${n}`).join("\n");
+  const ended = [go,
+    { ...running, content: [...running.content.slice(0, 2), tool("call_1", "shell", { status: "completed", input: { command: "ls" }, content: [words(long)] })], time: { created: T, streamed: T + 1, completed: T + 2 } },
+    messages[2],
+    // The same name for another call, as some models give it.
+    says("msg_4", [tool("call_1", "question", { status: "completed", input: { questions: [{ question: "Which colour?", header: "Colour", options: [{ label: "Red", description: "warm" }, { label: "Blue", description: "" }] }] }, content: [words("ok")], metadata: { answers: [["Blue"]] } }),
+      tool("call_2", "edit", { status: "error", error: { type: "x", message: "The user declined this tool call" } })], { finish: "tool-calls" }),
+    says("msg_5", [words("half")], { finish: "error", error: { type: "aborted" } }), { type: "idle", id: "msg_6", outcome: "interrupted", time: { created: T } },
+    { type: "skill", id: "msg_7", time: { created: T }, skill: "demo", text: "BODY" }, { type: "synthetic", id: "msg_8", time: { created: T }, text: "<x>", metadata: { jobID: "sh_1" } },
+    { type: "compaction", id: "msg_9", time: { created: T }, status: "completed" }, { type: "idle", id: "msg_10", outcome: "failed", time: { created: T } },
+    says("msg_11", [words("All "), words("done.")]), idle("succeeded", 12)];
+  await at.show(showing("ses_a", { ses_a: { messages: ended } }));
+  await at.send({ event: over });
+  await until(() => said(dir, "ses_a").length, 13);
+  expect(said(dir, "ses_a").slice(3)).toEqual(["bashExecution: pwd", "assistant: question|edit: toolUse", "toolResult: ok", "toolResult: The user declined this tool call",
+    "assistant: half: toolUse", "assistant: : aborted", "skill: demo", "followUp: sh_1", "assistant: : error", "assistant: All |done.: stop"]);
+  const lines = kept(dir, "ses_a").slice(1);
+  expect(lines.map(({ id }) => id).slice(1, 7)).toEqual(["msg_2", "msg_2:call_1:end", "msg_3", "msg_4", "msg_4:call_1:end", "msg_4:call_2:end"]);
+  // As much of an output as is ever shown, and one line more, which says that there was more.
+  expect(lines[2].message).toMatchObject({ toolCallId: "msg_2:call_1", isError: false });
+  expect(lines[2].message.content[0].text.split("\n")).toHaveLength(41);
+  expect(lines[5].message).toMatchObject({ answers: [["Blue"]], isError: false });
+  expect(lines[6].message).toMatchObject({ declined: true, isError: true });
+  // What reads it is tested on this very file (`plugins/harness-opencode/src/tests.rs`).
+  const same = join(root, "tests/fixtures/opencode_transcript.jsonl"), text = readFileSync(file(dir, "ses_a"), "utf8");
+  if (process.env.UPDATE_FIXTURES) writeFileSync(same, text);
+  expect(text).toBe(readFileSync(same, "utf8"));
+});
+
+test("a prompt's pictures lie beside the conversation, for the owner alone, and it names each", async () => {
+  const dir = folder("pictures");
+  await terminal(dir, showing("ses_a", { ses_a: { messages: [asks("msg_1", "", { files: [{ data, mime: "image/png" }, { data, mime: "image/png" }, { data: "eA==", mime: "text/plain", name: "a.txt" }] })] } }));
+  await until(() => said(dir, "ses_a"), ["user: image|image|file"]);
+  const [name, ...more] = readdirSync(join(dir, "vendetta/transcripts/opencode/ses_a"));
+  expect([name, ...more]).toEqual([expect.stringMatching(/^[0-9a-f]{64}\.png$/)]);
+  const path = join(dir, "vendetta/transcripts/opencode/ses_a", name);
+  expect(kept(dir, "ses_a")[1].message.content[0]).toEqual({ type: "image", mimeType: "image/png", data: name });
+  expect(readFileSync(path).toString("base64")).toBe(data);
+  expect([statSync(path).mode & 0o777, statSync(join(path, "..")).mode & 0o777]).toEqual([0o600, 0o700]);
+});
+
+test("two terminals of one conversation, a stopped server, a revert and a cut line leave each message once and in order", async () => {
+  const dir = folder("together");
+  const first = [asks("msg_1", "same"), says("msg_2", [words("one")])];
+  const start = showing("ses_a", { ses_a: { messages: first } });
+  const [one, two] = await Promise.all([terminal(dir, start), terminal(dir, start)]);
+  await until(() => said(dir, "ses_a"), ["user: same", "assistant: one: stop"]);
+  // Its server was stopped in a reply, which it ends as the next prompt comes.
+  const cut = { type: "assistant", id: "msg_4", content: [words("ha")], time: { created: T } };
+  const now = async (messages: object[]) => { for (const at of [one, two]) { await at.show(showing("ses_a", { ses_a: { messages } })); await at.send({ event: over }); } };
+  await now([...first, asks("msg_3", "same"), cut]);
+  await until(() => said(dir, "ses_a").slice(2), ["user: same"]);
+  // Whoever wrote last was stopped in it.
+  appendFileSync(file(dir, "ses_a"), '{"type":"message","id":"msg_4","timest');
+  const closed = { ...cut, error: { type: "aborted" }, finish: "error", time: { created: T, completed: T + 1 } };
+  await now([...first, asks("msg_3", "same"), closed, asks("msg_5", "go on"), says("msg_6", [words("two")])]);
+  const lines = () => readFileSync(file(dir, "ses_a"), "utf8").trimEnd().split("\n").flatMap(line => { try { return [JSON.parse(line).id as string]; } catch { return []; } });
+  const all = ["ses_a", "msg_1", "msg_2", "msg_3", "msg_4", "msg_5", "msg_6"];
+  await until(() => [...new Set(lines())], all);
+  // OpenCode takes what was reverted out of the conversation; here it stays.
+  await now([...first, asks("msg_7", "instead")]);
+  await until(() => [...new Set(lines())], [...all, "msg_7"]);
+});
+
+test("a message goes under Vendetta's name for it, and one dropped from the queue unread is told of", async () => {
+  const dir = folder("named");
+  const at = await terminal(dir, showing("ses_a", { ses_a: { running: true } }));
+  const send = async (request: string) => {
+    expect(await at.ask("text", { text: "same", request })).toMatchObject({ ok: true });
+    const { input } = at.calls.splice(0)[0];
+    expect(input.metadata).toEqual({ vendetta: request });
+    return input.id as string;
+  };
+  const show = async (messages: object[], queue: string[]) => {
+    await at.show(showing("ses_a", { ses_a: { running: true, messages, queue } }));
+    await at.send({ event: { type: "session.inbox.cancelled", data: { sessionID: "ses_a" } } });
+  };
+  const ids = ["a", "b", "c"].map(name => name.repeat(32));
+  // OpenCode has it in the queue before it answers.
+  const first = await send(ids[0]);
+  await show([asks(first, "same", { metadata: { vendetta: ids[0] } })], []);
+  await until(() => kept(dir, "ses_a")[1]?.vendetta, ids[0]);
+  expect(await at.ask("inspect")).toMatchObject({ takes_ids: true, rows: [] });
+});
+
+test("only what neither waits nor was read is told of as dropped", async () => {
+  const dir = folder("dropped");
+  const at = await terminal(dir, showing("ses_a", { ses_a: { running: true } }));
+  const dropped = async () => ((await at.ask("inspect")) as any).deliveries ?? [];
+  await at.send({ hold: "prompt" });
+  const sending = ["a", "b"].map(name => name.repeat(32));
+  for (const request of sending) {
+    const answered = at.ask("text", { text: "same", request });
+    for (const end = Date.now() + 5000; !at.calls.length && Date.now() < end;) await Bun.sleep(5);
+    const { id } = at.calls.splice(0)[0].input;
+    await at.show(showing("ses_a", { ses_a: { running: true, queue: [id] } }));
+    await at.send({ hold: "prompt" });
+    expect(await answered).toMatchObject({ ok: true });
+    await at.send({ event: over });
+    expect(await dropped()).not.toContainEqual({ id: request, state: "cancelled" });
+  }
+  await at.show(showing("ses_a", { ses_a: { running: true } }));
+  await at.send({ event: { type: "session.inbox.cancelled", data: { sessionID: "ses_a" } } });
+  for (const end = Date.now() + 5000; !(await dropped()).length && Date.now() < end;) await Bun.sleep(5);
+  expect((await dropped()).at(-1)).toEqual({ id: sending[1], state: "cancelled" });
+});
+
+test("a permission the owner allowed is told of by its call, and so is a question by its", async () => {
+  const at = await terminal(folder("ends"), showing("ses_a", { ses_a: { running: true } }));
+  const ask = (id: string, call: string) => at.send({ event: { type: "permission.asked",
+    data: { id, sessionID: "ses_a", action: "shell", resources: ["ls"], source: { type: "tool", messageID: "msg_2", id: call } } } });
+  await ask("per_1", "call_1"); await ask("per_2", "call_2");
+  await at.send({ event: { type: "permission.replied", data: { sessionID: "ses_a", requestID: "per_1", reply: "once" } } });
+  // The conversation itself says of one that was refused.
+  await at.send({ event: { type: "permission.replied", data: { sessionID: "ses_a", requestID: "per_2", reply: "reject" } } });
+  await at.show(showing("ses_a", { ses_a: { running: true, forms: [{ ...question("frm", "ses_a"), metadata: { kind: "question", tool: { messageID: "msg_2", id: "call_3" } } } as any] } }));
+  const told = await at.ask("inspect") as any;
+  expect(told.dialog_ends).toEqual([{ call: "msg_2:call_1", tool: "shell", allowed: true, at_ms: expect.any(Number), owner: false }]);
+  expect(told.question_call).toBe(callKey("msg_2:call_3"));
+});
+
+test("a conversation that cannot be read is tried again, and one deleted here comes back only where it is on screen", async () => {
+  const dir = folder("again");
+  const sessions = { ses_a: { messages: [asks("msg_1", "a")] }, ses_b: { messages: [asks("msg_2", "b")] } };
+  const at = await terminal(dir, { route: { type: "home" }, sessions }, [], { VENDETTA_TEST_OPENCODE_AGAIN_MS: "10" });
+  await at.send({ fail: "message.list" });
+  await at.show(showing("ses_a", sessions));
+  expect(kept(dir, "ses_a")).toEqual([]);
+  await at.send({ fail: "" });
+  await until(() => said(dir, "ses_a"), ["user: a"]);
+  await at.show(showing("ses_b", sessions));
+  await until(() => said(dir, "ses_b"), ["user: b"]);
+  for (const session of ["ses_a", "ses_b"]) {
+    rmSync(file(dir, session));
+    await at.send({ event: { type: "session.execution.succeeded", data: { sessionID: session } } });
+  }
+  await until(() => said(dir, "ses_b"), ["user: b"]);
+  expect(kept(dir, "ses_a")).toEqual([]);
+});
+
+test("a reply is kept once how it ended is known, never as whole when it was stopped, failed or cut off", async () => {
+  const dir = folder("ends");
+  const asked = [asks("msg_1", "go")];
+  const at = await terminal(dir, showing("ses_a", { ses_a: { running: true, messages: asked } }));
+  await until(() => said(dir, "ses_a"), ["user: go"]);
+  const step = (type: string) => at.send({ event: { type, data: { sessionID: "ses_a" } } });
+  const kinds = ["user: go"];
+  for (const [n, [extra, stop]] of ([
+    [{ error: { type: "aborted" }, finish: undefined }, "toolUse"], [{ error: { type: "unknown" }, finish: "error" }, "toolUse"],
+    [{ finish: "length" }, "length"], [{}, "stop"],
+  ] as const).entries()) {
+    // The service says first that all was streamed, whatever came of it.
+    const streamed = says(`msg_r${n}`, [words(`half ${n}`)], { finish: undefined, time: { created: T, streamed: T + 1 } });
+    await at.show(showing("ses_a", { ses_a: { running: true, messages: [...asked, streamed] } }));
+    await step("session.step.streamed");
+    await Bun.sleep(20); // sleep-ok: nothing tells that nothing was written
+    expect(said(dir, "ses_a")).toEqual(kinds);
+    asked.push(says(`msg_r${n}`, [words(`half ${n}`)], { ...extra, time: { created: T, streamed: T + 1, completed: T + 2 } }) as any);
+    await at.show(showing("ses_a", { ses_a: { messages: asked } }));
+    await step("error" in extra ? "session.step.failed" : "session.step.ended");
+    kinds.push(`assistant: half ${n}: ${stop}`);
+    await until(() => said(dir, "ses_a"), kinds);
+  }
+});
+
+test("what was said last is kept as the terminal closes", async () => {
+  const dir = folder("closing");
+  const at = await terminal(dir, showing("ses_a", { ses_a: { messages: [asks("msg_1", "a")] } }));
+  await until(() => said(dir, "ses_a"), ["user: a"]);
+  await at.show(showing("ses_a", { ses_a: { messages: [asks("msg_1", "a"), asks("msg_2", "last")] } }));
+  await at.stop();
+  expect(said(dir, "ses_a")).toEqual(["user: a", "user: last"]);
 });
 
 test("a state folder that cannot be written leaves the terminal running", async () => {

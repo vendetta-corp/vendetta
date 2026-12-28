@@ -6,6 +6,11 @@ use crate::{app_wire as wire, media_store::Carried};
 use serde_json::json;
 use vendetta_protocol::rpc::chat_log::LogRow;
 
+/// Whether `worker` is a person who shares chats, whose log is read at theirs.
+pub(crate) fn is_shared(worker: &str) -> bool {
+    wire::shared_by(worker).is_some()
+}
+
 /// Whether `row` says `name` in its data.
 fn says(row: &LogRow, name: &str) -> bool {
     row.data.as_ref().is_some_and(|data| data[name] == true)
@@ -150,7 +155,8 @@ impl State {
 
     /// A conversation of `worker`, as this endpoint names it.
     pub(crate) fn log_key(&self, worker: &str, conversation: &str) -> Option<String> {
-        match worker.is_empty() || self.own_id() == Some(worker) {
+        // One a person shares has theirs in it, and on the coordinator the worker they share with.
+        match worker.is_empty() || self.own_id() == Some(worker) || is_shared(worker) {
             true => Some(conversation.to_owned()),
             false => vendetta_protocol::worker_key(worker, conversation),
         }

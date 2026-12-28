@@ -193,6 +193,8 @@ final class BlobCache: @unchecked Sendable {
     let directory: URL
     /// Where kept blobs live; without one they share `directory`.
     let kept: URL?
+    /// Those only this run of the app may have: its next one, or another cache, starts without them.
+    private let passing: URL
     private let lock = NSLock()
     /// Each stored blob's file by ID, read from the directories once: views
     /// ask on every redraw.
@@ -201,6 +203,8 @@ final class BlobCache: @unchecked Sendable {
     init(directory: URL, kept: URL? = nil) {
         self.directory = directory
         self.kept = kept
+        passing = directory.appendingPathComponent("passing", isDirectory: true)
+        try? FileManager.default.removeItem(at: passing)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if var kept {
             try? FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
@@ -252,12 +256,14 @@ final class BlobCache: @unchecked Sendable {
 
     func has(_ id: String) -> Bool { url(id) != nil }
 
-    /// Stores a blob; `keep` holds it outside the caches until `release`.
+    /// Stores a blob; `keep` holds it outside the caches until `release`, `passing` until the app starts again.
     @discardableResult
-    func store(id: String, data: Data, mime: String, keep: Bool = false) -> URL {
+    func store(id: String, data: Data, mime: String, keep: Bool = false, passing: Bool = false) -> URL {
         let ext = UTType(mimeType: mime)?.preferredFilenameExtension ?? "bin"
-        let url = (keep ? kept ?? directory : directory).appendingPathComponent("\(safe(id)).\(ext)")
+        let folder = passing ? self.passing : keep ? kept ?? directory : directory
+        let url = folder.appendingPathComponent("\(safe(id)).\(ext)")
         lock.withLock {
+            if passing { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
             guard (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
             else { return }
             _ = indexed()

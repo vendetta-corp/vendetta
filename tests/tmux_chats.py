@@ -1516,7 +1516,7 @@ def main():
             asker.until(lambda text: 'Find ' not in chat_of(text), 'Esc did not close find')
             print('PASS find selects its match; . copies a message')
 
-            # Sends while the app plugin is down fail: . offers Send again and Discard.
+            # Written while the app plugin is down, a message waits: . cancels it, else it goes by itself.
             asker.keys('Escape')
             asker.until(lambda text: 'Archive' in list_of(text) and f'Note {NOTES:03}' not in chat_of(text),
                         'Esc did not close the chat')
@@ -1524,57 +1524,36 @@ def main():
             plugin.wait(timeout=30)
             asker.shows('Offline · trying again', description='The chooser did not go offline with the app plugin')
             open_chat('Asker')
+            asker.until(lambda text: re.search(r'Asker\s+(Working|Ready)', chat_of(text)), 'The Asker chat did not open')
 
-            def failed_message(words):
-                asker.until(lambda text: re.search(r'Asker\s+(Working|Ready)', chat_of(text)), 'The Asker chat did not open')
+            def waiting_message(words):
                 asker.keys('Enter')
                 asker.until(lambda text: 'Esc leave' in text, 'Enter did not open the message box')
                 asker.type(words)
                 asker.keys('Enter')
-                asker.until(lambda text: words in chat_of(text) and 'Not sent' in chat_of(text),
-                            f'{words!r} did not fail while offline')
-
-            def failed_menu(words):
-                asker.keys('Escape')
-                asker.keys('Up')
-                asker.until(lambda text: any('▌' in line and words in line for line in text.splitlines()),
-                            f'Up did not select {words!r}')
-                asker.keys('.')
-                return asker.shows('Send again', 'Discard',
-                                   description='. on a failed message did not offer Send again and Discard')
-            failed_message('Turn the compost')
-            menu = failed_menu('Turn the compost')
-            asker.keys(number(menu, 'Discard'))
-            asker.until(lambda text: 'Turn the compost' not in chat_of(text), 'Discard did not remove the message')
-            # Esc until the chat closes: a selection goes first.
-            for _ in range(3):
-                if not re.search(r'Asker\s+(Working|Ready)', chat_of(asker.screen())):
-                    break
-                before = asker.screen()
-                asker.keys('Escape')
-                asker.until(lambda text: text != before, 'Esc changed nothing')
-            asker.until(lambda text: not re.search(r'Asker\s+(Working|Ready)', chat_of(text)),
-                        'Esc did not close the chat')
-            open_chat('Asker')
-            failed_message('Rake the paths')
-            # The menu opened offline stays true to its message across the reconnect.
-            menu = failed_menu('Rake the paths')
+                asker.until(lambda text: words in chat_of(text) and 'Not sent yet' in chat_of(text),
+                            f'{words!r} does not wait while offline')
+            waiting_message('Turn the compost')
+            asker.keys('Escape')
+            asker.keys('Up')
+            asker.until(lambda text: any('▌' in line and 'Turn the compost' in line for line in text.splitlines()),
+                        'Up did not select the message')
+            asker.keys('.')
+            menu = asker.shows('Cancel · it is never sent', description='. on a waiting message did not offer Cancel')
+            asker.keys(number(menu, 'Cancel'))
+            asker.until(lambda text: 'Turn the compost' not in chat_of(text), 'Cancel did not remove the message')
+            waiting_message('Rake the paths')
             sent = len(stand_in.called('send_message'))
             plugin = subprocess.Popen([str(APP)], env=app_env, stdin=subprocess.PIPE, stdout=app_log,
                                       stderr=subprocess.STDOUT)
-            # Back online the message still says why it was not sent, until it is sent again.
-            menu = asker.until(lambda text: 'Offline · ' not in text and 'Connecting' not in text
-                               and 'Offline. Not sent.' in chat_of(text) and 'Send again' in text,
-                               'The chooser did not connect again with the menu open')
-            asker.keys(number(menu, 'Send again'))
             wait(lambda: len(stand_in.called('send_message')) > sent,
-                 lambda: f'Send again did not reach the worker:\n{asker.screen()}')
+                 lambda: f'What waited did not reach the worker:\n{asker.screen()}')
+            asker.until(lambda text: 'Rake the paths' in chat_of(text) and 'Not sent' not in chat_of(text),
+                        'The message that went still read Not sent')
             again = stand_in.called('send_message')[sent:]
             assert [(p['id'], p['text']) for p in again] == [('asker-1', 'Rake the paths')], again
-            asker.until(lambda text: 'Rake the paths' in chat_of(text) and 'Not sent' not in chat_of(text),
-                        'The message sent again still read Not sent')
-            print('PASS sends while offline fail; . offers Send again, which sends it once back online, '
-                  'and Discard, which removes it')
+            asker.keys('Escape')
+            print('PASS a message written offline waits; Cancel removes one, and the other goes once by itself')
 
             # A shared chat: @ offers its other people; naming one makes a note for them, never the agent.
             for _ in range(3):

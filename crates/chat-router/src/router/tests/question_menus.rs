@@ -22,6 +22,36 @@ pub(super) fn open_approval(harness: &Arc<Mutex<Harness>>, id: &str) {
             "whole": true, "reason": "rm can delete files"})];
 }
 
+/// The approval is listed while the chat reads what its agent did as it still ran: that
+/// read knows of no approval, and the next one asks for it.
+#[test]
+fn an_approval_listed_during_a_read_gets_its_card() {
+    let (_directory, harness, mut router) = fixture("running");
+    harness.lock().approval_buttons = true;
+    harness.lock().todos = Some(json!({"phases": []}));
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let running = harness.lock().agents.clone();
+    open_approval(&harness, &"a".repeat(32));
+    {
+        let mut harness = harness.lock();
+        harness.after_todos = Some(std::mem::replace(&mut harness.agents, running));
+        harness.hears_todos = Some(inbox.clone());
+    }
+    inbox.push(vendetta_protocol::Event::Transcript {
+        process_key: "process-a".into(),
+    });
+    // Nothing more is told: the listing stays as it is.
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(harness.lock().after_todos.is_none(), "nothing was read");
+    assert_eq!(router.state.topics[0].approvals.len(), 1);
+}
+
 #[test]
 fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
     for allow in [true, false] {

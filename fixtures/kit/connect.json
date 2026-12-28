@@ -46,6 +46,17 @@
       ]
     },
     {
+      "name": "a chat on a worker whose Vendetta is older than the coordinator's says that it needs the update",
+      "steps": [
+        {"do": "workers", "workers": [
+          {"id": "00112233aabbccdd", "name": "desk", "state": "linked"},
+          {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable", "needs_update": true}
+        ]},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"do": "note", "name": "lab", "expect": "lab needs the update: its Vendetta is older than the coordinator's. What shows is the last it sent; send again once it's updated."}
+      ]
+    },
+    {
       "name": "a worker that leaves its coordinator names no workers any more",
       "workers": [
         {"id": "00112233aabbccdd", "name": "desk", "state": "linked", "os": "linux"},

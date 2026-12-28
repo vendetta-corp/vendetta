@@ -31,6 +31,7 @@ pub(crate) mod session;
 mod snooze;
 pub(crate) mod transcript;
 pub(crate) mod usage;
+pub(crate) mod waiting;
 
 use crossterm::event::KeyEvent;
 use model::{Changed, Model};
@@ -504,7 +505,8 @@ impl ChatView {
                 settings.live_diffs = self.show_live_diffs;
                 self.host = settings.host.clone();
                 let left = std::mem::take(&mut self.left);
-                if settings.keep && !left {
+                let keep = settings.keep;
+                if keep && !left {
                     let id = self.host.as_ref().map(|host| host.id.as_str());
                     self.drafts = drafts::Drafts::of_state(id);
                 }
@@ -518,6 +520,10 @@ impl ChatView {
                     let wanted = self.model.wanted.take();
                     self.model = Model::new(Some(session.resume.clone()));
                     self.model.wanted = wanted;
+                    if keep {
+                        let id = self.host.as_ref().map(|host| host.id.as_str());
+                        self.model.waiting = waiting::Waiting::of_state(id);
+                    }
                 }
                 self.model.own_worker = own_worker;
                 self.model.device = device;

@@ -13,7 +13,7 @@ itself; B's browser, subscribed to B's own key, is pushed once by B, linked or
 not. Only `coordinator revoke` removes a device, everywhere.
 
 A Chats start from the coordinator's app at A's own place, `a`, runs on A, the worker
-it is relayed through. A new chat on either worker gets its first reply, once, though
+that answers the rest for it. A new chat on either worker gets its first reply, once, though
 it may be written before the router sees the agent. A coordinator whose messaging state
 was reset keeps one chat per conversation."""
 import contextlib
@@ -256,7 +256,7 @@ def main():
         snapshot = client.until(lambda f: f['type'] == 'snapshot', 'snapshot')
         print('PASS a device pairs with the coordinator\'s own app')
 
-        # Both workers' agents, through the relay to A's fleet view.
+        # Both workers' agents, as each told them.
         topics = {}
         seen = []
 
@@ -287,6 +287,7 @@ def main():
         assert addresses.get('a', {}).get('url') == f'wss://a.example.invalid:{workers["a"]["port"]}/v1', fresh.get('workers')
         assert addresses.get('b', {}).get('id') == workers['b']['id'], fresh.get('workers')
         assert [addresses.get(name, {}).get('state') for name in ('a', 'b')] == ['linked', 'linked'], fresh.get('workers')
+        assert not fresh.get('self_worker'), fresh.get('self_worker')
         again.close()
         print('PASS the snapshot names every worker\'s app endpoint and that it is linked')
         # A worker takes the web app's page, here the one open on its own computer; the coordinator has none.
@@ -312,7 +313,7 @@ def main():
             if not shown:
                 return None
             # Every chat of a live agent bound, as the router names it, and its worker
-            # named, which for the relaying worker's own waits on the app's first poll.
+            # named.
             live = [t for t in shown.get('topics', []) if t.get('title') in titles]
             return shown if len(live) >= len(titles) and all(
                 t.get('fleet_key') and t.get('worker') for t in live) else None
@@ -412,7 +413,7 @@ def main():
         assert own['a']['key'] != own['b']['key']
         print('PASS an alert from B\'s agent is pushed exactly once to each device, each with its subscription\'s key')
 
-        # A Chats start at A's own place, through the coordinator's app relayed through A: it runs on A.
+        # A Chats start at A's own place, through the coordinator's app: it runs on A.
         before = {agent['pid'] for agent in workers['a']['control'].call('list_agents')['agents']}
         client.send({'type': 'agents', 'request': 'c2', 'action': 'create',
                      'args': {'provider': 'omp', 'project_id': 'chats', 'place': 'a',
@@ -445,7 +446,7 @@ def main():
                      f'{[(t["id"], t.get("title"), t.get("fleet_key")) for t in its_chats()[1]["topics"]]} '
                      f'{agent["process_key"]} {(temp / "coordinator/s/vendetta-coordinator/plugins/vendetta/notifications/app-topics.json").read_text()[-1500:]}', 60)
         kill(agent['pid'])
-        print('PASS a start at the relaying worker\'s own place, from the coordinator\'s app, runs there')
+        print('PASS a start at the Master\'s worker\'s own place, from the coordinator\'s app, runs there')
 
         # A new chat on each worker gets its first reply, written at once, often before the
         # router saw its agent: once, in the coordinator app's snapshot, its worker named.

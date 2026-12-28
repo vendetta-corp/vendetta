@@ -45,16 +45,20 @@ fn others() -> Vec<(String, String)> {
     workers
         .filter(|worker| me.as_ref() != Some(&worker.id))
         .map(|worker| {
-            let name = plain(&worker.name);
-            // On a card every worker has a name.
-            let name = if name.trim().is_empty() {
-                worker.id.clone()
-            } else {
-                name
-            };
+            let name = shown(&worker.id, &worker.name);
             (worker.id, name)
         })
         .collect()
+}
+
+/// The name worker `id` has on a card, where every worker has one.
+fn shown(id: &str, name: &str) -> String {
+    let name = plain(name);
+    if name.trim().is_empty() {
+        id.to_owned()
+    } else {
+        name
+    }
 }
 
 /// Names this worker on the card it raised itself, as the coordinator lists it.
@@ -110,7 +114,7 @@ pub fn requests(
     if only.is_some_and(|id| !elsewhere(id)) {
         return own;
     }
-    let others = others();
+    let mut others = others();
     if others.is_empty() {
         return own;
     }
@@ -135,6 +139,12 @@ pub fn requests(
         "Not linked to the coordinator now"
     };
     let (answered, failed) = asked.and_then(Result::ok).unwrap_or_default();
+    // One that joined just now may not be among those the coordinator last told of.
+    for silent in &failed {
+        if !others.iter().any(|(id, _)| *id == silent.id) {
+            others.push((silent.id.clone(), shown(&silent.id, &silent.name)));
+        }
+    }
     for (id, name) in others {
         if answered.iter().any(|(answered, ..)| *answered == id) {
             continue;
@@ -154,9 +164,7 @@ pub fn requests(
         });
     }
     for (id, name, result) in answered {
-        let named = plain(&name);
-        let named = if named.trim().is_empty() { &id } else { &named };
-        own.requests.extend(theirs(&id, named, result));
+        own.requests.extend(theirs(&id, &shown(&id, &name), result));
     }
     if let Some(only) = only {
         own.requests.retain(|request| request.id == only);

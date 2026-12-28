@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::super::Kit;
-use super::history::{history_prompt, history_response, history_thinking};
+use super::history::{history_prompt, history_response, history_thinking, stopped_words};
 use super::progress::agent_text;
 use super::scan::attach_images;
 use super::{MAX_LINE_BYTES, stamp};
@@ -89,7 +89,8 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
         if let Ok(value) = serde_json::from_slice::<Value>(&line)
             && provider.validate_record(Some(&value), session_id).is_ok()
         {
-            let before = || line_before(&file, to);
+            let value = provider.placed(value, &mut records_before(&file, to));
+            let before = || records_before(&file, to)();
             match said(provider, &value, &context, &before) {
                 Ok(said) => {
                     // Its harness gives such a record an id when it next loads the conversation, and
@@ -131,7 +132,8 @@ pub(crate) fn said_since(provider: &Kit, since: &SaidSince) -> Result<bool> {
     let path = provider
         .resolve(&since.session_id, Some(&since.path))?
         .context("Its transcript is not there")?;
-    let mut reader = BufReader::new(File::open(&path)?);
+    let file = File::open(&path)?;
+    let mut reader = BufReader::new(&file);
     let mut line = Vec::new();
     let mut unknown = None;
     let mut at = 0;
@@ -148,6 +150,7 @@ pub(crate) fn said_since(provider: &Kit, since: &SaidSince) -> Result<bool> {
             "A record is too long, or not whole yet"
         );
         let value: Value = serde_json::from_slice(&line).context("A record is not readable")?;
+        let value = provider.placed(value, &mut records_before(&file, at));
         let context = ParseContext {
             line_start: at,
             line_hash: 0,
@@ -187,28 +190,39 @@ fn mark(file: &File, end: u64) -> Result<u64> {
     Ok(hash_bytes(&last).wrapping_add(READER))
 }
 
-/// The record whose line ends where the one at `start` begins; none for one too long.
-fn line_before(file: &File, start: u64) -> Option<Value> {
+/// Reads the records before the line at `start`, the nearest first, up to one that is too long or
+/// not readable.
+fn records_before(file: &File, start: u64) -> impl FnMut() -> Option<Value> {
+    let mut start = start;
+    move || {
+        let (record, at) = line_before(file, start)?;
+        start = at;
+        Some(record)
+    }
+}
+
+/// The record whose line ends where the one at `start` begins, and where it begins itself; none for
+/// one too long.
+fn line_before(file: &File, start: u64) -> Option<(Value, u64)> {
     const STEP: u64 = 64 * 1024;
-    let end = start.checked_sub(1)?;
+    let mut from = start.checked_sub(1)?;
     let mut line = Vec::new();
-    let mut from = end;
     while from > 0 && line.len() <= MAX_LINE_BYTES {
         // Twice as much each time: a line with pictures is long.
         let length = STEP.max(line.len() as u64).min(from);
         let mut more = vec![0; length as usize];
         file.read_exact_at(&mut more, from - length).ok()?;
-        from -= length;
         let begins = more.iter().rposition(|byte| *byte == b'\n');
-        let is_whole = begins.is_some();
-        more.drain(..begins.map_or(0, |at| at + 1));
+        let begins = begins.map(|at| at + 1);
+        more.drain(..begins.unwrap_or(0));
+        from -= more.len() as u64;
         more.append(&mut line);
         line = more;
-        if is_whole {
+        if begins.is_some() {
             break;
         }
     }
-    serde_json::from_slice(&line).ok()
+    Some((serde_json::from_slice(&line).ok()?, from))
 }
 
 /// The bytes of a record's pictures, which its line may only name.
@@ -347,6 +361,12 @@ fn said(
     } else if provider.is_continuation(value) {
         said.push(noted(Noted::Continued));
     } else if let Some(input) = provider.hidden_input(value) {
+        said.extend(stopped_words(provider, value).map(|text| LogSaid::Reply {
+            text,
+            images: Vec::new(),
+            interim: true,
+            error: false,
+        }));
         said.push(match input {
             HiddenInput::Owner | HiddenInput::Command => LogSaid::Prompt {
                 text: provider
@@ -360,7 +380,9 @@ fn said(
             },
             input => match provider.noted(value, &input) {
                 Some(what) => noted(what),
-                None => return Ok(Vec::new()),
+                // It may still say how a call ended.
+                None if provider.answered(value).is_empty() => return Ok(Vec::new()),
+                None => return Ok(results(provider, value)),
             },
         });
     } else if let Some(text) = history_prompt(provider, value) {
@@ -416,18 +438,7 @@ fn said(
         said.push(noted(Noted::UnknownForm));
     }
     let mut said: Vec<_> = said.into_iter().map(|said| (None, said)).collect();
-    let failed = provider.failed(value);
-    for id in provider.answered(value) {
-        said.push((
-            None,
-            LogSaid::Result {
-                call: id.to_owned(),
-                failed: failed.contains(&id),
-                answer: provider.answer(value, id),
-                decided: provider.decided(value, id),
-            },
-        ));
-    }
+    said.extend(results(provider, value));
     for (id, (_, name, input)) in provider
         .call_ids(value)
         .into_iter()
@@ -447,6 +458,19 @@ fn said(
         ));
     }
     Ok(said)
+}
+
+/// The calls a record says ended, each with what was answered or decided.
+fn results(provider: &Kit, value: &Value) -> Vec<(Option<String>, LogSaid)> {
+    let failed = provider.failed(value);
+    let result = |id: &str| LogSaid::Result {
+        call: id.to_owned(),
+        failed: failed.contains(&id),
+        answer: provider.answer(value, id),
+        decided: provider.decided(value, id),
+    };
+    let ids = provider.answered(value).into_iter();
+    ids.map(|id| (None, result(id))).collect()
 }
 
 fn noted(what: Noted) -> LogSaid {

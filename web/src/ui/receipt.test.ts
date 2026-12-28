@@ -17,7 +17,8 @@ vi.mock("../model/store", () => ({
   useApp: <T,>(select: (s: typeof fake) => T): T => select(fake),
 }));
 
-const { CANCEL_WAITING, DeliveryMark, SEND_NOW } = await import("./MessageRow");
+const { DeliveryMark, SEND_NOW } = await import("./MessageRow");
+const { CANCEL_WAITING } = await import("../model/store/types");
 
 const owner = (extra: Partial<Message>): Message =>
   ({ id: "5", topic: "t1", from: "owner", ts: 1, kind: "text", text: "Shorter", format: "plain", bold: [], buttons: [], replyPrompt: false, blobs: [], delivery: "accepted", ...extra }) as Message;

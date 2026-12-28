@@ -35,7 +35,8 @@ fn answer(answer: impl serde::Serialize) -> Result<Value> {
     Ok(serde_json::to_value(answer)?)
 }
 
-/// What a peer may subscribe to.
+/// What a peer may subscribe to, and `chat_log`, which only one that reads these logs asks for: an
+/// older one takes its event for any change.
 pub(super) const TOPICS: [Topic; 8] = [
     Topic::Agents,
     Topic::History,
@@ -225,7 +226,7 @@ fn accept(
     stop: &AtomicBool,
 ) {
     for stream in listener.incoming() {
-        if stop.load(Ordering::Acquire) {
+        if stop.load(Ordering::Acquire) || vendetta_instance::ended() {
             return;
         }
         let Ok(stream) = stream else { continue };
@@ -407,6 +408,7 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
             let Frame::Request { id, method, params } = frame else {
                 bail!("Links may only send requests");
             };
+            ensure!(!vendetta_instance::ended(), "The worker ended");
             let result = if method == "subscribe" {
                 session.subscribe(&writer, params)
             } else {
@@ -559,16 +561,12 @@ impl Session {
 
     fn subscribe(&mut self, writer: &Writer, params: Value) -> Result<Value> {
         ensure!(self.subscription.is_none(), "Already subscribed");
-        let subscribe: Subscribe = serde_json::from_value(params)?;
+        let Subscribe { topics } = serde_json::from_value(params)?;
+        let offered = |topic: &Topic| *topic == Topic::ChatLog || TOPICS.contains(topic);
         ensure!(
-            subscribe.topics.iter().all(|topic| TOPICS.contains(topic)),
-            "peer_unsupported: a link subscribes to agents, history, teams, transcripts, prompts, shares, people, and providers only"
+            topics.iter().all(offered),
+            "peer_unsupported: a link subscribes to agents, history, teams, transcripts, prompts, shares, people, providers, and chat_log only"
         );
-        let mut topics = subscribe.topics;
-        // What the log has of a chat comes with its transcript.
-        if topics.contains(&Topic::Transcripts) {
-            topics.push(Topic::ChatLog);
-        }
         let (events, overflowed) = (self.peers.context.subscribe)(topics);
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {

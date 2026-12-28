@@ -688,9 +688,44 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func forgetDropped(topic: String)  -> KitReport
     
     /**
+     * A message that waited goes now (`Chat::go`).
+     */
+    func go(clientId: String)  -> KitReport
+    
+    /**
      * Whether the server holds older messages of the chat than those held.
      */
     func hasOlder(topic: String?)  -> Bool
+    
+    /**
+     * The messages that wait here for their server, in the order written (`Chat::held`).
+     */
+    func held()  -> [KitHeld]
+    
+    /**
+     * Has a message wait for its server, if it was never written (`Chat::hold`).
+     */
+    func hold(clientId: String)  -> KitReport
+    
+    /**
+     * Has a message wait behind earlier ones that wait (`Chat::hold_behind`).
+     */
+    func holdBehind(clientId: String)  -> KitReport
+    
+    /**
+     * Has a waiting message say it waits for an earlier one (`Chat::hold_next`).
+     */
+    func holdNext(clientId: String)  -> KitReport
+    
+    /**
+     * Whether a message waits here for its server (`Message::is_held`).
+     */
+    func isHeld(clientId: String)  -> Bool
+    
+    /**
+     * Keeps the `send`, in JSON, of a message just put in its chat (`Chat::keep_send`).
+     */
+    func keepSend(clientId: String, frame: String)  -> KitReport
     
     /**
      * What is held, for a hello's `known` (`Chat::known_keys`).
@@ -1133,12 +1168,89 @@ open func forgetDropped(topic: String) -> KitReport  {
 }
     
     /**
+     * A message that waited goes now (`Chat::go`).
+     */
+open func go(clientId: String) -> KitReport  {
+    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_go(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),$0
+    )
+})
+}
+    
+    /**
      * Whether the server holds older messages of the chat than those held.
      */
 open func hasOlder(topic: String?) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_has_older(self.uniffiClonePointer(),
         FfiConverterOptionString.lower(topic),$0
+    )
+})
+}
+    
+    /**
+     * The messages that wait here for their server, in the order written (`Chat::held`).
+     */
+open func held() -> [KitHeld]  {
+    return try!  FfiConverterSequenceTypeKitHeld.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_held(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+    /**
+     * Has a message wait for its server, if it was never written (`Chat::hold`).
+     */
+open func hold(clientId: String) -> KitReport  {
+    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_hold(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),$0
+    )
+})
+}
+    
+    /**
+     * Has a message wait behind earlier ones that wait (`Chat::hold_behind`).
+     */
+open func holdBehind(clientId: String) -> KitReport  {
+    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_hold_behind(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),$0
+    )
+})
+}
+    
+    /**
+     * Has a waiting message say it waits for an earlier one (`Chat::hold_next`).
+     */
+open func holdNext(clientId: String) -> KitReport  {
+    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_hold_next(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),$0
+    )
+})
+}
+    
+    /**
+     * Whether a message waits here for its server (`Message::is_held`).
+     */
+open func isHeld(clientId: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_is_held(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),$0
+    )
+})
+}
+    
+    /**
+     * Keeps the `send`, in JSON, of a message just put in its chat (`Chat::keep_send`).
+     */
+open func keepSend(clientId: String, frame: String) -> KitReport  {
+    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_keep_send(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),
+        FfiConverterString.lower(frame),$0
     )
 })
 }
@@ -9472,6 +9584,93 @@ public func FfiConverterTypeKitHarnessChoice_lower(_ value: KitHarnessChoice) ->
 
 
 /**
+ * A send that waits on this device, to write now (`Chat::held`).
+ */
+public struct KitHeld {
+    public var clientId: String
+    public var topic: String?
+    /**
+     * Its `send` in JSON, but for its attachments.
+     */
+    public var frame: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(clientId: String, topic: String?, 
+        /**
+         * Its `send` in JSON, but for its attachments.
+         */frame: String) {
+        self.clientId = clientId
+        self.topic = topic
+        self.frame = frame
+    }
+}
+
+#if compiler(>=6)
+extension KitHeld: Sendable {}
+#endif
+
+
+extension KitHeld: Equatable, Hashable {
+    public static func ==(lhs: KitHeld, rhs: KitHeld) -> Bool {
+        if lhs.clientId != rhs.clientId {
+            return false
+        }
+        if lhs.topic != rhs.topic {
+            return false
+        }
+        if lhs.frame != rhs.frame {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(clientId)
+        hasher.combine(topic)
+        hasher.combine(frame)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitHeld: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitHeld {
+        return
+            try KitHeld(
+                clientId: FfiConverterString.read(from: &buf), 
+                topic: FfiConverterOptionString.read(from: &buf), 
+                frame: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitHeld, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.clientId, into: &buf)
+        FfiConverterOptionString.write(value.topic, into: &buf)
+        FfiConverterString.write(value.frame, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitHeld_lift(_ buf: RustBuffer) throws -> KitHeld {
+    return try FfiConverterTypeKitHeld.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitHeld_lower(_ value: KitHeld) -> RustBuffer {
+    return FfiConverterTypeKitHeld.lower(value)
+}
+
+
+/**
  * A rough length for new wording, from how fast the cue was read.
  */
 public struct KitHint {
@@ -10388,17 +10587,19 @@ public func FfiConverterTypeKitLogChanged_lower(_ value: KitLogChanged) -> RustB
 
 
 /**
- * The computer, hash and type of a stored file.
+ * The computer, chat, hash and type of a stored file.
  */
 public struct KitLogFile {
     public var worker: String
+    public var chat: String
     public var hash: String
     public var mime: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(worker: String, hash: String, mime: String) {
+    public init(worker: String, chat: String, hash: String, mime: String) {
         self.worker = worker
+        self.chat = chat
         self.hash = hash
         self.mime = mime
     }
@@ -10414,6 +10615,9 @@ extension KitLogFile: Equatable, Hashable {
         if lhs.worker != rhs.worker {
             return false
         }
+        if lhs.chat != rhs.chat {
+            return false
+        }
         if lhs.hash != rhs.hash {
             return false
         }
@@ -10425,6 +10629,7 @@ extension KitLogFile: Equatable, Hashable {
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(worker)
+        hasher.combine(chat)
         hasher.combine(hash)
         hasher.combine(mime)
     }
@@ -10440,6 +10645,7 @@ public struct FfiConverterTypeKitLogFile: FfiConverterRustBuffer {
         return
             try KitLogFile(
                 worker: FfiConverterString.read(from: &buf), 
+                chat: FfiConverterString.read(from: &buf), 
                 hash: FfiConverterString.read(from: &buf), 
                 mime: FfiConverterString.read(from: &buf)
         )
@@ -10447,6 +10653,7 @@ public struct FfiConverterTypeKitLogFile: FfiConverterRustBuffer {
 
     public static func write(_ value: KitLogFile, into buf: inout [UInt8]) {
         FfiConverterString.write(value.worker, into: &buf)
+        FfiConverterString.write(value.chat, into: &buf)
         FfiConverterString.write(value.hash, into: &buf)
         FfiConverterString.write(value.mime, into: &buf)
     }
@@ -19253,6 +19460,10 @@ public struct KitWorker {
      * Whether the coordinator hears it.
      */
     public var linked: Bool
+    /**
+     * Its Vendetta is older than the coordinator's.
+     */
+    public var needsUpdate: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -19262,11 +19473,15 @@ public struct KitWorker {
          */url: String?, 
         /**
          * Whether the coordinator hears it.
-         */linked: Bool) {
+         */linked: Bool, 
+        /**
+         * Its Vendetta is older than the coordinator's.
+         */needsUpdate: Bool) {
         self.id = id
         self.name = name
         self.url = url
         self.linked = linked
+        self.needsUpdate = needsUpdate
     }
 }
 
@@ -19289,6 +19504,9 @@ extension KitWorker: Equatable, Hashable {
         if lhs.linked != rhs.linked {
             return false
         }
+        if lhs.needsUpdate != rhs.needsUpdate {
+            return false
+        }
         return true
     }
 
@@ -19297,6 +19515,7 @@ extension KitWorker: Equatable, Hashable {
         hasher.combine(name)
         hasher.combine(url)
         hasher.combine(linked)
+        hasher.combine(needsUpdate)
     }
 }
 
@@ -19312,7 +19531,8 @@ public struct FfiConverterTypeKitWorker: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 url: FfiConverterOptionString.read(from: &buf), 
-                linked: FfiConverterBool.read(from: &buf)
+                linked: FfiConverterBool.read(from: &buf), 
+                needsUpdate: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -19321,6 +19541,7 @@ public struct FfiConverterTypeKitWorker: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterOptionString.write(value.url, into: &buf)
         FfiConverterBool.write(value.linked, into: &buf)
+        FfiConverterBool.write(value.needsUpdate, into: &buf)
     }
 }
 
@@ -28380,6 +28601,31 @@ fileprivate struct FfiConverterSequenceTypeKitHarnessChoice: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeKitHeld: FfiConverterRustBuffer {
+    typealias SwiftType = [KitHeld]
+
+    public static func write(_ value: [KitHeld], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitHeld.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitHeld] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitHeld]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitHeld.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeKitKeptCopy: FfiConverterRustBuffer {
     typealias SwiftType = [KitKeptCopy]
 
@@ -30874,6 +31120,16 @@ public func logFileOf(blob: String) -> KitLogFile?  {
 })
 }
 /**
+ * Whether a person shares what `worker` names: nothing of it is kept on the device.
+ */
+public func logIsShared(worker: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_log_is_shared(
+        FfiConverterString.lower(worker),$0
+    )
+})
+}
+/**
  * A manager's colour index, from its chat id, apart from its project's colour.
  */
 public func managerColor(chat: String, project: UInt32?) -> UInt32  {
@@ -33350,6 +33606,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_log_file_of() != 33221) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_log_is_shared() != 54617) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_manager_color() != 63902) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -34058,7 +34317,28 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_forget_dropped() != 455) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_go() != 61605) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_chatengine_has_older() != 36002) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_held() != 9627) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_hold() != 353) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_hold_behind() != 15659) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_hold_next() != 34383) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_is_held() != 48721) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_keep_send() != 46316) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_known_keys() != 22435) {

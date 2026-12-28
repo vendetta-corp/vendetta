@@ -2086,9 +2086,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let deletion: WireTopicDeletion?
 	/// The chat is kept in the message log: an app draws it from there, and of what comes live only
 	/// what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness
-	/// keeps no log, it runs in a sandbox, someone else shares it, or the server took this back, which
-	/// it may do at any time.
+	/// keeps no log, or the server took this back, which it may do at any time.
 	public let log: WireChatInLog?
+	/// The same of a chat someone shares, in their log: of its rows an app keeps nothing on the device.
+	public let shared_log: WireChatInLog?
 	/// Its conversation's history could not be read from its transcript
 	/// (`failed`), or is not read yet, as after a restart or `retry_history`
 	/// (`retrying`); absent once read. Clients show "Couldn't load this chat's
@@ -2144,7 +2145,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2174,6 +2175,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.stale_build = stale_build
 		self.deletion = deletion
 		self.log = log
+		self.shared_log = shared_log
 		self.history = history
 		self.ended = ended
 		self.deletes_ms = deletes_ms
@@ -2688,8 +2690,11 @@ public struct WireWorkerAddress: Codable, Equatable, Sendable {
 	public let url: String?
 	/// Whether the coordinator hears it now.
 	public let state: WireWorkerState
+	/// `unreachable` because its Vendetta is older than the coordinator's:
+	/// linked, and to be updated first.
+	public let needs_update: Bool?
 
-	public init(id: String, name: String, os: String?, icon: String?, run: WireRunKind?, url: String?, state: WireWorkerState) {
+	public init(id: String, name: String, os: String?, icon: String?, run: WireRunKind?, url: String?, state: WireWorkerState, needs_update: Bool?) {
 		self.id = id
 		self.name = name
 		self.os = os
@@ -2697,6 +2702,7 @@ public struct WireWorkerAddress: Codable, Equatable, Sendable {
 		self.run = run
 		self.url = url
 		self.state = state
+		self.needs_update = needs_update
 	}
 }
 
@@ -3510,7 +3516,7 @@ public struct WireLogPlace: Codable, Equatable, Sendable {
 
 /// A computer whose chats can be read here: `computers`' answer lists them.
 public struct WireLogComputer: Codable, Equatable, Sendable {
-	/// Its worker's ID, empty for one with no coordinator.
+	/// Its worker's ID, empty for one with no coordinator; `person:NAME` for who shares chats.
 	public let worker: String
 	public let name: String?
 	/// Where its log stands; absent while there is nothing of it yet.
@@ -3536,9 +3542,12 @@ public struct WireLogComputer: Codable, Equatable, Sendable {
 /// `computers`' answer.
 public struct WireLogComputers: Codable, Equatable, Sendable {
 	public let computers: [WireLogComputer]
+	/// Who shares chats could not be asked for: those not here may still.
+	public let partly: Bool?
 
-	public init(computers: [WireLogComputer]) {
+	public init(computers: [WireLogComputer], partly: Bool?) {
 		self.computers = computers
+		self.partly = partly
 	}
 }
 

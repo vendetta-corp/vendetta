@@ -852,9 +852,10 @@ while True:
                 if agent['session_id'] in {case['session_id'] for case in message_cases}
             }
             assert len(message_agents) == len(message_cases), message_agents
-            unsupported = call('read_agent_messages', {'id': by_provider['opencode']['id']})
-            assert unsupported['supported'] is False
-            assert unsupported['messages'] == [] and unsupported['untrusted'] is True, unsupported
+            # No plugin writes the transcript of this stand-in.
+            unwritten = call('read_agent_messages', {'id': by_provider['opencode']['id']})
+            assert unwritten['supported'] is True and unwritten['unwritten'] is True, unwritten
+            assert unwritten['messages'] == [] and unwritten['untrusted'] is True, unwritten
 
             first = message_cases[0]
             second = message_cases[1]

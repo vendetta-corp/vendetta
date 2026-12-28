@@ -607,7 +607,7 @@ On a coordinator's app, `agents projects` names every place by its worker: the w
 it is relayed through by its name, never `host`, and its sandboxes `WORKER/SANDBOX`, as
 another worker's are. `create` and `project_set` take those names back.
 
-`workers` is `[{id, name, os, icon?, run?, url?, state}]`: every worker of the server's
+`workers` is `[{id, name, os, icon?, run?, url?, state, needs_update?}]`: every worker of the server's
 [coordinator](/building/protocol/#coordinator), absent from a worker with no coordinator. `os` is
 the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`, `apple`,
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
@@ -615,7 +615,8 @@ the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`
 `projects` gives it: its chats carry its name and mark. `url` is its endpoint's `wss://…/v1`, only
 on the coordinator's app, absent for a worker with no app endpoint, or an address where the
 coordinator finds nothing serving, and for a [host](/running/hosts/) a worker made; `state` is `linked` or
-`unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
+`unreachable`, as the coordinator's registry has it, `needs_update` with it when the worker is
+linked but its Vendetta is older than the coordinator's. A worker's app serves the list it last
 heard from the coordinator: while its link is down, every worker reads `unreachable`, itself too.
 A `workers` event carries the whole list again whenever it changes, as a worker links or
 drops off or its icon changes.
@@ -882,6 +883,9 @@ send is lost, and the server tells the device that sent it with `lost
 device's `welcome` or `snapshot`, and again whenever a restart finds more. The
 device sends each again under the same `client_id`, with its attachments, and it
 runs; one it can no longer send shows as not sent.
+
+A client that can't reach the server keeps the message and sends it, once, when it can, each chat's in the
+order written. It keeps no time limit: the server never had it.
 
 Clients send an unanswered text send, `stop`, or `interrupt` again once when
 they reconnect, under the same ID, and a send with attachments too, under its
@@ -1506,10 +1510,10 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
 
 `log {request, action, args}` replies `log_result {request, action, ok, value?, message?}`:
 
-- `computers` → `{computers: [{worker, name?, at?, as_of?, failed?, earlier}]}`: `as_of` is when one that can't be
+- `computers {people?}` → `{computers: [{worker, name?, at?, as_of?, failed?, earlier}], partly?}`: `as_of` is when one that can't be
   reached was last there; one that `failed` can't be read now. `earlier` counts the logs it lost that are read
   here with it: when it differs from before, here or in `changes`,
-  read its `chats` again.
+  read its `chats` again. With `people`, also [who shares chats](#shared-chats-from-the-log).
 - `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
   one's `[ts, id]`. `fleet_key` names a chat's conversation, as a live chat's does: of two with one, the
   later told is it, the other from a log that was lost.
@@ -1519,7 +1523,7 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
 - `changes {worker, at, open}` → `{rows, chats, gone, at, more, earlier}`: what is new after the place `at`,
   with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
   far. `anew`: read that computer's chats again.
-- `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
+- `file {worker, chat?, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
 - `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does;
   refused, with why in `message`, while it works or its computer is off.
 
@@ -1533,6 +1537,20 @@ the row again in `changes`, with the same `rev`.
 
 `log {worker?}` tells a connection that asked for the log that `worker`'s, or any, has something new:
 once, until it asks again.
+
+#### Shared chats from the log
+
+A chat someone shares is read from their own log, as `worker` `person:NAME`, by the same actions; their
+computer checks at every request that the chat is shared.
+
+- **Nothing of it is kept on the device:** not its rows, nor its files, for which `file` names the `chat`.
+- `computers {people: true}` lists them. One who is away has `as_of` or `failed`: keep what is on screen. One
+  who shares nothing any more is missing, and their chats go. With `partly`, somebody who is missing was not
+  asked: keep theirs too.
+- Their topics have `shared_log` in place of `log`; all of the next section holds for it.
+- News of them (`log {worker: "person:NAME"}`) goes only to a connection that asked for people.
+- An app takes at most 5,000 chats of one person, and pictures of up to 32 MB.
+- `delete` is refused: only who shares a chat can delete it.
 
 #### A live chat from the log
 
@@ -1553,7 +1571,9 @@ than the topic's now is not drawn, but an open card.
   A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
   `tool_detail` takes the `source`.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
-  log, as Claude Code's and omp's do: the row stands with `state` `waiting` until it is read. A row's `request`
+  log, as Claude Code's, omp's and OpenCode's do: the row stands with `state` `waiting` until it is read. One typed to
+  Antigravity stands too, and is read once a record surely is it: of two equal ones that cannot be told apart both
+  stay, beside the record. A row's `request`
   is the `client_id` of what an app sent: the live message with it is that row's, whatever its `sources`
   say or lack, so the two never both show. Codex's own record of a message sent to its background server
   has the message's name: its row is there once the server has it. The row of any other, as of one typed
@@ -1598,7 +1618,7 @@ than the topic's now is not drawn, but an open card.
 - **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
   `{call?, allowed, by}`, `by` `owner`, `rule`, or a word to say nothing of. What the call was given is
   on its own row. Claude Code's and omp's have them; a call a rule allowed with no dialog has none. Of
-  Codex's only a refused one has: it does not record who allowed a call.
+  Codex's and Antigravity's only a refused one has: they do not record who allowed a call.
 - **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
   last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
   some rows off, no more.

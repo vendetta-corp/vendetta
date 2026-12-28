@@ -1203,7 +1203,7 @@ Options:
 
 ```text
 Prints the `read_agent_messages` answer as JSON:
-{cursor, has_more, held_until_ms, id, local_root, messages: [{error, final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, record: {key, source, ts_ms}, schedule_run, text}], reset, supported, untrusted}
+{cursor, has_more, held_until_ms, id, local_root, messages: [{error, final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, record: {key, source, ts_ms}, schedule_run, text}], reset, supported, untrusted, unwritten}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -4087,19 +4087,6 @@ The enrolled workers, linked or not
 
 ```text
 vendetta coordinator workers [OPTIONS]
-```
-
-```text
-Options:
-      --json             Print JSON
-```
-
-### `vendetta coordinator compare`
-
-Compare the lists this coordinator joins itself with today's answers, which one worker gives for all: counts, keys, and the fields that differ
-
-```text
-vendetta coordinator compare [OPTIONS]
 ```
 
 ```text

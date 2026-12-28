@@ -469,11 +469,12 @@ pub fn last_prompt(transcript: &Path) -> Option<String> {
 fn classify(line: &[u8]) -> Option<Option<String>> {
     let text = std::str::from_utf8(line).ok()?;
     let prompt = text.contains("\"USER_INPUT\"") && text.contains("\"USER_EXPLICIT\"");
-    if !prompt && !text.contains("\"CANCELED\"") {
+    let stopped = text.contains("\"CANCELED\"") || text.contains("canceled by user");
+    if !prompt && !stopped {
         return None;
     }
     let record: Value = serde_json::from_str(text).ok()?;
-    if record["status"] == "CANCELED" {
+    if record["status"] == "CANCELED" || crate::log::stopped(&record) {
         return Some(None);
     }
     (record["type"] == "USER_INPUT" && record["source"] == "USER_EXPLICIT")

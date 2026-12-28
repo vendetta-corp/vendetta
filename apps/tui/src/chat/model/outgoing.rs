@@ -5,6 +5,7 @@
 //! complete. And blobs fetched to open in the system viewer or to preview.
 use super::{Attempt, Changed, Model, Unanswered};
 use crate::chat::attach::{self, Attachment, Kind};
+use crate::chat::waiting::{self, Waited};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::io::{Read, Seek, SeekFrom};
@@ -285,43 +286,141 @@ impl Model {
         if text.is_empty() && attachments.is_empty() {
             return None;
         }
-        let plan = match attach::plan(attachments) {
-            Ok(plan) => plan,
-            Err(error) => {
-                self.toast = Some((error.to_string(), true));
-                return None;
-            }
-        };
+        if let Err(error) = attach::plan(attachments) {
+            self.toast = Some((error.to_string(), true));
+            return None;
+        }
         let client_id = client_id.unwrap_or_else(|| self.next_id("tui"));
-        self.resendable.retain(|(id, _)| *id != client_id);
+        let waited = Waited {
+            topic: topic.to_owned(),
+            text: text.to_owned(),
+            reply_to: reply_to.map(str::to_owned),
+            mentions: mentions
+                .iter()
+                .map(|(kind, id)| ((*kind).to_owned(), id.clone()))
+                .collect(),
+            files: attachments.to_vec(),
+            ts: super::now_ms(),
+        };
+        let frame = self.show_outgoing(&client_id, &waited, mentions);
+        // One a server may have goes only as the owner sends it again: it never waits.
+        let went = self.attempts.contains_key(&client_id);
+        if went && !self.online() {
+            self.fail_unsent(&client_id, vendetta_kit::chat::UNCONFIRMED);
+            return Some(client_id);
+        }
+        let waits = if self.online() {
+            !went && self.chat.hold_behind(&client_id)
+        } else {
+            self.chat.hold(&client_id)
+        };
+        if waits {
+            self.wait(&client_id);
+        } else if let Err(why) = self.go_out(&client_id, frame, attachments) {
+            self.chat.discard(&client_id);
+            self.settled(&client_id);
+            self.toast = Some((why, true));
+            return None;
+        }
+        Some(client_id)
+    }
+
+    /// Puts a message in its chat with what it goes with, and keeps its `send` until it is written.
+    fn show_outgoing(
+        &mut self,
+        client_id: &str,
+        message: &Waited,
+        mentions: &[(&str, String)],
+    ) -> Value {
+        let attachments = message.files.as_slice();
+        self.resendable.retain(|(id, _)| id != client_id);
         self.resendable.push_back((
-            client_id.clone(),
+            client_id.to_owned(),
             Resend {
                 attachments: attachments.to_vec(),
-                mentions: mentions
-                    .iter()
-                    .map(|(kind, id)| ((*kind).to_owned(), id.clone()))
-                    .collect(),
+                mentions: message.mentions.clone(),
             },
         ));
+        // One that waits goes from what is kept here.
         if self.resendable.len() > SENDS_KEPT
-            && let Some((oldest, _)) = self.resendable.front().cloned()
+            && let Some(oldest) = (self.resendable.iter())
+                .map(|(id, _)| id)
+                .find(|id| {
+                    *id != client_id && !self.chat.find_send(id).is_some_and(|m| m.is_held())
+                })
+                .cloned()
         {
             self.forget_resend(&oldest);
         }
+        let blobs: Vec<Value> = attachments
+            .iter()
+            .enumerate()
+            .map(|(index, attachment)| {
+                json!({"id": format!("local-{client_id}-{index}"), "mime": attachment.mime,
+                       "size": attachment.size, "file_name": attachment.name})
+            })
+            .collect();
+        let kind = match attachments {
+            [] => "text",
+            [one] => match one.kind {
+                Kind::Photo => "image",
+                Kind::Video => "video",
+                Kind::Document => "document",
+            },
+            _ => "album",
+        };
+        let mut local = json!({"topic": message.topic, "ts": message.ts, "kind": kind, "text": message.text,
+                               "blobs": blobs});
+        let mut frame = json!({"type": "send", "client_id": client_id, "topic": message.topic});
+        if !message.text.is_empty() {
+            frame["text"] = json!(message.text);
+        }
+        if !mentions.is_empty() {
+            frame["mentions"] = super::mention_refs(mentions);
+        }
+        if let Some(reply) = &message.reply_to {
+            local["reply_to"] = json!(reply);
+            frame["reply_to"] = json!(reply);
+        }
+        for (index, attachment) in attachments.iter().enumerate() {
+            self.local_files.insert(
+                format!("local-{client_id}-{index}"),
+                attachment.path.clone(),
+            );
+        }
+        self.chat.add_outgoing(client_id, &local);
+        self.leftover.insert(
+            client_id.to_owned(),
+            Leftover {
+                uploads: attach::plan(attachments)
+                    .unwrap_or_default()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, uploads)| **uploads)
+                    .map(|(index, _)| upload_id(client_id, index))
+                    .collect(),
+                files: waiting::temporary(attachments),
+            },
+        );
+        self.chat.keep_send(client_id, &frame);
+        frame
+    }
+
+    /// Sends a message in its chat: at once, or once its files are uploaded. Else why one can't be read.
+    fn go_out(
+        &mut self,
+        client_id: &str,
+        mut frame: Value,
+        attachments: &[Attachment],
+    ) -> Result<(), String> {
+        let plan = attach::plan(attachments).map_err(|error| error.to_string())?;
         let mut wire = Vec::new();
-        let mut blobs = Vec::new();
         let mut uploads = Vec::new();
         for (index, (attachment, &upload)) in attachments.iter().zip(&plan).enumerate() {
-            let local = format!("local-{client_id}-{index}");
-            blobs.push(
-                json!({"id": local, "mime": attachment.mime, "size": attachment.size,
-                              "file_name": attachment.name}),
-            );
             let mut item = json!({"kind": attachment.kind.wire(), "mime": attachment.mime,
                                   "file_name": attachment.name});
             if upload {
-                let id = format!("{client_id}-{index}");
+                let id = upload_id(client_id, index);
                 item["upload"] = json!(id);
                 uploads.push(Upload {
                     id,
@@ -334,80 +433,197 @@ impl Model {
                     restarted: false,
                 });
             } else {
-                match std::fs::read(&attachment.path) {
-                    Ok(bytes) => item["data"] = json!(STANDARD.encode(bytes)),
-                    Err(error) => {
-                        self.toast =
-                            Some((format!("Could not read {}: {error}", attachment.name), true));
-                        return None;
-                    }
-                }
+                let bytes = std::fs::read(&attachment.path)
+                    .map_err(|error| waiting::missing(attachment, &error))?;
+                item["data"] = json!(STANDARD.encode(bytes));
             }
             wire.push(item);
-        }
-        let kind = match attachments {
-            [] => "text",
-            [one] => match one.kind {
-                Kind::Photo => "image",
-                Kind::Video => "video",
-                Kind::Document => "document",
-            },
-            _ => "album",
-        };
-        let mut local = json!({"topic": topic, "ts": super::now_ms(), "kind": kind, "text": text,
-                               "blobs": blobs});
-        let mut frame = json!({"type": "send", "client_id": client_id, "topic": topic});
-        if !text.is_empty() {
-            frame["text"] = json!(text);
         }
         if !wire.is_empty() {
             frame["attachments"] = json!(wire);
         }
-        if !mentions.is_empty() {
-            frame["mentions"] = super::mention_refs(mentions);
-        }
-        if let Some(reply) = reply_to {
-            local["reply_to"] = json!(reply);
-            frame["reply_to"] = json!(reply);
-        }
-        for (index, attachment) in attachments.iter().enumerate() {
-            self.local_files.insert(
-                format!("local-{client_id}-{index}"),
-                attachment.path.clone(),
-            );
-        }
-        self.chat.add_outgoing(&client_id, &local);
-        self.leftover.insert(
-            client_id.clone(),
-            Leftover {
-                uploads: uploads.iter().map(|u| u.id.clone()).collect(),
-                files: attachments
-                    .iter()
-                    .filter(|a| a.temporary)
-                    .cloned()
-                    .collect(),
-            },
-        );
-        if !self.online() {
-            self.fail_unsent(&client_id, "Offline. Not sent.");
-            return Some(client_id);
-        }
         if uploads.is_empty() {
-            self.write_send(client_id.clone(), frame);
-        } else {
-            for upload in &uploads {
-                self.outbox.push(upload.start());
-            }
-            let known = self.known_here(&client_id);
-            let sending = Sending {
-                frame,
-                uploads,
-                known,
-                lost: false,
-            };
-            self.sending.insert(client_id.clone(), sending);
+            self.write_send(client_id.to_owned(), frame);
+            return Ok(());
         }
-        Some(client_id)
+        for upload in &uploads {
+            self.outbox.push(upload.start());
+        }
+        let sending = Sending {
+            frame,
+            uploads,
+            known: self.known_here(client_id),
+            lost: false,
+        };
+        self.sending.insert(client_id.to_owned(), sending);
+        Ok(())
+    }
+
+    /// Keeps a message that waits for its server, with what it goes with, over the chooser's end.
+    fn wait(&mut self, client_id: &str) {
+        let Some(message) = self.chat.find_send(client_id).cloned() else {
+            return;
+        };
+        let kept = self
+            .resendable
+            .iter_mut()
+            .find(|(id, _)| id == client_id)
+            .map(|(_, kept)| kept);
+        let mut mentions = Vec::new();
+        let mut files = Vec::new();
+        if let Some(kept) = kept {
+            for (index, file) in kept.attachments.iter_mut().enumerate() {
+                self.waiting.keep_file(client_id, index, file);
+                self.local_files
+                    .insert(format!("local-{client_id}-{index}"), file.path.clone());
+            }
+            (mentions, files) = (kept.mentions.clone(), kept.attachments.clone());
+        }
+        if let Some(leftover) = self.leftover.get_mut(client_id) {
+            leftover.files = waiting::temporary(&files);
+        }
+        let waited = Waited {
+            topic: message.topic.clone().unwrap_or_default(),
+            text: message.text.clone(),
+            reply_to: message.reply_to.clone(),
+            mentions,
+            files,
+            ts: message.ts,
+        };
+        if !self.waiting.keep(client_id, &waited) {
+            self.toast = Some((
+                "It waits, but could not be kept: closing the chooser loses it.".into(),
+                true,
+            ));
+        }
+    }
+
+    /// The link is gone: messages still uploading, never written, wait for the next.
+    pub(super) fn hold_uploading(&mut self) {
+        let uploading: Vec<String> = self.sending.keys().cloned().collect();
+        for client_id in uploading {
+            if !self.attempts.contains_key(&client_id) && self.chat.hold(&client_id) {
+                self.sending.remove(&client_id);
+                self.wait(&client_id);
+            }
+        }
+    }
+
+    /// Shows the messages an earlier chooser left waiting, in their chats.
+    pub(super) fn take_waiting(&mut self) {
+        let topics = &self.chat.state.topics;
+        let (taken, others) = self.waiting.take(|topic| topics.contains_key(topic));
+        for (client_id, waited) in taken {
+            let mentions: Vec<(&str, String)> = waited
+                .mentions
+                .iter()
+                .filter_map(|(kind, id)| {
+                    Some((crate::chat::composer::Mention::kind_of(kind)?, id.clone()))
+                })
+                .collect();
+            self.show_outgoing(&client_id, &waited, &mentions);
+            self.chat.hold(&client_id);
+        }
+        if others > 0 && !std::mem::replace(&mut self.others_told, true) {
+            let words = if others == 1 {
+                "1 message waits for a chat that isn't listed.".to_owned()
+            } else {
+                format!("{others} messages wait for chats that aren't listed.")
+            };
+            self.toast = Some((words, true));
+        }
+    }
+
+    /// The server answers: what waited goes, each chat's in the order written, one after another.
+    pub(super) fn send_waiting(&mut self) {
+        if self.waiting.is_empty() || !self.online() {
+            return;
+        }
+        for held in self.chat.held() {
+            let id = held.client_id;
+            let topic = held.topic.as_deref().and_then(|topic| self.topic(topic));
+            if topic.is_some_and(|topic| self.unreachable(topic).is_some()) {
+                continue;
+            }
+            let uploading = self.sending.keys().any(|other| {
+                let other = self.chat.find_send(other);
+                other.is_some_and(|other| other.topic == held.topic)
+            });
+            if uploading {
+                self.chat.hold_next(&id);
+                continue;
+            }
+            let files = (self.resendable.iter())
+                .find(|(kept, _)| *kept == id)
+                .map(|(_, kept)| kept.attachments.clone())
+                .unwrap_or_default();
+            self.chat.go(&id);
+            if let Err(why) = self.go_out(&id, held.frame, &files) {
+                self.fail_sending(&id, &why);
+            }
+        }
+    }
+
+    /// The owner's messages not confirmed in the chats `events` delete, each with its chat's title.
+    pub(super) fn going_to_deleted(&self, events: &[&Value]) -> Vec<(String, models::Message)> {
+        let deleted = events.iter().filter(|e| e["type"] == "topic_deleted");
+        deleted
+            .filter_map(|event| event["topic"].as_str())
+            .flat_map(|id| {
+                let title = self.topic(id).map_or("Its chat", |topic| &topic.title);
+                let sending = (self.chat.list(id).iter()).filter(|m| {
+                    m.from == models::Sender::Owner && m.delivery == Some(models::Delivery::Sending)
+                });
+                sending.map(move |m| (title.to_owned(), m.clone()))
+            })
+            .collect()
+    }
+
+    /// Their chats are gone: said with their words, which nothing shows from now on.
+    pub(super) fn forget_gone(&mut self, lost: Vec<(String, models::Message)>) {
+        let mut said = Vec::new();
+        for (title, message) in lost {
+            let Some(id) = message.client_id.clone() else {
+                continue;
+            };
+            let how = if message.is_held() {
+                "sent"
+            } else {
+                "confirmed"
+            };
+            let words = shown_text(&message);
+            let words = if words.is_empty() {
+                ".".to_owned()
+            } else {
+                format!(": {words}")
+            };
+            said.push(format!(
+                "“{title}” was deleted. Your message there was not {how}{words}"
+            ));
+            if !message.is_held() {
+                self.chat.fail_local(&id, vendetta_kit::chat::UNCONFIRMED);
+            }
+            self.chat.discard(&id);
+            self.unanswered.remove(&id);
+            self.sending.remove(&id);
+            self.attempts.remove(&id);
+            self.waiting.forget(&id);
+            self.settled(&id);
+            self.forget_resend(&id);
+        }
+        if !said.is_empty() {
+            self.toast = Some((said.join(" · "), true));
+        }
+    }
+
+    /// Cancel on a message that waits here: it is gone, and never sent.
+    pub(crate) fn cancel_waiting(&mut self, message: &models::Message) {
+        if let Some(id) = message.client_id.as_ref().filter(|_| message.is_held()) {
+            self.chat.discard(id);
+            self.waiting.forget(id);
+            self.settled(id);
+            self.forget_resend(id);
+        }
     }
 
     /// Writes a send to the server.
@@ -426,6 +642,7 @@ impl Model {
             });
         self.outbox.push(frame.clone());
         self.chat.went_to(&client_id);
+        self.waiting.forget(&client_id);
         self.unanswered.insert(
             client_id,
             Unanswered {
@@ -438,6 +655,7 @@ impl Model {
     /// Fails a send that did not leave this device, saying why.
     fn fail_unsent(&mut self, client_id: &str, why: &str) {
         self.chat.fail_local(client_id, why);
+        self.waiting.forget(client_id);
         self.toast = Some((why.to_owned(), true));
     }
 
@@ -728,6 +946,11 @@ impl Model {
         };
         self.toast = Some((why, true));
     }
+}
+
+/// The upload of a send's file, the same each time it goes.
+fn upload_id(client_id: &str, index: usize) -> String {
+    format!("{client_id}-{index}")
 }
 
 /// A message's words as the owner wrote them (the kit keeps Vendetta's

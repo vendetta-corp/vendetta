@@ -1363,10 +1363,11 @@ export interface Topic {
 	/**
 	 * The chat is kept in the message log: an app draws it from there, and of what comes live only
 	 * what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness
-	 * keeps no log, it runs in a sandbox, someone else shares it, or the server took this back, which
-	 * it may do at any time.
+	 * keeps no log, or the server took this back, which it may do at any time.
 	 */
 	log?: ChatInLog;
+	/** The same of a chat someone shares, in their log: of its rows an app keeps nothing on the device. */
+	shared_log?: ChatInLog;
 	/**
 	 * Its conversation's history could not be read from its transcript
 	 * (`failed`), or is not read yet, as after a restart or `retry_history`
@@ -1773,6 +1774,11 @@ export interface WorkerAddress {
 	url?: string;
 	/** Whether the coordinator hears it now. */
 	state: WorkerState;
+	/**
+	 * `unreachable` because its Vendetta is older than the coordinator's:
+	 * linked, and to be updated first.
+	 */
+	needs_update?: boolean;
 }
 
 /**
@@ -2339,7 +2345,7 @@ export interface LogPlace {
 
 /** A computer whose chats can be read here: `computers`' answer lists them. */
 export interface LogComputer {
-	/** Its worker's ID, empty for one with no coordinator. */
+	/** Its worker's ID, empty for one with no coordinator; `person:NAME` for who shares chats. */
 	worker: string;
 	name?: string;
 	/** Where its log stands; absent while there is nothing of it yet. */
@@ -2358,6 +2364,8 @@ export interface LogComputer {
 /** `computers`' answer. */
 export interface LogComputers {
 	computers: LogComputer[];
+	/** Who shares chats could not be asked for: those not here may still. */
+	partly?: boolean;
 }
 
 /** A kept chat, whatever its age. */

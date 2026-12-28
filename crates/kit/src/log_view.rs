@@ -48,13 +48,13 @@ fn blob(worker: &str, chat: &str, file: &wire::LogFile) -> String {
     format!("{}{}:{}", blobs_of(worker, chat), file.hash, file.mime)
 }
 
-/// The computer, the file's hash and its type, as an attachment ID of [`blob`] names them; none
-/// for any other.
-pub fn file_of(blob: &str) -> Option<[&str; 3]> {
+/// The computer, the chat, the file's hash and its type, as an attachment ID of [`blob`] names them;
+/// none for any other.
+pub fn file_of(blob: &str) -> Option<[&str; 4]> {
     let (rest, mime) = blob.strip_prefix("log:")?.rsplit_once(':')?;
     let (rest, hash) = rest.rsplit_once(':')?;
-    let (_, worker) = rest.split_once(':')?;
-    Some([worker, hash, mime])
+    let (chat, worker) = rest.split_once(':')?;
+    Some([worker, chat, hash, mime])
 }
 
 /// The messages of `rows`, a chat's of `worker`, in their order, with their files.
@@ -265,7 +265,7 @@ fn noted(what: &str) -> &'static str {
     match what {
         "interrupted" => "Interrupted",
         "follow_up" => "Background work ended",
-        "woken" => "Went on without a message",
+        "woken" => "Continued by itself",
         "told" => "Told something from elsewhere",
         "reloaded" => "Plugins loaded again",
         "sent_back" => "A reply was sent back to the agent",
@@ -412,7 +412,7 @@ mod tests {
             [
                 line("c.3~0", "1 tool call", "Bash"),
                 line("c.5~0", "1 tool call", "Read"),
-                line("c.5~0", "Went on without a message", ""),
+                line("c.5~0", "Continued by itself", ""),
             ]
         );
     }
@@ -434,7 +434,7 @@ mod tests {
         let blobs: Vec<_> = messages.iter().map(|m| m.blobs[0].id.as_str()).collect();
         assert_eq!(blobs, ["log:c:w:1:ab12:image/png"; 2]);
         assert!(blobs[0].starts_with(&blobs_of("w:1", "c")));
-        assert_eq!(file_of(blobs[0]), Some(["w:1", "ab12", "image/png"]));
+        assert_eq!(file_of(blobs[0]), Some(["w:1", "c", "ab12", "image/png"]));
         assert_eq!(file_of("m-1"), None);
     }
 }

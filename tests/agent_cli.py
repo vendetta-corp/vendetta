@@ -231,7 +231,9 @@ def main():
             red = directory / 'red.png'
             subprocess.run(['magick', '-size', '4x4', 'xc:#ff0000', str(red)], check=True)
             before = len(requests)
-            assert cli('image', key, str(red), '--text', IMAGE_PROMPT) == {'submitted': True, 'completed': False}
+            sent = cli('image', key, str(red), '--text', IMAGE_PROMPT)
+            assert set(sent.pop('row')) == {'source', 'ts_ms'}, 'It names no row of the message log'
+            assert sent == {'submitted': True, 'completed': False}, sent
             wait_for(lambda: len(requests) > before, 'The image did not reach the model')
             content = requests[before]['messages'][-1]['content']
             assert any(block.get('type') == 'image_url' for block in content), content

@@ -83,7 +83,9 @@ export const callKey = (id: string): string => `k${createHash("sha256").update(i
  * and nothing is typed in its terminal; the worker restarts it once idle. */
 export type Inspection = { question: Question | null; question_call?: string; images_supported: boolean; approvals?: Approval[]; replaced?: boolean;
   /** Set by one that takes a message's `request`: the records those became, and how dialogs ended, newest last. */
-  rows?: StoredRow[]; dialog_ends?: DialogEnd[] };
+  rows?: StoredRow[]; dialog_ends?: DialogEnd[];
+  /** What became of messages without a record, by the `request` they were sent under. */
+  deliveries?: { id: string; state: "cancelled" }[] };
 /** A sub-agent the session runs now, as the apps list it: `vendetta_harness::native::Subagent`. */
 export type Subagent = {
   id: string; description: string; status: "pending" | "running" | "waiting";
@@ -502,6 +504,7 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
           images_supported: !!adapter.image && inspection.images_supported, text_supported: !!adapter.text,
           ...(adapter.choice ? { choice_supported: true } : {}), ...(approvals.length ? { approvals } : {}),
           ...(inspection.rows ? { takes_ids: true, rows: inspection.rows } : {}),
+          ...(inspection.deliveries?.length ? { deliveries: inspection.deliveries } : {}),
           ...(inspection.dialog_ends?.length ? { dialog_ends: inspection.dialog_ends } : {}),
           ...(inspection.replaced === true ? { replaced: true } : {}) }) + "\n");
       }
