@@ -2039,6 +2039,7 @@ pub(super) mod tests {
                 cancelled: false,
                 about: about.to_vec(),
                 files: Vec::new(),
+                recordings: Vec::new(),
             };
             let key = (BRIDGED.to_owned(), CHAT.to_owned());
             inbox::accept(&key, request, &text, &kept).unwrap()
