@@ -605,11 +605,7 @@ fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
     };
     if !known {
         // Only its computer has it now.
-        let stands = match record.manager {
-            true => Stands::Not,
-            false => stands(shared, topic)?,
-        };
-        match stands {
+        match stands(shared, topic)? {
             Stands::Saved => shared.hub.lock().run_mut(topic).saved = true,
             Stands::Read => {
                 let _ = shared.hub.lock().end_start(topic);
@@ -650,7 +646,7 @@ fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
             }
         }
     }
-    let unsaved = !record.manager && {
+    let unsaved = {
         let state = shared.hub.lock();
         state.run(topic).and_then(Run::unsaved).is_some()
     };

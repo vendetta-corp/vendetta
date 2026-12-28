@@ -425,7 +425,7 @@ impl Control {
         Ok(result)
     }
 
-    /// Tells each of `keys` that manages a team and took its brief, but the
+    /// Tells each of `keys` that manages a team and has its brief, or gets it, but the
     /// caller, of its own team change: `text` given its key and whether it
     /// is muted. Once each, through `send_message`'s guards; a refusal is
     /// reported in `result`, never retried, and never undoes the change.
@@ -441,8 +441,7 @@ impl Control {
         let mut told = Vec::new();
         let mut errors = Vec::new();
         for key in keys {
-            let briefed = teams.managers.get(key).is_some_and(|team| team.briefed);
-            if !briefed || caller == Some(key.as_str()) {
+            if !has_brief(&teams, key) || caller == Some(key.as_str()) {
                 continue;
             }
             match self.tell_manager(key, &text(key, mutes.contains(key))) {
@@ -524,7 +523,7 @@ impl Control {
         let teams = vendetta_agents::agents::teams::current();
         let mut formers: HashMap<String, vendetta_agents::agents::teams::Listed> = HashMap::new();
         for (key, former) in &change.left {
-            if !teams.managers.get(key).is_some_and(|team| team.briefed) {
+            if !has_brief(&teams, key) {
                 continue;
             }
             if !formers.contains_key(former) {
@@ -929,4 +928,10 @@ impl Control {
             },
         )?)
     }
+}
+
+/// Whether `key` manages a team and took its brief, or has it saved for it.
+fn has_brief(teams: &vendetta_agents::agents::teams::Teams, key: &str) -> bool {
+    let team = teams.managers.get(key);
+    team.is_some_and(|team| team.briefed || super::conversation::inbox::brief_saved(key))
 }

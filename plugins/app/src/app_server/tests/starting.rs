@@ -2038,10 +2038,17 @@ fn saving(
 }
 
 fn create_saved(socket: &mut Client) -> String {
+    create_saved_as(socket, json!({"prompt":"Fix the test"}))
+}
+
+/// `words` are a message, or make a manager with its task.
+fn create_saved_as(socket: &mut Client, words: Value) -> String {
+    let mut args = json!({"cwd":"/tmp","project":"p","provider":"claude"});
+    let words = words.as_object().unwrap().clone();
+    args.as_object_mut().unwrap().extend(words);
     write(
         socket,
-        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
-            "project":"p","provider":"claude","prompt":"Fix the test"}}),
+        json!({"type":"agents","request":"c","action":"create","args":args}),
     );
     let reply = next_of(socket, "agents_result");
     reply["value"]["topic"]
@@ -2141,7 +2148,14 @@ fn a_managers_brief_is_saved_before_its_chat_and_goes_from_its_computer() {
 /// began, or starts it where none did, and never says that the message is lost.
 #[test]
 fn a_restart_goes_on_with_a_start_whose_first_message_is_saved() {
-    for began in [true, false] {
+    let message = json!({"prompt":"Fix the test"});
+    let brief = json!({"manager":true,"task":"Tidy up"});
+    for (began, words) in [
+        (true, &message),
+        (false, &message),
+        (true, &brief),
+        (false, &brief),
+    ] {
         let directory = tempfile::tempdir().unwrap();
         let socket_path = directory.path().join("control.sock");
         let launches = AtomicUsize::new(0);
@@ -2164,7 +2178,7 @@ fn a_restart_goes_on_with_a_start_whose_first_message_is_saved() {
         );
         let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
         let (mut socket, _, _) = pair(&fixture);
-        let topic = create_saved(&mut socket);
+        let topic = create_saved_as(&mut socket, words.clone());
         wait_until("the launch", || {
             of(&calls.lock().unwrap(), "create_agent").len() == 2
         });
@@ -2174,6 +2188,7 @@ fn a_restart_goes_on_with_a_start_whose_first_message_is_saved() {
         let creates = of(&calls, "create_agent");
         assert_eq!(creates.len(), if began { 2 } else { 3 });
         assert!(creates.last().unwrap()["prompt"].is_null());
+        assert!(creates.last().unwrap()["task"].is_null());
         let chat = carried(&fixture, &topic);
         assert_eq!(of(&calls, "deliver_first")[0]["request"], chat.as_str());
     }
@@ -2244,6 +2259,7 @@ fn a_deleted_starts_message_is_cancelled_once_its_computer_answers() {
 fn lost_launch(
     delivery: Option<&'static str>,
     at_once: bool,
+    manager: bool,
     then: impl FnOnce(&Fixture, &mut Client, &str, &Mutex<Vec<(String, Value)>>),
 ) {
     let directory = tempfile::tempdir().unwrap();
@@ -2306,7 +2322,7 @@ fn lost_launch(
     write(
         &mut socket,
         json!({"type":"agents","request":"v","action":"create","args":{"cwd":"/tmp","project":"p",
-            "provider":"claude","attachments":[{"kind":"voice","mime":"audio/wav","data":STANDARD.encode(&wav)}]}}),
+            "provider":"claude","manager":manager,"attachments":[{"kind":"voice","mime":"audio/wav","data":STANDARD.encode(&wav)}]}}),
     );
     let reply = next_of(&mut socket, "agents_result");
     let topic = reply["value"]["topic"].as_str().unwrap().to_owned();
@@ -2320,7 +2336,7 @@ fn lost_launch(
 
 #[test]
 fn a_voice_note_sent_again_after_a_lost_launch_keeps_its_name() {
-    lost_launch(None, false, |fixture, socket, topic, calls| {
+    lost_launch(None, false, false, |fixture, socket, topic, calls| {
         write(
             socket,
             json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
@@ -2335,7 +2351,7 @@ fn a_voice_note_sent_again_after_a_lost_launch_keeps_its_name() {
 /// The worker died after it began the agent: nothing fails, and no second one starts.
 #[test]
 fn a_launch_nobody_answered_goes_on_with_the_agent_it_began() {
-    lost_launch(Some("waiting"), true, |fixture, _, topic, calls| {
+    lost_launch(Some("waiting"), true, false, |fixture, _, topic, calls| {
         let read = Some(wire::Receipt::Read);
         assert_eq!(first(fixture, topic).receipt, read);
         let calls = calls.lock().unwrap().clone();
@@ -2349,26 +2365,40 @@ fn a_launch_nobody_answered_goes_on_with_the_agent_it_began() {
 /// Sent once more, a lost answer would offer Resend for a message that is saved.
 #[test]
 fn a_voice_note_a_lost_launch_saved_goes_from_there() {
-    for (delivery, asked) in [("waiting", 1), ("read", 0)] {
-        lost_launch(Some(delivery), false, |fixture, socket, topic, calls| {
-            write(
-                socket,
-                json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
-            );
-            wait_until("the start's end", || start(fixture, topic).is_none());
-            let read = Some(wire::Receipt::Read);
-            assert_eq!(first(fixture, topic).receipt, read, "{delivery}");
-            let calls = calls.lock().unwrap().clone();
-            let delivered = of(&calls, "deliver_first");
-            assert_eq!(delivered.len(), asked, "{delivery}");
-            assert!(delivered.iter().all(|call| call["prompt"].is_null()));
-        });
+    for (delivery, asked, manager) in [
+        ("waiting", 1, false),
+        ("read", 0, false),
+        ("waiting", 1, true),
+        ("read", 0, true),
+    ] {
+        lost_launch(
+            Some(delivery),
+            false,
+            manager,
+            |fixture, socket, topic, calls| {
+                write(
+                    socket,
+                    json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
+                );
+                wait_until("the start's end", || start(fixture, topic).is_none());
+                let read = Some(wire::Receipt::Read);
+                assert_eq!(first(fixture, topic).receipt, read, "{delivery}");
+                let calls = calls.lock().unwrap().clone();
+                let delivered = of(&calls, "deliver_first");
+                assert_eq!(delivered.len(), asked, "{delivery}");
+                assert!(
+                    delivered
+                        .iter()
+                        .all(|call| call["prompt"].is_null() && call["task"].is_null())
+                );
+            },
+        );
     }
 }
 
 #[test]
 fn deleting_a_chat_whose_launch_was_lost_ends_its_agent_and_message() {
-    lost_launch(None, false, |fixture, socket, topic, calls| {
+    lost_launch(None, false, false, |fixture, socket, topic, calls| {
         let chat = carried(fixture, topic);
         write(
             socket,
