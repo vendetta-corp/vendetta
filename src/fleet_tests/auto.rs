@@ -87,7 +87,7 @@ fn computers_take_turns_and_one_that_cannot_start_it_is_passed_over() {
     };
     wait(
         || "C tells that it is signed out".into(),
-        || refuses("(c: fixture is signed out)"),
+        || refuses("On c: fixture is signed out."),
     );
 
     // Whoever asks, and past a computer that is signed out.
@@ -96,6 +96,7 @@ fn computers_take_turns_and_one_that_cannot_start_it_is_passed_over() {
     // B has not the project: it clones it, and the launch goes on there.
     let checkout = a.0.dir.join("shop");
     forge.clone(&url, &checkout);
+    let before = agents(&a);
     a.owner(
         "create_agent",
         json!({"provider": "fixture", "cwd": checkout}),
@@ -107,6 +108,10 @@ fn computers_take_turns_and_one_that_cannot_start_it_is_passed_over() {
                 .is_ok_and(|text| text.contains(ID))
                 .then_some(())
         },
+    );
+    wait(
+        || "A lists its agent".into(),
+        || (agents(&a) == before + 1).then_some(()),
     );
     let (on_a, on_b) = (agents(&a), agents(&b));
     let mut asked = Vec::new();
@@ -161,7 +166,7 @@ fn a_computer_that_refuses_clearly_passes_the_launch_on() {
     let error = format!("{:#}", a.try_owner("create_agent", chat(AUTO)).unwrap_err());
     assert_eq!(
         error,
-        "harness_not_ready: no computer could start it (a: harness_not_ready: fixture is signed out; b: harness_not_ready: fixture is signed out)"
+        "harness_not_ready: No computer can start fixture now. On a: fixture is signed out. On b: fixture is signed out."
     );
     // A computer named is started on as before: its own screen says to sign in.
     assert_eq!(a.owner("create_agent", chat("b"))["checked"], true);
@@ -236,4 +241,145 @@ fn without_a_coordinator_auto_is_this_computer() {
         || "it runs here".into(),
         || (agents(&a) == before + 1).then_some(()),
     );
+}
+
+/// A launch that names a role and no harness takes the role's, not this
+/// computer's default, for the pick and for the agent, whoever asks.
+#[test]
+fn a_roles_harness_is_what_auto_picks_and_starts() {
+    timers(&[("COORDINATOR_POLL", "200"), ("AGENT_SCAN", "250")]);
+    let coordinator = Coordinator::start("");
+    // Its default is a harness it has no program for.
+    let a = Worker::with_tmux("a", None, |dir| {
+        let rules = dir.join("rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::write(
+            rules.join("vendetta-workflow.toml"),
+            "vendetta_workflow = 1\nname = \"rules\"\nversion = \"1.0.0\"\n\n\
+             [roles.reviewer]\nbase = \"agent\"\nharness = \"fixture\"\n",
+        )
+        .unwrap();
+        format!("[harnesses]\ndefault = \"routed\"\n[workflows.rules]\npath = {rules:?}\n")
+    });
+    a.join(&coordinator, "a");
+    judged(&a);
+    let launch = |role: Option<&str>| {
+        let mut launch = json!({"project_id": "chats", "place": AUTO});
+        if let Some(role) = role {
+            launch["role"] = json!(role);
+        }
+        launch
+    };
+    let refused = |role| {
+        format!(
+            "{:#}",
+            a.try_owner("create_agent", launch(role)).unwrap_err()
+        )
+    };
+    assert!(
+        refused(None).contains("No computer can start routed"),
+        "{}",
+        refused(None)
+    );
+    let unknown = refused(Some("nobody"));
+    assert!(
+        unknown.contains("role nobody") && unknown.contains("--provider"),
+        "{unknown}"
+    );
+
+    let started = a.owner("create_agent", launch(Some("reviewer")));
+    assert_eq!(
+        (&started["provider"], &started["place"]),
+        (&json!("fixture"), &json!("a"))
+    );
+    let folder = a.0.dir.join("work");
+    std::fs::create_dir_all(&folder).unwrap();
+    let creator = a.0.start_agent(&folder, "creator");
+    let started =
+        a.0.as_agent(&creator, "create_agent", launch(Some("reviewer")));
+    let started = started.unwrap();
+    assert_eq!(
+        (&started["provider"], &started["place"]),
+        (&json!("fixture"), &json!("a"))
+    );
+}
+
+/// A project that no other computer can clone stays with those that have it.
+#[test]
+fn a_project_without_a_remote_stays_with_the_computers_that_have_it() {
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("AGENT_SCAN", "250"),
+        ("PROJECT_READ", "500"),
+    ]);
+    let forge = Forge::new();
+    let coordinator = Coordinator::start("");
+    let [a, b] = ["a", "b"].map(|name| Worker::with_tmux(name, Some(&forge), |_| String::new()));
+    for (worker, name) in [(&a, "a"), (&b, "b")] {
+        worker.join(&coordinator, name);
+        judged(worker);
+    }
+    let folder = a.0.dir.join("notes");
+    std::fs::create_dir_all(&folder).unwrap();
+    let made = std::process::Command::new("git")
+        .arg("init")
+        .arg("-q")
+        .arg(&folder)
+        .status();
+    assert!(made.unwrap().success());
+    a.owner(
+        "create_agent",
+        json!({"provider": "fixture", "cwd": folder}),
+    );
+    let id = wait(
+        || {
+            format!(
+                "the project is listed: {}",
+                b.owner("list_projects", json!({}))
+            )
+        },
+        || {
+            let listed = b.owner("list_projects", json!({}));
+            let mut projects = listed["projects"].as_array()?.iter();
+            let notes = projects.find(|project| project["name"] == "notes")?;
+            notes["checkouts"].as_array()?.first()?;
+            Some(notes["id"].as_str()?.to_owned())
+        },
+    );
+    assert!(!id.starts_with("git:"), "{id}");
+    let mut launch = chat(AUTO);
+    launch["project_id"] = json!(id);
+    for worker in [&a, &b, &b] {
+        assert_eq!(worker.owner("create_agent", launch.clone())["place"], "a");
+    }
+    // Chats goes on in turn.
+    assert_eq!(turn(&a), "b");
+}
+
+/// A sandbox that has the name from before is never taken for any computer.
+#[test]
+fn auto_is_refused_where_a_sandbox_has_the_name() {
+    timers(&[("COORDINATOR_POLL", "200")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::with_tmux("a", None, |_| String::new());
+    let entry = json!({"repo": a.0.dir.join("auto"), "origin": "existing", "created_ms": 1});
+    a.0.run(|| {
+        use vendetta_people::people::sandboxes::projects;
+        projects::update(&vendetta_protocol_rt::state_directory(), |projects| {
+            projects.insert("auto".into(), serde_json::from_value(entry)?);
+            Ok(())
+        })
+    })
+    .unwrap();
+    a.join(&coordinator, "a");
+    for place in [AUTO, "a/auto"] {
+        let error = format!(
+            "{:#}",
+            a.try_owner("create_agent", chat(place)).unwrap_err()
+        );
+        assert!(
+            error.contains("a sandbox is called auto") && error.contains("rename it"),
+            "{place}: {error}"
+        );
+    }
 }

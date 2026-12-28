@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 175 slow tests to nightly, which runs every test.
+# leaves these 177 slow tests to nightly, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -43,6 +43,8 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::app_delete::two_deletions_of_the_same_chats_at_once_are_one)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::a_computer_that_refuses_clearly_passes_the_launch_on)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::a_lost_answer_never_starts_a_second_agent)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::a_project_without_a_remote_stays_with_the_computers_that_have_it)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::a_roles_harness_is_what_auto_picks_and_starts)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::computers_take_turns_and_one_that_cannot_start_it_is_passed_over)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::without_a_coordinator_auto_is_this_computer)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::cards::cards_answered_from_another_worker_keep_their_limits_and_their_calls)) |

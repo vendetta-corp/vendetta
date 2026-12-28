@@ -10,6 +10,9 @@ fn host_names_are_hostnames() {
     for bad in ["", "Lab", "2lab", "lab-", "lab_2", "lab.x", &"a".repeat(64)] {
         assert!(!valid_name(bad), "{bad}");
     }
+    // From before it may be one's name; none new is.
+    assert!(valid_name("auto") && check_new_name("auto").is_err());
+    assert!(check_new_name("autos").is_ok());
 }
 
 #[test]

@@ -11,6 +11,7 @@ use vendetta_protocol::rpc::launch::{
     ResumeAgent, Resumed,
 };
 use vendetta_protocol::rpc::people::{MasterStarted, StartMaster};
+use vendetta_protocol::rpc::workflows::Settings;
 
 pub(super) const METHODS: &[Method] = &[
     ("start_master", start_master),
@@ -210,12 +211,74 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
 
 /// Why the computer Auto picked can't start this launch's harness, now.
 pub(super) fn picked_refuses(args: &Value) -> Result<Option<String>> {
-    let provider = match args["provider"].as_str() {
+    let profile = args["session_profile"]["provider"].as_str();
+    let provider = match args["provider"].as_str().or(profile) {
         Some(provider) => provider.to_owned(),
         None => vendetta_agents::agents::harnesses::default_provider()?.to_string(),
     };
     let login = serde_json::from_value(args["login"].clone())?;
     Ok(vendetta_projects::startable::refused(&provider, login))
+}
+
+/// The harness of a launch that names none: its role's, the workflows' of its
+/// creator's project, else the default.
+fn unnamed_harness(role: Option<String>, workflow: &Settings) -> Result<String> {
+    Ok(
+        match role.or_else(|| workflow.harness.as_ref().map(|origin| origin.value.clone())) {
+            Some(harness)
+                if vendetta_base::harnesses::id_of(&harness).is_some_and(|id| {
+                    vendetta_agents::agents::harness::capabilities(id).launchable
+                }) =>
+            {
+                harness
+            }
+            _ => vendetta_agents::agents::harnesses::default_provider()?.to_string(),
+        },
+    )
+}
+
+/// The harness `create_agent` would start here for `args`, a launch by project
+/// or a chat: found before Auto picks its computer, which may know other roles.
+pub(crate) fn harness_of(control: &mut Control, args: &Value) -> Result<String> {
+    let profile = args["session_profile"]["provider"].as_str();
+    if let Some(named) = args["provider"].as_str().or(profile) {
+        return Ok(named.to_owned());
+    }
+    let team_creator = control.team_creator()?.is_some();
+    let creator = team_creator.then(|| control.calling_agent()).flatten();
+    let named = |value: &Value| value.as_str().filter(|v| !v.is_empty()).map(str::to_owned);
+    let project = match creator.and_then(|entry| named(&entry["project"])) {
+        Some(project) => project,
+        None => match (named(&args["project"]), args["project_id"].as_str()) {
+            (Some(project), _) => project,
+            // A chat's launch names no project.
+            (None, Some(id)) if id != vendetta_protocol::rpc::projects::CHATS_ID => {
+                vendetta_projects::projects::registry::records()?
+                    .into_iter()
+                    .find(|record| record.id == id)
+                    .map(|record| record.name)
+                    .unwrap_or_default()
+            }
+            (None, _) => String::new(),
+        },
+    };
+    let role = match named(&args["role"]).as_deref().map(str::trim) {
+        Some(name) => {
+            let role = vendetta_projects::workflows::resolve::named_role(&project, name);
+            let (_, role) = role.with_context(|| {
+                format!(
+                    "The role {name} isn't known on this computer, so neither is its harness: name one with --provider"
+                )
+            })?;
+            role.team.harness
+        }
+        None => None,
+    };
+    let workflow = match team_creator {
+        true => vendetta_projects::workflows::resolve::team_settings(&project),
+        false => Settings::default(),
+    };
+    unnamed_harness(role, &workflow)
 }
 
 fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -264,18 +327,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let provider = match (args.provider.take(), args.session_profile.as_ref()) {
         (Some(provider), _) => provider,
         (None, Some(profile)) => profile.provider.as_str().to_owned(),
-        (None, None) => match role_harness
-            .or_else(|| workflow.harness.as_ref().map(|origin| origin.value.clone()))
-        {
-            Some(harness)
-                if vendetta_base::harnesses::id_of(&harness).is_some_and(|id| {
-                    vendetta_agents::agents::harness::capabilities(id).launchable
-                }) =>
-            {
-                harness
-            }
-            _ => vendetta_agents::agents::harnesses::default_provider()?.to_string(),
-        },
+        (None, None) => unnamed_harness(role_harness, &workflow)?,
     };
     // A harness whose plugin is starting is waited for, as its launch is.
     if vendetta_base::harnesses::get(&provider).is_none() {
