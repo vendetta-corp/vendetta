@@ -6,6 +6,7 @@
 use super::{log::is_shared, *};
 use crate::media_store::{FilesOf, Noted};
 use vendetta_kit::models::{AgentState, Message};
+use vendetta_protocol::rpc::chat_log::QueuedRow;
 
 /// How much later than it was said a message lands here.
 const LANDS_MS: i64 = 5_000;
@@ -28,6 +29,8 @@ pub(crate) struct LiveLogs {
     lines: BTreeMap<String, wire::ChatLine>,
     /// Each chat's newest reply that came live, before the log says it.
     newest: HashMap<String, Newest>,
+    /// The queues the apps were told of.
+    queues: HashMap<String, wire::Queue>,
 }
 
 struct Newest {
@@ -46,6 +49,9 @@ pub(crate) struct KeptChat {
     pub created_ms: i64,
     /// Its newest message: when it was said, and that in one line.
     pub said: Option<(i64, String)>,
+    pub queue: Vec<QueuedRow>,
+    /// Its messages are in another log.
+    pub queue_only: bool,
 }
 
 /// One chat as a device read it.
@@ -139,6 +145,7 @@ impl State {
     }
 
     pub(super) fn sync_log(&mut self, topic: &str) {
+        self.queue_moved(topic);
         let now = self.log_now(topic);
         if now.as_ref() == self.logs.named.get(topic) {
             self.line_moved(topic);
@@ -172,7 +179,24 @@ impl State {
 
     /// The kept chat of the conversation a chat has now.
     fn kept_of(&self, topic: &str) -> Option<&KeptChat> {
+        self.kept_with_queue(topic).filter(|kept| !kept.queue_only)
+    }
+
+    pub(super) fn kept_with_queue(&self, topic: &str) -> Option<&KeptChat> {
         self.logs.kept.get(self.conversation_now(topic)?)
+    }
+
+    /// Tells the apps a chat's queue, when it is not what they know.
+    fn queue_moved(&mut self, topic: &str) {
+        let known = self.logs.queues.get(topic);
+        if known.is_none() && self.queued_rows(topic).is_empty() {
+            return;
+        }
+        let queue = self.queue(topic);
+        if known != Some(&queue) {
+            self.emit(wire::frame("queue", &queue));
+            self.logs.queues.insert(topic.to_owned(), queue);
+        }
     }
 
     /// The conversation a chat has: the one the router bound, else the one its launch begins.

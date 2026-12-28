@@ -120,7 +120,9 @@ impl Log {
         making.execute_batch(
             "CREATE INDEX IF NOT EXISTS row_request ON row (request) WHERE request IS NOT NULL;
              CREATE INDEX IF NOT EXISTS row_unsettled ON row (id)
-                 WHERE state IN ('waiting', 'given');",
+                 WHERE state IN ('waiting', 'given');
+             CREATE INDEX IF NOT EXISTS row_unconfirmed ON row (chat)
+                 WHERE state = 'may_have_arrived';",
         )?;
         let epoch = making.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
         making.commit()?;

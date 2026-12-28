@@ -504,6 +504,7 @@ mod tests {
             "project_colors",
             "project_files",
             "project_set",
+            "queue_prompt",
             "read_agent_tool",
             "read_final",
             "read_page",

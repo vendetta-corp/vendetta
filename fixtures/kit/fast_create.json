@@ -1271,7 +1271,6 @@
    "view": {
     "detail": null,
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Starting the agent…",
@@ -1287,7 +1286,6 @@
    "view": {
     "detail": "This is taking longer than usual.",
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Starting the agent…",
@@ -1303,7 +1301,6 @@
    "view": {
     "detail": null,
     "phase": "waiting",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Waiting for the agent to take input…",
@@ -1320,7 +1317,6 @@
    "view": {
     "detail": "Claude asks whether to trust this folder.",
     "phase": "needs_you",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Answer the prompt in its terminal",
@@ -1338,7 +1334,6 @@
    "view": {
     "detail": "The agent exited before it took input.",
     "phase": "failed",
-    "queues": true,
     "retry": true,
     "spinner": false,
     "title": "The agent didn't start",
@@ -1356,7 +1351,6 @@
    "view": {
     "detail": "Vendetta could not tell whether the agent started. Check its terminal before you retry.",
     "phase": "failed",
-    "queues": true,
     "retry": true,
     "spinner": false,
     "title": "The agent didn't start",
@@ -1373,7 +1367,6 @@
    "view": {
     "detail": null,
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Starting the manager…",
@@ -1403,7 +1396,6 @@
    "view": {
     "detail": "Step 1 of 3",
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Starting acme-login…",
@@ -1433,7 +1425,6 @@
    "view": {
     "detail": "Step 2 of 3",
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Waiting for acme-login…",
@@ -1463,7 +1454,6 @@
    "view": {
     "detail": "Step 3 of 3",
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Preparing the project on acme-login…",
@@ -1483,7 +1473,6 @@
    "view": {
     "detail": null,
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Cloning the project…",
@@ -1503,7 +1492,6 @@
    "view": {
     "detail": "This is taking longer than usual.",
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Cloning the project…",
@@ -1529,7 +1517,6 @@
    "view": {
     "detail": "Step 5 of 7",
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Making the sandbox…",
@@ -1558,7 +1545,6 @@
    "view": {
     "detail": "Step 1 of 3",
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Starting the Acme run…",
@@ -1581,7 +1567,6 @@
    "view": {
     "detail": null,
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Starting the agent…",
@@ -1605,7 +1590,6 @@
    "view": {
     "detail": null,
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Starting the agent on acme-login…",
@@ -1622,7 +1606,6 @@
    "view": {
     "detail": null,
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Starting the agent on vm…",
@@ -1639,7 +1622,6 @@
    "view": {
     "detail": null,
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Starting the agent in shop on vm…",
@@ -1660,7 +1642,6 @@
    "view": {
     "detail": null,
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Cloning the project on vm…",
@@ -1687,7 +1668,6 @@
    "view": {
     "detail": "Step 5 of 7",
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Making the sandbox shop on vm…",
@@ -1714,7 +1694,6 @@
    "view": {
     "detail": "Step 3 of 7",
     "phase": "launching",
-    "queues": true,
     "retry": false,
     "spinner": true,
     "title": "Cloning the project in shop on vm…",

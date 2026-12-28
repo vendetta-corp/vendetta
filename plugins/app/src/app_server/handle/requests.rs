@@ -6,6 +6,7 @@ use super::{
     spawn_narration, spawn_reply, spawn_tool_detail,
 };
 use crate::app::live_log::ReadTo;
+use sha2::Digest;
 
 pub(super) fn handle_get_message(shared: &Shared, value: &Value) -> Result<Option<Value>> {
     let request: wire::GetMessage = read_frame(value, "Invalid message request")?;
@@ -736,59 +737,92 @@ pub(super) fn handle_transcribe(
     Ok(None)
 }
 
-pub(super) fn handle_queue(shared: &Shared, device: &str, value: &Value) -> Result<Option<Value>> {
+pub(super) fn handle_queue(
+    shared: &Arc<Shared>,
+    connection: u64,
+    device: &str,
+    value: &Value,
+) -> Result<Option<Value>> {
     let edit: wire::QueueEdit = read_frame(value, "Invalid queue edit")?;
-    let request = edit.request.clone().unwrap_or_default();
-    // The same edit again, after a dropped link: its first result.
-    let recorded = !request.is_empty() && request.len() <= 64;
-    if recorded
-        && let Some(crate::app::ledger::Outcome::Done { reply }) =
-            shared.hub.lock().command(device, &request)
-    {
-        return Ok(Some(reply));
-    }
-    let topic = edit
-        .topic
-        .as_deref()
-        .context("Only agent chats have a queue")?;
-    let id = edit
-        .id
-        .as_deref()
-        .map(str::parse::<u64>)
-        .transpose()
-        .context("Invalid queued message")?;
+    let device = device.to_owned();
+    let lane = super::calls::Lane::of(format!("queue {device}"));
+    super::calls::spawn_in(shared, connection, Some(lane), true, move |shared| {
+        let request = edit.request.clone().unwrap_or_default();
+        // The same edit again, after a dropped link: its first result.
+        let recorded = !request.is_empty() && request.len() <= 64;
+        if recorded
+            && let Some(crate::app::ledger::Outcome::Done { reply }) =
+                shared.hub.lock().command(&device, &request)
+        {
+            return reply;
+        }
+        let id = match edit_queue(shared, &device, &edit) {
+            Ok(id) => id,
+            Err(error) => return super::refused("queue", request.into(), &error),
+        };
+        let ok = true;
+        let result = wire::QueueResult { request, ok, id };
+        let reply = wire::tagged("queue_result", &result);
+        if recorded {
+            let mut state = shared.hub.lock();
+            state.finish_command(&device, &result.request, &reply);
+        }
+        reply
+    })?;
+    Ok(None)
+}
+
+/// Has the worker of the chat's agent change its queue; the id of a message added.
+fn edit_queue(shared: &Shared, device: &str, edit: &wire::QueueEdit) -> Result<Option<String>> {
+    const UNDONE: &str = "Nothing was queued.";
+    let topic = (edit.topic.as_deref()).context("Only agent chats have a queue")?;
+    let action = edit.action.as_deref().unwrap_or_default();
     let mentions = edit.mentions.as_deref().unwrap_or_default();
-    let text = edit
-        .text
-        .as_deref()
+    let text = (edit.text.as_deref())
         .map(|text| with_references(shared, text, mentions, &[]))
         .transpose()?;
-    let mut state = shared.hub.lock();
-    let added = state.edit_queue(
-        topic,
-        edit.action.as_deref().unwrap_or_default(),
-        id,
-        text.as_deref(),
-        edit.index
-            .as_ref()
-            .and_then(serde_json::Number::as_u64)
-            .map(|index| index as usize),
-    )?;
-    let reply = wire::tagged(
-        "queue_result",
-        &wire::QueueResult {
-            request: request.clone(),
-            ok: true,
-            id: added.map(|id| id.to_string()),
-        },
-    );
-    if recorded {
-        state.finish_command(device, &request, &reply);
+    let client = connections::client(shared)?;
+    let call = |method: &str, args: Value| client.call_timeout(method, args, CALL_TIMEOUT);
+    if action == "add" {
+        let conversation = agents::chat_conversation(shared, topic)?
+            .context("The chat is still starting. Queue the message once its agent works.")?;
+        let (agent, _) = agents::listed_agent(&client, &conversation, UNDONE)?;
+        let name = [device, edit.request.as_deref().unwrap_or_default()].join(" ");
+        let name = sha2::Sha256::digest(name.as_bytes());
+        let request = format!("queue-{}", crate::media_store::hex(&name[..16]));
+        let text = text.context("Missing message text")?;
+        let sent = call(
+            "send_message",
+            json!({"id": agent, "text": text, "request": request, "after_turn": true}),
+        )?;
+        if sent["submitted"] != true {
+            let why = vendetta_protocol::InputBlockReason::told(&sent);
+            bail!("{}", why.unwrap_or(UNDONE));
+        }
+        return Ok(Some(request));
     }
+    let state = shared.hub.lock();
+    // The whole queue is named by any message in it.
+    let first = || state.queue(topic).items.first().map(|item| item.id.clone());
+    let id = edit.id.clone().or_else(first).context(GONE)?;
+    let prompt = state.queued_prompt(topic, &id);
     drop(state);
-    shared.hub.changed.notify_all();
-    Ok(Some(reply))
+    let index = edit.index.as_ref().and_then(serde_json::Number::as_u64);
+    let changed = match action {
+        "edit" => call("edit_prompt", json!({"prompt": prompt, "text": text}))?,
+        "remove" => call("cancel_prompt", json!({"prompt": prompt}))?,
+        "move" | "pause" | "resume" | "again" | "clear" => call(
+            "queue_prompt",
+            json!({"prompt": prompt, "action": action, "to": index.unwrap_or(0)}),
+        )?,
+        _ => bail!("Unsupported queue action"),
+    };
+    let done = changed["edited"] == true || changed["cancelled"] == true;
+    ensure!(done, GONE);
+    Ok(None)
 }
+
+const GONE: &str = "That queued message was already sent or removed";
 
 pub(super) fn handle_page(
     shared: &Arc<Shared>,

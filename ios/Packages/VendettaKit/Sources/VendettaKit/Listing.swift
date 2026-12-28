@@ -318,11 +318,9 @@ public struct ChatSummary: Equatable, Sendable {
     public var unread: Int
     /// The messages waiting in the chat's queue, as the server holds them.
     public var queue: MessageQueue?
-    /// Queued messages a server restart dropped.
-    public var dropped: [MessageQueue.Item]?
 
-    /// Messages wait in the chat's queue, or a server restart dropped some.
-    public var queued: Bool { queue != nil || dropped != nil }
+    /// Messages wait in the chat's queue.
+    public var queued: Bool { queue != nil }
 
     public init(_ state: ChatState, topic id: String?) {
         topic = id.flatMap { state.topics[$0] }
@@ -330,7 +328,6 @@ public struct ChatSummary: Equatable, Sendable {
         active = topic.map(state.activity)
         unread = state.unread(id)
         queue = id.flatMap { state.queues[$0] }
-        dropped = id.flatMap { state.droppedQueues[$0] }
     }
 }
 

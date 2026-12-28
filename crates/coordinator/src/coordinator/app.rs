@@ -453,7 +453,7 @@ impl App {
                 };
                 return ask(Direct::to(&worker, method, params)).map(Some);
             }
-            "cancel_prompt" | "edit_prompt" | "hear_prompt" => {
+            "cancel_prompt" | "edit_prompt" | "hear_prompt" | "queue_prompt" => {
                 let prompt = params["prompt"].as_str().unwrap_or_default();
                 let worker = vendetta_protocol::prompt_worker(prompt);
                 let call = worker.map(|(worker, _)| Direct::to(worker, method, params));

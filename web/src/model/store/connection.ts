@@ -443,8 +443,10 @@ export class ConnectionSlice {
     // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
     if (frame.type === "welcome") this.fetchAgain();
     const named = events.some((event) => event.type === "topic" && !!(event.topic as Wire.Topic).fleet_key && !stateBefore.topics[(event.topic as Wire.Topic).id]?.fleetKey);
+    // What was written to a starting chat waited here for its agent.
+    const ready = events.some((event) => event.type === "topic" && !(event.topic as Wire.Topic).start && !!stateBefore.topics[(event.topic as Wire.Topic).id]?.start);
     const lost = events.some((event) => event.type === "lost");
-    if (frame.type === "welcome" || frame.type === "snapshot" || named || lost) this.sendAllWaiting();
+    if (frame.type === "welcome" || frame.type === "snapshot" || named || ready || lost) this.sendAllWaiting();
     this.settleHeld();
     const deleted = new Set(events.flatMap((event) => (event.type === "topic_deleted" ? [String(event.topic)] : [])));
     if (deleted.size || frame.type === "snapshot") this.forgetGone(stateBefore, deleted);

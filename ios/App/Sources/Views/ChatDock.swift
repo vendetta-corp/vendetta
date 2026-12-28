@@ -117,7 +117,7 @@ struct ChatStrip: View {
         guard let info = feed.topic else { return feed.strip }
         // Its start stands above, and its first message in the chat: only what was queued after it is left to say.
         if info.starting {
-            return feed.queued ? feed.queueWords.map { StripLine(state: .starting, text: $0) } : nil
+            return feed.queued || feed.cards != nil ? feed.queueWords.map { StripLine(state: .starting, text: $0) } : nil
         }
         if let strip = feed.strip { return strip }
         let state = model.shownState(info)
@@ -265,13 +265,12 @@ struct WorkSheet: View {
     @ViewBuilder private func queue(_ feed: ChatFeed) -> some View {
         let cards = feed.cards?.cards ?? []
         let items = feed.queue?.items ?? []
-        let dropped = feed.dropped ?? []
         // Nothing takes a word on them while it is out of reach.
         let away = model.outOfReach(feed.topic) != nil
         Section {
             if feed.queue?.paused == true {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("A queued message was refused, so the queue stopped.").secondFont().foregroundStyle(Quiet.askInk)
+                    Text("The queue is paused.").secondFont().foregroundStyle(Quiet.askInk)
                     if !away {
                         Button("Resume queue") { Task { await model.queue("resume", topic: topic) } }
                             .buttonStyle(QueueAction())
@@ -305,20 +304,6 @@ struct WorkSheet: View {
                     Spacer(minLength: 8)
                     Button("Clear queue", role: .destructive) { Task { await model.queue("clear", topic: topic) } }
                         .buttonStyle(QueueAction(tone: Quiet.alarmInk))
-                }
-                .modifier(WorkRow())
-            }
-            if !dropped.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Lost when Vendetta restarted, never sent").font(.footnote).foregroundStyle(Quiet.askInk)
-                    ForEach(dropped) { Text($0.shown).secondFont().foregroundStyle(Quiet.ink).lineLimit(3) }
-                    if !away {
-                        HStack(spacing: 20) {
-                            Button("Queue them again") { model.restoreDropped(topic, queue: true) }.buttonStyle(QueueAction())
-                            Button("Discard", role: .destructive) { model.restoreDropped(topic, queue: false) }
-                                .buttonStyle(QueueAction(tone: Quiet.alarmInk))
-                        }
-                    }
                 }
                 .modifier(WorkRow())
             }
@@ -393,6 +378,7 @@ struct QueuedCardView: View {
         switch action {
         case .sendNow: "Send now"
         case .edit: "Edit"
+        case .again: "Send again"
         // A prompt its harness holds is cancelled, as its mark in the chat then says.
         case .remove: card.waits == .queue ? "Remove" : "Cancel"
         }
@@ -402,6 +388,7 @@ struct QueuedCardView: View {
         Haptics.select()
         switch (action, card.waits) {
         case (.edit, _): edit()
+        case (.again, _): Task { await model.queue("again", topic: topic, id: card.id) }
         case (.remove, .queue): Task { await model.queue("remove", topic: topic, id: card.id) }
         case (.remove, .device):
             if let message = model.state.find(topic, id: card.id) { model.cancelWaiting(message) }

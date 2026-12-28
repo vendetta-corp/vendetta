@@ -127,7 +127,7 @@ struct ChatView: View {
         // Out of reach: neither working nor taking input until it is back.
         let gone = model.outOfReach(info)
         let running: Bool = info?.state == .running && gone == nil
-        // A new agent's start shows in its own bar until it is ready, and the composer queues meanwhile.
+        // A new agent's start shows in its own bar until it is ready; what is written meanwhile waits here for it.
         let starting = info?.starting == true
         let title = feed.title
         // The window, each response on its own, albums, a question's resolved
@@ -254,7 +254,7 @@ struct ChatView: View {
                                 Composer(
                                     topic: topic, replyTo: $replyTo, replyItem: $replyItem, facts: facts,
                                     inspect: { inspecting = .agent }, running: running,
-                                    queues: feed.start?.view().queues == true)
+                                    starting: starting)
                             }
                         }
                     }

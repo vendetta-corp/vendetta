@@ -492,7 +492,12 @@ fn described(files: &[NewFile]) -> Vec<File> {
 }
 
 /// The number a row in `state` has: the one it was given, the next, or none yet.
-fn place(db: &Connection, no: i64, given: Option<i64>, state: State) -> Result<Option<i64>> {
+pub(crate) fn place(
+    db: &Connection,
+    no: i64,
+    given: Option<i64>,
+    state: State,
+) -> Result<Option<i64>> {
     if given.is_some() || !state.numbered() {
         return Ok(given);
     }

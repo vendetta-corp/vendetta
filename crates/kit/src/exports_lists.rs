@@ -179,12 +179,11 @@ pub fn context_label(percent: u32) -> String {
     crate::live::context_label(percent)
 }
 
-/// What waits to be sent, in words (`queued::summary`): `items` in the queue, `dropped` that a
-/// restart lost.
+/// What waits to be sent, in words (`queued::summary`): `items` in the queue.
 #[cfg_attr(feature = "wasm", wasm_bindgen(js_name = queueSummary))]
 #[cfg_attr(feature = "ffi", uniffi::export)]
-pub fn queue_summary(items: u32, paused: bool, dropped: u32) -> String {
-    crate::queued::summary(items, paused, dropped)
+pub fn queue_summary(items: u32, paused: bool) -> String {
+    crate::queued::summary(items, paused)
 }
 
 /// A team as its manager's window lists it (`team::order`): the places of its members, given

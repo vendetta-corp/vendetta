@@ -40,7 +40,6 @@ export {
   saveSend,
   find,
   findLocal,
-  forgetDropped,
   go,
   held,
   hold,

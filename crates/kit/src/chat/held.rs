@@ -8,6 +8,8 @@ use vendetta_app_wire as wire;
 
 /// What a message waits for while its server, or its chat's computer, can't be reached.
 pub const AWAY: &str = "Its chat can't be reached. It goes by itself once it can.";
+/// What one waits for in a chat whose agent has not started yet.
+pub const STARTING: &str = "Its agent is still starting. It goes by itself once that is ready.";
 /// What one waits for whose earlier ones go first.
 pub const BEHIND: &str = "It goes after the ones before it.";
 
@@ -223,11 +225,33 @@ impl Chat {
         true
     }
 
-    /// Whether a message waits its turn behind an earlier one of its chat that waits; it then shows so.
+    /// Whether a chat's agent is still starting, so that no message can go there.
+    fn is_starting(&self, topic: Option<&str>) -> bool {
+        let topic = topic.and_then(|topic| self.state.topics.get(topic));
+        topic.is_some_and(|topic| topic.start.is_some())
+    }
+
+    /// The server refused it as its chat's agent is still starting: it waits, as if never written.
+    pub(super) fn hold_for_start(&mut self, client_id: &str) -> bool {
+        let sent = self.find_send(client_id).filter(|m| m.keeps());
+        let waits = sent.is_some_and(|m| self.is_starting(m.topic.as_deref()));
+        if waits {
+            self.lost(&[json!({"client_id": client_id})]);
+            self.update_local(client_id, |m| m.wait(STARTING));
+        }
+        waits
+    }
+
+    /// Whether a message waits for its chat's agent to start, or its turn behind an earlier one of
+    /// its chat that waits; it then shows so.
     pub fn hold_behind(&mut self, client_id: &str) -> bool {
         let Some(message) = self.find_local(client_id).filter(|m| m.is_unsent()) else {
             return false;
         };
+        if self.is_starting(message.topic.as_deref()) {
+            self.update_local(client_id, |m| m.wait(STARTING));
+            return true;
+        }
         let list = self.list(&super::key(message.topic.as_deref()));
         let before = list.iter().take_while(|m| m.id != message.id);
         let behind = before.into_iter().any(Message::goes);
@@ -251,7 +275,7 @@ impl Chat {
     /// the server doesn't list waits on, and shows in [`Self::unplaced`].
     pub fn held(&self) -> Vec<Held> {
         let mut waiting: Vec<&Message> = (self.state.messages.values().flatten())
-            .filter(|m| m.goes())
+            .filter(|m| m.goes() && !self.is_starting(m.topic.as_deref()))
             .collect();
         waiting.sort_by_key(|m| sort_key(m));
         let held = waiting.into_iter().filter_map(|m| {

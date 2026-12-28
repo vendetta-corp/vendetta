@@ -2611,11 +2611,10 @@ final class AppModelTests: XCTestCase {
         let first = try XCTUnwrap(model.state.messages[id]?.first { $0.from == .owner })
         XCTAssertEqual(first.text, "Fix the failing test")
         XCTAssertEqual(first.receipt, .waiting)
-        // A send that reaches it while it starts is refused as starting, and queued instead.
+        // What is written while it starts waits on this iPhone, and says so.
         model.send(text: "Also check the docs", topic: id)
-        let queued = await wait { model.feed(id).queue?.items.contains { $0.text == "Also check the docs" } == true }
-        XCTAssertTrue(queued)
-        XCTAssertFalse(model.state.messages[id]?.contains { $0.text == "Also check the docs" } ?? true, "no failed copy is left")
+        let waits = await wait { model.feed(id).cards?.cards.contains { $0.text == "Also check the docs" && $0.waits == .device } == true }
+        XCTAssertTrue(waits)
         // It needs the owner in its terminal, then becomes ready, the message read.
         try XCTUnwrap(MockSocket.live).playStart(id, MockSocket.steps("needs_you", manager: false))
         let asked = await wait { model.state.topics[id]?.startView()?.phase == "needs_you" }
@@ -2640,7 +2639,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(taken)
     }
 
-    func testAFailedStartRetriesInTheSameChatAndSendsQueueMeanwhile() async throws {
+    func testAFailedStartRetriesInTheSameChatAndSendsWaitMeanwhile() async throws {
         defer {
             MockSocket.created = []
             MockSocket.newGroups = [:]
@@ -2657,13 +2656,10 @@ final class AppModelTests: XCTestCase {
         let started = await model.startAgent(in: project, provider: nil, prompt: "Fix the failing test")
         XCTAssertTrue(started)
         guard case .topic(let id?) = model.path.last else { return XCTFail("the chat did not open") }
-        // While it starts, the composer queues: a send is refused.
-        XCTAssertEqual(model.state.topics[id]?.startView()?.queues, true)
         let alone = Self.drawn(WorkEdge(topic: id).environment(model)).height
-        let queued = await model.queue("add", topic: id, text: "Then run the suite")
-        XCTAssertTrue(queued)
+        model.send(text: "Then run the suite", topic: id)
         // What waits stands under the start, over a call too.
-        let waits = await wait { model.feed(id).queued }
+        let waits = await wait { model.feed(id).cards != nil }
         XCTAssertTrue(waits)
         XCTAssertGreaterThan(Self.drawn(WorkEdge(topic: id).environment(model)).height, alone + 30)
         XCTAssertGreaterThan(Self.drawn(WorkEdge(topic: id, alone: true).environment(model)).height, alone + 30)
@@ -2684,8 +2680,8 @@ final class AppModelTests: XCTestCase {
         try XCTUnwrap(MockSocket.live).playStart(id, MockSocket.steps("retried", manager: false))
         let ready = await wait(10) { model.state.topics[id]?.start == nil }
         XCTAssertTrue(ready)
-        // The queue goes after its first turn.
-        let went = await wait(10) { model.state.messages[id]?.contains { $0.text == "Then run the suite" } == true }
+        // It goes by itself once the agent is ready.
+        let went = await wait(10) { model.state.messages[id]?.contains { $0.text == "Then run the suite" && $0.delivery != .sending } == true }
         XCTAssertTrue(went)
         // A ready chat has no start to retry.
         await model.retryStart(topic: id)
@@ -4981,21 +4977,21 @@ extension AppModelTests {
     func testTheComposerQueuesWhileATurnRuns() async throws {
         let typed = ComposerButtons(
             recording: false, running: true, drafted: true, canSend: true, attached: false, note: false,
-            queues: false, transcription: true)
+            transcription: true)
         XCTAssertEqual(typed, [.queue, .send])
         let queued = ComposerButtons(
             recording: false, running: true, drafted: false, canSend: false, attached: false, note: false,
-            queues: false, transcription: true)
+            transcription: true)
         XCTAssertEqual(queued, [.stop, .voice])
         XCTAssertEqual(ComposerButtons(
             recording: false, running: true, drafted: true, canSend: true, attached: true, note: false,
-            queues: false, transcription: true), [.send])
+            transcription: true), [.send])
         XCTAssertEqual(ComposerButtons(
             recording: false, running: false, drafted: false, canSend: false, attached: false, note: false,
-            queues: false, transcription: false), [.send], "no transcription: Send stands in for the voice button")
+            transcription: false), [.send], "no transcription: Send stands in for the voice button")
         XCTAssertEqual(ComposerButtons(
             recording: true, running: true, drafted: false, canSend: false, attached: false, note: false,
-            queues: false, transcription: true), [.voice])
+            transcription: true), [.voice])
         // Queued, the text goes after the two the mock starts with.
         let saved = MockSocket.queues
         defer { MockSocket.queues = saved }

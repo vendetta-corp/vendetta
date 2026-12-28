@@ -65,7 +65,6 @@ export function Composer({
   setReplyTo,
   progressReply,
   running,
-  queuing = false,
   pending,
   clearPending,
   onUsage,
@@ -78,8 +77,6 @@ export function Composer({
   progressReply?: ProgressReply;
   /** The agent's turn runs: Send still sends now; Queue keeps a message for after the turn, and Stop ends it. */
   running: boolean;
-  /** The agent is starting: what is written joins the chat's queue, which goes after its first turn. */
-  queuing?: boolean;
   pending: Outgoing[];
   clearPending: () => void;
   /** Its model and effort open Usage, where they change. */
@@ -314,18 +311,17 @@ export function Composer({
   };
 
   const canSend = !!text.trim() || attachments.length > 0;
-  // One message for after this turn, never a mode: only while the turn runs, and only text.
-  const queues = (running || queuing) && !!topic && !attachments.length && !!text.trim() && !noting;
+  // One message for after this turn, never a mode: only while the turn runs, and only text. To an agent still starting, Send waits here by itself.
+  const starting = useApp((s) => !!topic && !!s.state.topics[topic]?.start);
+  const queues = running && !starting && !!topic && !attachments.length && !!text.trim() && !noting;
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
   const stops = running && !!topic && !recording && !canSend;
   // The mic, while nothing is typed; it keeps its place through a recording.
-  const speaks = recording || (voiceOn && !canSend && !queuing);
+  const speaks = recording || (voiceOn && !canSend);
 
   const send = () => {
     if (noting) return void writeNote();
     if (!canSend) return;
-    // Starting: text waits in the queue; photos, files, and voice notes wait for the agent.
-    if (queuing) return void (queues && enqueue());
     store.send(text, topic, reply, attachments, [...mentionRefs(text, currentMentions(mentioned)), ...photoRefs(text, attachments)]);
     setText("");
     setExpanded(false);
@@ -340,10 +336,10 @@ export function Composer({
     const mentions = mentionRefs(typed, currentMentions(mentioned));
     setText("");
     setMentioned([]);
-    if (!(await store.queue("add", topic, { text: typed, mentions }))) setText(typed);
+    if (!(await store.queue("add", topic, { text: typed, mentions }))) setText((since) => (since.trim() ? `${typed}\n\n${since}` : typed));
   };
 
-  const label = replyTo?.replyPrompt || replyTo?.question ? "Your answer" : queuing ? "Queue a message" : topic ? "Message" : "Message Vendetta";
+  const label = replyTo?.replyPrompt || replyTo?.question ? "Your answer" : topic ? "Message" : "Message Vendetta";
   // Who else reads what goes in a chat it shares.
   const readers = useApp((s) => (topic ? sharedNames(s.state.topics[topic]?.shares) : undefined));
   const placeholder = readers && label === "Message" ? `Message · ${readers} can read this chat` : label;
@@ -504,8 +500,7 @@ export function Composer({
         )}
       </div>
       <div className={cx("composer__row", running && "is-running")}>
-        {/* Starting: photos, files, and voice wait until it is ready, as on iOS. */}
-        {!queuing && !recording && <Button variant="ghost" size="sm" label="Attach" icon={<Plus size={17} />} onClick={attachMenu.fromButton} className="composer__attach" />}
+        {!recording && <Button variant="ghost" size="sm" label="Attach" icon={<Plus size={17} />} onClick={attachMenu.fromButton} className="composer__attach" />}
         {topic && onUsage && !recording && !noting && <ComposerFacts topic={topic} running={running} onUsage={onUsage} onDetails={onDetails ?? onUsage} />}
         <span className="composer__gap" />
         {/* While Alt is held over an empty box: the key that reaches it from outside, or Esc that leaves it once inside. */}
@@ -516,35 +511,30 @@ export function Composer({
           </span>
         )}
         {/* With text typed while the turn runs: the key that queues it, beside Queue. */}
-        {!recording && queues && !queuing && !expanded && hintsOn && (
+        {!recording && queues && !expanded && hintsOn && (
           <span className="composer__hints composer__hints--queue">
             <HintChip keys={`${mod}+Enter`} />
           </span>
         )}
-        {/* Nothing typed: talk instead, live or as a voice note. Starting: voice waits until it has started. */}
-        {!recording && !queuing && !canSend && <VoiceModeButton topic={topic} />}
+        {/* Nothing typed: talk instead, live or as a voice note. */}
+        {!recording && !starting && !canSend && <VoiceModeButton topic={topic} />}
         {speaks && <VoiceButton recorder={recorder} onNote={sendNote} cancelling={cancelling} setCancelling={setCancelling} />}
         {/* While the turn runs with text typed: Queue beside Send. */}
         {queues && !recording && (
           <button
             type="button"
-            className={queuing ? "send-button queue-button" : "stop-button queue-button"}
+            className="stop-button queue-button"
             onClick={() => void enqueue()}
-            aria-label={queuing ? "Queue" : "Queue for after this turn"}
-            title={queuing ? "Sends it once the agent is ready (Enter)" : `Queue for after this turn (${mod}+Enter)`}
+            aria-label="Queue for after this turn"
+            title={`Queue for after this turn (${mod}+Enter)`}
           >
             <ListPlus size={17} />
           </button>
         )}
-        {/* At the end what ends the message or the turn: Send, or Stop while the turn runs with nothing typed (in the chat's menu too).
-            Starting: Queue alone; photos, files, and voice notes wait until it has started. */}
-        {recording || (queuing && queues) ? null : stops ? (
+        {/* At the end what ends the message or the turn: Send, or Stop while the turn runs with nothing typed (in the chat's menu too). */}
+        {recording ? null : stops ? (
           <button type="button" className="stop-button" onClick={() => void store.interruptAgent(topic!)} disabled={interrupting} aria-label="Stop" title="Stop: end the agent's turn">
             <Square size={13} fill="currentColor" />
-          </button>
-        ) : queuing ? (
-          <button type="button" className="send-button" disabled aria-label="Queue" title={attachments.length ? "Photos and files go once the agent is ready" : "Type a message to queue"}>
-            <ListPlus size={17} />
           </button>
         ) : canSend ? (
           <button

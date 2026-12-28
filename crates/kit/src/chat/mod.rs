@@ -11,7 +11,7 @@ mod log;
 mod messages;
 mod state;
 
-pub use held::Held;
+pub use held::{Held, STARTING};
 pub use messages::{Asking, last_active, named};
 pub(crate) use state::strip_nulls;
 pub use state::{
@@ -173,6 +173,10 @@ impl Chat {
                 if unsure && self.find_send(&client_id).is_some_and(taken) {
                     // It has arrived: only what became of it is not known yet.
                     self.update_local(&client_id, |m| (m.due, m.unheard) = (false, 0));
+                    return pass;
+                }
+                let starting = frame["reason"] == "starting";
+                if starting && self.hold_for_start(&client_id) {
                     return pass;
                 }
                 self.update_local(&client_id, |m| {

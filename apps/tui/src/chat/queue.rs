@@ -1,8 +1,8 @@
 //! The open chat's queue (`Q`), as the apps' queue dialog: what waits for
 //! the end of the agent's turn, in order. ↑ ↓ select, `e` edits in place
 //! (Enter keeps it, Esc not), `d` or Delete removes, `K` `J` (or Alt+↑ ↓)
-//! move, `c` clears, `r` resumes a queue a refused message stopped; the
-//! messages a restart dropped are queued again with `a` or let go with `x`.
+//! move, `c` clears, `r` resumes a paused queue, `a`
+//! sends again a message of which nobody knows whether it arrived.
 use super::model::Model;
 use crate::dialog::{FG, MUTED, YELLOW, heading};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -96,7 +96,7 @@ impl QueueDialog {
             KeyCode::Down | KeyCode::Char('j') => {
                 self.selected = crate::select::down(self.selected, items.len())
             }
-            KeyCode::Char('e') | KeyCode::Enter => {
+            KeyCode::Char('e') | KeyCode::Enter if !self.is_unconfirmed(model) => {
                 if let Some((id, text)) = items.get(self.selected) {
                     self.editing = Some((id.clone(), shown(text)));
                 }
@@ -120,27 +120,28 @@ impl QueueDialog {
                     model.change_queue(&self.topic, "resume", json!({}));
                 }
             }
-            KeyCode::Char('a') => model.restore_dropped(&self.topic, true),
-            KeyCode::Char('x') => model.restore_dropped(&self.topic, false),
+            KeyCode::Char('a') if self.is_unconfirmed(model) => {
+                model.change_queue(&self.topic, "again", json!({"id": selected}));
+            }
             _ => {}
         }
         true
     }
 
+    /// Whether nobody knows if the selected message arrived.
+    fn is_unconfirmed(&self, model: &Model) -> bool {
+        let queue = model.chat.state.queues.get(&self.topic);
+        let item = queue.and_then(|queue| queue.items.get(self.selected));
+        item.is_some_and(|item| item.unconfirmed == Some(true))
+    }
+
     pub(crate) fn draw(&self, frame: &mut Frame, model: &Model) {
         let queue = model.chat.state.queues.get(&self.topic);
-        let dropped = model
-            .chat
-            .state
-            .dropped
-            .get(&self.topic)
-            .cloned()
-            .unwrap_or_default();
         let items = queue.map(|q| q.items.as_slice()).unwrap_or_default();
         let mut lines: Vec<Line<'static>> = Vec::new();
         if queue.is_some_and(|q| q.paused) {
             lines.push(Line::styled(
-                "A queued message was refused, so the queue stopped. r resumes it.",
+                "The queue is paused. r resumes it.",
                 Style::default().fg(YELLOW),
             ));
         }
@@ -172,28 +173,19 @@ impl QueueDialog {
             } else {
                 Style::default().fg(FG)
             };
-            lines.push(Line::from(vec![lead, Span::styled(text, style)]));
-        }
-        if !dropped.is_empty() {
-            lines.push(Line::default());
-            lines.push(heading(
-                "Lost when Vendetta restarted. These were never sent.",
-            ));
-            for item in &dropped {
-                lines.push(Line::styled(
-                    format!("  {}", crate::dialog::one_line(&shown(&item.text))),
-                    Style::default().fg(MUTED),
-                ));
+            let mut spans = vec![lead, Span::styled(text, style)];
+            if item.unconfirmed == Some(true) {
+                let style = Style::default().fg(YELLOW);
+                spans.push(Span::styled(" · Not confirmed", style));
             }
-            lines.push(Line::styled(
-                "a queue them again · x discard",
-                Style::default().fg(MUTED),
-            ));
+            lines.push(Line::from(spans));
         }
         lines.push(Line::default());
         lines.push(Line::styled(
             if self.editing.is_some() {
                 "Enter keep · Esc cancel"
+            } else if self.is_unconfirmed(model) {
+                "↑↓ select · a send again · d remove · c clear · Esc close"
             } else {
                 "↑↓ select · e edit · d remove · K J move · c clear · Esc close"
             },

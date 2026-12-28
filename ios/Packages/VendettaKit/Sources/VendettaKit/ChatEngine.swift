@@ -18,7 +18,6 @@ public struct Changes: Equatable, Sendable {
     public var topics: Set<String> = []
     public var groups = false
     public var queues = false
-    public var dropped = false
     /// `ChatState.unplaced` changed.
     public var unplaced = false
     /// A chat's Progress changed.
@@ -34,13 +33,12 @@ public struct Changes: Equatable, Sendable {
 
     public init() {}
 
-    public var isEmpty: Bool { topics.isEmpty && !groups && !queues && !dropped && !unplaced && !progress && !list && !pins && chats.isEmpty && !projectFiles }
+    public var isEmpty: Bool { topics.isEmpty && !groups && !queues && !unplaced && !progress && !list && !pins && chats.isEmpty && !projectFiles }
 
     public mutating func formUnion(_ other: Changes) {
         topics.formUnion(other.topics)
         groups = groups || other.groups
         queues = queues || other.queues
-        dropped = dropped || other.dropped
         unplaced = unplaced || other.unplaced
         progress = progress || other.progress
         list = list || other.list
@@ -130,11 +128,6 @@ extension ChatState {
         if let progress = report.progress {
             self.progress = decoded(progress) ?? [:]
             changes.progress = true
-        }
-        if let dropped = report.dropped {
-            droppedQueues = Dictionary(
-                dropped.map { ($0.topic, $0.items.map { MessageQueue.Item(id: $0.id, text: $0.text) }) }, uniquingKeysWith: { $1 })
-            changes.dropped = true
         }
         if let unplaced = report.unplaced {
             let next = unplaced.flatMap { waiting in Pack.messages(waiting.message).map { Unplaced(chat: waiting.chat, message: $0) } }
@@ -392,7 +385,7 @@ extension ProjectGroup {
 extension MessageQueue {
     init(kit q: KitQueue) {
         self.init(
-            wire: WireQueue(topic: q.topic, items: q.items.map { WireQueueItem(id: $0.id, text: $0.text) }, sending: q.sending, paused: q.paused))
+            wire: WireQueue(topic: q.topic, items: q.items.map { WireQueueItem(id: $0.id, text: $0.text, unconfirmed: nil) }, sending: q.sending, paused: q.paused))
     }
 }
 

@@ -31,6 +31,7 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
     if let Some(sent) = super::inbox::take(control, name, &args)? {
         return Ok(serde_json::to_value(sent)?);
     }
+    ensure!(!args.after_turn, super::queue::NO_LOG);
     ensure!(args.recordings.is_empty(), NOT_HEARD);
     // However often it is given here, or tried again under its sender's id, it is one message.
     let mut message = Sending::of(args.request);

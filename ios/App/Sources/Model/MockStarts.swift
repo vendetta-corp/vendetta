@@ -143,7 +143,7 @@ extension MockSocket {
     }
 
     /// Ready: the first message accepted and read, the agent running its turn, then
-    /// idle with a reply; the queue goes on after that first turn.
+    /// idle with a reply.
     func startReady(_ id: String) {
         let manager = Self.starts[id]?["manager"] == true
         Self.starts[id] = nil
@@ -162,10 +162,6 @@ extension MockSocket {
             try? await Task.sleep(nanoseconds: UInt64(3 * Self.scale * 1_000_000_000))
             guard Self.startRuns[id] == run, !Self.deletedTopics.contains(id) else { return }
             self.emitMessage(topic: id, from: "agent", text: "On it. I'll start with the failing test and report back.")
-            for item in Self.queues.removeValue(forKey: id) ?? [] {
-                self.emitMessage(topic: id, from: "owner", text: item["text"]?.string ?? "", extra: ["receipt": "read"])
-            }
-            self.event(["type": "queue", "topic": .string(id), "items": [], "paused": false])
             Self.startStates[id] = "idle"
             if let topic = self.topicJSON(id) { self.event(["type": "topic", "topic": topic]) }
         }
@@ -187,12 +183,12 @@ extension MockSocket {
         playStart(topic, Self.steps("retried", manager: false))
     }
 
-    /// A send to a starting chat is refused: the composer queues instead.
+    /// A send to a starting chat is refused: the app keeps it until the agent is ready.
     /// Reading its terminal (`/read`) goes through, as the start may wait on it.
     func refusesWhileStarting(_ frame: JSON) -> Bool {
         guard let topic = frame["topic"].string, Self.starts[topic] != nil, frame["text"].string != "/read" else { return false }
         push(["type": "send_failed", "client_id": frame["client_id"], "reason": "starting",
-              "message": "The agent is still starting. Queue it, and it goes after the agent's first turn."])
+              "message": "The agent is still starting. Send it once that is ready."])
         return true
     }
 

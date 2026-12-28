@@ -338,6 +338,9 @@ pub struct Avatar {
 pub struct QueueItem {
     pub id: String,
     pub text: String,
+    /// It was on its way when its computer stopped, and may have arrived: `again` sends it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unconfirmed: Option<bool>,
 }
 
 /// An agent chat's messages waiting for the end of the agent's turn.
@@ -346,9 +349,9 @@ pub struct QueueItem {
 pub struct Queue {
     pub topic: String,
     pub items: Vec<QueueItem>,
-    /// The item handed to the agent whose turn is still going.
+    /// The item being handed to the agent now; not one of `items`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sending: Option<String>,
-    /// A refused message stopped the queue until the owner resumes it.
+    /// A Stop, a refused message or one that may have arrived stopped it until the owner resumes it.
     pub paused: bool,
 }

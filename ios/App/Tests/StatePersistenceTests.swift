@@ -264,32 +264,19 @@ extension AppModelTests {
         await model.session?.stop()
     }
 
-    /// Refused as its agent still starts, it is in the chat's queue: not in the chat too.
     func testARefusedMessageIsAsItWasRefusedThoughTheAppEndsAtOnce() async throws {
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
-        let queues = MockSocket.queues
-        defer {
-            MockSocket.starts["t-running"] = nil
-            MockSocket.queues = queues
-        }
-        MockSocket.starts["t-running"] = ["phase": "launching"]
-        for starting in [true, false] {
-            let topic = starting ? "t-running" : "t-pantry"
-            let text = starting ? "refused as it starts" : "refused as it is stopped"
-            model.send(text: text, topic: topic)
-            let client = try XCTUnwrap(model.state.messages[topic]?.last { $0.text == text }?.clientId)
-            // Saved with its chat as it goes.
-            model.flush()
-            let told = await wait { self.owned(model, client, in: topic).first?.delivery != .sending }
-            XCTAssertTrue(told)
-            XCTAssertEqual(sends(client).count, 1)
-            XCTAssertEqual(owned(ended(model), client, in: topic).map(\.error), starting ? [] : [MockSocket.sandboxStopped])
-        }
-        // It reaches the mock's queue before that is put back.
-        let queued = await wait { MockSocket.queues["t-running"]?.contains { $0["text"] == "refused as it starts" } == true }
-        XCTAssertTrue(queued)
+        let text = "refused as it is stopped"
+        model.send(text: text, topic: "t-pantry")
+        let client = try XCTUnwrap(model.state.messages["t-pantry"]?.last { $0.text == text }?.clientId)
+        // Saved with its chat as it goes.
+        model.flush()
+        let told = await wait { self.owned(model, client, in: "t-pantry").first?.delivery != .sending }
+        XCTAssertTrue(told)
+        XCTAssertEqual(sends(client).count, 1)
+        XCTAssertEqual(owned(ended(model), client, in: "t-pantry").map(\.error), [MockSocket.sandboxStopped])
         await model.session?.stop()
     }
 

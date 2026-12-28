@@ -274,21 +274,6 @@ extension AppModel {
         }
     }
 
-    /// Queues messages a server restart dropped again, or forgets them.
-    func restoreDropped(_ topic: String, queue again: Bool) {
-        var items: [MessageQueue.Item] = []
-        change { state in
-            let forgot = state.forgetDropped(topic)
-            items = forgot.items
-            return forgot.changes
-        }
-        scheduleSave()
-        guard again else { return }
-        Task {
-            for item in items { await queue("add", topic: topic, text: item.text) }
-        }
-    }
-
     // MARK: Push
 
 }

@@ -52,6 +52,8 @@ public struct QueuedCard: Codable, Equatable, Sendable, Identifiable {
         case sendNow = "send_now"
         /// `queue` edit on a queue card.
         case edit
+        /// `queue` again on a queue card nobody knows the fate of.
+        case again
         /// `queue` remove on a queue card, `press` with `n:cancel` on a harness card.
         case remove
     }

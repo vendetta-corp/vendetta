@@ -1419,37 +1419,25 @@ fn the_queue_shows_how_many_wait_and_q_edits_moves_and_removes_them() {
 fn a_stopped_queue_says_so_and_r_resumes_it() {
     let mut view = queued(1, true);
     let screen = drawn(&mut view, 120, 30).join("\n");
-    assert!(
-        screen.contains("Queue stopped: a queued message was refused · Q to resume"),
-        "{screen}"
-    );
+    assert!(screen.contains("Queue paused · Q to resume"), "{screen}");
     press(&mut view, KeyCode::Char('Q'));
     press(&mut view, KeyCode::Char('r'));
     assert_eq!(view.model.outbox.last().unwrap()["action"], "resume");
-    // What a restart dropped is queued again with a, or let go with x.
-    view.model.chat.state.dropped.insert(
-        "t1".into(),
-        vec![vendetta_app_wire::QueueItem {
-            id: "d1".into(),
-            text: "lost one".into(),
-        }],
-    );
+    // One nobody knows the fate of is sent again with a, never edited.
+    let mut queue = view.model.chat.state.queues["t1"].clone();
+    queue.items[0].unconfirmed = Some(true);
+    view.model.chat.state.queues.insert("t1".into(), queue);
     view.generation += 1;
-    press(&mut view, KeyCode::Esc);
     let screen = drawn(&mut view, 120, 30).join("\n");
-    assert!(
-        screen.contains("1 lost in a restart · Q opens the queue"),
-        "{screen}"
-    );
-    press(&mut view, KeyCode::Char('Q'));
+    assert!(screen.contains("later 1 · Not confirmed"), "{screen}");
     view.model.outbox.clear();
+    press(&mut view, KeyCode::Char('e'));
     press(&mut view, KeyCode::Char('a'));
     let frame = view.model.outbox.last().unwrap();
     assert_eq!(
-        (frame["action"].as_str(), frame["text"].as_str()),
-        (Some("add"), Some("lost one"))
+        (frame["action"].as_str(), frame["id"].as_str()),
+        (Some("again"), Some("q1"))
     );
-    assert!(!view.model.chat.state.dropped.contains_key("t1"));
 }
 
 #[test]

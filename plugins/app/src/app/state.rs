@@ -37,7 +37,7 @@ impl Event {
         };
     }
 
-    fn text(&self) -> Arc<String> {
+    pub(super) fn text(&self) -> Arc<String> {
         match self {
             Self::Plain(text) => text.clone(),
             Self::Packed { bytes, len } => {
@@ -401,7 +401,7 @@ impl State {
                 .collect(),
             messages: messages.into_iter().map(Cow::into_owned).collect(),
             root_read: self.persisted.root_read.to_string(),
-            queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
+            queues: self.queues(),
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
             joined,
@@ -474,7 +474,7 @@ impl State {
                 .collect(),
             messages,
             root_read: self.persisted.root_read.to_string(),
-            queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
+            queues: self.queues(),
             progress: self.snapshot_progress(),
             lines: self.chat_lines(),
             older: self.snapshot_older(),

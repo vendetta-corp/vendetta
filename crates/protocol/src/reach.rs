@@ -215,6 +215,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "cancel_prompt",
             "edit_prompt",
             "hear_prompt",
+            "queue_prompt",
         ],
     ),
     (Given(Owner), &["secret_decide"]),

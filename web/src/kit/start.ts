@@ -13,8 +13,6 @@ export interface StartView {
   spinner: boolean;
   /** Offer Retry (`agents retry {topic}`). */
   retry: boolean;
-  /** The composer adds to the chat's queue instead of sending. */
-  queues: boolean;
 }
 
 /** Where the agent will run, as its chat names it once it does, and the run that is, by whose mark it is drawn. */

@@ -388,14 +388,4 @@ export class MediaAndVoiceSlice {
     this.showToast(outcome.message, true);
     return false;
   }
-
-  /** Queues messages a server restart dropped again, or forgets them. */
-  async restoreDropped(this: AppStore, topic: string, again: boolean) {
-    const items = this.state.droppedQueues[topic] ?? [];
-    this.state = chat.forgetDropped(this.state, topic);
-    this.scheduleSave();
-    this.changed();
-    if (!again) return;
-    for (const item of items) await this.queue("add", topic, { text: item.text });
-  }
 }

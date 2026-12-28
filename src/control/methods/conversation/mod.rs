@@ -6,6 +6,7 @@ pub(in crate::control) mod inbox;
 pub(super) use hearing::unheard;
 mod interaction;
 pub(in crate::control::methods) mod prompts;
+mod queue;
 
 use super::*;
 use vendetta_protocol::rpc::conversation::{
@@ -46,6 +47,7 @@ pub(super) const METHODS: &[Method] = &[
     ("cancel_prompt", prompts::cancel_prompt),
     ("edit_prompt", inbox::edit_prompt),
     ("hear_prompt", hearing::hear_prompt),
+    ("queue_prompt", queue::queue_prompt),
     ("notify_reply", prompts::notify_reply),
     ("acknowledge_members", prompts::acknowledge_members),
     ("caller_identity", prompts::caller_identity),

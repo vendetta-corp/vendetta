@@ -569,21 +569,27 @@ fn a_confirmed_send_is_not_sent_again() {
     assert!(sent(&mut model).iter().all(|f| f["type"] != "send"));
 }
 
+/// It waits here, unwritten, until the agent is ready, then goes under the same ID.
 #[test]
-fn a_send_to_a_starting_agent_goes_to_its_queue() {
-    let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t3", "first", None, &[], &[]).unwrap();
-    sent(&mut model);
-    model.apply(Incoming::Frame(
-        json!({"type": "send_failed", "client_id": client,
-        "message": "It is starting", "reason": "starting"}),
-    ));
-    let out = sent(&mut model);
-    assert_eq!(out.len(), 1);
-    assert_eq!(out[0]["type"], "queue");
-    assert_eq!(out[0]["action"], "add");
-    assert_eq!(out[0]["text"], "first");
-    assert!(model.chat.find_local(&client).is_none());
+fn a_send_to_a_starting_agent_goes_once_it_is_ready() {
+    let frames = fixture("sync.json");
+    let mut model = online(&frames[..1]);
+    let mut topic = frames[0]["topics"].as_array().unwrap()[0].clone();
+    let id = topic["id"].as_str().unwrap().to_owned();
+    let mut starting = |start: Value, model: &mut Model| {
+        topic["start"] = start;
+        let seq = model.chat.state.seq + 1;
+        let event = json!({"type": "topic", "seq": seq, "topic": topic});
+        model.apply(Incoming::Frame(event));
+        sent(model)
+    };
+    starting(json!({"phase": "launching", "since_ms": 1}), &mut model);
+    let client = model.send(&id, "first", None, &[], &[]).unwrap();
+    assert_eq!(sent(&mut model), Vec::<Value>::new());
+    let out = starting(Value::Null, &mut model);
+    let sends: Vec<_> = out.iter().filter(|f| f["type"] == "send").collect();
+    assert_eq!(sends.len(), 1);
+    assert_eq!(sends[0]["client_id"], client);
 }
 
 #[test]
@@ -709,6 +715,7 @@ fn passed_frames_settle_requests_and_say_what_failed() {
         "ok": false, "message": "Queue full"}),
     ));
     assert_eq!(model.toast, Some(("Queue full".into(), true)));
+    assert_eq!(model.returned, [("t1".to_owned(), "later".to_owned())]);
     // A hub that can't list tasks says nothing.
     model.toast = None;
     model.apply(Incoming::Frame(json!({"type": "error", "code": "request",

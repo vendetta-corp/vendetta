@@ -30,6 +30,8 @@ pub enum Action {
     SendNow,
     /// Change its text: `queue {action: "edit", id, text}` on a `Queue` card.
     Edit,
+    /// Queue it once more, as nobody knows whether it arrived: `queue {action: "again", id}` on a `Queue` card.
+    Again,
     /// Take it back, never sent: `queue {action: "remove", id}` on a `Queue` card, `press` with [`CANCEL`] on a `Harness` card.
     Remove,
 }
@@ -44,7 +46,7 @@ pub struct Card {
     pub waits: Waits,
     /// A queue item handed to the agent, whose turn is still going.
     pub sending: bool,
-    /// What it waits for, in place of "Queued", where Vendetta knows it.
+    /// What it waits for, or that nobody knows whether it arrived, in place of "Queued", where Vendetta knows it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub actions: Vec<Action>,
@@ -54,21 +56,16 @@ pub struct Card {
 #[serde(rename_all = "camelCase")]
 pub struct Queued {
     pub cards: Vec<Card>,
-    /// A refused message stopped the queue: Resume (`queue {action: "resume"}`) goes on.
+    /// Stop, a refusal, or a message not confirmed paused the queue: Resume (`queue {action: "resume"}`) goes on.
     pub paused: bool,
 }
 
-/// What waits, in words: `items` in the queue, `dropped` that a restart lost.
-pub fn summary(items: u32, paused: bool, dropped: u32) -> String {
-    let waits = match items {
-        0 if dropped > 0 => return format!("{dropped} queued lost in a restart"),
+/// What waits in the queue, in words.
+pub fn summary(items: u32, paused: bool) -> String {
+    match items {
         0 if !paused => "Sending the last queued message".to_owned(),
         _ if paused => format!("Queue paused, {items}"),
         _ => format!("{items} queued"),
-    };
-    match dropped {
-        0 => waits,
-        lost => format!("{waits} \u{b7} {lost} lost in a restart"),
     }
 }
 
@@ -111,17 +108,18 @@ pub fn cards(
         paused = queue.paused;
         cards.extend(queue.items.iter().map(|item| {
             let sending = queue.sending.as_deref() == Some(item.id.as_str());
+            let unconfirmed = item.unconfirmed == Some(true);
             Card {
                 id: item.id.clone(),
                 text: shown_text(&item.text),
                 waits: Waits::Queue,
                 sending,
-                reason: None,
+                reason: unconfirmed.then(|| "Not confirmed".to_owned()),
                 // The agent has the one it is sending.
-                actions: if sending {
-                    Vec::new()
-                } else {
-                    vec![Action::Edit, Action::Remove]
+                actions: match (sending, unconfirmed) {
+                    (true, _) => Vec::new(),
+                    (_, true) => vec![Action::Again, Action::Remove],
+                    _ => vec![Action::Edit, Action::Remove],
                 },
             }
         }));
@@ -153,10 +151,17 @@ mod tests {
                 wire::QueueItem {
                     id: "q1".into(),
                     text: "one".into(),
+                    unconfirmed: None,
                 },
                 wire::QueueItem {
                     id: "q2".into(),
                     text: "two".into(),
+                    unconfirmed: None,
+                },
+                wire::QueueItem {
+                    id: "q3".into(),
+                    text: "three".into(),
+                    unconfirmed: Some(true),
                 },
             ],
             sending: Some("q1".into()),
@@ -166,19 +171,9 @@ mod tests {
 
     #[test]
     fn what_waits_is_said_in_words() {
-        assert_eq!(summary(2, false, 0), "2 queued");
-        assert_eq!(summary(2, true, 0), "Queue paused, 2");
-        assert_eq!(summary(0, true, 3), "3 queued lost in a restart");
-        assert_eq!(
-            summary(1, false, 3),
-            "1 queued \u{b7} 3 lost in a restart",
-            "what still waits comes first"
-        );
-        assert_eq!(
-            summary(2, true, 1),
-            "Queue paused, 2 \u{b7} 1 lost in a restart"
-        );
-        assert_eq!(summary(0, false, 0), "Sending the last queued message");
+        assert_eq!(summary(2, false), "2 queued");
+        assert_eq!(summary(2, true), "Queue paused, 2");
+        assert_eq!(summary(0, false), "Sending the last queued message");
     }
 
     #[test]
@@ -228,11 +223,14 @@ mod tests {
             vec![
                 ("1", Waits::Harness),
                 ("q1", Waits::Queue),
-                ("q2", Waits::Queue)
+                ("q2", Waits::Queue),
+                ("q3", Waits::Queue)
             ]
         );
         assert!(queued.cards[1].sending && queued.cards[1].actions.is_empty());
         assert_eq!(queued.cards[2].actions, vec![Action::Edit, Action::Remove]);
+        assert_eq!(queued.cards[3].actions, vec![Action::Again, Action::Remove]);
+        assert_eq!(queued.cards[3].reason.as_deref(), Some("Not confirmed"));
         assert!(queued.paused);
     }
 }

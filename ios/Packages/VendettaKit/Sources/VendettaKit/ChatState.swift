@@ -224,9 +224,6 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var device: String?
     /// Messages queued per agent chat for after the agent's turn, as the server holds them.
     public internal(set) var queues: [String: MessageQueue] = [:]
-    /// Queued messages a server restart dropped before they were sent, kept so
-    /// the owner can choose to queue them again.
-    public internal(set) var droppedQueues: [String: [MessageQueue.Item]] = [:]
     /// The owner's messages no server confirmed whose chat this one doesn't list, oldest first: no chat shows them.
     public internal(set) var unplaced: [Unplaced] = []
     /// Each chat's Progress, by topic, while its agent has a plan.
@@ -254,7 +251,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             && a.narrationRewrite == b.narrationRewrite && a.transcription == b.transcription
             && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
             && a.progress == b.progress
-            && a.droppedQueues == b.droppedQueues && a.unplaced == b.unplaced && a.projectFiles == b.projectFiles && a.admin == b.admin
+            && a.unplaced == b.unplaced && a.projectFiles == b.projectFiles && a.admin == b.admin
             && a.awaitingCopies == b.awaitingCopies && a.list == b.list && a.pins == b.pins
     }
 
@@ -436,12 +433,6 @@ public struct ChatState: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func discard(clientId: String) -> Changes {
         take(own().discard(clientId: clientId))
-    }
-
-    /// Forgets the queued messages a server restart dropped from a chat, and returns them.
-    public mutating func forgetDropped(_ topic: String) -> (items: [MessageQueue.Item], changes: Changes) {
-        let items = droppedQueues[topic] ?? []
-        return (items, take(own().forgetDropped(topic: topic)))
     }
 
     /// Asks for the chat's messages before the oldest held, as the owner
@@ -725,7 +716,7 @@ public struct MessageQueue: Codable, Equatable, Sendable {
     public var items: [Item]
     /// The item handed to the agent whose turn is still going.
     public var sending: String?
-    /// A refused message stopped the queue until the owner resumes it.
+    /// It waits until the owner resumes it.
     public var paused: Bool
 
     init(wire: WireQueue) {

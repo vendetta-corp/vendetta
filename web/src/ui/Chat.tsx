@@ -51,8 +51,7 @@ export { Reader };
 export function Chat({ topic, inspector, inspectorRoom = inspector, command, beside }: { topic?: string; inspector: boolean; inspectorRoom?: boolean; command?: "column"; beside?: { onClose?: () => void } }) {
   const state = useApp((s) => s.view);
   const info = topic ? state.topics[topic] : undefined;
-  // Its start until the agent is ready; a chat Create replied with that has not arrived yet starts as one.
-  const startView = useStartView(info?.start);
+  // A chat Create replied with that has not arrived yet starts as one.
   const awaited = useApp((s) => !!topic && !info && s.opening.has(topic));
   const opened = useMemo((): Wire.Start => ({ phase: "launching", since_ms: Date.now() }), [topic, awaited]);
   const opening = useStartView(awaited ? opened : undefined);
@@ -539,7 +538,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               setReplyTo={setReplyTo}
               progressReply={progressReply}
               running={running}
-              queuing={!!startView?.queues}
               pending={pending}
               clearPending={clearPending}
               onUsage={openUsage}

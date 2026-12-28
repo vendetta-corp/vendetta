@@ -201,6 +201,7 @@ fn sync() -> Value {
                     items: vec![QueueItem {
                         id: "q1".into(),
                         text: "after this".into(),
+                        unconfirmed: None,
                     }],
                     sending: None,
                     paused: false,

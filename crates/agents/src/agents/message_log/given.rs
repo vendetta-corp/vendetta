@@ -482,15 +482,21 @@ impl Keeper {
                 // no inbox, only marked this one, or gave it in a row of its own.
                 if kept.as_ref().is_some_and(|kept| kept.to.is_none()) {
                     let own = self.log().sent(&given_source(&request))?;
-                    let went = own.is_some_and(|own| {
-                        !matches!(own.state, Some(State::Waiting | State::Refused))
-                    });
+                    // One of the queue may have been handed on, and is not again by itself.
+                    let queued = kept.is_some_and(|kept| kept.after_turn.is_some());
+                    let went = queued
+                        || own.is_some_and(|own| {
+                            !matches!(own.state, Some(State::Waiting | State::Refused))
+                        });
                     let to = if went {
                         State::MayHaveArrived
                     } else {
                         State::Waiting
                     };
                     self.log().settle(&chat.id, row.key, to, None)?;
+                    if queued {
+                        inbox::pause_in(&mut self.log(), &chat.id, true)?;
+                    }
                     continue;
                 }
                 let id = attempt_of(row.data.as_deref()).unwrap_or_else(|| request.clone());

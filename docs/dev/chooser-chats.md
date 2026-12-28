@@ -10,7 +10,7 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 - Every linked worker's chat takes the same input.
 - An unreachable worker's chat (`Model::unreachable`, from the kit's `Endpoints`) is read-only: `unreachable_note`, no buttons, Ctrl+X, queue, own-message or plugin actions.
 - With nothing to connect to, Chats retries every 5 s and on Ctrl+r, and says why in plain words, no codes.
-- A send shows at once and goes at each connection until the kit sees it arrive (`chat/held.rs`). Of other requests only stop and interrupt are asked again; the rest settle as uncertain. A send to a starting agent goes to its queue. Attachments cannot be queued. A computer left for another keeps its `ChatView` (`App::chats_left`) and sends when chosen again.
+- A send shows at once and goes at each connection until the kit sees it arrive (`chat/held.rs`). Of other requests only stop, interrupt and queue changes are asked again; the rest settle as uncertain. A send to a starting agent waits here until it is ready; a refused queue `add` puts its text back in the message box. Attachments cannot be queued. A computer left for another keeps its `ChatView` (`App::chats_left`) and sends when chosen again.
 - A failed history read says so with Ctrl+R Retry (`retry_history`) above any messages, never an empty chat.
 - The open chat is read only while looked at (`presence.rs`). Long chats draw the newest window; older messages are asked for past the top, or as a chat holding none opens (`ask_newest`).
 - A chat with `log` draws its rows and what came live (`model/live.rs`), asking only while on screen.

@@ -165,11 +165,6 @@ export function discard(state: ChatState, clientId: string): ChatState {
   return call(state, (e) => e.discard(clientId))[0];
 }
 
-/** Forgets the queued messages a server restart dropped from a chat. */
-export function forgetDropped(state: ChatState, topic: string): ChatState {
-  return call(state, (e) => e.forgetDropped(topic))[0];
-}
-
 export function displayName(state: ChatState, topic?: string): string {
   return (topic && state.topics[topic]?.title) || "Vendetta";
 }

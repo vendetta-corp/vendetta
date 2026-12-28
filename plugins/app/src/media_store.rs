@@ -306,7 +306,7 @@ fn extension(mime: &str) -> &'static str {
 
 use vendetta_protocol::now_ms_i64 as now_ms;
 
-fn hex(digest: &[u8]) -> String {
+pub(crate) fn hex(digest: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

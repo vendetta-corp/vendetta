@@ -53,8 +53,8 @@ export interface QueuedCard {
   sending: boolean;
   /** What it waits for, in place of "Queued", where Vendetta knows it. */
   reason?: string;
-  /** "send_now": `press` n:now; "edit": `queue` edit; "remove": `queue` remove, or `press` n:cancel on a harness card. */
-  actions: ("send_now" | "edit" | "remove")[];
+  /** "send_now": `press` n:now; "edit": `queue` edit; "again": `queue` again, of one nobody knows the fate of; "remove": `queue` remove, or `press` n:cancel on a harness card. */
+  actions: ("send_now" | "edit" | "again" | "remove")[];
 }
 
 /** The cards of a chat's message box: waiting messages, then its queue; `paused` when a refused message stopped the queue. */
@@ -64,7 +64,7 @@ export function queued(state: ChatState, topic: string | undefined, running: boo
 }
 
 /** What waits to be sent, in words: "2 queued", "Queue paused, 2" (`queued::summary`). */
-export const queueSummary = (items: number, paused = false, dropped = 0): string => kit.queueSummary(items, paused, dropped);
+export const queueSummary = (items: number, paused = false): string => kit.queueSummary(items, paused);
 
 /** The plan as one line: done of total, the step in hand, and the fill (`plan_bar::PlanBar`); none without a plan. */
 export interface PlanBar {
