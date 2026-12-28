@@ -4169,15 +4169,55 @@ extension AppModelTests {
         model.discard(model.unplaced[1].message)
         model.place(model.unplaced[0].message, in: "t-thinking")
         XCTAssertTrue(model.unplaced.isEmpty)
-        let put = try XCTUnwrap(self.owned(model, "c-put", in: "t-thinking").first)
+        // A new message there: the coordinator took the old ID in the other chat, and would only say so again.
+        MockSocket.taken["c-put"] = "9000"
+        defer { MockSocket.taken["c-put"] = nil }
+        let put = try XCTUnwrap(model.state.messages["t-thinking"]?.first { $0.text == "to put in a chat" })
+        let next = try XCTUnwrap(put.clientId)
+        XCTAssertNotEqual(next, "c-put")
         XCTAssertEqual(put.delivery, .failed)
         XCTAssertTrue(model.mayRunTwice(put), "asks first")
         XCTAssertEqual(all(), 0, "still none")
         model.resend(put)
-        let went = await wait { self.owned(model, "c-put", in: "t-thinking").first?.delivery == .accepted }
+        let went = await wait { self.owned(model, next, in: "t-thinking").first?.delivery == .accepted }
         XCTAssertTrue(went)
-        XCTAssertEqual(all(), 1)
-        XCTAssertEqual(sends("c-put").first?["topic"], "t-thinking")
+        XCTAssertEqual(all(), 0, "not under its old ID")
+        XCTAssertEqual(sends(next).map { $0["topic"] }, ["t-thinking"])
+    }
+
+    /// The notice of messages whose chat isn't listed is there again after the app restarts, and one put in a chat
+    /// goes with its files.
+    func testMessagesLeftOverShowAfterARelaunchAndGoWithTheirFiles() async throws {
+        var left = ChatState()
+        _ = left.apply([
+            "type": "snapshot", "epoch": "mock", "seq": 1, "groups": [],
+            "topics": [MockSocket.topic("t-gone", "Plan", "idle", group: "g-mux")], "messages": [],
+        ])
+        let photo = Blob(id: "local-c-photo-0", mime: "image/png", size: 5)
+        left.addOutgoing(clientId: "c-photo", topic: "t-gone", kind: .image, text: "Look", blobs: [photo])
+        left.wentTo(clientId: "c-photo")
+        left.failUnconfirmed()
+        _ = left.apply(["type": "snapshot", "epoch": "mock", "seq": 2, "groups": [], "topics": [], "messages": []])
+        XCTAssertEqual(left.unplaced.count, 1)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        StatePersistence(url: directory.appendingPathComponent("state.json")).saveNow(left)
+
+        let model = model()
+        model.start()
+        let shown = await wait { model.unplaced.map(\.message.text) == ["Look"] && model.isOnline && model.synced }
+        XCTAssertTrue(shown)
+        model.blobs.store(id: photo.id, data: Data("photo".utf8), mime: photo.mime, keep: true)
+        MockSocket.taken["c-photo"] = "9001"
+        defer { MockSocket.taken["c-photo"] = nil }
+        model.place(model.unplaced[0].message, in: "t-thinking")
+        let put = try XCTUnwrap(model.state.messages["t-thinking"]?.first { $0.text == "Look" })
+        XCTAssertFalse(model.blobs.has(photo.id))
+        XCTAssertTrue(model.mayRunTwice(put), "asks first")
+        model.resend(put)
+        let next = try XCTUnwrap(put.clientId)
+        let went = await wait { self.sends(next).count == 1 }
+        XCTAssertTrue(went)
+        XCTAssertEqual(sends(next).first?["attachments"].array?.first?["data"].string, Data("photo".utf8).base64EncodedString())
     }
 
     /// Marks sent from a page as its server went go once more to it, under the same ID, and the page hears they arrived.

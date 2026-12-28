@@ -711,6 +711,13 @@ final class ComputersTests: XCTestCase {
             model.send(text: text, topic: "t-running")
             await until("it went, and its link dropped") { self.sends(text) == 1 && !model.isOnline }
             let client = message(model, text)?.clientId
+            // A blip is nothing to say.
+            var blinked = false
+            await until("back") {
+                blinked = blinked || computers.unreached != nil
+                return model.isOnline
+            }
+            XCTAssertFalse(blinked)
             MockFleet.setDown(true)
             await until("it says so") { computers.unreached == "Can't reach Coordinator. Choose another" }
             // Through every try.

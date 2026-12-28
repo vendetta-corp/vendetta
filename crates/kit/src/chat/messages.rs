@@ -2,8 +2,8 @@
 
 use super::Chat;
 use super::state::{
-    Changes, FORMAT, MAX_MESSAGES, PAIRED, State, UNCONFIRMED, Unplaced, delivery, key, later,
-    reason, sent, sort_key,
+    Changes, FORMAT, MAX_MESSAGES, PAIRED, PLACED, State, UNCONFIRMED, Unplaced, delivery, key,
+    later, reason, sent, sort_key,
 };
 use crate::models::{AgentState, Delivery, Message, Sender, Topic};
 use serde_json::Value;
@@ -114,8 +114,10 @@ impl Chat {
     }
 
     /// Puts one of those (`unplaced`) in the chat the owner picked, where it
-    /// waits as it did: nothing is sent. What it replied to is of the other chat.
-    pub fn place(&mut self, client_id: &str, topic: &str) {
+    /// waits as it did: nothing is sent. What it replied to is of the other chat. It is a new message
+    /// there, `new_id`, its files' local names with it: a server that knows the old ID would answer
+    /// with what it did in the other chat, and run nothing in this one.
+    pub fn place(&mut self, client_id: &str, topic: &str, new_id: &str) {
         let own = |m: &Message| m.is_unconfirmed() && m.client_id.as_deref() == Some(client_id);
         let mut placed = Vec::new();
         for held in self.state.unclaimed.values_mut() {
@@ -126,6 +128,17 @@ impl Chat {
         }
         for message in &mut placed {
             message.reply_to = None;
+            message.id = format!("local-{new_id}");
+            message.client_id = Some(new_id.to_owned());
+            let old = format!("local-{client_id}-");
+            for blob in &mut message.blobs {
+                if let Some(rest) = blob.id.strip_prefix(&old) {
+                    blob.id = format!("local-{new_id}-{rest}");
+                }
+            }
+            if !message.went_to.is_empty() || message.error.as_deref() == Some(UNCONFIRMED) {
+                message.went_to = vec![PLACED.to_owned()];
+            }
         }
         self.changes.unplaced = true;
         self.upsert_all(retopic(placed, topic).collect());

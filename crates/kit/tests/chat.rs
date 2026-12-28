@@ -472,9 +472,13 @@ fn messages_whose_chat_the_server_does_not_list_are_never_out_of_sight() {
     // Put in another chat, it waits there as it did.
     let mut placed = Chat::new();
     assert!(placed.load_meta(&later.save_meta()));
-    placed.place("c1", "t2");
+    // As a new message: under its old ID a server that ran it would only say so again.
+    placed.place("c1", "t2", "c2");
     assert_eq!(waiting(&placed), []);
-    let message = placed.find_local("c1").unwrap();
+    assert!(placed.find_local("c1").is_none());
+    let message = placed.find_local("c2").unwrap();
+    assert_eq!(message.id, "local-c2");
+    assert!(message.may_run_twice(), "it may have run in the other chat");
     assert_eq!(message.topic.as_deref(), Some("t2"));
     assert_eq!(message.error.as_deref(), Some("Not confirmed"));
     let message = claimed(later);

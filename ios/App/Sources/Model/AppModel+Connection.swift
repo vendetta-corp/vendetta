@@ -45,6 +45,7 @@ extension AppModel {
     /// Connects to the computer the owner chose, and stays with it.
     func hold(_ computer: Computer) {
         if session != nil { linkChanged(.idle) }
+        (misses, wasOnline) = (0, false)
         chosen = computer
         session.map { session in Task { await session.stop() } }
         session = nil
@@ -285,6 +286,7 @@ extension AppModel {
         server = nil
         hasCredentials = false
         link = .idle
+        (misses, wasOnline) = (0, false)
         path = []
         stacks = [:]
         homeCovered = false
@@ -460,11 +462,15 @@ extension AppModel {
     }
 
     private func linkChanged(_ state: LinkState) {
+        // A wait counts down through many states: it is one try missed.
+        if case .waiting = state { if case .waiting = link {} else { misses += 1 } }
         link = state
         switch state {
-        case .waiting: missed = ""
+        // One that was online may only have blinked.
+        case .waiting: if misses > (wasOnline ? 1 : 0) { missed = "" }
         case .refused(_, let message): missed = message
-        case .online, .idle: missed = nil
+        case .online: (missed, misses, wasOnline) = (nil, 0, true)
+        case .idle: missed = nil
         case .connecting: break
         }
         if state != .online {
