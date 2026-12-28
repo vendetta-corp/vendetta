@@ -240,6 +240,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "list_history" => listing(control, &link, name, args, "entries", true).map(Some),
         "list_sandboxes" => sandboxes(control, &link, args).map(Some),
         "overview" => overview(control, &link, args).map(Some),
+        "harness_limits" => limits(control, &link, args).map(Some),
         "project_files" => {
             let mut listing = control.call_inner(name, args.clone())?;
             let added = files_elsewhere(fleet(&link, name, &json!({}))).into_iter();
@@ -1259,6 +1260,24 @@ fn listing(
         sort_history(&mut listing);
     }
     Ok(listing)
+}
+
+/// `harness_limits` with the other workers' beside this one's: none of one that
+/// is away, older, or without the harness. Only what the types hold goes on.
+fn limits(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+    use vendetta_protocol::rpc::control::{LimitsHere, WorkerLimits};
+    const METHOD: &str = "harness_limits";
+    let mut here: LimitsHere = serde_json::from_value(control.call_inner(METHOD, args.clone())?)?;
+    here.name = vendetta_projects::projects::registry::me();
+    here.workers = fleet(link, METHOD, args)
+        .into_iter()
+        .filter_map(|(id, name, result)| {
+            let there: LimitsHere = serde_json::from_value(result).ok()?;
+            let limits = there.limits?;
+            Some(WorkerLimits { id, name, limits })
+        })
+        .collect();
+    Ok(serde_json::to_value(here)?)
 }
 
 /// The other workers' entries of `method`'s `list`, as this worker lists

@@ -1,20 +1,22 @@
-//! Data collection for the Usage plugin: reads worker state (`harnesses`,
-//! `harness_call`, `list_agents`, `agent_info` for distinct login probes, and
+//! Data collection for the Usage plugin: reads worker state (`harness_limits`,
+//! `list_agents`, `agent_info` for distinct login probes, and
 //! `people_overview` only when a login belongs to a person) alongside local
 //! non-secret caches (`.claude.json`, `omp-limits.json`). Never reads, stores,
 //! or prints tokens, credentials, email addresses, or prompts.
 
 mod accounts;
+mod agy;
 mod caches;
 #[cfg(test)]
 mod tests;
 
 pub use accounts::merge_local_caches;
+pub use agy::logins as agy_logins;
 
 use crate::format;
 use crate::model::{
-    AccountKey, AccountSource, AgyTier, AgyUsage, CodexUsage, LimitWindow, OmpAccount, SourceState,
-    UsageSnapshot,
+    AccountKey, AccountSource, AgyReading, AgyTier, AgyUsage, CodexUsage, LimitWindow, OmpAccount,
+    SourceState, UsageSnapshot,
 };
 use accounts::{
     AccountReading, add_harness, group_claude_accounts, merge_plan, merge_standalone_omp,
@@ -28,7 +30,10 @@ use std::{
 };
 use vendetta_protocol_rt::Client;
 
+const ANTIGRAVITY: &str = "Antigravity";
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+/// The coordinator waits up to 20 s for the other computers.
+const FLEET_CALL_TIMEOUT: Duration = Duration::from_secs(25);
 const INFO_CALL_TIMEOUT: Duration = Duration::from_secs(4);
 const INFO_BUDGET: Duration = Duration::from_secs(12);
 const MAX_LOGIN_PROBES: usize = 12;
@@ -71,9 +76,37 @@ pub struct CollectorState {
     live_info: HashMap<String, Value>,
     agents_json: Value,
     people_overview: Option<Value>,
-    pub agy_running: bool,
-    pub agy_limits: Vec<LimitWindow>,
+    /// This computer's name, and what its agy read; none when it runs no agy.
+    computer: String,
+    agy_limits: Option<Vec<LimitWindow>>,
+    agy_elsewhere: Vec<AgyReading>,
     pub default_claude_source: Option<AccountSource>,
+}
+
+impl CollectorState {
+    /// Some computer runs agy and has read no limits yet: it answers what it
+    /// has and reads them meanwhile.
+    pub fn agy_awaited(&self) -> bool {
+        let elsewhere = self.agy_elsewhere.iter().map(|reading| &reading.limits);
+        (self.agy_limits.iter().chain(elsewhere)).any(Vec::is_empty)
+    }
+
+    /// Takes `harness_limits`' answer: this computer's and the others'.
+    fn take_agy(&mut self, answer: &Value, now_ms: i64) {
+        let name = |value: &Value| value["name"].as_str().and_then(|name| one_line(name, 64));
+        self.computer = name(answer).unwrap_or_default();
+        self.agy_limits =
+            (answer["limits"].is_array()).then(|| parse_limits(&answer["limits"], now_ms));
+        self.agy_elsewhere = (answer["workers"].as_array().into_iter().flatten())
+            .filter_map(|worker| {
+                Some(AgyReading {
+                    computer: name(worker)?,
+                    harness: ANTIGRAVITY.to_owned(),
+                    limits: parse_limits(&worker["limits"], now_ms),
+                })
+            })
+            .collect();
+    }
 }
 
 /// One-line sanitized string bounded to `max` chars.
@@ -114,6 +147,11 @@ fn agy_from_limits(limits: Vec<LimitWindow>, harnesses: Vec<String>) -> AgyUsage
     }
 }
 
+/// The other computer an agent runs on.
+fn computer_of(entry: &Value) -> Option<&str> {
+    entry["worker"].as_str().filter(|name| !name.is_empty())
+}
+
 fn info_cache_key<'a>(conv_key: &'a str, live_id: Option<&'a str>) -> &'a str {
     if !conv_key.is_empty() {
         conv_key
@@ -144,18 +182,6 @@ pub fn collect(
     scope: CollectScope,
     now_ms: i64,
 ) -> UsageSnapshot {
-    if scope.harnesses
-        && let Ok(listed) = client.call_timeout("harnesses", json!({}), CALL_TIMEOUT)
-    {
-        state.agy_running = listed["harnesses"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|h| h["id"] == "agy" && h["running"] == true);
-        if !state.agy_running {
-            state.agy_limits.clear();
-        }
-    }
     if scope.agents
         && let Ok(v) = client.call_timeout("list_agents", json!({}), CALL_TIMEOUT)
     {
@@ -178,33 +204,26 @@ pub fn collect(
             _ => state.default_claude_source,
         };
     }
-    if state.agy_running
-        && (scope.agy_quota || scope.harnesses || scope.agents)
+    if (scope.agy_quota || scope.harnesses)
         && let Ok(answer) = client.call_timeout(
-            "harness_call",
-            json!({
-                "harness": "agy",
-                "request": {
-                    "method": "live_limits",
-                    "params": {"current": {"plan": null, "limits": []}, "config": null, "readings": []}
-                }
-            }),
-            CALL_TIMEOUT,
+            "harness_limits",
+            json!({"harness": "agy"}),
+            FLEET_CALL_TIMEOUT,
         )
     {
-        state.agy_limits = parse_limits(&answer["limits"], now_ms);
+        state.take_agy(&answer, now_ms);
     }
-    state
-        .agy_limits
-        .retain(|l| l.resets_at_ms.is_none_or(|r| r > now_ms));
+    let elsewhere = state.agy_elsewhere.iter_mut();
+    for limits in (state.agy_limits.iter_mut()).chain(elsewhere.map(|reading| &mut reading.limits))
+    {
+        limits.retain(|l| l.resets_at_ms.is_none_or(|r| r > now_ms));
+    }
 
     let mut next_live_info = HashMap::new();
-    let agy_harnesses = if state.agy_limits.is_empty() {
-        Vec::new()
-    } else {
-        vec!["Antigravity".to_owned()]
-    };
-    let agy = agy_from_limits(state.agy_limits.clone(), agy_harnesses);
+    let agy = agy_from_limits(
+        state.agy_limits.clone().unwrap_or_default(),
+        vec![ANTIGRAVITY.to_owned()],
+    );
     let (mut snapshot, host_omp_claude_source) = {
         let agents_json = &state.agents_json;
         let people_overview = state.people_overview.as_ref();
@@ -238,6 +257,11 @@ pub fn collect(
     if scope.agents {
         state.live_info = next_live_info;
     }
+    snapshot.computer.clone_from(&state.computer);
+    // Each harness's own reading before what its omp says of the same login.
+    let read = state.agy_elsewhere.iter();
+    let read = read.filter(|reading| !reading.limits.is_empty()).cloned();
+    snapshot.agy_elsewhere.splice(0..0, read);
 
     // Local non-secret cache fallbacks merged into the same login cards.
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -294,7 +318,8 @@ fn assemble_inner(
         if !matches!(provider, "claude" | "codex" | "omp" | "agy") {
             continue;
         }
-        if provider == "agy" && !agy.tiers.is_empty() {
+        // `harness_limits` says it of every computer.
+        if provider == "agy" && (!agy.tiers.is_empty() || computer_of(entry).is_some()) {
             continue;
         }
         let person = entry["person"]
@@ -325,6 +350,7 @@ fn assemble_inner(
     let mut claude_readings: Vec<AccountReading> = Vec::new();
     let mut codex = CodexUsage::default();
     let mut agy_fallback_limits: Vec<LimitWindow> = Vec::new();
+    let mut agy_elsewhere: Vec<AgyReading> = Vec::new();
     let mut omp_accounts: Vec<OmpAccount> = Vec::new();
     let mut host_omp_claude_source: Option<AccountSource> = None;
 
@@ -410,6 +436,14 @@ fn assemble_inner(
                 &mut codex.harnesses,
                 if provider == "omp" { "omp" } else { "Codex" },
             );
+        } else if is_agy && let Some(computer) = computer_of(entry) {
+            if !limits.is_empty() {
+                agy_elsewhere.push(AgyReading {
+                    computer: computer.to_owned(),
+                    harness: "omp".to_owned(),
+                    limits,
+                });
+            }
         } else if is_agy && (!limits.is_empty() || plan.is_some()) {
             add_harness(
                 &mut agy.harnesses,
@@ -449,6 +483,8 @@ fn assemble_inner(
             as_of_ms: now_ms,
             claude_accounts,
             agy,
+            computer: String::new(),
+            agy_elsewhere,
             codex,
             omp_accounts,
         },

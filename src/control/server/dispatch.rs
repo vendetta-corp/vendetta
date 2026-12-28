@@ -162,7 +162,10 @@ pub(super) fn try_handle(
         })(),
         // A refusal answers the call; the connection keeps serving.
         "ui_page" => (|| -> Result<Value> {
-            let args: vendetta_protocol::rpc::ui::UiPage = serde_json::from_value(params)?;
+            let mut args: vendetta_protocol::rpc::ui::UiPage = serde_json::from_value(params)?;
+            if control.own_alone() {
+                args.page = vendetta_plugins::ui::own_page(&args.plugin, args.page);
+            }
             let (plugin, page) = (args.plugin.as_str(), args.page.as_str());
             // A page built again on each whole read: ask, and wait for
             // the plugin to set it once more.

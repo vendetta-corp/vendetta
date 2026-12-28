@@ -94,9 +94,16 @@ impl Default for SharedState {
 }
 
 #[derive(Default)]
-struct Published {
+struct Shown {
     page: Option<Value>,
     as_of_ms: i64,
+}
+
+#[derive(Default)]
+struct Published {
+    page: Shown,
+    /// This computer's own app's, once another computer has something to show.
+    own: Shown,
     nav: page::Nav,
 }
 
@@ -113,8 +120,7 @@ fn collector_loop(reads: Client, wake: Arc<Wake>, shared: Arc<SharedState>) {
             return;
         }
         let woken = wake.take();
-        let agy_retry = state.agy_running
-            && state.agy_limits.is_empty()
+        let agy_retry = state.agy_awaited()
             && agy_retries < AGY_MAX_RETRIES
             && last_agy_check.elapsed() >= AGY_RETRY_WAIT;
         let scope = if let Some(scope) = woken {
@@ -125,7 +131,7 @@ fn collector_loop(reads: Client, wake: Arc<Wake>, shared: Arc<SharedState>) {
         } else if last_read.elapsed() >= recheck {
             Some(collect::CollectScope {
                 agents: true,
-                agy_quota: state.agy_running,
+                agy_quota: true,
                 ..Default::default()
             })
         } else if agy_retry {
@@ -146,7 +152,7 @@ fn collector_loop(reads: Client, wake: Arc<Wake>, shared: Arc<SharedState>) {
             }
             let snapshot =
                 collect::collect(&reads, &mut state, scope, vendetta_protocol::now_ms_i64());
-            if !state.agy_limits.is_empty() || !state.agy_running {
+            if !state.agy_awaited() {
                 agy_retries = 0;
             }
             *shared.snapshot.lock().unwrap() = Some(snapshot);
@@ -158,23 +164,28 @@ fn collector_loop(reads: Client, wake: Arc<Wake>, shared: Arc<SharedState>) {
         let mut wait = recheck
             .saturating_sub(last_read.elapsed())
             .min(Duration::from_secs(5));
-        if state.agy_running && state.agy_limits.is_empty() && agy_retries < AGY_MAX_RETRIES {
+        if state.agy_awaited() && agy_retries < AGY_MAX_RETRIES {
             wait = wait.min(AGY_RETRY_WAIT.saturating_sub(last_agy_check.elapsed()));
         }
         wake.wait_or_timeout(wait.max(Duration::from_millis(50)));
     }
 }
 
-fn next_page(snapshot: &model::UsageSnapshot, published: &Published, force: bool) -> Option<Value> {
-    if !force && let Some(prev) = &published.page {
+fn next_page(
+    snapshot: &model::UsageSnapshot,
+    own: bool,
+    shown: &Shown,
+    force: bool,
+) -> Option<Value> {
+    if !force && let Some(prev) = &shown.page {
         let mut probe_snap = snapshot.clone();
-        probe_snap.as_of_ms = published.as_of_ms;
-        if page::build(&probe_snap, published.as_of_ms) == *prev {
+        probe_snap.as_of_ms = shown.as_of_ms;
+        if page::build(&probe_snap, own, shown.as_of_ms) == *prev {
             return None;
         }
     }
-    let built = page::build(snapshot, snapshot.as_of_ms);
-    (published.page.as_ref() != Some(&built)).then_some(built)
+    let built = page::build(snapshot, own, snapshot.as_of_ms);
+    (shown.page.as_ref() != Some(&built)).then_some(built)
 }
 
 fn publish(
@@ -183,10 +194,15 @@ fn publish(
     published: &mut Published,
     force: bool,
 ) -> Result<()> {
-    if let Some(built) = next_page(snapshot, published, force) {
-        client.call_timeout("ui_set_page", built.clone(), CALL_TIME)?;
-        published.page = Some(built);
-        published.as_of_ms = snapshot.as_of_ms;
+    // Its own app's first: it reads the other page until this one is there.
+    let apart = published.own.page.is_some() || !snapshot.agy_elsewhere.is_empty();
+    let own = apart.then_some((true, &mut published.own));
+    for (own, shown) in own.into_iter().chain([(false, &mut published.page)]) {
+        if let Some(built) = next_page(snapshot, own, shown, force) {
+            client.call_timeout("ui_set_page", built.clone(), CALL_TIME)?;
+            shown.page = Some(built);
+            shown.as_of_ms = snapshot.as_of_ms;
+        }
     }
     if let Some(entry) = published.nav.next(snapshot, Instant::now()) {
         client.call_timeout(
@@ -200,12 +216,16 @@ fn publish(
 
 fn event_scope(event: &Event) -> collect::CollectScope {
     match event {
-        Event::Agents | Event::Sandboxes | Event::ProxyTargets | Event::Coordinator => {
-            collect::CollectScope {
-                agents: true,
-                ..Default::default()
-            }
-        }
+        Event::Agents | Event::Sandboxes | Event::ProxyTargets => collect::CollectScope {
+            agents: true,
+            ..Default::default()
+        },
+        // Another computer may have come or gone.
+        Event::Coordinator => collect::CollectScope {
+            agents: true,
+            agy_quota: true,
+            ..Default::default()
+        },
         Event::Harnesses => collect::CollectScope {
             harnesses: true,
             agents: true,
@@ -357,6 +377,7 @@ mod tests {
             event_scope(&Event::Coordinator),
             collect::CollectScope {
                 agents: true,
+                agy_quota: true,
                 ..Default::default()
             }
         );
@@ -366,20 +387,20 @@ mod tests {
     #[test]
     fn next_page_skips_unchanged_time_ticks_unless_forced_or_quota_changed() {
         let mut snap = page::tests::sample_snapshot();
-        let mut published = Published::default();
-        let first = next_page(&snap, &published, false).expect("initial page publishes");
+        let mut published = Shown::default();
+        let first = next_page(&snap, false, &published, false).expect("initial page publishes");
         published.page = Some(first);
         published.as_of_ms = snap.as_of_ms;
 
         // Advancing time without changing quota values does not republish.
         snap.as_of_ms += 120_000;
-        assert!(next_page(&snap, &published, false).is_none());
+        assert!(next_page(&snap, false, &published, false).is_none());
 
         // Forced refresh republishes with the updated timestamp.
-        assert!(next_page(&snap, &published, true).is_some());
+        assert!(next_page(&snap, false, &published, true).is_some());
 
         // Quota percentage change republishes even without force.
         snap.claude_accounts[0].limits[0].used_percent = 50.0;
-        assert!(next_page(&snap, &published, false).is_some());
+        assert!(next_page(&snap, false, &published, false).is_some());
     }
 }

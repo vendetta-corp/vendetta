@@ -745,6 +745,18 @@ pub fn contributions() -> ContributionList {
     }
 }
 
+/// What a worker's own app reads for `page`: the plugin's `PAGE-own`, of this
+/// computer alone, where it has set one.
+pub fn own_page(plugin: &str, page: String) -> String {
+    let own = format!("{page}-own");
+    let registry = registry().lock().unwrap();
+    let published = registry.plugins.get(plugin);
+    match published.is_some_and(|published| published.pages.contains_key(&own)) {
+        true => own,
+        false => page,
+    }
+}
+
 /// A page: the patches since `since` when the log still reaches it, else
 /// the whole page.
 pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<PageRead> {

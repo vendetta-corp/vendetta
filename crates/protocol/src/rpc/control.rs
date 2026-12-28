@@ -26,6 +26,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<NotifyReply>(),
         typed::<ProjectFiles>(),
         typed::<ResourcesSnapshot>(),
+        typed::<HarnessLimits>(),
         typed::<WorkerMemory>(),
         typed::<SetDeclared>(),
         typed::<TeamUpdate>(),
@@ -295,6 +296,38 @@ pub struct HarnessCall {
 }
 
 request!(HarnessCall = "harness_call" => HarnessAnswer);
+
+/// What a harness's login has used of its limits, here and on each other
+/// linked worker of the owner's.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessLimits {
+    pub harness: String,
+}
+
+request!(HarnessLimits = "harness_limits" => LimitsHere);
+
+/// Numbers and reset times, nothing of the login.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LimitsHere {
+    /// This worker's name; empty without a coordinator.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Empty until the harness has read them; absent when it does not run
+    /// here or knows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<Vec<crate::relayed::Limit>>,
+    /// The other workers that answered and run the harness.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<WorkerLimits>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct WorkerLimits {
+    pub id: String,
+    pub name: String,
+    pub limits: Vec<crate::relayed::Limit>,
+}
 
 /// The harness's answer to the request, as the harness protocol defines it
 /// for its method (`crates/harness/src/rpc.rs`).

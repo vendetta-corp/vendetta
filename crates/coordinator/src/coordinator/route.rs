@@ -39,6 +39,7 @@ use vendetta_protocol_rt::deadline;
 /// has copies of (`Joined::others`). Of `list_history` these are the
 /// conversations named by key.
 pub(crate) const LISTINGS: &[&str] = &[
+    "harness_limits",
     "list_agents",
     "list_history",
     "list_sandboxes",

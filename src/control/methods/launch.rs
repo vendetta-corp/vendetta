@@ -3,8 +3,8 @@
 use super::*;
 use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::control::{
-    ConfirmMasterStart, Confirmed, HarnessAnswer, HarnessCall, MasterFeed, Told,
-    ToolsHarnessImport, ToolsHarnessImported,
+    ConfirmMasterStart, Confirmed, HarnessAnswer, HarnessCall, HarnessLimits, LimitsHere,
+    MasterFeed, Told, ToolsHarnessImport, ToolsHarnessImported,
 };
 use vendetta_protocol::rpc::launch::{
     Checked, CreateAgent, Created, DeliverFirst, InTerminal, Launched, Managed, Placement,
@@ -21,6 +21,7 @@ pub(super) const METHODS: &[Method] = &[
     ("resume_agent", resume_agent),
     ("deliver_first", deliver_first),
     ("harness_call", harness_call),
+    ("harness_limits", harness_limits),
     ("tools_harness_import", tools_harness_import),
 ];
 
@@ -50,6 +51,30 @@ fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<V
     let link = vendetta_agents::agents::harness_link::held(harness)?;
     let answer = HarnessAnswer(vendetta_harness::rpc::answer(link.get(), request)?);
     Ok(serde_json::to_value(answer)?)
+}
+
+/// A harness's limits as it last read them; the fleet's are added where the
+/// call is routed. For the owner's own workers alone, over the link too.
+fn harness_limits(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    use vendetta_harness::wire::{AccountLimits, LiveLimits};
+    control.require_not_agent(name)?;
+    anyhow::ensure!(
+        !control.is_coordinator_link() || control.is_linked_owner(),
+        "owner_only: {name} is only for the owner's workers"
+    );
+    let asked: HarnessLimits = serde_json::from_value(arguments)?;
+    let live = LiveLimits {
+        current: AccountLimits::default(),
+        config: None,
+        readings: Vec::new(),
+    };
+    // One that does not run here, or knows no limits, is no error of the listing's.
+    let read = vendetta_agents::agents::harness_link::link(&asked.harness)
+        .and_then(|link| link.get().live_limits(&live));
+    Ok(serde_json::to_value(LimitsHere {
+        limits: read.ok().map(|read| read.limits),
+        ..LimitsHere::default()
+    })?)
 }
 
 /// A harness's tools (registering, reloading, importing or removing what it
