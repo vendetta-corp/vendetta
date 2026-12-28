@@ -1046,6 +1046,10 @@ fn waits_for(message: &mut Message, reason: Option<String>) {
 /// Sets whether an owner's message waits, with Cancel and for what (`listed`): one that
 /// doesn't loses a waiting receipt alone. True when that changed it.
 fn settle(message: &mut Message, listed: Option<&wire::MessageReceipt>) -> bool {
+    // One that waits here is not the server's to say.
+    if message.is_held() {
+        return false;
+    }
     let before = (message.receipt, message.cancellable, message.reason.clone());
     match listed {
         Some(listed) => {

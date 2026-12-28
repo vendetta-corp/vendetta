@@ -280,10 +280,10 @@ export class MarkStore {
   /**
    * Sends a marked send again whole. With `sameId` (a failed one, or one a
    * restart lost) it goes under its own ID, which Vendetta runs at most once,
-   * and replaces it; else as a new send, the old one staying as it was.
+   * and replaces it, or keeps its place `inPlace`; else as a new send, the old one staying as it was.
    * Undefined once on its way, else why not ("" while it already goes).
    */
-  async again(message: Message, sameId = message.delivery === "failed"): Promise<string | undefined> {
+  async again(message: Message, sameId = message.delivery === "failed", inPlace = false): Promise<string | undefined> {
     const client = message.clientId;
     if (!client || this.resending.has(client)) return "";
     const send = this.sends[client];
@@ -297,7 +297,7 @@ export class MarkStore {
         pictures.push({ data, numbers: picture.numbers });
       }
       const { pictures: _, ...rest } = send;
-      if (!(await this.post(rest, pictures, sameId ? client : undefined, sameId ? () => this.host.forget(client) : undefined))) {
+      if (!(await this.post(rest, pictures, sameId ? client : undefined, sameId && !inPlace ? () => this.host.forget(client) : undefined))) {
         return "Its recordings are no longer in this browser.";
       }
       if (sameId) return undefined;

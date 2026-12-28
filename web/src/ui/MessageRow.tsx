@@ -50,7 +50,7 @@ function ReceiptMark({ message }: { message: Message }) {
   switch (message.receipt) {
     case "waiting":
       return (
-        <span className="receipt" title="Vendetta has it; the agent has not read it yet">
+        <span className="receipt" title={chat.isHeld(message) ? "It waits in this browser until Vendetta answers" : "Vendetta has it; the agent has not read it yet"}>
           <Clock size={12} aria-hidden /> {message.reason ?? "Queued"}
         </span>
       );
@@ -92,9 +92,6 @@ function ReceiptMark({ message }: { message: Message }) {
 
 /** The press that stops the running turn so the waiting prompt goes next. */
 export const SEND_NOW = "n:now";
-
-/** The press that takes a waiting prompt back before the agent has it. */
-export const CANCEL_WAITING = "n:cancel";
 
 /** Whether the chat takes a prompt now, as Resend needs: it takes input, on a live link. */
 function takesPrompt(s: typeof store, topic?: string): boolean {
@@ -785,6 +782,7 @@ export const MessageRow = memo(function MessageRow({
     // An agent's photos, videos, and sounds: the reply they came in opens in Marks.
     // The owner's own videos too, as Vendetta keeps them like an agent's.
     ...((!owner || message.blobs.some(isVideo)) && !preview && markable ? [{ label: "Mark", icon: <Highlighter size={15} />, onSelect: () => openMarks(message.topic, markable) }] : []),
+    ...(chat.isHeld(message) ? [separator, { label: "Cancel", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }] : []),
     ...(message.delivery === "failed" && !message.offersSendAgain
       ? [separator, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : message.delivery === "failed"

@@ -91,7 +91,8 @@ export class ServersSlice {
    */
   async leave(this: AppStore): Promise<boolean> {
     if (!(await this.keepUnsent())) return false;
-    this.held = new Set(unsent(this.state).flatMap((m) => (m.delivery === "sending" ? m.clientId! : [])));
+    // Those never written wait in the kit, which has them go too.
+    this.held = new Set(unsent(this.state).flatMap((m) => (m.delivery === "sending" && !m.unsent ? m.clientId! : [])));
     this.session?.stop();
     if (await this.keepUnsent()) return true;
     this.session?.start();
@@ -129,10 +130,11 @@ export class ServersSlice {
       this.firstSent.set(id, first);
       if (!chat.findLocal(state, id)) {
         state = chat.addOutgoing(state, { ...message, clientId: id });
+        if (message.unsent) state = chat.keepSend(state, id, JSON.parse(message.unsent) as Record<string, unknown>);
         if (first.went) state = chat.wentTo(state, id);
         if (message.delivery === "failed") state = chat.failLocal(state, id, message.error ?? "Not sent");
       }
-      if (left && message.delivery === "sending" && chat.findLocal(state, id)?.delivery === "sending" && this.mayRepeat(id)) this.held.add(id);
+      if (left && message.delivery === "sending" && !message.unsent && chat.findLocal(state, id)?.delivery === "sending" && this.mayRepeat(id)) this.held.add(id);
     }
     return state;
   }
@@ -177,13 +179,19 @@ export class ServersSlice {
     const unnamed = Object.values(this.state.topics).some((topic) => !topic.fleetKey);
     for (const id of [...this.firstSent.keys()]) {
       const topic = chat.findLocal(before, id)?.topic;
-      if (topic && !this.state.topics[topic] && !chat.findLocal(this.state, id) && !(unnamed && before.topics[topic]?.fleetKey)) this.settleHeld(id);
+      if (!topic || this.state.topics[topic] || chat.findLocal(this.state, id) || (unnamed && before.topics[topic]?.fleetKey)) continue;
+      const lost = chat.findLocal(before, id);
+      this.settleHeld(id);
+      if (!lost || !chat.isHeld(lost)) continue;
+      this.state = chat.discard(this.state, id);
+      this.showToast(`“${before.topics[topic]?.title ?? "Its chat"}” is no longer on this server. Your message there was not sent${lost.text ? `: ${lost.text}` : "."}`, true);
     }
   }
 
   /** Another tab on this server discarded a send: here it goes too, or this copy would bring it back. */
   discarded(this: AppStore, id: string) {
-    if (chat.findLocal(this.state, id)?.delivery !== "failed") return;
+    const message = chat.findLocal(this.state, id);
+    if (message?.delivery !== "failed" && !(message && chat.isHeld(message))) return;
     this.state = chat.discard(this.state, id);
     this.settleHeld(id);
     this.scheduleSave();
@@ -192,6 +200,63 @@ export class ServersSlice {
 
   /** The server is back and has said what it holds: each held send it never had goes, in order. */
   async sendHeld(this: AppStore) {
+    await this.sendLeft();
+    for (const topic of new Set(chat.held(this.state).map((held) => held.topic ?? undefined))) void this.sendWaiting(topic);
+  }
+
+  /** Sends a chat's waiting messages one after another, in the order written, while its server answers. */
+  async sendWaiting(this: AppStore, topic: string | undefined) {
+    if (this.waitingChats.has(topic)) return;
+    this.waitingChats.add(topic);
+    try {
+      await this.marks.loaded;
+      while (this.isOnline && !this.leaving) {
+        const next = chat.held(this.state).find((held) => (held.topic ?? undefined) === topic);
+        if (!next) break;
+        const id = next.clientId;
+        const list = this.state.messages[chat.key(topic)] ?? [];
+        const before = list.slice(0, list.findIndex((m) => m.clientId === id)).map((m) => this.underWay.get(m.clientId ?? ""));
+        const earlier = [...before, this.underWay.get(id)].filter((course) => !!course);
+        if (earlier.length) {
+          this.state = chat.holdNext(this.state, id);
+          this.changed();
+          await Promise.all(earlier);
+          continue;
+        }
+        await this.sendWaited(next);
+        const after = chat.findLocal(this.state, id);
+        // Not even written: the next connection has it go.
+        if (after && chat.isHeld(after)) break;
+      }
+    } finally {
+      this.waitingChats.delete(topic);
+    }
+  }
+
+  /** Sends one message that waited, with its attachments as this browser kept them. */
+  async sendWaited(this: AppStore, { clientId, frame }: chat.Held) {
+    const message = chat.findLocal(this.state, clientId);
+    if (!message) return;
+    // One that may have been written after all goes only while its server still knows it.
+    if (!this.mayRepeat(clientId)) return this.failLocal(clientId, UNCONFIRMED);
+    if (message.marks?.length) {
+      this.state = chat.go(this.state, clientId);
+      const why = await this.marks.again({ ...message, clientId }, true, true);
+      if (why) this.failLocal(clientId, why);
+      return;
+    }
+    const attachments = message.blobs.length ? await this.heldAttachments(message) : [];
+    // Taken back meanwhile.
+    if (!chat.findLocal(this.state, clientId)) return;
+    if (!attachments) return this.failLocal(clientId, "Its attachments are no longer in this browser.");
+    this.state = chat.go(this.state, clientId);
+    if (attachments.length) this.localUploads.set(clientId, attachments);
+    this.changed();
+    await this.deliver(frame, clientId, attachments);
+  }
+
+  /** Sends what was on its way as the owner left this server, while the server still knows each. */
+  async sendLeft(this: AppStore) {
     if (!this.held.size || this.sendingHeld) return;
     this.sendingHeld = true;
     await this.marks.loaded;

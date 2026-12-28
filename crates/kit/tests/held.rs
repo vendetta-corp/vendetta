@@ -1,0 +1,200 @@
+//! The owner's messages that wait on the device while their server is away.
+use serde_json::{Value, json};
+use vendetta_app_wire as wire;
+use vendetta_kit::chat::{Chat, MAX_MESSAGES};
+use vendetta_kit::models::{Delivery, Message};
+
+fn snapshot(topics: &[(&str, &str)], messages: Value) -> Value {
+    let topics: Vec<Value> = (topics.iter())
+        .map(|(id, key)| {
+            json!({"id": id, "title": id, "state": "idle", "fleet_key": key,
+            "master": false, "manager": false, "read": "0", "created_ms": 1, "muted": false,
+            "kept": false, "ephemeral": false, "reload_pending": false})
+        })
+        .collect();
+    json!({"type": "snapshot", "epoch": "e", "seq": 1, "device": "d1", "features": {},
+        "groups": [], "root_read": "0", "queues": [], "older": [], "topics": topics, "messages": messages,
+        "waiting": []})
+}
+
+fn online() -> Chat {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot(&[("t1", "one"), ("t2", "two")], json!([])));
+    chat
+}
+
+/// Writes a message as an app does, with the server away.
+fn write(chat: &mut Chat, id: &str, topic: &str, ts: i64) {
+    chat.add_outgoing(id, &json!({"topic": topic, "ts": ts, "text": id}));
+    let mentions = json!([{"kind": "task", "id": "x"}]);
+    chat.keep_send(
+        id,
+        &json!({"type": "send", "client_id": id, "topic": topic, "text": id,
+        "mentions": mentions, "attachments": [{"data": "AAAA"}]}),
+    );
+    assert!(chat.hold(id));
+}
+
+fn of<'a>(chat: &'a Chat, id: &str) -> &'a Message {
+    chat.find_send(id).expect("the message is kept")
+}
+
+fn held(chat: &Chat) -> Vec<String> {
+    chat.held().into_iter().map(|h| h.client_id).collect()
+}
+
+/// As the app ends and starts again.
+fn restarted(chat: &Chat) -> Chat {
+    let mut later = Chat::new();
+    assert!(later.load_meta(&chat.save_meta()));
+    for topic in ["t1", "t2"] {
+        later.load_chat(topic, &chat.save_chat(topic));
+    }
+    later.fail_unconfirmed_except(&[]);
+    later
+}
+
+#[test]
+fn a_message_waits_with_its_reason_and_goes_once_in_the_order_written() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    write(&mut chat, "b", "t1", 10);
+    write(&mut chat, "c", "t2", 11);
+    let a = of(&chat, "a");
+    assert_eq!(a.receipt, Some(wire::Receipt::Waiting));
+    assert!(a.is_held() && a.cancellable && a.error.is_none());
+    assert!(a.reason.as_deref().unwrap().contains("can't be reached"));
+    let ids = held(&chat);
+    assert_eq!(
+        ids.iter().filter(|id| *id != "c").collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    // The server is back: it goes, the next one of its chat waits for it, and says so.
+    chat.apply(&snapshot(&[("t1", "one"), ("t2", "two")], json!([])));
+    assert_eq!(held(&chat).len(), 3, "a snapshot settles none of them");
+    chat.go("a");
+    assert_eq!(of(&chat, "a").receipt, None);
+    assert!(!of(&chat, "a").cancellable);
+    assert_eq!(
+        of(&chat, "b").reason.as_deref(),
+        Some("It goes after the ones before it.")
+    );
+    chat.went_to("a");
+    chat.apply(&json!({"type": "sent", "client_id": "a", "id": "20000"}));
+    assert_eq!(of(&chat, "a").id, "20000");
+    assert!(!held(&chat).contains(&"a".to_owned()));
+}
+
+#[test]
+fn a_message_kept_through_a_restart_goes_as_it_was_written() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    // Its photo was going up as the app ended.
+    chat.go("a");
+    let later = restarted(&chat);
+    let [one] = &later.held()[..] else {
+        panic!("one waits")
+    };
+    assert_eq!(one.topic.as_deref(), Some("t1"));
+    assert_eq!(one.frame["mentions"][0]["id"], "x");
+    assert!(
+        one.frame.get("attachments").is_none(),
+        "its bytes are the app's"
+    );
+    // Written, and nothing heard since: only that is not confirmed.
+    chat.went_to("a");
+    let later = restarted(&chat);
+    assert!(later.held().is_empty());
+    assert_eq!(of(&later, "a").delivery, Some(Delivery::Failed));
+}
+
+#[test]
+fn a_message_written_behind_waiting_ones_waits_its_turn() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    for (id, topic, waits) in [("b", "t1", true), ("c", "t2", false)] {
+        chat.add_outgoing(id, &json!({"topic": topic, "ts": 11, "text": id}));
+        chat.keep_send(
+            id,
+            &json!({"type": "send", "client_id": id, "topic": topic}),
+        );
+        assert_eq!(chat.hold_behind(id), waits);
+    }
+    // One that goes again keeps its place before those written after it.
+    chat.go("a");
+    chat.add_outgoing("a", &json!({"topic": "t1", "ts": 99, "text": "a"}));
+    assert!(!chat.hold_behind("a"));
+    assert!(chat.hold("a"));
+    assert_eq!(held(&chat), ["a", "b"]);
+}
+
+#[test]
+fn a_waiting_message_is_taken_back_and_a_refused_one_fails() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    write(&mut chat, "b", "t1", 11);
+    chat.discard("a");
+    assert!(chat.find_send("a").is_none());
+    chat.go("b");
+    chat.went_to("b");
+    chat.apply(&json!({"type": "send_failed", "client_id": "b", "message": "Unknown topic"}));
+    let b = of(&chat, "b");
+    assert_eq!(b.delivery, Some(Delivery::Failed));
+    assert_eq!(b.error.as_deref(), Some("Unknown topic"));
+    assert!(
+        held(&chat).is_empty() && !chat.hold("b"),
+        "a refused one waits for the owner"
+    );
+}
+
+#[test]
+fn one_written_before_and_never_answered_does_not_wait() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    chat.went_to("a");
+    chat.fail_unconfirmed_except(&[]);
+    // Send again, offline: the first may have run.
+    chat.discard("a");
+    chat.add_outgoing("a", &json!({"topic": "t1", "ts": 12, "text": "a"}));
+    chat.keep_send(
+        "a",
+        &json!({"type": "send", "client_id": "a", "topic": "t1"}),
+    );
+    assert!(!chat.hold("a"));
+}
+
+#[test]
+fn a_message_whose_chat_is_not_listed_waits_in_sight_until_it_is() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    chat.apply(&snapshot(&[("t2", "two")], json!([])));
+    assert!(held(&chat).is_empty());
+    let chat = restarted(&chat);
+    assert_eq!(chat.unplaced().len(), 1);
+    // Its chat is back, under another ID.
+    let mut back = chat.copied();
+    back.apply(&snapshot(&[("t2", "two"), ("t9", "one")], json!([])));
+    let [one] = &back.held()[..] else {
+        panic!("it goes")
+    };
+    assert_eq!(one.frame["topic"], "t9");
+    // Or the owner puts it in another.
+    let mut placed = chat;
+    placed.place("a", "t2");
+    assert_eq!(placed.held()[0].frame["topic"], "t2");
+    assert!(placed.unplaced().is_empty());
+}
+
+#[test]
+fn a_waiting_message_outlives_all_its_chat_got_meanwhile() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    let said: Vec<Value> = (0..MAX_MESSAGES + 5)
+        .map(|n| {
+            json!({"id": (20_000 + n).to_string(), "topic": "t1", "from": "agent",
+            "ts": 20, "kind": "text", "text": "Said", "format": "plain"})
+        })
+        .collect();
+    chat.apply(&snapshot(&[("t1", "one"), ("t2", "two")], json!(said)));
+    assert_eq!(held(&chat), ["a"]);
+}

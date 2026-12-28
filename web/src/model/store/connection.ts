@@ -254,9 +254,10 @@ export class ConnectionSlice {
       // did waits as failed for the owner, cleared if Vendetta had it after all.
       // An upload under way resumes from what Vendetta holds once a connection is back.
       for (const [clientId, held] of [...this.unanswered]) if (held.again) this.unanswered.delete(clientId);
-      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.preparing, ...this.unanswered.keys(), ...this.held]);
+      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.underWay.keys(), ...this.unanswered.keys(), ...this.held]);
+      // Those never written wait, and say so.
+      this.state = failed;
       if (unconfirmed.length) {
-        this.state = failed;
         this.record(unconfirmed);
         this.updateBadge();
         this.scheduleSave();
@@ -453,7 +454,8 @@ export class ConnectionSlice {
     }
     // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
     if (frame.type === "welcome") this.fetchAgain();
-    if (frame.type === "welcome" || frame.type === "snapshot") void this.sendHeld();
+    const named = events.some((event) => event.type === "topic" && !!(event.topic as Wire.Topic).fleet_key && !stateBefore.topics[(event.topic as Wire.Topic).id]?.fleetKey);
+    if (frame.type === "welcome" || frame.type === "snapshot" || named) void this.sendHeld();
     this.settleHeld();
     if (events.some((event) => event.type === "snapshot" || event.type === "topic_deleted")) this.forgetGone(stateBefore);
     this.reconcileKept();

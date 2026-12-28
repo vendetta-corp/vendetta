@@ -80,7 +80,6 @@ vi.mock("./storage", () => ({
 
 import { persistence, writeHere } from "./storage";
 import { AppStore, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
-import { CHAT_AWAY } from "./store/types";
 import { uiBusyKey } from "./slices/ui";
 
 const made: AppStore[] = [];
@@ -940,7 +939,7 @@ describe("the owner's sends", () => {
   function sending(delivery: string) {
     const store = newStore();
     const checked: Record<string, unknown>[] = [];
-    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), delivery) } });
+    Object.assign(store, { link: { kind: "online" }, session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), delivery) } });
     (store as unknown as { handle: (f: Record<string, unknown>) => void }).handle(snapshot);
     return { store, checked };
   }
@@ -956,11 +955,93 @@ describe("the owner's sends", () => {
     expect(mine(store, clientId).delivery).toBe("sending");
   });
 
-  it("read as not sent when no link could be had", async () => {
-    const { store } = sending("notSent");
+  const waiting = { delivery: "sending", receipt: "waiting", cancellable: true, reason: "Vendetta can't be reached. It goes by itself once it answers." };
+  /** The server is away, then back with what it holds. */
+  const away = (store: AppStore) => {
+    link(store, "connecting");
+    Object.assign(store, { session: { send: () => false, sendChecked: async () => "notSent" } });
+  };
+  const back = (store: AppStore, checked: Record<string, unknown>[], sent = (frame: Record<string, unknown>): unknown => frame) => {
+    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (sent(frame), checked.push(frame), "written") } });
+    link(store, "online");
+    receive(store, snapshot);
+  };
+
+  it("wait while no link can be had, however long, and go once in the order written", async () => {
+    const { store, checked } = sending("written");
+    away(store);
+    const upload = vi.spyOn(store.videoUploads, "upload").mockResolvedValue();
+    const mentions = [{ kind: "agent" as const, id: "t1" }];
+    const ids = [
+      store.send("First @Coach", "t1", undefined, [], mentions)!,
+      store.send("", "t1", undefined, [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }])!,
+      store.send("", "t1", undefined, [{ ...photo(), kind: "voice" as const }])!,
+      store.send("Last", "t1")!,
+    ];
+    await settled();
+    for (const id of ids) expect(mine(store, id)).toMatchObject({ delivery: "sending", receipt: "waiting", cancellable: true });
+    expect(mine(store, ids[0])).toMatchObject(waiting);
+    expect(upload).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    try {
+      back(store, checked);
+      await vi.waitFor(() => expect(sends(checked)).toHaveLength(4));
+      // A second snapshot has none go twice.
+      receive(store, snapshot);
+      await settled();
+      expect(sends(checked).map((frame) => frame.client_id)).toEqual(ids);
+      expect(sends(checked)[0].mentions).toEqual(mentions);
+      expect(sends(checked)[2].attachments).toHaveLength(1);
+      expect(mine(store, ids[0]).receipt).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("that wait are taken back in this browser, and never go", async () => {
+    const { store, checked } = sending("written");
+    away(store);
     const clientId = store.send("Hi", "t1")!;
     await settled();
-    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: "Offline. Not sent." });
+    expect(store.cancelWaiting(mine(store, clientId))).toBe(true);
+    expect(store.state.messages.t1 ?? []).toEqual([]);
+    back(store, checked);
+    await settled();
+    expect(sends(checked)).toEqual([]);
+  });
+
+  it("written as earlier ones of their chat still go wait their turn, and go though the link drops between", async () => {
+    const { store, checked } = sending("written");
+    away(store);
+    let uploaded = () => {};
+    vi.spyOn(store.videoUploads, "upload").mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
+    const video = store.send("", "t1", undefined, [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }])!;
+    const second = store.send("Second", "t1")!;
+    back(store, checked);
+    await vi.waitFor(() => expect(store.uploading.has(video)).toBe(true));
+    const third = store.send("Third", "t1")!;
+    for (const id of [second, third]) expect(mine(store, id)).toMatchObject({ receipt: "waiting", reason: "It goes after the ones before it." });
+    away(store);
+    expect(mine(store, second)).toMatchObject(waiting);
+    back(store, checked);
+    await settled();
+    expect(sends(checked)).toEqual([]);
+    uploaded();
+    await vi.waitFor(() => expect(sends(checked).map((frame) => frame.client_id)).toEqual([video, second, third]));
+  });
+
+  it("that waited for a chat since deleted are said, with their words", async () => {
+    const { store, checked } = sending("written");
+    const toasts: string[] = [];
+    store.showToast = (text: string) => void toasts.push(text);
+    away(store);
+    store.send("Ship it", "t1");
+    await settled();
+    link(store, "online");
+    receive(store, { ...snapshot, topics: [] });
+    await settled();
+    expect(toasts).toEqual(["“Coach” is no longer on this server. Your message there was not sent: Ship it"]);
+    expect(sends(checked)).toEqual([]);
   });
 
   it("read as not confirmed when the write failed", async () => {
@@ -1118,7 +1199,7 @@ describe("the owner's sends", () => {
     };
   }
 
-  it("go to their chat's new ID, or read Not sent, when a snapshot sets it aside as their file goes up", async () => {
+  it("go to their chat's new ID, or once it is back, when a snapshot sets it aside as their file goes up", async () => {
     for (const early of [true, false]) {
       const { store, checked } = sending("written");
       const { leaves, back } = chatAway(store);
@@ -1133,14 +1214,11 @@ describe("the owner's sends", () => {
       await settled();
       if (!early) {
         expect(sends(checked)).toEqual([]);
+        // It waits for its chat, and goes by itself; what went up is there.
         back();
-        const [message] = store.state.messages.t2;
-        expect(message).toMatchObject({ clientId, delivery: "failed", error: CHAT_AWAY });
-        void store.resend(message);
         await settled();
         uploaded();
-        await settled();
-        await settled();
+        await vi.waitFor(() => expect(sends(checked)).toHaveLength(1));
       }
       expect(sends(checked)).toMatchObject([{ client_id: clientId, topic: "t2" }]);
       expect(store.state.messages.t2).toMatchObject([{ clientId, delivery: "sending" }]);
@@ -1221,6 +1299,8 @@ describe("the owner's sends", () => {
 
   it("lost in a restart with attachments no longer held, read as not sent, said once per page load", async () => {
     const { store, checked } = sending("written");
+    // Nor does the server give them back.
+    Object.assign(store, { link: { kind: "waiting" } });
     const toasts: string[] = [];
     store.showToast = (text: string) => void toasts.push(text);
     const clientId = store.send("Hi", "t1", undefined, [photo()])!;
@@ -1258,12 +1338,12 @@ describe("the owner's sends", () => {
     expect(sends(checked)).toHaveLength(2);
   });
 
-  it("read as not sent without a session", async () => {
+  it("wait without a session", async () => {
     const store = newStore();
     (store as unknown as { handle: (f: Record<string, unknown>) => void }).handle(snapshot);
     const clientId = store.send("Hi", "t1")!;
     await settled();
-    expect(mine(store, clientId).error).toBe("Offline. Not sent.");
+    expect(mine(store, clientId)).toMatchObject(waiting);
   });
 });
 

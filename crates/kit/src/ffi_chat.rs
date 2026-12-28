@@ -1063,6 +1063,15 @@ pub struct KitMarked {
     pub report: KitReport,
 }
 
+/// A send that waits on this device, to write now (`Chat::held`).
+#[derive(uniffi::Record)]
+pub struct KitHeld {
+    pub client_id: String,
+    pub topic: Option<String>,
+    /// Its `send` in JSON, but for its attachments.
+    pub frame: String,
+}
+
 /// The app's one chat engine.
 #[derive(uniffi::Object)]
 pub struct ChatEngine {
@@ -1121,6 +1130,64 @@ impl ChatEngine {
             chat.went_to(&client_id);
             report(chat, vec![], false)
         })
+    }
+
+    /// Keeps the `send`, in JSON, of a message just put in its chat (`Chat::keep_send`).
+    pub fn keep_send(&self, client_id: String, frame: String) -> KitReport {
+        let frame: serde_json::Value = serde_json::from_str(&frame).unwrap_or_default();
+        self.with(|chat| {
+            chat.keep_send(&client_id, &frame);
+            report(chat, vec![], false)
+        })
+    }
+
+    /// Has a message wait for its server, if it was never written (`Chat::hold`).
+    pub fn hold(&self, client_id: String) -> KitReport {
+        self.with(|chat| {
+            chat.hold(&client_id);
+            report(chat, vec![], false)
+        })
+    }
+
+    /// Has a message wait behind earlier ones that wait (`Chat::hold_behind`).
+    pub fn hold_behind(&self, client_id: String) -> KitReport {
+        self.with(|chat| {
+            chat.hold_behind(&client_id);
+            report(chat, vec![], false)
+        })
+    }
+
+    /// Has a waiting message say it waits for an earlier one (`Chat::hold_next`).
+    pub fn hold_next(&self, client_id: String) -> KitReport {
+        self.with(|chat| {
+            chat.hold_next(&client_id);
+            report(chat, vec![], false)
+        })
+    }
+
+    /// A message that waited goes now (`Chat::go`).
+    pub fn go(&self, client_id: String) -> KitReport {
+        self.with(|chat| {
+            chat.go(&client_id);
+            report(chat, vec![], false)
+        })
+    }
+
+    /// The messages that wait here for their server, in the order written (`Chat::held`).
+    pub fn held(&self) -> Vec<KitHeld> {
+        let held = self.with(|chat| chat.held());
+        held.into_iter()
+            .map(|h| KitHeld {
+                client_id: h.client_id,
+                topic: h.topic,
+                frame: h.frame.to_string(),
+            })
+            .collect()
+    }
+
+    /// Whether a message waits here for its server (`Message::is_held`).
+    pub fn is_held(&self, client_id: String) -> bool {
+        self.with(|chat| chat.find_send(&client_id).is_some_and(|m| m.is_held()))
     }
 
     /// Puts a message no chat shows in the chat the owner picked (`Chat::place`).
@@ -1630,6 +1697,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         edited: m.edited,
         error: m.error,
         went_to: Vec::new(),
+        unsent: None,
         reason: m.reason,
         history: m.history,
         transcript: m.transcript,
