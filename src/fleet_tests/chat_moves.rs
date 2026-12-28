@@ -1,6 +1,7 @@
 //! A chat that goes on at another computer, broken off after each step of the way: it is whole, and
 //! goes on, on exactly one of the two, whether the move goes on then or is given up.
 
+use super::reopen_elsewhere::live;
 use super::*;
 use crate::worker::moves::BREAKS;
 use vendetta_agents::agents::{harness, history, homes, message_log::inbox};
@@ -38,14 +39,19 @@ pub(super) fn key_of(session: &str) -> String {
     vendetta_protocol::conversation_key("", CARRIED, 0, "", session)
 }
 
-/// Has `worker` have these past chats, in no project, each with a message that waits for it, whose
-/// request is its name. It starts again: a chat known from the start has its files copied at once.
+/// Has `worker` have these past chats, in no project. It starts again: a chat known from the start has
+/// its files copied at once.
 pub(super) fn past(worker: &mut Worker, sessions: &[&str]) {
-    past_in(worker, "", sessions);
+    past_in(worker, "", sessions, false);
 }
 
-/// [`past`], in the folder `at`.
-fn past_in(worker: &mut Worker, at: &str, sessions: &[&str]) {
+/// Saves a message for the past chat `session` that starts it, whose request is its name.
+pub(super) fn say(session: &str) {
+    crate::control::methods::save_moved(&key_of(session), session, "words").unwrap();
+}
+
+/// [`past`], in the folder `at`, each with a message that waits for it when it `says` one.
+fn past_in(worker: &mut Worker, at: &str, sessions: &[&str], says: bool) {
     worker.0.launcher(false);
     let folder = carried(worker).join("work-at-a");
     std::fs::create_dir_all(&folder).unwrap();
@@ -56,9 +62,10 @@ fn past_in(worker: &mut Worker, at: &str, sessions: &[&str]) {
             let header = json!({"type": "session", "id": session, "cwd": cwd});
             let file = folder.join(format!("{session}.jsonl"));
             std::fs::write(&file, format!("{header}\n{SAID}")).unwrap();
-            let key = key_of(session);
-            history::note_moved(&key, session, (&project, &cwd), &file).unwrap();
-            crate::control::methods::save_moved(&key, session, "words").unwrap();
+            history::note_moved(&key_of(session), session, (&project, &cwd), &file).unwrap();
+            if says {
+                say(session);
+            }
         }
     });
     let next = (worker.0).leave(&[
@@ -108,7 +115,7 @@ fn desk_in(project: Option<(&Forge, &str)>) -> Desk {
         forge.clone(url, &checkout);
     }
     let at = project.map_or("", |_| checkout.to_str().unwrap());
-    past_in(&mut a, at, &[SESSION]);
+    past_in(&mut a, at, &[SESSION], true);
     let transcript = Desk::found(&a).unwrap();
     let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
@@ -205,7 +212,10 @@ impl Desk {
         // Started here, in a folder of this computer, from that file.
         let started = wait(
             || format!("it is started at b: {:?}", self.firsts()),
-            || std::fs::read_to_string(&self.starts).ok(),
+            || {
+                let started = std::fs::read_to_string(&self.starts).ok()?;
+                started.ends_with('\n').then_some(started)
+            },
         );
         let started = started.lines().next().unwrap();
         assert!(started.contains(b_folder(&self.b).as_str()), "{started}");
@@ -359,6 +369,10 @@ fn only_its_owner_and_its_manager_move_a_chat() {
         desk.a.0.start_agent(&folder, name)
     });
     let lead = vendetta_protocol::conversation_key("", "fixture", 0, "", "manager");
+    for name in ["manager", "other"] {
+        let agent = vendetta_protocol::conversation_key("", "fixture", 0, "", name);
+        wait(|| format!("{name} is listed"), || live(&desk.a, &agent));
+    }
     desk.a.owner(
         "assign_agents",
         json!({"manager": lead, "members": [key()]}),

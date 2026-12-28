@@ -1,7 +1,7 @@
 //! A chat that lives at another computer by now: the one it left gives its waiting messages to
 //! nobody and starts it no more, though it was off when the chat moved.
 
-use super::chat_moves::{key_of as key, past};
+use super::chat_moves::{key_of as key, past, say};
 use super::reopen_elsewhere::{gone, live};
 use super::*;
 use crate::control::methods::Control;
@@ -13,9 +13,13 @@ fn owner(tmux: &std::path::Path) -> Control {
     Control::new(host).by_owner()
 }
 
-/// Has `worker` have these past chats, whose message waits after one try to start it.
-fn written(worker: &mut Worker, sessions: &[&str]) {
-    past(worker, sessions);
+/// Writes to these past chats of `worker`, each of which waits after one try to start it. The next
+/// comes 3 s later: until then the worker is to be off.
+fn written(worker: &Worker, sessions: &[&str]) {
+    worker.0.run(|| {
+        sessions.iter().copied().for_each(say);
+        inbox::changed();
+    });
     for session in sessions {
         wait(
             || format!("it is tried: {:?}", tries(worker, session)),
@@ -115,11 +119,12 @@ fn a_computer_that_was_off_gives_nothing_to_a_chat_that_moved() {
     let b = Worker::start("b", "");
     let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
-    // The first to be tried is the one that moves.
-    written(&mut a, &["moved", "stays"]);
+    past(&mut a, &["moved", "stays"]);
 
     let chat = vendetta_protocol::worker_key(&a_id, &key("moved")).unwrap();
     let knowing = copied(&b, &chat, &b_id, 1);
+    // The first to be tried is the one that moves.
+    written(&a, &["moved", "stays"]);
     let next = a.0.leave(&[]).unwrap();
     // Its link ends with it, or it would be asked how the chat stands.
     coordinator.cut();
@@ -184,7 +189,8 @@ fn a_computer_whose_coordinator_stays_away_goes_on_by_itself() {
     let coordinator = Coordinator::start("");
     let mut a = Worker::start("a", "");
     a.join(&coordinator, "a");
-    written(&mut a, &["own"]);
+    past(&mut a, &["own"]);
+    written(&a, &["own"]);
     let next = a.0.leave(&[]).unwrap();
     coordinator.cut();
     next.set_var("VENDETTA_TEST_CHAT_HOMES_WORD_MS", "1500");

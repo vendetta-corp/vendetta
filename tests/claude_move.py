@@ -26,7 +26,8 @@ from fixtures.waiting import wait  # noqa: E402
 BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 MOVED = 'Vendetta moved this chat:'
-# A copy goes with the worker's listing, here one in 3 s, and Claude has to start.
+# Asked to move, a chat has its last lines copied at once, not with the worker's next listing; and
+# Claude has to start.
 SOON = 60
 
 
@@ -60,7 +61,7 @@ class Side:
             XDG_RUNTIME_DIR=str(self.root / 'run'), VENDETTA_CONFIG=str(self.config),
             CLAUDE_CONFIG_DIR=str(self.claude), ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=url,
             DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
-            VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1000', VENDETTA_TEST_MESSAGE_LOG_LIST_MS='3000',
+            VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1000',
             VENDETTA_TEST_CHAT_MOVES_AGAIN_MS='1000',
             # A start that a kill cut off is made again after this, not after a minute.
             VENDETTA_TEST_INBOX_STARTED_MS='10000')
