@@ -88,6 +88,7 @@ impl Transport for FakeTransport {
             shows_pages: state.shows_pages,
             wants_history: state.wants_history,
             away_from_worker: state.away_from_worker,
+            gives_again: state.gives_again,
             own_alone: state.own_alone,
             ..Capabilities::default()
         }
@@ -686,9 +687,20 @@ impl Transport for FakeTransport {
             .context("Unknown fixture photo")?;
         vendetta_media::Image::from_bytes(bytes)
     }
-    fn input_lost(&mut self, _: &Destination, _: &str, request: &str) -> Result<bool> {
-        self.0.lock().lost.push(request.into());
-        Ok(true)
+    fn keep(&mut self, owed: &[i64]) {
+        self.0.lock().kept = owed.to_vec();
+    }
+    fn input_lost(&mut self, _: &Destination, message: &str, request: &str) -> Result<crate::Lost> {
+        let mut harness = self.0.lock();
+        harness.lost.push(request.into());
+        if !harness.gives_again {
+            return Ok(crate::Lost::Asked);
+        }
+        let mut updates = harness.rich_updates.iter();
+        let had = updates.find(|update| update.message_id.as_deref() == Some(message));
+        Ok(had.map_or(crate::Lost::Gone, |update| {
+            crate::Lost::Here(Box::new(update.clone()))
+        }))
     }
     fn keep_recordings(&mut self, message_id: &str, voices: &[String]) {
         let mut harness = self.0.lock();

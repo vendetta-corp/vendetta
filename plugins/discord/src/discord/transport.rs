@@ -237,6 +237,7 @@ impl Transport for Discord {
             stop_guards_state: false,
             retries_voice: true,
             takes_files: true,
+            gives_again: true,
             ..Capabilities::default()
         }
     }
@@ -325,6 +326,16 @@ impl Transport for Discord {
             }
         }
         Ok(incoming)
+    }
+
+    /// Its channel still has the message, with the words it has now.
+    fn input_lost(&mut self, destination: &Destination, message_id: &str, _: &str) -> Result<Lost> {
+        match self.read_again(destination, message_id) {
+            Ok(Some(incoming)) => Ok(Lost::Here(Box::new(incoming))),
+            Ok(None) => Ok(Lost::Gone),
+            Err(error) if error.is::<RejectedScope>() => Ok(Lost::Gone),
+            Err(error) => Err(error),
+        }
     }
 
     fn is_newest(&self, destination: &Destination, id: &str) -> Option<bool> {

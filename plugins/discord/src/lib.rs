@@ -150,6 +150,14 @@ pub fn start(
 mod tests {
     use super::*;
 
+    /// The plugin as its binary runs it, for tests/chat_saved.py, which gives the API's address.
+    #[test]
+    #[ignore = "run by tests/chat_saved.py under its own worker"]
+    fn runs_as_the_plugin() {
+        assert!(std::env::var("VENDETTA_CHAT_SAVED_API").is_ok());
+        vendetta_chat_router::plugin::run(PLUGIN, None, validate, |_| None, start).unwrap();
+    }
+
     #[test]
     fn settings_schema_is_current() {
         vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(PLUGIN);

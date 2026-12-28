@@ -237,6 +237,26 @@ fn named(sent: Sent, message: &Message) -> Sent {
     }
 }
 
+/// Its id is another message's: that one's state says nothing of it.
+const ID_TAKEN: &str = "id_taken: Another message already has this one's id, so this one was not \
+     saved or sent. Send it again.";
+
+fn id_taken(id: &str) -> Sent {
+    Sent {
+        reason: Some(SendRefusal::Other(ID_TAKEN.into())),
+        ..Sent::refused(id)
+    }
+}
+
+/// Whether `message` is one of the sender `origin` names. What it is called may change, but of a
+/// person nothing else is known.
+fn is_from(message: &Message, origin: &vendetta_protocol::rpc::conversation::Origin) -> bool {
+    let from = &message.kept.origin;
+    from.kind == origin.kind
+        && from.conversation_key == origin.conversation_key
+        && (from.kind != OriginKind::Person || from.name == origin.name)
+}
+
 fn refused(id: &str, reason: InputBlockReason) -> Sent {
     Sent {
         reason: Some(SendRefusal::Blocked(reason)),
@@ -258,6 +278,13 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         // It may be saved from before, under an ID its agent no longer has.
         (None, None) => args.request.is_some(),
     };
+    // Which conversation that is, where it is known.
+    let named = match (control.agents.get(&args.id), &past) {
+        (Some(held), _) => Some((held.provider.to_string(), held.session_id.clone())),
+        (None, Some(entry)) => Some((entry.provider.clone(), entry.session_id.clone())),
+        (None, None) => None,
+    }
+    .filter(|(_, session)| !session.is_empty());
     let whom = |control: &mut Control, kept: &Kept| match &past {
         Some(_) if !may_start(control, kept) => Ok(None),
         Some(entry) => Ok(Some(Whom {
@@ -293,7 +320,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
             }))
         }
     };
-    save(control, name, args, (saves, false), whom)
+    save(control, name, args, (saves, false), named, whom)
 }
 
 /// [`take`] for an agent in a sandbox of this host's: `chat`, when messages to it are saved here.
@@ -302,7 +329,8 @@ pub(in crate::control::methods) fn take_for_sandbox(
     chat: Option<sandboxes::Chat>,
     args: &SendMessage,
 ) -> Result<Option<Sent>> {
-    let saves = chat.is_some() && args.files.is_empty();
+    let saves = chat.as_ref().is_some_and(|chat| chat.saves) && args.files.is_empty();
+    let named = (chat.as_ref()).map(|chat| (chat.provider.clone(), chat.conversation.clone()));
     let whom = |control: &mut Control, kept: &Kept| {
         let Some(chat) = chat else {
             return Ok(None);
@@ -323,7 +351,7 @@ pub(in crate::control::methods) fn take_for_sandbox(
             starts,
         }))
     };
-    save(control, "send_message", args, (saves, true), whom)
+    save(control, "send_message", args, (saves, true), named, whom)
 }
 
 /// Whether a message to an agent that ended, or is being stopped, starts it: its owner's, and that of anyone else
@@ -345,12 +373,14 @@ struct Whom {
 }
 
 /// Saves a message for `whom`, where `saves` says that this is done, and gives it when nothing is
-/// before it. An error that is an [`InputBlockReason`] refuses it.
+/// before it. An error that is an [`InputBlockReason`] refuses it. The same request again is the same
+/// message from the same sender alone, and to the same conversation: `named`, where that is known.
 fn save(
     control: &mut Control,
     name: &str,
     args: &SendMessage,
     (saves, in_sandbox): (bool, bool),
+    named_as: Option<(String, String)>,
     whom: impl FnOnce(&mut Control, &Kept) -> Result<Option<Whom>>,
 ) -> Result<Option<Sent>> {
     ensure!(
@@ -379,7 +409,15 @@ fn save(
         None => vendetta_protocol_rt::process::uuid()?,
     };
     match inbox::find(request) {
-        Ok(Some(message)) => return Ok(Some(named(stands(control, &args.id, &message), &message))),
+        Ok(Some(message)) => {
+            let there = (message.harness.clone(), message.session.clone());
+            let same = named_as.is_none_or(|named| named == there)
+                && is_from(&message, &origin_of(control, args, in_sandbox)?);
+            return Ok(Some(match same {
+                true => named(stands(control, &args.id, &message), &message),
+                false => id_taken(&args.id),
+            }));
+        }
         Ok(None) if !saves => return Ok(None),
         Ok(None) => {}
         Err(Error::Damaged | Error::Newer(_)) => return Ok(None),
@@ -434,6 +472,11 @@ fn save(
         Err(Error::Settled(inbox::State::Cancelled)) => return cancelled(request),
         Err(error) => return Err(error.into()),
     };
+    // Another came under its id since that was looked for.
+    if (&message.harness, &message.session) != (&key.0, &key.1) || !is_from(&message, &kept.origin)
+    {
+        return Ok(Some(id_taken(&args.id)));
+    }
     show(control, &message);
     // From here on it is saved: whatever happens, that is what its sender hears.
     if !message.kept.recordings.is_empty() {
@@ -481,6 +524,29 @@ fn save(
     Ok(Some(named(stands(control, &args.id, &message), &message)))
 }
 
+/// Who sends the message.
+fn origin_of(
+    control: &mut Control,
+    args: &SendMessage,
+    in_sandbox: bool,
+) -> Result<vendetta_protocol::rpc::conversation::Origin> {
+    if let Some(origin) = &args.origin
+        && !control.relays_decided_origins()
+    {
+        claimed_origin(origin)?;
+    }
+    match in_sandbox {
+        // Whether it is the owner's own is decided here.
+        true => {
+            let claimed = args.origin.as_ref().map(serde_json::to_value).transpose()?;
+            Ok(serde_json::from_value(
+                control.origin_for_sandbox(claimed)?,
+            )?)
+        }
+        false => control.prompt_origin(args.origin.clone()),
+    }
+}
+
 /// The words of a message as its agent gets them, and what giving it needs; or why it is not taken.
 fn written(
     control: &mut Control,
@@ -488,19 +554,7 @@ fn written(
     args: &SendMessage,
     in_sandbox: bool,
 ) -> Result<std::result::Result<(String, Kept), InputBlockReason>> {
-    if let Some(origin) = &args.origin
-        && !control.relays_decided_origins()
-    {
-        claimed_origin(origin)?;
-    }
-    let origin = match in_sandbox {
-        // Whether it is the owner's own is decided here.
-        true => {
-            let claimed = args.origin.as_ref().map(serde_json::to_value).transpose()?;
-            serde_json::from_value(control.origin_for_sandbox(claimed)?)?
-        }
-        false => control.prompt_origin(args.origin.clone())?,
-    };
+    let origin = origin_of(control, args, in_sandbox)?;
     let owners = owners_own(control, name, args.origin.as_ref())?;
     // Its sender's lines are written once it has all its words.
     let hears = !args.recordings.is_empty();
@@ -574,7 +628,9 @@ pub(in crate::control::methods) fn save_for(
         ..Default::default()
     };
     let saves = (inbox::saves(&stopped.provider), false);
-    let saved = save(control, "send_message", &args, saves, |_, _| Ok(Some(whom)))?;
+    let saved = save(control, "send_message", &args, saves, None, |_, _| {
+        Ok(Some(whom))
+    })?;
     match saved {
         Some(sent) if sent.rejected => match sent.reason {
             Some(SendRefusal::Blocked(reason)) => Err(reason.into()),
@@ -2308,6 +2364,60 @@ pub(super) mod tests {
         assert!(inbox::find("one").unwrap().is_none());
     }
 
+    /// An id is its sender's, for one conversation: under another's nothing is saved, and it is told.
+    #[test]
+    fn a_message_under_the_id_of_another_is_refused_and_not_answered_as_saved() {
+        let desk = Desk::new("id-taken");
+        let _entered = desk.instance.enter();
+        let mut control = desk.begin();
+        let chat = |name: &str, saves| {
+            let inner = vendetta_protocol::conversation_key("", BRIDGED, 0, "", name);
+            let process = vendetta_protocol::process_key("boot", BRIDGED, 7, "11");
+            Some(sandboxes::Chat {
+                saves,
+                provider: BRIDGED.into(),
+                conversation: vendetta_protocol::sandbox_key("demo", &inner).unwrap(),
+                process: vendetta_protocol::sandbox_key("demo", &process).unwrap(),
+                ended: true,
+                unsure: false,
+            })
+        };
+        let person = |name: &str| {
+            Some(vendetta_agents::agents::prompts::Origin {
+                kind: OriginKind::Person,
+                conversation_key: None,
+                name: Some(name.into()),
+                via: None,
+            })
+        };
+        let mut send = |chat, from| {
+            control.saved_owners = Some(true);
+            control.speak_for(from);
+            let args = json!({"id": "agent-1", "text": "words", "request": "one"});
+            let args = serde_json::from_value(args).unwrap();
+            take_for_sandbox(&mut control, chat, &args)
+                .unwrap()
+                .unwrap()
+        };
+        assert!(send(chat("a", true), None).submitted);
+        // The same again, also where nothing more is saved now.
+        for saves in [true, false] {
+            assert_eq!(send(chat("a", saves), None).prompt.as_deref(), Some("one"));
+        }
+        for (chat, from) in [
+            (chat("b", true), None),
+            (chat("a", true), person("Ana")),
+            (chat("a", false), person("Ana")),
+            (None, person("Ana")),
+        ] {
+            let sent = send(chat, from);
+            assert!(sent.rejected && !sent.submitted && sent.prompt.is_none());
+            assert_eq!(sent.reason, Some(SendRefusal::Other(ID_TAKEN.into())));
+            assert!(sent.delivery.is_none() && sent.row.is_none());
+        }
+        assert_eq!(inbox::unsettled().unwrap().len(), 1);
+    }
+
     /// The agent runs in a sandbox: its owner's message is saved here, by the sandbox's key, and
     /// starts the agent when it was sent after that ended.
     #[test]
@@ -2321,6 +2431,7 @@ pub(super) mod tests {
         let inner = vendetta_protocol::process_key("boot", BRIDGED, 7, "11");
         let process = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
         let chat = |ended| sandboxes::Chat {
+            saves: true,
             provider: BRIDGED.into(),
             conversation: conversation.clone(),
             process: process.clone(),
@@ -2414,6 +2525,7 @@ pub(super) mod tests {
         let inner = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
         let process = vendetta_protocol::process_key("boot", BRIDGED, 7, "11");
         let chat = || sandboxes::Chat {
+            saves: true,
             provider: BRIDGED.into(),
             conversation: vendetta_protocol::sandbox_key("demo", &inner).unwrap(),
             process: vendetta_protocol::sandbox_key("demo", &process).unwrap(),

@@ -198,14 +198,21 @@ fn command(script: &str) -> Arc<dyn vendetta_transcription::Transcriber> {
     vendetta_transcription::create(&settings).unwrap().into()
 }
 
-/// A worker that does not know recordings gets the words, as ever.
+/// A worker that does not know recordings gets the words, as ever, and any worker a chat service's.
 #[test]
 fn a_worker_that_saves_no_voice_gets_it_transcribed() {
+    gets_the_words(false);
+    gets_the_words(true);
+}
+
+fn gets_the_words(service: bool) {
     let (gate, _, transcriber) = gated("spoken", 1, false);
     gate.store(true, Ordering::SeqCst);
     let (_directory, harness, mut router) = voice_fixture("idle", "unused");
     router.transcriber = Some(transcriber);
     harness.lock().agents[0]["saves_messages"] = json!(true);
+    harness.lock().agents[0]["saves_voice"] = json!(service);
+    harness.lock().gives_again = service;
     queue_voice(&router, &harness, 1);
     harness.lock().rich_updates[0].request = Some("request-1".into());
     until(&mut router, &harness, |h| {

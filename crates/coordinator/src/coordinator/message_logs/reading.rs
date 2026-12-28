@@ -178,6 +178,15 @@ fn computers(coordinator: &Coordinator, params: Value) -> Result<Value> {
     Ok(serde_json::to_value(ChatLogs { computers })?)
 }
 
+/// A name that is none here makes no copy.
+pub(super) fn known(logs: &MessageLogs, worker: &str) -> Result<()> {
+    ensure!(
+        copied(logs)?.iter().any(|known| known == worker),
+        "There is no copy of that computer's chats"
+    );
+    Ok(())
+}
+
 fn copied(logs: &MessageLogs) -> Result<Vec<String>> {
     let mut workers = Vec::new();
     for folder in std::fs::read_dir(&logs.folder)? {
@@ -204,11 +213,7 @@ fn changed_ms(logs: &MessageLogs, worker: &str) -> i64 {
 fn read(coordinator: &Coordinator, method: &str, params: Value) -> Result<Value> {
     let logs = &coordinator.message_logs;
     let worker = worker(&params).to_owned();
-    // A name that is none here makes no copy.
-    ensure!(
-        copied(logs)?.contains(&worker),
-        "There is no copy of that computer's chats"
-    );
+    known(logs, &worker)?;
     logs.with(&worker, |copied| {
         answer(&Source::Copy(copied), method, params)
             .map(Ok)

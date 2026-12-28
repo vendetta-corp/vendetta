@@ -387,8 +387,4 @@ impl projects::Handle for Control {
     fn schedule_agents(&mut self) -> Result<Value> {
         Control::schedule_agents(self)
     }
-
-    fn schedule_agents_launching(&mut self, launched: Option<(&str, &str)>) -> Result<Value> {
-        Control::schedule_agents_launching(self, launched)
-    }
 }

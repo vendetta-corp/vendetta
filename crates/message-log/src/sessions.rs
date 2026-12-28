@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS session_piece (
 CREATE TABLE IF NOT EXISTS session_folder (
     chat   TEXT PRIMARY KEY, -- chat.id
     folder TEXT NOT NULL     -- where its home keeps what its project's chats share
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS session_look (
+    chat     TEXT PRIMARY KEY, -- chat.id
+    files    INTEGER NOT NULL, -- how many it had when its home last looked, shared ones too
+    left_out INTEGER NOT NULL  -- how many of them did not come here whole
 ) WITHOUT ROWID;";
 
 /// Whose files: a chat's own, or those in the folder it shares with its project's others.
@@ -62,7 +67,7 @@ impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for Owner<'a> {
 
 impl Owner<'_> {
     /// What `session.chat` says of its files; none of a folder the chat does not name.
-    fn key(&self, log: &Log) -> Result<Option<String>> {
+    pub(crate) fn key(&self, log: &Log) -> Result<Option<String>> {
         chat_no(&log.db, self.chat)?;
         let Some(folder) = self.folder else {
             return Ok(Some(self.chat.to_owned()));
@@ -448,16 +453,16 @@ fn holds(packed: &[u8], known: &str) -> Option<Vec<u8>> {
     unpack(packed).filter(|bytes| hash(bytes) == known)
 }
 
-fn folder(log: &Log) -> PathBuf {
+pub(crate) fn folder(log: &Log) -> PathBuf {
     let folder: &Path = &log.files;
     folder.with_file_name("sessions")
 }
 
 /// Removes the files of chats that are here no more, and of folders none names any more.
 pub(crate) fn sweep(log: &Log) -> Result<()> {
-    log.db.execute(
-        "DELETE FROM session_folder WHERE chat NOT IN (SELECT id FROM chat)",
-        [],
+    log.db.execute_batch(
+        "DELETE FROM session_folder WHERE chat NOT IN (SELECT id FROM chat);
+         DELETE FROM session_look WHERE chat NOT IN (SELECT id FROM chat);",
     )?;
     let gone = log.db.execute(
         "DELETE FROM session WHERE chat NOT IN (SELECT id FROM chat)

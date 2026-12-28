@@ -843,9 +843,11 @@ pub fn scheduled<H: Terminal + ?Sized>(
     arguments: &[&str],
     session_id: Option<&str>,
 ) -> Result<LaunchReceipt> {
+    // Refused, nothing was launched: what runs the conversation may be listed soon.
     let guard = session_id
         .map(|id| ResumeGuard::acquire(host, provider, id))
-        .transpose()?;
+        .transpose()
+        .map_err(vendetta_scheduler::not_yet)?;
     let destination = LaunchDestination::New { name: session };
     if let Some(id) = session_id
         && let Some(mut saved) =

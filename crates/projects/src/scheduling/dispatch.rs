@@ -18,7 +18,9 @@ use vendetta_agents::terminals::terminal::{
 };
 use vendetta_protocol::InputBlockReason;
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
-use vendetta_scheduler::{DispatchUncertain, Placement, Schedule, uncertain, validate_prompt};
+use vendetta_scheduler::{
+    DispatchUncertain, NotYet, Placement, Schedule, not_yet, uncertain, validate_prompt,
+};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -34,8 +36,8 @@ const GUARD_TIMEOUT: Duration = Duration::from_secs(60);
 /// going then leaves the run to a later one.
 const CLONE_WAIT: Duration = Duration::from_secs(240);
 
-/// How long a run waits for a worker that is away, as one restarting is, and for the agent in its
-/// listing; `VENDETTA_TEST_SCHEDULE_WORKER_WAIT_MS` in a test.
+/// How long a run waits for a worker that is away, as one restarting is, for the agent in its
+/// listing, and for a refusal that may pass ([`NotYet`]); `VENDETTA_TEST_SCHEDULE_WORKER_WAIT_MS` in a test.
 fn worker_wait() -> Duration {
     vendetta_protocol::deadline("SCHEDULE_WORKER_WAIT", Duration::from_secs(60))
 }
@@ -62,10 +64,12 @@ fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
 }
 
 fn agents(control: &mut dyn Handle) -> Result<Vec<Value>> {
-    let mut value = control.schedule_agents()?;
+    let mut value = control.schedule_agents().map_err(not_yet)?;
     serde_json::from_value(value["agents"].take()).context("Invalid scheduling agent discovery")
 }
 
+/// The one live agent that runs `session`, alone in its pane, or none. Two, as while one is
+/// restarted, or another agent beside it, where a prompt could reach the wrong one, may pass.
 fn exact_match<'a>(
     agents: &'a [Value],
     provider: &str,
@@ -81,11 +85,23 @@ fn exact_match<'a>(
         if !seen.insert(key) {
             continue;
         }
-        ensure!(
-            found.is_none(),
-            "Multiple live agents match provider {provider} and exact session {session}; refusing ambiguous dispatch"
-        );
+        if found.is_some() {
+            return Err(not_yet(anyhow::anyhow!(
+                "Multiple live agents match provider {provider} and exact session {session}; refusing ambiguous dispatch"
+            )));
+        }
         found = Some(agent);
+    }
+    if let Some(agent) = found
+        && agents.iter().any(|other| {
+            other["pane"] == agent["pane"]
+                && other["server_key"] == agent["server_key"]
+                && other["process_key"] != agent["process_key"]
+        })
+    {
+        return Err(not_yet(anyhow::anyhow!(
+            "Another agent runs in the pane of exact session {session}; refusing ambiguous dispatch"
+        )));
     }
     Ok(found)
 }
@@ -288,16 +304,7 @@ fn submit(
     mode: &str,
 ) -> Result<Value> {
     if schedule.master {
-        let config = vendetta_base::config::load_current()?;
-        let current = agents(control)?;
-        let master = unique_master(&current, master_of(&config))?
-            .context("Configured master disappeared before submission")?;
-        ensure!(
-            master["process_key"] == agent["process_key"]
-                && master["pane"] == agent["pane"]
-                && master["session_id"].as_str() == schedule.session_id.as_deref(),
-            "Configured master changed before submission"
-        );
+        still_master(control, schedule, agent).map_err(not_yet)?;
     }
     if !guard(schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
@@ -313,6 +320,21 @@ fn submit(
     }
     result["submitted"] = json!(true);
     Ok(result)
+}
+
+/// Checks that `agent` is the configured Master still.
+fn still_master(control: &mut dyn Handle, schedule: &Schedule, agent: &Value) -> Result<()> {
+    let config = vendetta_base::config::load_current()?;
+    let current = agents(control)?;
+    let master = unique_master(&current, master_of(&config))?
+        .context("Configured master disappeared before submission")?;
+    ensure!(
+        master["process_key"] == agent["process_key"]
+            && master["pane"] == agent["pane"]
+            && master["session_id"].as_str() == schedule.session_id.as_deref(),
+        "Configured master changed before submission"
+    );
+    Ok(())
 }
 
 /// Whether the worker lists `agent` as `listed`: a `live` one by its conversation, which it goes on
@@ -513,15 +535,30 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     Ok(Some(path))
 }
 
-/// Whether an unidentified live process might already be the conversation an
-/// existing-mode schedule would resume. A new conversation is found by its own
-/// launched pane, so unrelated unidentified agents never block it.
+/// Whether a live agent that has not named its conversation yet might run the
+/// one an existing-mode schedule would resume: it is in that one's folder, or
+/// its command line names it. Any other is another chat's. A new conversation
+/// is found by its own launched pane, so none ever blocks it.
 fn may_already_run(schedule: &Schedule, before: &[Value]) -> bool {
-    schedule.session_id.is_some()
-        && before.iter().any(|agent| {
-            agent["provider"].as_str() == Some(schedule.provider.as_str())
-                && agent["session_id"].as_str().is_none_or(str::is_empty)
-        })
+    let Some(session) = &schedule.session_id else {
+        return false;
+    };
+    let real = |folder: &str| std::fs::canonicalize(folder).unwrap_or_else(|_| folder.into());
+    let named = |agent: &Value| {
+        agent["pid"]
+            .as_u64()
+            .and_then(|pid| vendetta_protocol_rt::process::command_line(pid as u32))
+            .is_some_and(|line| String::from_utf8_lossy(&line).contains(session.as_str()))
+    };
+    before.iter().any(|agent| {
+        agent["provider"].as_str() == Some(schedule.provider.as_str())
+            && agent["session_id"].as_str().is_none_or(str::is_empty)
+            && (agent["cwd"]
+                .as_str()
+                .filter(|cwd| !cwd.is_empty())
+                .is_none_or(|cwd| real(cwd) == real(&schedule.cwd))
+                || named(agent))
+    })
 }
 
 /// Why a reusing schedule's conversation is no longer there to resume: the
@@ -569,7 +606,30 @@ pub fn reusable(
 /// none before its first run. One that is live gets the prompt in place, one
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
 /// receipt says which it replaced as `replaced: {session_id, reason}`.
+///
+/// A run refused with nothing started or sent, for what may pass by itself, waits and
+/// tries again: a failure would end a one-time schedule.
 pub fn dispatch(
+    host: &Arc<vendetta_agents::terminals::terminal::Terminals>,
+    schedule: &Schedule,
+) -> Result<Value> {
+    until_settled(|| dispatch_once(host, schedule))
+}
+
+/// What `run` came to, tried again for [`worker_wait`] while it is [`NotYet`].
+fn until_settled<T>(mut run: impl FnMut() -> Result<T>) -> Result<T> {
+    let deadline = Instant::now() + worker_wait();
+    loop {
+        match run() {
+            Err(error) if error.is::<NotYet>() && Instant::now() < deadline => {
+                thread::sleep(WORKER_AGAIN);
+            }
+            settled => return settled,
+        }
+    }
+}
+
+fn dispatch_once(
     host: &Arc<vendetta_agents::terminals::terminal::Terminals>,
     schedule: &Schedule,
 ) -> Result<Value> {
@@ -783,7 +843,12 @@ fn dispatch_declared(
     if found.is_none() && declared.idle_stopped && !declared.paused && declared.failed.is_none() {
         return wake_declared(&mut *control, schedule, &declared, session, &listed);
     }
-    let agent = found.with_context(|| not_running(&declared))?;
+    let agent = found
+        .with_context(|| not_running(&declared))
+        .map_err(|error| match declared.starting {
+            Some(_) => not_yet(error),
+            None => error,
+        })?;
     submit(&mut *control, schedule, agent, "live")
 }
 
@@ -1196,7 +1261,7 @@ fn dispatch_target(
     let before = agents(&mut *control)?;
     if schedule.master {
         let config = vendetta_base::config::load_current()?;
-        if let Some(master) = unique_master(&before, master_of(&config))? {
+        if let Some(master) = unique_master(&before, master_of(&config)).map_err(not_yet)? {
             ensure!(
                 master["provider"].as_str() == Some(schedule.provider.as_str())
                     && master["session_id"].as_str() == schedule.session_id.as_deref(),
@@ -1227,11 +1292,12 @@ fn dispatch_target(
     } else {
         schedule
     };
-    ensure!(
-        !may_already_run(schedule, &before),
-        "A live {} process has no durable session identity yet; refusing a potentially duplicate resume",
-        schedule.provider
-    );
+    if may_already_run(schedule, &before) {
+        return Err(not_yet(anyhow::anyhow!(
+            "A live {} process that may run this conversation has no durable session identity yet; refusing a potentially duplicate resume",
+            schedule.provider
+        )));
+    }
     ensure!(
         vendetta_agents::agents::harness::capabilities(provider).launchable,
         "Provider {} is supported only for an exact live session, not scheduled startup",
@@ -1292,7 +1358,10 @@ fn dispatch_target(
             schedule.session_id.as_deref(),
         )
     }
-    .map_err(|error| uncertain(error, startup_receipt.clone()))?;
+    .map_err(|error| match error.is::<NotYet>() {
+        true => error,
+        false => uncertain(error, startup_receipt.clone()),
+    })?;
     // What started it is not worth failing the run.
     let origin = vendetta_agents::agents::launch::Origin {
         agent: None,
@@ -1327,9 +1396,7 @@ fn await_startup(
     let deadline = Instant::now() + startup_timeout();
     let mut last_reason = String::from("No exact durable conversation was discovered.");
     loop {
-        let mut value = control.schedule_agents_launching(Some((&location.server, pane)))?;
-        let current: Vec<Value> = serde_json::from_value(value["agents"].take())
-            .context("Invalid scheduling agent discovery")?;
+        let current = agents(control)?;
         let mut launched = current.iter().filter(|agent| {
             agent["pane"].as_str() == Some(pane)
                 && agent["server_key"].as_str() == Some(location.server.as_str())
@@ -1612,13 +1679,17 @@ mod tests {
             plugin: None,
             placement: None,
         };
-        let unidentified = [
-            agent("claude", "", "p1", "%1"),
-            agent("fixture", "x", "p2", "%2"),
-        ];
+        let starting = |cwd: &str| {
+            let mut starting = agent("claude", "", "p1", "%1");
+            starting["cwd"] = json!(cwd);
+            starting
+        };
+        let unidentified = [starting("/"), agent("fixture", "x", "p2", "%2")];
         assert!(!may_already_run(&schedule, &unidentified));
         schedule.session_id = Some("977e0895-9d0d-429f-976b-2241cf573f0a".into());
         assert!(may_already_run(&schedule, &unidentified));
+        assert!(may_already_run(&schedule, &[starting("")]), "unknown");
+        assert!(!may_already_run(&schedule, &[starting("/elsewhere")]));
         assert!(!may_already_run(
             &schedule,
             &[agent("claude", "y", "p1", "%1")]
@@ -1697,6 +1768,32 @@ mod tests {
     }
 
     #[test]
+    fn only_a_refusal_that_may_pass_is_tried_again() {
+        let instance = vendetta_instance::Instance::new("refused");
+        instance.set_var("VENDETTA_TEST_SCHEDULE_WORKER_WAIT_MS", "500");
+        let tried = |errors: Vec<anyhow::Error>| {
+            let (mut errors, mut tries) = (errors.into_iter(), 0);
+            let outcome = instance.run(|| {
+                until_settled(|| {
+                    tries += 1;
+                    errors.next().map_or(Ok(()), Err)
+                })
+            });
+            (outcome.map_err(|error| error.to_string()), tries)
+        };
+        let passing = || not_yet(anyhow::anyhow!("starting"));
+        assert_eq!(tried(vec![passing()]), (Ok(()), 2));
+        let certain = anyhow::anyhow!("gone");
+        assert_eq!(tried(vec![certain]), (Err("gone".into()), 1));
+        // Refused once its agent was launched, it may have been sent.
+        let launched = uncertain(passing(), json!({}));
+        assert_eq!(tried(vec![launched]).1, 1);
+        let (outcome, tries) = tried((0..100).map(|_| passing()).collect());
+        assert_eq!(outcome, Err("starting".into()));
+        assert!(tries > 1, "{tries}");
+    }
+
+    #[test]
     fn linked_panes_dedupe_but_distinct_processes_are_ambiguous() {
         let one = agent("fixture", "saved", "a", "%1");
         assert!(
@@ -1710,8 +1807,16 @@ mod tests {
                 "fixture",
                 "saved"
             )
-            .is_err()
+            .unwrap_err()
+            .is::<NotYet>()
         );
+        // Beside another agent in its pane, a prompt could reach the wrong one.
+        let beside = [
+            agent("fixture", "saved", "a", "%1"),
+            agent("codex", "", "b", "%1"),
+        ];
+        let error = exact_match(&beside, "fixture", "saved").unwrap_err();
+        assert!(error.is::<NotYet>(), "{error:#}");
     }
 
     #[test]

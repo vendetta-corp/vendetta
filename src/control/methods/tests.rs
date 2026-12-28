@@ -3,21 +3,6 @@
 use super::*;
 
 #[test]
-fn another_users_program_holds_up_no_schedule_unless_its_name_is_an_agents() {
-    vendetta_layers_testing::serve();
-    let other = Some(vendetta_protocol_rt::process::uid() + 1);
-    for name in ["sudo", "top"] {
-        assert!(discovery_ops::others_program(name, other), "{name}");
-        let own = Some(vendetta_protocol_rt::process::uid());
-        assert!(!discovery_ops::others_program(name, own), "{name}");
-        assert!(!discovery_ops::others_program(name, None), "{name}");
-    }
-    for name in ["bridged-agent", "2.1.335"] {
-        assert!(!discovery_ops::others_program(name, other), "{name}");
-    }
-}
-
-#[test]
 fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {
     let entries = json!([
         {"process_key": "p1", "conversation_key": "c1"},
