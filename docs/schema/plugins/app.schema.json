@@ -88,11 +88,6 @@
         "null"
       ]
     },
-    "chats_from_log": {
-      "default": true,
-      "description": "The apps draw a chat the message log keeps from that log. Off, they draw every chat from the\nmessages they are sent, as they do one no log is kept of.",
-      "type": "boolean"
-    },
     "idle_timeout": {
       "additionalProperties": false,
       "description": "When the worker stops idle managed agents bound to the app's chats.",

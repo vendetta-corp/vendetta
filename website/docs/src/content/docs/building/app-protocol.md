@@ -1558,7 +1558,7 @@ computer checks at every request that the chat is shared.
 A chat whose topic has `log` `{worker, chat}` is drawn from that
 chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
 leaves it out, the chat is drawn from `messages` as above. It is set only once the log, or its copy
-where the app asks, can answer for that chat, and never with `[plugins.app] chats_from_log` off. A chat can get another `log`: `log_chat` beside a place `n`,
+where the app asks, can answer for that chat. A chat can get another `log`: `log_chat` beside a place `n`,
 and on a live message beside `sources` or `call`, says which `chat` it is of; an empty one is of no chat kept. An `edit`
 that brings a message its first `sources` brings its `log_chat` too; no `progress` event does. A live message of another
 than the topic's now is not drawn, but an open card.

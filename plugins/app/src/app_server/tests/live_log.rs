@@ -71,13 +71,12 @@ fn answer(rows: &[Value], works: bool, method: &str, params: &Value) -> Value {
 }
 
 impl Desk {
-    fn new(on: bool, rows: Vec<Value>) -> Self {
-        Self::with(on, rows, |_, _| None)
+    fn new(rows: Vec<Value>) -> Self {
+        Self::with(rows, |_, _| None)
     }
 
     /// One whose worker answers as `other` does, where that has an answer.
     fn with(
-        on: bool,
         rows: Vec<Value>,
         other: impl Fn(&str, &Value) -> Option<Reply> + Send + Sync + 'static,
     ) -> Self {
@@ -94,7 +93,6 @@ impl Desk {
         });
         let fixture = fixture_in(Some(path.to_str().unwrap()), |options| Options {
             watch_worker: true,
-            chats_from_log: on,
             ..options
         });
         let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
@@ -181,7 +179,7 @@ fn a_device_hears_which_log_a_chat_is_drawn_from_and_reads_it_by_its_rows() {
         row(1, "message", 1_000, "Do it"),
         row(2, "reply", 2_000, "Done **now**"),
     ];
-    let desk = Desk::new(true, rows);
+    let desk = Desk::new(rows);
     let line = desk.joined("no line", |snapshot| snapshot["lines"].get(0).cloned());
     assert_eq!(line["preview"], "Done now");
     assert_eq!((&line["newest_n"], &line["read_n"]), (&json!(2), &json!(2)));
@@ -222,7 +220,7 @@ fn a_device_hears_which_log_a_chat_is_drawn_from_and_reads_it_by_its_rows() {
 
 #[test]
 fn an_older_row_read_is_found_by_when_it_was_said() {
-    let desk = Desk::new(true, vec![row(1, "reply", 1_000, "Before")]);
+    let desk = Desk::new(vec![row(1, "reply", 1_000, "Before")]);
     let mut socket = desk.named();
     let first = desk.reply("One", "s2", 2_000);
     desk.reply("Two", "s3", 3_000);
@@ -240,28 +238,10 @@ fn an_older_row_read_is_found_by_when_it_was_said() {
 }
 
 #[test]
-fn turned_off_no_chat_names_a_log() {
-    let desk = Desk::new(false, vec![row(1, "reply", 1_000, "Before")]);
-    let (mut socket, _, snapshot) = pair(&desk.fixture);
-    assert!(snapshot["topics"][0].get("log").is_none() && snapshot.get("lines").is_none());
-    let id = desk.reply("More", "s2", 2_000);
-    assert_eq!(next_of(&mut socket, "message")["message"]["id"], id);
-    desk.add(row(2, "reply", 2_000, "More"));
-    let read = json!({"type": "read", "topic": desk.topic, "upto": id});
-    write(&mut socket, read);
-    let read = next_of(&mut socket, "read");
-    assert!(read.get("n").is_none() && read.get("log_chat").is_none());
-    assert!(
-        desk.worker.called("chat_log").is_empty(),
-        "nothing follows it"
-    );
-}
-
-#[test]
 fn a_reply_quotes_the_row_it_names() {
     let mut thinking = row(1, "thinking", 1_000, "Which way");
     thinking["n"] = json!(1);
-    let desk = Desk::new(true, vec![thinking, row(2, "reply", 2_000, "This way")]);
+    let desk = Desk::new(vec![thinking, row(2, "reply", 2_000, "This way")]);
     let mut socket = desk.named();
     let send = |reply_to: &str| {
         json!({"type": "send", "client_id": reply_to, "topic": desk.topic, "text": "Why?",
@@ -285,7 +265,7 @@ fn a_reply_quotes_the_row_it_names() {
 /// A long video's copy is made after its reply was sent: a device that has the row gets it again.
 #[test]
 fn a_row_goes_out_again_once_its_file_is_noted() {
-    let desk = Desk::new(true, vec![row(1, "reply", 1_000, "Before")]);
+    let desk = Desk::new(vec![row(1, "reply", 1_000, "Before")]);
     let mut socket = desk.named();
     let ask = |socket: &mut Client, rev: i64| {
         let args = json!({"worker": "", "at": {"epoch": "e", "rev": rev, "seen": rev, "before": []},
@@ -360,7 +340,7 @@ fn a_row_goes_out_again_once_its_file_is_noted() {
 fn a_message_names_its_row_before_the_row_is_told_of() {
     // SAFETY: this test's own process, before any other thread reads its environment.
     unsafe { std::env::set_var("VENDETTA_TEST_ROW_NAMED_MS", "30000") };
-    let desk = Desk::new(true, vec![row(1, "reply", 1_000, "Before")]);
+    let desk = Desk::new(vec![row(1, "reply", 1_000, "Before")]);
     let mut socket = desk.named();
     let ask = |action: &str, args: Value| json!({"type": "log", "request": action, "action": action, "args": args});
     write(&mut socket, ask("computers", json!({})));
@@ -418,7 +398,7 @@ fn listed(names: &[&str]) -> Value {
 fn a_quiet_chat_names_its_log_once_the_computer_s_own_id_is_known() {
     const OWN: &str = "00112233aabbccdd";
     let rows = vec![row(1, "reply", 1_000, "Before")];
-    let desk = Desk::with(true, rows, |method, _| {
+    let desk = Desk::with(rows, |method, _| {
         let computers = json!({"computers": [{"worker": OWN, "at": at(1), "failed": false}]});
         (method == "chat_log").then_some(Reply::Ok(computers))
     });
@@ -443,24 +423,20 @@ fn a_failed_lookup_keeps_the_read_places_still_to_be_found() {
     const NAMES: [&str; 4] = ["a", "b", "c", "gone"];
     let (known, asked) = (Arc::new(AtomicBool::new(false)), AtomicUsize::new(0));
     let there = known.clone();
-    let desk = Desk::with(
-        true,
-        vec![row(1, "reply", 1, "-")],
-        move |method, params| {
-            Some(match method {
-                "chat_log_chats" if there.load(Ordering::Acquire) => Reply::Ok(listed(&NAMES)),
-                "chat_log_chats" => Reply::Ok(listed(&[])),
-                "chat_log" if !there.load(Ordering::Acquire) => Reply::Ok(json!({"computers": []})),
-                "chat_log_row" => match asked.fetch_add(1, Ordering::AcqRel) {
-                    0 => Reply::Err("The log cannot be read now".into()),
-                    1 => Reply::Cut,
-                    _ if params["chat"] == "gone" => Reply::Ok(json!({})),
-                    _ => Reply::Ok(json!({"row": row(4, "reply", 1_000, "Read")})),
-                },
-                _ => return None,
-            })
-        },
-    );
+    let desk = Desk::with(vec![row(1, "reply", 1, "-")], move |method, params| {
+        Some(match method {
+            "chat_log_chats" if there.load(Ordering::Acquire) => Reply::Ok(listed(&NAMES)),
+            "chat_log_chats" => Reply::Ok(listed(&[])),
+            "chat_log" if !there.load(Ordering::Acquire) => Reply::Ok(json!({"computers": []})),
+            "chat_log_row" => match asked.fetch_add(1, Ordering::AcqRel) {
+                0 => Reply::Err("The log cannot be read now".into()),
+                1 => Reply::Cut,
+                _ if params["chat"] == "gone" => Reply::Ok(json!({})),
+                _ => Reply::Ok(json!({"row": row(4, "reply", 1_000, "Read")})),
+            },
+            _ => return None,
+        })
+    });
     let mut app = crate::app::App::with_hub(desk.fixture.hub.clone(), desk.fixture.stop.clone());
     let bound: Vec<_> = NAMES
         .iter()
@@ -504,7 +480,7 @@ fn a_replaced_log_has_its_chats_listed_again() {
     let replaced = Arc::new(AtomicBool::new(false));
     let now = replaced.clone();
     let rows = vec![row(1, "reply", 1_000, "Before")];
-    let desk = Desk::with(true, rows, move |method, _| {
+    let desk = Desk::with(rows, move |method, _| {
         let replaced = now.load(Ordering::Acquire);
         Some(Reply::Ok(match method {
             "chat_log" => json!({"computers": [{"worker": "", "at": at(1), "failed": false,
@@ -528,7 +504,7 @@ fn a_replaced_log_has_its_chats_listed_again() {
 fn a_computer_whose_log_cannot_be_read_holds_up_no_other() {
     const BAD: &str = "00112233aabbccdd";
     let rows = vec![row(1, "reply", 1_000, "Before")];
-    let desk = Desk::with(true, rows, |method, params| {
+    let desk = Desk::with(rows, |method, params| {
         Some(match method {
             "chat_log" => Reply::Ok(json!({"computers": [
                 {"worker": BAD, "at": at(1), "failed": false},
@@ -553,7 +529,7 @@ fn an_unreadable_row_does_not_end_the_follower_s_connection() {
     let rows = vec![row(1, "reply", i64::MAX / 2, "Before")];
     let known = Arc::new(AtomicBool::new(false));
     let there = known.clone();
-    let desk = Desk::with(true, rows, move |method, _| match method {
+    let desk = Desk::with(rows, move |method, _| match method {
         "chat_log" if !there.load(Ordering::Acquire) => Some(Reply::Ok(json!({"computers": []}))),
         "chat_log_row" => Some(Reply::Err("The log cannot be read".into())),
         _ => None,
@@ -633,7 +609,7 @@ fn a_shared_chat_is_read_from_its_sharers_log_and_never_taken_for_an_own_one() {
         row(1, "message", 1_000, "Mine"),
         row(2, "reply", 2_000, "Own"),
     ];
-    let desk = Desk::with(true, rows, move |method, params| {
+    let desk = Desk::with(rows, move |method, params| {
         of_ana(*is.lock().unwrap(), method, params)
     });
     let mut app = crate::app::App::with_hub(desk.fixture.hub.clone(), desk.fixture.stop.clone());
@@ -740,7 +716,7 @@ fn a_slow_sharer_holds_up_nobodys_words_and_an_older_app_hears_nothing_of_theirs
         row(1, "message", 1_000, "Mine"),
         row(2, "reply", 2_000, "Own"),
     ];
-    let desk = Desk::with(true, rows, move |method, params| {
+    let desk = Desk::with(rows, move |method, params| {
         let is_hers = params["worker"] == "person:ana";
         // They answer nothing about a row or a page until the test ends.
         if is_hers && ["chat_log_row", "chat_log_page"].contains(&method) {
