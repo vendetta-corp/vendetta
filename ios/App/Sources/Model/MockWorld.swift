@@ -216,7 +216,7 @@ extension MockSocket {
             topic["turn_started_ms"] = .number((Date().timeIntervalSince1970 * 1000).rounded() - 15 * 60_000)
         }
         // The message log has nothing of it (MUX_HISTORY_LACKS).
-        if let history = historyLacks[id] { topic["history"] = .string(history) }
+        if let lacks = historyLacks[id] { topic["lacks"] = .string(lacks) }
         // Its conversation can't continue: its saved conversation is gone (MUX_ENDED).
         if ended.contains(id), topic["state"] == "exited" {
             topic["ended"] = "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat"

@@ -732,7 +732,7 @@ impl Chat {
                     self.carry(&mut topic);
                     self.changes.topics.insert(topic.id.clone());
                     let k = topic.id.clone();
-                    let waited = |topic: &Topic| topic.history.is_some();
+                    let waited = |topic: &Topic| topic.lacks.is_some();
                     let read = !waited(&topic) && self.state.topics.get(&k).is_some_and(waited);
                     let held = topic
                         .fleet_key
@@ -1021,7 +1021,7 @@ impl Chat {
 
 /// Whether the server has yet to read chat `k`'s history.
 fn unread(topics: &BTreeMap<String, Topic>, k: &str) -> bool {
-    topics.get(k).is_some_and(|topic| topic.history.is_some())
+    topics.get(k).is_some_and(|topic| topic.lacks.is_some())
 }
 
 /// The owner's message waits for its agent.

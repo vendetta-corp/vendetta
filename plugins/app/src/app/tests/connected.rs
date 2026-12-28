@@ -22,10 +22,10 @@ fn bound(topic: &str, conversation: &str) -> BoundChat {
     }
 }
 
-fn shown(hub: &Hub, topic: &str) -> (Option<wire::TopicHistory>, TopicState) {
+fn shown(hub: &Hub, topic: &str) -> (Option<wire::TopicLacks>, TopicState) {
     let state = hub.lock();
     let wire = state.wire_topic(state.topic(topic).unwrap());
-    (wire.history, wire.state)
+    (wire.lacks, wire.state)
 }
 
 /// A chat Create opened, its start done and its agent not bound yet.
@@ -66,7 +66,7 @@ fn a_chat_whose_agent_is_gone_says_so_until_it_is_back() {
     list(&[agent("b", None)], now + GRACE);
     assert_eq!(shown(&hub, &topic), (None, TopicState::Idle));
     list(&[agent("b", None)], now + GRACE * 2);
-    let lost = (Some(wire::TopicHistory::Unconnected), TopicState::Exited);
+    let lost = (Some(wire::TopicLacks::Unconnected), TopicState::Exited);
     assert_eq!(shown(&hub, &topic), lost);
     list(&[agent("a", Some(&chat))], now + GRACE * 2);
     assert_eq!(shown(&hub, &topic), (None, TopicState::Idle));
@@ -114,7 +114,7 @@ fn a_chat_the_router_lost_says_it_has_no_agent() {
     hub.lock().set_chats(Vec::new());
     hub.lock().agents_listed(&[], now);
     hub.lock().agents_listed(&[], now + GRACE);
-    assert_eq!(shown(&hub, &id).0, Some(wire::TopicHistory::Unconnected));
+    assert_eq!(shown(&hub, &id).0, Some(wire::TopicLacks::Unconnected));
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn a_chat_from_before_says_why_it_has_nothing_until_the_log_has_it() {
     drop((app, hub));
     let hub = Hub::open(directory.path().to_path_buf()).unwrap();
     let says = || shown(&hub, id).0;
-    assert_eq!(says(), Some(wire::TopicHistory::Loading));
+    assert_eq!(says(), Some(wire::TopicLacks::Loading));
     assert!(
         hub.lock().unlogged().is_empty(),
         "not known which are bound"
@@ -135,9 +135,8 @@ fn a_chat_from_before_says_why_it_has_nothing_until_the_log_has_it() {
     let unlogged = hub.lock().unlogged();
     assert_eq!(unlogged.len(), 1);
     assert_eq!(shown(&hub, unbound).0, None, "it never had a conversation");
-    hub.lock()
-        .history_says(id, Some(wire::TopicHistory::Unsaved));
-    assert_eq!(says(), Some(wire::TopicHistory::Unsaved));
+    hub.lock().history_says(id, Some(wire::TopicLacks::Unsaved));
+    assert_eq!(says(), Some(wire::TopicLacks::Unsaved));
     let kept = crate::app::live_log::KeptChat {
         log: wire::ChatInLog {
             worker: String::new(),
@@ -153,7 +152,7 @@ fn a_chat_from_before_says_why_it_has_nothing_until_the_log_has_it() {
     assert_eq!(says(), None);
     assert!(hub.lock().unlogged().is_empty());
     hub.lock().logs_gone("", &["c".into()]);
-    assert_eq!(says(), Some(wire::TopicHistory::Unsaved));
+    assert_eq!(says(), Some(wire::TopicLacks::Unsaved));
     // Another conversation is all this process's own.
     hub.lock().set_chats(vec![bound(id, "b")]);
     assert_eq!(says(), None);
@@ -207,7 +206,7 @@ fn the_worker_is_told_every_chat_with_a_conversation_and_how_its_history_stands(
     ]);
     state.persisted.topics.get_mut(deleted).unwrap().deleted = true;
     use vendetta_protocol::services::AppHistory::{Lacks, Shown, Waits};
-    use wire::TopicHistory::{Loading, Missing, Unsaved};
+    use wire::TopicLacks::{Loading, Missing, Unsaved};
     for (topic, says) in [(waits, Loading), (unsaved, Unsaved), (gone, Missing)] {
         state.history_says(topic, Some(says));
     }

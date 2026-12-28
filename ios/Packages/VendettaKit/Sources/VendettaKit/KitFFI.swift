@@ -17884,9 +17884,9 @@ public struct KitTopic {
     public var deletion: KitDeletionNote?
     /**
      * "loading" until the server knows whether its messages are saved, "unsaved" where they are not
-     * yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unconnected" when the chat has no agent.
+     * yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unreadable" when its computer's log is, "unconnected" when the chat has no agent.
      */
-    public var history: String?
+    public var lacks: String?
     /**
      * Why its exited conversation can't continue.
      */
@@ -17956,8 +17956,8 @@ public struct KitTopic {
          */deletion: KitDeletionNote?, 
         /**
          * "loading" until the server knows whether its messages are saved, "unsaved" where they are not
-         * yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unconnected" when the chat has no agent.
-         */history: String?, 
+         * yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unreadable" when its computer's log is, "unconnected" when the chat has no agent.
+         */lacks: String?, 
         /**
          * Why its exited conversation can't continue.
          */ended: String?, deletesMs: Int64?, sandbox: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
@@ -18019,7 +18019,7 @@ public struct KitTopic {
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.deletion = deletion
-        self.history = history
+        self.lacks = lacks
         self.ended = ended
         self.deletesMs = deletesMs
         self.sandbox = sandbox
@@ -18141,7 +18141,7 @@ extension KitTopic: Equatable, Hashable {
         if lhs.deletion != rhs.deletion {
             return false
         }
-        if lhs.history != rhs.history {
+        if lhs.lacks != rhs.lacks {
             return false
         }
         if lhs.ended != rhs.ended {
@@ -18233,7 +18233,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(stoppingMs)
         hasher.combine(staleBuild)
         hasher.combine(deletion)
-        hasher.combine(history)
+        hasher.combine(lacks)
         hasher.combine(ended)
         hasher.combine(deletesMs)
         hasher.combine(sandbox)
@@ -18295,7 +18295,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 staleBuild: FfiConverterOptionString.read(from: &buf), 
                 deletion: FfiConverterOptionTypeKitDeletionNote.read(from: &buf), 
-                history: FfiConverterOptionString.read(from: &buf), 
+                lacks: FfiConverterOptionString.read(from: &buf), 
                 ended: FfiConverterOptionString.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
                 sandbox: FfiConverterOptionString.read(from: &buf), 
@@ -18349,7 +18349,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionString.write(value.staleBuild, into: &buf)
         FfiConverterOptionTypeKitDeletionNote.write(value.deletion, into: &buf)
-        FfiConverterOptionString.write(value.history, into: &buf)
+        FfiConverterOptionString.write(value.lacks, into: &buf)
         FfiConverterOptionString.write(value.ended, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
         FfiConverterOptionString.write(value.sandbox, into: &buf)

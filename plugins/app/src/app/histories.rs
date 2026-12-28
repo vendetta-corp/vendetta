@@ -7,6 +7,7 @@
 //! | lacks it, and its conversation may still be read | `unsaved` |
 //! | lacks it, and its computer is away | `away` |
 //! | lacks it, and no worker has its conversation | `missing` |
+//! | can't be read, its computer's | `unreadable` |
 use super::*;
 use crate::app_server::Unlogged;
 use vendetta_protocol::services::AppHistory;
@@ -17,7 +18,7 @@ const MAX_OPENED: usize = 32;
 #[derive(Default)]
 pub(crate) struct Histories {
     /// Only of the chats there were as this process started.
-    says: HashMap<String, wire::TopicHistory>,
+    says: HashMap<String, wire::TopicLacks>,
     /// The chats without a computer's name an app opened, for the router.
     opened: Vec<String>,
 }
@@ -27,7 +28,7 @@ impl Histories {
         let there = topics.values().filter(|topic| !topic.deleted);
         let says = there
             .filter(|topic| topic.start.is_none())
-            .map(|topic| (topic.id.clone(), wire::TopicHistory::Loading));
+            .map(|topic| (topic.id.clone(), wire::TopicLacks::Loading));
         Self {
             says: says.collect(),
             opened: Vec::new(),
@@ -37,20 +38,18 @@ impl Histories {
 
 impl State {
     /// What a chat says of its history.
-    pub(super) fn topic_history(&self, topic: &TopicMeta) -> Option<wire::TopicHistory> {
+    pub(super) fn topic_lacks(&self, topic: &TopicMeta) -> Option<wire::TopicLacks> {
         if self.unconnected(topic) {
-            return Some(wire::TopicHistory::Unconnected);
+            return Some(wire::TopicLacks::Unconnected);
         }
         let says = self.lacks(&topic.id)?;
         let shows = (self.messages.get(&Some(topic.id.clone()))).is_some_and(|all| !all.is_empty());
-        // Gone, it is nothing its running agent said.
-        let said = says != wire::TopicHistory::Missing
-            || !shows && self.topic_state(topic) == TopicState::Exited;
-        said.then_some(says)
+        // What it shows is no lack: only an empty chat says its history is gone.
+        (says != wire::TopicLacks::Missing || !shows).then_some(says)
     }
 
     /// Why the log has nothing of a chat; none for one it has.
-    fn lacks(&self, topic: &str) -> Option<wire::TopicHistory> {
+    fn lacks(&self, topic: &str) -> Option<wire::TopicLacks> {
         let says = self.histories.says.get(topic).copied();
         says.filter(|_| self.topic_log(topic).is_none())
     }
@@ -58,20 +57,19 @@ impl State {
     /// The same, as the worker's check hears of it.
     pub(super) fn history_stands(&self, topic: &str) -> AppHistory {
         match self.lacks(topic) {
-            None | Some(wire::TopicHistory::Missing) => AppHistory::Shown,
-            Some(wire::TopicHistory::Loading) => AppHistory::Waits,
+            None | Some(wire::TopicLacks::Missing) => AppHistory::Shown,
+            Some(wire::TopicLacks::Loading) => AppHistory::Waits,
             Some(_) => AppHistory::Lacks,
         }
     }
 
-    /// Whether a chat says that it loads, though all is known of which conversations there are.
-    pub(crate) fn history_loads(&self) -> bool {
+    /// Whether a chat says that it loads or can't be read, though all is known of which
+    /// conversations there are.
+    pub(crate) fn history_open(&self) -> bool {
         let mut says = self.histories.says.iter();
         self.connections.reported
             && says.any(|(topic, says)| {
-                *says == wire::TopicHistory::Loading
-                    && self.topic_log(topic).is_none()
-                    && !self.hidden(topic)
+                says.is_open() && self.topic_log(topic).is_none() && !self.hidden(topic)
             })
     }
 
@@ -102,7 +100,7 @@ impl State {
         !self.worker_ids.is_empty() && !named || !self.own_alone && self.key_hidden(key)
     }
 
-    pub(crate) fn history_says(&mut self, topic: &str, says: Option<wire::TopicHistory>) {
+    pub(crate) fn history_says(&mut self, topic: &str, says: Option<wire::TopicLacks>) {
         let before = match says {
             Some(says) => self.histories.says.insert(topic.to_owned(), says),
             None => self.histories.says.remove(topic),

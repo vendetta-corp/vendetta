@@ -564,7 +564,7 @@ fn history_read_after_the_snapshot_joins_what_the_chat_held() {
     let mut chat = Chat::new();
     chat.apply(&snapshot("e1", 100..110, false));
     let mut back = snapshot("e2", 0..0, false);
-    back["topics"][0]["history"] = json!("loading");
+    back["topics"][0]["lacks"] = json!("loading");
     chat.apply(&back);
     assert_eq!(ids(&chat), (100..110).collect::<Vec<_>>());
     let history = |id: u64| {
@@ -575,10 +575,10 @@ fn history_read_after_the_snapshot_joins_what_the_chat_held() {
     let newer = (110..130).map(history).collect::<Vec<_>>();
     chat.apply(&json!({"type": "messages", "seq": 2, "messages": newer}));
     let mut topic = back["topics"][0].clone();
-    topic.as_object_mut().unwrap().remove("history");
+    topic.as_object_mut().unwrap().remove("lacks");
     chat.apply(&json!({"type": "topic", "seq": 3, "topic": topic}));
     assert_eq!(ids(&chat), (100..130).collect::<Vec<_>>());
-    assert!(chat.state.topics["t1"].history.is_none());
+    assert!(chat.state.topics["t1"].lacks.is_none());
 }
 
 #[test]
@@ -1063,7 +1063,7 @@ fn a_chat_held_whole_before_asks_for_what_came_between() {
 fn a_message_from_before_the_history_was_read_leaves_no_silent_gap() {
     let mut chat = Chat::new();
     let mut first = restarted("e1", &[said("owner", "one", 100, true)]);
-    first["topics"][0]["history"] = json!("loading");
+    first["topics"][0]["lacks"] = json!("loading");
     chat.apply(&first);
     told(&mut chat, said("owner", "mine", 300, false));
     // Read once the connection was lost: the app holds the newest message, not all before it.
@@ -1119,7 +1119,7 @@ fn an_unread_history_says_nothing_of_older_messages() {
     let mut chat = Chat::new();
     chat.apply(&snapshot("e1", 100..103, true));
     let mut back = snapshot("e2", 0..0, false);
-    back["topics"][0]["history"] = json!("loading");
+    back["topics"][0]["lacks"] = json!("loading");
     chat.apply(&back);
     assert!(chat.has_older(Some("t1")));
     chat.apply(&snapshot("e3", 0..0, false));
@@ -1275,7 +1275,7 @@ fn a_waiting_message_waits_only_on_the_server_that_follows_it() {
 #[test]
 fn what_came_of_an_unread_chat_bounds_no_gap() {
     let unread = |mut frame: Value| {
-        frame["topics"][0]["history"] = json!("loading");
+        frame["topics"][0]["lacks"] = json!("loading");
         frame["older"] = json!(["t1"]);
         frame
     };
@@ -1333,7 +1333,7 @@ fn the_newest_prompts_of_an_unread_chat_hide_none_before_them() {
         said("agent", "Answer 3", 600, false),
     ];
     let mut frame = restarted("e1", &messages);
-    frame["topics"][0]["history"] = json!("loading");
+    frame["topics"][0]["lacks"] = json!("loading");
     frame["older"] = json!(["t1"]);
     chat.apply(&frame);
     let mut back = restarted("e1", &[said("agent", "Answer 47", 900, false)]);

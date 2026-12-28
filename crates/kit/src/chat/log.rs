@@ -5,7 +5,6 @@ use super::Chat;
 use crate::live_log::Composed;
 use crate::log::LogBook;
 use crate::models::{AgentState, Format, Message, Sender, Topic};
-use std::collections::HashMap;
 use vendetta_app_wire as wire;
 
 /// A chat of the log as it is drawn.
@@ -111,9 +110,7 @@ impl Chat {
         if looked == Some((stamp, messages.clone().count())) {
             return (stamp, messages.count());
         }
-        let left: HashMap<String, String> = messages
-            .filter_map(|it| Some((it.id.clone(), book.elsewhere(log, it)?.to_owned())))
-            .collect();
+        let left = book.elsewhere(log, &messages.collect::<Vec<_>>());
         let list = self.state.messages.get_mut(topic);
         for message in list.into_iter().flatten().filter(|_| !left.is_empty()) {
             if let Some(chat) = left.get(&message.id) {

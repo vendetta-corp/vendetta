@@ -2,7 +2,7 @@
 //! conversations, so the log may get them, or none does (`app/histories.rs`).
 
 use super::{CALL_TIMEOUT, Shared, connections::client};
-use crate::app_wire::TopicHistory;
+use crate::app_wire::TopicLacks;
 use anyhow::Result;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -26,20 +26,30 @@ pub(super) struct Unsaved {
 
 impl Unsaved {
     /// Asks, on a thread of its own, as a computer may take its time: now where a chat says that it
-    /// loads, but for those of the computers whose log could not be read (`failing`).
-    pub(super) fn look(&mut self, shared: &Arc<Shared>, failing: &HashSet<String>) -> Result<()> {
+    /// loads. Those of a computer whose log could not be read (`failing`) say so instead, until it is.
+    pub(super) fn look(
+        &mut self,
+        shared: &Arc<Shared>,
+        failing: impl Fn(&str) -> bool,
+    ) -> Result<()> {
         let runs = self.looking.as_ref().is_some_and(|it| !it.is_finished());
         let again = vendetta_protocol::timer("UNSAVED_AGAIN", AGAIN);
         let due = self.looked.is_none_or(|at| at.elapsed() >= again);
         let mut state = shared.hub.lock();
-        if runs || !due && !state.history_loads() {
+        if !due && !state.history_open() {
             return Ok(());
         }
         let (mut chats, own) = (state.unlogged(), state.log_worker());
+        chats.retain(|chat| {
+            let fails = failing(worker_of(&chat.key).unwrap_or(&own));
+            if fails && chat.says == TopicLacks::Loading {
+                state.history_says(&chat.topic, Some(TopicLacks::Unreadable));
+            }
+            !fails
+        });
         drop(state);
         shared.hub.changed.notify_all();
-        chats.retain(|chat| !failing.contains(worker_of(&chat.key).unwrap_or(&own)));
-        if !due && !chats.iter().any(|chat| chat.says == TopicHistory::Loading) {
+        if runs || !due && !chats.iter().any(|chat| chat.says.is_open()) {
             return Ok(());
         }
         self.looked = Some(Instant::now());
@@ -58,7 +68,7 @@ impl Unsaved {
 pub(crate) struct Unlogged {
     pub topic: String,
     pub key: String,
-    pub says: TopicHistory,
+    pub says: TopicLacks,
 }
 
 fn worker_of(key: &str) -> Option<&str> {
@@ -91,16 +101,16 @@ fn ask(shared: &Shared, chats: Vec<Unlogged>) {
         let there = listed(shared, &asked);
         let mut state = shared.hub.lock();
         for chat in gone {
-            state.history_says(&chat.topic, Some(TopicHistory::Missing));
+            state.history_says(&chat.topic, Some(TopicLacks::Missing));
         }
         for chat in asked {
             let says = match &there {
-                Ok((there, _)) if there.contains(&chat.key) => TopicHistory::Unsaved,
-                Ok((_, true)) => TopicHistory::Missing,
+                Ok((there, _)) if there.contains(&chat.key) => TopicLacks::Unsaved,
+                Ok((_, true)) => TopicLacks::Missing,
                 // Not all could be asked: what is known of it stays.
-                _ if matches!(chat.says, TopicHistory::Missing | TopicHistory::Unsaved) => continue,
-                _ if on_worker => TopicHistory::Away,
-                _ => TopicHistory::Unsaved,
+                _ if matches!(chat.says, TopicLacks::Missing | TopicLacks::Unsaved) => continue,
+                _ if on_worker => TopicLacks::Away,
+                _ => TopicLacks::Unsaved,
             };
             state.history_says(&chat.topic, Some(says));
         }

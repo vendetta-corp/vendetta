@@ -163,8 +163,11 @@ struct Fleet {
     bound: Duration,
     /// `WORKER`'s link is down: no list has its chats.
     away: bool,
-    /// Chats no worker has any more.
+    /// Chats whose conversation no worker has any more.
     gone: HashSet<usize>,
+    /// The question which logs there are is answered with an error; and `WORKER`'s can't be read.
+    unlisted: bool,
+    unreadable: bool,
 }
 
 impl Fleet {
@@ -180,6 +183,8 @@ impl Fleet {
             bound: Duration::from_secs(3600),
             away: false,
             gone: HashSet::new(),
+            unlisted: false,
+            unreadable: false,
         };
         fleet.log();
         Arc::new(Mutex::new(fleet))
@@ -223,10 +228,16 @@ impl Fleet {
         let newer = |row: &Value| row["rev"].as_i64() > params["after"]["rev"].as_i64();
         Some(Reply::Ok(match method {
             "chat_log" if params["people"] == true => json!({"computers": []}),
+            "chat_log" if self.unlisted => {
+                return Some(Reply::Err("The message log can't be read".into()));
+            }
             "chat_log" => {
                 let computers = ["", WORKER].iter();
                 let computers =
-                    computers.map(|worker| json!({"worker": worker, "at": self.place()}));
+                    computers.map(|worker| match self.unreadable && *worker == WORKER {
+                        true => json!({"worker": worker, "failed": true}),
+                        false => json!({"worker": worker, "at": self.place()}),
+                    });
                 json!({"computers": computers.collect::<Vec<_>>()})
             }
             "chat_log_chats" => {
@@ -280,11 +291,11 @@ impl Fleet {
         }
         let named = |key: &str| held.kept().find(|chat| chat.conversation() == key);
         let away = held.away;
-        let there =
-            |chat: &&Chat| (!away || chat.worker.is_none()) && !held.gone.contains(&chat.number);
+        let linked = |chat: &&Chat| !away || chat.worker.is_none();
+        let there = |chat: &&Chat| linked(chat) && !held.gone.contains(&chat.number);
         match method {
             "list_agents" => {
-                let live = held.chats.iter().filter(there).filter(|chat| chat.live);
+                let live = held.chats.iter().filter(linked).filter(|chat| chat.live);
                 ok(json!({"agents": live.map(Chat::entry).collect::<Vec<_>>()}))
             }
             "list_history" => {
@@ -538,7 +549,7 @@ impl Restarted {
         let topic = topics
             .iter()
             .find(|topic| topic["id"] == self.topics[&chat].as_str());
-        topic.unwrap()["history"].clone()
+        topic.unwrap()["lacks"].clone()
     }
 }
 
@@ -662,7 +673,7 @@ impl Phone {
             "log_result" => frame.to_string().chars().take(400).collect(),
             "topic" => {
                 let topic = &frame["topic"];
-                let (log, history) = (&topic["log"], &topic["history"]);
+                let (log, history) = (&topic["log"], &topic["lacks"]);
                 format!(
                     "{} is {} log {log} history {history}",
                     topic["id"], topic["state"]
@@ -1086,6 +1097,7 @@ fn a_chat_the_log_lacks_says_whether_its_messages_may_still_come() {
     held.gone.extend([1, 3]);
     held.hung.store(true, Ordering::Release);
     held.bound = Duration::from_millis(20);
+    (held.unlisted, held.unreadable) = (true, true);
     drop(held);
     let app = restarted(&fleet, &[], active(&[]));
     let says = |chat: usize, what: Value| {
@@ -1093,8 +1105,17 @@ fn a_chat_the_log_lacks_says_whether_its_messages_may_still_come() {
             (app.history(chat) == what).then_some(())
         });
     };
+    // Whether the log has them can't be found out, of no chat and then of one computer's.
+    for chat in 0..=6 {
+        says(chat, json!("unreadable"));
+    }
+    fleet.lock().unwrap().unlisted = false;
     says(0, json!("unsaved"));
+    // Its agent runs, and says as little.
     says(1, json!("missing"));
+    says(2, json!("unreadable"));
+    says(3, json!("unreadable"));
+    fleet.lock().unwrap().unreadable = false;
     // Their computer does not answer, so it may have both.
     says(2, json!("away"));
     says(3, json!("away"));

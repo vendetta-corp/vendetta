@@ -94,7 +94,7 @@ impl State {
                     installed: stale.installed.clone(),
                 }),
             deletion: self.waiting_deletions.get(&topic.id).cloned(),
-            history: self.topic_history(topic),
+            lacks: self.topic_lacks(topic),
             ended: (state == TopicState::Exited)
                 .then(|| self.ended.get(&topic.id).cloned())
                 .flatten(),

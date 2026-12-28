@@ -8,6 +8,14 @@ use typeshare::typeshare;
 /// Force stop (`Topic::stopping_ms`); the worker's `FORCE_STOP_AFTER_MS`.
 pub const FORCE_STOP_AFTER_MS: i64 = 10_000;
 
+/// [`Topic::lacks`], none where a later version has a reason this one does not know: the chat stays.
+pub fn known_lacks<'de, D: serde::Deserializer<'de>>(
+    given: D,
+) -> Result<Option<TopicLacks>, D::Error> {
+    let given = serde_json::Value::deserialize(given)?;
+    Ok(serde_json::from_value(given).unwrap_or_default())
+}
+
 /// An agent chat.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -115,9 +123,14 @@ pub struct Topic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_log: Option<ChatInLog>,
     /// Why its messages from before the server started are not there, while the message log has
-    /// nothing of it. Clients say so, never show an empty chat; live state, never history.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history: Option<TopicHistory>,
+    /// nothing of it. Clients say so, never show an empty chat; live state, never history. A reason
+    /// a reader does not know is none.
+    #[serde(
+        default,
+        deserialize_with = "known_lacks",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub lacks: Option<TopicLacks>,
     /// Its agent exited and its conversation can't continue (its saved
     /// conversation or project is gone): why, as a sentence. Clients show it
     /// with Delete in place of the composer; live state, never history.

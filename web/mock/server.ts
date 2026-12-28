@@ -676,9 +676,9 @@ const served = Bun.serve<J>({
       const topic = url.searchParams.get("topic");
       if (topic) {
         if (!topics[topic]) return new Response("no such topic", { status: 404 });
-        const { history: _, ...rest } = topics[topic];
+        const { lacks: _, ...rest } = topics[topic];
         const state = url.searchParams.get("state");
-        topics[topic] = state ? { ...rest, history: state } : rest;
+        topics[topic] = state ? { ...rest, lacks: state } : rest;
         emit({ type: "topic", topic: topics[topic] });
       }
       return new Response("set");

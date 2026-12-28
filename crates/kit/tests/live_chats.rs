@@ -916,17 +916,34 @@ fn a_reply_names_the_row_its_message_became() {
     assert_eq!(chat.replied(TOPIC, &id), "c.3");
 }
 
-/// An app's earlier version saved what is no word for it any more: its messages are not lost with it.
+/// An app and a server of other versions word why a chat lacks messages otherwise: the chat stays,
+/// on the wire and in what the app saved. `history`, the installed versions' field, is never sent.
 #[test]
-fn what_an_older_version_saved_of_a_chats_history_is_read_past() {
-    let mut chat = Chat::new();
-    chat.apply(&snapshot(None, json!([]), json!([])));
-    chat.state.topics.get_mut("t1").unwrap().history =
-        Some(vendetta_app_wire::TopicHistory::Missing);
-    let saved = serde_json::to_string(&chat.state.topics["t1"]).unwrap();
-    for (word, read) in [("missing", true), ("failed", false), ("retrying", false)] {
-        let saved = saved.replace("\"missing\"", &format!("\"{word}\""));
-        let topic: vendetta_kit::models::Topic = serde_json::from_str(&saved).unwrap();
-        assert_eq!(topic.history.is_some(), read, "{word}");
+fn a_chat_stays_whatever_another_version_says_it_lacks() {
+    let said = |field: &str, word: &str| {
+        let mut frame = snapshot(None, json!([]), json!([]));
+        frame["topics"][0][field] = json!(word);
+        let mut chat = Chat::new();
+        chat.apply(&frame);
+        let topic = chat.state.topics.get("t1").expect("the chat is listed");
+        let saved = serde_json::to_value(topic).unwrap();
+        assert!(saved.get("history").is_none(), "{saved}");
+        (topic.lacks.is_some(), saved)
+    };
+    let (known, saved) = said("lacks", "missing");
+    assert!(known);
+    assert!(!said("lacks", "a later version's").0);
+    for word in ["failed", "retrying", "missing"] {
+        assert!(!said("history", word).0, "{word}");
+    }
+    for (field, word, known) in [
+        ("lacks", "missing", true),
+        ("lacks", "a later version's", false),
+        ("history", "retrying", true),
+    ] {
+        let mut saved = saved.clone();
+        saved[field] = json!(word);
+        let topic: vendetta_kit::models::Topic = serde_json::from_value(saved).unwrap();
+        assert_eq!(topic.lacks.is_some(), known, "{field} {word}");
     }
 }

@@ -346,8 +346,8 @@ pub struct KitTopic {
     /// What it says of its deletion that waits for its computer.
     pub deletion: Option<KitDeletionNote>,
     /// "loading" until the server knows whether its messages are saved, "unsaved" where they are not
-    /// yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unconnected" when the chat has no agent.
-    pub history: Option<String>,
+    /// yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unreadable" when its computer's log is, "unconnected" when the chat has no agent.
+    pub lacks: Option<String>,
     /// Why its exited conversation can't continue.
     pub ended: Option<String>,
     pub deletes_ms: Option<i64>,
@@ -432,12 +432,13 @@ fn topic(chat: &Chat, t: &Topic) -> KitTopic {
         stopping_ms: t.stopping_ms,
         stale_build: some_json(&t.stale_build),
         deletion: t.deletion_note().map(Into::into),
-        history: t.history.map(|history| match history {
-            wire::TopicHistory::Loading => "loading".to_owned(),
-            wire::TopicHistory::Unsaved => "unsaved".to_owned(),
-            wire::TopicHistory::Away => "away".to_owned(),
-            wire::TopicHistory::Missing => "missing".to_owned(),
-            wire::TopicHistory::Unconnected => "unconnected".to_owned(),
+        lacks: t.lacks.map(|lacks| match lacks {
+            wire::TopicLacks::Loading => "loading".to_owned(),
+            wire::TopicLacks::Unsaved => "unsaved".to_owned(),
+            wire::TopicLacks::Away => "away".to_owned(),
+            wire::TopicLacks::Missing => "missing".to_owned(),
+            wire::TopicLacks::Unreadable => "unreadable".to_owned(),
+            wire::TopicLacks::Unconnected => "unconnected".to_owned(),
         }),
         ended: t.ended.clone(),
         deletes_ms: t.deletes_ms,

@@ -94,7 +94,7 @@ fn another_workers_chat_is_hidden_and_never_ended_or_deleted() {
         let mut state = hub.lock();
         // Nobody is asked, again and again, what became of its conversation.
         assert!(state.app_chats().is_ok(), "the chats are known");
-        assert!(state.unlogged().is_empty() && !state.history_loads());
+        assert!(state.unlogged().is_empty() && !state.history_open());
         // Devices hear no more of it.
         assert_eq!(state.unread(), 0);
         let (sender, pushed) = std::sync::mpsc::sync_channel(8);

@@ -1830,9 +1830,9 @@ public struct WireChatInLog: Codable, Equatable, Sendable {
 	}
 }
 
-/// Why a chat may lack messages (`Topic::history`): one from before the server started, which the
+/// Why a chat may lack messages (`Topic::lacks`): one from before the server started, which the
 /// message log has nothing of.
-public enum WireTopicHistory: String, Codable, Equatable, Sendable {
+public enum WireTopicLacks: String, Codable, Equatable, Sendable {
 	/// The server does not know yet whether the log has it.
 	case loading
 	/// The log does not have it yet; its conversation may still be read.
@@ -1842,6 +1842,8 @@ public enum WireTopicHistory: String, Codable, Equatable, Sendable {
 	case away
 	/// No worker has its conversation any more.
 	case missing
+	/// The log of its computer can't be read, so whether it has the chat is not known.
+	case unreadable
 	/// The chat has no agent: the one started for it is gone, or was never joined to it.
 	case unconnected
 }
@@ -2085,8 +2087,9 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// The same of a chat someone shares, in their log: of its rows an app keeps nothing on the device.
 	public let shared_log: WireChatInLog?
 	/// Why its messages from before the server started are not there, while the message log has
-	/// nothing of it. Clients say so, never show an empty chat; live state, never history.
-	public let history: WireTopicHistory?
+	/// nothing of it. Clients say so, never show an empty chat; live state, never history. A reason
+	/// a reader does not know is none.
+	public let lacks: WireTopicLacks?
 	/// Its agent exited and its conversation can't continue (its saved
 	/// conversation or project is gone): why, as a sentence. Clients show it
 	/// with Delete in place of the composer; live state, never history.
@@ -2136,7 +2139,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, lacks: WireTopicLacks?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2167,7 +2170,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.deletion = deletion
 		self.log = log
 		self.shared_log = shared_log
-		self.history = history
+		self.lacks = lacks
 		self.ended = ended
 		self.deletes_ms = deletes_ms
 		self.sandbox = sandbox

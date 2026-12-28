@@ -315,11 +315,12 @@ struct OlderRow: View {
 
 extension Topic {
     /// Why a chat lacks messages from before the server started; nil while that is being found out.
-    var lacks: String? {
-        switch history {
+    var whyLacks: String? {
+        switch lacks {
         case .unsaved: "This chat's history isn't saved yet"
         case .away: "This chat's history can't be known while \(worker?.name ?? "its computer") is away"
         case .missing: "History not found"
+        case .unreadable: "This chat's history can't be read"
         case .unconnected: "Not connected to its agent"
         case .loading, nil: nil
         }
@@ -331,8 +332,8 @@ struct ChatHistoryUnavailable: View {
     let topic: Topic
 
     var body: some View {
-        if let lacks = topic.lacks {
-            EmptyState(lacks).accessibilityIdentifier("chat-history-lacks")
+        if let why = topic.whyLacks {
+            EmptyState(why).accessibilityIdentifier("chat-history-lacks")
         } else {
             ProgressView("Loading history")
                 .padding(.top, 40)
@@ -347,9 +348,9 @@ struct ChatHistoryRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if topic.lacks == nil { ProgressView().controlSize(.small) }
-            Text(topic.lacks ?? "Loading history").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
-                .accessibilityIdentifier(topic.lacks == nil ? "chat-history-loading" : "chat-history-lacks")
+            if topic.whyLacks == nil { ProgressView().controlSize(.small) }
+            Text(topic.whyLacks ?? "Loading history").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                .accessibilityIdentifier(topic.whyLacks == nil ? "chat-history-loading" : "chat-history-lacks")
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 4)

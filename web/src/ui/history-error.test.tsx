@@ -7,6 +7,7 @@ const SAYS: [string, string][] = [
   ["unsaved", "This chat's history isn't saved yet"],
   ["away", "This chat's history can't be known while its computer is away"],
   ["missing", "History not found"],
+  ["unreadable", "This chat's history can't be read"],
   ["unconnected", "Not connected to its agent"],
 ];
 

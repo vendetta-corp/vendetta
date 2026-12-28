@@ -14,7 +14,7 @@
 use crate::live_log::{self, Composed, Memory, Source};
 use crate::models::Message;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use vendetta_app_wire::{
     ChatInLog, LogArgs, LogChanges, LogChat, LogChats, LogComputers, LogPage, LogPlace, LogRow,
     shared_by,
@@ -1348,39 +1348,67 @@ impl LogBook {
         held.map(|held| held.stamp).max().unwrap_or(0)
     }
 
-    /// The chat other than `log` of its computer that has the row of `message`, and `log` has not.
-    pub(crate) fn elsewhere(&self, log: &ChatInLog, message: &Message) -> Option<&str> {
-        let sent = |row: &LogRow| message.client_id.is_some() && row.request == message.client_id;
-        let said = |row: &LogRow| {
-            row.source.is_some()
-                && (message.sources.iter()).any(|it| Some(it) == row.source.as_ref())
+    /// Of `messages`, by their ids, the chat other than `log` of its computer that has the row, where
+    /// `log` has not. One pass over the rows: there are thousands, and it is asked at each change.
+    pub(crate) fn elsewhere(
+        &self,
+        log: &ChatInLog,
+        messages: &[&Message],
+    ) -> HashMap<String, String> {
+        let mut left = HashMap::new();
+        let Some(held) = self.computers.get(&log.worker).map(|it| &it.held) else {
+            return left;
         };
-        let held = &self.computers.get(&log.worker)?.held;
-        let own = held.get(&log.chat);
-        if own.is_some_and(|own| own.shown().values().any(|row| sent(row) || said(row))) {
-            return None;
+        let mut sent: HashMap<&str, Vec<&Message>> = HashMap::new();
+        let mut said: HashMap<&str, Vec<&Message>> = HashMap::new();
+        for message in messages {
+            if let Some(request) = &message.client_id {
+                sent.entry(request).or_default().push(message);
+            }
+            for source in &message.sources {
+                said.entry(source).or_default().push(message);
+            }
         }
+        fn of<'a, 'm>(
+            by: &'a HashMap<&str, Vec<&'m Message>>,
+            name: Option<&String>,
+        ) -> &'a [&'m Message] {
+            name.and_then(|name| by.get(name.as_str()))
+                .map_or(&[], Vec::as_slice)
+        }
+        let own = held.get(&log.chat);
+        let own_rows = || own.into_iter().flat_map(|own| own.shown().values());
+        let here: HashSet<&str> = own_rows()
+            .flat_map(|row| {
+                let sent = of(&sent, row.request.as_ref());
+                sent.iter().chain(of(&said, row.source.as_ref()))
+            })
+            .map(|message| message.id.as_str())
+            .collect();
         // A reply names only its record, which the copy of a conversation has too: against a copy,
         // which has others of its records as well, the chat its server said it is of stands. It does
         // not against a conversation begun by a `/clear` the server had not seen yet.
-        let copies = |other: &Held| {
-            let Some(own) = own.filter(|own| own.at.is_some()) else {
-                return true;
-            };
-            let own: BTreeSet<_> = own
-                .shown()
-                .values()
-                .filter_map(|it| it.source.as_ref())
-                .collect();
-            let mut others = other.shown().values().filter_map(|it| it.source.as_ref());
-            others.any(|source| own.contains(source))
-        };
-        let has = |other: &Held| {
+        let sources: HashSet<&str> = own_rows().filter_map(|it| it.source.as_deref()).collect();
+        let is_read = own.is_some_and(|own| own.at.is_some());
+        for (chat, other) in held.iter().filter(|(chat, _)| **chat != log.chat) {
             let rows = || other.shown().values();
-            rows().any(sent) || rows().any(said) && (message.log_chat.is_none() || !copies(other))
-        };
-        let mut others = held.iter().filter(|(chat, _)| **chat != log.chat);
-        Some(others.find(|(_, other)| has(other))?.0)
+            let copies = std::cell::LazyCell::new(|| {
+                !is_read || {
+                    let mut others = rows().filter_map(|it| it.source.as_deref());
+                    others.any(|source| sources.contains(source))
+                }
+            });
+            for row in rows() {
+                let said = of(&said, row.source.as_ref()).iter();
+                let said = said.filter(|message| message.log_chat.is_none() || !*copies);
+                for message in of(&sent, row.request.as_ref()).iter().chain(said) {
+                    if !here.contains(message.id.as_str()) && !left.contains_key(&message.id) {
+                        left.insert(message.id.clone(), chat.clone());
+                    }
+                }
+            }
+        }
+        left
     }
 
     /// Draws an app's chat `topic`, which the log has as `log`: its rows, and of its `live` messages

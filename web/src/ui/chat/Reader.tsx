@@ -47,13 +47,15 @@ export function Reader({ message, onClose }: { message: Message; onClose: () => 
 
 /** Why a chat lacks messages from before the server started; undefined while that is being found out. */
 export function lacks(topic: Topic): string | undefined {
-  switch (topic.history) {
+  switch (topic.lacks) {
     case "unsaved":
       return "This chat's history isn't saved yet";
     case "away":
       return `This chat's history can't be known while ${topic.worker?.name ?? "its computer"} is away`;
     case "missing":
       return "History not found";
+    case "unreadable":
+      return "This chat's history can't be read";
     case "unconnected":
       return "Not connected to its agent";
   }
@@ -62,7 +64,7 @@ export function lacks(topic: Topic): string | undefined {
 /** What a chat says while the message log has nothing of it; `below` its messages, in place of the empty chat without. */
 export function HistoryLacks({ topic, below }: { topic: Topic; below: boolean }) {
   // What it has is no lack: only an empty chat says its history is gone.
-  if (topic.history === "missing" && below) return null;
+  if (topic.lacks === "missing" && below) return null;
   const why = lacks(topic);
   return (
     <div className={cx("chat__history", below && "is-below")} data-testid="chat-history">

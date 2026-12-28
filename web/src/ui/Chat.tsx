@@ -323,7 +323,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const says = logged?.says(isEmpty);
   const instead = !info?.start && !logged?.stand?.read ? says?.instead : undefined;
   const waitsForLog = !!logged && !logged.stand?.read;
-  const history = logged ? undefined : info?.history;
+  const history = logged ? undefined : info?.lacks;
   const nothing = isEmpty && !history && !loading && !waitsForLog;
 
   const voiceHere = voiceTopic !== null && (voiceTopic || undefined) === topic;

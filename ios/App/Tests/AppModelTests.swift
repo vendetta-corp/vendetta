@@ -3313,11 +3313,11 @@ final class AppModelTests: XCTestCase {
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
-        XCTAssertEqual(model.state.topics["t-docs"]?.lacks, "This chat's history isn't saved yet")
+        XCTAssertEqual(model.state.topics["t-docs"]?.whyLacks, "This chat's history isn't saved yet")
         let away = try XCTUnwrap(model.state.topics["t-pantry"])
-        XCTAssertEqual(away.lacks, "This chat's history can't be known while \(away.worker?.name ?? "its computer") is away")
+        XCTAssertEqual(away.whyLacks, "This chat's history can't be known while \(away.worker?.name ?? "its computer") is away")
         XCTAssertEqual(model.feed("t-pantry").messages.map(\.text), ["Rice, olive oil, and coffee are running low."])
-        XCTAssertNil(model.state.topics["t-running"]?.lacks)
+        XCTAssertNil(model.state.topics["t-running"]?.whyLacks)
     }
 
     /// A chat deleted while its computer is off stays, says what it waits for, and is taken back.

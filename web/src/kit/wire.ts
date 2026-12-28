@@ -1144,10 +1144,10 @@ export interface ChatInLog {
 }
 
 /**
- * Why a chat may lack messages (`Topic::history`): one from before the server started, which the
+ * Why a chat may lack messages (`Topic::lacks`): one from before the server started, which the
  * message log has nothing of.
  */
-export type TopicHistory = "loading" | "unsaved" | "away" | "missing" | "unconnected";
+export type TopicLacks = "loading" | "unsaved" | "away" | "missing" | "unreadable" | "unconnected";
 
 /**
  * The checkout a chat's agent works in: its project's chats are grouped
@@ -1365,9 +1365,10 @@ export interface Topic {
 	shared_log?: ChatInLog;
 	/**
 	 * Why its messages from before the server started are not there, while the message log has
-	 * nothing of it. Clients say so, never show an empty chat; live state, never history.
+	 * nothing of it. Clients say so, never show an empty chat; live state, never history. A reason
+	 * a reader does not know is none.
 	 */
-	history?: TopicHistory;
+	lacks?: TopicLacks;
 	/**
 	 * Its agent exited and its conversation can't continue (its saved
 	 * conversation or project is gone): why, as a sentence. Clients show it

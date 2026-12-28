@@ -78,14 +78,15 @@ no longer reaches the cursor. Clients merge snapshots into their own history by
 message ID; the server keeps messages in memory only, and photos, videos, and voice
 recordings as [private copies](#photos-videos-and-audio). What a chat said before the plugin
 started comes from [the message log](#a-live-chat-from-the-log). While the log has nothing of a
-chat, its topic's `history` says why its earlier messages are not there:
+chat, its topic's `lacks` says why its earlier messages are not there:
 
-| `history` | What is known | Clients say |
+| `lacks` | What is known | Clients say |
 |---|---|---|
 | `loading` | not yet whether the log has the chat | "Loading history" |
 | `unsaved` | the log doesn't have it yet; its conversation may still be read | "This chat's history isn't saved yet" |
 | `away` | its computer, the topic's `worker`, can't be reached | "This chat's history can't be known while NAME is away" |
 | `missing` | no worker has its conversation any more | "History not found" |
+| `unreadable` | the log of its computer can't be read | "This chat's history can't be read" |
 | `unconnected` | the agent Create started is gone or never joined it; its state is `exited` | "Not connected to its agent" |
 
 Clients show it below any messages the chat has, and never call such a chat empty. It goes by
@@ -232,9 +233,9 @@ Events (`type`):
   computer was off: `waits` for that computer, `sent` while it deletes the chat, `refused` when
   it kept it, `reason` saying why. The chat stays meanwhile; clients say what it waits for, by
   the computer's name `computer`, and offer to take it back: see `take_back_deletion`.
-  `history`, live state, says why the chat's messages from before the server started are not
-  there: `loading`, `unsaved`, `away`, `missing` or `unconnected`. See
-  [Synchronization](#synchronization).
+  `lacks`, live state, says why the chat's messages from before the server started are not
+  there: `loading`, `unsaved`, `away`, `missing`, `unreadable` or `unconnected`. A client ignores
+  a word it does not know. See [Synchronization](#synchronization).
   `ended`, live state, only on an `exited` chat, is why its conversation can't continue
   (its saved conversation or its project is gone), the sentence a `send` to it would be
   refused with: clients show it with Delete in place of the composer. The server reads

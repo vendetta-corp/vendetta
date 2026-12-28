@@ -327,7 +327,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
     public var deletion: KitDeletionNote?
     /// Why its messages from before the server started are not there, while the
     /// message log has nothing of it.
-    public var history: WireTopicHistory?
+    public var lacks: WireTopicLacks?
     /// Its exited conversation can't continue: why, shown with Delete in
     /// place of the composer.
     public var ended: String?
@@ -375,7 +375,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], subagents: [Subagent] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, staleBuild: WireStaleBuild? = nil, deletion: KitDeletionNote? = nil, history: WireTopicHistory? = nil, ended: String? = nil, limitResetsMs: Int64? = nil, background: WireTopicBackground? = nil, turnStartedMs: Int64? = nil, permissionMode: String? = nil, choiceMs: Int64? = nil, compactingMs: Int64? = nil, deletesMs: Int64? = nil, sandbox: WireAgentSandbox? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
+        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, staleBuild: WireStaleBuild? = nil, deletion: KitDeletionNote? = nil, lacks: WireTopicLacks? = nil, ended: String? = nil, limitResetsMs: Int64? = nil, background: WireTopicBackground? = nil, turnStartedMs: Int64? = nil, permissionMode: String? = nil, choiceMs: Int64? = nil, compactingMs: Int64? = nil, deletesMs: Int64? = nil, sandbox: WireAgentSandbox? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
         declared: WireDeclared? = nil, shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil, conversation: String? = nil,
         fleetKey: String? = nil, provider: String? = nil, snoozedUntilMs: Int64? = nil, settled: WireSettled? = nil,
         git: WireTopicGit? = nil
@@ -407,7 +407,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.deletion = deletion
-        self.history = history
+        self.lacks = lacks
         self.ended = state == .exited ? ended : nil
         self.deletesMs = (state == .exited || self.ephemeral) && !kept ? deletesMs : nil
         self.sandbox = sandbox
@@ -441,7 +441,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             subagents: (wire.subagents ?? []).map(Subagent.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
-            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, staleBuild: wire.stale_build, deletion: KitDeletionNote.of(wire.deletion, kept: wire.kept), history: wire.history, ended: wire.ended, limitResetsMs: wire.limit_resets_ms, background: wire.background, turnStartedMs: wire.turn_started_ms, permissionMode: wire.permission_mode, choiceMs: wire.choice_ms, compactingMs: wire.compacting_ms, deletesMs: wire.deletes_ms, sandbox: wire.sandbox, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
+            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, staleBuild: wire.stale_build, deletion: KitDeletionNote.of(wire.deletion, kept: wire.kept), lacks: wire.lacks, ended: wire.ended, limitResetsMs: wire.limit_resets_ms, background: wire.background, turnStartedMs: wire.turn_started_ms, permissionMode: wire.permission_mode, choiceMs: wire.choice_ms, compactingMs: wire.compacting_ms, deletesMs: wire.deletes_ms, sandbox: wire.sandbox, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation, fleetKey: wire.fleet_key, provider: wire.provider,
             snoozedUntilMs: wire.snoozed_until_ms, settled: wire.settled, git: wire.git)
     }

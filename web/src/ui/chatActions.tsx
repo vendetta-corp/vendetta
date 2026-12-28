@@ -41,7 +41,7 @@ function ChatPreview({ topic }: { topic: string }) {
   const shown = drawn.shown;
   const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : chat.displayName(s.state, topic)));
   const info = useApp((s) => s.state.topics[topic]);
-  const history = logged ? undefined : info?.history;
+  const history = logged ? undefined : info?.lacks;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;

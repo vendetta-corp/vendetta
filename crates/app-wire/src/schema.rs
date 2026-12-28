@@ -28,7 +28,7 @@ wire_types! {
     SecretScope, SecretRequester, SecretItem, SecretVault, SecretSave, SecretChoice, SecretState,
     SecretDecision, SecretCard, Progress, ProgressSummary, ProgressPhase, ProgressItem,
     ProgressChangeKind, ProgressChange, ProgressUpdate, AgentProgress, ProgressItemRef,
-    ProgressItemTarget, Message, Note, NotePerson, Spoken, ProgressDelta, TopicHistory,
+    ProgressItemTarget, Message, Note, NotePerson, Spoken, ProgressDelta, TopicLacks,
     GetMessage, MessageReceipt, MessageCopy, Origin, OriginVia, OriginViaKind, OriginKind, Ref,
     Timer, TimerState, AlertSound, Group, PeerState, SharedFrom, ShareTo,
     LoginSource, LoginProvider, AgentLogin, LaunchLogin, PlacementVerdict, DeniedLogin,

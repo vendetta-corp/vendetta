@@ -10,7 +10,7 @@ use ratatui::{
     widgets::{Clear, Paragraph, Wrap},
 };
 use unicode_width::UnicodeWidthStr;
-use vendetta_app_wire::{DeletionState, TopicHistory};
+use vendetta_app_wire::{DeletionState, TopicLacks};
 use vendetta_kit::mentions;
 use vendetta_kit::models::{AgentState, Topic};
 use vendetta_ui_common::icons::{Icon, IconSet};
@@ -381,7 +381,7 @@ impl ChatView {
 
     /// An open chat with nothing to show yet, as the apps say it.
     pub(super) fn empty_note(&self, topic: &Topic) -> Option<(String, String)> {
-        if topic.start.is_some() || topic.history.is_some() {
+        if topic.start.is_some() || topic.lacks.is_some() {
             return None;
         }
         if self.model.unreachable(topic).is_some() {
@@ -767,7 +767,7 @@ impl ChatView {
         let earlier = self.drawn.as_ref().is_some_and(|drawn| drawn.earlier);
         let older = self.model.has_older(&topic.id);
         let logged = self.model.is_logged(&topic.id);
-        let history = topic.history.filter(|_| !logged);
+        let history = topic.lacks.filter(|_| !logged);
         // Asked for as it opens, or once the link is back.
         let bare = older && self.model.chat.drawn(&topic.id).is_empty();
         // A history being read, or not read, says so alone below.
@@ -786,7 +786,7 @@ impl ChatView {
             true => self.live_notes(topic, area.width, now),
             false => {
                 let empty = (!older).then(|| self.empty_note(topic)).flatten();
-                (empty, self.history_note(topic).into_iter().collect())
+                (empty, self.lacks_note(topic).into_iter().collect())
             }
         };
         let new = self.model.chat.unread(Some(&topic.id));
@@ -905,16 +905,16 @@ impl ChatView {
 
     /// Above the transcript of a chat the message log has nothing of, or
     /// without an agent: never an empty chat.
-    pub(super) fn history_note(&self, topic: &Topic) -> Option<Line<'static>> {
-        match topic.history? {
-            TopicHistory::Loading => {
+    pub(super) fn lacks_note(&self, topic: &Topic) -> Option<Line<'static>> {
+        match topic.lacks? {
+            TopicLacks::Loading => {
                 Some(Line::styled("Loading history…", Style::default().fg(MUTED)))
             }
-            TopicHistory::Unsaved => Some(Line::styled(
+            TopicLacks::Unsaved => Some(Line::styled(
                 "This chat's history isn't saved yet",
                 Style::default().fg(YELLOW),
             )),
-            TopicHistory::Away => {
+            TopicLacks::Away => {
                 let name = topic.worker.as_ref().map(|worker| worker.name.as_str());
                 let name = name.unwrap_or("its computer");
                 Some(Line::styled(
@@ -922,11 +922,15 @@ impl ChatView {
                     Style::default().fg(YELLOW),
                 ))
             }
-            TopicHistory::Missing => Some(Line::styled(
+            TopicLacks::Missing => Some(Line::styled(
                 "History not found",
                 Style::default().fg(YELLOW),
             )),
-            TopicHistory::Unconnected => Some(Line::styled(
+            TopicLacks::Unreadable => Some(Line::styled(
+                "This chat's history can't be read",
+                Style::default().fg(YELLOW),
+            )),
+            TopicLacks::Unconnected => Some(Line::styled(
                 "Not connected to its agent",
                 Style::default().fg(YELLOW),
             )),

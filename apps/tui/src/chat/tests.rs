@@ -790,14 +790,12 @@ fn chords_act_from_the_message_box_and_plain_keys_type() {
     ));
 }
 
-/// The sync fixture's snapshot with t1's history `failed`; `messages` false
-/// drops t1's messages, as a chat whose read failed before any arrived.
-/// The sync fixture's snapshot with t1's `history`, with its `messages` or none.
-fn with_history(history: &str, messages: bool) -> ChatView {
+/// The sync fixture's snapshot with t1's `lacks`, with its `messages` or none.
+fn with_lacks(lacks: &str, messages: bool) -> ChatView {
     let mut snapshot = fixture("sync.json")[0].clone();
     for topic in snapshot["topics"].as_array_mut().unwrap() {
         if topic["id"] == "t1" {
-            topic["history"] = json!(history);
+            topic["lacks"] = json!(lacks);
         }
     }
     if !messages {
@@ -815,7 +813,7 @@ fn with_history(history: &str, messages: bool) -> ChatView {
 
 #[test]
 fn what_a_chat_lacks_is_said_above_the_messages_it_has() {
-    let lines = drawn(&mut with_history("unsaved", true), 120, 30);
+    let lines = drawn(&mut with_lacks("unsaved", true), 120, 30);
     let at = |words: &str| lines.iter().position(|line| line.contains(words));
     let note = at("isn't saved yet").expect("the note");
     assert!(note < at("Looking").expect("a message"), "{lines:#?}");
@@ -823,7 +821,7 @@ fn what_a_chat_lacks_is_said_above_the_messages_it_has() {
 
 #[test]
 fn a_chat_without_its_agent_or_history_says_which_never_empty() {
-    for (history, words) in [
+    for (lacks, words) in [
         ("loading", "Loading history"),
         ("unsaved", "This chat's history isn't saved yet"),
         (
@@ -831,9 +829,10 @@ fn a_chat_without_its_agent_or_history_says_which_never_empty() {
             "This chat's history can't be known while its computer is away",
         ),
         ("missing", "History not found"),
+        ("unreadable", "This chat's history can't be read"),
         ("unconnected", "Not connected to its agent"),
     ] {
-        let screen = drawn(&mut with_history(history, false), 120, 30).join("\n");
+        let screen = drawn(&mut with_lacks(lacks, false), 120, 30).join("\n");
         assert!(screen.contains(words), "{screen}");
         assert!(!screen.contains("No messages"), "{screen}");
         assert!(!screen.contains("Retry"), "{screen}");
