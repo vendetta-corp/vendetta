@@ -778,7 +778,7 @@ Vendetta going on after a usage limit); approving a tool without words is not. T
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
 coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
 computers keep everything and catch up then.
-Only your own app reads the messages, and nothing reads the session files yet. Chats in your own sandboxes are copied as well. Other people's chats and those of hosts your workers made are not copied.
+Only your own app reads the messages. The session files are given only to another of your own computers, for a chat to go on there. Chats in your own sandboxes are copied as well. Other people's chats and those of hosts your workers made are not copied.
 About once an hour each computer checks that its chats are whole in its log, in the copy here and in its app.
 What stays missing for over 30 minutes is one alert, and its worker's log names the chats.
 

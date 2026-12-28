@@ -12,6 +12,7 @@ mod check;
 mod constant;
 pub use constant::app_chats;
 mod copier;
+pub mod fetch;
 mod files;
 mod findings;
 mod given;
@@ -690,11 +691,20 @@ impl Keeper {
                 }
                 continue;
             }
-            if self.early.is_some() {
+            // One the worker lists, the history will have soon.
+            let listed = !self.targets.contains_key(key) && listed::named(key).is_some();
+            if self.early.is_some() || listed {
                 self.find(key);
+            }
+            if self.early.is_some() {
                 continue;
             }
-            if self.targets.contains_key(key) || self.without.contains(&key.0) {
+            let target = self.targets.get(key);
+            // One just begun had no transcript when it was looked for.
+            if target.is_some_and(|target| target.path.is_none()) {
+                self.read.remove(key);
+            }
+            if target.is_some() || self.without.contains(&key.0) {
                 self.unlisted.remove(key);
                 continue;
             }
@@ -714,6 +724,10 @@ impl Keeper {
     fn find(&mut self, key: &Key) {
         let known = self.targets.get(key);
         if known.is_some_and(|known| known.path.is_some()) || self.without.contains(&key.0) {
+            return;
+        }
+        // Its worker may list it still, and one that runs is copied though it was deleted.
+        if history::conversation_deleted(&key.0, &key.1).unwrap_or(false) {
             return;
         }
         let conversation = vendetta_protocol::logged_key(&key.0, &key.1);
@@ -1007,6 +1021,9 @@ impl Keeper {
             mark: part.mark.cast_signed(),
         };
         let records = std::mem::take(&mut part.records);
+        let answered = records
+            .iter()
+            .any(|record| matches!(record.said, LogSaid::Reply { interim: false, .. }));
         let conversation = vendetta_protocol::logged_key(&key.0, &key.1);
         let told = part::Told {
             tied: &tied,
@@ -1071,10 +1088,11 @@ impl Keeper {
             let due = last.map_or_else(Instant::now, |last| *last + CHECK);
             self.checks.entry(key.clone()).or_insert(due);
         }
-        // A running one's go with the next listing, so that they are not sent line by line.
+        // Its last answer goes to the copy at once: with it the conversation can go on elsewhere. What
+        // a running one writes besides goes with the next listing, so that it is not sent line by line.
         if !more
             && let Some(target) = self.targets.get(key)
-            && !target.live
+            && (answered || !target.live)
         {
             files::look(self.files_of(key, target));
         }

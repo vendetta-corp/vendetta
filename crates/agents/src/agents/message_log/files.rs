@@ -5,7 +5,8 @@
 //! What the copy has is asked once a link for each chat. A file that grew after what was sent is
 //! read on from there; any other change has its pieces compared, and those from the first that
 //! differs are sent. Each piece is read together with the end of what is before it, so that a change
-//! there is seen, also while the file is being sent. A file its harness removed, or left empty,
+//! there is seen, also while the file is being sent; of one shorter than a piece that is all of it.
+//! At the end of a look the copy hears how many files there are, and how many it has not. A file its harness removed, or left empty,
 //! stays in the copy.
 //!
 //! What a project's chats share, as its memory, is sent once for all of them, under its folder. There
@@ -31,6 +32,14 @@ use vendetta_message_log::{Owner, PIECE, Piece, SessionCopy, hash, pack};
 
 /// How much before the end of what was sent tells whether the file only grew.
 const TAIL: usize = 4096;
+
+/// How much before `at` is compared: a short file is changed anywhere, as a memory is.
+fn compared_before(at: u64) -> usize {
+    match usize::try_from(at) {
+        Ok(at) if at < PIECE => at,
+        _ => TAIL,
+    }
+}
 
 /// A chat whose files may have changed.
 #[derive(Clone)]
@@ -61,6 +70,12 @@ pub(super) fn look(at: impl IntoIterator<Item = (Key, Look)>) {
     }
 }
 
+/// Takes those to be looked at.
+#[cfg(test)]
+pub(super) fn take_looks() -> Vec<Key> {
+    looks().drain().map(|(key, _)| key).collect()
+}
+
 pub(super) fn forget(key: &Key) {
     looks().remove(key);
 }
@@ -87,6 +102,9 @@ struct Known {
     files: Option<Vec<SessionCopy>>,
     /// The folder they are of, as it was asked for.
     folder: Option<String>,
+    /// It takes how many there are; an older coordinator does not.
+    #[serde(default)]
+    looks: bool,
 }
 
 #[derive(Deserialize)]
@@ -135,15 +153,24 @@ fn project_of(cwd: &Path) -> Option<PathBuf> {
     })
 }
 
-/// What the conversation shares with its project's others.
-fn shared(key: &Key, look: &Look) -> Option<ProjectFiles> {
-    let found = sessions::locate(&key.0, &key.1, look.transcript.as_deref()).ok()??;
+/// What the conversation shares with its project's others; an error where its harness can't say.
+fn shared(key: &Key, look: &Look) -> anyhow::Result<Option<ProjectFiles>> {
+    let found = sessions::locate(&key.0, &key.1, look.transcript.as_deref());
+    let Some(found) = found.ok().flatten() else {
+        return Ok(None);
+    };
+    let Some(project) = project_of(Path::new(&found.cwd)) else {
+        return Ok(None);
+    };
     let project = ProjectRef {
-        project: project_of(Path::new(&found.cwd))?,
+        project,
         transcript: found.path,
     };
-    let harness = harness_link::link(&key.0).ok()?;
-    harness.get().project_files(&project).ok()?
+    harness_link::link(&key.0)?.get().project_files(&project)
+}
+
+fn full(files: &SessionFiles) -> impl Iterator<Item = &SessionFile> {
+    files.files.iter().filter(|file| file.size > 0)
 }
 
 /// How a chat's files are sent: a call on the link, which rests after it, and what goes first.
@@ -163,6 +190,9 @@ pub(super) struct Files {
     shares: HashSet<(String, String)>,
     /// The coordinator on this link knows no such folders, being older.
     unshared: bool,
+    /// The one on this link takes how many files a chat has, and what it was told of each.
+    looks: bool,
+    looked: HashMap<String, (u64, u64)>,
     /// The chats that failed on this link, and how often in a row: they go behind the others.
     failed: HashMap<Key, u32>,
     /// By chat: how many of its files could not be read, as was said.
@@ -181,6 +211,8 @@ impl Files {
         self.sent.clear();
         self.shares.clear();
         self.unshared = false;
+        self.looks = false;
+        self.looked.clear();
         self.failed.clear();
     }
 
@@ -230,17 +262,32 @@ impl Files {
             return Ok(());
         };
         self.why = None;
-        let mut left_out = files.left_out + self.send(way, Owner::from(&look.chat), &files)?;
-        let shared = (!is_sandboxes(key)).then(|| shared(key, look)).flatten();
-        if let Some(ProjectFiles { folder, files }) = shared
-            && let Some(folder) = folder.to_str()
-        {
-            let owner = Owner {
-                chat: &look.chat,
-                folder: Some(folder),
-            };
-            left_out += files.left_out + self.send(way, owner, &files)?;
+        let own = Owner::from(&look.chat);
+        let mut left_out = files.left_out + self.send(way, own, &files)?;
+        let (mut all, mut not_there) = self.count(own, &files);
+        let shared = match is_sandboxes(key) {
+            true => Ok(None),
+            false => shared(key, look),
+        };
+        match shared {
+            Ok(Some(ProjectFiles { folder, files })) => {
+                if let Some(folder) = folder.to_str() {
+                    let owner = Owner {
+                        chat: &look.chat,
+                        folder: Some(folder),
+                    };
+                    left_out += files.left_out + self.send(way, owner, &files)?;
+                    let (some, missing) = self.count(owner, &files);
+                    (all, not_there) = (all + some, not_there + missing);
+                } else {
+                    (all, not_there) = (all + 1, not_there + 1);
+                }
+            }
+            Ok(None) => {}
+            // It has some, for all that is known.
+            Err(_) => (all, not_there) = (all + 1, not_there + 1),
         }
+        self.tell(way, &look.chat, (all, not_there))?;
         if left_out == 0 {
             self.left_out.remove(&look.chat);
         } else if self.left_out.insert(look.chat.clone(), left_out) != Some(left_out) {
@@ -249,6 +296,31 @@ impl Files {
                 "Message log: {left_out} session files of a chat could not be read and are not copied{}",
                 why.unwrap_or_default()
             );
+        }
+        Ok(())
+    }
+
+    /// How many files `owner` has, and how many of them the copy has not, or not whole.
+    fn count(&self, owner: Owner, files: &SessionFiles) -> (u64, u64) {
+        let sent = self.sent.get(place(owner));
+        let there = |file: &&SessionFile| {
+            sent.and_then(|sent| sent.get(&file.name))
+                .is_some_and(|sent| sent.size == file.size && sent.modified == Some(file.modified))
+        };
+        let all = full(files).count() as u64;
+        let there = full(files).filter(there).count() as u64;
+        (all + files.left_out, all - there + files.left_out)
+    }
+
+    /// Says how many files `chat` has and how many the copy has not, unless it knows.
+    fn tell<W: Way>(&mut self, way: &mut W, chat: &str, now: (u64, u64)) -> Result<(), W::Stop> {
+        if !self.looks || self.looked.get(chat) == Some(&now) {
+            return Ok(());
+        }
+        let asked = json!({"chat": chat, "files": now.0, "left_out": now.1});
+        let told: Kept = answer(way.ask("log_session_looked", asked)?)?;
+        if told.taken {
+            self.looked.insert(chat.to_owned(), now);
         }
         Ok(())
     }
@@ -270,7 +342,12 @@ impl Files {
             .is_none_or(|share| self.shares.contains(share));
         if !told || !self.sent.contains_key(place) {
             let known: Known = answer(way.ask("log_session_at", about(owner, json!({})))?)?;
-            let Known { files, folder } = known;
+            let Known {
+                files,
+                folder,
+                looks,
+            } = known;
+            self.looks = looks;
             let Some(known) = files else {
                 return Ok(0);
             };
@@ -322,8 +399,7 @@ impl Files {
         owner: Owner,
         files: &SessionFiles,
     ) -> Result<(), W::Stop> {
-        let full = files.files.iter().filter(|file| file.size > 0);
-        let names: HashSet<&str> = full.map(|file| file.name.as_str()).collect();
+        let names: HashSet<&str> = full(files).map(|file| file.name.as_str()).collect();
         let Some(sent) = self.sent.get_mut(place(owner)) else {
             return Ok(());
         };
@@ -374,7 +450,7 @@ impl Files {
         let mut compared = false;
         loop {
             way.first()?;
-            let before = TAIL.min(from as usize);
+            let before = compared_before(from).min(from as usize);
             let mut bytes = vec![0; before + PIECE.min((file.size - from) as usize)];
             if let Err(error) = open.read_exact_at(&mut bytes, from - before as u64) {
                 return Ok(read(error));
@@ -415,7 +491,7 @@ impl Files {
                 return Ok(true);
             };
             // Of the bytes sent: the file may say something else by now.
-            end = Some(tail(&bytes));
+            end = Some(tail(&bytes, to));
             let now = Sent {
                 size: to,
                 modified,
@@ -468,13 +544,13 @@ fn as_listed(open: &File, file: &SessionFile) -> bool {
     })
 }
 
-/// The hash of the last of these bytes.
-fn tail(bytes: &[u8]) -> String {
-    hash(&bytes[bytes.len().saturating_sub(TAIL)..])
+/// The hash of the last of these bytes, which end at `at`.
+fn tail(bytes: &[u8], at: u64) -> String {
+    hash(&bytes[bytes.len().saturating_sub(compared_before(at))..])
 }
 
 /// How far a file of `size` bytes is made of `pieces`, and the [`tail`] of that much.
-fn same_until(file: &File, size: u64, pieces: &[Piece]) -> io::Result<(u64, String)> {
+pub(super) fn same_until(file: &File, size: u64, pieces: &[Piece]) -> io::Result<(u64, String)> {
     let mut same = 0;
     let mut last = Vec::new();
     let mut bytes = Vec::new();
@@ -489,9 +565,9 @@ fn same_until(file: &File, size: u64, pieces: &[Piece]) -> io::Result<(u64, Stri
         }
         same += piece.size;
         last.extend_from_slice(&bytes);
-        last.drain(..last.len().saturating_sub(TAIL));
+        last.drain(..last.len().saturating_sub(compared_before(same)));
     }
-    Ok((same, tail(&last)))
+    Ok((same, tail(&last, same)))
 }
 
 #[cfg(test)]
@@ -573,10 +649,16 @@ mod tests {
                     if let Some(folder) = folder {
                         self.copy.share_folder(chat.chat, folder)?;
                     }
-                    json!({"files": self.copy.session_files(chat).ok(), "folder": folder})
+                    let files = self.copy.session_files(chat).ok();
+                    json!({"files": files, "folder": folder, "looks": !self.old})
                 }
                 "log_session_pieces" => {
                     json!({"pieces": self.copy.session_pieces(chat, name)?})
+                }
+                "log_session_looked" if !self.old => {
+                    let count = |name: &str| params[name].as_u64().unwrap();
+                    (self.copy).looked(chat.chat, count("files"), count("left_out"))?;
+                    json!({"taken": true})
                 }
                 "log_session_keep" if !self.old => {
                     let names: Vec<String> = serde_json::from_value(params["names"].clone())?;
@@ -755,6 +837,60 @@ mod tests {
                 "{lines} lines, between {between}, taken back {taken_back}"
             );
         }
+    }
+
+    #[test]
+    fn a_short_file_changed_before_its_end_is_sent_anew() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut way = Direct::new(folder.path());
+        let path = folder.path().join("one.jsonl");
+        let mut own = Files::default();
+        let mut text = vec![b'a'; 20_000];
+        for grown in [10, PIECE, 0] {
+            fs::write(&path, &text).unwrap();
+            (own.send(&mut way, Owner::from("a"), &files(&[&path]))).unwrap();
+            assert!(way.copied() == text);
+            // Far before its last bytes, and it grows.
+            text[5] ^= 1;
+            text.resize(text.len() + grown, b'b');
+        }
+    }
+
+    #[test]
+    fn the_copy_hears_how_many_files_it_lacks() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut way = Direct::new(folder.path());
+        let [one, two] = ["one.jsonl", "two.jsonl"].map(|name| folder.path().join(name));
+        for path in [&one, &two] {
+            fs::write(path, "words").unwrap();
+        }
+        let owner = Owner::from("a");
+        let mut own = Files::default();
+        let mut look = |own: &mut Files, listed: &SessionFiles| {
+            own.send(&mut way, owner, listed).unwrap();
+            let now = own.count(owner, listed);
+            own.tell(&mut way, "a", now).unwrap();
+            let asked = std::mem::take(&mut way.asked);
+            let told = asked.iter().any(|asked| asked == "log_session_looked");
+            (told, way.copy.whole("a").unwrap().left_out)
+        };
+        // Listed, and not to be read: gone, a link, and one its harness could not even list.
+        let mut listed = files(&[&one, &two]);
+        fs::remove_file(&two).unwrap();
+        assert_eq!(look(&mut own, &listed), (true, Some(1)));
+        assert_eq!(look(&mut own, &listed), (false, Some(1)));
+        std::os::unix::fs::symlink(&one, &two).unwrap();
+        listed.left_out = 1;
+        assert_eq!(look(&mut own, &listed), (true, Some(2)));
+        assert_eq!(look(&mut own, &files(&[&one])), (true, Some(0)));
+        // The next coordinator may know nothing of it.
+        own.ask_again();
+        assert_eq!(look(&mut own, &files(&[&one])), (true, Some(0)));
+        way.old = true;
+        own.ask_again();
+        own.send(&mut way, owner, &listed).unwrap();
+        own.tell(&mut way, "a", (2, 1)).unwrap();
+        assert_eq!(way.copy.whole("a").unwrap().left_out, Some(0));
     }
 
     #[test]
