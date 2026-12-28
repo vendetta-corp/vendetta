@@ -36,7 +36,7 @@ pub(super) fn session(
     socket.get_ref().set_read_timeout(Some(SLICE))?;
     let waker = shared.hub.lock().wakers.register(connection)?;
     let _registered = Registered(shared, connection);
-    let (first, missed, copies, mut cursor) = {
+    let (first, missed, copies, mut cursor, mut epoch) = {
         let mut state = shared.hub.lock();
         state.flush_list();
         match state.events_after(epoch, cursor) {
@@ -58,6 +58,7 @@ pub(super) fn session(
                     events,
                     copies,
                     state.seq,
+                    state.epoch.clone(),
                 )
             }
             None => {
@@ -67,6 +68,7 @@ pub(super) fn session(
                     Vec::new(),
                     std::collections::HashMap::new(),
                     state.seq,
+                    state.epoch.clone(),
                 )
             }
         }
@@ -80,7 +82,6 @@ pub(super) fn session(
     }
     out.events(socket, &missed, cursor, &copies)?;
     out.send(socket, &ui::frame(shared))?;
-    let mut epoch = shared.hub.lock().epoch.clone();
     // The device's sends lost in a restart, told once per time some were found.
     let mut lost_told = None;
     let mut last_frame = Instant::now();
@@ -160,7 +161,9 @@ pub(super) fn session(
             let mut state = shared.hub.lock();
             state.flush_list();
             if state.epoch != epoch {
+                // The chats it may show changed: it takes them all anew.
                 epoch = state.epoch.clone();
+                cursor = u64::MAX;
             }
             let direct: Vec<Value> = {
                 let mut mine = Vec::new();

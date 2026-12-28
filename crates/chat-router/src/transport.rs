@@ -933,6 +933,10 @@ pub struct Capabilities {
     /// coordinator's app does: a file it writes reaches no agent, so photos
     /// go to the worker as bytes, which writes them where its agent reads.
     pub away_from_worker: bool,
+    /// Whether it shows the agents of the worker it calls alone, as a
+    /// worker's own app does: chats of other workers' agents stay as they
+    /// are, hidden there, and nothing is known of their agents.
+    pub own_alone: bool,
 }
 
 impl Default for Capabilities {
@@ -961,6 +965,7 @@ impl Default for Capabilities {
             wants_history: false,
             shows_from_memory: false,
             away_from_worker: false,
+            own_alone: false,
         }
     }
 }

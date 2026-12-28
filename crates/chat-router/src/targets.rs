@@ -343,6 +343,12 @@ impl Router {
     pub(super) fn worker_away(&self, key: &str) -> Option<(String, &'static str)> {
         use crate::backend::Reach;
         let (worker, _) = vendetta_protocol::worker_identity(key)?;
+        if self.transport.capabilities().own_alone {
+            return Some((
+                "This chat's agent runs on another worker".into(),
+                "the app is connected to the coordinator",
+            ));
+        }
         let (why, once) = match self.control.reach(worker) {
             Reach::Linked => return None,
             Reach::Down(name) => (

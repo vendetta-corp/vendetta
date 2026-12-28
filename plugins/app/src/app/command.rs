@@ -94,10 +94,12 @@ impl State {
     fn named_for(&self, chat: &str) -> Option<(String, String)> {
         use vendetta_protocol::reference;
         let hash = reference::conversation_hash(self.conversation_keys.get(chat)?);
-        let copied =
-            self.links.get(&hash).into_iter().flatten().any(|other| {
-                other != chat && self.topic(other).is_some() && !self.worker_gone(other)
-            });
+        let copied = self
+            .links
+            .get(&hash)
+            .into_iter()
+            .flatten()
+            .any(|other| other != chat && self.topic(other).is_some() && !self.hidden(other));
         if !copied {
             return Some((hash, String::new()));
         }

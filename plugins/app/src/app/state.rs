@@ -297,6 +297,15 @@ impl State {
     }
 
     pub(crate) fn emit(&mut self, event: Value) {
+        // No device has a hidden chat, so none hears of it.
+        let topic = [
+            &event["topic"],
+            &event["topic"]["id"],
+            &event["message"]["topic"],
+        ];
+        if (topic.into_iter().filter_map(Value::as_str)).any(|topic| self.hidden(topic)) {
+            return;
+        }
         let moves = Self::moves_the_list(&event);
         self.emit_event(event);
         if moves {
@@ -384,7 +393,7 @@ impl State {
                 .persisted
                 .topics
                 .values()
-                .filter(|topic| !topic.deleted && !self.worker_gone(&topic.id))
+                .filter(|topic| !topic.deleted && !self.hidden(&topic.id))
                 .map(|topic| self.wire_topic(topic))
                 .collect(),
             messages: messages.into_iter().map(Cow::into_owned).collect(),
@@ -454,7 +463,7 @@ impl State {
                 .persisted
                 .topics
                 .values()
-                .filter(|topic| !topic.deleted && !self.worker_gone(&topic.id))
+                .filter(|topic| !topic.deleted && !self.hidden(&topic.id))
                 .map(|topic| self.wire_topic(topic))
                 .collect(),
             messages,
@@ -479,7 +488,8 @@ impl State {
     fn snapshot_messages(&self, known: &Known) -> (Vec<Cow<'_, wire::Message>>, Vec<String>) {
         let mut sent = Vec::new();
         let mut joined = Vec::new();
-        for (topic, messages) in &self.messages {
+        let shown = |topic: &Option<String>| !topic.as_ref().is_some_and(|it| self.hidden(it));
+        for (topic, messages) in self.messages.iter().filter(|(topic, _)| shown(topic)) {
             let skipped = snapshot_from(messages);
             let all = messages.iter();
             let messages = messages.iter().skip(skipped);
@@ -572,7 +582,7 @@ impl State {
                         self.persisted
                             .topics
                             .get(topic)
-                            .is_some_and(|meta| !meta.deleted)
+                            .is_some_and(|meta| !meta.deleted && !self.hidden(topic))
                     })
             })
             .map(|(topic, _)| topic.clone().unwrap_or_default())
@@ -630,7 +640,7 @@ impl State {
                 self.persisted
                     .topics
                     .get(*topic)
-                    .is_some_and(|meta| !meta.deleted)
+                    .is_some_and(|meta| !meta.deleted && !self.hidden(topic))
             })
             .map(|(topic, progress)| wire::AgentProgress {
                 topic: topic.clone(),

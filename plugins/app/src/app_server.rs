@@ -314,6 +314,7 @@ pub(crate) fn start(
     {
         let mut state = hub.lock();
         state.has_master = options.has_master;
+        state.own_alone = !options.coordinator;
         state.set_settle_after(options.settle_after_ms);
     }
     hub.voice_max_seconds.store(

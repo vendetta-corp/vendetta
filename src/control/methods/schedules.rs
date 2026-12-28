@@ -302,24 +302,30 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
             command,
         )?,
     };
+    // This worker's own app shows the schedules this worker runs.
+    let me = control
+        .own_alone()
+        .then(vendetta_base::enrollment::enrolled_id)
+        .flatten();
+    let shown = |record: &vendetta_scheduler::Record| {
+        let target = record.target.as_ref();
+        (owner || !record.schedule.master)
+            && !me
+                .as_ref()
+                .is_some_and(|me| target.is_some_and(|target| target.worker != *me))
+    };
     // Personal task prompts never escape through generic worker schedule tools.
     // Replies are objects, unlike `vendetta schedule`'s arrays.
     Ok(match name {
         "list_schedules" => {
             let mut schedules: Vec<vendetta_scheduler::Record> = serde_json::from_value(value)?;
-            if !owner {
-                schedules.retain(|record| !record.schedule.master);
-            }
+            schedules.retain(shown);
             schedules.iter_mut().for_each(name_conversation);
             serde_json::to_value(ScheduleList { schedules })?
         }
         "scheduler_status" => {
             let mut status: vendetta_scheduler::Status = serde_json::from_value(value)?;
-            if !owner {
-                status
-                    .schedules
-                    .retain(|record| !record.record.schedule.master);
-            }
+            status.schedules.retain(|listed| shown(&listed.record));
             let listed = status.schedules.iter_mut();
             listed.for_each(|listed| name_conversation(&mut listed.record));
             serde_json::to_value(status)?

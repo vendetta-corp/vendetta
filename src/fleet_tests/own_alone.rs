@@ -1,0 +1,204 @@
+//! What a worker's own app is answered with, beside another caller there: that
+//! worker's own agents, projects, places, timers, alerts and approvals alone, and
+//! a start or a call elsewhere refused, never answered as gone. The coordinator's
+//! app and every other caller go on seeing all.
+
+use super::app_delete::connect;
+use super::schedules::schedule;
+use super::served::bridge;
+use super::*;
+use vendetta_protocol::{conversation_key, worker_key};
+
+const HERE: &str = "git:git.example.dev/team/here";
+const THERE: &str = "git:git.example.dev/team/there";
+
+fn ids(listed: &Value, list: &str, field: &str) -> Vec<String> {
+    let entries = listed[list].as_array().unwrap().iter();
+    let mut ids: Vec<String> = entries
+        .map(|entry| {
+            entry
+                .pointer(field)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn a_workers_own_app_is_answered_with_its_own_alone() {
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("AGENT_SCAN", "250"),
+        ("PROJECT_READ", "500"),
+    ]);
+    let forge = Forge::new();
+    let urls =
+        ["here", "there"].map(|name| forge.repo(&format!("team/{name}"), &[("README", "x\n")]));
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (toml, socket) = bridge(scratch.path(), "app", None);
+    let coordinator = Coordinator::start("");
+    let a = Worker::with_tmux("a", Some(&forge), |_| toml);
+    let b = Worker::with_tmux("b", Some(&forge), |_| String::new());
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    for (worker, url, name) in [(&a, &urls[0], "here"), (&b, &urls[1], "there")] {
+        let checkout = worker.0.dir.join(name);
+        forge.clone(url, &checkout);
+        worker.owner(
+            "create_agent",
+            json!({"provider": "fixture", "cwd": checkout}),
+        );
+    }
+    let timer = |id: &str, place| a.call("create_schedule", schedule(id, 600, Some(place)).1);
+    timer("on-a", "host");
+    timer("on-b", "b");
+    b.0.run(|| ());
+    b.call("alert", json!({"text": "From b"}));
+
+    // Another caller on A sees both workers'.
+    let agents = |listed: &Value| ids(listed, "agents", "/cwd");
+    wait(
+        || format!("A lists both agents: {}", a.call("list_agents", json!({}))),
+        || (agents(&a.call("list_agents", json!({}))).len() == 2).then_some(()),
+    );
+    let projects = |listed: &Value| ids(listed, "projects", "/id");
+    wait(
+        || "A lists both projects".into(),
+        || {
+            let listed = projects(&a.call("list_projects", json!({})));
+            [HERE, THERE]
+                .iter()
+                .all(|id| listed.iter().any(|one| one == id))
+                .then_some(())
+        },
+    );
+    wait(
+        || "both timers have their worker".into(),
+        || {
+            let listed = a.call("list_schedules", json!({}));
+            let records = listed["schedules"].as_array()?.clone();
+            (records.len() == 2 && records.iter().all(|one| one["target"].is_object()))
+                .then_some(())
+        },
+    );
+    wait(
+        || "A lists B's alert".into(),
+        || (a.call("alerts", json!({}))["alerts"].as_array()?.len() == 1).then_some(()),
+    );
+    let places = a.call("launch_options", json!({}))["places"].clone();
+    assert!(places.as_array().unwrap().contains(&json!("b")), "{places}");
+
+    // A's own app is answered with A's alone.
+    let app = connect(&socket);
+    let call = |method: &str, args: Value| app.call(method, args).unwrap();
+    let own = agents(&call("list_agents", json!({})));
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert!(own[0].ends_with("/here"), "{own:?}");
+    let listed = call("list_projects", json!({}));
+    let shown = projects(&listed);
+    assert!(shown.iter().any(|id| id == HERE), "{listed}");
+    assert!(!shown.iter().any(|id| id == THERE), "{listed}");
+    for project in listed["projects"].as_array().unwrap() {
+        let places = ids(project, "places", "/place");
+        assert!(!places.contains(&"b".to_owned()), "{project}");
+        assert_eq!(project["default_place"], "host", "{project}");
+    }
+    for (method, id) in [
+        ("list_schedules", "/schedule/id"),
+        ("scheduler_status", "/schedule/id"),
+    ] {
+        let listed = call(method, json!({}));
+        assert_eq!(ids(&listed, "schedules", id), ["on-a"], "{listed}");
+    }
+    assert_eq!(call("alerts", json!({}))["alerts"], json!([]));
+    let places = &call("launch_options", json!({}))["places"];
+    assert!(places.is_null(), "{places}");
+
+    // B's agent asks for something: a card on A, but not for A's own app.
+    let asks = b.0.start_agent(&b.0.dir, "asks");
+    let _ =
+        b.0.as_agent(&asks, "secret_ask", json!({"label": "Code", "wait_ms": 0}));
+    let cards = |listed: Value| ids(&listed, "requests", "/id");
+    let card = wait(
+        || "A's owner sees B's card".into(),
+        || cards(a.owner("secret_requests", json!({}))).pop(),
+    );
+
+    // B's agent is unknown to it, not gone; and nothing starts on B.
+    let inner = conversation_key("boot", "fixture", 7, "11", "session");
+    let theirs = worker_key(&b_id, &inner).unwrap();
+    for (method, args) in [
+        (
+            "send_prompt",
+            json!({"conversation_key": theirs, "text": "hello"}),
+        ),
+        ("list_history", json!({"conversation_keys": [theirs]})),
+        (
+            "create_agent",
+            json!({"provider": "fixture", "project_id": HERE, "place": "b"}),
+        ),
+        ("create_schedule", schedule("more", 600, Some("b")).1),
+        (
+            "secret_decide",
+            json!({"request": card, "allow": false, "also": []}),
+        ),
+    ] {
+        let refused = format!("{:#}", app.call(method, args).unwrap_err());
+        assert!(
+            refused.contains(crate::worker::fleet::OWN_ALONE),
+            "{method}: {refused}"
+        );
+    }
+
+    // A timer of a project whose place it does not name runs here, so it shows here.
+    call("create_schedule", schedule("unplaced", 600, None).1);
+    wait(
+        || {
+            format!(
+                "the app lists its timer: {}",
+                call("list_schedules", json!({}))
+            )
+        },
+        || {
+            let listed = call("list_schedules", json!({}));
+            (ids(&listed, "schedules", "/schedule/id") == ["on-a", "unplaced"]).then_some(())
+        },
+    );
+    // Another caller still sees every one.
+    assert_eq!(agents(&a.call("list_agents", json!({}))).len(), 3);
+}
+
+/// Where an agent can start is known from what each worker synced.
+#[test]
+fn the_places_a_launch_names_ask_no_worker() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let b = StandIn::join(&coordinator, "b");
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counts = asked.clone();
+    let _link = b.link(
+        &coordinator,
+        Arc::new(move |method, _| {
+            if method == "list_sandboxes" {
+                counts.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(json!({"agents": []}))
+        }),
+    );
+    wait(
+        || "A sees B linked".into(),
+        || {
+            let known = a.call("list_workers", json!({}));
+            let mut known = known["workers"].as_array()?.iter();
+            known
+                .any(|one| one["id"] == b.id.as_str() && one["state"] == "linked")
+                .then_some(())
+        },
+    );
+    a.call("launch_options", json!({}));
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+}

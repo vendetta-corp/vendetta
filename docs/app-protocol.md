@@ -589,9 +589,9 @@ and on a worker with no coordinator. A server naming `self_worker` is a worker: 
 reads its `workers` for showing and for which are in reach.
 
 A topic carries `worker: {id, name}`, the worker its agent runs on. On a worker with a
-coordinator every chat names one, even while the link is down: its own chats `self_worker`
-by the name the coordinator last gave it, another worker's that worker. On the
-coordinator's app, each names the worker its key does. The endpoint keeps
+coordinator every chat names `self_worker`, by the name the coordinator last gave it, even
+while the link is down: its app has that worker's chats alone, and its projects, timers,
+alerts and approvals. On the coordinator's app, each names the worker its key does. The endpoint keeps
 each chat's last `worker`, so a chat whose worker is gone from the listings, or a restart
 while the coordinator is down, still names it. Absent off a coordinator. A coordinator's app
 has the fleet's Master: its chat is `master`.

@@ -627,12 +627,16 @@ fn an_alert_of_a_worker_that_was_away_is_told_once() {
         let sent = harness.sent.iter().map(|sent| sent.to_string());
         sent.filter(|sent| sent.contains("mac asks you")).count()
     };
-    let alert = |id: u64| {
+    let fired = |id: u64, at: i64| {
         json!({"id": id, "text": "mac asks you", "sound": "ping", "conversation_key": null,
-            "origin": {"kind": "process", "name": "vendetta"}, "set_ms": 1, "at_ms": 1,
+            "origin": {"kind": "process", "name": "vendetta"}, "set_ms": 1, "at_ms": at,
             "state": "fired", "posted": true, "worker": "mac"})
     };
+    let soon = chrono::Utc::now().timestamp_millis() + 600_000;
+    let alert = |id: u64| fired(id, soon);
     assert_eq!(read(vec![], &["mac"]), 0);
+    // First listed after the router began, but fired long before: no news.
+    assert_eq!(read(vec![fired(9, 1)], &["mac"]), 0);
     assert_eq!(read(vec![alert(1)], &["mac"]), 1);
     for _ in 0..2 {
         assert_eq!(read(vec![], &["mac"]), 1);

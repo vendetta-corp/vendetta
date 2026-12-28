@@ -1,8 +1,7 @@
 # Coordinator: apps, calls, ntfy, webhooks, and pushes
 
-Also the devices workers share with it. Read
-`coordinator.md` first. Contracts: docs/protocol.md, "Coordinator", and docs/app-protocol.md,
-"Workers"; the apps' side is `apps.md`.
+Read `coordinator.md` first. Contracts: docs/protocol.md
+("Coordinator"), docs/app-protocol.md ("Workers"); the apps' side: `apps.md`.
 
 ## Behavior to preserve
 
@@ -12,20 +11,20 @@ The owner's rules: change only when asked.
   token (the `workers` list); no app moves by itself. An empty `workers`, as after a restart, never clears the list an app knows.
 - A coordinator that stops ends its plugins before its links, and one that started says nothing of reach while a worker is `awaited`: apps never show a computer away because the coordinator restarts.
 - The coordinator's app, ntfy, and webhooks are the shipped plugins, never reimplemented: the
-  coordinator answers their calls. A webhook's `trigger_schedule` runs each schedule on its target, as any worker's
-  does; a hook's secret is `env` or `command`, since `secret_config` reads the config of the worker that answers the rest.
+  coordinator answers their calls. A webhook's `trigger_schedule` runs each schedule on its target; a hook's secret is `env` or `command`, since `secret_config` reads the config of the worker that answers the rest.
 - One push per alert: while a worker is linked, the coordinator's plugins push for the whole
   fleet and the worker's own app and ntfy push nothing (no Live Activity either).
 - Apps get no address where nothing serves (`client::app_answers`); one it can't judge stays.
 - The coordinator runs no tailscale plugin; the worker on the same host serves its ports while
   `[plugins.tailscale] coordinator` is set.
+- A worker's own app shows that worker's own (`Control::own_alone`). Others' chats kept there
+  (`TopicMeta::elsewhere`) are hidden, never ended, deleted or counted.
 - A chat names a worker only by the name `list_workers` gave, never its id.
 
 ## The web page's policy
 
 `web/policy.txt`: `page_policy` puts the coordinator's workers' origins where it says `{workers}`,
-and nothing else, so a page from the coordinator reaches them while it is down. The dev server
-takes `?policy=ORIGIN,…`.
+and nothing else, so a page from the coordinator reaches them while it is down.
 
 ## ntfy and webhooks
 
@@ -79,15 +78,15 @@ Rules:
   only the rest fails; the app connects anew once one links.
 - Badge: one read state. A linked worker's app writes read markers by `fleet_key` (a deleted
   chat's at its last message) and sends them whole on its link (`reads`); the coordinator merges
-  them and its app reads its chats up to them. Format: `vendetta_protocol_rt::app_reads`.
+  them and its app reads its chats up to them.
 - Deletes: the rest's worker registers the app's service only as `coordinator-app` with
   `bound_topics`, and refuses any other. Only that router acts on deletions tagged with it. A
   worker that deletes its own conversations (any path through `deletion::carry_out`) tells the
   coordinator (`fleet_chats_deleted`; `deleted-untold.json` until answered), which keeps them
   (`deleted-chats.json`) until the worker its app is on deleted their chats. One whose worker does
   not answer waits; one that runs again in a process the deletion never knew keeps its chats and
-  marks. Every other app finds out by itself: of a chat no listing has, its router asks the
-  chat's worker (`list_history`'s `deleted`, one question per worker, and again right before the chat goes), and of
+  marks. Telegram and Discord find out themselves: of a chat no listing has, the router asks the
+  chat's worker (`list_history`'s `deleted`, again right before the chat goes), and of
   a removed worker the coordinator answers. One that left is only away.
 - A worker's newer link closes its older one at once; a reused channel number belongs to the
   newest stream alone.
