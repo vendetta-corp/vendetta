@@ -1475,8 +1475,9 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
                 // the worker that has it, before anything is looked up here.
                 None => {
                     let asked = asked_to_act(link, "list_projects", &json!({}));
-                    let silent = asked.unanswered.iter().map(|worker| worker.name.clone());
-                    let silent: Vec<_> = silent.collect();
+                    // One that is off has its projects in the records.
+                    let silent = asked.unanswered.iter().filter(|worker| worker.linked);
+                    let silent: Vec<_> = silent.map(|worker| worker.name.clone()).collect();
                     let listed = projects(control, &json!({}), asked)?;
                     let Some(place) = listed["projects"]
                         .as_array()
