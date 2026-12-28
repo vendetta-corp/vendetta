@@ -143,7 +143,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
                                 detail='Question needs an answer', updated_ms=now-i*1000, title='Input ' + ('first' if i == 0 else 'second'), project=name, tab=str(i)))
             update_agent(entries[-1])
         journal = history / 'fixture.json'
-        journal.write_text(json.dumps(entries))
+        owned_worker.write_journal(journal, entries)
         config = temp / 'config.toml'
 
         def controlling_terminal():
@@ -186,7 +186,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         entries[1]['updated_ms'] = now + 1000
         entries[1]['title'] = 'Input second updated'
         update_agent(entries[1])
-        journal.write_text(json.dumps(entries))
+        owned_worker.write_journal(journal, entries)
         wait_for(lambda: 'Input second updated' in screen(), 'fixture history did not refresh')
         assert screen().find('Input first') < screen().find('Input second updated'), 'history reordered during input'
         raw(b'\x03\x1b[D\r\t\x7f')
@@ -229,7 +229,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
 
         entries[0]['updated_ms'] = now + 2000
         update_agent(entries[0])
-        journal.write_text(json.dumps(entries))
+        owned_worker.write_journal(journal, entries)
         # The chooser keeps the order of the worker's first listing, so it opens
         # only once the worker's scan has seen this newer turn.
         def worker_lists_newest_first():

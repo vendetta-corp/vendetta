@@ -15,6 +15,14 @@ use vendetta_harness::{
 };
 use vendetta_protocol::Declaration;
 
+/// Writes a history journal as Vendetta does, renamed in: a listing of its folder is reused while
+/// the folder's own times stay, so one written in place is not seen.
+pub fn write_journal(path: &std::path::Path, text: &str) {
+    let written = path.with_extension("new");
+    std::fs::write(&written, text).unwrap();
+    std::fs::rename(written, path).unwrap();
+}
+
 /// The harness the tests of what the worker does for a harness with a native
 /// bridge reach: its declaration alone, and none built in declares one.
 pub const BRIDGED: &str = "bridged";

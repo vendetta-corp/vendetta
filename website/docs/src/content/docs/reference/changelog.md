@@ -34,6 +34,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 - `vendetta agent send` to an agent whose computer is just starting waits for it, instead of saying that Vendetta can't see where it runs.
 - A computer that joined a moment ago and doesn't answer is named beside the open requests.
 - When the coordinator restarts, the apps no longer show your computers as offline: you can go on writing in every chat, and a computer reads as unreachable only once it doesn't come back.
+- A message written while the coordinator restarts waits for its chat's computer too, for up to 30 seconds, instead of failing when the coordinator is back first.
 
 ## 0.3.0
 

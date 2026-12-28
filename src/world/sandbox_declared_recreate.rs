@@ -142,6 +142,10 @@ fn declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated
             .set_modified(week)
             .unwrap();
     }
+    // The folder changed, so no listing of it before is reused.
+    let touched = history.join("touched");
+    std::fs::write(&touched, "").unwrap();
+    std::fs::remove_file(&touched).unwrap();
 
     // An update recreates it; the host's reconciler resumes each.
     host.sandbox(Command::Recreate {

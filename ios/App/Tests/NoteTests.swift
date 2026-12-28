@@ -373,6 +373,43 @@ extension AppModelTests {
         }
     }
 
+    /// A swipe back moves a chat sideways with the finger: its message box and bars, laid out by its place, are not
+    /// told of any step. They are of its top and its height.
+    func testAChatMovedSidewaysKeepsItsPlace() async {
+        let space = PickerSpace()
+        let chat = UIHostingController(rootView: Color.gray.modifier(ChatPlace(space: space)))
+        chat.safeAreaRegions = []
+        let screen = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 600))
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        screen.addChild(chat)
+        screen.view.addSubview(chat.view)
+        chat.didMove(toParent: screen)
+        func moved(to frame: CGRect) async -> Bool {
+            chat.view.frame = frame
+            return await wait(5) {
+                window.layoutIfNeeded()
+                return abs(space.place.minY - frame.minY - Quiet.Metrics.hairline) < 0.01
+                    && abs(space.place.height - frame.height + Quiet.Metrics.hairline) < 0.01
+            }
+        }
+        let placed = await moved(to: CGRect(x: 0, y: 40, width: 375, height: 500))
+        XCTAssertTrue(placed, "\(space.place)")
+        let told = AppModelTests.Redraws { _ = space.place }
+        for step in 1...20 {
+            chat.view.frame.origin.x = CGFloat(step) * 15
+            window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(told.count, 0, "\(space.place)")
+        let lowered = await moved(to: CGRect(x: 300, y: 80, width: 375, height: 300))
+        XCTAssertTrue(lowered, "\(space.place)")
+        let heard = await wait(5) { told.count > 0 }
+        XCTAssertTrue(heard)
+    }
+
     /// A part that changes, goes, or comes while it is out of the way leaves the next list the room it
     /// really has.
     func testAPartThatChangesOutOfTheWayLeavesTheNextListItsRoom() async {

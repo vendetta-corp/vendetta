@@ -4,7 +4,7 @@
 use super::{
     app_delete::connect,
     contained::made,
-    served::{bridged, bridged_until},
+    served::{bridge, bridged, bridged_until},
     *,
 };
 use vendetta_protocol::{Event, Topic, rpc::coordinator::WORKERS_PROTOCOL, worker_key};
@@ -322,6 +322,49 @@ fn a_worker_that_tells_nothing_holds_up_no_others_rows() {
     assert_eq!(listed["partial"], true, "{listed}");
     let listed = app.call("list_history", json!({})).unwrap();
     assert_eq!(listed["incomplete"], true, "{listed}");
+}
+
+/// A coordinator that just started says that the agents of a computer which was linked
+/// before may be missing: what is sent to one waits (`chat-router`, `unlisted.rs`).
+#[test]
+fn a_computer_not_back_yet_after_a_restart_has_its_agents_missing_not_gone() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let before = Coordinator::start("");
+    let (here, late) = (
+        StandIn::join(&before, "here"),
+        StandIn::join(&before, "late"),
+    );
+    let links = [
+        here.link_listing(&before, listing("here")),
+        late.link_listing(&before, listing("late")),
+    ];
+    let state = vendetta_coordinator::coordinator::state_directory;
+    let state = before.world.run(state);
+    let (toml, socket) = bridge(scratch.path(), "app", None);
+    let world = crate::world::coordinator::Coordinator::start_on("again", &toml, &[], |to| {
+        std::fs::create_dir_all(to).unwrap();
+        std::fs::copy(state.join("workers.json"), to.join("workers.json")).unwrap();
+    });
+    drop(links);
+    let after = Coordinator::of(world);
+    let _here = here.link_listing(&after, listing("here"));
+    let app = connect(&socket);
+    has(&app, "list_agents", "agents", &[("here", 1)]);
+    let missing = || {
+        let said = |method: &str, field: &str| app.call(method, json!({})).unwrap()[field] == true;
+        let agents = said("list_agents", "partial");
+        assert_eq!(said("list_history", "incomplete"), agents);
+        agents
+    };
+    assert!(missing());
+    let link = late.link_listing(&after, listing("late"));
+    has(&app, "list_agents", "agents", &[("here", 1), ("late", 1)]);
+    wait(|| "all are there".into(), || (!missing()).then_some(()));
+    // Away later, it is just off.
+    drop(link);
+    has(&app, "list_agents", "agents", &[("here", 1)]);
+    wait(|| "it is off".into(), || (!missing()).then_some(()));
 }
 
 /// A person may share an agent with two of the owner's computers: it is one

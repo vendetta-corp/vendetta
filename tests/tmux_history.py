@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             update_agent(entry)
         # Add exited fixtures later so existing navigation/filter counts stay exact.
         journal = history_dir / "fixture.json"
-        journal.write_text(json.dumps(entries))
+        owned_worker.write_journal(journal, entries)
 
         def open_history(extra="", width=160, height=44, compact=False, focus=None):
             global chooser
@@ -311,7 +311,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         history_selected(2)
         entries.insert(0, {**entries[0], "updated_ms": now + 1000, "state": "idle", "detail": "Interrupted"})
         update_agent(entries[0])
-        journal.write_text(json.dumps(entries))
+        owned_worker.write_journal(journal, entries)
         history_selected(2)
         wait_for(lambda: f"Preview · {beta}" in screen(), "new activity moved the selected target")
         assert "Activity history  2/3" in screen(), 'duplicate events remained in history'
@@ -319,7 +319,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         entries.insert(0, {**next(entry for entry in entries if entry['pane'] == beta),
                            "updated_ms": now + 2000, "state": "input", "detail": "Question needs an answer"})
         update_agent(entries[0])
-        journal.write_text(json.dumps(entries))
+        owned_worker.write_journal(journal, entries)
         history_selected(2)
         wait_for(lambda: f"Preview · {beta}" in screen(), "updated event lost the selected agent")
         assert "Activity history  2/3" in screen()
@@ -412,7 +412,6 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
              "title": "Archived closed pane"},
         ]
         entries.extend(archives)
-        journal.write_text(json.dumps(entries))
 
         def search_history(query, confirm="Enter"):
             key("Escape")
@@ -495,9 +494,12 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             return [json.loads(path.read_text()) for path in (notifications / "lifecycle").glob("*.json")]
 
         open_history('tui.focus = "history"\n')
+        wait_for(lambda: f"Preview · {beta}" in screen(), "the newest agent is not selected")
+        # Written while it is open: an open chooser keeps its order, so even newer archives
+        # must not displace the first running agent. One opened later lists them first.
+        owned_worker.write_journal(journal, entries)
         wait_for(lambda: "Activity history  1/6" in screen(), "exited fixtures were discarded or duplicated")
-        # Even a newer archived event must not displace the first running agent.
-        wait_for(lambda: f"Preview · {beta}" in screen(), "archives were ordered ahead of live history")
+        assert f"Preview · {beta}" in screen(), "archives displaced the selected agent"
         for archived in archives:
             search_history(archived["title"])
             wait_for(lambda: "(exited)" in screen(), "archive lacks exited label")
@@ -516,7 +518,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         deleted["session_file"] = str(conversation_file)
         topic_checkpoint([(deleted, 777)])
         app_checkpoint(deleted, "55", "■ project / Owned app chat")
-        journal.write_text(json.dumps(entries))
+        owned_worker.write_journal(journal, entries)
         open_history('tui.focus = "history"\n')
         search_history(deleted["title"])
         panes_before = pane_ids()

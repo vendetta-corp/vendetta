@@ -188,7 +188,10 @@ fn a_transcript_goes_with_its_chat_also_when_no_worker_saw_the_deletion() {
             "session_file": "",
         }]);
         fs::create_dir_all(history::directory()).unwrap();
-        fs::write(history::directory().join("journal.json"), entry.to_string()).unwrap();
+        vendetta_layers_testing::write_journal(
+            &history::directory().join("journal.json"),
+            &entry.to_string(),
+        );
         let mut entry = history::recorded(&conversation(id)).pop().unwrap();
         entry.exited = true;
         history::delete(&entry).unwrap();

@@ -233,12 +233,8 @@ fn auto_delete_leaves_what_is_being_deleted() {
         for entry in entries.as_array_mut().unwrap() {
             entry["updated_ms"] = json!(entry["updated_ms"].as_i64().unwrap() - 5 * 60 * 60_000);
         }
-        std::fs::write(&path, entries.to_string()).unwrap();
+        vendetta_layers_testing::write_journal(&path, &entries.to_string());
     }
-    // The folder changed, so no listing of it before is reused.
-    let touched = journals.join("touched");
-    std::fs::write(&touched, "").unwrap();
-    std::fs::remove_file(&touched).unwrap();
     let pass = || {
         all.worker.0.run(|| {
             use vendetta_agents::{agents, terminals::terminal};

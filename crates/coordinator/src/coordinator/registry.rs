@@ -342,15 +342,7 @@ impl Registry {
     pub fn list(&self) -> Vec<Worker> {
         let live = self.live.lock().unwrap().clone();
         let spoken = self.spoken.lock().unwrap().clone();
-        let awaited = {
-            let awaited = self.awaited.lock().unwrap();
-            let still = Instant::now() < awaited.1;
-            if still {
-                awaited.0.clone()
-            } else {
-                HashSet::new()
-            }
-        };
+        let awaited = self.awaited();
         let silent: HashMap<String, String> = (self.addresses.lock().unwrap().iter())
             .filter(|(_, address)| !address.answers)
             .map(|(id, address)| (id.clone(), address.url.clone()))
@@ -388,6 +380,21 @@ impl Registry {
             .collect();
         workers.sort_by(|a, b| a.name.cmp(&b.name));
         workers
+    }
+
+    /// The workers linked as the last coordinator stopped that may be about to link.
+    fn awaited(&self) -> HashSet<String> {
+        let awaited = self.awaited.lock().unwrap();
+        if Instant::now() < awaited.1 {
+            awaited.0.clone()
+        } else {
+            HashSet::new()
+        }
+    }
+
+    /// Whether worker `id` is about to be reached: it is awaited, or said hello.
+    pub(super) fn comes(&self, id: &str) -> bool {
+        self.awaited().contains(id) || self.linked(id)
     }
 
     /// The workers as leases see them: which are linked, since when the
