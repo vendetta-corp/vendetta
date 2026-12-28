@@ -1731,3 +1731,81 @@ fn what_a_person_shared_goes_once_they_share_nothing_and_not_before() {
     assert_eq!(logs.settle(&mut app).gone, of_ana());
     assert_eq!((counts(&app), app.kept().len()), ((2, 0), 1));
 }
+
+#[test]
+fn what_a_person_shares_has_its_limits_and_their_refusal_is_not_the_owners() {
+    let mut logs = Two::new();
+    let mut app = logs.open();
+    // A listing of theirs that is refused says nothing above the owner's chats.
+    app.book.close(ANA, CHAT);
+    let saved = app.book.saved();
+    let mut again = App {
+        book: LogBook::restored(&saved),
+        ..App::default()
+    };
+    again.book.connected();
+    let mut refused = 0;
+    for _ in 0..10 {
+        for ask in again.book.asks() {
+            let is_theirs = ask.args.worker.as_deref() == Some(ANA);
+            if is_theirs && ask.action == "chats" {
+                refused += 1;
+                again.book.failed(&ask.id, Some("no longer shared"));
+                continue;
+            }
+            let log = if is_theirs {
+                &mut logs.theirs
+            } else {
+                &mut logs.here
+            };
+            let mut answer = log.answer(&ask);
+            if ask.action == "computers" {
+                let computers = answer["computers"].as_array_mut().unwrap();
+                computers.push(logs.person.clone());
+            }
+            again.book.answered(&ask.id, &answer.to_string());
+        }
+    }
+    assert!(refused > 0);
+    assert_eq!(again.book.list("", true).above, None);
+
+    // However often there is more, or all is new, it is asked for only so often in a row.
+    for anew in [false, true] {
+        let mut app = logs.open();
+        app.book.told(Some(ANA));
+        let mut asked = 0;
+        for round in 0..=1_000 {
+            assert!(round < 1_000, "it asks on and on");
+            let asks = app.book.asks();
+            if asks.is_empty() {
+                break;
+            }
+            for ask in asks {
+                let is_theirs = ask.args.worker.as_deref() == Some(ANA);
+                let log = if is_theirs {
+                    &mut logs.theirs
+                } else {
+                    &mut logs.here
+                };
+                let mut answer = log.answer(&ask);
+                if ask.action == "computers" {
+                    let computers = answer["computers"].as_array_mut().unwrap();
+                    computers.push(logs.person.clone());
+                }
+                if is_theirs && ask.action == "changes" {
+                    asked += 1;
+                    answer = match anew {
+                        true => json!({"anew": true}),
+                        false => {
+                            let at = logs.theirs.place(100 + asked);
+                            json!({"rows": [], "chats": [], "gone": [], "at": at, "more": true})
+                        }
+                    };
+                }
+                app.book.answered(&ask.id, &answer.to_string());
+            }
+        }
+        assert!((2..=200).contains(&asked), "{asked}");
+        assert_eq!(counts(&app).0, 2, "the owner's own chat is read");
+    }
+}

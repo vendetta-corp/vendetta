@@ -675,7 +675,7 @@ fn a_shared_chat_is_read_from_its_sharers_log_and_never_taken_for_an_own_one() {
     });
     let mut socket = pair(&desk.fixture).0;
 
-    // Only an app that says it knows of people is told of them.
+    // Only an app that says it knows of people is told of them, also of what is new there.
     let listed = ask(&mut socket, "computers", json!({}));
     assert_eq!(listed["value"]["computers"].as_array().unwrap().len(), 1);
     let listed = ask(&mut socket, "computers", json!({"people": true}));
@@ -728,4 +728,75 @@ fn a_shared_chat_is_read_from_its_sharers_log_and_never_taken_for_an_own_one() {
             is_so.then_some(())
         });
     }
+}
+
+/// Who shares a chat may take their time: the device's own words go on meanwhile, and one that knows
+/// of no people hears nothing of theirs.
+#[test]
+fn a_slow_sharer_holds_up_nobodys_words_and_an_older_app_hears_nothing_of_theirs() {
+    let (hold, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let rows = vec![
+        row(1, "message", 1_000, "Mine"),
+        row(2, "reply", 2_000, "Own"),
+    ];
+    let desk = Desk::with(true, rows, move |method, params| {
+        let is_hers = params["worker"] == "person:ana";
+        // They answer nothing about a row or a page until the test ends.
+        if is_hers && ["chat_log_row", "chat_log_page"].contains(&method) {
+            let _ = held.lock().unwrap().recv();
+        }
+        of_ana("yes", method, params)
+    });
+    let mut app = crate::app::App::with_hub(desk.fixture.hub.clone(), desk.fixture.stop.clone());
+    let theirs = app.create("✓ demo / Two", None).unwrap().thread.unwrap();
+    let inner = vendetta_protocol::sandbox_key("demo", &key("conversation", &["claude", "s"]));
+    desk.hub().lock().set_chats(vec![BoundChat {
+        topic: theirs.clone(),
+        conversation_key: vendetta_protocol::peer_key("ana", &inner.unwrap()).unwrap(),
+        ..Default::default()
+    }]);
+    desk.joined("no shared log", |snapshot| {
+        let mut topics = snapshot["topics"].as_array().unwrap().iter();
+        let topic = topics.find(|topic| topic["id"] == *theirs);
+        topic?["shared_log"].is_object().then_some(())
+    });
+    let mut older = pair(&desk.fixture).0;
+    ask(&mut older, "computers", json!({}));
+    let mut socket = pair(&desk.fixture).0;
+    ask(&mut socket, "computers", json!({"people": true}));
+
+    let began = std::time::Instant::now();
+    let read = json!({"topic": theirs, "n": 1, "log_chat": "c"});
+    write(&mut socket, json!({"type": "read", "reads": [read]}));
+    let send = |socket: &mut Client, id: &str, reply_to: Option<&str>| {
+        let mut send = json!({"type": "send", "client_id": id, "topic": theirs, "text": "Why?"});
+        if let Some(reply_to) = reply_to {
+            send["reply_to"] = json!(reply_to);
+        }
+        write(socket, send);
+    };
+    send(&mut socket, "next", None);
+    next_of(&mut socket, "message");
+    let asked = desk.worker.called("chat_log_page");
+    assert!(asked.iter().all(|asked| asked["worker"] != "person:ana"));
+    // Only one that quotes a row of theirs waits, and not for long.
+    send(&mut socket, "quoting", Some("c.2"));
+    assert_eq!(next_of(&mut socket, "send_failed")["client_id"], "quoting");
+    assert!(began.elapsed() < super::super::CALL_TIMEOUT);
+
+    // Of what is new, the older one hears of its own computer's alone.
+    ask(&mut older, "computers", json!({}));
+    desk.worker
+        .event(json!({"kind": "chat_log", "worker": "person:ana"}));
+    while next_of(&mut socket, "log")["worker"] != "person:ana" {}
+    desk.tell();
+    loop {
+        let told = next_of(&mut older, "log");
+        assert_ne!(told["worker"], "person:ana");
+        if told.get("worker").is_none_or(Value::is_null) {
+            break;
+        }
+    }
+    drop(hold);
 }

@@ -20,6 +20,9 @@ use vendetta_app_wire::{
     shared_by,
 };
 
+/// The chats held of one person, and how often in a row their changes are asked for more.
+const MOST_SHARED: usize = 5_000;
+const ROUNDS: u32 = 100;
 /// The most chats whose rows one `changes` brings.
 const OPEN: usize = 32;
 /// Rows a page asks for, and the most it may.
@@ -107,6 +110,9 @@ struct Computer {
     /// The server can't read its log.
     #[serde(skip)]
     failed: bool,
+    /// How often in a row a person's changes had more to come, a log read anew for many.
+    #[serde(skip)]
+    rounds: u32,
 }
 
 impl Computer {
@@ -211,6 +217,8 @@ struct Listing {
     named_all: bool,
     /// Those were asked for.
     asked: bool,
+    /// How many it was told.
+    taken: usize,
 }
 
 /// A chat's rows: every one from the oldest here to the newest, and the waiting ones.
@@ -841,7 +849,9 @@ impl LogBook {
             }
             About::Computers | About::Chats(_) => {
                 self.listed &= about != About::Computers;
-                if let Some(why) = why {
+                // Whose chats someone shares can't be listed says nothing of the owner's own.
+                let is_persons = about.worker().and_then(shared_by).is_some();
+                if let Some(why) = why.filter(|_| !is_persons) {
                     self.unlisted = Some(why.to_owned());
                     changed.list = true;
                 }
@@ -945,12 +955,18 @@ impl LogBook {
         }
     }
 
-    /// Every computer's chats are listed here.
+    /// Every computer's chats are listed here, whatever of those people share.
     fn is_listed(&self) -> bool {
-        let lists = |about: &About| matches!(about, About::Computers | About::Chats(_));
+        let is_own = |worker: &str| shared_by(worker).is_none();
+        let lists = |about: &About| match about {
+            About::Computers => true,
+            About::Chats(worker) => is_own(worker),
+            _ => false,
+        };
+        let mut own = self.computers.iter().filter(|(worker, _)| is_own(worker));
         self.listed
             && !self.failed.iter().any(lists)
-            && self.computers.values().all(|known| known.listing.is_none())
+            && own.all(|(_, known)| known.listing.is_none())
     }
 
     fn take_computers(&mut self, answer: LogComputers) -> Changed {
@@ -1044,6 +1060,7 @@ impl LogBook {
             list: true,
             ..Default::default()
         };
+        listing.taken += answer.chats.len();
         listing.after = (answer.chats.last()).map(|last| (last.ts, last.id.clone()));
         let mut named = Vec::new();
         for chat in answer.chats {
@@ -1053,7 +1070,8 @@ impl LogBook {
                 named.push(chat);
             }
         }
-        if !answer.more || listing.after.is_none() {
+        let is_full = shared_by(worker).is_some() && listing.taken >= MOST_SHARED;
+        if !answer.more || listing.after.is_none() || is_full {
             listing.named_all = true;
             computer.news = true;
         }
@@ -1063,11 +1081,28 @@ impl LogBook {
         changed
     }
 
-    fn take_changes(&mut self, worker: &str, open: &[String], answer: LogChanges) -> Changed {
+    fn take_changes(&mut self, worker: &str, open: &[String], mut answer: LogChanges) -> Changed {
         let mut changed = Changed::default();
         let Some(computer) = self.computers.get_mut(worker) else {
             return changed;
         };
+        if shared_by(worker).is_some() {
+            computer.rounds += match (answer.anew, answer.more) {
+                (true, _) => ROUNDS / 10,
+                (_, true) => 1,
+                _ => 0,
+            };
+            if !answer.anew && !answer.more {
+                computer.rounds = 0;
+            } else if computer.rounds > ROUNDS {
+                // The rest comes with what is new there next.
+                computer.rounds = 0;
+                if answer.anew {
+                    return changed;
+                }
+                answer.more = false;
+            }
+        }
         let stood = (computer.behind, computer.more, computer.is_partly());
         (computer.behind, computer.more) = (answer.behind, answer.more);
         let partly = answer.at.as_ref().map_or(stood.2, is_partly);
@@ -1135,6 +1170,10 @@ impl LogBook {
             if let Some(listing) = &mut computer.listing {
                 listing.gone.remove(&chat.id);
                 listing.named.insert(chat.id.clone());
+            }
+            let is_known = computer.chats.contains_key(&chat.id);
+            if shared_by(worker).is_some() && !is_known && computer.chats.len() >= MOST_SHARED {
+                continue;
             }
             computer.list(chat);
         }

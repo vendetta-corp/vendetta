@@ -1550,6 +1550,8 @@ computer checks at every request that the chat is shared.
   who shares nothing any more is missing, and their chats go. With `partly`, somebody who is missing was not
   asked: keep theirs too.
 - Their topics have `shared_log` in place of `log`; all of the next section holds for it.
+- News of them (`log {worker: "person:NAME"}`) goes only to a connection that asked for people.
+- An app takes at most 5,000 chats of one person, and pictures of up to 32 MB.
 - `delete` is refused: only who shares a chat can delete it.
 
 #### A live chat from the log

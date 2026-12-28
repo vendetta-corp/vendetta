@@ -416,22 +416,27 @@ fn set_state(peers: &Peers, link: &Link, state: State) {
     }
 }
 
+/// Asks for what a link follows; of a worker that refuses, as one too old to know of the log's
+/// news does, for the rest.
+fn subscribe(mut ask: impl FnMut(Vec<Topic>) -> Result<Value>) -> Result<()> {
+    let topics = super::serve::TOPICS.to_vec();
+    match ask([&topics[..], &[Topic::ChatLog]].concat()) {
+        Err(error) if error.is::<vendetta_protocol_rt::Answered>() => ask(topics)?,
+        subscribed => subscribed?,
+    };
+    Ok(())
+}
+
 fn linked(
     peers: &Arc<Peers>,
     link: &Arc<Link>,
     client: &Client,
     heartbeat: &vendetta_protocol_rt::Heartbeat,
 ) -> Result<()> {
-    let subscribe = |topics: Vec<Topic>| {
+    subscribe(|topics| {
         let asked = serde_json::to_value(vendetta_protocol::Subscribe { topics })?;
         client.call_timeout("subscribe", asked, REFRESH_CALL)
-    };
-    let topics = super::serve::TOPICS.to_vec();
-    match subscribe([&topics[..], &[Topic::ChatLog]].concat()) {
-        // An older worker, which tells of no log.
-        Err(error) if format!("{error:#}").contains("peer_unsupported") => subscribe(topics)?,
-        subscribed => subscribed?,
-    };
+    })?;
     let hello = client.call_timeout("peer_hello", json!({}), REFRESH_CALL)?;
     set_state(peers, link, State::Linked);
     let person = link.name();
@@ -715,6 +720,32 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_worker_too_old_for_the_logs_news_is_linked_without_them() {
+        // What 0.3.0 answers, and one that knows the topic and does not offer it.
+        for old in [
+            "unknown variant `chat_log`, expected one of `agents`, `history`, `transcripts`",
+            "peer_unsupported: a link subscribes to agents, history, and teams only",
+        ] {
+            let mut asked = Vec::new();
+            let subscribed = subscribe(|topics| {
+                asked.push(topics.len());
+                match topics.contains(&Topic::ChatLog) {
+                    true => Err(vendetta_protocol_rt::Answered(old.into()).into()),
+                    false => Ok(serde_json::json!({})),
+                }
+            });
+            subscribed.unwrap();
+            assert_eq!(asked, [9, 8]);
+        }
+        let mut asked = 0;
+        let lost = subscribe(|_| {
+            asked += 1;
+            anyhow::bail!("lost its connection")
+        });
+        assert!(lost.is_err() && asked == 1, "no answer is no refusal");
+    }
 
     #[test]
     fn the_sharers_name_is_the_directorys() {

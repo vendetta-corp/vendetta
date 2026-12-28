@@ -12,7 +12,12 @@ use crate::people::sandboxes::chats;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{cell::OnceCell, collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    cell::OnceCell,
+    collections::BTreeSet,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use vendetta_agents::agents::message_log::{
     reading::{self, Position},
     shared::{self, NOT_SHARED},
@@ -20,10 +25,12 @@ use vendetta_agents::agents::message_log::{
 use vendetta_protocol::{
     Event, peer_key, prompt_lines,
     rpc::chat_log::{
-        ChatLog, ChatLogs, LogChanges, LogChat, LogChats, LogComputer, log_person, person_log,
+        ChatLog, ChatLogChanges, ChatLogChats, ChatLogs, LogChanges, LogChat, LogChats,
+        LogComputer, LogPage, LogRow, OneLogRow, log_person, person_log,
     },
     sandbox_identity,
 };
+use vendetta_protocol_rt::deadline;
 
 pub(super) const METHODS: [&str; 6] = [
     "chat_log",
@@ -38,6 +45,9 @@ pub(super) const METHODS: [&str; 6] = [
 const CALL: Duration = Duration::from_secs(15);
 /// How long each of them may take to say where their log stands.
 const LIST: Duration = Duration::from_secs(3);
+/// The chats one answer of theirs has at most, and the rows of a page.
+const PAGE_CHATS: usize = 500;
+const PAGE_ROWS: usize = 200;
 
 /// The entries and bytes of text a full page of history has: a reader takes one with fewer for the
 /// transcript's beginning.
@@ -133,17 +143,60 @@ pub fn read(method: &str, params: &Value) -> Result<Option<Value>> {
     let answer = link.call(&peers, method, forwarded, CALL)?;
     Ok(Some(match method {
         "chat_log_chats" => {
+            let asked: ChatLogChats = serde_json::from_value(params.clone())?;
             let mut answer: LogChats = serde_json::from_value(answer)?;
             answer.chats = named(person, answer.chats);
-            serde_json::to_value(answer)?
+            serde_json::to_value(further(&asked, answer))?
         }
         "chat_log_changes" => {
-            let mut answer: LogChanges = serde_json::from_value(answer)?;
+            let asked: ChatLogChanges = serde_json::from_value(params.clone())?;
+            let mut answer = forward(&asked, serde_json::from_value(answer)?);
             answer.chats = named(person, answer.chats);
+            answer.rows.iter_mut().for_each(pictures);
+            serde_json::to_value(answer)?
+        }
+        "chat_log_page" => {
+            let mut answer: LogPage = serde_json::from_value(answer)?;
+            answer.rows.truncate(PAGE_ROWS);
+            answer.rows.iter_mut().for_each(pictures);
+            serde_json::to_value(answer)?
+        }
+        "chat_log_row" => {
+            let mut answer: OneLogRow = serde_json::from_value(answer)?;
+            answer.row.iter_mut().for_each(pictures);
             serde_json::to_value(answer)?
         }
         _ => answer,
     }))
+}
+
+/// A page of chats, each further on than the last one asked after, and no more to come where none is.
+fn further(asked: &ChatLogChats, mut answer: LogChats) -> LogChats {
+    answer.chats.truncate(PAGE_CHATS);
+    if let Some(after) = &asked.after {
+        (answer.chats).retain(|chat| (chat.at_ms, &chat.id) < (after.0, &after.1));
+    }
+    // The next page is asked for after the last.
+    (answer.chats).sort_by(|one, other| (other.at_ms, &other.id).cmp(&(one.at_ms, &one.id)));
+    answer.more &= !answer.chats.is_empty();
+    answer
+}
+
+/// Changes with more to come only where their place is further on than the one asked after.
+fn forward(asked: &ChatLogChanges, mut answer: LogChanges) -> LogChanges {
+    answer.chats.truncate(PAGE_CHATS);
+    // Of logs they lost their place tells.
+    answer.earlier = None;
+    answer.more &= (answer.at.as_ref()).is_some_and(|at| match at.epoch == asked.after.epoch {
+        true => at.rev > asked.after.rev,
+        false => true,
+    });
+    answer
+}
+
+/// Only pictures cross.
+fn pictures(row: &mut LogRow) {
+    (row.files).retain(|file| file.media_type.starts_with("image/"));
 }
 
 /// The chats with their conversations as this worker lists them; one that names none of a sandbox
@@ -153,13 +206,15 @@ fn named(person: &str, chats: Vec<LogChat>) -> Vec<LogChat> {
         let key = chat.conversation.take()?;
         sandbox_identity(&key)?;
         chat.conversation = Some(peer_key(person, &key)?);
+        chat.said.iter_mut().for_each(pictures);
         Some(chat)
     };
     chats.into_iter().filter_map(named).collect()
 }
 
 /// Everyone who shares something with this person, and everyone who can't be asked now: they may.
-/// Each is asked at the same time, for a moment: one who is slow is as away.
+/// Each is asked at the same time, for a moment, with what it takes to reach them: one who is slow
+/// is as away.
 fn listed() -> ChatLogs {
     let Some(peers) = super::peers() else {
         return ChatLogs::default();
@@ -175,7 +230,9 @@ fn listed() -> ChatLogs {
             return Some(away);
         }
         let limit = vendetta_protocol::scaled(LIST);
-        let answer = link.call(&peers, "chat_log", json!({}), limit);
+        let answer = deadline::by(Instant::now() + limit, || {
+            link.call(&peers, "chat_log", json!({}), limit)
+        });
         let answer = answer.and_then(|answer| Ok(serde_json::from_value::<ChatLogs>(answer)?));
         match answer {
             Ok(answer) => Some(LogComputer {
@@ -183,8 +240,8 @@ fn listed() -> ChatLogs {
                 worker: away.worker,
                 ..LogComputer::default()
             }),
-            // One too old to answer, as far as is known with nothing to say.
-            Err(_) if !link.gives() => None,
+            // Too old to have it for anyone.
+            Err(error) if format!("{error:#}").starts_with("peer_unsupported") => None,
             Err(_) => Some(away),
         }
     };
@@ -279,5 +336,90 @@ pub(super) fn keep_notices(answer: &mut Value) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vendetta_protocol::rpc::chat_log::{LogFile, LogPlace};
+
+    fn chat(at_ms: i64, id: &str) -> LogChat {
+        let id = id.to_owned();
+        LogChat {
+            id,
+            at_ms,
+            ..LogChat::default()
+        }
+    }
+
+    #[test]
+    fn each_page_of_chats_goes_further_and_has_no_more_than_a_page() {
+        let asked = |after: Option<(i64, &str)>| ChatLogChats {
+            after: after.map(|(at, id)| (at, id.to_owned())),
+            ..ChatLogChats::default()
+        };
+        let page = |chats| LogChats { chats, more: true };
+        let ids = |page: &LogChats| -> Vec<String> {
+            page.chats.iter().map(|chat| chat.id.clone()).collect()
+        };
+        let next = further(
+            &asked(Some((5, "b"))),
+            page(vec![chat(5, "a"), chat(4, "c")]),
+        );
+        assert_eq!(
+            (ids(&next), next.more),
+            (vec!["a".into(), "c".into()], true)
+        );
+        // The same ones again, or later ones, are no next page.
+        let same = further(
+            &asked(Some((5, "b"))),
+            page(vec![chat(5, "b"), chat(9, "a")]),
+        );
+        assert_eq!((ids(&same), same.more), (vec![], false));
+        let many = (0..2_000).map(|at| chat(at, "c")).collect();
+        assert_eq!(further(&asked(None), page(many)).chats.len(), PAGE_CHATS);
+    }
+
+    #[test]
+    fn changes_have_more_only_where_they_moved_on() {
+        let place = |epoch: &str, rev| LogPlace {
+            epoch: epoch.into(),
+            rev,
+            ..LogPlace::default()
+        };
+        let asked = ChatLogChanges {
+            after: place("e", 5),
+            ..ChatLogChanges::default()
+        };
+        let cases = [
+            (Some(place("e", 6)), true),
+            (Some(place("e", 5)), false),
+            (Some(place("e", 4)), false),
+            (Some(place("f", 1)), true),
+            (None, false),
+        ];
+        for (at, more) in cases {
+            let answer = LogChanges {
+                at,
+                more: true,
+                ..LogChanges::default()
+            };
+            assert_eq!(forward(&asked, answer).more, more);
+        }
+    }
+
+    #[test]
+    fn only_pictures_come_with_a_row() {
+        let file = |media_type: &str| LogFile {
+            media_type: media_type.into(),
+            ..LogFile::default()
+        };
+        let mut row = LogRow {
+            files: vec![file("image/png"), file("text/html")],
+            ..LogRow::default()
+        };
+        pictures(&mut row);
+        assert_eq!(row.files, [file("image/png")]);
     }
 }

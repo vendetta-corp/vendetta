@@ -31,6 +31,9 @@ const STEP: Duration = Duration::from_millis(50);
 const COMPARED: u32 = 200;
 const SETTLED: Duration = Duration::from_secs(30);
 
+/// The chats taken of one person: the last active ones.
+pub(super) const MOST_CHATS: usize = 5_000;
+
 #[derive(Default)]
 pub(super) struct Log {
     /// For computers' logs, and for people's: nobody's being away holds up a computer's.
@@ -46,6 +49,8 @@ pub(super) struct Log {
 #[derive(Default)]
 struct Followers {
     told: HashMap<u64, HashSet<String>>,
+    /// Those that asked for people's logs too: an app that did not knows none.
+    people: HashSet<u64>,
     /// The messages with files noted late whose rows each was sent again, by their counts.
     filed: HashMap<u64, HashSet<u64>>,
     /// A thread listens for them, one for computers and one for people.
@@ -210,6 +215,7 @@ fn kept(
     which: impl Fn(&rpc::LogChat) -> bool,
 ) -> Result<Option<rpc::LogChat>> {
     let mut after = None;
+    let mut looked = 0;
     loop {
         let asked = rpc::ChatLogChats {
             worker: worker.into(),
@@ -221,10 +227,11 @@ fn kept(
             .chats
             .last()
             .map(|last| (last.at_ms, last.id.clone()));
+        looked += listed.chats.len();
         if let Some(found) = listed.chats.into_iter().find(&which) {
             return Ok(Some(found));
         }
-        if !listed.more {
+        if !listed.more || is_shared(worker) && looked >= MOST_CHATS {
             return Ok(None);
         }
     }
@@ -500,8 +507,13 @@ fn follow(shared: &Arc<Shared>, connection: u64, action: &str, args: &wire::LogA
         told.clear();
     }
     told.remove("");
-    told.remove(args.worker.as_deref().unwrap_or_default());
-    for people in [false, true] {
+    let worker = args.worker.as_deref().unwrap_or_default();
+    told.remove(worker);
+    if args.people || is_shared(worker) {
+        followers.people.insert(connection);
+    }
+    let people = followers.people.contains(&connection);
+    for people in [false].into_iter().chain(people.then_some(true)) {
         if !followers.listening[usize::from(people)] {
             let of = shared.clone();
             thread::Builder::new()
@@ -516,6 +528,7 @@ fn follow(shared: &Arc<Shared>, connection: u64, action: &str, args: &wire::LogA
 pub(super) fn forget(shared: &Shared, connection: u64) {
     let mut followers = lock(&shared.log.followers);
     followers.told.remove(&connection);
+    followers.people.remove(&connection);
     followers.filed.remove(&connection);
 }
 
@@ -529,13 +542,18 @@ fn listen(shared: &Shared, people: bool) {
         for (_, files) in files.iter().filter(new) {
             let row = shared.hub.lock().row_of_noted(files);
             if let Some((log, _)) = row {
-                tell(shared, &log.worker);
+                let people = is_shared(&log.worker);
+                tell(shared, people, &log.worker);
             }
         }
         noted = files.last().map_or(0, |(count, _)| *count);
         {
             let mut followers = lock(&shared.log.followers);
-            if followers.told.is_empty() || shared.stop.load(Ordering::Acquire) {
+            let asked = match people {
+                true => !followers.people.is_empty(),
+                false => !followers.told.is_empty(),
+            };
+            if !asked || shared.stop.load(Ordering::Acquire) {
                 followers.listening[usize::from(people)] = false;
                 return;
             }
@@ -552,7 +570,7 @@ fn listen(shared: &Shared, people: bool) {
                     continue;
                 };
                 // What was new meanwhile went untold.
-                tell(shared, "");
+                tell(shared, people, "");
                 events.insert(client)
             }
         };
@@ -561,9 +579,9 @@ fn listen(shared: &Shared, people: bool) {
             Ok(Some(Event::ChatLog { worker })) if is_shared(&worker) != people => {}
             Ok(Some(Event::ChatLog { worker })) => {
                 rows_named(shared, &worker);
-                tell(shared, &worker);
+                tell(shared, people, &worker);
             }
-            Ok(Some(_)) => tell(shared, ""),
+            Ok(Some(_)) => tell(shared, people, ""),
             Ok(None) => {}
             Err(_) => events = None,
         }
@@ -585,10 +603,15 @@ fn rows_named(shared: &Shared, worker: &str) {
     }
 }
 
-fn tell(shared: &Shared, worker: &str) {
+/// `worker` has something new, or any of the computers, or of the `people`.
+fn tell(shared: &Shared, people: bool, worker: &str) {
     let mut followers = lock(&shared.log.followers);
+    let followers = &mut *followers;
     let mut state = shared.hub.lock();
     for (connection, told) in &mut followers.told {
+        if people && !followers.people.contains(connection) {
+            continue;
+        }
         if told.insert(worker.to_owned()) {
             let worker = (!worker.is_empty()).then_some(worker);
             state.reply(*connection, wire::tagged("log", &json!({"worker": worker})));

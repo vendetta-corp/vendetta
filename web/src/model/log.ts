@@ -23,6 +23,9 @@ export interface LogView {
 }
 
 const SAVE_MS = 3000;
+/** The largest file read from the log, and the largest picture of a chat someone shares. */
+const MOST_FILE = 256 * 1024 * 1024;
+const MOST_SHARED_FILE = 32 * 1024 * 1024;
 const SAVE_BY_MS = 15_000;
 /** A save this browser had no room for is tried again after this, twice as long each time. */
 const SAVE_AGAIN_MS = 60_000;
@@ -252,6 +255,7 @@ export class LogReader {
 
   private async readFile(id: string, { worker, chat, hash, mime }: LogFile): Promise<string | undefined> {
     const parts: Blob[] = [];
+    const most = isShared(worker) ? MOST_SHARED_FILE : MOST_FILE;
     for (let offset = 0; ; ) {
       const outcome = await this.app.call("log", "file", { worker, chat, hash, offset });
       const data = outcome.kind === "done" ? (outcome.value as Wire.LogFilePart).data : undefined;
@@ -260,6 +264,7 @@ export class LogReader {
       const part = base64ToBlob(data, mime);
       parts.push(part);
       offset += part.size;
+      if (offset > most) return undefined;
     }
     // Its chat was deleted, or the pairing ended, meanwhile.
     if (!this.files.has(id)) return undefined;

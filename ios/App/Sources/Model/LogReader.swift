@@ -372,8 +372,12 @@ final class LogReader {
         app?.blobs.releaseAll(starts)
     }
 
+    /// The largest file read from the log, and the largest picture of a chat someone shares.
+    private static let mostFile = 256 << 20, mostSharedFile = 32 << 20
+
     private func read(_ id: String, _ file: LogFile) async -> URL? {
         let pairing = pairing
+        let most = file.isShared ? Self.mostSharedFile : Self.mostFile
         var data = Data()
         while true {
             let args: JSON = ["worker": .string(file.worker), "chat": .string(file.chat), "hash": .string(file.hash), "offset": .number(Double(data.count))]
@@ -382,6 +386,7 @@ final class LogReader {
             else { return nil }
             if bytes.isEmpty { break }
             data.append(bytes)
+            if data.count > most { return nil }
         }
         return data.isEmpty ? nil : app?.blobs.store(id: id, data: data, mime: file.mime, passing: file.isShared)
     }

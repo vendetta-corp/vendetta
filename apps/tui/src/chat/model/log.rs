@@ -196,7 +196,15 @@ impl Model {
 
     /// Reads the log's file `blob`, to open it as `opens` or preview it; false for any other blob.
     pub(super) fn read_logged(&mut self, blob: &str, opens: Option<String>) -> bool {
-        let is_logged = vendetta_kit::log_view::file_of(blob).is_some();
+        let named = vendetta_kit::log_view::file_of(blob);
+        let is_logged = named.is_some();
+        if opens.is_some()
+            && named.is_some_and(|[worker, ..]| vendetta_app_wire::shared_by(worker).is_some())
+        {
+            let why = "Pictures others share are shown here, never kept, so this can't be opened";
+            self.toast = Some((why.to_owned(), true));
+            return true;
+        }
         let mut files = self.log.files.values();
         let is_opening = opens.is_some() && files.any(|f| f.blob == blob && f.opens.is_some());
         if is_logged && !is_opening {
@@ -210,10 +218,11 @@ impl Model {
     }
 
     fn ask_part(&mut self, file: Reading) {
-        let Some([worker, hash, _]) = vendetta_kit::log_view::file_of(&file.blob) else {
+        let Some([worker, chat, hash, _]) = vendetta_kit::log_view::file_of(&file.blob) else {
             return;
         };
-        let args = json!({"worker": worker, "hash": hash, "offset": file.bytes.len()});
+        let args =
+            json!({"worker": worker, "chat": chat, "hash": hash, "offset": file.bytes.len()});
         let request = self.next_id("picture");
         self.outbox
             .push(json!({"type": "log", "request": request, "action": "file", "args": args}));
@@ -233,7 +242,8 @@ impl Model {
                 match opens {
                     Some(name) => {
                         // Its hash tells it from another of the same name.
-                        let hash = vendetta_kit::log_view::file_of(&blob).map(|[_, hash, _]| hash);
+                        let hash =
+                            vendetta_kit::log_view::file_of(&blob).map(|[_, _, hash, _]| hash);
                         self.open_bytes(hash.unwrap_or_default(), &name, &bytes);
                     }
                     None => self.arrived.push(Arrived::Preview { blob, bytes }),

@@ -5,7 +5,7 @@ use super::{Shared, log};
 use crate::app::live_log::{KeptChat, RowRead, in_a_line};
 use crate::app::log_is_shared as is_shared;
 use crate::app_wire as wire;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::{Arc, atomic::Ordering},
@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Event, Topic, rpc::chat_log as rpc};
-use vendetta_protocol_rt::{Answered, Client};
+use vendetta_protocol_rt::{Answered, Client, deadline};
 
 /// Running agents write their logs several times a second: what is new is asked for this often.
 const REST: Duration = Duration::from_millis(500);
@@ -21,6 +21,10 @@ const REST: Duration = Duration::from_millis(500);
 const AGAIN: Duration = Duration::from_secs(5);
 /// How soon a person who is there, but whose log can't be read, is asked again: they may have none.
 const PERSON_AGAIN: Duration = Duration::from_secs(60);
+/// How long a send waits for the row it quotes of a chat someone shares.
+const QUOTED: Duration = Duration::from_secs(1);
+/// What is new is taken in so many answers at once, and the rest a little later.
+const ROUNDS: usize = 100;
 
 fn again() -> Duration {
     vendetta_protocol::timer("LIVE_LOG_AGAIN", AGAIN)
@@ -164,7 +168,14 @@ impl Follower {
     }
 
     fn changes(&mut self, shared: &Shared, worker: &str) -> Result<()> {
-        while let Some((at, earlier)) = self.stands.get_mut(worker) {
+        for round in 0.. {
+            let Some((at, earlier)) = self.stands.get_mut(worker) else {
+                break;
+            };
+            if self.people && round == ROUNDS {
+                self.again = Some(Instant::now() + PERSON_AGAIN);
+                break;
+            }
             let asked = rpc::ChatLogChanges {
                 worker: worker.to_owned(),
                 after: at.clone(),
@@ -239,6 +250,7 @@ impl Follower {
 fn list(shared: &Shared, worker: &str) -> Result<()> {
     let mut chats = Vec::new();
     let mut after = None;
+    let mut taken = 0;
     loop {
         let asked = rpc::ChatLogChats {
             worker: worker.to_owned(),
@@ -247,8 +259,9 @@ fn list(shared: &Shared, worker: &str) -> Result<()> {
         };
         let listed: rpc::LogChats = log::call(shared, is_shared(worker), &asked)?;
         after = (listed.chats.last()).map(|last| (last.at_ms, last.id.clone()));
+        taken += listed.chats.len();
         chats.append(&mut kept(shared, worker, listed.chats));
-        if !listed.more {
+        if !listed.more || is_shared(worker) && taken >= log::MOST_CHATS {
             break;
         }
     }
@@ -290,15 +303,17 @@ pub(super) fn row_read(shared: &Shared, mark: &wire::ReadMark) -> Option<RowRead
     let (log, newest_n, newest_ms) = shared.hub.lock().newest_row(topic, log_chat)?;
     let at_ms = if n >= newest_n {
         newest_ms
+    } else if is_shared(&log.worker) {
+        // Who shares it may take their time, and the device's next words wait for this.
+        0
     } else {
-        let people = is_shared(&log.worker);
         let asked = rpc::ChatLogPage {
             worker: log.worker,
             chat: log.chat,
             before: Some(n.saturating_add(1).cast_signed()),
             limit: Some(1),
         };
-        let page: Result<rpc::LogPage> = log::call(shared, people, &asked);
+        let page: Result<rpc::LogPage> = log::call(shared, false, &asked);
         // Not to be had, its messages are read up to the one the device names.
         let row = page.ok().and_then(|page| page.rows.into_iter().next());
         row.map_or(0, |row| row.at_ms)
@@ -326,7 +341,17 @@ pub(super) fn replied_to(
         key: Some(key.parse().ok().context(GONE)?),
         until_ms: None,
     };
-    let found: rpc::OneLogRow = log::call(shared, people, &asked)?;
+    // The device's next words wait for this one, and who shares the chat may take their time.
+    let limit = if people { QUOTED } else { super::CALL_TIMEOUT };
+    let found = deadline::by(Instant::now() + limit, || log::call(shared, people, &asked));
+    let found: rpc::OneLogRow = match found {
+        Err(error) if !error.is::<Answered>() && people => {
+            bail!(
+                "The message you reply to can't be read right now. Try again, or send without it."
+            )
+        }
+        found => found?,
+    };
     let row = found.row.context(GONE)?;
     super::people::know_me(shared, [&row]);
     let topic = topic.map(str::to_owned);
