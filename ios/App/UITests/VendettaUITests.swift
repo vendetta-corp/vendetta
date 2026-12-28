@@ -73,11 +73,17 @@ final class VendettaUITests: XCTestCase {
     /// Scrolls a list (the home list unless named) until `found` holds: a list draws only the
     /// rows near the screen. Each step drags it up by two fifths of its height and holds, so it
     /// stops there (on the hosted simulator, slow swipes left the home list short of its end).
+    /// Half way it starts over from the home list's top: a row listed late can be above by then.
     @discardableResult
     func scroll(_ app: XCUIApplication, in list: XCUIElement? = nil, until found: () -> Bool) -> Bool {
+        let home = list == nil
         let list = list ?? app.collectionViews.firstMatch
-        for _ in 0..<15 {
+        for step in 0..<16 {
             if found() { return true }
+            if home, step == 8 {
+                toTop(app, list)
+                continue
+            }
             let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
             let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.1)
@@ -966,11 +972,14 @@ final class VendettaUITests: XCTestCase {
         let select = app.buttons["Select agents"]
         XCTAssertTrue(select.waitForExistence(timeout: 5))
         select.tap()
-        // Clear of the bar that stands over the list's end, which would take the tap.
-        let bar = app.staticTexts["selection-count"]
+        // Tapped by its lower edge, clear of its project's header, which stays at the top, and of the bar over the
+        // list's end: either would take the tap.
+        let bar = app.staticTexts["selection-count"], header = element(app, "project-fold-shop")
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
-        XCTAssertTrue(scroll(app) { onScreen(app, row) && row.isHittable && row.frame.maxY < bar.frame.minY })
-        row.tap()
+        XCTAssertTrue(scroll(app) {
+            onScreen(app, row) && row.isHittable && row.frame.maxY < bar.frame.minY && row.frame.maxY - 20 > header.frame.maxY
+        })
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -10)).tap()
         app.buttons["selection-new-manager"].tap()
         let start = app.buttons["start-manager"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))
