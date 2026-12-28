@@ -123,7 +123,10 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
   // as it lifts, so one that came down on the cover, or on anything else gone since, clicks here too.
   const began = useRef(false);
   useEffect(() => {
-    const down = (event: PointerEvent) => void (began.current = event.target === ref.current);
+    const down = (event: PointerEvent) => {
+      began.current = event.target === ref.current;
+      if (began.current && event.isTrusted) portRef.current?.postMessage({ method: "began" });
+    };
     window.addEventListener("pointerdown", down, true);
     return () => window.removeEventListener("pointerdown", down, true);
   }, []);

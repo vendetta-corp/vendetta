@@ -569,7 +569,7 @@ fn a_running_agents_chat_is_read_first_and_says_it_was_not_read() {
 }
 
 /// An app that holds everything gets no message again, and only the chats an app may lack are
-/// read: the running agents', those unread, and those active lately.
+/// read: the running agents', those unread, those active lately, and the one it opens.
 #[test]
 fn an_app_that_is_up_to_date_gets_nothing_extra() {
     nothing_extra(|chat| chat.listed(0));
@@ -597,7 +597,12 @@ fn nothing_extra(known: impl Fn(&Chat) -> Vec<String>) {
             .all(|chat| app.history(*chat).is_null())
             .then_some(())
     });
+    // Quiet for long, only its newest message is kept: opened, it is read again whole.
     app.open(&mut socket, 60);
+    wait_for("the opened chat is read again", || {
+        let reads = app.read().iter().filter(|chat| **chat == 60).count();
+        (reads > 1 && app.history(60).is_null()).then_some(())
+    });
     // Every frame until its own answer, their bytes as sent before any deflating.
     let (mut seen, mut bytes) = (Vec::new(), 0);
     write(&mut socket, json!({"type": "ping"}));
@@ -609,7 +614,7 @@ fn nothing_extra(known: impl Fn(&Chat) -> Vec<String>) {
     assert!(bytes < 32 * 1024, "{bytes} bytes to an app that has it all");
     let mut read = app.read();
     read.sort_unstable();
-    assert_eq!(read, expected);
+    assert_eq!(read, [7, 9, 60, 60, 61, 62]);
 }
 
 /// An app behind in an exited chat it opens gets the messages it lacks there, and no others.
