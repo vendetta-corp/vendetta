@@ -149,6 +149,8 @@ def main():
                    XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'xdg'),
                    VENDETTA_CONFIG=str(root / 'config.toml'),
                    VENDETTA_TEST_AGENT_RESTARTS_CHECK_MS=str(CHECK_MS),
+                   # A failed turn is noted well before the login is written again.
+                   VENDETTA_TEST_ALERT_HOLD_MS=str(CHECK_MS),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'],
                        check=True, env=env, capture_output=True)
@@ -202,7 +204,8 @@ def main():
         assert not Path(f'/proc/{agent["pid"]}').exists(), 'The refused process still runs'
         wait(lambda: answered(FAILED) == 1, lambda: f'The failed prompt was not sent again: {requests}', timeout=60)
         notes = [n['text'] for n in call('agent_notes')['notes'] if n['conversation_key'] == key]
-        assert notes == ['Login expired: restarted on the renewed login, and its last message sent again.'], notes
+        assert notes == ["The agent's turn failed: Login expired",
+                         'Login expired: restarted on the renewed login, and its last message sent again.'], notes
         wait(lambda: idle(other_than=agent['pid']), lambda: f'It did not end its turn: {claude()}', timeout=30)
         assert answered(FAILED) == 1, requests
         print('PASS renewed, it restarts once in the same conversation and the failed prompt runs exactly once')
@@ -216,10 +219,10 @@ def main():
         (config / '.credentials.json').write_text('{"renewed": true}')
         wait(lambda: (a := claude()) and a.get('auth_failed', {}).get('login_renewed'),
              lambda: f'The renewal was not seen: {claude()}', timeout=30)
-        wait(lambda: len([n for n in call('agent_notes')['notes'] if n['conversation_key'] == key]) == 2,
+        wait(lambda: any(n['text'].startswith('Login expired again') for n in call('agent_notes')['notes']
+                         if n['conversation_key'] == key),
              lambda: f'The second refusal was not noted: {call("agent_notes")}', timeout=30)
         assert claude()['pid'] == agent['pid'], 'Restarted twice within the backoff'
-        assert call('agent_notes')['notes'][-1]['text'].startswith('Login expired again'), call('agent_notes')
         refuse.clear()
         print('PASS refused again within the backoff, it is only noted')
 
