@@ -40,6 +40,13 @@ const STALLED: Duration = Duration::from_secs(30);
 pub(super) struct Subscribers(Mutex<Vec<(Weak<Conduit>, Vec<Topic>)>>);
 
 impl Subscribers {
+    fn add(&self, conduit: &Arc<Conduit>, params: Value) -> Result<Value> {
+        let subscribe: Subscribe = serde_json::from_value(params)?;
+        let subscriber = (Arc::downgrade(conduit), subscribe.topics);
+        self.0.lock().unwrap().push(subscriber);
+        Ok(json!({}))
+    }
+
     pub(super) fn publish(&self, event: &Event) {
         let topic = event.topic();
         let mut subscribers = self.0.lock().unwrap();
@@ -61,13 +68,15 @@ pub(super) struct Clients {
 
 impl Clients {
     /// Parks `stream`, a client whose peer is `pid`: one of the proxy
-    /// plugins `proxy` names, else the owner's or an agent's.
+    /// plugins `proxy` names, the `provider`, the plugin `served`, else the
+    /// owner's or an agent's.
     pub(super) fn add(
         &self,
         stream: UnixStream,
         pid: u32,
         proxy: Option<String>,
         provider: Option<String>,
+        served: Option<String>,
         coordinator: &Arc<Coordinator>,
     ) -> Result<()> {
         let stalled = vendetta_protocol::deadline("CONTROL_STALLED", STALLED);
@@ -82,16 +91,20 @@ impl Clients {
             conduit,
             coordinator: coordinator.clone(),
             subscribers: self.subscribers.clone(),
-            kind: match (proxy, provider) {
-                (Some(plugin), _) => Kind::Proxy {
+            kind: match (proxy, provider, served) {
+                (_, _, Some(plugin)) => Kind::Served {
+                    plugin,
+                    delivers: false,
+                },
+                (Some(plugin), _, _) => Kind::Proxy {
                     plugin,
                     watch: None,
                 },
-                (None, Some(plugin)) => Kind::Provider {
+                (None, Some(plugin), _) => Kind::Provider {
                     plugin,
                     connection: NEXT_PROVIDER.fetch_add(1, Ordering::AcqRel),
                 },
-                (None, None) => Kind::Owner {
+                (None, None, None) => Kind::Owner {
                     gate: Gate::new(pid),
                     pid,
                 },
@@ -127,6 +140,12 @@ enum Kind {
     Owner {
         gate: Gate,
         pid: u32,
+    },
+    /// Its ntfy or webhooks (`served.rs`).
+    Served {
+        plugin: String,
+        /// Its ntfy delivers over this one, not another that reads its token.
+        delivers: bool,
     },
     /// The coordinator's Claude or git proxy, answered here.
     Proxy {
@@ -199,19 +218,21 @@ impl park::Connection for Client {
                         })
                         .map_err(Into::into)
                     } else if method == "subscribe" {
-                        serde_json::from_value::<Subscribe>(params)
-                            .map(|subscribe| {
-                                self.subscribers
-                                    .0
-                                    .lock()
-                                    .unwrap()
-                                    .push((Arc::downgrade(&self.conduit), subscribe.topics));
-                                json!({})
-                            })
-                            .map_err(Into::into)
+                        self.subscribers.add(&self.conduit, params)
                     } else {
                         super::plugin_secrets::provider_answer(*connection, plugin, &method, params)
                     }
+                }
+                Kind::Served { .. } if method == "subscribe" => {
+                    self.subscribers.add(&self.conduit, params)
+                }
+                Kind::Served { plugin, delivers } => {
+                    let answer = super::served::answer(&self.coordinator, plugin, &method, params);
+                    if method == "deliver_notifications" && answer.is_ok() && !*delivers {
+                        *delivers = true;
+                        self.coordinator.delivering.begin(&self.coordinator);
+                    }
+                    answer
                 }
                 Kind::Proxy { plugin, watch } => {
                     let result = super::proxies::answer(&self.coordinator, plugin, &method, params);
@@ -244,6 +265,9 @@ impl park::Connection for Client {
     fn end(self) {
         if let Kind::Provider { connection, .. } = &self.kind {
             vendetta_plugins::services::forget(*connection);
+        }
+        if matches!(&self.kind, Kind::Served { delivers: true, .. }) {
+            self.coordinator.delivering.end();
         }
         self.conduit.close();
         // Its peer sees the end, though the events writer holds a clone.
@@ -280,15 +304,7 @@ fn control(
                 .context("secret_config is a plugin's")?;
             super::plugins::secret_config(coordinator, &plugin, params)
         }
-        "subscribe" => {
-            let subscribe: Subscribe = serde_json::from_value(params)?;
-            subscribers
-                .0
-                .lock()
-                .unwrap()
-                .push((Arc::downgrade(conduit), subscribe.topics));
-            Ok(json!({}))
-        }
+        "subscribe" => subscribers.add(conduit, params),
         "list_workers" => {
             let _: ListWorkers = serde_json::from_value(params)?;
             let mut workers = coordinator.registry.list();

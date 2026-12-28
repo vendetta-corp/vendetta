@@ -57,10 +57,8 @@ The owner's rules: change only when asked; add new ones here.
   stays, else the new model's saved level or default counts. Between a switch and its reply the
   effort is the one Claude's header names (the Mod's `Welcome` hook), else the catalog's default;
   never the earlier model's. `CLAUDE_CODE_EFFORT_LEVEL=auto` or a per-model cap leaves it unknown.
-- `choice_ms` moves when that header names another model or effort, and only once the transcript
-  records the switch, each line counted for one switch: clients read `agent_info` on it, once.
-  Unrecorded after 2 s it moves all the same, and again if the line comes within a minute. A
-  helper's first header is no change.
+- `choice_ms` moves when that header names another model or effort, once the transcript records
+  the switch or soon after without it: clients read `agent_info` on it, once.
 - Cost and account limits come only from the Mod's reading of Claude's status line.
 - StopFailure `rate_limit` reads limited, and `authentication_failed` or a /login request
   `auth_failed`, until the next turn; neither is continued. `login_renewed` compares the
@@ -105,9 +103,8 @@ plan or other dialog, or close a panel.
   confirmed abort and tool settlement.
 - Every open permission dialog, a subagent's too, is told as one of `approvals` and answered by
   its id (`answer_agent_approval`, the owner's apps and the chooser): the call ends refused, or
-  unrun, its identical repeat approved once in the same loop, where Claude would ask, within
-  2 minutes of its next whole response (an hour in all), in that turn or its continuation
-  (`approvals.js`). A second one moves the record (`approval_ms`), so it is read and alerts.
+  unrun, its identical repeat approved once in the same loop, where Claude would ask, for
+  a short time (`approvals.js`). A second one moves the record (`approval_ms`), so it is read and alerts.
 - A plan (`plans.js`) is answered in its hook; a changed one has a new id; Claude sets the mode.
   Person-only and capped dialogs are only told (`terminal`).
 - Never answer trust dialogs. Managed launches pre-accept trust for the git root (or

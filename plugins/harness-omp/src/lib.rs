@@ -3,6 +3,7 @@
 
 mod blocker;
 mod commands;
+mod log;
 mod models;
 mod records;
 mod tools;
@@ -18,11 +19,14 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_harness::{
-    Command, Extension, ExtensionFile, HiddenInput, Message, ParseContext, Plugin, ProgressBlocks,
-    Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, owned, resume_from_file,
+    Command, Extension, ExtensionFile, HiddenInput, Message, OtherForm, ParseContext, Plugin,
+    ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, owned,
+    resume_from_file,
+    wire::{Asks, Decided, Noted},
 };
 use vendetta_protocol::{
-    Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, ProviderId, Services, TitleStep,
+    Capability, Declaration, Detect, HarnessIcon, Logo, MessageImage, PaneTitle, ProviderId,
+    Services, TitleStep,
 };
 
 /// omp's `--thinking` levels, lowest first.
@@ -78,6 +82,7 @@ impl Plugin for Omp {
                 RewritesTranscripts,
                 ConversationTitles,
                 SystemInstructions,
+                NamesMessages,
             ],
             detect: Detect {
                 names: owned(&["omp"]),
@@ -358,6 +363,53 @@ impl Plugin for Omp {
             && value["customType"]
                 .as_str()
                 .is_some_and(|kind| !CONTEXT.iter().any(|word| kind.contains(word)))
+    }
+
+    fn keeps_log(&self) -> bool {
+        true
+    }
+    fn session_files(&self, transcript: &Path, _id: &str) -> (PathBuf, Vec<PathBuf>) {
+        log::session_files(transcript)
+    }
+    fn quiet(&self, value: &Value) -> bool {
+        log::quiet(value)
+    }
+    fn holds_words(&self, value: &Value) -> bool {
+        log::holds_words(value)
+    }
+    fn other_forms(&self, value: &Value) -> Vec<OtherForm> {
+        log::other_forms(value)
+    }
+    /// Every word of it: omp has no context in a user's record, so one that begins with `<` is
+    /// the owner's too.
+    fn history_text(&self, value: &Value) -> Option<String> {
+        records::reminder_content(value).map(log::text)
+    }
+    fn command_typed(&self, value: &Value) -> Option<String> {
+        log::command_typed(value)
+    }
+    fn noted(&self, value: &Value, input: &HiddenInput) -> Option<Noted> {
+        log::noted(value, input)
+    }
+    fn asks(&self, name: &str) -> Option<Asks> {
+        log::asks(name)
+    }
+    fn asked(&self, name: &str, input: &Value) -> Option<String> {
+        log::asked(name, input)
+    }
+    fn answer(&self, value: &Value, id: &str) -> Option<String> {
+        log::answer(value, id)
+    }
+    fn decided(&self, value: &Value, id: &str) -> Option<Decided> {
+        log::decided(value, id)
+    }
+    fn prompt_images(
+        &self,
+        value: &Value,
+        context: &ParseContext<'_>,
+        _: &dyn Fn() -> Option<Value>,
+    ) -> Result<Vec<MessageImage>> {
+        records::prompt_images(value, context.blob_root)
     }
 
     fn jobs(&self, value: &Value) -> Vec<String> {

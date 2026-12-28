@@ -2,6 +2,7 @@
 
 mod found;
 mod given;
+mod rewritten;
 mod sandboxes;
 
 use super::*;
@@ -1169,12 +1170,17 @@ fn a_deleted_chat_that_ran_again_is_kept_again_with_its_receipt_there() {
     lifecycle::transition(&folder, &made[0].id, State::Prepared, State::Ready).unwrap();
     assert!(!kept());
     fs::create_dir_all(history::directory()).unwrap();
-    let journal = history::directory().join("journal.json");
+    // Replaced by a rename, as the history does: its listing is reused while its folder is unchanged.
+    let write = |ran: serde_json::Value| {
+        let written = history::directory().join("journal.new");
+        fs::write(&written, json!([ran]).to_string()).unwrap();
+        fs::rename(written, history::directory().join("journal.json")).unwrap();
+    };
     // One that had left it before has a record of it too.
-    fs::write(&journal, json!([ran(4_190_001, 1)]).to_string()).unwrap();
+    write(ran(4_190_001, 1));
     assert!(!kept());
     let later = chrono::Utc::now().timestamp_millis() + 1000;
-    fs::write(&journal, json!([ran(4_190_001, later)]).to_string()).unwrap();
+    write(ran(4_190_001, later));
     assert!(kept());
 }
 
@@ -1434,6 +1440,7 @@ fn the_same_words_again_are_not_the_one_s_who_sent_them_before() {
                     command: false,
                     unshown: false,
                     given: false,
+                    name: None,
                 },
             });
         let told = part::Told {
@@ -1487,6 +1494,7 @@ fn a_message_the_log_has_for_somebody_names_no_other_however_late_it_was_noted()
             command: false,
             unshown: false,
             given: false,
+            name: None,
         },
     };
     let told = part::Told {

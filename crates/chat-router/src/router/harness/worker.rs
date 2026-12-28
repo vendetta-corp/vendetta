@@ -713,6 +713,7 @@ pub fn open_with(
                 Ok(json!({"id":args["id"],"dialog":harness.unread_dialog.clone(),"unread":true}))
             }
             "read_agent_dialog" => Ok(json!({"id":args["id"],"dialog":harness.dialog.clone(),
+                "call":harness.question_call.clone().filter(|_| harness.dialog.is_some()),
                 "held":harness.dialog.is_none().then(|| harness.terminal_held.clone())})),
             "answer_agent_dialog" => {
                 if let Some(receipt) = &harness.dialog_receipt {

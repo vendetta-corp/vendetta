@@ -21,6 +21,8 @@ pub trait StatusRecords: Send {
 pub struct Observed {
     pub state: State,
     pub question_pending: bool,
+    /// The key of the tool call that asks it, where the call does nothing else.
+    pub question_call: Option<String>,
     /// Worded for the owner; never a prompt's or a tool's content.
     pub detail: String,
     /// When the record that set it was written.

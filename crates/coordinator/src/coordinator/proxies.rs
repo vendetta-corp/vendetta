@@ -423,7 +423,7 @@ fn report_part(method: &str, report: &Value, id: &str) -> Value {
 pub fn linked(coordinator: &Coordinator, id: &str) {
     coordinator.proxy_targets.changed();
     // A Master that linked after the plugins declared hears their references.
-    super::plugins::announce_declared(coordinator);
+    super::plugins::announce_all(coordinator);
     let reports = coordinator.proxy_targets.reports.lock().unwrap().clone();
     for (method, report) in reports {
         tell(coordinator, id, method, report_part(method, &report, id));

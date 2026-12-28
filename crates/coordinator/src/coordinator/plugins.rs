@@ -3,8 +3,8 @@
 //! worker supervises its own, with their state under the coordinator's
 //! (`plugins/vendetta`), apart from any worker's on the same box.
 //!
-//! The app and ntfy plugins speak the worker's control protocol. All of a
-//! plugin's connections to the coordinator's control socket are relayed to one
+//! The app speaks the worker's control protocol. All of its
+//! connections to the coordinator's control socket are relayed to one
 //! linked worker, the Master's first: each a channel of its link whose hello
 //! names `relay:NAME`, which that worker serves as the plugin
 //! `coordinator-NAME` with the plugin's rights, seeing the whole fleet. The
@@ -230,7 +230,7 @@ fn app(words: &[&str]) -> Result<()> {
 /// coordinator resolves it (`master.rs`), when linked; then the others in the
 /// order they enrolled. One that needs its update comes after those, as it
 /// reaches none of the others for the plugin, and one that hangs comes last.
-fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
+pub(super) fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
     let linked = |id: &str| coordinator.router.linked(id).filter(|link| !link.closed());
     let master = coordinator.master.resolve(&coordinator.registry);
     let mut records = coordinator.registry.records();
@@ -421,11 +421,16 @@ fn told_last() -> Arc<std::sync::Mutex<u64>> {
 const ANNOUNCE_WAIT: Duration = Duration::from_secs(5);
 
 /// The worker that was picked to hear the plugins' references has just
-/// linked, or another took its place: each plugin that declared tells it again.
-pub fn announce_declared(coordinator: &Coordinator) {
+/// linked, or another took its place: it is told them.
+pub fn announce_all(coordinator: &Coordinator) {
     // Every announcement carries all the references: one tells them.
-    if let Some(plugin) = coordinator.plugin_secrets.declared_plugins().first() {
-        announce(coordinator, plugin, false);
+    let references = super::plugin_secrets::all_references(coordinator);
+    if let Some(reference) = references.first() {
+        let plugin = reference
+            .plugin
+            .trim_start_matches("coordinator-")
+            .to_owned();
+        announce(coordinator, &plugin, false);
     }
 }
 
@@ -510,17 +515,17 @@ impl Channel {
         })
     }
 
-    /// One that reads what `plugin` does.
-    pub(super) fn open(
-        coordinator: &Coordinator,
-        link: &Arc<super::link::Link>,
-        worker: &str,
-        plugin: &str,
-    ) -> Result<Self> {
+    /// One with the rights of `plugin` there.
+    pub(super) fn open(link: &Arc<super::link::Link>, worker: &str, plugin: &str) -> Result<Self> {
         let mut channel = Self::new(link, worker)?;
-        let hello = json!({"plugin": plugin, "protocol": vendetta_protocol::PROTOCOL});
-        for hello in [relay_hello(coordinator, plugin, false), hello] {
-            channel.ask("hello", hello, relay_hello_time())?;
+        let (began, whole) = (Instant::now(), relay_hello_time());
+        for plugin in [format!("relay:{plugin}"), plugin.to_owned()] {
+            let hello = json!({"plugin": plugin, "protocol": vendetta_protocol::PROTOCOL});
+            let answer = channel.ask("hello", hello, whole);
+            if answer.is_err() && began.elapsed() >= whole {
+                link.unanswered();
+            }
+            answer?;
         }
         Ok(channel)
     }

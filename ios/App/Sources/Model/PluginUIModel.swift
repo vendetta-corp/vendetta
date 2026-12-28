@@ -26,10 +26,12 @@ struct NewAgentAsk: Identifiable, Equatable {
     var draft: String?
 }
 
-/// A page's words for a chat the owner picks from the live agents (`forward`).
+/// A page's words for a chat the owner picks from the live agents (`forward`), or a message of
+/// theirs no chat shows (`AppModel.unplaced`).
 struct ForwardAsk: Identifiable, Equatable {
     let id = UUID()
     var draft: String
+    var message: Message?
 }
 
 /// A forward's draft put in a chat's composer: the composer takes it in

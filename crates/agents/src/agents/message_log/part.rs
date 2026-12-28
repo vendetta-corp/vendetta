@@ -34,8 +34,10 @@ pub(super) struct Told<'a> {
     /// Who may have sent a prompt that does not say it, by its words and time.
     pub(super) senders: &'a Senders<'a>,
     /// A row stays as it was first written, but for a call that gets its end: a sandbox's agents
-    /// can write an old record anew.
+    /// can write an old record anew, and a harness cuts old ones short to save context.
     pub(super) once: bool,
+    /// There may be any number of them: a sandbox's.
+    pub(super) many: bool,
 }
 
 impl Default for Told<'_> {
@@ -45,6 +47,7 @@ impl Default for Told<'_> {
             dialog_ends: Vec::new(),
             senders: &|_, _| Vec::new(),
             once: false,
+            many: false,
         }
     }
 }
@@ -64,7 +67,7 @@ pub(super) fn keep(
     // Each look for a sender reads the chat's rows: a sandbox's transcript may ask for any number.
     let looks = Cell::new(0);
     let senders = |text: &str, at_ms| {
-        if told.once && looks.get() >= SENDER_LOOKS {
+        if told.many && looks.get() >= SENDER_LOOKS {
             return Vec::new();
         }
         let senders = (told.senders)(text, at_ms);
@@ -366,6 +369,7 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
             command,
             unshown,
             given: _,
+            name: _,
         } => {
             if command {
                 data.insert("command".into(), true.into());

@@ -30,8 +30,7 @@ sandboxes as a [plugin page](plugin-ui.md). Worker side: `src/control/methods/re
 - `nav` `status` is the busiest host's CPU, `tone: ask` on any warning. Each change resends
   the whole contributions list to every app, so it is republished only on a tone change,
   a 5-point move, or a minute after a smaller one (`page::Nav`).
-- Warnings (tone `ask` on host, gauge, and a notice): < 30 GB free on a filesystem,
-  memory > 90%, 5-minute load > core count.
+- A warning is tone `ask` on host and gauge, and a notice (`HostView::warnings`).
 
 ## Figures
 
@@ -50,5 +49,4 @@ How `meter`, `sparkline`, and `table` draw on every client:
   `compact` (a section's `trailing`) is a fixed width so a row of them lines up.
 - `sparkline`: no axes, oldest first, scaled to `max` (else the largest point), faint fill,
   `null` a gap; `bars` one bar per point. `caption` sits beside the title.
-- `table`: cells are strings or spans; `align: end` columns are figures; `narrow: false`
-  hides when narrow; a `muted` row is dimmed; `empty` shows with no rows.
+- `table`: `align: end` columns are figures; a `muted` row is dimmed.

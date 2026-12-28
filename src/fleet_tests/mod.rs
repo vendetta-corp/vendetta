@@ -45,6 +45,7 @@ mod reopen_elsewhere;
 mod runs;
 mod same_rule;
 mod schedules;
+mod served;
 mod starting_lists;
 mod tool_detail;
 mod waiting_deletions;

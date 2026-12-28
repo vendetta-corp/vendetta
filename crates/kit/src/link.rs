@@ -1,8 +1,7 @@
 //! The link to Vendetta without its socket (docs/app-protocol.md,
 //! "Connecting"): pairing links and servers, each connection's first frame,
 //! what a frame heard says of the link (refused, busy, welcomed), how long to
-//! wait before connecting again, when a quiet link is checked or closed, and
-//! the trial connection that looks for the coordinator while a worker serves.
+//! wait before connecting again, and when a quiet link is checked or closed.
 //! The apps own the sockets and timers. Cases: `fixtures/kit/link.json`.
 
 use crate::connect::Backoff;
@@ -18,7 +17,8 @@ pub const RECONNECT_WAIT_MS: i64 = 8_000;
 pub const CONNECT_TIMEOUT_MS: i64 = 15_000;
 /// How often an open link pings.
 pub const PING_INTERVAL_MS: i64 = 25_000;
-/// While a coordinator pairing has workers, the longest wait before connecting again, in seconds.
+/// The longest wait before connecting to a coordinator with workers again, in seconds: every chat of
+/// theirs waits for it.
 pub const WORKERS_RETRY_CAP_S: f64 = 2.0;
 
 /// Whether a send must check the link: nothing came for `after_ms`.
@@ -291,8 +291,7 @@ impl Link {
         self.token.as_deref()
     }
 
-    /// The next hello asks for the full state: the app may have missed something,
-    /// or another endpoint holds other state.
+    /// The next hello asks for the full state: the app may have missed something.
     pub fn resync(&mut self) {
         self.fresh = true;
     }
@@ -375,8 +374,8 @@ impl Link {
     }
 
     /// The connection ended: seconds to wait before the next, `jitter` times
-    /// the backoff's step; a coordinator pairing with workers waits at most
-    /// [`WORKERS_RETRY_CAP_S`], to move to a worker on time.
+    /// the backoff's step, for a coordinator with workers at most
+    /// [`WORKERS_RETRY_CAP_S`].
     pub fn retry_delay(&mut self, jitter: f64, has_workers: bool) -> f64 {
         let delay = self.backoff.next(jitter);
         if has_workers {
@@ -389,23 +388,6 @@ impl Link {
     /// Reconnect now (the network or the app came back): the backoff starts over.
     pub fn nudged(&mut self) {
         self.backoff.reset();
-    }
-
-    /// The trial connection's hello, which looks for the coordinator while a
-    /// worker serves; none for a device still pairing.
-    pub fn trial_hello(&self) -> Option<String> {
-        let token = self.token.as_ref()?;
-        Some(json!({"type": "hello", "token": token, "epoch": "", "cursor": "0"}).to_string())
-    }
-}
-
-/// What a frame on the trial connection says: `Some(true)` the coordinator
-/// answered, `Some(false)` it refused, none to keep listening.
-pub fn trial_answer(kind: &str) -> Option<bool> {
-    match kind {
-        "welcome" | "snapshot" => Some(true),
-        "error" => Some(false),
-        _ => None,
     }
 }
 
@@ -504,7 +486,6 @@ mod tests {
             first,
             json!({"type": "pair", "code": "CODE", "device_name": "Phone"})
         );
-        assert_eq!(pairing.trial_hello(), None);
         pairing.heard(&heard_frame(&json!({"type": "paired", "token": "new"})));
         assert_eq!(pairing.token(), Some("new"));
         assert!(
@@ -570,8 +551,5 @@ mod tests {
         assert!(needs_check(0, 15_001, CHECK_AFTER_MS));
         assert!(!silent(0, 62_500, PING_INTERVAL_MS));
         assert!(silent(0, 62_501, PING_INTERVAL_MS));
-        assert_eq!(trial_answer("welcome"), Some(true));
-        assert_eq!(trial_answer("error"), Some(false));
-        assert_eq!(trial_answer("pong"), None);
     }
 }

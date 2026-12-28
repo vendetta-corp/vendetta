@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Webhooks on the coordinator, on owned processes only: one owned coordinator running the
 webhooks plugin, and two owned workers, A (enrolled first, so the Master's, and the one the
-coordinator's plugin is relayed to) and B, each with its own tmux server and scheduler. A run
+coordinator's plugin asks) and B, each with its own tmux server and scheduler. A run
 starts nothing: the schedule is placed on B in a project no worker has, so it fails
 `project_unknown` there, as the schedules test's do.
 

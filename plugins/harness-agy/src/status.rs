@@ -28,6 +28,7 @@ impl StatusRecords for Transcript {
         Some(Observed {
             state: State::Idle,
             question_pending: false,
+            question_call: None,
             detail: "Interrupted".into(),
             updated_ms: self.cancelled?,
             limit_resets_ms: None,
