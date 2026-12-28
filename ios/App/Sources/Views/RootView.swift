@@ -85,6 +85,9 @@ struct RootView: View {
             .onAppear {
                 model.wide = sizeClass == .regular
                 restore()
+                #if DEBUG
+                    SwipeProbe.shared.start()
+                #endif
             }
             .onChange(of: sizeClass) { _, size in model.wide = size == .regular }
             // Cover the home list the moment a compact push begins, not once its animation ends.

@@ -22,7 +22,9 @@ final class ChatPerfUITests: XCTestCase {
         app.launchEnvironment["MUX_PERF_MESSAGES"] = env["VENDETTA_PERF_MESSAGES"] ?? "2000"
         app.launchEnvironment["MUX_PERF_HELD"] = env["VENDETTA_PERF_HELD"] ?? String(held)
         app.launchEnvironment["MUX_PERF_STREAMS"] = env["VENDETTA_PERF_STREAMS"] ?? String(streams)
-        app.launchEnvironment["MUX_FRAME_PROBE"] = "1"
+        app.launchEnvironment["MUX_FRAME_PROBE"] = env["VENDETTA_PERF_FRAMES"] ?? "1"
+        app.launchEnvironment["MUX_SWIPE_PROBE"] = "1"
+        for name in ["MUX_PERF_STREAM_MS", "MUX_LONG_CHAT", "MUX_LONG_ITEMS", "MUX_CHATS"] { app.launchEnvironment[name] = env[name] }
         if resume || env["VENDETTA_PERF_RESUME"] == "1" { app.launchEnvironment["MUX_RESUME"] = "1" }
         app.launch()
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 30))
@@ -144,5 +146,27 @@ final class ChatPerfUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 6)
         probe("back at end")
         mark("done")
+    }
+
+    /// Back from a chat by the finger, slowly, and once let go too early: eight swipes, read from the app's
+    /// `swipe-probe.log`. `VENDETTA_PERF_STREAMS` agents work meanwhile; `VENDETTA_PERF_CHAT` is the chat, opened by a
+    /// link where its row is out of sight.
+    func testPerfSwipe() {
+        launch()
+        let chat = ProcessInfo.processInfo.environment["VENDETTA_PERF_CHAT"] ?? "t-perf-0"
+        // Its place on the screen, once: asking for its row again reads the whole screen from the app.
+        let row = app.buttons["topic-\(chat)"]
+        let place = row.exists ? app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.minY + 16)) : nil
+        for round in 0..<8 {
+            if let place { place.tap() } else { app.open(URL(string: "vendetta://topic/\(chat)")!) }
+            // What arrives while the chat covers the list.
+            Thread.sleep(forTimeInterval: 1.5)
+            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
+            let to = round == 7 ? 0.2 : 0.85
+            edge.press(
+                forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)),
+                withVelocity: 500, thenHoldForDuration: round == 7 ? 0.3 : 0)
+            Thread.sleep(forTimeInterval: 1)
+        }
     }
 }
