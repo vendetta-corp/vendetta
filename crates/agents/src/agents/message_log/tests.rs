@@ -121,11 +121,10 @@ impl Desk {
             "session_file": transcript,
         }]);
         fs::create_dir_all(history::directory()).unwrap();
-        fs::write(
-            history::directory().join("journal.json"),
-            listed.to_string(),
-        )
-        .unwrap();
+        vendetta_layers_testing::write_journal(
+            &history::directory().join("journal.json"),
+            &listed.to_string(),
+        );
         transcript
     }
 
@@ -776,7 +775,7 @@ fn before_the_first_listing_only_what_a_client_read_from_is_read() {
     (entry["session_id"], entry["session_file"]) = (json!("other"), json!(other));
     (entry["pid"], entry["pane"]) = (json!(u32::MAX - 1), json!("%2"));
     entries.push(entry);
-    fs::write(&journal, json!(entries).to_string()).unwrap();
+    vendetta_layers_testing::write_journal(&journal, &json!(entries).to_string());
 
     let mut keeper = desk.keeper();
     keeper.targets.clear();
@@ -805,7 +804,7 @@ fn before_the_first_listing_only_what_a_client_read_from_is_read() {
     // A deletion noted meanwhile waits too, and is not forgotten.
     let conversation = vendetta_protocol::conversation_key("", "fixture", 1, "", "listed");
     entries.remove(0);
-    fs::write(&journal, json!(entries).to_string()).unwrap();
+    vendetta_layers_testing::write_journal(&journal, &json!(entries).to_string());
     forget(&[conversation]).unwrap();
     rests(&mut keeper);
     assert!(keeper.log().chat(&chat.id).is_ok());
@@ -833,7 +832,7 @@ fn a_listing_with_a_journal_unread_deletes_no_chat() {
     )
     .unwrap();
     // Deleted, then resumed: a journal that cannot be read now may say so.
-    fs::write(&journal, "[").unwrap();
+    vendetta_layers_testing::write_journal(&journal, "[");
     keeper.targets.clear();
     keeper.next_list_all = Instant::now();
     keeper.list(Instant::now()).unwrap();
@@ -1172,11 +1171,9 @@ fn a_deleted_chat_that_ran_again_is_kept_again_with_its_receipt_there() {
     lifecycle::transition(&folder, &made[0].id, State::Prepared, State::Ready).unwrap();
     assert!(!kept());
     fs::create_dir_all(history::directory()).unwrap();
-    // Replaced by a rename, as the history does: its listing is reused while its folder is unchanged.
     let write = |ran: serde_json::Value| {
-        let written = history::directory().join("journal.new");
-        fs::write(&written, json!([ran]).to_string()).unwrap();
-        fs::rename(written, history::directory().join("journal.json")).unwrap();
+        let journal = history::directory().join("journal.json");
+        vendetta_layers_testing::write_journal(&journal, &json!([ran]).to_string());
     };
     // One that had left it before has a record of it too.
     write(ran(4_190_001, 1));

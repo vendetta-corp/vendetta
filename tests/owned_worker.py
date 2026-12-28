@@ -97,6 +97,14 @@ def native_records(env):
     return state
 
 
+def write_journal(path, entries):
+    """Writes a history journal as Vendetta does, renamed in: the worker reuses its listing of
+    the folder while the folder's own times stay, and does not see one written in place."""
+    written = path.with_suffix('.new')
+    written.write_text(json.dumps(entries))
+    written.replace(path)
+
+
 def kept_runs(env, schedule):
     """The runs of `schedule` that the worker of `env` made; `schedule_history` lists every worker's."""
     state = Path(env['XDG_STATE_HOME']) / 'vendetta/schedules/state.json'
