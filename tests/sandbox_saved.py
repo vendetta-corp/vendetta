@@ -326,8 +326,9 @@ public_url = "wss://example.invalid:{port}/v1"
         print(f'PASS a message taken back reaches none (cancelled: {back}), and the next one goes', flush=True)
 
         # An agent there creates another, and the command ends while that one starts.
-        cut = (f"vendetta agent create --provider claude --cwd \"$PWD\" --prompt 'SAVEDMSG {FIRST + 5}' >/tmp/cut.log 2>&1 & "
-               'made=$!; sleep 1.5; kill -9 $made && echo cut >>/tmp/cut.log')
+        cut = (f"before=$(pgrep -cx claude); vendetta agent create --provider claude --cwd \"$PWD\" --prompt 'SAVEDMSG {FIRST + 5}' >/tmp/cut.log 2>&1 & "
+               'made=$!; while [ "$(pgrep -cx claude)" -le "$before" ]; do sleep .02; done; '
+               'kill -9 $made && echo cut >>/tmp/cut.log')
         say(key, str(uuid.uuid4()), f'run: {cut}')
 
         def by_another():
