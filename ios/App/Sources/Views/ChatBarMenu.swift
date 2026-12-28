@@ -1,13 +1,14 @@
 import SwiftUI
+import UIKit
 import VendettaKit
 
-/// The menu under the open chat's title as the kit lists it (`ChatAction.items(.bar, …)`),
-/// in sections with a rule between each: SwiftUI builds it with the chat's
-/// bar, and the kit is asked once per state (`ChatAction.items` keeps each).
-struct ChatBarMenuItems: View {
-    @Environment(AppModel.self) private var model
+/// The menu under the open chat's title: the whole title, however long, with what is known of what its agent
+/// is for, then the kit's list (`ChatAction.items(.bar, …)`), in sections with a rule between each.
+@MainActor
+struct ChatBarMenu {
+    let model: AppModel
     let topic: String?
-    let stopNow: Date
+    let title: String
     @Binding var photos: Bool
     @Binding var refreshes: Int
     @Binding var finds: Int
@@ -24,8 +25,10 @@ struct ChatBarMenuItems: View {
     @Binding var restartAsking: String?
     @Binding var confirmDelete: Bool
 
-    var body: some View {
-        let info = model.feed(topic).topic
+    /// What it holds as it opens.
+    func items() -> [UIMenuElement] {
+        let feed = model.feed(topic)
+        let info = feed.topic
         let chat = topic.map { info ?? Topic(id: $0, title: "", state: .unknown) }
         let pending: [ChatAction] = topic.map { topic in
             (model.interrupting.contains(topic) ? [.interrupt] : []) + (model.muting.contains(topic) ? [.mute] : [])
@@ -37,56 +40,64 @@ struct ChatBarMenuItems: View {
             .bar, for: chat, voiceMode: model.voiceModeOn, unread: topic.map { model.hasUnread(chats: [$0]) } ?? false,
             unreachable: model.outOfReach(info) != nil, hostAway: model.unreachableWorker(info) != nil, pinned: topic.map { model.pins.pinned(agent: $0) } ?? false,
             pending: pending)
-        Picker("View", selection: $mode) {
-            ForEach(ChatViewMode.allCases) { mode in
-                Label(mode.label, systemImage: mode.symbol).tag(mode.rawValue)
-            }
-        }
-        .pickerStyle(.inline)
-        .accessibilityIdentifier("chat-view-mode")
+        var head = [UIAction("Copy title", symbol: "doc.on.doc") { UIPasteboard.general.string = title }]
+        if info != nil { head.insert(UIAction("Details", symbol: "info.circle") { inspecting = .agent }, at: 0) }
+        var menu = [
+            section(head, title: ([title] + [Self.line(feed, model)].compactMap { $0 }).joined(separator: "\n")),
+            section(ChatViewMode.allCases.map { each in
+                UIAction(each.label, symbol: each.symbol, on: each.rawValue == mode) { mode = each.rawValue }
+            }),
+        ]
         if topic != nil {
-            Section {
-                // The diff plugin's own item below reads "Changes".
-                Button { changes = true } label: { Label("Edited files", systemImage: "plusminus") }
-                    .accessibilityIdentifier("chat-changes")
-            }
+            // The diff plugin's own item below reads "Changes".
+            menu.append(section([UIAction("Edited files", symbol: "plusminus", id: "chat-changes") { changes = true }]))
         }
         // The harness's build it runs, over the Restart that takes the new one.
-        if let line = model.updateLine(info) { Text(line) }
-        ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
-            if index > 0 { Divider() }
-            ForEach(section, id: \.action) { item in
-                self.item(item, info: info)
+        if let line = model.updateLine(info) { menu.append(section([UIAction(title: line, attributes: .disabled) { _ in }])) }
+        for actions in sections {
+            // A plugin's items are a section of their own among the others.
+            for part in actions.split(whereSeparator: { $0.action == .plugins }) { menu.append(section(part.map { item($0, info: info) })) }
+            if actions.contains(where: { $0.action == .plugins }) { menu.append(section(plugins(live: (info?.state ?? .unknown) != .exited))) }
+        }
+        return menu
+    }
+
+    private func section(_ items: [UIMenuElement], title: String = "") -> UIMenu {
+        UIMenu(title: title, options: .displayInline, children: items)
+    }
+
+    static func line(_ feed: ChatFeed, _ model: AppModel) -> String? {
+        let project = feed.topic.flatMap { $0.group == nil ? nil : model.listing.projectName($0) }
+        let words = [project, feed.place.first { $0.kind == .manager }?.text].compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: " · ")
+    }
+
+    private func plugins(live: Bool) -> [UIMenuElement] {
+        guard let topic else { return [] }
+        return model.uiSlot("chat_menu").filter { $0.shows(live: live) }.map { item in
+            UIAction(item.label, symbol: UiSymbol.system(item.symbol), id: "chat-menu-\(item.name)") {
+                model.run(item, context: ["topic": .string(topic)])
             }
         }
     }
 
-    @ViewBuilder
-    private func item(_ item: ChatMenuItem, info: Topic?) -> some View {
+    private func item(_ item: ChatMenuItem, info: Topic?) -> UIMenuElement {
         let action = item.action
-        switch action {
-        case .plugins:
-            if let topic { PluginMenuItems(topic: topic, live: (info?.state ?? .unknown) != .exited) }
-        case .stop, .pause:
-            let control = stopControl(info, now: stopNow)
+        if action == .stop || action == .pause {
+            let control = stopControl(info, now: Date())
             if control.phase == "stop" {
-                Button(role: .destructive) { confirmStop = true } label: { Label(item.title, systemImage: action.symbol) }
-                    .disabled(!item.enabled)
-            } else {
-                // Stopping counts, then Force stop, which asks first.
-                Button(role: control.destructive ? .destructive : nil) { confirmForceStop = true } label: {
-                    Label(control.label, systemImage: StopControlSymbol.of(control))
-                }
-                .disabled(control.action == nil)
-                .accessibilityIdentifier("chat-force-stop")
+                return UIAction(item.title, symbol: action.symbol, attributes: item.enabled ? .destructive : [.destructive, .disabled]) { confirmStop = true }
             }
-        default:
-            Button(role: item.destructive ? .destructive : nil) { perform(action) } label: {
-                // A menu item draws no badge: the update's Restart wears the title's "1".
-                Label(item.title, systemImage: item.badge != nil ? "1.circle.fill" : action.symbol)
-            }
-            .disabled(!item.enabled)
-            .accessibilityIdentifier(Self.identifier(action))
+            // Stopping counts, then Force stop, which asks first.
+            var attributes: UIMenuElement.Attributes = control.destructive ? .destructive : []
+            if control.action == nil { attributes.insert(.disabled) }
+            return UIAction(control.label, symbol: StopControlSymbol.of(control), id: "chat-force-stop", attributes: attributes) { confirmForceStop = true }
+        }
+        var attributes: UIMenuElement.Attributes = item.destructive ? .destructive : []
+        if !item.enabled { attributes.insert(.disabled) }
+        // A menu item draws no badge: the update's Restart wears the title's "1".
+        return UIAction(item.title, symbol: item.badge != nil ? "1.circle.fill" : action.symbol, id: Self.identifier(action), attributes: attributes) {
+            perform(action)
         }
     }
 
@@ -147,5 +158,73 @@ struct ChatBarMenuItems: View {
         case .restart: requestRestart(topic, asking: $restartAsking, model: model)
         default: break
         }
+    }
+}
+
+/// A menu over what is drawn beneath it, its items worked out as it opens. While open it stays as it is, whatever
+/// changes meanwhile: SwiftUI's own `Menu` is built anew with each change of what it reads, and starts over at its top.
+struct MenuAsOpened: UIViewRepresentable {
+    let label: String
+    let hint: String
+    let identifier: String
+    var value: String? = nil
+    /// The items from the top down, wherever the menu opens.
+    var fixed = false
+    /// Opens it for what is drawn beneath, which VoiceOver reads in its place.
+    var opener: Opener? = nil
+    let items: () -> [UIMenuElement]
+
+    final class Items {
+        var make: () -> [UIMenuElement] = { [] }
+    }
+
+    @MainActor
+    final class Opener {
+        weak var button: UIButton?
+    }
+
+    /// Opens the menu for VoiceOver; before iOS 17.4 its touch reaches the button by itself.
+    struct Opens: ViewModifier {
+        let opener: Opener
+
+        func body(content: Content) -> some View {
+            if #available(iOS 17.4, *) {
+                content.accessibilityAction { opener.button?.performPrimaryAction() }
+            } else {
+                content
+            }
+        }
+    }
+
+    func makeCoordinator() -> Items { Items() }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        let items = context.coordinator
+        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { done in done(items.make()) }])
+        button.showsMenuAsPrimaryAction = true
+        if fixed { button.preferredMenuElementOrder = .fixed }
+        if let opener {
+            opener.button = button
+            button.isAccessibilityElement = false
+        }
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        context.coordinator.make = items
+        button.accessibilityLabel = label
+        button.accessibilityHint = hint
+        button.accessibilityValue = value
+        button.isEnabled = context.environment.isEnabled
+        button.accessibilityIdentifier = identifier
+    }
+}
+
+extension UIAction {
+    /// An action with its symbol, as a UI test finds it.
+    convenience init(_ title: String, symbol: String, id: String? = nil, attributes: UIMenuElement.Attributes = [], on: Bool = false, run: @escaping () -> Void) {
+        self.init(title: title, image: UIImage(systemName: symbol), attributes: attributes, state: on ? .on : .off) { _ in run() }
+        accessibilityIdentifier = id
     }
 }

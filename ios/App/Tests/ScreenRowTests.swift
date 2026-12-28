@@ -306,7 +306,7 @@ final class ScreenRowTests: XCTestCase {
             return size(TopicRow(topic: topic, title: title), model, room)
         }
         func header(_ id: String, _ title: String, _ room: UserInterfaceSizeClass, in shown: AppModel? = nil) -> CGSize {
-            size(ChatTitle(topic: id, title: title, width: nil) {}, shown ?? model, room)
+            size(ChatTitle(topic: id, title: title, width: nil) { [] }, shown ?? model, room)
         }
         let plain = try XCTUnwrap(model.listing.topics["t-question"])
         XCTAssertFalse(plain.muted || plain.kept || plain.ephemeral || plain.declared != nil)
@@ -345,7 +345,7 @@ final class ScreenRowTests: XCTestCase {
     func testAFailedStartWarnsOnItsRowAndInItsHeader() async throws {
         func header(_ model: AppModel) -> CGFloat {
             // Longer than the place and mark under it, so the warning alone widens it.
-            UIHostingController(rootView: ChatTitle(topic: "t-store", title: "Storefront lead with a name longer than its place", width: nil) {}.environment(model).fixedSize())
+            UIHostingController(rootView: ChatTitle(topic: "t-store", title: "Storefront lead with a name longer than its place", width: nil) { [] }.environment(model).fixedSize())
                 .sizeThatFits(in: CGSize(width: 3000, height: 200)).width
         }
         let started = await synced()

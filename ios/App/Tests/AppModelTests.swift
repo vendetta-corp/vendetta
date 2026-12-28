@@ -1210,7 +1210,7 @@ final class AppModelTests: XCTestCase {
                     ) { _ in }
                 }
                 ForEach(model.history.prefix(12)) { entry in HistoryRow(entry: entry) }
-                ForEach(headers, id: \.id) { topic in ChatTitle(topic: topic.id, title: topic.title, width: 300) {} }
+                ForEach(headers, id: \.id) { topic in ChatTitle(topic: topic.id, title: topic.title, width: 300) { [] } }
             }
             let host = UIHostingController(rootView: NavigationStack { list }.environment(model).environment(AudioPlayback()))
             window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844 * 6))
