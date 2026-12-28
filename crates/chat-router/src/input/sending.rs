@@ -95,7 +95,8 @@ impl Router {
                     Ok(sent) => {
                         self.sending[index].why = sent.standing.why();
                         let request = self.sending[index].update.request.as_deref();
-                        let standing = request.and_then(|request| sent.standing.of(request));
+                        let key = &self.sending[index].key;
+                        let standing = request.and_then(|request| sent.standing.of(key, request));
                         self.answer_of(index, Self::map_control_result(sent.result), standing)?
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => None,

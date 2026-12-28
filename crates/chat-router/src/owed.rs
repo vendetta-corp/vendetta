@@ -17,6 +17,9 @@ pub(super) struct Owed {
     sequence: i64,
     destination: Destination,
     message: String,
+    /// Of one written in the main chat: the Master's conversation then, as no chat names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    master: Option<String>,
     /// The owner cancelled it, and its worker has yet to say that it never goes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     cancel: bool,
@@ -29,6 +32,16 @@ pub(super) struct Owed {
     /// How often its worker answered, and did not take it back.
     #[serde(skip)]
     missed: u8,
+}
+
+impl Owed {
+    /// Whether it went to the conversation of `topic`.
+    fn is_of(&self, topic: &Topic) -> bool {
+        match &self.master {
+            Some(key) => topic.conversation_key == *key,
+            None => topic.destination.as_ref() == Some(&self.destination),
+        }
+    }
 }
 
 impl State {
@@ -76,7 +89,7 @@ impl State {
         for owed in &mut owed {
             owed.ask = true;
             owed.ran = self.topics.iter().any(|topic| {
-                topic.destination.as_ref() == Some(&owed.destination)
+                owed.is_of(topic)
                     && !topic.closed
                     && !matches!(topic.pending, Some(Pending::Terminate { .. }))
             });
@@ -108,11 +121,15 @@ impl Router {
     /// Notes `update` as taken, saved with the offset past it. One that starts a conversation is
     /// not: sent again it would start another.
     pub(super) fn owe(&mut self, update: &Incoming) {
-        let bound = self.state.topics.iter().any(|topic| {
-            topic.destination.as_ref() == Some(&update.destination)
-                && topic.session_known
-                && !topic.deleted
+        let mut topics = self.state.topics.iter();
+        let topic = topics.find(|topic| {
+            self.chat_of(topic, &update.destination) && topic.session_known && !topic.deleted
         });
+        let Some(topic) = topic else {
+            return;
+        };
+        let own = topic.destination.as_ref() == Some(&update.destination);
+        let master = (!own).then(|| topic.conversation_key.clone());
         // An answer or a command is not a message its worker could know again.
         if self.transport.capabilities().gives_again
             && (!self.is_for_agent(update)
@@ -120,12 +137,13 @@ impl Router {
         {
             return;
         }
-        if let (true, Some(request), Some(message)) = (bound, &update.request, &update.message_id) {
+        if let (Some(request), Some(message)) = (&update.request, &update.message_id) {
             self.state.owed.push(Owed {
                 request: request.clone(),
                 sequence: update.sequence,
                 destination: update.destination.clone(),
                 message: message.clone(),
+                master,
                 cancel: false,
                 ask: false,
                 ran: false,
@@ -192,6 +210,15 @@ impl Router {
         }
     }
 
+    /// The same for the chat `destination`, whose agent is not known now.
+    pub(super) fn stop_owed_at(&mut self, destination: &Destination) {
+        if self.transport.capabilities().gives_again {
+            for owed in &mut self.state.owed {
+                owed.cancel |= owed.ask && owed.destination == *destination;
+            }
+        }
+    }
+
     /// The messages the platform is to keep, by sequence.
     pub(super) fn owed_sequences(&self) -> Vec<i64> {
         self.state.owed.iter().map(|owed| owed.sequence).collect()
@@ -251,14 +278,18 @@ impl Router {
             let why = answer.standing.why();
             for at in 0..self.state.owed.len() {
                 let owed = self.state.owed[at].clone();
-                if !owed.ask || self.owed_key(&owed).map(|key| computer_of(key)) != Some(computer) {
+                let Some(key) = self
+                    .owed_key(&owed)
+                    .filter(|key| computer_of(key) == computer)
+                else {
+                    continue;
+                };
+                if !owed.ask {
                     continue;
                 }
+                let listed = answer.standing.of(key, &owed.request);
                 let away = (owed.destination.clone(), owed.message.clone(), why);
-                match (
-                    answer.back.get(&owed.request),
-                    answer.standing.of(&owed.request),
-                ) {
+                match (answer.back.get(&owed.request), listed) {
                     (Some(Ok(())), _) => cancelled.push(owed),
                     (_, None) => waits.push(away),
                     // Not taken back, and not there: it may have arrived.
@@ -369,6 +400,13 @@ impl Router {
             lost = rest;
             let first = &whole[0];
             let destination = first.destination.clone();
+            if let Some(master) = &first.master {
+                // Not listed yet, another would be started for it.
+                if self.partial_listing {
+                    continue;
+                }
+                self.last_master.get_or_insert_with(|| master.clone());
+            }
             let behind = self.state.owed.iter().any(|owed| {
                 owed.ask
                     && owed.destination == destination
@@ -433,7 +471,11 @@ impl Router {
                 history: None,
                 ..*update
             };
-            if update.destination != owed.destination || !self.owned(&update) {
+            // Edited since, it may be a command by now: that is not run late.
+            if update.destination != owed.destination
+                || !self.owned(&update)
+                || !self.is_for_agent(&update)
+            {
                 return Ok(Err(CUT_SHORT));
             }
             updates.push(update);
@@ -457,7 +499,7 @@ impl Router {
     /// The conversation to ask about `owed`: none once its chat is gone.
     fn owed_key(&self, owed: &Owed) -> Option<&String> {
         let mut topics = self.state.topics.iter();
-        let topic = topics.find(|topic| topic.destination.as_ref() == Some(&owed.destination));
+        let topic = topics.find(|topic| owed.is_of(topic));
         topic.map(|topic| &topic.conversation_key)
     }
 

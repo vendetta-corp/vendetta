@@ -26,8 +26,12 @@ fn waits(why: Option<&str>) -> Option<Value> {
 }
 
 fn say(harness: &Arc<Mutex<Harness>>, router: &Router, sequence: i64, text: &str) {
-    let destination = router.state.topics[0].destination.clone().unwrap();
-    let mut incoming = rich_update(sequence, destination);
+    let chat = router.state.topics[0].destination.clone().unwrap();
+    write(harness, &chat, sequence, text);
+}
+
+fn write(harness: &Arc<Mutex<Harness>>, chat: &Destination, sequence: i64, text: &str) {
+    let mut incoming = rich_update(sequence, chat.clone());
     incoming.message_id = Some(sequence.to_string());
     incoming.text = Some(text.into());
     incoming.request = Some(format!("request-{sequence}"));
@@ -1248,6 +1252,108 @@ fn a_stop_after_a_restart_drops_what_was_left() {
         sent.iter().any(|said| said.starts_with("Stopped")),
         "{sent:?}"
     );
+}
+
+/// A message written in the main chat goes to the Master, whose own chat is another: it is noted
+/// and given again like any, though no other Master is started while that one is not listed yet.
+#[test]
+fn the_main_chat_loses_none_over_a_restart() {
+    let (directory, harness, mut router) = giving_again();
+    configure_master(&harness, &mut router);
+    router.configure_master_start(true);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].destination != Some(destination(None)));
+    let told = sent_text(&harness).len();
+    let main = destination(None);
+    write(&harness, &main, 1, "sentinel");
+    write(&harness, &main, 2, "second");
+    let mut router = cut_short(&directory, &harness, router, 2);
+    router.has_master = true;
+    router.configure_master_start(true);
+    harness.lock().partial_listing = true;
+    for _ in 0..5 {
+        let _ = router.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(router.state.owed.len(), 2);
+    assert!(harness.lock().sent_as.is_empty());
+    harness.lock().partial_listing = false;
+    write(&harness, &main, 3, "third");
+    until(&mut router, &harness, |h| h.sent_as.len() == 3);
+    let sent = harness.lock().sent_as.clone();
+    assert_eq!(sent, ["request-1", "request-2", "request-3"]);
+    until(&mut router, &harness, |h| h.kept.is_empty());
+    assert_eq!(master_launch_count(&harness), 0);
+    assert_eq!(sent_text(&harness).len(), told, "{:?}", sent_text(&harness));
+}
+
+/// One edited to a command before it is read again is not run late.
+#[test]
+fn a_message_edited_to_a_command_is_not_given_again() {
+    let (directory, harness, router) = giving_again();
+    say(&harness, &router, 1, "sentinel");
+    let mut router = cut_short(&directory, &harness, router, 1);
+    harness.lock().rich_updates[0].text = Some("/stop".into());
+    until(&mut router, &harness, |h| {
+        h.kept.is_empty() && !h.lost.is_empty()
+    });
+    let calls = harness.lock().calls.clone();
+    let stops = ["interrupt_agent", "close_agent", "cancel_prompt"];
+    assert!(
+        calls
+            .iter()
+            .all(|(name, _)| !stops.contains(&name.as_str()))
+    );
+    let sent = sent_text(&harness);
+    assert!(
+        sent.iter().any(|said| said.contains("Send it again")),
+        "{sent:?}"
+    );
+}
+
+/// A `/stop` that comes before the agents can be listed takes back what was left too, also in the
+/// main chat, whose agent nothing names then.
+#[test]
+fn a_stop_while_no_agent_is_listed_drops_what_was_left() {
+    // SAFETY: each test runs in a process of its own, set before its threads.
+    unsafe { std::env::set_var("VENDETTA_TEST_OWED_AGAIN_MS", "1") };
+    for main in [false, true] {
+        let (directory, harness, mut router) = giving_again();
+        configure_master(&harness, &mut router);
+        router.tick().unwrap();
+        let chat = match main {
+            true => destination(None),
+            false => router.state.topics[0].destination.clone().unwrap(),
+        };
+        write(&harness, &chat, 1, "sentinel");
+        let mut router = cut_short(&directory, &harness, router, 1);
+        router.has_master = true;
+        harness.lock().fail_discovery = true;
+        write(&harness, &chat, 2, "/stop");
+        // Its worker answers meanwhile that it has none of it.
+        for _ in 0..10 {
+            let _ = router.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        harness.lock().fail_discovery = false;
+        until(&mut router, &harness, |h| h.kept.is_empty());
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        let sent = harness.lock().sent_as.clone();
+        assert!(sent.is_empty(), "main {main}: {sent:?}");
+    }
+}
+
+/// What its worker lists under the same id in another conversation is not this message.
+#[test]
+fn a_message_of_another_conversation_does_not_stand_for_this_one() {
+    let (directory, harness, router) = giving_again();
+    say(&harness, &router, 1, "sentinel");
+    let mut router = cut_short(&directory, &harness, router, 1);
+    harness.lock().prompts =
+        vec![json!({"prompt":"request-1","conversation_key":"conversation-b","delivery":"read"})];
+    until(&mut router, &harness, |h| h.sent_as == ["request-1"]);
 }
 
 /// An answer or a command is never done twice: a restart gives neither again.

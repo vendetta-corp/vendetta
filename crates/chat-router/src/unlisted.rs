@@ -174,6 +174,7 @@ impl Router {
     /// A Stop in the chat `destination`: what waits there for its agent is not sent, and the
     /// chat is told.
     pub(super) fn drop_waiting_at(&mut self, destination: &Destination) -> Result<()> {
+        self.stop_owed_at(destination);
         if let Some(key) = self.waiting_at(destination)
             && let Some(dropped) = self.drop_waiting(&key)?
         {

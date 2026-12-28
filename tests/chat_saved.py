@@ -3,9 +3,9 @@
 
 The real plugins, built as their unit tests so that their API address can be a stand-in's here, run
 under an owned worker beside a real Claude Code with a synthetic model. The owner writes in the
-Claude's chat on each platform: first messages that the plugin claims, both killed before the worker
-has saved them; then more, while the plugins and the worker are
-killed at random. Every message is in Claude's transcript once, in the log as read under the one id
+Claude's chat on each platform, and in the main chat, whose first message starts the Master: messages
+that the plugin claims, both killed before the worker has saved them; then more, while the plugins and
+the worker are killed at random. Every message is in a transcript once, in the log as read under the one id
 its platform's own gives it, and nobody is told that one was lost.
 
 `chat_saved.py [SEED]`, after the itest build and the plugins' unit-test executables.
@@ -13,6 +13,7 @@ its platform's own gives it, and nobody is told that one was lost.
 import collections
 import contextlib
 import http.server
+import itertools
 import json
 import os
 from pathlib import Path
@@ -94,11 +95,12 @@ class Telegram(Chat):
     """Forgets an update once a poll asks for a later one, as Telegram does."""
     name, config = 'telegram', f'owner_id = {OWNER}\n'
 
-    def write(self, text):
+    def write(self, text, main):
         with self.lock:
             number = self.number()
+            topic = {} if main else {'message_thread_id': self.thread, 'is_topic_message': True}
             self.sent.append({'update_id': number, 'message': {
-                'message_id': number, 'message_thread_id': self.thread, 'is_topic_message': True, 'date': 1,
+                'message_id': number, **topic, 'date': 1,
                 'chat': {'id': int(OWNER), 'type': 'private'},
                 'from': {'id': int(OWNER), 'is_bot': False}, 'text': text}})
             return f'telegram-{BOT}-{OWNER}-{number}'
@@ -148,9 +150,9 @@ class Discord(Chat):
         return {'id': str(self.number()), 'channel_id': channel, 'type': 0, 'content': '', 'attachments': [],
                 'author': {'id': author, 'bot': author == BOT}, **body}
 
-    def write(self, text):
+    def write(self, text, main):
         with self.lock:
-            self.sent.append(self.message(self.thread, OWNER, {'content': text}))
+            self.sent.append(self.message(CONTROL if main else self.thread, OWNER, {'content': text}))
             return 'discord-' + self.sent[-1]['id']
 
     def answer(self, verb, path, body):
@@ -221,7 +223,7 @@ def main():
         binary.parent.mkdir()
         for program in ('vendetta', 'vendetta-harness-claude', 'vendetta-terminal-tmux'):
             shutil.copy2(BUILT / program, binary.parent)
-        table = owned_worker.tmux_table(socket)
+        table = owned_worker.tmux_table(socket) + '[master.start]\nharness = "claude"\n'
         for chat in chats:
             plugin = binary.with_name(f'vendetta-{chat.name}')
             command = shlex.join([str(executable(chat.name)), '--exact', TEST, '--ignored', '--nocapture'])
@@ -234,7 +236,8 @@ def main():
         state.mkdir(mode=0o700)
         (config / '.claude.json').write_text(json.dumps({
             'hasCompletedOnboarding': True, 'theme': 'dark',
-            'projects': {str(project): {'hasTrustDialogAccepted': True}},
+            'projects': {str(folder): {'hasTrustDialogAccepted': True}
+                         for folder in (project, root / 'd/vendetta/master')},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
         (config / 'settings.json').write_text('{}')
         subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
@@ -303,9 +306,9 @@ def main():
         control.socket.close()
         written = {}
 
-        def write(chat):
+        def write(chat, main=False):
             number = len(written)
-            written[chat.write(f'SAVEDMSG {number:04d}')] = number
+            written[chat.write(f'SAVEDMSG {number:04d}', main)] = number
 
         def rows():
             return {request: row for request, _, row, _ in log_rows(state, root / 'log-copy') or ()
@@ -323,15 +326,16 @@ def main():
             # Discord's chat is read from its first look at it on.
             wait(lambda: chat.thread, shown)
             time.sleep(2)  # sleep-ok: nothing outside the plugin tells of that look
-            write(chat)
-            settle()
+            for main in (False, True):
+                write(chat, main)
+                settle()
 
-        for chat in chats:
+        for chat, main in itertools.product(chats, (False, True)):
             for attempt in range(ATTEMPTS):
                 before = set(written)
                 with chat.lock:
-                    write(chat)
-                    write(chat)
+                    write(chat, main)
+                    write(chat, main)
                 new = set(written) - before
                 # The plugin notes a message on disk just before it goes to the worker.
                 wait(lambda: new & owed(chat), shown, step=.0002)
@@ -346,7 +350,8 @@ def main():
                     os.kill(workers[-1][1].pid, signal.SIGCONT)
                 settle()
                 if left:
-                    print(f'{chat.name}: killed between claim and save, all came (try {attempt + 1})', flush=True)
+                    print(f'{chat.name}{" main chat" * main}: killed between claim and save, '
+                          f'all came (try {attempt + 1})', flush=True)
                     break
             else:
                 raise AssertionError(f'{chat.name}: the worker saved every message before it was stopped')
@@ -364,7 +369,7 @@ def main():
             while count != (count := sum(len(chat.said) for chat in chats)) or not posted():
                 time.sleep(1)  # sleep-ok: until no reply came for that long
             for chat in chats:
-                write(chat)
+                write(chat, chance.random() < .5)
             time.sleep(chance.choice((0, .05, .2, .6)))  # sleep-ok: a random moment to kill at
             target = chance.choice(('worker', *(chat.name for chat in chats)))
             if target == 'worker':
@@ -374,6 +379,11 @@ def main():
                 kill(running[target])
         settle()
         lines = [line for file in config.glob('projects/*/*.jsonl') for line in file.read_text().splitlines()]
+        control = owned_worker.Control(env, 'chat-saved')
+        agents = control.call('list_agents')['agents']
+        control.socket.close()
+        masters = [agent for agent in agents if agent.get('master')]
+        assert len(agents) == 2 and len(masters) == 1, f'another was started: {agents}'
         times = {number: len(ids) for number, ids in heard(lines).items()}
         assert times == {number: 1 for number in written.values()}, times
         for chat in chats:
