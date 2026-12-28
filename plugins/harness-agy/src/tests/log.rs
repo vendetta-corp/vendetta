@@ -3,7 +3,7 @@
 //! interrupt, and a rewind, after which agy goes on in the same file with step numbers it used.
 
 use super::*;
-use std::{collections::BTreeSet, fs, io::Write};
+use std::{collections::BTreeSet, fs, io::Write, path::Path};
 use vendetta_harness::{
     Harness,
     served::Served,
@@ -324,4 +324,42 @@ fn a_conversations_files_are_its_transcript_plans_pictures_and_index_entry() {
     let entry: Value = serde_json::from_slice(&entry).unwrap();
     assert_eq!(entry["conversation_id"], json!(chat.id));
     assert_eq!(entry["title"], "Title");
+}
+
+#[test]
+fn an_index_entry_that_is_no_plain_file_is_neither_read_nor_written() {
+    use std::os::unix::fs::symlink;
+    let away = tempfile::tempdir().unwrap();
+    let kept = away.path().join(".vendetta-index.json");
+    fs::write(&kept, "another's").unwrap();
+    let put = [
+        |folder: &Path, _: &Path| {
+            fs::create_dir(folder.join("scratch")).unwrap();
+            let pipe = folder.join("scratch/.vendetta-index.json");
+            let made = std::process::Command::new("mkfifo").arg(pipe).status();
+            assert!(made.unwrap().success());
+        },
+        |folder: &Path, away: &Path| {
+            fs::create_dir(folder.join("scratch")).unwrap();
+            let entry = folder.join("scratch/.vendetta-index.json");
+            symlink(away.join(".vendetta-index.json"), entry).unwrap();
+        },
+        |folder: &Path, away: &Path| symlink(away, folder.join("scratch")).unwrap(),
+    ];
+    let chat = Conversation::new("8450c25d-669c-4a04-9749-d85544c1b920");
+    fs::write(&chat.path, format!("{}\n", typed(0, "go"))).unwrap();
+    let folder = chat.path.ancestors().nth(3).unwrap();
+    let session = SessionRef {
+        session_id: chat.id.clone(),
+        hint: Some(chat.path.clone()),
+    };
+    for (at, put) in put.into_iter().enumerate() {
+        put(folder, away.path());
+        let found = Served::unguarded(&Agy).session_files(&session).unwrap();
+        assert_eq!(found.unwrap().files.len(), 1, "the transcript alone");
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "another's");
+        assert_eq!(fs::read_dir(away.path()).unwrap().count(), 1);
+        let used = folder.join(format!(".system_generated/used-{at}"));
+        fs::rename(folder.join("scratch"), used).unwrap();
+    }
 }

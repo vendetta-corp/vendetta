@@ -5,6 +5,7 @@ use crate::{hook, index};
 use serde_json::{Map, Value, json};
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 use vendetta_harness::{
@@ -203,10 +204,23 @@ pub(crate) fn session_files(transcript: &Path, id: &str) -> (PathBuf, Vec<PathBu
         .ancestors()
         .nth(2)
         .map(|data| data.join(index::INDEX));
+    let scratch = folder.join("scratch");
+    let kind = |path: &Path| match fs::symlink_metadata(path) {
+        Ok(found) => Ok(Some(found.file_type())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    };
+    // Its agent can put anything there: a link or a pipe is neither read, written nor copied.
+    if !kind(&scratch).is_ok_and(|kind| kind.is_none_or(|kind| kind.is_dir()))
+        || !kind(&entry).is_ok_and(|kind| kind.is_none_or(|kind| kind.is_file()))
+    {
+        return (folder.to_owned(), beside);
+    }
     // One that cannot be read now stays as it was last.
     if let Some(Ok(Some(row))) = index.map(|index| index::row(&index, id)) {
         let row = json!(row.into_iter().collect::<Map<_, _>>()).to_string();
-        if fs::read(&entry).ok().as_deref() != Some(row.as_bytes())
+        let known = vendetta_safe_fs::read_regular_bytes(&entry, row.len() as u64);
+        if known.ok().as_deref() != Some(row.as_bytes())
             && let Err(error) = write_entry(&entry, &row)
         {
             eprintln!("agy: a conversation's index entry could not be written: {error}");
