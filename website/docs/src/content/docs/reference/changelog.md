@@ -9,6 +9,17 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- Starting an agent or cancelling an alert right after a computer connects waits for that computer, instead of being refused.
+- `claude -p` ends with its answer again, not up to a minute after it.
+- Web: just after a chat opens, opening a tool call or scrolling up no longer jumps back toward the end.
+- Right after a restart, a message to a chat that just ended, or whose sandbox or computer isn't linked yet, waits with its reason and goes by itself, instead of being refused or cut short.
+- Team updates that wait while a Claude manager works, or waits for an approval, reach it as one message instead of one turn each. Updates about agents it deleted meanwhile are dropped, and a restart of Vendetta loses none.
+- A voice note to a Claude is saved the moment it arrives, also when that Claude has stopped, and goes once it is transcribed, through any restart of Vendetta. While speech can't be reached, the note waits, says so, and can be cancelled; after two minutes your later messages go ahead of it.
+- What you ask of a new Claude in a project sandbox by command, and of a new manager anywhere, is saved before it starts. A restart of Vendetta while it starts loses neither, and sends neither twice.
+- `vendetta agent send` to a Claude that has exited saves the message, starts Claude for it, and answers at once with `delivery: "waiting"`. A restart of Vendetta in between loses nothing and sends nothing twice. `vendetta agent wait` waits for an agent that is starting.
+- With several computers, each reads the others' chats, dashboard, projects, and timers from the coordinator, which has them already. One that is slow or hangs no longer holds up the lists on the rest.
+- Older chats of a [sandbox](/running/sandboxes/#its-chats) are saved on your computer too, once it runs. A chat is saved up to 4 GB, and says so in the chat where saving stopped.
+- A picture that an agent on another computer sends with its reply stays in the chat after a restart or an update.
 - Deleting an agent that just started, in the chooser, asks again with the chat it got meanwhile, instead of only refusing.
 - A Claude turn that fails at once, as when its login expired, says so in its chat and alerts you.
 - A chat of a sandbox that was just removed can be deleted at once, instead of being refused because its sandbox "is stopped".
