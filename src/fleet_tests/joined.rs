@@ -128,7 +128,12 @@ fn the_joined_lists_are_what_one_worker_answers_for_the_fleet() {
         || {
             let compared = compare(&coordinator).unwrap();
             let apart = list(&compared, "list_agents").apart == 1;
-            (apart && compared.lists.iter().all(same)).then_some(compared)
+            // The one that answers hears it too, and lists its rows no more.
+            let gone = ["list_agents", "list_history"].map(|name| {
+                let list = list(&compared, name);
+                list.joined > list.today
+            });
+            (apart && gone == [true, true] && compared.lists.iter().all(same)).then_some(compared)
         },
     );
     for name in ["list_agents", "list_history"] {
@@ -138,7 +143,6 @@ fn the_joined_lists_are_what_one_worker_answers_for_the_fleet() {
         };
         assert_eq!(behind.id, lab.id);
         assert!(behind.as_of_ms.is_some_and(|at| at > before - 120_000));
-        assert!(list.joined > list.today, "{list:?}");
     }
     let said = serde_json::to_string(&compared).unwrap();
     assert!(!said.contains(TITLE), "{said}");

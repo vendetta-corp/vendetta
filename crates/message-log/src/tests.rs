@@ -770,3 +770,23 @@ fn an_older_description_of_a_chat_takes_nothing_back() {
     let now = log.chat("a").unwrap();
     assert_eq!((now.term, now.read_n, now.muted), (2, 9, true));
 }
+
+#[test]
+fn a_message_given_with_pictures_has_them_once_its_record_is_read() {
+    let (_folder, mut log) = log();
+    let key = log.accept("a", &message("one")).unwrap().key;
+    log.give("a", key, None).unwrap();
+    let mut record = entry("record", Kind::Message);
+    record.request = Some("one".into());
+    record.content.files = vec![picture(b"1")];
+    // Read again, also cut short since, it stays as it is.
+    for files in [vec![picture(b"1")], Vec::new()] {
+        record.content.files = files;
+        log.append("a", std::slice::from_ref(&record), None)
+            .unwrap();
+        let row = log.find("a", &record.source).unwrap().unwrap();
+        assert_eq!((row.key, row.state), (key, Some(State::Read)));
+        assert_ne!(row.text, record.content.text);
+        assert_eq!(log.file(&row.files[0].hash).unwrap().unwrap(), b"1");
+    }
+}
