@@ -225,3 +225,84 @@ fn a_chat_deleted_by_an_event_leaves_what_the_server_never_confirmed() {
     chat.apply(&snapshot(&[("t9", "one")], json!([])));
     assert_eq!(held(&chat), ["waits"]);
 }
+
+#[test]
+fn a_message_saved_as_it_changed_is_there_once_whatever_its_chat_was_saved_with() {
+    let before = online();
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    let unsent = chat.save_send("a");
+    // The app ended before its chat was saved: it waits, and goes.
+    let mut later = restarted(&before);
+    later.load_send("a", unsent.as_deref());
+    assert_eq!(held(&later), ["a"]);
+    // Saved with its chat too: still one.
+    let mut later = restarted(&chat);
+    later.load_send("a", unsent.as_deref());
+    assert_eq!(held(&later), ["a"]);
+    // It went since, as the chat knows: it doesn't go again by itself.
+    chat.went_to("a");
+    let went = chat.save_send("a");
+    let mut later = restarted(&chat);
+    later.load_send("a", unsent.as_deref());
+    assert!(held(&later).is_empty());
+    // Or as only the later copy knows.
+    let mut later = restarted(&before);
+    later.load_send("a", unsent.as_deref());
+    later.load_send("a", went.as_deref());
+    later.fail_unconfirmed_except(&[]);
+    assert!(held(&later).is_empty());
+    assert_eq!(of(&later, "a").delivery, Some(Delivery::Failed));
+}
+
+#[test]
+fn a_message_saved_before_its_chat_got_a_new_id_waits_in_the_chat_it_is_in() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    let before = chat.save_send("a");
+    chat.apply(&snapshot(&[("t8", "one"), ("t2", "two")], json!([])));
+    assert_eq!(of(&chat, "a").topic.as_deref(), Some("t8"));
+    let mut later = Chat::new();
+    assert!(later.load_meta(&chat.save_meta()));
+    later.load_chat("t8", &chat.save_chat("t8"));
+    later.load_send("a", before.as_deref());
+    later.fail_unconfirmed_except(&[]);
+    let held = later.held();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].topic.as_deref(), Some("t8"));
+    assert_eq!(held[0].frame["topic"], "t8");
+}
+
+#[test]
+fn a_refusal_is_kept_though_its_chat_was_saved_as_the_message_went() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    chat.went_to("a");
+    let mut later = restarted(&chat);
+    chat.apply(&json!({"type": "send_failed", "client_id": "a", "message": "Refused"}));
+    later.load_send("a", chat.save_send("a").as_deref());
+    later.fail_unconfirmed_except(&[]);
+    assert_eq!(of(&later, "a").error.as_deref(), Some("Refused"));
+    assert!(!of(&later, "a").may_run_twice());
+}
+
+#[test]
+fn a_message_cancelled_stays_so_though_its_chat_was_saved_with_it() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    let mut later = restarted(&chat);
+    chat.discard("a");
+    assert_eq!(chat.save_send("a"), None);
+    later.load_send("a", None);
+    assert!(later.find_send("a").is_none());
+}
+
+#[test]
+fn the_state_is_saved_current_to_what_the_copy_beside_it_has() {
+    let mut chat = online();
+    write(&mut chat, "a", "t1", 10);
+    let state = chat.meta_at("e0".into(), 0);
+    assert_eq!((state.epoch.as_str(), state.seq), ("e0", 0));
+    assert!(state.messages.is_empty());
+    assert_eq!(held(&chat), ["a"]);
+}

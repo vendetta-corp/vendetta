@@ -249,10 +249,17 @@ extension ChatState {
     }
 
     /// Everything but the messages, as the engine saves it.
-    public func savedMeta() -> String { engine.engine.saveMeta() }
+    /// Current to this copy's own `seq`, though the engine may be past it (`reading`).
+    public func savedMeta() -> String { engine.engine.saveMeta(epoch: epoch, seq: seq) }
 
     /// One chat's messages, as the engine saves them.
     public func savedChat(_ key: String) -> String { engine.engine.saveChat(key: key) }
+
+    /// One of the owner's messages, as the engine saves it; nil once it is gone.
+    public func savedSend(_ clientId: String) -> String? { engine.engine.saveSend(clientId: clientId) }
+
+    /// Takes one saved later than the chats, or that it is gone, unless its chat already knows more of it.
+    public mutating func takeSend(_ clientId: String, saved: String?) { take(own().loadSend(clientId: clientId, json: saved)) }
 
     /// A state saved as `savedMeta` and `savedChat` give it; nil when it cannot
     /// be read or was saved in another format. A chat that cannot be read is one with older messages, which

@@ -809,15 +809,61 @@ impl Chat {
     /// to: a resumed connection sends only what changed after it, so every
     /// topic field the worker sent is kept. Admin is this device's alone.
     pub fn save_meta(&self) -> String {
-        let mut state = self.state.clone();
-        state.format = FORMAT;
-        state.features.admin = false;
-        serde_json::to_string(&state).unwrap_or_default()
+        serde_json::to_string(&saved(self.state.clone())).unwrap_or_default()
+    }
+
+    /// The same to write out, current to `epoch` and `seq`: what the app's copy of the messages,
+    /// taken a moment ago, is current to. What came since comes again, and nothing is missed.
+    /// It copies no messages, so the app waits for it no longer than for an event.
+    pub fn meta_at(&mut self, epoch: String, seq: u64) -> State {
+        let messages = std::mem::take(&mut self.state.messages);
+        let state = self.state.clone();
+        self.state.messages = messages;
+        State {
+            epoch,
+            seq,
+            ..saved(state)
+        }
     }
 
     /// One chat's messages, as saved.
     pub fn save_chat(&self, k: &str) -> String {
         serde_json::to_string(self.list(k)).unwrap_or_default()
+    }
+
+    /// One of the owner's messages as it is now, to save apart from its chat; none once it is gone.
+    pub fn save_send(&self, client_id: &str) -> Option<String> {
+        serde_json::to_string(self.find_send(client_id)?).ok()
+    }
+
+    /// Takes a message `save_send` gave, or that it is gone, into the chats loaded. The chat may
+    /// have been saved after it: one a server answered, or that went out since, stays as it is.
+    pub fn load_send(&mut self, client_id: &str, json: Option<&str>) {
+        let known = self.find_send(client_id);
+        if known.is_some_and(|m| !matches!(m.delivery, Some(Delivery::Sending | Delivery::Failed)))
+        {
+            return;
+        }
+        let Some(json) = json else {
+            self.update_local(client_id, |m| m.delivery = Some(Delivery::Failed));
+            return self.discard(client_id);
+        };
+        let Ok(mut message) = serde_json::from_str::<Message>(json) else {
+            return;
+        };
+        message.take_marks();
+        // A refusal takes back that it went (`send_failed`), and is the later word.
+        let refused = message.delivery == Some(Delivery::Failed)
+            && message.error.as_deref() != Some(UNCONFIRMED);
+        match known.map(|m| !refused && m.went_to.len() > message.went_to.len()) {
+            Some(true) => {}
+            // Its chat may have a new ID since, which only the chats saved know.
+            Some(false) => self.update_local(client_id, |m| {
+                message.topic = m.topic.take();
+                *m = message;
+            }),
+            None => self.upsert_all(vec![message]),
+        }
     }
 
     /// Replaces the state held with a saved one; false when it cannot be read
@@ -859,6 +905,13 @@ impl Chat {
             _ => false,
         }
     }
+}
+
+/// The state as saved.
+fn saved(mut state: State) -> State {
+    state.format = FORMAT;
+    state.features.admin = false;
+    state
 }
 
 /// Transcript history and live delivery can carry the same message: the live one shows. The IDs

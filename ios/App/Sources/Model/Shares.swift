@@ -55,7 +55,10 @@ extension AppModel {
                 case .chat(let id):
                     defer { queue.finish(taken) }
                     guard !attachments.isEmpty || !record.caption.isEmpty else { return }
-                    send(text: record.caption, topic: id, attachments: attachments)
+                    // Under the share's own ID: sent already as the app ended before `finish`, it goes no second time.
+                    if chat.savedSend(record.id) == nil {
+                        send(text: record.caption, topic: id, attachments: attachments, clientId: record.id)
+                    }
                     // The owner went elsewhere while its files were prepared.
                     if stayed(from) { show(.topic(id)) }
                 case .newChat(let project):

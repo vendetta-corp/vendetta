@@ -699,6 +699,7 @@ extension AppModel {
                 letSleep(client)
                 settleSend(client, .accepted(client))
             case .sendFailed(let client, let message, _):
+                keep(client)
                 unanswered[client] = nil
                 forgetAttempt(client)
                 toast = Toast(text: message, isError: true)
@@ -797,17 +798,48 @@ extension AppModel {
         scheduleSave()
     }
 
+    /// The longest a change waits to be saved while others keep coming, in seconds. The server sends again what was
+    /// not saved, so it is as long as the disk is spared (PERFORMANCE.md).
+    nonisolated(unsafe) static var saveLimit = 60.0
+
+    /// Saves what the server sent once it pauses, or `saveLimit` after the first change not saved yet.
+    /// The owner's own messages are on disk before (`keep`): the server can't send those again.
     func scheduleSave() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let first = unsavedSince ?? now
+        guard now - first < Self.saveLimit else { return save() }
+        unsavedSince = first
         saveTask?.cancel()
         saveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 800_000_000)
-            guard !Task.isCancelled, let self else { return }
-            self.persistence.save(self.chat.reading)
+            try? await Task.sleep(for: .seconds(min(0.8, first + Self.saveLimit - now)))
+            guard !Task.isCancelled else { return }
+            self?.save()
         }
+    }
+
+    /// Has one of the owner's messages, as it is now or as gone, on disk before this returns, so before the screen
+    /// shows it: the app can end any time after. With `draft`, the chat's draft it was goes in the same step.
+    func keep(_ client: String, draft topic: String?? = nil) {
+        var left: StatePersistence.LeftDraft?
+        if let topic {
+            let key = ChatState.key(topic)
+            left = .init(chat: key, text: drafts[key] ?? "", files: draftAttached[key] ?? 0)
+        }
+        guard persistence.keep(client, message: chat.savedSend(client), draft: left), let topic else { return }
+        setDraft("", for: topic)
+        setDraftAttachments([], for: topic)
+    }
+
+    /// Saves the chats now, in the background.
+    private func save() {
+        saveTask?.cancel()
+        unsavedSince = nil
+        persistence.save(chat.reading)
     }
 
     func flush() {
         saveTask?.cancel()
+        unsavedSince = nil
         persistence.saveNow(chat.reading)
         log.saveNow()
     }
@@ -880,6 +912,7 @@ extension AppModel {
     private func went(_ clientId: String) {
         attempted(clientId)
         change(quiet: true) { $0.wentTo(clientId: clientId) }
+        keep(clientId)
         scheduleSave()
     }
 
