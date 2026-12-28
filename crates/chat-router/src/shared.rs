@@ -20,7 +20,7 @@ pub struct Shared {
     /// The worker said shares changed since the last read.
     pub(super) due: bool,
     /// Received chats no share covered at the last read, since when.
-    uncovered: HashMap<String, Instant>,
+    pub(super) uncovered: HashMap<String, Instant>,
     next: Option<Instant>,
 }
 

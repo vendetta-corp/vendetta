@@ -98,6 +98,9 @@ fn a_declared_agent_on_another_worker_stays_stopped_wherever_it_is_closed() {
         assert_eq!(closed["terminated"], true, "{closed}");
         writer(&a, folder, "paused");
         gone(&asks);
+        // So a message that waited there doesn't start it, wherever it was closed.
+        let past = b.call("list_history", json!({"conversation_key": own}));
+        assert_eq!(past["entries"][0]["closed"], true, "{past}");
         // A has seen it gone, and leaves it.
         writer(&a, folder, "paused");
         assert_eq!(running(), None);

@@ -1195,7 +1195,7 @@ needs = "claude"
 [[test]]
 run = "python3 tests/claude_saved.py 30"
 tier = "nightly"
-paths = ["src/control/methods/conversation/inbox.rs", "crates/agents/src/agents/message_log/**", "crates/chat-router/src/owed.rs", "crates/chat-router/src/input/sending.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/claude_saved.py"]
+paths = ["src/control/methods/conversation/inbox.rs", "src/control/methods/launch.rs", "src/control/methods/handoff.rs", "crates/agents/src/agents/launch.rs", "plugins/app/src/app_server/starting.rs", "crates/agents/src/agents/message_log/**", "crates/chat-router/src/owed.rs", "crates/chat-router/src/input/sending.rs", "crates/chat-router/src/targets.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/claude_saved.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -1672,7 +1672,7 @@ takes = 5400
 timeout = 9000  # install.sh builds Vendetta from nothing in the VM, several times
 paths = ["install.sh", "tests/fleet_vm.py"]
 before = ["itest", "sandbox"]
-needs = "/dev/kvm and the rest tests/fleet_vm.py needs, and Rust from the network; a cache disk in ~/.cache/vendetta-tests holding only the toolchain"
+needs = "/dev/kvm and the rest tests/fleet_vm.py needs, and Rust, Bun and wasm-bindgen from the network; a cache disk in ~/.cache/vendetta-tests holding only the toolchain"
 exclusive = true  # a 10 GB VM that builds Vendetta from nothing
 dirs = "real"
 note = "As tests/fleet_vm.py, its installs by a clone's install.sh, which builds each plugin group added."

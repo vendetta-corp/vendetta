@@ -101,6 +101,7 @@ pub fn serve() {
             &Screened,
             &Keyed,
             &Shared,
+            &Routed,
         ])
     });
 }
@@ -120,6 +121,7 @@ impl Plugin for Bridged {
                 "mod_bridge",
                 "native_interaction",
                 "names_at_launch",
+                "session_at_launch",
                 "idle_bookkeeping",
                 "titles_pane",
             ],
@@ -456,6 +458,28 @@ impl Plugin for Shared {
         }
         ENDED.lock().unwrap().push(turn.clone());
         Ok(())
+    }
+}
+
+/// Uses Codex's and Google's logins; launches where a test's config gives it a command.
+pub const ROUTED: &str = "routed";
+
+struct Routed;
+
+impl Plugin for Routed {
+    fn id(&self) -> &'static str {
+        ROUTED
+    }
+    fn declaration(&self) -> Declaration {
+        serde_json::from_value(serde_json::json!({
+            "id": ROUTED,
+            "name": "Routed",
+            "icon": {"glyph": "R", "fallback": "Routed", "color": "#89abcd"},
+            "capabilities": ["launch", "sandboxes"],
+            "detect": {"names": ["routed-agent"]},
+            "logins": ["codex", "google"],
+        }))
+        .unwrap()
     }
 }
 

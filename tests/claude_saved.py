@@ -12,6 +12,15 @@ replaced at random moments, Claude resumed after. In the end every message is in
 once and in the log as read; one that was on its way as Claude died may be told as "may have
 arrived", and is then there once or not at all.
 
+Last, new chats are made with a first message, from the app and by a call as `vendetta agent create`
+makes it, and the worker or the app plugin is killed meanwhile. The app goes on with those it
+answered, and each of their messages goes once. One a killed call left goes once too, or ends as
+not sent. None waits for ever, and none that is told as not sent reached a Claude.
+
+Then some of those chats are closed, and a message goes to each, from the app or by a call, while its
+Claude stops or after, the worker or the app plugin killed again. Each starts its Claude, which reads
+it once. A chat whose message was sent before it was closed stays closed.
+
 `claude_saved.py [COUNT [SEED]]`; the seed of a run is printed.
 """
 import collections
@@ -43,6 +52,8 @@ from app_transport import Client, free_port  # noqa: E402
 BUILT = build.BIN
 KEY = 'sk-ant-api03-' + 'x' * 80
 DAY = 24 * 60 * 60
+CHATS = 12
+CLOSED = 8
 COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 100
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10000)
 MARK = re.compile(r'SAVEDMSG (\d{4})')
@@ -250,7 +261,8 @@ def main():
                    ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
                    XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
-                   VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1')
+                   VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1',
+                   VENDETTA_TEST_INBOX_STARTED_MS='15000')
         for variable, name in (('XDG_DATA_HOME', 'd'), ('XDG_CACHE_HOME', 'k')):
             (root / name).mkdir(mode=0o700)
             env[variable] = str(root / name)
@@ -421,6 +433,208 @@ def main():
                               if agent['conversation_key'] == key]
                 return len(listed) == 1 and listed[0]['pid'] == claude()
 
+        def app_plugins():
+            return [pid for pid, command in children(workers[-1][1].pid) if 'vendetta-app' in command]
+
+        def firsts():
+            # As `logged`: of the first messages, by their number.
+            copy = root / 'log-firsts'
+            shutil.rmtree(copy, ignore_errors=True)
+            copy.mkdir()
+            try:
+                for file in (state / 'vendetta/log').glob('log.db*'):
+                    shutil.copy(file, copy)
+                with contextlib.closing(sqlite3.connect(copy / 'log.db')) as db:
+                    return [(int(MARK.search(text).group(1)), row, why) for text, row, why in db.execute(
+                        "SELECT text, state, why FROM row WHERE kind = 'message' AND request IS NOT NULL "
+                        "AND text LIKE 'SAVEDMSG 9%'")]
+            except (OSError, sqlite3.DatabaseError):
+                return None
+
+        def connected():
+            with contextlib.suppress(OSError, EOFError, ValueError, AssertionError):
+                client = Client(port)
+                client.send({'type': 'hello', 'token': token})
+                return client, client.until(lambda frame: frame['type'] == 'snapshot', 'snapshot')
+
+        def kill_one(app):
+            if app:
+                for pid in app_plugins():
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+            else:
+                workers[-1][1].send_signal(signal.SIGKILL)
+                workers[-1][1].wait()
+                start_worker()
+
+        def read_by_claude():
+            taken = collections.Counter()
+            for file in transcripts():
+                for line in file.read_text().splitlines():
+                    record = json.loads(line)
+                    if record.get('type') == 'user':
+                        taken.update({int(number) for number in MARK.findall(json.dumps(record['message']))})
+            return taken
+
+        def new_chats():
+            made, chats, unmade, ends = {}, set(), set(), collections.Counter()
+            base = {'provider': 'claude', 'cwd': str(project), 'project': 'new'}
+
+            def call(number):
+                with contextlib.suppress(Exception):
+                    control = owned_worker.Control(env, 'claude-saved-create')
+                    control.call('create_agent', {**base, 'prompt': f'SAVEDMSG {number}'}, timeout=60)
+
+            def create(number):
+                # As a phone: the same request again after a lost link, which makes no second chat.
+                while True:
+                    client, snapshot = wait(connected, lambda: 'The app did not come back')
+                    with contextlib.suppress(OSError, EOFError), contextlib.closing(client.sock):
+                        client.send({'type': 'agents', 'request': f'new-{number}', 'action': 'create',
+                                     'args': {**base, 'prompt': f'SAVEDMSG {number}'}})
+                        answer = client.until(lambda frame: frame['type'] == 'agents_result', 'the new chat',
+                                              timeout=60)
+                        if answer['ok']:
+                            assert answer['value']['topic'] not in chats, (answer, chats)
+                            chats.add(answer['value']['topic'])
+                        elif f'SAVEDMSG {number}' not in json.dumps(snapshot):
+                            # Said to have failed, or to be looked for: no chat has it, so no agent may.
+                            print(f'{number} made no chat: {answer.get("message")}')
+                            unmade.add(number)
+                        return
+            for number in range(9000, 9000 + CHATS):
+                by_app = number % 2 == 0
+                if by_app:
+                    create(number)
+                else:
+                    threading.Thread(target=call, args=(number,), daemon=True).start()
+                made[number] = by_app
+                time.sleep(chance.uniform(0, 2.5))  # sleep-ok: anywhere from the row to the message taken
+                kill_one(by_app and chance.random() < .5)
+
+            def over():
+                rows = firsts()
+                if rows is None:
+                    return None
+                stand = {number: state for number, state, _ in rows if number not in unmade}
+                if any(state in ('waiting', 'given') for state in stand.values()):
+                    return None
+                return rows if all(number in stand for number in made if made[number] and number not in unmade) else None
+            rows = wait(over, lambda: f'{firsts()}\n{(root / "worker.log").read_text()[-3000:]}', timeout=240, step=1)
+            taken = read_by_claude()
+            assert len({number for number, _, _ in rows}) == len(rows), rows
+            for number, state, why in rows:
+                if number in unmade:
+                    assert taken[number] == 0 and state in ('waiting', 'refused'), (number, state, why, rows)
+                    continue
+                ends[state] += 1
+                right = {'read': taken[number] == 1, 'may_have_arrived': taken[number] <= 1,
+                         'refused': taken[number] == 0 and not made[number] and why == 'not_started'}
+                assert right.get(state), (number, state, why, taken[number], made, rows)
+            missing = [number for number in made if taken[number] and number not in {row[0] for row in rows}]
+            assert not missing, (missing, rows)
+            assert len(unmade) <= len(made) / 4, (unmade, made)
+            print(f'PASS {len(made) - len(unmade)} new chats: first messages {dict(ends)}, none twice, none left waiting')
+
+        def stopped_chats():
+            def claudes():
+                with contextlib.suppress(Exception):
+                    control = owned_worker.Control(env, 'claude-saved-stopped')
+                    with contextlib.closing(control.socket):
+                        return {agent['conversation_key']: agent for agent in control.call('list_agents')['agents']
+                                if agent['provider'] == 'claude' and agent.get('saves_messages')}
+
+            def ask(key, method, args):
+                """Asks the worker about the chat `key`, by its agent's handle or that of the past one."""
+                control = owned_worker.Control(env, 'claude-saved-stopped')
+                with contextlib.closing(control.socket):
+                    listed = [*control.call('list_agents')['agents'],
+                              *control.call('list_history', {'conversation_key': key})['entries']]
+                    entry = next(entry for entry in listed if entry['conversation_key'] == key)
+                    return control.call(method, {'id': entry['id'], **args}, timeout=60)
+
+            def say(key, request, text):
+                deadline = time.monotonic() + 120
+                while time.monotonic() < deadline:
+                    with contextlib.suppress(Exception):
+                        if ask(key, 'send_message', {'text': text, 'request': request}).get('submitted'):
+                            return
+                    time.sleep(.3)
+
+            def close(key):
+                with contextlib.suppress(Exception):
+                    ask(key, 'close_agent', {})
+
+            def end(key):
+                # A worker just started lists it in a moment.
+                wait(lambda: (claudes() or {}).get(key), lambda: f'{key} is not listed')
+                assert ask(key, 'close_agent', {})['terminated'], key
+
+            def take_back(key, request):
+                def asked():
+                    with contextlib.suppress(OSError, EOFError):
+                        control = owned_worker.Control(env, 'claude-saved-stopped')
+                        with contextlib.closing(control.socket):
+                            return control.call('cancel_prompt', {'prompt': request})
+                if wait(asked, lambda: 'The worker did not answer')['cancelled']:
+                    taken_back[key] = sent.pop(request)
+
+            chosen = sorted(wait(lambda: len(claudes() or ()) >= CLOSED and claudes(), lambda: f'{claudes()}'))[:CLOSED]
+            _, snapshot = wait(connected, lambda: 'The app did not come back')
+            topics = {topic['conversation']: topic['id'] for topic in snapshot['topics'] if topic.get('conversation')}
+            sent, devices, shut, taken_back = {}, [], [], {}
+            try:
+                for number, key in enumerate(chosen, 9500):
+                    text, request = f'SAVEDMSG {number}', str(uuid.uuid4())
+                    sent[request] = number
+                    if number - 9500 >= CLOSED - 2:
+                        end(key)
+                        say(key, request, text)
+                        time.sleep(chance.uniform(0, (4, .5)[number % 2]))  # sleep-ok: anywhere from the row to the message read
+                        take_back(key, request)
+                        continue
+                    elif number % 3 == 2:
+                        say(key, request, text)
+                        end(key)
+                        shut.append(key)
+                    else:
+                        threading.Thread(target=close, args=(key,), daemon=True).start()
+                        time.sleep(chance.uniform(0, 3))  # sleep-ok: anywhere from the stop to a chat long closed
+                        if number % 3:
+                            threading.Thread(target=say, args=(key, request, text), daemon=True).start()
+                        else:
+                            topic = topics[hashlib.sha256(key.encode()).hexdigest()[:32]]
+                            devices.append(Device(port, token, topic, sent))
+                            devices[-1].send(request, text)
+                    time.sleep(chance.uniform(0, 3))  # sleep-ok: anywhere from the row to the message taken
+                    kill_one(number % 3 == 0 and chance.random() < .5)
+                before = {9500 + chosen.index(key) for key in shut}
+
+                def over():
+                    rows = firsts()
+                    ends = collections.defaultdict(set)
+                    for number, state, _ in rows or ():
+                        if number >= 9500:
+                            ends[number].add(state)
+                    asked = set(sent.values()) - before
+                    return ends if not any(device.unsent for device in devices) and asked <= ends.keys() and \
+                        not any(ends[number] & {'waiting', 'given'} for number in asked) else None
+                ends = wait(over, lambda: f'{firsts()}\n{(root / "worker.log").read_text()[-3000:]}', timeout=240, step=1)
+            finally:
+                for device in devices:
+                    device.over = True
+            taken, running = read_by_claude(), wait(claudes, lambda: 'The worker did not answer')
+            assert not any(taken[number] for number in taken_back.values()), (taken_back, taken)
+            assert not any(device.refused for device in devices), [device.refused for device in devices]
+            assert not set(shut) & running.keys(), (shut, running)
+            for number, states in ends.items():
+                assert taken[number] == 1 if 'read' in states else taken[number] <= ('may_have_arrived' in states), \
+                    (number, states, taken[number])
+            started = [number for number in ends if number not in before and 'read' in ends[number]]
+            assert len(started) >= len(set(sent.values()) - before) - 1, (ends, before)
+            print(f'PASS {len(started)} closed chats went on with a message each, {len(shut)} stayed closed, '
+                  f'{len(taken_back)} messages taken back reached none')
+
         while sender.is_alive():
             time.sleep(chance.uniform(.2, 3))
             what = chance.choice(('worker', 'app', 'app', 'helper', 'mod', 'install', 'claude'))
@@ -430,7 +644,7 @@ def main():
                 time.sleep(chance.random())
                 start_worker()
             elif what == 'app':
-                apps = [pid for pid, command in children(workers[-1][1].pid) if 'vendetta-app' in command]
+                apps = app_plugins()
                 if not apps:
                     continue
                 for pid in apps:
@@ -496,9 +710,7 @@ def main():
         print(f'in the log: {dict(states)}; the device sent {device.resent} again, '
               f'and as new after {dict(device.refused)}', flush=True)
         if twice or unheard or set(states) - {'read', 'may_have_arrived'}:
-            keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
-            shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
-            raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}; kept in {keep}')
+            raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}')
         now = time.time()
         dates = {file.name: file.stat().st_mtime for file in media.iterdir()}
         expected = {f'{number}.txt' for number in range(COUNT)
@@ -507,7 +719,15 @@ def main():
         # Only Claude's own end leaves it unsaid, of two at most: one it had read and not written yet,
         # and the next, given to it since.
         assert states['may_have_arrived'] <= 2 * killed['claude'], (states, killed)
-        print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile')
+        print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile', flush=True)
+        device.over = True
+        new_chats()
+        stopped_chats()
+    except BaseException:
+        keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
+        shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
+        print(f'kept in {keep}', flush=True)
+        raise
     finally:
         if device:
             device.over = True

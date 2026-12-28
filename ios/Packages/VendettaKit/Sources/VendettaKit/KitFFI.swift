@@ -18325,6 +18325,7 @@ public struct KitTopic {
     public var turnStartedMs: Int64?
     public var permissionMode: String?
     public var choiceMs: Int64?
+    public var compactingMs: Int64?
     public var stoppingMs: Int64?
     /**
      * `wire::StaleBuild` as JSON, while its agent runs an older build.
@@ -18399,7 +18400,7 @@ public struct KitTopic {
          */generated: Bool, tools: [KitTool], 
         /**
          * The working subagents, as their wire JSON array; none when empty.
-         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, ephemeral: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, turnStartedMs: Int64?, permissionMode: String?, choiceMs: Int64?, stoppingMs: Int64?, 
+         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, ephemeral: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, turnStartedMs: Int64?, permissionMode: String?, choiceMs: Int64?, compactingMs: Int64?, stoppingMs: Int64?, 
         /**
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
          */staleBuild: String?, 
@@ -18467,6 +18468,7 @@ public struct KitTopic {
         self.turnStartedMs = turnStartedMs
         self.permissionMode = permissionMode
         self.choiceMs = choiceMs
+        self.compactingMs = compactingMs
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.deletion = deletion
@@ -18580,6 +18582,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.choiceMs != rhs.choiceMs {
             return false
         }
+        if lhs.compactingMs != rhs.compactingMs {
+            return false
+        }
         if lhs.stoppingMs != rhs.stoppingMs {
             return false
         }
@@ -18677,6 +18682,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(turnStartedMs)
         hasher.combine(permissionMode)
         hasher.combine(choiceMs)
+        hasher.combine(compactingMs)
         hasher.combine(stoppingMs)
         hasher.combine(staleBuild)
         hasher.combine(deletion)
@@ -18738,6 +18744,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 turnStartedMs: FfiConverterOptionInt64.read(from: &buf), 
                 permissionMode: FfiConverterOptionString.read(from: &buf), 
                 choiceMs: FfiConverterOptionInt64.read(from: &buf), 
+                compactingMs: FfiConverterOptionInt64.read(from: &buf), 
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 staleBuild: FfiConverterOptionString.read(from: &buf), 
                 deletion: FfiConverterOptionTypeKitDeletionNote.read(from: &buf), 
@@ -18791,6 +18798,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.turnStartedMs, into: &buf)
         FfiConverterOptionString.write(value.permissionMode, into: &buf)
         FfiConverterOptionInt64.write(value.choiceMs, into: &buf)
+        FfiConverterOptionInt64.write(value.compactingMs, into: &buf)
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionString.write(value.staleBuild, into: &buf)
         FfiConverterOptionTypeKitDeletionNote.write(value.deletion, into: &buf)
@@ -30872,11 +30880,21 @@ public func contextAccentRgb(index: UInt32, dark: Bool) -> UInt32  {
 })
 }
 /**
- * How full an agent's context window is, in words (`live::context_words`).
+ * How full an agent's context window is, beside its model (`live::context_figure`).
  */
-public func contextWords(percent: UInt32) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_context_words(
+public func contextFigure(percent: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_context_figure(
+        FfiConverterUInt32.lower(percent),$0
+    )
+})
+}
+/**
+ * The same for a screen reader (`live::context_label`).
+ */
+public func contextLabel(percent: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_context_label(
         FfiConverterUInt32.lower(percent),$0
     )
 })
@@ -33716,7 +33734,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_context_accent_rgb() != 34596) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_context_words() != 20534) {
+    if (uniffi_vendetta_kit_checksum_func_context_figure() != 16026) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_context_label() != 45002) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_conversation_hash() != 24460) {

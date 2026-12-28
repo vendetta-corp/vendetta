@@ -664,9 +664,11 @@ fn close_idle_agent(control: &mut Control, _name: &str, arguments: Value) -> Res
 
 fn close_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: CloseAgent = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(
-        control.close_agent(&args.id, args.guard_state)?,
-    )?)
+    Ok(serde_json::to_value(control.close_agent(
+        &args.id,
+        args.guard_state,
+        None,
+    )?)?)
 }
 
 fn kill_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -813,11 +815,6 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
     let args: WaitForAgent = serde_json::from_value(arguments)?;
     let seconds = args.timeout_seconds.unwrap_or(10);
     ensure!(seconds <= 30, "timeout_seconds must be between 0 and 30");
-    let expected = control
-        .agents
-        .get(&args.id)
-        .context("Unknown agent handle; call list_agents first")?
-        .clone();
     let (_, initial) = control.resolve(&args.id)?;
     let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
@@ -841,13 +838,12 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
             || agent.session_id != initial.session_id;
         let reached = args.state.map_or(changed, |state| agent.state == state);
         if reached || Instant::now() >= deadline {
+            let identity = control
+                .agents
+                .get(&args.id)
+                .context("Agent identity unavailable")?;
             return Ok(serde_json::to_value(Waited {
-                agent: Some(Control::describe(
-                    &args.id,
-                    pane.as_ref(),
-                    &agent,
-                    &expected,
-                )),
+                agent: Some(Control::describe(&args.id, pane.as_ref(), &agent, identity)),
                 changed,
                 timed_out: !reached,
                 ..Waited::default()
@@ -1037,6 +1033,13 @@ pub(super) fn live_created(agent: &Value) -> Option<i64> {
         })
 }
 
+/// Whether a message its owner sends to this past conversation is saved, and starts it again.
+fn saves_messages(entry: &history::Entry) -> bool {
+    entry.exited
+        && !entry.session_id.is_empty()
+        && vendetta_agents::agents::message_log::inbox::saves(&entry.provider)
+}
+
 /// Each row's `created_ms`, by its conversation: the time kept for it, else
 /// `first`, what this sight makes it, saved for the next. Unknown, absent.
 pub(super) fn mark_created(rows: &mut [Value], first: impl Fn(&Value) -> Option<i64>) {
@@ -1105,6 +1108,8 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let args: ListHistory = serde_json::from_value(arguments)?;
     let limit = args.limit.unwrap_or(256);
     ensure!((1..=2000).contains(&limit), "limit must be 1 to 2000");
+    // Asked before it looks: one that became whole meanwhile is asked for again.
+    let whole = crate::control::server::ensure_listed();
     let (_, panes) = control.snapshot()?;
     let names = vendetta_agents::agents::names::owner();
     let mut entries = Vec::new();
@@ -1248,6 +1253,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 starting: !entry.exited
                     && discovery::starting(entry.updated_ms, &entry.process_start),
                 resumed: control.resumed.contains(&id),
+                saves_messages: saves_messages(&entry),
                 named: names.contains_key(&conversation),
                 conversation_key: conversation,
                 process_key: process_key(
@@ -1350,6 +1356,18 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         listed.truncate(limit);
         listed
     };
+    // It runs, and may be found yet: whoever asks for it by its key asks again.
+    if let Err(starting) = whole {
+        let found: std::collections::HashSet<_> = history::live_entries(&panes, &control.unplaced)
+            .iter()
+            .map(history::Entry::agent_key)
+            .collect();
+        let unlisted =
+            |entry: &history::Entry| !entry.exited && !found.contains(&entry.agent_key());
+        if listed.iter().any(unlisted) {
+            return Err(starting);
+        }
+    }
     for mut entry in listed {
         let is_master =
             vendetta_agents::agents::master_start::is_master(master, &entry.project, &entry.cwd);
@@ -1394,6 +1412,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             observed: history::observed(&entry),
             starting: !entry.exited && discovery::starting(entry.updated_ms, &entry.process_start),
             resumed: control.resumed.contains(&id),
+            saves_messages: saves_messages(&entry),
             // The title is a name the owner gave the conversation.
             named: names.contains_key(&conversation),
             conversation_key: conversation,

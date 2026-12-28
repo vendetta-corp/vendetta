@@ -109,6 +109,16 @@ impl Places {
         same
     }
 
+    /// The row of what an app sent as `request`.
+    pub fn sent<'a>(&self, rows: &'a BTreeMap<u64, LogRow>, request: &str) -> Option<&'a LogRow> {
+        let placed = self.by_request.get(request).map(|at| &self.all[*at]);
+        let mut all = placed.into_iter().chain(&self.all[self.end..]);
+        all.find_map(|place| {
+            let row = &rows[&place.key];
+            (row.request.as_deref() == Some(request)).then_some(row)
+        })
+    }
+
     /// Where what stood under the row of place `n` stands now; 0 is above them all.
     pub fn after(&self, n: u64) -> usize {
         self.all[..self.end].partition_point(|place| place.n <= Some(n))
@@ -190,6 +200,20 @@ impl Live {
             Some(responses) => live.split(responses, was.as_ref()),
         }
         live
+    }
+
+    /// What an app sent is of the row with its request, also before the server names that row.
+    pub fn name(&mut self, row: Option<&LogRow>, stamp: &mut u64) {
+        if self.shell.is_some() {
+            return;
+        }
+        let source = row.and_then(|row| row.source.as_ref());
+        let source = source.or(named(self.message.sources.first()));
+        if self.pieces[0].source.as_ref() != source {
+            self.pieces[0].source = source.cloned();
+            *stamp += 1;
+            self.stamp = *stamp;
+        }
     }
 
     /// The pieces of each of `responses`: as they were, where it is what it was.

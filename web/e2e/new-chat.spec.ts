@@ -102,7 +102,7 @@ for (const size of [
       const chat = page.getByRole("main", { name: /New / });
       await expect(chat.locator(".chat__head")).toBeVisible({ timeout: 10_000 });
       await expect(async () => {
-        await chat.locator(".chat__head").getByRole("button", { name: /^More/ }).click();
+        await chat.locator(".chat__about").click();
         await expect(page.getByRole("menuitem", { name: "Not ephemeral" })).toBeVisible({ timeout: 1000 });
       }).toPass({ timeout: 10_000 });
       await page.keyboard.press("Escape");
@@ -200,7 +200,7 @@ for (const width of [360, 390]) {
     await page.goto("/#/topic/t2");
     await page.reload();
     await online(page);
-    await page.getByRole("button", { name: /^More/ }).first().click();
+    await page.locator(".chat__about").click();
     await page.getByRole("menuitem", { name: "New agent in team…" }).click();
     await screen(page).getByRole("switch", { name: "Ephemeral" }).click();
     await fits("Agent");

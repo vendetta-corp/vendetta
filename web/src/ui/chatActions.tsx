@@ -464,7 +464,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     ),
     layers: (
       <>
-        {menu.at && <Menu items={items()} at={menu.at} onClose={menu.close} side={<ChatPreview topic={topic.id} />} />}
+        {menu.at && <Menu items={items()} at={menu.at} onClose={menu.close} head={{ name: title }} side={<ChatPreview topic={topic.id} />} />}
         {recording && <QuickVoiceNote topic={topic.id} title={title} onClose={closeRecording} />}
         {picture && <ChatPictureDialog topic={topic.id} onClose={closePicture} />}
         {usage && <UsageDialog topic={topic.id} onClose={closeUsage} />}

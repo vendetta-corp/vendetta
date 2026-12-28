@@ -100,8 +100,25 @@ pub(crate) struct Info {
     pub error: Option<String>,
     /// When the last read went.
     pub asked_ms: i64,
-    /// Its topic's `choice_ms` as the last read went.
-    pub choice_ms: Option<i64>,
+    /// Its chat's as the last read went.
+    pub moment: Option<Moment>,
+}
+
+/// What an agent runs on, and how full its context is, may have changed once this has: its turns
+/// begin and end, and the server says the rest.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Moment {
+    choice_ms: Option<i64>,
+    running: bool,
+}
+
+impl Moment {
+    fn of(topic: &Topic) -> Moment {
+        Moment {
+            choice_ms: topic.choice_ms,
+            running: topic.state == AgentState::Running,
+        }
+    }
 }
 
 struct Request {
@@ -452,6 +469,9 @@ impl Model {
             // Agents may have changed while away: each chat asks again.
             self.commands.clear();
             self.people.clear();
+            for info in self.infos.values_mut() {
+                info.moment = None;
+            }
             self.tasks_asked = false;
             if let Some(open) = self.open.clone() {
                 self.ask_commands(&open);
@@ -822,8 +842,11 @@ impl Model {
         let Some(request) = self.requests.remove(id) else {
             return Changed::default();
         };
+        // What an agent runs on shows on the message box and in its own view, in no message.
+        let figures = matches!(request.kind, Pending::Info(_));
         let changed = Changed {
-            open: true,
+            open: !figures,
+            link: figures,
             ..Changed::default()
         };
         if let Pending::Agent(topic, action, subject) = &request.kind {
@@ -1128,15 +1151,46 @@ impl Model {
         if self.requests.values().any(|r| r.kind == asking) {
             return;
         }
-        let choice_ms = self.topic(topic).and_then(|t| t.choice_ms);
+        let moment = self.topic(topic).map(Moment::of);
         let info = self.infos.entry(topic.to_owned()).or_default();
         info.asked_ms = super::now_ms();
-        info.choice_ms = choice_ms;
+        info.moment = moment;
         self.request(
             asking,
             json!({"type": "agents", "action": "info", "args": {"topic": topic}}),
             false,
         );
+    }
+
+    /// Whether what was read of a chat's agent may be of an earlier [`Moment`].
+    pub(crate) fn info_moved(&self, topic: &str) -> bool {
+        self.infos
+            .get(topic)
+            .is_none_or(|info| info.moment != self.topic(topic).map(Moment::of))
+    }
+
+    /// Reads what the open chat's message box says of its agent, once for each [`Moment`], and
+    /// while its turn runs `on_screen` every [`super::usage::FIGURE_MS`].
+    pub(crate) fn keep_info(&mut self, on_screen: bool) {
+        let Some(open) = self.open.clone().filter(|_| self.online()) else {
+            return;
+        };
+        let shows = self
+            .topic(&open)
+            .is_some_and(|topic| topic.start.is_none() && self.read_only(topic).is_none());
+        let runs = on_screen
+            && (self.topic(&open)).is_some_and(|topic| topic.state == AgentState::Running);
+        let due = runs
+            && self.infos.get(&open).is_some_and(|info| {
+                super::now_ms() - info.asked_ms >= super::usage::FIGURE_MS
+                    && info
+                        .read
+                        .as_ref()
+                        .is_none_or(|(read, _)| read.may_tell_figure())
+            });
+        if shows && (due || self.info_moved(&open)) {
+            self.read_info(&open);
+        }
     }
 
     /// Moves a chat's running agent to another model or effort, sending only
@@ -1374,6 +1428,12 @@ impl Model {
     pub(crate) fn open_chat(&mut self, topic: &str) {
         if let Some(previous) = self.open.clone().filter(|prev| prev != topic) {
             self.clear_tool_details(&previous);
+        }
+        // Whole turns may have run while another chat was open.
+        if self.open.as_deref() != Some(topic)
+            && let Some(info) = self.infos.get_mut(topic)
+        {
+            info.moment = None;
         }
         self.open = Some(topic.to_owned());
         self.opened = true;

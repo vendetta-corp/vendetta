@@ -1,7 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -119,7 +119,8 @@ The first request must be `hello {"plugin":"name","protocol":1}`, which replies
 `{protocol, tmux_socket, version, revision?, build}`: what the worker runs, `revision`
 the commit `install.sh` built it from (absent for another build) and `build` a hash of its
 executable. `plugin` is only a label. Each connection owns its agent
-handles: an `id` from `list_agents` is valid only on the connection that listed it.
+handles: an `id` from `list_agents` is valid only on the connection that listed it, and
+stays the agent's when it names its first conversation.
 A connection answers one request at a time, so give slow calls their own. A malformed
 frame ends the connection without a response, as does a reply its client leaves unread
 for 30 s. `Client` gives up on a worker that has not welcomed it within 60 s.
@@ -288,7 +289,9 @@ activity, the time its row shows, whatever its state, whether it is live, muted,
 another worker's or sandbox's (ties in no set order); with `conversation_key`, only that conversation,
 found in every record of any age, so one that newer agents pushed out of a listing, or
 older than the week, can still be resumed; past the week, only while its transcript
-exists. `conversation_keys` (at most 256) does the same for several in one read: one it
+exists. One that runs where `list_agents` does not have it, as in another tmux server, is an entry
+with `exited: false`; asked with `conversation_key` while that list is `partial`, it is
+`worker_starting`: ask again. `conversation_keys` (at most 256) does the same for several in one read: one it
 leaves out can't resume. A key of a running sandbox's or another worker's conversation is
 asked of that sandbox or worker; one that cannot be asked fails the call
 (`sandbox_unreachable`, `worker_unreachable`), never reads as gone, nor does one whose worker left
@@ -328,6 +331,13 @@ every try. To an agent `list_agents` gives with `saves_messages: true` (a Claude
 its Mod, on this worker), `submitted` then means the message is saved on the agent's computer: it
 waits there, through restarts of the worker, the Mod, and Claude, and goes to the agent one at a
 time, in order, once. The same `request` again sends nothing and answers how the message stands.
+So is the owner's to one that ended, by the `id` of a `list_history` entry with
+`saves_messages: true`, and to one being stopped or that ended since it was listed: it waits as `ended`, and the
+worker resumes the conversation for it, three times at most, across its own restarts too; then it is
+refused `not_started`. One that waited already when the agent ended starts nothing, nor does one
+sent before a close or a deletion that came after it: it goes once the agent runs again. If its
+conversation is deleted while the agent starts, that agent ends again; one started for a message
+taken back meanwhile stays, idle.
 One sent without `request` is saved the same way under an id of the worker's, the receipt's `prompt`:
 sent twice, it is two messages. `require_idle: true` saves nothing: the message goes now or is refused.
 While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that
@@ -389,7 +399,10 @@ worker's prompts submitted (the scheduler's runs): the owner's, and the schedule
 worker's of this state directory as its own record names it.
 
 A `list_agents` answer has `partial: true` for the first seconds of a worker, while a terminal or
-harness plugin has not connected yet: an agent missing from it may be running.
+harness plugin has not connected yet: an agent missing from it may be running. Other
+workers are not sent such a list: until it is whole, the worker counts as one that does not answer.
+A call from another worker, or into a sandbox, that names an agent missing from it is
+`worker_starting`.
 
 `list_agents` entries carry the agent's identity (`id`, `provider`, `pid`,
 `process_key`, `conversation_key`, `session_id`, and `master: true` for the Master,
@@ -407,9 +420,12 @@ present only while it runs a turn: when the worker first saw that turn running, 
 approvals and questions, and after a worker restart when its status record last changed
 state; a harness that names its turns starts a new turn when the name changes, with no idle
 between); `choice_ms`, when the model or effort its next prompt runs with last changed outside
-a turn (`/model`, `/effort`, `set_agent_choice`, its own picker): `agent_info` read once it moved
-answers with the new ones; only Claude and omp report it, Codex and Agy record a model at a turn
-alone; and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
+a turn (`/model`, `/effort`, `set_agent_choice`, its own picker) or its context was compacted:
+`agent_info` read once it moved answers with the new ones, and with no context until the next
+response counts it; only Claude and omp report it, Codex and Agy record a model at a turn
+alone; `compacting_ms`, since when it compacts its conversation, beside whatever `state` it has,
+present only while its harness says it does (Claude for `/compact` and one that starts by
+itself, omp for the latter); and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
 across records that omit it. Claude reports the turn and the mode, from its Mod (read at each turn's
 start and every beat). Codex's and Agy's hooks pass `turn_id` and `permission_mode` through
 when their payload carries those snake_case fields (Agy's camelCase ones are not read).
@@ -572,7 +588,8 @@ program the worker does not find; `undeclared`: those it finds whose plugin is i
   starts it), `transcripts` (read, resolved, and resumed exactly), `native_images`,
   `native_interaction` (a native bridge answers questions), `mod_bridge` (a Mod inside it
   reports usage, tool calls, approvals, and prompt fates), `native_reports` (todos and
-  slash commands), `names_at_launch`, `resumes_from_file`, `resets_from_chat` (a chat's
+  slash commands), `names_at_launch`, `session_at_launch` (a new conversation takes the id its
+  launch names), `resumes_from_file`, `resets_from_chat` (a chat's
   `/new`), `queues_prompts` (a chat's `/queue`), `delivers_now` (an interrupt sends the
   prompts waiting for its turn at once, as the next turn), `question_notes`, `changes_model_live`
   (`set_agent_choice`), `session_profiles`, `usage_limits` (it reports its plan's limits),
@@ -700,13 +717,14 @@ beneath every one of its `managers`, marking there the others it has.
 | `create_agent {…, images?}` | Up to ten photos (`[{mime_type, data}]`, as `send_image` takes them), checked before anything starts, sent with `prompt` as the first message once the agent takes input: through `send_image`'s guards for a provider with native images, else as private local files the prompt names, as messaging does. Not for `placement: "terminal"`; a manager's go with a deferred brief. `files: true` says the prompt, or a manager's `task`, names files on this host: a sandbox's agent cannot read them, so it is refused there, as a chat's send of a document is, before the sandbox starts. |
 | `create_agent {…, role?}` | A named role (`[roles.NAME]`) a workflow applying in its project declares, else refused before anything starts: the agent reads its text after its base role's, and starts on its harness, model, and effort for any the create leaves out. Kept by conversation key until the conversation is deleted; the receipt adds `role_error` when it was not saved. |
 | `create_agent {…, ephemeral?}` | `ephemeral: true` makes the new conversation [ephemeral](#auto-delete) from its start, under its process key until the provider names it; the receipt adds `ephemeral`. Any caller may ask; refused for the Master and `placement: "terminal"`. |
-| `create_agent {…, prompt?}` | An agent (not a manager, whose is `task`), not `placement: "terminal"`, that waits up to 30 s for it to take input and then sends `prompt` once, through `send_message`'s guards as the caller would; never replayed. One still starting then has it held in the worker's memory and sent once it takes input, while its process runs (`prompt_held`); a worker that restarts first notes on its conversation that it was not sent. The receipt adds `conversation_key`, `prompted`, `prompt_held`, and `prompt_error` when it was not sent; the agent runs either way. |
+| `create_agent {…, prompt?}` | An agent (not a manager, whose is `task`), not `placement: "terminal"`, that waits up to 30 s for it to take input and then sends `prompt` once, through `send_message`'s guards as the caller would; never replayed. For a harness that declares `session_at_launch` (Claude), outside a sandbox, it is saved on the disk before anything starts, under its conversation's id as its `request`, and goes from there once the agent runs, after a worker's restart too (`saved`); one whose launch fails, or whose agent no worker finds, ends `refused` with `not_started`. For the others one still starting then has it held in the worker's memory and sent once it takes input, while its process runs (`prompt_held`); a worker that restarts first notes on its conversation that it was not sent. The receipt adds `conversation_key`, `prompted`, `prompt_held`, and `prompt_error` when it was not sent; the agent runs either way. |
 | `create_agent {…, prompt?, images?, files?, defer_prompt: true}` | Checks the first message as above and starts the agent, then answers at once, sending nothing: the receipt's `process_key` is what `deliver_first` names. A manager's brief waits for that call too. Not for `placement: "terminal"`. Every tmux receipt carries `process_key`; a receipt whose process could not be read says why in `process_error` instead. |
 | `create_agent {…, managed_by?}` | The new agent joins `managed_by`'s team (a conversation or process key; an agent of a manager there becomes a manager), muted, from its start, as one a manager creates joins its own: no listing, event, alert, or relay on this worker sees it without that manager, here, in a sandbox (a host manager's team), or on another worker, which puts it in the team itself. Without it, an agent caller's team; none for the owner. With `manager: true`, a sub-manager in that team. Refused for `placement: "terminal"`, the Master, and a key no listing has, before anything starts. A manager that is not the caller is told, as by `assign_agents`. The receipt adds `team` (whether it joined) and `team_error`. |
-| `create_agent {…, chat?}` | The id of the chat the agent is started for, a UUID the caller made, on any place, a sandbox and another worker or person's too: the agent carries it in its environment (`VENDETTA_CHAT`) and `list_agents` returns it as `chat` while that process runs. A resume does not repeat it. |
+| `create_agent {…, chat?}` | The id of the chat the agent is started for, a UUID the caller made, on any place, a sandbox and another worker or person's too: the agent carries it in its environment (`VENDETTA_CHAT`) and `list_agents` returns it as `chat` while that process runs. A resume does not repeat it. A harness that declares `session_at_launch` takes it as its conversation's id; started again for the same chat, it goes on with that conversation, for the owner alone: from another caller, an id in use is refused, as is one with a saved first message of another: a start takes the folder and model that was saved with. |
+| `create_agent {…, chat, save_first: {files?}}` | Saves `prompt` and `images` as above before anything starts, also with `check_only` or `defer_prompt`, and answers `conversation_key`, the conversation it is saved for (a launch also `saved`); neither where it is not saved: another harness, a sandbox, a run still to be made. `files` are those its words name, as `send_message` takes them. It waits up to a day for the agent `chat` starts, then ends `refused` with `not_started`. `cancel_prompt` takes it back by `chat`. |
 | `create_agent {…, caller?}` | The agent that creates it, a conversation or process key, for a caller no agent runs, such as a script an agent started detached: the new agent joins its team as one it created itself would. The agent among the caller and its ancestors wins; a key no listing or history has is refused, before anything starts. `delete_agent` takes it too. `vendetta agent create` and `delete` pass `VENDETTA_AGENT`. |
 | `create_agent {…, check_only: true}` | Checks everything a launch would, a sandbox's refusals too, and starts nothing: `{checked: true}`, with `sandbox` when it would start in a sandbox. |
-| `deliver_first {agent, server_key?, pane?, prompt?, images?, request?, brief?, wait_ms}` | One wait of at most `wait_ms` (1 to 15000) for an agent `defer_prompt` started (`agent` its process or conversation key; `server_key` and `pane` find it while discovery names another process there, as long as one agent of its harness is in the pane) to take input, then `prompt` and `images` sent once as `create_agent` sends them. `brief: true` for a manager whose brief was deferred: the brief goes, with `prompt` as its request and the photos, and one briefed already gets the message alone. `request` is the message's own id, but for a brief. Replies `{outcome, reason?, conversation_key?, row?}`, `row` as `send_message`'s: `sent`, `ready` (it takes input and there was nothing to send), `waiting`, `needs_you` (a provider dialog or question in its terminal waits for the owner), `gone` (its process exited), or `refused` (it takes input but refused the message); only `sent` sent anything. A sandbox's agent is asked in its sandbox. One started in a project shared with this worker is delivered by its sharer, as `send_message` across a share is. |
+| `deliver_first {agent, server_key?, pane?, prompt?, images?, request?, brief?, wait_ms}` | One wait of at most `wait_ms` (1 to 15000) for an agent `defer_prompt` started (`agent` its process or conversation key; `server_key` and `pane` find it while discovery names another process there, as long as one agent of its harness is in the pane) to take input, then `prompt` and `images` sent once as `create_agent` sends them. `brief: true` for a manager whose brief was deferred: the brief goes, with `prompt` as its request and the photos, and one briefed already gets the message alone. `request` is the message's own id, but for a brief; with neither `prompt` nor `images`, that of the first message saved (`save_first`): the wait is for it to go, and nothing is sent. Replies `{outcome, reason?, conversation_key?, row?}`, `row` as `send_message`'s: `sent`, `ready` (it takes input and there was nothing to send), `waiting`, `needs_you` (a provider dialog or question in its terminal waits for the owner), `gone` (its process exited), or `refused` (it takes input but refused the message); only `sent` sent anything. A sandbox's agent is asked in its sandbox. One started in a project shared with this worker is delivered by its sharer, as `send_message` across a share is. |
 | `harness_call {harness, request}` | Not an agent: one call of a harness a plugin serves, for a process of yours that is not the worker (the scheduler's dispatch, `vendetta schedule run-now`, supervised plugins): `request` is the call as the harness socket takes it (`{"method", "params"}`, [plugins](/building/plugin-reference/#writing-a-harness)), the reply its answer. A launch's call waits for a starting plugin as the worker's do. `tools_register`, `tools_reload` and `tools_import` are refused: `tools_harness_import` is the way to a harness's tools. |
 | `tools_harness_import {op, harness?, skills?, paths?, servers?}` | The owner's, at their terminal (`list` too; an agent can't call it): each running harness's `tools_import` ([harness tools](#harness-tools)): `op: "list"` or `"remove"` (with `skills` and `servers` names, and for skills the `paths` of their entries: one goes only from an entry listed, never by name alone); `harness` limits it to one. Answers `{results: {HARNESS: reply \| {error}}}`, so one harness's broken config hides no other. |
 | `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: its project, its team, and `task`, the owner's request; how a manager works is the `default` workflow's ([Workflows](/using/workflows/)). The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. One still starting then has its brief held, as a first message is, and written as its team stands when it goes (`brief_held`). The receipt adds `manager: true`, `conversation_key`, `briefed`, `brief_held`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent another agent (not the Master) creates joins the caller's team, muted, the caller becoming a manager if it was not one; every tmux receipt carries `muted`. A manager that an agent creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
@@ -1312,7 +1330,8 @@ its own agents' do, read from the sandbox's activity feed.
   refused (`sandbox_unsupported`).
 - `resume_agent` of a sandbox conversation starts the sandbox if it is stopped. Its
   receipt adds `sandbox`, `conversation_key`, and the resumed agent's `process_key`
-  (`null` if it was not listed within 20 s).
+  (`null` if it was not listed within 20 s). It fails at once for an agent that ended before
+  it was listed.
 - `read_agent_messages` for a sandbox agent never has `image_refs`: the sandbox loads
   every referenced image itself, under the same rules and bounds, and returns it in
   `images`; when that fails, the message has `images_error`, why, and no images. A final reply's `final_reference` has `sandbox`; `read_final` reads it
@@ -1458,12 +1477,15 @@ never the agent: no prompt, transcript, or sandbox carries it. The sharer's work
 each chat's notes, the newest 200, 4,000 characters each, in `person-notes/` in its state
 folder (0600), never logged, and removes them with the chat. Only supervised plugins call
 these; a peer conversation's go to its sharer, the note written as the person the link's
-socket names.
+socket names. For a chat another worker shares, the app, Telegram, and Discord of the owner's
+other workers call them too, any other plugin being refused `owner_only`: they run on that worker,
+as its person, and that worker's `list_agents`, `list_history`, and `overview` entries there carry
+their `shares`. The worker of a host another worker made is refused, and hears of no note.
 
 | Method | Result |
 |---|---|
-| `chat_people {conversation_key}` | `{people: [{name, display_name}]}`: the sharer, then each person the project is shared with. `not_shared` for a chat no one else sees. |
-| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name}, text, mentions: [{name, display_name}]}]}`, oldest first; `id` increases. |
+| `chat_people {conversation_key}` | `{people: [{name, display_name, me?}]}`: the sharer, then each person the project is shared with; `me` on the person who asks, as the worker that keeps the notes knows them. `not_shared` for a chat no one else sees. |
+| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name, me?}, text, mentions: [{name, display_name, me?}]}]}`, oldest first; `id` increases. |
 | `add_person_note {conversation_key, text, mentions: [name]}` | `{note}`, by this worker's person. Refuses, keeping nothing, without a mention, a mention not of the chat (`not_in_chat`), empty or too long text. |
 
 ### Services for people
@@ -2362,7 +2384,7 @@ These carry names, states, and counts, never a token.
 | `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "sandbox", instance, sandbox, dir, inside, claude, codex, agy, login, shared, bridge, reserve?}]}`, the targets whose login is this worker's own (`login: "own"`; the coordinator's proxy asks for the rest, `"coordinator"`), and again, with `reserve: true` and a private folder of their own, the coordinator's that this one serves while the coordinator does not answer: each connection to such a socket only brings one the worker accepted (`SCM_RIGHTS`), answered with `0x06` once it is taken: each target's socket folder, where its processes reach that folder's sockets (`inside`: `/run/vendetta-link/claude` in a sandbox, whose link serves them there), whether it gets the Claude login (`claude`) and the Codex and Antigravity logins beside it (`codex`, `agy`: only the host's own agents for now, never a person's), and its skills and tools (`shared` `{skills, mcp, tools?}`, for the [tools plugin](#shared-skills-and-mcp-tools)), both from the [resolver](#sharing) for that target: the admin's sandboxes (`claude` always), and each person's sandboxes (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/sandboxes/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that sandbox alone, and only its link carries its sockets, so the socket names the target. Empty on a person's worker. |
 | `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta sandbox` calls it before a sandbox starts. `{}`. |
 | `proxy_target {sandbox}` | any, on a person's worker (`vendetta sandbox` asks it) | Asks the admin over the link to make the sandbox's targets, the Claude proxy's and the git proxy's; `{claude, git, git_served, claude_login}`, each folder, whether the admin's git proxy serves (without it, no git folder comes), and whether the sandbox takes the admin's Claude login. `proxy_unavailable` without a link to the admin. |
-| `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends; the coordinator's for the targets it serves, kept apart. |
+| `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends; the coordinator's for the targets it serves, kept apart. A login that is not `present` could not be read, unless its `refresh` is `signed_out`: the plugin looked, and there is none. |
 | `claude_login {}` | any (`vendetta claude-proxy status`) | `{plugin, default: {setting, login}, coordinator, source, sources: {own, coordinator}, reserve?, targets}`: `plugin` `running` while either side serves, else `unavailable`; `default` `[claude] login` (`auto`, `own`, `coordinator`) and the source it gives now; `coordinator` `serving`, `unreachable`, `no_proxy`, or `off`; each side's `source` (`source` this worker's while a target takes it, else the coordinator's); `reserve` `{state, label, text}`, joined to a coordinator that runs the proxy: this worker's login while the coordinator does not answer, `state` `off`, `starting`, `missing`, `expired`, `ready`, or `in_use`, `label` and `text` in words, with what to do; every target that takes Claude, `host` (this worker's agents) included, with `login` (`own`, `coordinator`) and its side's report row, `state: "unavailable"` and `error` when that side cannot serve it. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null, codex, agy}`,
@@ -2661,7 +2683,8 @@ owner's only. Every call about one agent is routed so: `send_message`, `send_ima
 run on each worker whose agents they name, their error saying what each did: unknown, refused,
 or changed. A call about what a worker gave an id itself goes to
 that worker: `prompts`, `cancel_prompt`, and `edit_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
-`secret_decide` for an approval card, also `WORKER/<id>`.
+`secret_decide` for an approval card, also `WORKER/<id>`. [Notes between
+people](#notes-between-people) are read and written on the worker whose chat they are in.
 While this worker's link or that worker's is down they are refused `worker_unreachable`, prompts
 asked for by id being `unanswered` instead; one that reached the other worker, whose answer did
 not come, fails `worker_uncertain`: it may have run. One that changes something, but for

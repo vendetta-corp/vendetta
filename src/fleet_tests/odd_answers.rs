@@ -315,7 +315,9 @@ fn no_answer_of_another_workers_ends_this_one_or_hides_the_rest() {
         .map(|method| (method, json!({})))
         .collect();
     for round in 0..rounds {
-        let whole = odd["list_agents"][round].0;
+        let (good, answer) = &odd["list_agents"][round];
+        // A list its worker calls partial is not taken: that worker is still starting.
+        let whole = *good && answer["partial"] != true;
         *says.lock().unwrap() = {
             let odd = odd.clone();
             Box::new(move |method| Some(odd[method][round].1.clone()))

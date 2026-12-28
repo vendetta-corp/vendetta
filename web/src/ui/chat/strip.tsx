@@ -51,6 +51,7 @@ export function useStrip(topic: string | undefined, { doing = false, inChat = fa
     jobs: info.backgroundJobs,
     jobsSinceMs: info.backgroundSinceMs,
     resetsMs: info.state === "limited" ? info.limitResetsMs : undefined,
+    compactingMs: info.compactingMs,
     sinceMs: running ? since : waited,
     over: !!info.ended,
     nowMs: info.state === "limited" ? minute * 60_000 : 0,

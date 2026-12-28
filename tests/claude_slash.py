@@ -9,8 +9,8 @@ the turn ends: the model reads its body, with its arguments, in a request of
 its own. It settles at once, shows above Claude's prompt until then, and a prompt
 sent after it is taken at once and goes after it, in order. Sent idle, it runs at once. A /compact whose
 summary takes longer than the helper's deadline is accepted while it runs, and a prompt
-sent meanwhile waits held and reaches the model once it has compacted. Nothing touches
-the terminal.
+sent meanwhile waits held and reaches the model once it has compacted; the agent says since when
+it compacts until it has. Nothing touches the terminal.
 """
 import http.server
 import json
@@ -253,9 +253,12 @@ def main():
             wait(lambda: carrying('COMPACT SUMMARY REQUEST'), lambda: f'/compact did not run:\n{screen()}')
             send(AFTER_COMPACT)
             assert not carrying(AFTER_COMPACT), 'Read while compacting'
+            # Said from its start to its end, which the turn after it is past.
+            wait(lambda: claude().get('compacting_ms'), lambda: f'/compact is not told:\n{claude()}')
             wait(lambda: carrying(AFTER_COMPACT),
                  lambda: f'The prompt sent while compacting never reached the model:\n{screen()}', timeout=60)
             wait(idle, lambda: f'Claude did not end the turn after compacting:\n{screen()}', timeout=60)
+            assert 'compacting_ms' not in claude(), f'Told past its end: {claude()}'
             assert len(carrying(AFTER_COMPACT)) >= 1
 
             # Prompts ending in a backslash or with backslash-newline reach Claude intact.

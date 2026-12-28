@@ -81,11 +81,16 @@ pub struct Topic {
     /// for the composer; absent where the harness reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
-    /// When the model or effort its agent's next prompt runs with last changed:
-    /// a client that shows them reads `info` again when this moves; live state,
-    /// never history.
+    /// When the model or effort its agent's next prompt runs with last changed, or
+    /// its context was compacted: a client that shows them reads `info` again when
+    /// this moves; live state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_ms: Option<Millis>,
+    /// While its agent compacts its conversation, as its harness says: when that
+    /// began. Clients say "Compacting…" where they show it at work, whatever its
+    /// `state`; its messages stay as they are. Live state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacting_ms: Option<Millis>,
     /// When the owner's Stop reached its agent, while it has not exited: clients
     /// show it stopping, and Force stop (`agents force_stop`) once
     /// `FORCE_STOP_AFTER_MS` passed; live state, never history.

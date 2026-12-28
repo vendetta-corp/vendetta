@@ -46,7 +46,7 @@ The owner's rules: change only when asked; add new ones here.
 - /stop ends only the exact agent process, keeping conversation and topic. Exit, crash, or /stop leaves it restorable.
 - Never infer termination or deletion authority from Telegram errors, native topic deletion, or a process disappearing.
 - Keep tombstones and uncertain shutdown/delete intents across restarts; never recreate deleted topics or replay uncertain operations. A deleted conversation resumed by a new process (old one confirmed exited) gets a new topic in its binding's place.
-- Fences and notice intents still uncertain after 15 minutes retire without replay, with an audit receipt and owner notice; an uncertain deletion settles as deleted. A blocked request whose process is gone, history entry deleted, and agent unlisted deletes its chats as a ready one does.
+- Fences and notice intents still uncertain after 15 minutes retire without replay, with an audit receipt and owner notice; an uncertain deletion settles as deleted. The owner's input ends a notice intent at once: no notice of ours holds it up. A blocked request whose process is gone, history entry deleted, and agent unlisted deletes its chats as a ready one does.
 
 ### Voice, replies, and images in
 

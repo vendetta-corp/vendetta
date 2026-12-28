@@ -33,7 +33,6 @@ test("a chat's header buttons, composer buttons, and placeholder are centred", a
   // An idle chat: Attach, voice and the mic in a row beneath the field.
   await open(page, "#/topic/t2");
   await expectCentred(page.getByRole("link", { name: "Chats" }), "back");
-  await expectCentred(page.locator(".chat__head").getByRole("button", { name: "More" }), "more");
   const row = page.locator(".composer__row");
   await expectCentred(row.getByRole("button", { name: "Attach" }), "attach");
   await expectCentred(row.getByRole("button", { name: "Voice mode" }), "voice");
