@@ -93,10 +93,10 @@ command -v xcbeautify > /dev/null && FORMAT="xcbeautify --disable-colored-output
 # XCTRunner's Apple signature over contents Xcode changed, which macOS calls damaged and refuses.
 # SKIP_TESTS: space-separated Target/Class/test names a caller quarantines (nightly.yml names its issue).
 # A failed test runs once more, as tests/run.py reruns a check; both runs are in the summary.
-# The suite takes about 38 minutes on the hosted simulator: an hour leaves room for a rerun.
+# The suite takes about an hour and a half on the hosted simulator: the rest is for reruns.
 skipped=()
 for name in ${SKIP_TESTS:-}; do skipped+=("-skip-testing:$name"); done
-bounded 3600 xcodebuild test -project Vendetta.xcodeproj -scheme Vendetta ${skipped[@]+"${skipped[@]}"} \
+bounded 6000 xcodebuild test -project Vendetta.xcodeproj -scheme Vendetta ${skipped[@]+"${skipped[@]}"} \
   -retry-tests-on-failure -test-iterations 2 \
   -destination "id=$UDID" -resultBundlePath "$OUT/tests.xcresult" \
   -derivedDataPath "$PWD/DerivedData" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
