@@ -51,7 +51,7 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     if !control.is_linked_owner() {
         let host = told.host.context("team_update names the host it is from")?;
         let text = vendetta_agents::agents::relay::from_host(&host, &told.manager, &told.text);
-        let refused = control.tell_team_update(&told.manager, &text);
+        let refused = control.tell_team_update(&told.manager, &text, &[]);
         return answered(refused, true);
     }
     let own = Own::named(&told.name)

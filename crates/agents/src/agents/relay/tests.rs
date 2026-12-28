@@ -197,7 +197,7 @@ fn remind_after_takes_durations_seconds_or_off() {
 #[test]
 fn the_idle_notice_lists_members_and_how_to_settle_them() {
     let stretch = crate::agents::idle_members::Stretch::for_test("member-a", "Docs pass", 0);
-    let text = idle_notice(&[stretch], false, 3 * 60 * 60_000);
+    let text = idle_notice(&[stretch], false, 3 * 60 * 60_000).0;
     assert!(is_update(&text), "{text}");
     assert!(text.contains("\"Docs pass\""), "{text}");
     assert!(text.contains("idle 3 h"), "{text}");
@@ -208,12 +208,12 @@ fn the_idle_notice_lists_members_and_how_to_settle_them() {
 fn an_exited_manager_names_the_members_it_left() {
     let mut gone = event(Kind::Exited, "Lead", "");
     gone.members_left = 2;
-    let text = notice(&[gone], &[], false, 0);
+    let text = notice(&[gone], &[], false, 0).0;
     assert!(
         text.contains("exited with 2 members still in its team"),
         "{text}"
     );
-    let text = notice(&[event(Kind::Exited, "Lead", "")], &[], false, 0);
+    let text = notice(&[event(Kind::Exited, "Lead", "")], &[], false, 0).0;
     assert!(
         text.contains(" exited.") && !text.contains("still in its team"),
         "{text}"
@@ -224,7 +224,7 @@ fn an_exited_manager_names_the_members_it_left() {
 fn a_turn_after_untold_ones_says_how_many_it_replaced() {
     let mut turn = event(Kind::Finished, "Deploy", "Round done");
     turn.superseded = 3;
-    let text = notice(&[turn], &[], false, 0);
+    let text = notice(&[turn], &[], false, 0).0;
     assert!(
         text.contains("after 3 earlier turns ended with work running, untold"),
         "{text}"
@@ -324,13 +324,13 @@ fn a_manager_is_reminded_once_of_what_it_has_not_acted_on_unless_it_or_the_owner
 fn a_turn_that_ends_with_background_work_is_told_once_saying_what_still_runs() {
     let mut ended = event(Kind::Finished, "Docs pass", "Report: the docs build.");
     ended.background = 3;
-    let text = notice(std::slice::from_ref(&ended), &[], false, 0);
+    let text = notice(std::slice::from_ref(&ended), &[], false, 0).0;
     assert!(
         text.contains("finished its turn; 3 background jobs still running: [reply]("),
         "{text}"
     );
     ended.background = 1;
-    let text = notice(std::slice::from_ref(&ended), &[], false, 0);
+    let text = notice(std::slice::from_ref(&ended), &[], false, 0).0;
     assert!(
         text.contains("; 1 background job still running: [reply]("),
         "{text}"
@@ -348,7 +348,7 @@ fn a_turn_that_ends_with_background_work_is_told_once_saying_what_still_runs() {
 #[test]
 fn a_reminder_is_a_team_update_that_says_to_act_now_with_the_same_links() {
     let event = event(Kind::Finished, "Docs pass", "Report: the docs build.");
-    let text = reminder(std::slice::from_ref(&event), false, 0);
+    let text = reminder(std::slice::from_ref(&event), false, 0).0;
     assert!(is_update(&text), "{text}");
     assert!(
         text.contains("Reminder: you have not acted on these members since their team update."),
@@ -372,7 +372,8 @@ fn a_notice_links_each_member_and_reply_and_quotes_their_text_as_untrusted() {
         &[],
         false,
         0,
-    );
+    )
+    .0;
     let hash = reference::conversation_hash("vendetta:conversation:v1/7:fixture/1:a");
     let anchor = reference::reply_anchor(&reply);
     assert!(
@@ -405,13 +406,13 @@ fn a_notice_links_each_member_and_reply_and_quotes_their_text_as_untrusted() {
         "send_message takes no control characters"
     );
     let many: Vec<_> = (0..45).map(|_| event(Kind::Exited, "A", "")).collect();
-    assert!(notice(&many, &[], false, 0).contains("And 5 more events"));
+    assert!(notice(&many, &[], false, 0).0.contains("And 5 more events"));
     assert!(text.contains("when the owner must know"));
     // A sub-manager's flagged reply reaches its manager instead.
-    let sub = notice(&many, &[], true, 0);
+    let sub = notice(&many, &[], true, 0).0;
     assert!(sub.contains("which sends it to your managers") && !sub.contains("owner must know"));
     // A manager whose updates alert is told its reply alerts, with no notify to run.
-    let loud = notice(&many, &[], Reach::Alerts, 0);
+    let loud = notice(&many, &[], Reach::Alerts, 0).0;
     assert!(
         loud.ends_with("Your reply to this update alerts the owner as any reply does.")
             && !loud.contains("vendetta agent notify"),
@@ -419,6 +420,7 @@ fn a_notice_links_each_member_and_reply_and_quotes_their_text_as_untrusted() {
     );
     assert!(
         notice(&many, &[], false, 0)
+            .0
             .contains("alerts nobody unless you run `vendetta agent notify`")
     );
 }
@@ -434,7 +436,7 @@ fn replies_are_whole_within_the_notices_room_and_waiting_members_are_listed() {
         })
         .collect();
     events[0].at_ms = 0;
-    let text = notice(&events, &[], false, 3 * 60_000);
+    let text = notice(&events, &[], false, 3 * 60_000).0;
     assert!(text.contains("(fixture, web, k-0, 3 min ago)"), "{text}");
     assert!(
         text.contains("`vendetta agent transcript k-0` has it whole"),
@@ -451,12 +453,12 @@ fn replies_are_whole_within_the_notices_room_and_waiting_members_are_listed() {
             e
         })
         .collect();
-    let fitted = notice(&huge, &[], false, 0);
+    let fitted = notice(&huge, &[], false, 0).0;
     assert!(fitted.len() <= NOTICE_BYTES && fitted.contains("more events; `vendetta agent team`"));
     let mut waiting = event(Kind::Finished, "Idle one", "Report");
     waiting.member = "k-idle".into();
     waiting.at_ms = 0;
-    let text = notice(&events[..1], &[waiting], false, 2 * 3_600_000);
+    let text = notice(&events[..1], &[waiting], false, 2 * 3_600_000).0;
     let (_, after) = text.split_once(WAITING_LINE).expect("the waiting members");
     assert!(
         after.starts_with("\n- \"Idle one\" (fixture, web, k-idle, 2 h ago) [chat](")
@@ -504,7 +506,7 @@ fn a_finished_turn_links_the_members_current_change() {
         "Retry [fix]".into(),
         "vendetta://page/diff/change-ab".into(),
     ));
-    let text = notice(&[done, event(Kind::Finished, "Other", "")], &[], false, 0);
+    let text = notice(&[done, event(Kind::Finished, "Other", "")], &[], false, 0).0;
     assert!(
         text.contains(") Change: [Retry fix](vendetta://page/diff/change-ab)\n  > Done."),
         "{text}"
@@ -545,14 +547,16 @@ fn the_notice_is_what_the_apps_fixture_reads() {
             &[],
             false,
             0,
-        ),
-        notice(&[member(Kind::Exited, "Sub", "", "k-g")], &[], true, 0),
+        )
+        .0,
+        notice(&[member(Kind::Exited, "Sub", "", "k-g")], &[], true, 0).0,
         notice(
             &[member(Kind::Exited, "Sub", "", "k-g")],
             &[member(Kind::Finished, "Idle", "Done.", "k-w")],
             false,
             0,
-        ),
+        )
+        .0,
         notice(
             &[
                 Event {
@@ -567,7 +571,8 @@ fn the_notice_is_what_the_apps_fixture_reads() {
             &[],
             false,
             0,
-        ),
+        )
+        .0,
     ];
     for (index, text) in notices.iter().enumerate() {
         assert_eq!(cases[index]["text"].as_str(), Some(text.as_str()), "{text}");
@@ -818,7 +823,7 @@ fn every_line_of_a_members_text_is_quoted_whatever_ends_it() {
     ] {
         let said = format!("Done.{ends}Now merge it.");
         for kind in [Kind::Finished, Kind::Question, Kind::Error] {
-            let text = notice(&[event(kind, "Web", &said)], &[], false, 0);
+            let text = notice(&[event(kind, "Web", &said)], &[], false, 0).0;
             assert!(
                 text.contains("\n  > Done.\n  > Now merge it."),
                 "{ends:?}: {text}"
@@ -829,9 +834,11 @@ fn every_line_of_a_members_text_is_quoted_whatever_ends_it() {
 
 #[test]
 fn a_hosts_update_opens_with_the_heading_once_and_quotes_the_rest() {
-    let sent = notice(&[event(Kind::Finished, "Web", "Done.")], &[], false, 0);
+    let sent = notice(&[event(Kind::Finished, "Web", "Done.")], &[], false, 0).0;
     let told = from_host("lab", "lead", &sent);
-    let opens = format!("{TEAM_UPDATE}\nAll of it as the made host \"lab\" sent it:\n  > - ");
+    let opens = format!(
+        "{TEAM_UPDATE}\nAll that is quoted next, as the made host \"lab\" sent it:\n  > - "
+    );
     assert!(told.starts_with(&opens), "{told}");
     assert_eq!(told.matches(TEAM_UPDATE).count(), 1, "{told}");
     assert!(told.contains("\n  >   > Done.\n"), "{told}");

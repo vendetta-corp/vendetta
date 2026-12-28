@@ -117,8 +117,13 @@ impl agents::Handle for Control {
         Control::tell_master(self, text, own)
     }
 
-    fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
-        Control::tell_team_update(self, manager, text)
+    fn tell_team_update(
+        &mut self,
+        manager: &str,
+        text: &str,
+        about: &[vendetta_agents::agents::relay::About],
+    ) -> Option<String> {
+        Control::tell_team_update(self, manager, text, about)
     }
 
     fn tell_elsewhere(
