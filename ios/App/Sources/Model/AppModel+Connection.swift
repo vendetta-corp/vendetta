@@ -797,8 +797,9 @@ extension AppModel {
         scheduleSave()
     }
 
-    /// The longest a change waits to be saved while others keep coming, in seconds.
-    nonisolated(unsafe) static var saveLimit = 5.0
+    /// The longest a change waits to be saved while others keep coming, in seconds. The server sends again what was
+    /// not saved, so it is as long as the disk is spared (PERFORMANCE.md).
+    nonisolated(unsafe) static var saveLimit = 15.0
 
     /// Saves what the server sent once it pauses, or `saveLimit` after the first change not saved yet.
     /// The owner's own messages are on disk before (`keep`): the server can't send those again.
