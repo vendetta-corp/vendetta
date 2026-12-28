@@ -100,7 +100,7 @@ impl State {
 }
 
 /// An agent the worker found in a pane, as panes carry it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
     pub provider: ProviderId,
     pub title: String,

@@ -95,18 +95,15 @@ impl Dialog {
                     .and_then(|()| crate::sandboxes_ui::host_cwd(&self.cwd))
                 {
                     Ok(()) => {
-                        let (sender, receiver) = mpsc::channel();
                         let terminals = terminals.clone();
                         let name = self.name.clone();
                         let cwd = self.cwd.clone();
                         self.dispatched = true;
-                        self.receiver = Some(receiver);
-                        std::thread::spawn(move || {
-                            let result = terminals
+                        self.receiver = Some(crate::background(move || {
+                            terminals
                                 .create_session(&name, &cwd)
-                                .map_err(|error| error.to_string());
-                            let _ = sender.send(result);
-                        });
+                                .map_err(|error| error.to_string())
+                        }));
                     }
                     Err(error) => {
                         self.error = error.to_string();

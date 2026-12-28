@@ -194,7 +194,7 @@ impl Record {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(rename = "SchedulesSnapshot")]
 pub struct Snapshot {
     pub records: Vec<Record>,
@@ -204,7 +204,7 @@ pub struct Snapshot {
 }
 
 /// A past occurrence, for display.
-#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(rename = "ScheduleRun")]
 pub struct Run {
     pub id: String,

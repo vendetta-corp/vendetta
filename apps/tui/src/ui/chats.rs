@@ -10,6 +10,7 @@ impl App {
         if self.chats.is_none() {
             self.chats = Some(self.new_chats());
         }
+        self.name_chats_worker();
         self.chats_shown = true;
     }
 
@@ -473,7 +474,6 @@ impl App {
                     self.chats = Some(back);
                 }
                 self.show_chats();
-                self.name_chats_worker();
                 if let Some(chats) = self.chats.as_mut() {
                     chats.heading_to(host);
                 }

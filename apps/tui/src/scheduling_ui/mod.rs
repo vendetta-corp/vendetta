@@ -146,15 +146,13 @@ impl Manager {
                     | Command::Update(_)
             )
         });
-        let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
         self.message = "Working…".into();
         self.failed = false;
-        std::thread::spawn(move || {
-            let result = tool(command, expected.as_ref())
-                .and_then(|(method, params)| crate::server::shared(&socket)?.call(method, params));
-            let _ = tx.send(result.map_err(|e| format!("{e:#}")));
-        });
+        self.pending = Some(crate::background(move || {
+            tool(command, expected.as_ref())
+                .and_then(|(method, params)| crate::server::shared(&socket)?.call(method, params))
+                .map_err(|e| format!("{e:#}"))
+        }));
     }
 
     fn select(&mut self, record: &Record) {

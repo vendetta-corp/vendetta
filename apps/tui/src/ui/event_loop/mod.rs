@@ -7,7 +7,7 @@ pub(in crate::ui) use preview::Unfit;
 
 use super::*;
 use preview::{
-    frame_wait, large_icon_requests, load_file_open, load_hide_exited, put_back_fit,
+    Frames, frame_wait, large_icon_requests, load_file_open, load_hide_exited, put_back_fit,
     remember_font_ranges, save_file_open, start_icons, update_preview,
 };
 use worker::{Background, Origin, origin_project};
@@ -49,6 +49,7 @@ pub fn run(
         config.large_icons,
         wake_sender.clone(),
     );
+    crate::wake_after_background(wake_sender.clone());
     let mut app = App::new(config);
     app.reread = bg.reread.clone();
     app.viewport = viewport.clone();
@@ -95,6 +96,7 @@ pub fn run(
         let mut events = event::EventStream::new();
         // The second Escape of an Alt+Esc split by `escapes`.
         let mut pending: Option<Event> = None;
+        let mut frames = Frames::new(Instant::now());
         let mut event_context = std::task::Context::from_waker(&waker);
         // Leaves the chooser for `target`; with `exit_on_jump` off, shows it
         // and stays, and only Abort (`abort`) closes the chooser.
@@ -137,7 +139,9 @@ pub fn run(
             if let Some(chats) = app.chats.as_mut() {
                 chats.set_here(here);
                 chats.set_in_front(app.presence.in_front());
-                chats.poll();
+                if chats.poll() {
+                    frames.new_to_show();
+                }
                 // A plugin's chat menu item asked to show its page.
                 if let Some((plugin, page)) = chats.take_follow() {
                     app.open_plugin_page(&plugin, &page, &terminals);
@@ -255,6 +259,11 @@ pub fn run(
                 while let Ok(schedules) = bg.schedules.try_recv() {
                     match schedules {
                         Ok((observed_at, snapshot)) => {
+                            // Read every second, and mostly as it was.
+                            let same = app.worker_error.is_none()
+                                && app.scheduler_running == snapshot.running
+                                && app.schedules == snapshot.records
+                                && app.schedule_runs == snapshot.runs;
                             app.schedules = snapshot.records;
                             app.schedule_runs = snapshot.runs;
                             app.scheduler_running = snapshot.running;
@@ -263,15 +272,23 @@ pub fn run(
                             }
                             app.worker_error = None;
                             // Not before the panes, read well or not: the tree shows whole.
-                            if !app.reading {
+                            if !same {
+                                frames.new_to_show();
+                            }
+                            if !same && !app.reading {
                                 app.rebuild();
                             }
                         }
-                        Err(error) => app.worker_error = Some(error),
+                        Err(error) => {
+                            if app.worker_error.as_ref() != Some(&error) {
+                                frames.new_to_show();
+                            }
+                            app.worker_error = Some(error);
+                        }
                     }
                 }
                 while let Ok(result) = bg.panes.try_recv() {
-                    app.reading = false;
+                    let first = std::mem::take(&mut app.reading);
                     match result {
                         // Asked before a change this chooser made: the next is newer.
                         Ok((.., asked)) if app.stale_read(asked) => {}
@@ -359,7 +376,13 @@ pub fn run(
                             }
                             app.reveal_launched();
                         }
-                        Err(error) => app.error = error,
+                        Err(error) => {
+                            app.error = error;
+                            // The schedules that came first waited for the panes.
+                            if first {
+                                app.rebuild();
+                            }
+                        }
                     }
                 }
             }
@@ -391,7 +414,12 @@ pub fn run(
                     screen.edited(edited);
                 }
             }
-            terminal.draw(|f| app.draw(f))?;
+            if captured.new {
+                frames.new_to_show();
+            }
+            if frames.due(Instant::now()) {
+                terminal.draw(|f| app.draw(f))?;
+            }
             // A chat that frame showed first is read, and drawn so.
             if app.chats.as_mut().is_some_and(|chats| chats.look(false)) {
                 terminal.draw(|f| app.draw(f))?;
@@ -416,11 +444,14 @@ pub fn run(
                     std::task::Poll::Ready(Some(event)) => event?,
                     std::task::Poll::Ready(None) => return Ok(None),
                     std::task::Poll::Pending => {
-                        let _ = wake_receiver.recv_timeout(wait);
+                        if wake_receiver.recv_timeout(wait).is_ok() {
+                            frames.new_to_show();
+                        }
                         continue;
                     }
                 },
             };
+            frames.used(Instant::now());
             // A pane typed into gets Alt+Esc as it came.
             let event = if app.interaction.is_some() {
                 event

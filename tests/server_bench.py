@@ -791,6 +791,35 @@ def transcribe_bench(control, root, n=10):
           f'max {times[-1]:7.1f}  {str(data["last"])[:120]}')
 
 
+def chooser_idle(binary, root, env, seconds):
+    """What an open chooser costs while nothing changes, its preview on a still pane. Read once a key's ten seconds are over: until then it draws every pass."""
+    tmux = ['tmux', '-S', str(root / 'tmux.sock')]
+    config = root / 'chooser.toml'
+    config.write_text('icons = "text"\n' + owned_worker.tmux_table(root / 'tmux.sock') + '[tui]\nview = "all"\n'
+                      + owned_worker.TREE_LAYOUT)
+    pane, pid = subprocess.check_output(
+        [*tmux, 'new-session', '-d', '-s', 'zz-chooser', '-x', '200', '-y', '50', '-P', '-F', '#{pane_id} #{pane_pid}',
+         f'exec {binary.with_name("vendetta-tui")} --socket {root / "tmux.sock"} --config {config}',
+         ';', 'set-option', '-w', '-t', '=zz-chooser:', 'remain-on-exit', 'on'],
+        env=env, text=True).split()
+
+    def screen():
+        return subprocess.check_output([*tmux, 'capture-pane', '-p', '-t', pane], env=env, text=True)
+
+    def shows(text):  # An exited chooser leaves its last words in the pane.
+        wait_for(lambda: text in screen(), lambda: f'the chooser shows no {text}:\n{screen()}')
+    shows('proj0')
+    for key_name in ('Home', 'Down'):
+        subprocess.run([*tmux, 'send-keys', '-t', pane, key_name], env=env, check=True)
+    shows('Preview')
+    time.sleep(12)  # sleep-ok: the ten seconds after a key are what must pass
+    before, began = cpu(int(pid)), time.monotonic()
+    time.sleep(seconds)  # sleep-ok: the window the CPU is measured over
+    used = 100 * (cpu(int(pid)) - before) / (time.monotonic() - began)
+    subprocess.run([*tmux, 'kill-session', '-t', '=zz-chooser'], env=env, check=True)
+    print(f'chooser CPU idle: {used:.2f}% of a core')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('bin', type=Path, nargs='?')
@@ -1535,6 +1564,8 @@ def bench(args, env, root, state, agents, claudes, projects, plugin, port, worke
         memory_line(f'{args.settle} s after the load', worker.pid)
         if args.heap:
             heap_report(control, args.heap.with_suffix('.settled.json'))
+    # Last: what the worker holds for one more client is in no other figure.
+    chooser_idle(plugin, root, env, args.seconds)
     control.close()
 
 
