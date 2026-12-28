@@ -34,6 +34,9 @@ const MAX_ENDED_READ: usize = 256;
 pub(super) struct Chats {
     /// What the transport was last told.
     told: Option<Vec<Chat>>,
+    /// Until when what it was told stands, unless the state, the agents or the
+    /// history changes first ([`Router::chats_changed`]).
+    pub(super) stands: Option<Instant>,
     /// Mutes made here, by conversation, until listings agree.
     made: HashMap<String, (bool, Instant)>,
     /// Keeps made here, by conversation, until listings agree.
@@ -214,6 +217,14 @@ impl Router {
     /// flags from `agents`, exited ones' from history. A failed history read
     /// changes nothing this time.
     pub(super) fn sync_chats(&mut self, agents: &[Agent]) {
+        if self
+            .chats
+            .stands
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return;
+        }
+        self.chats.stands = None;
         let exited = if self
             .state
             .topics
@@ -338,10 +349,26 @@ impl Router {
         for made in [&mut self.chats.made, &mut self.chats.kept] {
             made.retain(|_, (_, at)| now.duration_since(*at) < MUTE_SETTLE);
         }
-        if self.chats.told.as_ref() != Some(&chats) && self.commit_or_skip() {
+        if self.chats.told.as_ref() != Some(&chats) {
+            if !self.commit_or_skip() {
+                return;
+            }
             self.transport.unrecorded().set_chats(&chats);
             self.chats.told = Some(chats);
         }
+        // A flag made here settles by time, and a read may be left over.
+        let unsettled = !self.chats.made.is_empty()
+            || !self.chats.kept.is_empty()
+            || !self.chats.unread.is_empty();
+        if !unsettled && self.listings_held() {
+            let again = self.chats.ended.values().map(|(_, again)| *again).min();
+            self.chats.stands = Some(again.unwrap_or(now + ENDED_RECHECK));
+        }
+    }
+
+    /// Something [`Self::sync_chats`] reads changed.
+    pub(super) fn chats_changed(&mut self) {
+        self.chats.stands = None;
     }
 
     /// Each chat's early keys as the worker lists them, from the history too
@@ -600,6 +627,7 @@ impl Router {
             Flag::Keep => &mut self.chats.kept,
         };
         made.insert(key, (on, Instant::now()));
+        self.chats_changed();
         if let Ok(agents) = self.discover_observed() {
             self.sync_chats(&agents);
         }

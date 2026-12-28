@@ -644,3 +644,91 @@ fn an_alert_of_a_worker_that_was_away_is_told_once() {
     assert_eq!(read(vec![], &[]), 2);
     assert_eq!(read(vec![alert(2)], &["mac"]), 3);
 }
+
+/// What the chats show is worked out again for a change, never for a tick alone: a
+/// router with thousands of chats does nothing for each while nothing happens.
+#[test]
+fn chats_are_worked_out_again_only_as_something_they_show_changes() {
+    use vendetta_protocol::Event;
+    let (_directory, harness, mut router) = fixture("idle");
+    let mut other = agent("idle");
+    for (field, value) in [
+        ("id", "live-b"),
+        ("conversation_key", "conversation-b"),
+        ("process_key", "process-b"),
+        ("session_id", "session-b"),
+        ("pane", "%2"),
+    ] {
+        other[field] = json!(value);
+    }
+    harness.lock().agents.push(other);
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let shown = |key: &str| {
+        let harness = harness.lock();
+        let chats = harness.chats.as_ref().unwrap().iter();
+        chats
+            .clone()
+            .find(|chat| chat.conversation_key == key)
+            .cloned()
+            .unwrap()
+    };
+    let settle = |router: &mut Router| {
+        for _ in 0..5 {
+            router.tick().unwrap();
+        }
+        router.chats.stands.expect("nothing is left to work out")
+    };
+    let stood = settle(&mut router);
+    assert_eq!(settle(&mut router), stood, "worked out by a quiet tick");
+    // An event that changed no agent is no reason either.
+    inbox.push(Event::Agents);
+    assert_eq!(settle(&mut router), stood, "worked out for the same agents");
+
+    // A live agent's listing.
+    harness.lock().agents[0]["muted"] = json!(true);
+    inbox.push(Event::Agents);
+    router.tick().unwrap();
+    assert!(shown("conversation-a").muted);
+
+    // An exited one's history, as it goes and as it changes since.
+    let entry = json!({"id": "h", "provider": "omp", "conversation_key": "conversation-b",
+        "process_key": "process-b", "session_id": "session-b", "project": "project",
+        "title": "Worker", "state": "exited", "updated_ms": 1});
+    harness.lock().agents.pop();
+    harness.lock().history = vec![entry.clone()];
+    inbox.push(Event::Agents);
+    inbox.push(Event::History);
+    settle(&mut router);
+    assert!(!shown("conversation-b").kept);
+    let mut kept = entry;
+    kept["kept"] = json!(true);
+    harness.lock().history = vec![kept];
+    inbox.push(Event::History);
+    router.tick().unwrap();
+    assert!(shown("conversation-b").kept);
+    settle(&mut router);
+
+    // The state itself: a chat that is gone is not told of again.
+    let gone = router
+        .state
+        .topics
+        .iter()
+        .position(|topic| topic.conversation_key == "conversation-b")
+        .unwrap();
+    router.state.topics[gone].deleted = true;
+    router.save().unwrap();
+    router.tick().unwrap();
+    let told = harness.lock().chats.clone().unwrap();
+    assert!(
+        told.iter()
+            .all(|it| it.conversation_key != "conversation-b")
+    );
+
+    // A flag set in a chat shows at once, and is watched until the listing has it.
+    let chat = shown("conversation-a").destination;
+    let (flag, off) = (crate::router::chats::Flag::Mute, false);
+    router.flag_command(&chat, flag, off).unwrap();
+    assert!(!shown("conversation-a").muted);
+    assert!(router.chats.stands.is_none(), "it settles by time");
+}

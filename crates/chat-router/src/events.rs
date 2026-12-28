@@ -190,6 +190,7 @@ impl Router {
                     self.observed.deletions_settled = false;
                     self.observed.history = None;
                     self.observed.waiting = None;
+                    self.chats.stands = None;
                 }
                 Event::Tasks
                 | Event::Schedules
@@ -473,6 +474,9 @@ impl Router {
             .previous
             .take()
             .or_else(|| self.observed.agents.clone());
+        if previous.as_deref() != Some(agents) {
+            self.chats_changed();
+        }
         if let Some(previous) = previous {
             for agent in agents.iter().filter(|agent| !previous.contains(agent)) {
                 self.silent.alive(&agent.process_key);
@@ -490,6 +494,11 @@ impl Router {
         if self.observed.inbox.is_some() {
             self.observed.agents = Some(agents.to_vec());
         }
+    }
+
+    /// Whether what was listed is held, so an event says when it changes.
+    pub(super) fn listings_held(&self) -> bool {
+        self.observed.agents.is_some() && self.observed.waiting.is_some()
     }
 
     /// Whether this agent's reads must run: always without events.
@@ -596,6 +605,7 @@ impl Router {
     /// They changed by a call made here.
     pub(super) fn reread_waiting_deletions(&mut self) {
         self.observed.waiting = None;
+        self.chats_changed();
     }
 
     pub(super) fn deletions_due(&mut self) -> bool {
