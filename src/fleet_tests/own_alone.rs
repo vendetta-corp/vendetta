@@ -218,13 +218,13 @@ fn a_manager_on_another_computer_stays_when_a_workers_own_app_changes_the_others
     assert_eq!(managers(), both);
     let removed = set(&[]);
     assert_eq!(removed["removed"], json!([here]), "{removed}");
-    assert_eq!(managers(), [there.clone()]);
+    assert_eq!(managers(), std::slice::from_ref(&there));
 
     // Out of every team it shows; then, as it shows none, nothing more.
     set(&[&here]);
     let release = || app.call("release_agents", json!({"agents": [member]}));
     assert_eq!(release().unwrap()["released"], json!([member]));
-    assert_eq!(managers(), [there.clone()]);
+    assert_eq!(managers(), std::slice::from_ref(&there));
     assert_eq!(release().unwrap()["released"], json!([]));
     assert_eq!(managers(), [there]);
 
