@@ -338,6 +338,7 @@ impl Connection for Session {
         coordinator.pipe_ready.notify_all();
         coordinator.router.remove(&id, &link);
         coordinator.joined.left(&id, &link);
+        coordinator.auto.left(&id, session);
         coordinator.proxy_targets.changed();
         // And again: its agents and project files left the fleet.
         for event in [
@@ -396,6 +397,7 @@ impl At {
                     super::app::list_told(coordinator, &list);
                 }
             }
+            Own::Harnesses { harnesses } => coordinator.auto.told(id, self.session, harnesses),
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),
             Own::Reads { reads } => {
                 if let Err(error) = super::plugins::take_reads(&reads) {

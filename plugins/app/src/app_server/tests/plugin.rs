@@ -218,6 +218,8 @@ impl Plugin {
             coordinator: false,
         };
         let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
+        // Chats of every worker, as the coordinator's app has.
+        hub.lock().own_alone = false;
         let transport_hub = hub.clone();
         let url = public_url.clone();
         let runtime = crate::Runtime::start(

@@ -9,6 +9,7 @@
 mod agents;
 mod app_delete;
 mod app_relay;
+mod auto;
 mod cards;
 mod chat_log;
 mod close_elsewhere;
@@ -37,6 +38,7 @@ mod model_choice;
 mod notes;
 mod odd_answers;
 mod one_call;
+mod own_alone;
 mod partial_history;
 mod person_notes;
 mod project_files;

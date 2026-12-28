@@ -183,7 +183,7 @@ enum MockFleet {
         switch frame["type"].string {
         case "welcome", "snapshot":
             if ProcessInfo.processInfo.environment["MUX_FLEET_UNLISTED"] != "1" { fields["workers"] = workers(own: direct || pairedWorker) }
-            if direct || pairedWorker { fields["self_worker"] = worker["id"] }
+            if direct || pairedWorker { (fields["self_worker"], fields["coordinator_web"]) = (worker["id"], "https://web.example") }
             if let topics = fields["topics"]?.array { fields["topics"] = .array(topics.map { named($0, direct: direct) }) }
         case "topic":
             if let topic = fields["topic"] { fields["topic"] = named(topic, direct: direct) }

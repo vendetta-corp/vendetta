@@ -136,7 +136,8 @@ impl App {
         self.show_chats();
         let chats = self.chats.as_mut().expect("shown");
         if !chats.open_conversation(&key) {
-            self.notice = "Its chat opens as soon as the app lists it.".into();
+            let listed_soon = || "Its chat opens as soon as the app lists it.".into();
+            self.notice = chats.sought_elsewhere().unwrap_or_else(listed_soon);
         }
     }
 

@@ -30,8 +30,10 @@ impl App {
     }
 
     pub(crate) fn with_hub(hub: Arc<Hub>, stop: Arc<AtomicBool>) -> Self {
+        let own_alone = hub.lock().own_alone;
         Self {
             hub,
+            own_alone,
             stop,
             inbox: None,
             pages: pages_directory(),
@@ -570,6 +572,7 @@ impl Transport for App {
             // Messages live in the hub's memory; the apps read history from transcripts.
             shows_from_memory: true,
             away_from_worker: crate::app_server::coordinator::own_app(),
+            own_alone: self.own_alone,
             ..Capabilities::default()
         }
     }

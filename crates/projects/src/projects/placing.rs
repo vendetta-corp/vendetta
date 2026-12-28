@@ -18,7 +18,7 @@ use std::{
 use vendetta_people::hosts::runs;
 use vendetta_protocol::rpc::{
     hosts::RunKind,
-    projects::{CheckoutState, HOST, PlaceChoice, ProjectRecord, refusals},
+    projects::{AUTO, CheckoutState, HOST, PlaceChoice, ProjectRecord, refusals},
 };
 
 /// How long a remote has to answer `ls-remote` before a clone.
@@ -166,10 +166,32 @@ impl Known {
     }
 }
 
+/// Refuses the place `auto` where something from before has that name.
+pub fn taken(what: &str) -> Result<()> {
+    bail!(
+        "{}: a {what} is called {AUTO}, which stands for any computer; rename it",
+        refusals::PLACE_UNKNOWN
+    )
+}
+
+/// Refuses the place `auto` while a computer or a sandbox here has that name:
+/// an agent meant for it never starts on another.
+pub fn auto_is_free() -> Result<()> {
+    let computers = super::registry::fleet_places();
+    if computers.iter().any(|place| place.place == AUTO) || super::registry::me() == AUTO {
+        return taken("computer");
+    }
+    if Known::read().sandboxes.iter().any(|name| name == AUTO) {
+        return taken("sandbox");
+    }
+    Ok(())
+}
+
 /// The place a project's own container would be: its name, folded as a
 /// sandbox project's is.
 fn own_container(record: &ProjectRecord) -> Option<String> {
-    vendetta_protocol::sandbox_name(&record.name)
+    // `auto` is no place's name.
+    vendetta_protocol::sandbox_name(&record.name).filter(|name| name != AUTO)
 }
 
 fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
@@ -374,6 +396,15 @@ pub fn default_place(record: &ProjectRecord, known: &Known) -> String {
     if refuses { HOST } else { place }.to_owned()
 }
 
+/// Where Auto starts `record` without a coordinator to pick: on this computer,
+/// a project that lives in a sandbox alone in its own.
+fn auto_here(record: &ProjectRecord, known: &Known) -> String {
+    if record.id.starts_with("git:") || present(record, HOST).is_some() {
+        return HOST.to_owned();
+    }
+    default_place(record, known)
+}
+
 /// Every place `record` could start on, as `list_projects` offers them.
 pub fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
     let sandboxes = &known.sandboxes;
@@ -529,6 +560,15 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
     let sub = subdir(args["subdir"].as_str())?.map(str::to_owned);
     let on_host = args["host"].as_str().map(str::to_owned);
     let check = args["check_only"] == true;
+    let picked = args["picked"] == true;
+    if place.as_deref() == Some(AUTO) {
+        auto_is_free()?;
+    }
+    let place = match place.as_deref() {
+        // This computer, which a chat or a folder names by itself.
+        Some(AUTO) if id.is_empty() => Some(HOST.to_owned()),
+        _ => place,
+    };
     if let Some(map) = args.as_object_mut() {
         for field in ["project_id", "place", "subdir", "host"] {
             map.remove(field);
@@ -566,7 +606,9 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
         .ok_or_else(|| refused(refusals::UNKNOWN, format!("no project has the id {id}")))?;
     if record.chats {
         ensure!(
-            place.as_deref().is_none_or(|place| place == HOST),
+            place
+                .as_deref()
+                .is_none_or(|place| [HOST, AUTO].contains(&place)),
             "{}: Chats runs on this worker",
             refusals::PLACE_UNKNOWN
         );
@@ -580,7 +622,11 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
         });
     }
     let known = Known::read();
-    let place = place.unwrap_or_else(|| default_place(&record, &known));
+    let place = match place {
+        Some(place) if place == AUTO => auto_here(&record, &known),
+        Some(place) => place,
+        None => default_place(&record, &known),
+    };
     let decision = decide(&record, &place, &known).and_then(|decision| {
         let Some(on_host) = &on_host else {
             return Ok(decision);
@@ -662,6 +708,10 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
                 into.display(),
                 record.name
             );
+            // Auto asks the next computer before anything is saved here.
+            if check && picked {
+                reachable(&url)?;
+            }
             if check {
                 return Ok(Placed::Answer(
                     json!({"checked": true, "place": place, "clone": clone}),

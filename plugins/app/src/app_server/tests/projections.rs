@@ -592,6 +592,7 @@ fn a_link_opens_one_of_the_files_copies_the_same_each_time() {
         (method == "list_history").then(|| Ok(json!({"entries": []})))
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    fixture.hub.lock().own_alone = false;
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let mut keys = vec![own.clone(), away.clone()];
     keys.extend((0..6).map(|at| vendetta_protocol::sandbox_key(&format!("s{at}"), &own).unwrap()));
