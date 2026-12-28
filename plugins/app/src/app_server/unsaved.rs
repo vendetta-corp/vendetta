@@ -73,7 +73,11 @@ fn ask(shared: &Shared, chats: Vec<Unlogged>) {
         let boxed = sandbox_identity(on_its_worker(&chat.key)).is_some();
         places.entry((worker, boxed)).or_default().push(chat);
     }
-    for asked in places.values().flat_map(|chats| chats.chunks(ASKED)) {
+    let places = places.iter().flat_map(|((worker, boxed), chats)| {
+        let on_worker = worker.is_some() && !boxed;
+        chats.chunks(ASKED).map(move |asked| (on_worker, asked))
+    });
+    for (on_worker, asked) in places {
         if shared.stop.load(Ordering::Acquire) {
             return;
         }
@@ -94,7 +98,8 @@ fn ask(shared: &Shared, chats: Vec<Unlogged>) {
                 Ok((there, _)) if there.contains(&chat.key) => TopicHistory::Unsaved,
                 Ok((_, true)) => TopicHistory::Missing,
                 // Not all could be asked: what is known of it stays.
-                _ if chat.says == TopicHistory::Missing => continue,
+                _ if matches!(chat.says, TopicHistory::Missing | TopicHistory::Unsaved) => continue,
+                _ if on_worker => TopicHistory::Away,
                 _ => TopicHistory::Unsaved,
             };
             state.history_says(&chat.topic, Some(says));

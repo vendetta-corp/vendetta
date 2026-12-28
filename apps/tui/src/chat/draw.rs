@@ -913,6 +913,14 @@ impl ChatView {
                 "This chat's history isn't saved yet",
                 Style::default().fg(YELLOW),
             )),
+            TopicHistory::Away => {
+                let name = topic.worker.as_ref().map(|worker| worker.name.as_str());
+                let name = name.unwrap_or("its computer");
+                Some(Line::styled(
+                    format!("This chat's history can't be known while {name} is away"),
+                    Style::default().fg(YELLOW),
+                ))
+            }
             TopicHistory::Missing => Some(Line::styled(
                 "History not found",
                 Style::default().fg(YELLOW),

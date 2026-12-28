@@ -727,11 +727,6 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      */
     func keepSend(clientId: String, frame: String)  -> KitReport
     
-    /**
-     * What is held, for a hello's `known` (`Chat::known_keys`).
-     */
-    func knownKeys()  -> [String]
-    
     func loadChat(key: String, json: String)  -> Bool
     
     func loadMeta(json: String)  -> Bool
@@ -1261,16 +1256,6 @@ open func keepSend(clientId: String, frame: String) -> KitReport  {
     uniffi_vendetta_kit_fn_method_chatengine_keep_send(self.uniffiClonePointer(),
         FfiConverterString.lower(clientId),
         FfiConverterString.lower(frame),$0
-    )
-})
-}
-    
-    /**
-     * What is held, for a hello's `known` (`Chat::known_keys`).
-     */
-open func knownKeys() -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_method_chatengine_known_keys(self.uniffiClonePointer(),$0
     )
 })
 }
@@ -2683,7 +2668,7 @@ public protocol KitLinkProtocol: AnyObject, Sendable {
     /**
      * A connection opened: its first frame, as JSON.
      */
-    func opened(epoch: String, seq: UInt64, known: [String], stream: Bool)  -> String
+    func opened(epoch: String, seq: UInt64, stream: Bool)  -> String
     
     func resync() 
     
@@ -2813,12 +2798,11 @@ open func nudged()  {try! rustCall() {
     /**
      * A connection opened: its first frame, as JSON.
      */
-open func opened(epoch: String, seq: UInt64, known: [String], stream: Bool) -> String  {
+open func opened(epoch: String, seq: UInt64, stream: Bool) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_kitlink_opened(self.uniffiClonePointer(),
         FfiConverterString.lower(epoch),
         FfiConverterUInt64.lower(seq),
-        FfiConverterSequenceString.lower(known),
         FfiConverterBool.lower(stream),$0
     )
 })
@@ -17866,8 +17850,8 @@ public struct KitTopic {
      */
     public var deletion: KitDeletionNote?
     /**
-     * "failed" while its history could not be read, "retrying" until it is read, "missing"
-     * when it is found nowhere, "unconnected" when the chat has no agent.
+     * "loading" until the server knows whether its messages are saved, "unsaved" where they are not
+     * yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unconnected" when the chat has no agent.
      */
     public var history: String?
     /**
@@ -17938,8 +17922,8 @@ public struct KitTopic {
          * What it says of its deletion that waits for its computer.
          */deletion: KitDeletionNote?, 
         /**
-         * "failed" while its history could not be read, "retrying" until it is read, "missing"
-         * when it is found nowhere, "unconnected" when the chat has no agent.
+         * "loading" until the server knows whether its messages are saved, "unsaved" where they are not
+         * yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unconnected" when the chat has no agent.
          */history: String?, 
         /**
          * Why its exited conversation can't continue.
@@ -34161,9 +34145,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_keep_send() != 46316) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_known_keys() != 22435) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_vendetta_kit_checksum_method_chatengine_load_chat() != 23874) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -34383,7 +34364,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_kitlink_nudged() != 43650) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_kitlink_opened() != 12901) {
+    if (uniffi_vendetta_kit_checksum_method_kitlink_opened() != 43057) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitlink_resync() != 52029) {

@@ -1094,13 +1094,15 @@ fn a_chat_the_log_lacks_says_whether_its_messages_may_still_come() {
     };
     says(0, json!("unsaved"));
     says(1, json!("missing"));
-    // Its computer does not answer, so it may have both.
-    says(2, json!("unsaved"));
+    // Their computer does not answer, so it may have both.
+    says(2, json!("away"));
+    says(3, json!("away"));
     says(4, json!("unsaved"));
     for logged in [5, 6] {
         says(logged, Value::Null);
     }
     fleet.lock().unwrap().hung.store(false, Ordering::Release);
+    says(2, json!("unsaved"));
     says(3, json!("missing"));
     // What is known of it stays while its computer is away again.
     fleet.lock().unwrap().hung.store(true, Ordering::Release);
@@ -1108,6 +1110,7 @@ fn a_chat_the_log_lacks_says_whether_its_messages_may_still_come() {
     wait_for("it is asked again", || {
         (app.worker.called("list_history").len() > asked + 4).then_some(())
     });
+    assert_eq!(app.history(2), json!("unsaved"));
     assert_eq!(app.history(3), json!("missing"));
 
     let mut held = fleet.lock().unwrap();

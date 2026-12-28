@@ -5,6 +5,7 @@
 //! |---|---|
 //! | is not listed yet | `loading` |
 //! | lacks it, and its conversation may still be read | `unsaved` |
+//! | lacks it, and its computer is away | `away` |
 //! | lacks it, and no worker has its conversation | `missing` |
 use super::*;
 use crate::app_server::Unlogged;

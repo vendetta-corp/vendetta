@@ -273,6 +273,9 @@ pub enum TopicHistory {
     Loading,
     /// The log does not have it yet; its conversation may still be read.
     Unsaved,
+    /// The log has nothing of it, and its computer (`Topic::worker`) is away: whether it has the
+    /// conversation can't be known until it is back.
+    Away,
     /// No worker has its conversation any more.
     Missing,
     /// The chat has no agent: the one started for it is gone, or was never joined to it.

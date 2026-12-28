@@ -392,11 +392,6 @@ int8_t uniffi_vendetta_kit_fn_method_chatengine_is_held(void*_Nonnull ptr, RustB
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_keep_send(void*_Nonnull ptr, RustBuffer client_id, RustBuffer frame, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_KNOWN_KEYS
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_KNOWN_KEYS
-RustBuffer uniffi_vendetta_kit_fn_method_chatengine_known_keys(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_CHAT
 int8_t uniffi_vendetta_kit_fn_method_chatengine_load_chat(void*_Nonnull ptr, RustBuffer key, RustBuffer json, RustCallStatus *_Nonnull out_status
@@ -845,7 +840,7 @@ void uniffi_vendetta_kit_fn_method_kitlink_nudged(void*_Nonnull ptr, RustCallSta
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLINK_OPENED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLINK_OPENED
-RustBuffer uniffi_vendetta_kit_fn_method_kitlink_opened(void*_Nonnull ptr, RustBuffer epoch, uint64_t seq, RustBuffer known, int8_t stream, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_method_kitlink_opened(void*_Nonnull ptr, RustBuffer epoch, uint64_t seq, int8_t stream, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLINK_RESYNC
@@ -5202,12 +5197,6 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_is_held(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_KEEP_SEND
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_KEEP_SEND
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_keep_send(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_KNOWN_KEYS
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_KNOWN_KEYS
-uint16_t uniffi_vendetta_kit_checksum_method_chatengine_known_keys(void
     
 );
 #endif

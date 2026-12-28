@@ -793,6 +793,10 @@ fn a_chat_without_its_agent_or_history_says_which_never_empty() {
     for (history, words) in [
         ("loading", "Loading history"),
         ("unsaved", "This chat's history isn't saved yet"),
+        (
+            "away",
+            "This chat's history can't be known while its computer is away",
+        ),
         ("missing", "History not found"),
         ("unconnected", "Not connected to its agent"),
     ] {

@@ -346,7 +346,7 @@ pub struct KitTopic {
     /// What it says of its deletion that waits for its computer.
     pub deletion: Option<KitDeletionNote>,
     /// "loading" until the server knows whether its messages are saved, "unsaved" where they are not
-    /// yet, "missing" when they are found nowhere, "unconnected" when the chat has no agent.
+    /// yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unconnected" when the chat has no agent.
     pub history: Option<String>,
     /// Why its exited conversation can't continue.
     pub ended: Option<String>,
@@ -435,6 +435,7 @@ fn topic(chat: &Chat, t: &Topic) -> KitTopic {
         history: t.history.map(|history| match history {
             wire::TopicHistory::Loading => "loading".to_owned(),
             wire::TopicHistory::Unsaved => "unsaved".to_owned(),
+            wire::TopicHistory::Away => "away".to_owned(),
             wire::TopicHistory::Missing => "missing".to_owned(),
             wire::TopicHistory::Unconnected => "unconnected".to_owned(),
         }),
