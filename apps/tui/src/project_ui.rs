@@ -31,6 +31,8 @@ pub struct Dialog {
     name: String,
     color: u32,
     place: String,
+    /// The place it was opened with.
+    set: String,
     field: usize,
     receiver: Option<mpsc::Receiver<Result<serde_json::Value, String>>>,
     error: String,
@@ -43,13 +45,15 @@ impl Dialog {
         sandboxes: &[crate::sandboxes_ui::Project],
     ) -> Self {
         let listed = crate::launch_ui::launch_project(&project, runs);
+        let place = listed.default_place.clone();
         let mut places = crate::launch_ui::on_hosts(listed, sandboxes).views();
         places.retain(|place| place.can_be_default);
         Self {
             places,
             name: project.record.name.clone(),
             color: project.record.color % COLORS,
-            place: project.record.default_place.clone(),
+            set: place.clone(),
+            place,
             project,
             field: 0,
             receiver: None,
@@ -73,7 +77,7 @@ impl Dialog {
         if self.color != record.color % COLORS {
             value["color"] = self.color.into();
         }
-        if self.place != record.default_place {
+        if self.place != self.set {
             value["default_place"] = self.place.clone().into();
         }
         Ok((value.as_object().is_some_and(|fields| fields.len() > 1)).then_some(value))
@@ -343,6 +347,24 @@ mod tests {
     }
 
     /// A new run is asked for each time: never a default.
+    #[test]
+    fn auto_is_the_default_until_a_place_is_set_and_ends_that_again() {
+        let mut project = project();
+        project.auto = true;
+        let chosen = |project: &ListedProject, code| {
+            let mut dialog = Dialog::new(project.clone(), Vec::new(), &[]);
+            assert_eq!(dialog.arguments().unwrap(), None);
+            press(&mut dialog, KeyCode::Tab);
+            press(&mut dialog, KeyCode::Tab);
+            press(&mut dialog, code);
+            dialog.arguments().unwrap().unwrap()["default_place"].clone()
+        };
+        // This computer, the record's own default all along, is set by picking it.
+        assert_eq!(chosen(&project, KeyCode::Right), "host");
+        project.record.pinned = true;
+        assert_eq!(chosen(&project, KeyCode::Left), "auto");
+    }
+
     #[test]
     fn a_new_run_is_no_default_place() {
         let mut listed = project();

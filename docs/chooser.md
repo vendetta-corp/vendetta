@@ -40,8 +40,8 @@ A project is a repository: its checkouts and worktrees, here, in sandboxes, and 
 hosts, are one [project](projects.md). Its agents are listed beneath it whatever checkout
 or worktree each runs in. Each agent's row ends with its folder and branch, such as `~/projects/api · main`, where the row has room.
 
-**n** starts a new agent in the selected project; its **Place** (←/→) is the project's
-default place, or any other, each shown with its OS, tags, and checkout there
+**n** starts a new agent in the selected project; its **Place** (←/→) is Auto, where you have several
+computers, until you set the project's default place, which it then is, or any other, each shown with its OS, tags, and checkout there
 ([Managed agents](agents.md)). **New GitHub run** makes a [runner](hosts.md#github-actions) first, by
 the name you type or the project's; the name of a run already going puts the agent on it. The dialog
 shows the steps while it is made, and if that fails, why: **Enter** tries the same run again. Its **Login**, after the harness, picks the login it runs on,

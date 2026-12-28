@@ -2051,6 +2051,194 @@
     "project_id": "p1",
     "place": "acme"
    }
+  },
+  {
+   "name": "Auto by default: the computer picked takes its own login",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "auto",
+     "places": [
+      {
+       "place": "auto",
+       "kind": "host",
+       "os": "",
+       "tags": [],
+       "clonable": true
+      },
+      {
+       "place": "vm",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      }
+     ]
+    },
+    "login": {
+     "provider": "codex",
+     "source": "own"
+    }
+   },
+   "form": {
+    "sandbox": false,
+    "place": "auto",
+    "logins": null
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "auto"
+   }
+  },
+  {
+   "name": "Auto by default for Chats",
+   "ask": {
+    "project": {
+     "name": "Chats",
+     "record": "chats",
+     "chats": true,
+     "default_place": "auto",
+     "places": [
+      {
+       "place": "auto",
+       "kind": "host",
+       "os": "",
+       "tags": [],
+       "clonable": true
+      },
+      {
+       "place": "vm",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      }
+     ]
+    }
+   },
+   "form": {
+    "place": "auto"
+   },
+   "create": {
+    "project_id": "chats",
+    "place": "auto"
+   }
+  },
+  {
+   "name": "a computer picked over Auto",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "auto",
+     "places": [
+      {
+       "place": "auto",
+       "kind": "host",
+       "os": "",
+       "tags": [],
+       "clonable": true
+      },
+      {
+       "place": "vm",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      }
+     ]
+    },
+    "place": "vm"
+   },
+   "form": {
+    "place": "vm"
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "vm",
+    "login": {
+     "provider": "codex",
+     "source": "own"
+    }
+   }
+  },
+  {
+   "name": "Auto beside the computer the owner set",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "vm",
+     "places": [
+      {
+       "place": "auto",
+       "kind": "host",
+       "os": "",
+       "tags": [],
+       "clonable": true
+      },
+      {
+       "place": "vm",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      }
+     ]
+    }
+   },
+   "form": {
+    "place": "vm"
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "vm",
+    "login": {
+     "provider": "codex",
+     "source": "own"
+    }
+   }
+  },
+  {
+   "name": "Auto picked, and no longer offered",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "vm",
+     "places": [
+      {
+       "place": "vm",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      }
+     ]
+    },
+    "place": "auto"
+   },
+   "form": {
+    "place": "vm"
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "vm",
+    "login": {
+     "provider": "codex",
+     "source": "own"
+    }
+   }
   }
  ],
  "rows": [
@@ -2487,6 +2675,36 @@
    "row": {
     "no_pick": null,
     "no_start": null
+   }
+  },
+  {
+   "name": "Auto",
+   "project": {
+    "name": "shop",
+    "cwd": "/home/me/shop",
+    "record": "p1",
+    "default_place": "auto",
+    "places": [
+     {
+      "place": "auto",
+      "kind": "host",
+      "os": "",
+      "tags": [],
+      "clonable": true
+     },
+     {
+      "place": "vm",
+      "kind": "host",
+      "os": "linux",
+      "tags": [],
+      "checkout": "/home/me/shop",
+      "clonable": false
+     }
+    ]
+   },
+   "provider": "",
+   "row": {
+    "host": "Auto"
    }
   }
  ]

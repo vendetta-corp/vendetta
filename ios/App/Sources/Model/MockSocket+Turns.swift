@@ -268,7 +268,8 @@ extension MockSocket {
             let record = args["project_id"].string.flatMap { id in Self.records.first { $0.id == id } }
             if args["project_id"].string != nil && record == nil { return refuse("project_unknown: no project has that id") }
             if let record {
-                let named = args["place"].string ?? record.defaultPlace
+                let asked = args["place"].string ?? record.defaultPlace
+                let named = asked == "auto" && Self.autoPlaces ? "gpu-box" : asked
                 guard let place = record.places.first(where: { $0.place == named }) else {
                     return refuse("place_unknown: no place is named \(named)")
                 }

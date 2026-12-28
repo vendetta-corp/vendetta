@@ -33,6 +33,9 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
     }
     ensure!(!args.after_turn, super::queue::NO_LOG);
     ensure!(args.recordings.is_empty(), NOT_HEARD);
+    if let Ok((conversation, _)) = control.identity_keys(&args.id) {
+        vendetta_agents::agents::homes::ensure_here(&conversation)?;
+    }
     // However often it is given here, or tried again under its sender's id, it is one message.
     let mut message = Sending::of(args.request);
     let mut sent = deliver(control, name, arguments, &mut message)?;

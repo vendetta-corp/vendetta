@@ -3019,6 +3019,38 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.record("shop")?.record, shop.record)
     }
 
+    /// With several computers an agent starts on Auto, which names no login, until the owner
+    /// sets the project's computer; Auto again ends that.
+    func testANewAgentStartsOnAutoUntilTheProjectHasAPlace() async throws {
+        let saved = MockSocket.records
+        MockSocket.autoPlaces = true
+        defer {
+            MockSocket.autoPlaces = false
+            MockSocket.records = saved
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.lastCreate = nil
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshProjects()
+        func shop() throws -> ProjectSession { try XCTUnwrap(model.projects.first { $0.name == "shop" }) }
+        XCTAssertEqual(try shop().defaultPlace, "auto")
+        XCTAssertEqual(try shop().placeViews.first?.name, "Auto")
+        let started = await model.startAgent(in: try shop(), provider: nil)
+        XCTAssertTrue(started)
+        XCTAssertEqual(MockSocket.lastCreate?["place"].string, "auto")
+        XCTAssertNil(MockSocket.lastCreate?["login"].object)
+        let set = await model.setProject(try shop(), defaultPlace: "host")
+        XCTAssertTrue(set)
+        XCTAssertEqual(try shop().defaultPlace, "host")
+        XCTAssertEqual(try shop().placeViews.first?.name, "Auto", "still offered")
+        let back = await model.setProject(try shop(), defaultPlace: "auto")
+        XCTAssertTrue(back)
+        XCTAssertEqual(try shop().defaultPlace, "auto")
+    }
+
     /// The owner sets a record's name, colour, and default place; the
     /// projects and the group follow, and the screen follows the name.
     func testProjectSettingsChangeTheRecord() async throws {

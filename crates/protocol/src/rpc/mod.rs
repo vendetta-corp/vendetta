@@ -13,6 +13,7 @@ pub mod coordinator;
 pub mod deletions;
 pub mod desktop;
 pub mod harnesses;
+pub mod homes;
 pub mod hosts;
 pub mod launch;
 pub mod library;

@@ -476,8 +476,10 @@ fn a_copy_is_whole_only_when_its_home_left_nothing_out() {
     // Nobody said: an older worker does not.
     assert_eq!(whole(&desk).left_out, None);
     assert!(!whole(&desk).is_whole());
+    assert_eq!(whole(&desk).standing(), Standing::Unclear);
     desk.copy.looked("a", 1, 0).unwrap();
     assert!(whole(&desk).is_whole(), "{:?}", whole(&desk));
+    assert_eq!(whole(&desk).standing(), Standing::Whole);
     desk.copy.looked("a", 3, 1).unwrap();
     // It knows of one alone; another went from here since.
     assert_eq!(whole(&desk).left_out, Some(2));
@@ -487,6 +489,18 @@ fn a_copy_is_whole_only_when_its_home_left_nothing_out() {
     desk.copy.looked("a", 1, 0).unwrap();
     desk.put("a", 3, b"more", None).unwrap();
     assert!(!whole(&desk).is_whole());
+    let lacks = |files, messages, all| Standing::Lacks {
+        files,
+        messages,
+        all,
+    };
+    assert_eq!(whole(&desk).standing(), lacks(1, 0, true));
+    let short = Whole {
+        left_out: None,
+        missing: Some(vec![7, 8]),
+        ..Default::default()
+    };
+    assert_eq!(short.standing(), lacks(0, 2, false));
     assert!(desk.copy.looked("none", 1, 0).is_err());
 }
 

@@ -2,7 +2,7 @@
 //! (docs/dev/coordinator.md).
 //!
 //! A worker writes its own copy, on its link, and nobody else's. The owner's app reads them
-//! ([`reading`]), another of the owner's own computers gets a chat's to go on with it ([`giving`]),
+//! ([`reading`]), the computer a chat moves to gets that chat's ([`giving`]),
 //! and its worker may compare how many rows it has and which. Each batch comes with
 //! the place it follows on, so what is lost or comes twice shows at once. Errors and printed lines
 //! name workers and counts, never what a chat says: a batch that cannot be read is refused without
@@ -102,7 +102,7 @@ impl MessageLogs {
         done
     }
 
-    /// Worker `id`'s own calls on its own copy; [`giving`] alone is about any.
+    /// Worker `id`'s own calls on its own copy.
     pub fn call(&self, id: &str, method: &str, params: Value) -> Result<Value> {
         match method {
             "log_at" => {
@@ -148,9 +148,6 @@ impl MessageLogs {
                 ensure!(params.chats.len() <= SUMS, "log_sums: too many chats");
                 let sums = self.with(id, |copied| copied.sums(&params.chats))?;
                 return Ok(serde_json::to_value(sums)?);
-            }
-            "log_copy_of" | "log_copy_pieces" | "log_copy_part" => {
-                return giving::answer(self, method, params);
             }
             "log_session_at" => {
                 let params: Session = read(params, method)?;
@@ -375,11 +372,21 @@ pub(super) fn call(
     if coordinator.message_logs.look() {
         watch_disk(coordinator, id);
     }
+
+    if let "log_copy_of" | "log_copy_pieces" | "log_copy_part" = method {
+        return giving::answer(coordinator, id, method, params);
+    }
     let gone = match method {
         "log_delete" => read::<Delete>(params.clone(), method)?.gone,
         _ => Vec::new(),
     };
     let answer = coordinator.message_logs.call(id, method, params)?;
+    for one in &gone {
+        if let (Some(harness), Some(conversation)) = (&one.harness, &one.conversation) {
+            let conversation = vendetta_protocol::logged_key(harness, conversation);
+            coordinator.homes.deleted(&conversation, id)?;
+        }
+    }
     super::waiting_deletions::copy_deleted(coordinator, id, &gone)?;
     if matches!(method, "log_delete" | "log_copy") {
         super::waiting_deletions::copy_changed(coordinator, id)?;

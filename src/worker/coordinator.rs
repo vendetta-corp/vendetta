@@ -26,9 +26,9 @@ use std::{
 use vendetta_protocol::{
     Event,
     rpc::coordinator::{
-        COORDINATOR_UNREACHABLE, CoordinatorStatusReply, HARNESSES_PROTOCOL, Join, Joined,
-        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, LinkState, ListWorkersReply, WorkerSetIcon,
-        WorkerState,
+        COORDINATOR_UNREACHABLE, CoordinatorStatusReply, HARNESSES_PROTOCOL, HOMES_PROTOCOL, Join,
+        Joined, LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, LinkState, ListWorkersReply,
+        WorkerSetIcon, WorkerState,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -466,6 +466,8 @@ pub fn status() -> CoordinatorStatusReply {
     status.worker_name = enrollment()
         .map(|_| vendetta_projects::projects::registry::me())
         .filter(|name| !name.is_empty());
+    status.awaits_homes_ms =
+        vendetta_agents::agents::homes::awaits().map(|left| left.as_millis() as u64);
     status
 }
 
@@ -491,6 +493,7 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
                 proxies: None,
                 app_url: None,
                 web_address: None,
+                awaits_homes_ms: None,
             });
             true
         }
@@ -768,6 +771,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     // Deletions made while unlinked, or that it did not answer.
     crate::worker::fleet::retell_deleted();
     vendetta_agents::agents::message_log::linked();
+    vendetta_agents::agents::homes::linked(negotiated >= HOMES_PROTOCOL);
     vendetta_projects::projects::registry::want_sync();
     *WANT_APP.lock().unwrap() = None;
     ask_app(&link, hooks);

@@ -74,6 +74,7 @@ struct Told {
     /// The shared stores' versions: none yet.
     shared: [Option<u64>; 4],
     deletions: Option<u64>,
+    homes: Option<u64>,
     /// The shared settings' version, and its tags they were picked by.
     settings: Option<(u64, Vec<String>)>,
     installs: Option<u64>,
@@ -157,6 +158,7 @@ impl Session {
             leases: 0,
             shared: [None; 4],
             deletions: None,
+            homes: None,
             settings: None,
             installs: None,
             schedules: 0,
@@ -170,6 +172,10 @@ impl Session {
         coordinator.router.add(id, name, link.clone());
         super::proxies::linked(coordinator, id);
         coordinator.deletions.linked(id);
+        let knows = peer_protocol >= vendetta_protocol::rpc::coordinator::HOMES_PROTOCOL;
+        if let Err(error) = coordinator.homes.linked(id, knows) {
+            eprintln!("Coordinator: {name}'s link: {error:#}");
+        }
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
         for event in [
@@ -450,6 +456,16 @@ impl Told {
     /// is to end.
     fn tick(&mut self, at: &At, link: &Link) -> Result<bool> {
         let (coordinator, id, name) = (&at.coordinator, at.id.as_str(), &at.name);
+        // Before anything else: until it hears where its chats live, what waits there stays.
+        if self.homes != Some(coordinator.homes.version()) {
+            let (version, own) = coordinator.homes.of_worker(id);
+            link.send(&Line::Other(Own::Shared {
+                store: vendetta_agents::agents::shared::HOMES.to_owned(),
+                version,
+                value: serde_json::to_value(own)?,
+            }))?;
+            self.homes = Some(version);
+        }
         // The workers changed, as one linked or its icon: it asks again.
         let workers = coordinator.registry.version();
         if workers != self.workers {
