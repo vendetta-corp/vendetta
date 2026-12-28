@@ -203,15 +203,14 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     Ok(json!(wire::CreatedAgent { topic }))
 }
 
-/// Whether a new agent's computer may save its first message before anything starts: a manager's goes
-/// in its brief, another person's computer takes no more than its agent, and files are written on
+/// Whether a new agent's computer may save its first message, a manager's brief included, before
+/// anything starts: another person's computer takes no more than its agent, and files are written on
 /// another computer once the agent runs there.
 fn saves(arguments: &Value, manager: bool, first: &Prepared) -> bool {
     let place = arguments["place"].as_str().unwrap_or_default();
     let here = ["", vendetta_protocol::rpc::projects::HOST].contains(&place);
-    !manager
-        && arguments["person"].is_null()
-        && (first.prompt.is_some() || !first.images.is_empty())
+    arguments["person"].is_null()
+        && (manager || first.prompt.is_some() || !first.images.is_empty())
         && (first.written.is_empty() || here)
 }
 

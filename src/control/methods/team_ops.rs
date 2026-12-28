@@ -376,8 +376,10 @@ impl Control {
         if caller == Some(manager) || joined.is_empty() {
             return Ok(result);
         }
-        // A manager that never took its brief gets it now, with its whole team.
-        let text = if change.briefed {
+        // A manager that never took its brief gets it now, with its whole team. One whose brief is
+        // on its way is told of the change behind it.
+        let briefed = change.briefed || super::conversation::inbox::brief_waits(manager);
+        let text = if briefed {
             vendetta_agents::agents::teams::notice(&joined, &[])?
         } else {
             let team = vendetta_agents::agents::teams::current()
@@ -394,7 +396,7 @@ impl Control {
                     .map(|(listed, muted)| (listed.as_slice(), *muted)),
             )
         };
-        let told = if change.briefed {
+        let told = if briefed {
             self.tell_manager(manager, &text)
         } else {
             self.brief(manager, &text, None, &[])
@@ -402,7 +404,7 @@ impl Control {
         match told {
             None => {
                 result["notified"] = json!(true);
-                if !change.briefed {
+                if !briefed {
                     let _ = vendetta_agents::agents::teams::update(|teams| {
                         teams.mark_briefed(manager);
                         Ok(())

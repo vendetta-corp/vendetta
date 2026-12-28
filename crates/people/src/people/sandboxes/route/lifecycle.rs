@@ -173,8 +173,8 @@ pub(super) fn create(
         takes_chat(&link, args)?;
         let first = saved::save_first(control, &link, known.as_deref(), args)?;
         let mut checked = json!({"checked": true, "sandbox": name});
-        if let Some(conversation) = first {
-            checked["conversation_key"] = json!(conversation);
+        if let Some(first) = first {
+            checked["conversation_key"] = json!(first.conversation);
         }
         return Ok(Some(checked));
     }
@@ -211,10 +211,16 @@ pub(super) fn create(
     let first = saved::save_first(control, &link, Some(provider), args)?;
     if let Some(fields) = forwarded.as_object_mut() {
         fields.remove("save_first");
-        if first.is_some() {
+        if let Some(first) = &first {
             fields.remove("prompt");
+            fields.remove("task");
+            fields.insert("chat".into(), json!(first.chat));
+            fields.insert("defer_prompt".into(), json!(true));
         }
     }
+    // Its first message waits for this launch, and ends with one that failed.
+    let sends = first.as_ref().filter(|first| first.sends);
+    let began = sends.map(|first| control.launching_in_sandbox(&first.chat));
     if args["chat"].is_string() && !control.goes_on_with_a_chat()? {
         // It may be in use there: the sandbox makes one.
         forwarded
@@ -299,16 +305,19 @@ pub(super) fn create(
     );
     let mut receipt = receipt.map_err(|error| older(&link, error))?;
     wrap(&name, &mut receipt);
+    if let Some(began) = began.filter(|_| receipt["process_key"].is_string()) {
+        began();
+    }
     if let (Some(joining), Some(key)) = (&joining, receipt["process_key"].as_str()) {
         joining.keyed(key);
     }
     if chats {
         receipt["project"] = json!(vendetta_protocol::CHATS);
     }
-    if let Some(conversation) = first {
+    if let Some(first) = &first {
         receipt["saved"] = json!(true);
         if receipt["conversation_key"].is_null() {
-            receipt["conversation_key"] = json!(conversation);
+            receipt["conversation_key"] = json!(first.conversation);
         }
     }
     host_receipt(control, links, &link, &mut receipt);
@@ -319,6 +328,9 @@ pub(super) fn create(
         if receipt["team"] == true {
             control.tell_new_member(&manager, &key, caller.as_deref());
         }
+    }
+    if let Some(first) = first.filter(|first| first.sends) {
+        control.first_went_in_sandbox(&first.chat, args["manager"] == true, &mut receipt);
     }
     Ok(Some(receipt))
 }

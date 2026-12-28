@@ -597,6 +597,14 @@ pub fn brief(
     text
 }
 
+/// The request a [`brief`] carries.
+pub fn request_in(brief: &str) -> Option<&str> {
+    ["The owner's", "Your manager's", "Your managers'"]
+        .iter()
+        .find_map(|from| brief.split_once(&format!("\n\n{from} request:\n")))
+        .map(|(_, request)| request)
+}
+
 /// What a briefed manager is told when it joins `above`'s team; `others`
 /// says whether other managers lead it too.
 pub fn joined(above: &Listed, muted: bool, others: bool) -> String {

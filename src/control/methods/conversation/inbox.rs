@@ -626,7 +626,11 @@ pub(in crate::control::methods) fn first_went(
             First::Unknown => return Handoff::NotSent("It was deleted before it went".into()),
             First::Waits => {}
         }
-        if process_gone(started).is_ok_and(|(gone, _)| gone) {
+        let gone = match vendetta_protocol::sandbox_identity(started) {
+            Some(_) => sandboxes::is_gone(started),
+            None => process_gone(started).is_ok_and(|(gone, _)| gone),
+        };
+        if gone {
             drop_first(chat);
             return Handoff::NotSent(
                 "The agent exited before it took input; the first message was not sent".into(),
@@ -637,6 +641,16 @@ pub(in crate::control::methods) fn first_went(
         }
         std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(200)));
     }
+}
+
+/// Whether the brief of the new manager `conversation` is saved and still to go.
+pub(in crate::control::methods) fn brief_waits(conversation: &str) -> bool {
+    let brief = vendetta_protocol::prompt_lines::Own::ManagerBrief.origin();
+    inbox::unsettled().is_ok_and(|messages| {
+        messages.iter().any(|message| {
+            message.kept.origin == brief && message.conversation_key() == conversation
+        })
+    })
 }
 
 /// The first message saved under `chat` does not go: nothing runs for it. Whether that is noted.
@@ -867,6 +881,9 @@ fn give_here(
     ) = before;
     let went = sending.went();
     drop(sending);
+    if went == Went::Yes {
+        control.note_briefed(id, &message.kept.origin, &message.text);
+    }
     // A panel in the terminal, its own or one another's message may not close, would hold the
     // owner's next message until someone closed it there.
     let holds = if again {

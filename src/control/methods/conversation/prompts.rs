@@ -60,10 +60,25 @@ fn give_under(control: &mut Control, name: &str, arguments: Value, given: String
         })?);
     }
     let mut message = Sending::under(given.clone());
-    let before = control.given_as.replace(given);
+    // A new manager's brief names it by its request alone, and is noted here, where its team is.
+    let brief = args
+        .origin
+        .clone()
+        .filter(|origin| *origin == vendetta_protocol::prompt_lines::Own::ManagerBrief.origin());
+    let naming = brief.as_ref().map(|_| {
+        let request = vendetta_agents::agents::teams::request_in(&args.text);
+        super::super::handoff::naming_of(request)
+    });
+    let before = (
+        control.given_as.replace(given),
+        std::mem::replace(&mut control.naming, naming),
+    );
     let sent = deliver(control, name, arguments, &mut message);
-    control.given_as = before;
+    (control.given_as, control.naming) = before;
     let went = message.went();
+    if let Some(origin) = brief.filter(|_| went == Went::Yes) {
+        control.note_briefed(&args.id, &origin, &args.text);
+    }
     let mut sent = match sent {
         Err(error) if went != Went::Yes => {
             let mut sent = Sent::refused(&args.id);
