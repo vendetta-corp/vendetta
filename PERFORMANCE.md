@@ -422,6 +422,14 @@ build, the plugin in a process of its own, the first 45 s (`measures_a_restart`)
   messages → 75.
 - The rest take 45 min at their pace, 23 s of CPU and 0.5 MB sent in all.
 
+Of a chat the message log has, `known` lists only live messages without a known entry: the kit
+recognises an entry it holds by its ID. The same 1,400 chats, all in the log, an app that is up to
+date, over 1.35 Mbit/s up, 8.1 down and 85 ms, medians of 3:
+
+- The hello 424 KB → 111 B. The last snapshot after 3.24 → 1.13 s, the first after 0.18 s.
+- What comes back: 0.49 → 0.54 MB of snapshots and 2 → 292 KB after them, as chats are read again.
+- From a server that has read every chat: 0.50 → 1.02 MB, after 3.28 → 1.35 s.
+
 ## Keep JSON as text
 
 A `serde_json::Value` object costs a 640-byte B-tree leaf however small it is. Plugin pages kept
