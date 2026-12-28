@@ -75,6 +75,7 @@ impl Session {
         peer: Peer,
         coordinator: bool,
         linked_owner: bool,
+        people: bool,
         forget: Option<String>,
         context: &Shared,
     ) -> Result<Self> {
@@ -119,6 +120,7 @@ impl Session {
         .peer(peer.pid)
         .sandbox_link(reporter)
         .coordinator_link(coordinator)
+        .with_people(people)
         .linked_owner(linked_owner)
         .prompts(prompts)
         .sharing_scans(scans);
