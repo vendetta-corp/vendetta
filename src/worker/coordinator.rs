@@ -7,7 +7,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use vendetta_base::enrollment::{Enrollment, MASTER_FILE, directory, enrollment, told_master};
-use vendetta_base::link::wire::{Line, Own};
+use vendetta_base::link::wire::{Line, Own, passed_on};
 use vendetta_base::settings::coordinator::endpoint;
 use vendetta_coordinator::coordinator::client::{
     answer, config_file, dial, exchange_within, one_exchange, settings, target, tcp, tick,
@@ -857,6 +857,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 Own::Installs(installs) => crate::plugins::install::auto::told(installs),
                 Own::ProxyFolders { folders } => super::proxies::folders(folders),
                 Own::AgentsAgain {} => telling.again(),
+                Own::ListAgain { list } => telling.list_again(&list),
                 // The coordinator's pipe from another gateway to this one's.
                 Own::Connect {
                     s,
@@ -930,9 +931,11 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 }
             }
             for event in &events {
+                telling.happened(event);
                 match event {
                     Event::Agents if telling.tells() => telling.changed(),
-                    event => link.event(event),
+                    event if passed_on(event) => link.event(event),
+                    _ => {}
                 }
             }
             // This worker's own devices, whenever they change: the

@@ -25,6 +25,11 @@ The owner's rules: change only when asked; add new ones here.
 - A link rereads only what the linked worker's event names, at most every 300 ms, everything at least every 15 s. A prompts event is passed on only when prompts changed, so two linked workers never bounce one.
 - A sandbox's `Notes` event makes its link read `agent_notes` once: only notes of chats of agents the sandbox lists reach the host, under `sandbox_key`, one line each; any other key is dropped.
 
+### Shared chats
+
+- A shared chat's log is read at the sharer's worker (`peers/log.rs`), which checks every call, and is kept nowhere else. `message_log/shared.rs` lists what crosses: what is new there stays with the sharer until listed. Withheld rows keep their place.
+- "Not shared" and "no such chat" are said in the same words. Notices stay with their owner; a person sees no team updates.
+
 ### Sharing
 
 - One store, `sharing.json`, and one resolver. Everyone, a person, or a sandbox project gets Claude, Codex, Antigravity, Git, Voice, a skill, an MCP server or one tool, a vault, or an item; a container gets Everyone's, its owner person's, and its own. The proxies, Voice, secrets, and the overview read the resolver per target; nothing else decides.

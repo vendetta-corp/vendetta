@@ -104,7 +104,6 @@ fn rejected_input_display_failure_never_replays_or_blocks_later_acceptance_and_f
     update(&mut router, &harness, 42, "rejected prompt", false);
     router.tick().unwrap();
     assert!(router.state.topics[0].pending.is_none());
-    assert!(router.state.notices.is_empty());
     drop(router);
     let mut router = reopen(&directory, &harness);
     router.tick().unwrap();
@@ -314,7 +313,6 @@ fn accepted_input_reaction_failure_never_replays_or_blocks_replies() {
         )]
     );
     assert!(router.state.topics[0].pending.is_none());
-    assert!(router.state.notices.is_empty());
     harness.lock().batches.insert(
         Some("baseline".into()),
         batch("finished", &[("reply", "completed answer")], false),

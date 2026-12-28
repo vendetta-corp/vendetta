@@ -313,6 +313,17 @@ impl Log {
         Ok(gone.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Whether a reply of `chat` has the picture `hash`.
+    pub fn is_replys_picture(&self, chat: &str, hash: &str) -> Result<bool> {
+        let no = chat_no(&self.db, chat)?;
+        let mut has = self.db.prepare_cached(
+            "SELECT 1 FROM row_file JOIN row ON row.chat = row_file.chat AND row.key = row_file.key
+             WHERE row_file.chat = ?1 AND row_file.hash = ?2 AND row_file.type LIKE 'image/%'
+                 AND row.kind = 'reply' AND NOT row.erased",
+        )?;
+        Ok(has.exists((no, hash))?)
+    }
+
     /// Up to `limit` bytes of a stored file from `offset` on; none when it is not here.
     pub fn file_part(&self, hash: &str, offset: u64, limit: u64) -> Result<Option<Vec<u8>>> {
         let known = self

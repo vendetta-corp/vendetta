@@ -160,11 +160,11 @@ fn read_to_here(router: &mut Router) -> Destination {
 }
 
 /// A share that ends takes its chat and that chat's record. What still names
-/// the chat, its read position or a notice no one confirmed, goes as the state
+/// the chat, its read position or a question no one confirmed, goes as the state
 /// loads: it kept messaging from starting.
 #[test]
 fn the_state_loads_after_a_share_ended() {
-    for lost_notice in [false, true] {
+    for lost_question in [false, true] {
         let (directory, harness, mut router) = grouped("idle");
         let own = vendetta_protocol::conversation_key("", "claude", 0, "", "session-a");
         let process = vendetta_protocol::process_key("boot", "claude", 100, "7");
@@ -178,11 +178,9 @@ fn the_state_loads_after_a_share_ended() {
         }
         router.tick().unwrap();
         let destination = router.state.topics[0].destination.clone().unwrap();
-        if lost_notice {
-            router.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk: 0,
-            });
+        if lost_question {
+            let ask = crate::router::notices::Ask::Question;
+            router.asking(ask, &destination, "").unwrap();
         } else {
             read_to_here(&mut router);
         }
@@ -204,7 +202,7 @@ fn the_state_loads_after_a_share_ended() {
         router.persist().unwrap();
         drop(router);
         let router = reopen(&directory, &harness);
-        assert!(router.state.notices.is_empty() && router.state.history.is_empty());
+        assert!(router.state.unseen.is_empty() && router.state.history.is_empty());
     }
 }
 

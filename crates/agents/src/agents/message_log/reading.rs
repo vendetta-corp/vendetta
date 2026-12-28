@@ -1,7 +1,11 @@
 //! The `chat_log*` methods' answers, from a computer's log or its copy. Limits keep each answer
 //! small enough for a phone; what is left out is asked for next.
 
-use super::{copier, part::DECISION};
+use super::{
+    copier,
+    part::DECISION,
+    shared::{self, Shares},
+};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
@@ -9,11 +13,12 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, TryLockError},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Copied, Error, Kept, Kind, Log, News, Page, Position, Row};
+pub use vendetta_message_log::Position;
+use vendetta_message_log::{Copied, Error, Kept, Kind, Log, News, Page, Row};
 use vendetta_protocol::rpc::chat_log::{
     ChatLog, ChatLogChanges, ChatLogChats, ChatLogFile, ChatLogPage, ChatLogRow, ChatLogs,
     LogChanges, LogChat, LogChats, LogComputer, LogFile, LogFilePart, LogPage, LogPlace, LogRow,
-    OneLogRow,
+    OneLogRow, WITHHELD,
 };
 
 const CHATS: usize = 500;
@@ -35,6 +40,10 @@ const WAIT: Duration = Duration::from_secs(5);
 pub enum Source<'a> {
     Own(&'a Log),
     Copy(&'a Copied),
+    /// This worker's own, for a person: of the conversations they may read, and of each row what
+    /// [`shared::row`] leaves. Its places have the word ([`Shares::given`]) in their epochs: one from
+    /// before the shares changed is none of this log's, so its chats are read anew.
+    Shared(&'a Log, &'a dyn Shares, String),
 }
 
 macro_rules! of {
@@ -42,50 +51,124 @@ macro_rules! of {
         match $source {
             Self::Own($log) => $read,
             Self::Copy($log) => $read,
+            Self::Shared($log, ..) => $read,
         }
     };
 }
 
-impl Source<'_> {
+impl<'a> Source<'a> {
+    /// The word is taken before anything is read: what changes meanwhile has another.
+    fn shared(log: &'a Log, shares: &'a dyn Shares) -> Self {
+        Self::Shared(log, shares, format!("-{}", shares.given()))
+    }
+
     pub fn place(&self) -> vendetta_message_log::Result<Option<LogPlace>> {
         let at = match self {
-            Self::Own(log) => Some(log.position()?),
+            Self::Own(log) | Self::Shared(log, ..) => Some(log.position()?),
             Self::Copy(copy) => copy.position()?,
         };
-        Ok(at.map(place))
+        Ok(at.map(|at| place(self.told(at))))
+    }
+
+    /// A place of the log, as whoever asks has it.
+    fn told(&self, mut at: Position) -> Position {
+        if let Self::Shared(.., given) = self {
+            at.epoch.push_str(given);
+            at.before
+                .iter_mut()
+                .for_each(|(epoch, _)| epoch.push_str(given));
+        }
+        at
+    }
+
+    /// The place of the log that [`Self::told`] made `at` of; none for one of other shares.
+    fn meant(&self, mut at: Position) -> Option<Position> {
+        if let Self::Shared(.., given) = self {
+            at.epoch = at.epoch.strip_suffix(given)?.to_owned();
+            for (epoch, _) in &mut at.before {
+                *epoch = epoch.strip_suffix(given)?.to_owned();
+            }
+        }
+        Some(at)
     }
 
     /// How many logs its computer lost are read here with it.
     pub fn earlier(&self) -> vendetta_message_log::Result<u32> {
         match self {
-            Self::Own(_) => Ok(0),
+            Self::Own(_) | Self::Shared(..) => Ok(0),
             Self::Copy(copy) => copy.lost(),
         }
     }
 
     fn kept(&self) -> vendetta_message_log::Result<Vec<Kept>> {
-        of!(self, log => log.kept())
+        let mut kept = of!(self, log => log.kept())?;
+        kept.retain(|kept| self.lets(&kept.chat.harness, kept.chat.conversation.as_deref()));
+        Ok(kept)
     }
 
-    fn page(&self, asked: &ChatLogPage) -> vendetta_message_log::Result<Page> {
+    /// Whether the conversation may be read here.
+    fn lets(&self, harness: &str, conversation: Option<&str>) -> bool {
+        let Self::Shared(_, shares, _) = self else {
+            return true;
+        };
+        conversation
+            .is_some_and(|session| shares.lets(&vendetta_protocol::logged_key(harness, session)))
+    }
+
+    /// Refuses a chat that may not be read here, and one there is none of, in the same words.
+    fn check(&self, chat: &str) -> Result<()> {
+        if let Self::Shared(log, ..) = self {
+            let may = match log.chat(chat) {
+                Ok(chat) => self.lets(&chat.harness, chat.conversation.as_deref()),
+                Err(Error::NoChat | Error::Gone) => false,
+                Err(error) => return Err(error.into()),
+            };
+            ensure!(may, "{}", shared::NOT_SHARED);
+        }
+        Ok(())
+    }
+
+    /// `row`, as whoever asks may see it.
+    fn shown(&self, found: Row) -> LogRow {
+        match self {
+            Self::Shared(..) => shared::row(row(found)),
+            _ => row(found),
+        }
+    }
+
+    fn page(&self, asked: &ChatLogPage) -> Result<Page> {
+        self.check(&asked.chat)?;
         let limit = asked.limit.unwrap_or(ROWS).clamp(1, MOST_ROWS);
-        of!(self, log => log.read_page(&asked.chat, asked.before, limit, BYTES))
+        Ok(of!(self, log => log.read_page(&asked.chat, asked.before, limit, BYTES))?)
     }
 
     fn described(&self, kept: Kept) -> vendetta_message_log::Result<LogChat> {
-        let said = newest_said(|before| of!(self, log => log.said(&kept.chat.id, before, LOOK)))?;
-        Ok(LogChat {
-            said: said.map(|mut said| {
-                if let Some((end, _)) = said.text.char_indices().nth(SAID) {
-                    said.text.truncate(end);
-                }
-                row(said)
-            }),
-            ..chat(kept)
-        })
+        let is_shared = matches!(self, Self::Shared(..));
+        let said = newest_said(|before| {
+            let mut said = of!(self, log => log.said(&kept.chat.id, before, LOOK))?;
+            if is_shared {
+                said.iter_mut().for_each(shared::empty);
+            }
+            Ok(said)
+        })?;
+        let said = said.map(|mut said| {
+            if let Some((end, _)) = said.text.char_indices().nth(SAID) {
+                said.text.truncate(end);
+            }
+            self.shown(said)
+        });
+        let said = said.filter(|said| said.kind != WITHHELD);
+        let mut chat = chat(kept);
+        // How far it was read is its owner's.
+        if is_shared {
+            chat.read_n = 0;
+            chat.title = chat.title.and_then(shared::title);
+        }
+        Ok(LogChat { said, ..chat })
     }
 
     fn row(&self, asked: &ChatLogRow) -> Result<Option<Row>> {
+        self.check(&asked.chat)?;
         let found = match (asked.key, asked.until_ms) {
             (Some(key), None) => of!(self, log => log.row(&asked.chat, key)),
             (None, Some(at_ms)) => of!(self, log => log.last_until(&asked.chat, at_ms)),
@@ -98,12 +181,42 @@ impl Source<'_> {
         }
     }
 
-    fn news(&self, after: &Position, open: &[String]) -> vendetta_message_log::Result<News> {
-        of!(self, log => log.news(after, open, MOST_ROWS, BYTES))
+    /// What is new, and the ids of the chats that are gone; so is an open one that may not be read
+    /// here, or no more.
+    fn news(&self, after: Position, open: Vec<String>) -> Result<(News, Vec<String>)> {
+        let Some(after) = self.meant(after) else {
+            return Ok((News::Anew, Vec::new()));
+        };
+        let (open, mut gone): (Vec<_>, Vec<_>) =
+            (open.into_iter()).partition(|chat| self.check(chat).is_ok());
+        let mut news = of!(self, log => log.news(&after, &open, MOST_ROWS, BYTES))?;
+        if let News::After(news) = &mut news {
+            (news.chats)
+                .retain(|kept| self.lets(&kept.chat.harness, kept.chat.conversation.as_deref()));
+            let deleted = std::mem::take(&mut news.gone).into_iter().filter(|gone| {
+                self.lets(
+                    gone.harness.as_deref().unwrap_or_default(),
+                    gone.conversation.as_deref(),
+                )
+            });
+            for deleted in deleted {
+                if !gone.contains(&deleted.chat) {
+                    gone.push(deleted.chat);
+                }
+            }
+        }
+        Ok((news, gone))
     }
 
-    fn file_part(&self, asked: &ChatLogFile) -> vendetta_message_log::Result<Option<Vec<u8>>> {
-        of!(self, log => log.file_part(&asked.hash, asked.offset, FILE))
+    fn file_part(&self, asked: &ChatLogFile) -> Result<Option<Vec<u8>>> {
+        if let Self::Shared(log, ..) = self {
+            let chat = asked.chat.as_deref().unwrap_or_default();
+            self.check(chat)?;
+            if !log.is_replys_picture(chat, &asked.hash)? {
+                return Ok(None);
+            }
+        }
+        Ok(of!(self, log => log.file_part(&asked.hash, asked.offset, FILE))?)
     }
 }
 
@@ -129,16 +242,16 @@ pub fn answer(source: &Source, method: &str, params: Value) -> Result<Value> {
             let page = source.page(&asked)?;
             serde_json::to_value(LogPage {
                 rows: (page.rows.into_iter().chain(page.waiting))
-                    .map(row)
+                    .map(|row| source.shown(row))
                     .collect(),
                 more: page.more,
-                at: place(page.at),
+                at: place(source.told(page.at)),
             })
         }
         "chat_log_row" => {
             let asked: ChatLogRow = serde_json::from_value(params)?;
             serde_json::to_value(OneLogRow {
-                row: source.row(&asked)?.map(row),
+                row: source.row(&asked)?.map(|row| source.shown(row)),
             })
         }
         "chat_log_changes" => {
@@ -156,7 +269,8 @@ pub fn answer(source: &Source, method: &str, params: Value) -> Result<Value> {
                 seen,
                 before,
             };
-            serde_json::to_value(match source.news(&after, &asked.open)? {
+            let (news, gone) = source.news(after, asked.open)?;
+            serde_json::to_value(match news {
                 News::Behind => LogChanges {
                     behind: true,
                     ..Default::default()
@@ -166,12 +280,14 @@ pub fn answer(source: &Source, method: &str, params: Value) -> Result<Value> {
                     ..Default::default()
                 },
                 News::After(news) => LogChanges {
-                    rows: news.rows.into_iter().map(row).collect(),
+                    rows: (news.rows.into_iter())
+                        .map(|row| source.shown(row))
+                        .collect(),
                     chats: (news.chats.into_iter())
                         .map(|kept| source.described(kept))
                         .collect::<vendetta_message_log::Result<_>>()?,
-                    gone: news.gone,
-                    at: Some(place(news.at)),
+                    gone,
+                    at: Some(place(source.told(news.at))),
                     more: news.more,
                     earlier: Some(source.earlier()?),
                     ..Default::default()
@@ -197,16 +313,11 @@ pub fn own(method: &str, params: Value) -> Result<Value> {
     let log = wait(&log)?;
     let source = Source::Own(&log);
     if method == "chat_log" {
-        let ChatLog {} = serde_json::from_value(params)?;
-        return Ok(serde_json::to_value(ChatLogs {
-            computers: vec![LogComputer {
-                worker: id,
-                at: source.place()?,
-                as_of_ms: None,
-                failed: false,
-                earlier: source.earlier()?,
-            }],
-        })?);
+        let ChatLog { people } = serde_json::from_value(params)?;
+        return match people {
+            true => Ok(serde_json::to_value(ChatLogs::default())?),
+            false => computers(&source, id),
+        };
     }
     let asked = worker(&params);
     ensure!(
@@ -214,6 +325,44 @@ pub fn own(method: &str, params: Value) -> Result<Value> {
         "This computer has its own message log alone"
     );
     answer(&source, method, params)
+}
+
+fn computers(source: &Source, worker: String) -> Result<Value> {
+    Ok(serde_json::to_value(ChatLogs {
+        computers: vec![LogComputer {
+            worker,
+            at: source.place()?,
+            as_of_ms: None,
+            failed: false,
+            earlier: source.earlier()?,
+        }],
+    })?)
+}
+
+/// This worker's answer to a person, from its own log, by what `shares` says once the log is there.
+pub fn shared(method: &str, params: Value, shares: &dyn Shares) -> Result<Value> {
+    let log = copier::opened_log().context("The message log is not open")?;
+    let log = wait(&log)?;
+    let source = Source::shared(&log, shares);
+    match method {
+        "chat_log" => computers(&source, String::new()),
+        _ => answer(&source, method, params),
+    }
+}
+
+/// Whether a chat a person may read changed since `stood`, or which those are; it goes on to now.
+pub fn shared_changed(stood: &mut Option<Position>, shares: &dyn Shares) -> Result<bool> {
+    let log = copier::opened_log().context("The message log is not open")?;
+    let log = wait(&log)?;
+    let source = Source::shared(&log, shares);
+    let Some(after) = stood.replace(source.told(log.position()?)) else {
+        return Ok(true);
+    };
+    let (news, gone) = source.news(after, Vec::new())?;
+    Ok(match news {
+        News::After(news) => !news.chats.is_empty() || !gone.is_empty(),
+        News::Behind | News::Anew => true,
+    })
 }
 
 fn wait(log: &Arc<Mutex<Log>>) -> Result<MutexGuard<'_, Log>> {
@@ -375,7 +524,10 @@ mod tests {
             harness: "claude".into(),
             conversation: Some("s".into()),
             project: None,
-            title: None,
+            title: Some(format!(
+                "{} TITLE",
+                vendetta_protocol::prompt_lines::SECRETS
+            )),
             created_ms: 1,
             read_n: 0,
             muted: false,
@@ -405,6 +557,238 @@ mod tests {
 
     fn ask(log: &Log, method: &str, params: Value) -> Value {
         answer(&Source::Own(log), method, params).unwrap()
+    }
+
+    /// Every conversation, or none.
+    struct All(bool);
+
+    impl Shares for All {
+        fn lets(&self, _: &str) -> bool {
+            self.0
+        }
+
+        fn given(&self) -> String {
+            self.0.to_string()
+        }
+    }
+
+    /// What a person is answered of the chat `c`, or of none.
+    fn asked(log: &Log, may: bool, method: &str, params: Value) -> Result<Value> {
+        answer(&Source::shared(log, &All(may)), method, params)
+    }
+
+    #[test]
+    fn a_person_gets_what_is_said_in_a_shared_chat_and_only_the_places_of_the_rest() {
+        use Kind::{Answer, Approval, File, Message, Notice, Question, Reply, Thinking, Tool};
+        const MARK: &str = "MARKED-WORDS";
+        let folder = tempfile::tempdir().unwrap();
+        let of = |kind: &str, name: &str| {
+            json!({"origin": {"kind": kind, "name": name, "conversation_key": MARK,
+                "via": {"kind": "app", "name": "App", "more": MARK}}})
+        };
+        let call = json!({"input": {"command": MARK}, "line": "ls", "failed": true, "ended_ms": 7,
+            "asked": MARK, "new": MARK});
+        let told = format!("{} {MARK}", vendetta_protocol::prompt_lines::SECRETS);
+        let update = format!("{}\n{MARK}", vendetta_protocol::prompt_lines::TEAM_UPDATE);
+        let mut log = log(
+            folder.path(),
+            &[
+                (Message, "Do it", of("person", "Ana")),
+                (Reply, "On it", json!({"interim": true, "new": MARK})),
+                (Thinking, "Hm", json!({"new": MARK})),
+                (Tool, "Bash", call.clone()),
+                (Question, "Ask", json!({"input": MARK, "asked": "Which?"})),
+                (Answer, "That", Value::Null),
+                (Approval, MARK, call),
+                (
+                    Notice,
+                    MARK,
+                    json!({"what": DECISION, "call": MARK, "allowed": true}),
+                ),
+                (Notice, MARK, json!({"what": MARK})),
+                (File, MARK, json!({"new": MARK})),
+                (Message, MARK, json!({"command": true})),
+                (Message, MARK, json!({"unshown": true})),
+                (Message, &told, of("worker", "Vendetta secrets")),
+                (Message, &update, of("worker", "Team update")),
+                (Message, MARK, of("worker", "Team change")),
+            ],
+        );
+        let page = asked(&log, true, "chat_log_page", json!({"chat": "c"})).unwrap();
+        let rows = page["rows"].as_array().unwrap();
+        let said: Vec<_> = (rows.iter())
+            .map(|row| (row["kind"].as_str().unwrap(), row["text"].as_str().unwrap()))
+            .collect();
+        let mut expected = vec![
+            ("message", "Do it"),
+            ("reply", "On it"),
+            ("thinking", "Hm"),
+            ("tool", "Bash"),
+            ("question", "Ask"),
+            ("answer", "That"),
+        ];
+        expected.resize(15, ("withheld", ""));
+        assert_eq!(said, expected);
+        // No hole, which an app would read again and again.
+        let places: Vec<_> = rows.iter().map(|row| row["n"].as_i64().unwrap()).collect();
+        assert_eq!(places, (1..=15).collect::<Vec<_>>());
+        let sender =
+            json!({"kind": "person", "name": "Ana", "via": {"kind": "app", "name": "App"}});
+        assert_eq!(rows[0]["data"], json!({"origin": sender}));
+        let ended = json!({"line": "ls", "failed": true, "ended_ms": 7});
+        assert_eq!(rows[3]["data"], ended);
+        assert_eq!(rows[4]["data"], json!({"asked": "Which?"}));
+        // Pictures: of replies alone, and only by the chat that has them.
+        let picture = |bytes: &[u8]| vendetta_message_log::NewFile {
+            bytes: bytes.to_vec(),
+            media_type: "image/png".into(),
+        };
+        let with = |id: &str, kind, bytes: &[u8]| Entry {
+            source: Named {
+                id: id.into(),
+                part: 0,
+            },
+            kind,
+            request: None,
+            content: Content {
+                at_ms: 20_000,
+                files: vec![picture(bytes)],
+                ..Content::default()
+            },
+        };
+        let entries = [with("p", Message, b"theirs"), with("q", Reply, b"shown")];
+        log.append("c", &entries, None).unwrap();
+        let at = json!({"epoch": page["at"]["epoch"], "rev": 0, "seen": 0});
+        let every = [
+            ("chat_log_page", json!({"chat": "c"})),
+            ("chat_log_chats", json!({})),
+            ("chat_log_changes", json!({"after": at, "open": ["c"]})),
+        ];
+        for (method, params) in every {
+            let answer = asked(&log, true, method, params.clone()).unwrap();
+            assert!(
+                !answer.to_string().contains(MARK),
+                "{method}: a marked text crossed"
+            );
+            // The owner's own has it all.
+            let mut params = params;
+            if method == "chat_log_changes" {
+                params["after"]["epoch"] = json!(log.position().unwrap().epoch);
+            }
+            let own = ask(&log, method, params);
+            assert!(method == "chat_log_chats" || own.to_string().contains(MARK));
+            if method != "chat_log_page" {
+                assert_eq!(answer["chats"][0]["title"], Value::Null, "{method}");
+                assert!(own["chats"][0]["title"].is_string());
+            }
+        }
+        for key in 1..=17 {
+            let row = asked(&log, true, "chat_log_row", json!({"chat": "c", "key": key}));
+            assert!(!row.unwrap().to_string().contains(MARK), "row {key}");
+        }
+        let file = |chat: Value, bytes: &[u8]| {
+            let params = json!({"chat": chat, "hash": vendetta_message_log::hash(bytes)});
+            asked(&log, true, "chat_log_file", params)
+        };
+        assert!(file(json!("c"), b"shown").unwrap()["data"].is_string());
+        assert!(file(json!("c"), b"theirs").unwrap()["data"].is_null());
+        for chat in [Value::Null, json!("another")] {
+            let refused = file(chat, b"shown").unwrap_err();
+            assert_eq!(refused.to_string(), shared::NOT_SHARED);
+        }
+    }
+
+    #[test]
+    fn a_persons_list_says_what_the_owners_does_and_never_an_update() {
+        use Kind::{Message, Reply};
+        let update = format!("{}\nWORDS", vendetta_protocol::prompt_lines::TEAM_UPDATE);
+        let from = json!({"origin": {"kind": "worker", "name": "Team update"}});
+        let none = Value::Null;
+        let said = [
+            (Message, "Do it", none.clone()),
+            (Reply, "Done", none.clone()),
+            (Message, &*update, from.clone()),
+            (Reply, "Noted", none),
+            (Message, &*update, from),
+        ];
+        for (said, listed) in [
+            (&said[..], json!("Done")),
+            (&said[2..4], json!("Noted")),
+            // Not answered yet.
+            (&said[2..], Value::Null),
+            (&said[4..], Value::Null),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let log = log(folder.path(), said);
+            let chats = asked(&log, true, "chat_log_chats", json!({})).unwrap();
+            assert_eq!(chats["chats"][0]["said"]["text"], listed);
+        }
+    }
+
+    #[test]
+    fn a_chat_that_is_not_shared_is_as_one_there_is_none_of() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut log = log(folder.path(), &[(Kind::Reply, "Done", Value::Null)]);
+        for method in ["chat_log_page", "chat_log_row", "chat_log_file"] {
+            let refused = |chat: &str| {
+                let mut params = json!({"chat": chat});
+                match method {
+                    "chat_log_row" => params["key"] = json!(1),
+                    "chat_log_file" => params["hash"] = json!("h"),
+                    _ => {}
+                }
+                asked(&log, false, method, params).unwrap_err().to_string()
+            };
+            assert_eq!(refused("c"), shared::NOT_SHARED, "{method}");
+            assert_eq!(refused("none"), shared::NOT_SHARED, "{method}");
+        }
+        let listed = asked(&log, false, "chat_log_chats", json!({})).unwrap();
+        assert_eq!(listed, json!({"chats": [], "more": false}));
+        let start = |log: &Log, may| {
+            let at = Source::shared(log, &All(may)).place().unwrap().unwrap();
+            json!({"epoch": at.epoch, "rev": 0, "seen": 0})
+        };
+        let news = |log: &Log, may, open: &[&str]| {
+            let params = json!({"after": start(log, may), "open": open});
+            asked(log, may, "chat_log_changes", params).unwrap()
+        };
+        // What was read before the shares changed is read anew: no change names what came or went.
+        for may in [true, false] {
+            let params = json!({"after": start(&log, !may), "open": []});
+            let changes = asked(&log, may, "chat_log_changes", params).unwrap();
+            assert_eq!(changes["anew"], true);
+        }
+        let none = news(&log, false, &["c", "none"]);
+        // Read so far, and not to be read on: the same as one that was deleted.
+        assert_eq!(
+            (&none["rows"], &none["chats"], &none["gone"]),
+            (&json!([]), &json!([]), &json!(["c", "none"]))
+        );
+        // A deleted one is told to who could read it alone.
+        log.delete_chat("c").unwrap();
+        assert_eq!(news(&log, false, &[])["gone"], json!([]));
+        assert_eq!(news(&log, true, &[])["gone"], json!(["c"]));
+    }
+
+    #[test]
+    fn a_message_its_agent_does_not_have_yet_is_its_senders_alone() {
+        for (state, text) in [
+            ("waiting", ""),
+            ("given", ""),
+            ("refused", ""),
+            ("read", "Hi"),
+        ] {
+            let row = shared::row(LogRow {
+                kind: "message".into(),
+                state: Some(state.into()),
+                request: Some("MARKED-WORDS".into()),
+                source: Some("MARKED-WORDS".into()),
+                text: "Hi".into(),
+                ..LogRow::default()
+            });
+            let ids = (row.request, row.source);
+            assert_eq!((&*row.text, ids), (text, (None, None)), "{state}");
+        }
     }
 
     #[test]

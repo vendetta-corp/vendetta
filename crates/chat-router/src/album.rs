@@ -491,7 +491,7 @@ impl Router {
             self.active()?;
             if self.release_known(update, &error)? {
                 // Told; the chat takes the next one.
-            } else if !self.notice_pending(&update.destination) {
+            } else {
                 let _ = self.notice(&update.destination, "The collected input could not be completed and will not be replayed. Any attempted submission may have an uncertain outcome; inspect the agent terminal before retrying.");
             }
         } else {

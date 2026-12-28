@@ -5,7 +5,10 @@
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 use vendetta_harness::{Extension, ExtensionFile, Plugin, ResumeTarget, Unattended};
-use vendetta_protocol::{Capability, Declaration, Detect, HarnessIcon, Logo, ProviderId};
+use vendetta_protocol::{
+    Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, ProviderId, Refusals, Services,
+    SharedServer, TitleStep,
+};
 
 mod titles;
 mod tools;
@@ -44,16 +47,35 @@ impl Plugin for OpenCode {
             ],
             detect: Detect {
                 names: vendetta_harness::owned(&["opencode"]),
+                services: Some(Services {
+                    commands: vendetta_harness::owned(&["serve"]),
+                    ..Services::default()
+                }),
+                shared_server: Some(SharedServer {
+                    session_variable: "OPENCODE_SESSION_ID".into(),
+                    recorded: true,
+                }),
                 ..Detect::default()
             },
             efforts: Vec::new(),
-            short_flags: [("--model".into(), "-m".into())].into(),
+            short_flags: Default::default(),
             profile_tools: Vec::new(),
-            refusals: Default::default(),
+            refusals: Refusals {
+                model: Some(
+                    "OpenCode takes no model at launch: pick it with /models in its terminal"
+                        .into(),
+                ),
+                ..Refusals::default()
+            },
             status_source: "plugin".into(),
             logins: vec![vendetta_protocol::LoginProvider::Native],
             open_transcript_prefix: None,
-            pane_title: Default::default(),
+            pane_title: PaneTitle {
+                steps: vec![TitleStep::Prefix {
+                    any: vendetta_harness::owned(&["OC | "]),
+                }],
+                ..PaneTitle::default()
+            },
         }
     }
     fn stored_title(&self, id: &str) -> Option<String> {
@@ -65,10 +87,9 @@ impl Plugin for OpenCode {
             .unwrap_or_default()
     }
     fn unattended(&self) -> Unattended {
-        // OPENCODE_PERMISSION is JSON, including the string's quotes.
         Unattended {
-            arguments: &[],
-            environment: &["OPENCODE_PERMISSION=\"allow\""],
+            arguments: &["--auto"],
+            environment: &[],
         }
     }
     fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
@@ -92,13 +113,6 @@ impl Plugin for OpenCode {
         tools::register(&tools::tools_folder()?, request)
     }
 
-    fn tools_reload(
-        &self,
-        request: &vendetta_harness::wire::ReloadRequest,
-    ) -> Result<vendetta_harness::wire::Reloaded> {
-        tools::reload(request)
-    }
-
     fn tools_import(
         &self,
         request: &vendetta_harness::wire::ImportRequest,
@@ -113,18 +127,29 @@ fn plugins_folder() -> Result<PathBuf> {
     Ok(tools::config_folder()?.join("plugins"))
 }
 
-/// The plugin and its helper in plugins folder `dir`, the helper first.
+/// The plugin in plugins folder `dir`: `vendetta.ts`, which OpenCode loads in
+/// its background server, and `vendetta/tui.ts`, in each terminal; what they
+/// load comes first.
 fn extension_in(dir: &Path) -> Extension {
+    let file = |name: &str, contents| ExtensionFile {
+        path: dir.join(name),
+        contents,
+        mode: 0o644,
+    };
     Extension {
         files: vec![
             vendetta_harness::install::interactive_helper(dir),
-            ExtensionFile {
-                path: dir.join("vendetta.ts"),
-                contents: include_str!("../integrations/opencode.ts"),
-                mode: 0o644,
-            },
+            file(
+                ".vendetta/reporter.ts",
+                include_str!("../integrations/.vendetta/reporter.ts"),
+            ),
+            file(
+                "vendetta/tui.ts",
+                include_str!("../integrations/vendetta/tui.ts"),
+            ),
+            file("vendetta.ts", include_str!("../integrations/opencode.ts")),
         ],
-        next: "Restart OpenCode to load the integration.",
+        next: "OpenCode 2 loads it; restart a terminal that still shows no state.",
     }
 }
 

@@ -171,6 +171,9 @@ impl Plugin for Claude {
                 RepeatsFinals,
                 IdleBookkeeping,
                 SystemInstructions,
+                NamesMessages,
+                SavesMessages,
+                RestartsUnknown,
             ],
             detect: Detect {
                 names: owned(&["claude"]),
@@ -198,6 +201,7 @@ impl Plugin for Claude {
                     "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent."
                         .into(),
                 ),
+                ..Refusals::default()
             },
             status_source: "hook".into(),
             logins: vec![vendetta_protocol::LoginProvider::Claude],

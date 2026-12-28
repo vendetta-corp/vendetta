@@ -42,13 +42,16 @@ impl Router {
         self.expire_fences()?;
         crate::trace::phase("expiry");
         match self.expire_session_menu() {
-            Ok(Some(destination)) if !self.notice_pending(&destination) => {
+            Ok(Some(destination)) => {
                 if let Err(error) = self.notice(&destination, "Session selection timed out and was cancelled. Nothing was launched or submitted. Send a new message to start again.") {
                     blocked.push(say("session cleanup", &error));
                 }
             }
-            Ok(_) => {}
+            Ok(None) => {}
             Err(error) => blocked.push(say("session cleanup", &error)),
+        }
+        if let Err(error) = self.session_menu_again() {
+            blocked.push(say("session menu", &error));
         }
         self.consume_local_deletions()?;
         self.end_shares()?;
@@ -66,15 +69,13 @@ impl Router {
         if let Err(error) = &discovery {
             blocked.push(say("discovery", error));
         }
-        if !self.state.notices.is_empty() {
-            blocked.push(format!("{} notices waiting", self.state.notices.len()));
-        }
         if let Ok(agents) = &discovery {
             if let Err(error) = self.reconcile(agents) {
                 blocked.push(say("reconcile", &error));
             }
             crate::trace::phase("reconcile");
             self.sync_chats(agents);
+            self.drop_closed_asks()?;
             if let Err(error) = self.drop_deleted() {
                 blocked.push(say("chats deleted elsewhere", &error));
             }
@@ -89,9 +90,7 @@ impl Router {
         // Claim metadata has no prompt. After interruption, explain instead of replaying it.
         if let Some(claim) = &self.state.update {
             let destination = claim.destination.clone();
-            if !self.notice_pending(&destination) {
-                let _ = self.notice(&destination, "A previous owner update was interrupted. It will not be replayed. Inspect this conversation and the agent terminal before retrying; a marked mutation may already have happened.");
-            }
+            let _ = self.notice(&destination, "A previous owner update was interrupted. It will not be replayed. Inspect this conversation and the agent terminal before retrying; a marked mutation may already have happened.");
             blocked.push("an interrupted owner update".into());
             self.state.update = None;
             self.save()?;
@@ -232,11 +231,9 @@ impl Router {
                     blocked.push(say("an update", &error));
                 }
                 // A separate notice intent never replaces an unresolved topic mutation.
-                if !self.notice_pending(&update.destination)
-                    && !self.state.topics.iter().any(|topic| {
-                        topic.deleted && topic.destination.as_ref() == Some(&update.destination)
-                    })
-                {
+                if !self.state.topics.iter().any(|topic| {
+                    topic.deleted && topic.destination.as_ref() == Some(&update.destination)
+                }) {
                     let _ = self.notice(&update.destination, "This update could not be completed and will not be replayed. If input, interrupt, shutdown, topic deletion, or delivery was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying; unresolved topics remain blocked.");
                 }
             } else {
@@ -329,7 +326,9 @@ impl Router {
     }
 
     pub(crate) fn handle(&mut self, update: &Incoming) -> Result<()> {
-        self.let_through(&update.destination)?;
+        if update.authorized {
+            self.owner_here(&update.destination);
+        }
         // Stopped from elsewhere since the tick began: what waited goes first,
         // so this does not wait behind it and go with it.
         if let Some(key) = self.waiting_at(&update.destination) {
@@ -351,7 +350,6 @@ impl Router {
         update: &Incoming,
         initial: Option<&Agent>,
     ) -> Result<()> {
-        self.let_through(&update.destination)?;
         // Every way into a chat waits behind its marked send being transcribed.
         if self.hold_behind_spoken(update)? {
             return Ok(());
@@ -490,10 +488,6 @@ impl Router {
                 || self.state.topics[index].superseded
                 || self.state.topics[index].deleted
                 || self.deletion_asked(index)
-                || self.state.topics[index]
-                    .destination
-                    .as_ref()
-                    .is_some_and(|destination| self.notice_pending(destination))
             {
                 continue;
             }

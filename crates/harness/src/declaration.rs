@@ -33,6 +33,9 @@ pub fn check(declaration: &Declaration) -> Result<()> {
     if let Some(reset) = &declaration.refusals.reset {
         ensure!(line(reset, 512), "its reset refusal is not one line");
     }
+    if let Some(model) = &declaration.refusals.model {
+        ensure!(line(model, 512), "its model refusal is not one line");
+    }
     Ok(())
 }
 
