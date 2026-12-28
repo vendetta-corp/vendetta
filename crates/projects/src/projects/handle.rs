@@ -16,7 +16,6 @@ pub trait Handle: vendetta_agents::agents::handle::Handle {
     ) -> Result<vendetta_protocol::rpc::agents::ClosedIdle>;
     fn create_for(&mut self, manager: &str, arguments: Value) -> Result<Value>;
     fn schedule_agents(&mut self) -> Result<Value>;
-    fn schedule_agents_launching(&mut self, launched: Option<(&str, &str)>) -> Result<Value>;
 }
 
 type Opener = Box<dyn Fn(Arc<Terminals>, Open) -> Box<dyn Handle> + Send + Sync>;

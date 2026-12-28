@@ -158,6 +158,48 @@ impl Worker {
         }
     }
 
+    /// Two fixture agents in one new pane of session `Work` on the tmux server at `tmux`,
+    /// neither started by the other, with conversations `sessions`.
+    pub(crate) fn start_two_in_a_pane(
+        &self,
+        tmux: &Path,
+        cwd: &Path,
+        sessions: [&str; 2],
+    ) -> [Agent; 2] {
+        let launcher = self.launcher(false);
+        let [one, two] =
+            sessions.map(|session| format!("{AGENT_SESSION}={session} '{}'", launcher.display()));
+        let done = vendetta_instance::command("tmux")
+            .arg("-S")
+            .arg(tmux)
+            .args(["new-window", "-d", "-t", "Work:", "-c"])
+            .arg(cwd)
+            .arg(format!("{one} & {two} & wait"))
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+        sessions.map(|session| {
+            let mut pid = None;
+            wait("both agents of the pane are listed", || {
+                let listed = self.call("list_agents", json!({})).unwrap();
+                pid = listed["agents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|agent| agent["session_id"] == session)
+                    .and_then(|agent| agent["pid"].as_u64());
+                pid.is_some()
+            });
+            self.agent_at(pid.unwrap() as u32)
+        })
+    }
+
     /// The fixture agent this worker launched as `pid`, once it reported.
     pub(crate) fn agent_at(&self, pid: u32) -> Agent {
         let (hooks, native) = self.run(|| {

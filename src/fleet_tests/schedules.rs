@@ -510,3 +510,102 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
     );
     assert_eq!(runs(&a, "bounce").len(), 1);
 }
+
+/// A one-time schedule `id`, due in three seconds, for `agent`'s conversation.
+fn once_for(worker: &Worker, id: &str, agent: &crate::world::Agent) {
+    let at = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() + 3, 0).unwrap();
+    worker.call(
+        "create_schedule",
+        json!({"id": id, "at": at.to_rfc3339(), "provider": "fixture",
+            "session_id": agent.session, "cwd": worker.0.dir, "tmux_session": "Work",
+            "prompt": format!("PROMPT {id}")}),
+    );
+}
+
+/// The one run of `id`, once it is over.
+fn the_run(worker: &Worker, id: &str) -> Value {
+    let over = |run: &Value| run["finished_ms"].is_i64();
+    let run = wait(
+        || format!("{id} is not over: {:?}", runs(worker, id)),
+        || runs(worker, id).pop().filter(over),
+    );
+    assert_eq!(runs(worker, id).len(), 1);
+    run
+}
+
+/// Another chat's agent runs a tool that looks like an agent, as Claude's search and
+/// `claude -p` do: a due schedule of an idle chat goes all the same.
+#[test]
+fn another_chats_busy_agent_stops_no_schedule() {
+    timers(&[("SCHEDULE_WORKER_WAIT", "2000")]);
+    let a = Worker::with_tmux("a", None, |_| String::new());
+    let dir = &a.0.dir;
+    a.0.launcher(false);
+    std::fs::write(a.0.agents_dir().join("tool-busy"), "").unwrap();
+    let start = |session: &str| {
+        a.0.start_agent_in_tmux(a.tmux_socket(), "Work", dir, session)
+    };
+    let (busy, idle) = (start("busy"), start("idle"));
+    // Its tool is what a look at the processes takes for an agent.
+    wait(
+        || "the busy agent runs no tool".into(),
+        || {
+            vendetta_agents::agents::discovery::processes()
+                .values()
+                .any(|(parent, name)| *parent == busy.pid && name == "fixture")
+                .then_some(())
+        },
+    );
+    scheduler(&a);
+    once_for(&a, "remind", &idle);
+    let run = the_run(&a, "remind");
+    assert_eq!(run["status"], "succeeded", "{run}");
+    wait(
+        || "the idle chat did not get its prompt".into(),
+        || (idle.received() == ["PROMPT remind"]).then_some(()),
+    );
+    assert!(busy.received().is_empty());
+}
+
+/// With a second agent in the chat's own pane, nothing is sent to either.
+#[test]
+fn a_second_agent_in_its_own_pane_refuses_a_schedule() {
+    timers(&[("SCHEDULE_WORKER_WAIT", "1000")]);
+    let a = Worker::with_tmux("a", None, |_| String::new());
+    let [one, two] =
+        a.0.start_two_in_a_pane(a.tmux_socket(), &a.0.dir, ["one", "two"]);
+    scheduler(&a);
+    once_for(&a, "remind", &one);
+    let run = the_run(&a, "remind");
+    assert_eq!(run["status"], "failed", "{run}");
+    let error = run["error"].as_str().unwrap();
+    assert!(error.contains("Another agent runs in the pane"), "{error}");
+    assert!(one.received().is_empty() && two.received().is_empty());
+}
+
+/// A one-time run refused for what passes keeps its turn, and goes once it has passed.
+#[test]
+fn a_refusal_that_passes_does_not_end_a_one_time_schedule() {
+    timers(&[("SCHEDULE_WORKER_WAIT", "60000")]);
+    let a = Worker::with_tmux("a", None, |_| String::new());
+    let [one, two] =
+        a.0.start_two_in_a_pane(a.tmux_socket(), &a.0.dir, ["one", "two"]);
+    scheduler(&a);
+    once_for(&a, "remind", &one);
+    // Its history is read only once a run is over.
+    wait(
+        || "the run did not begin".into(),
+        || {
+            a.0.run(|| vendetta_scheduler::is_under_way("remind"))
+                .then_some(())
+        },
+    );
+    // SAFETY: a signal to the test's own process.
+    unsafe { libc::kill(two.pid as i32, libc::SIGKILL) };
+    let run = the_run(&a, "remind");
+    assert_eq!(run["status"], "succeeded", "{run}");
+    wait(
+        || "the chat did not get its prompt".into(),
+        || (one.received() == ["PROMPT remind"]).then_some(()),
+    );
+}
