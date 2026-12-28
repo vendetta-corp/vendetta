@@ -6,10 +6,12 @@ import { randomBytes } from "node:crypto";
 import { createEffect, createRoot, createSignal } from "solid-js";
 import type { Plugin } from "@opencode/plugin/tui";
 import type { FormInfo } from "@opencode/client";
-import { createInteractiveBridge, preflightRejection, rejection } from "../.vendetta/interactive.ts";
-import type { Identity, InteractiveBridge, Question, Request } from "../.vendetta/interactive.ts";
+import { callKey, createInteractiveBridge, preflightRejection, rejection } from "../.vendetta/interactive.ts";
+import type { DialogEnd, Identity, InteractiveBridge, Question, Request } from "../.vendetta/interactive.ts";
 import { createReporter } from "../.vendetta/reporter.ts";
 import type { Status } from "../.vendetta/reporter.ts";
+import { callID, createTranscripts } from "../.vendetta/transcript.ts";
+import type { Listed } from "../.vendetta/transcript.ts";
 
 const READY = "Ready for a prompt";
 /** How long a message's request is answered within: the worker waits 10 s. */
@@ -122,6 +124,15 @@ function setup(context: Plugin.Context) {
   let arrived: ((session: string | undefined) => void) | undefined;
   let pending: { form: FormInfo; fingerprint: string; question: Question } | undefined;
   const reporter = createReporter();
+  const transcripts = createTranscripts({
+    messages: input => bounded(signal => client.message.list(input, { signal }), 10000) as Promise<{ data: Listed[]; cursor?: { next?: string } }>,
+    inbox: sessionID => bounded(signal => client.session.inbox.list({ sessionID }, { signal }), 10000),
+    directory: id => data.session.get(id)?.location.directory,
+    shows: id => shown() === id,
+  });
+  /** The permissions asked for, and those allowed, the newest last: a conversation says of refused ones alone. */
+  const asking = new Map<string, { session: string; call: string; tool: string }>();
+  let allowed: (DialogEnd & { session: string })[] = [];
   /** Set until the process is asked for again, as it could not be named. */
   let unnamed: NodeJS.Timeout | undefined;
   let wait = Number(process.env.VENDETTA_TEST_OPENCODE_NAME_MS) || 1000;
@@ -233,6 +244,7 @@ function setup(context: Plugin.Context) {
     }
     if (session !== left) { pending = undefined; retired.clear(); }
     left = session;
+    if (session) transcripts.follow(session);
     if (!bridge) {
       bridge = createInteractiveBridge({ identity, inspect, answer, image: submit, text: submit, interrupt, end });
       void bridge.ready.then(() => { listening = true; bear(count => count + 1); });
@@ -288,13 +300,21 @@ function setup(context: Plugin.Context) {
     // Permissions are never inspectable or answerable through this channel.
     const candidates = approvals(session).length ? [] : waiting.filter(form => !retired.has(form.id));
     const form = candidates.find(form => form.id === pending?.form.id) ?? candidates[0];
-    if (!form) { pending = undefined; return { question: null, images_supported: true }; }
+    const told = {
+      images_supported: true,
+      // The records name the messages they became themselves.
+      rows: [], deliveries: transcripts.dropped().map(id => ({ id, state: "cancelled" as const })),
+      dialog_ends: allowed.filter(end => end.session === session).map(({ session: _, ...end }) => end),
+    };
+    if (!form) { pending = undefined; return { question: null, ...told }; }
     const fingerprint = JSON.stringify(form);
     if (pending?.fingerprint !== fingerprint) {
       const question = asked(form);
       pending = question ? { form, fingerprint, question } : undefined;
     }
-    return { question: pending?.question ?? null, images_supported: true };
+    const tool = form.metadata?.tool as { messageID?: string; id?: string } | undefined;
+    return { question: pending?.question ?? null, ...told,
+      ...(tool?.messageID && tool.id ? { question_call: callKey(callID(tool.messageID, tool.id)) } : {}) };
   }
 
   /** Runs one change of the session at a time; a failure after `dispatched` is never retried. */
@@ -395,15 +415,22 @@ function setup(context: Plugin.Context) {
   /** Has the session take a prompt. Never aborted, as OpenCode drops one it still prepares: that takes long while
    * plugins load, or with large pictures. Its id makes asking again safe, as OpenCode takes each once. */
   async function deliver(sessionID: string, begun: boolean, request: Request) {
-    const prompt = { id: messageID(), sessionID, text: request.text ?? "",
+    const name = request.request;
+    // Kept with the message, which the model does not see: its record names it.
+    const prompt = { id: messageID(), sessionID, text: request.text ?? "", ...(name ? { metadata: { vendetta: name } } : {}),
       files: (request.images ?? []).map(image => ({ uri: `data:${image.mime_type};base64,${image.data}` })) };
     for (let tries = 1; ; tries++) {
       try {
         if (begun) await choose(sessionID);
         await client.session.prompt(prompt);
+        if (name) transcripts.given(name, sessionID, prompt.id);
         return;
       } catch (error) {
-        if (disposed || tries === 3) throw error;
+        if (disposed || tries === 3) {
+          // It may have it all the same.
+          if (name) transcripts.given(name, sessionID, prompt.id);
+          throw error;
+        }
         await new Promise(resolve => setTimeout(resolve, 500));
       }
     }
@@ -480,20 +507,38 @@ function setup(context: Plugin.Context) {
       children.set(sessionID, parentID);
       bear(count => count + 1);
     }),
-    data.on("session.deleted", ({ data: { sessionID } }) => { children.delete(sessionID); }),
+    data.on("session.deleted", ({ data: { sessionID } }) => { children.delete(sessionID); transcripts.forget(sessionID); }),
+    ...([
+      "session.inbox.delivered", "session.inbox.cancelled", "session.shell.started", "session.skill.activated", "session.synthetic",
+      "session.step.streamed", "session.step.ended", "session.step.failed", "session.tool.success", "session.tool.failed",
+      "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",
+    ] as const).map(type => data.on(type, event => transcripts.sync(event.data.sessionID))),
+    data.on("permission.asked", ({ data: { id, sessionID, action, source } }) => {
+      if (source?.type === "tool") asking.set(id, { session: sessionID, call: callID(source.messageID, source.id), tool: action });
+    }),
+    data.on("permission.replied", ({ data: { requestID, reply } }) => {
+      const asked = asking.get(requestID);
+      asking.delete(requestID);
+      // `--auto` allows each by itself.
+      if (!asked || reply === "reject" || process.argv.includes("--auto")) return;
+      allowed = [...allowed.filter(end => end.call !== asked.call), { ...asked, allowed: true, at_ms: Date.now(), owner: false }].slice(-64);
+    }),
   ];
   // Everything `observe` reads is the terminal's own live state: it runs again when any of it changes.
   const stop = createRoot(dispose => {
     createEffect(update);
     return dispose;
   });
-  return () => {
+  return async () => {
+    const last = transcripts.close();
     stop();
     clearTimeout(unnamed);
     for (const end of unlisten) end();
     disposed = true;
     bridge?.close();
     reporter.remove();
+    // OpenCode waits for this.
+    await last;
   };
 }
 

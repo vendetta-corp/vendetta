@@ -74,6 +74,10 @@ fn install_writes_both_parts_beside_what_they_load() {
             include_str!("../integrations/.vendetta/reporter.ts"),
         ),
         (
+            ".vendetta/transcript.ts",
+            include_str!("../integrations/.vendetta/transcript.ts"),
+        ),
+        (
             ".vendetta/interactive.ts",
             include_str!("../../../crates/harness/integrations/interactive.ts"),
         ),
@@ -105,6 +109,275 @@ fn a_sandbox_launch_allows_everything() {
 #[test]
 fn settings_schema_is_current() {
     vendetta_protocol::plugin_settings::check_settings_schema::<Settings>("harness-opencode");
+}
+
+mod transcripts {
+    use super::*;
+    use serde_json::json;
+    use vendetta_harness::Harness;
+    use vendetta_harness::{
+        served::Served,
+        testing,
+        wire::{
+            Asks, Decided, DecidedBy, HistoryContent, LogRecord, LogSaid, SaidSince, SessionRef,
+        },
+    };
+
+    /// What the plugin wrote of a conversation with each kind of message (`tests/opencode.test.ts`).
+    const WRITTEN: &str = include_str!("../../../tests/fixtures/opencode_transcript.jsonl");
+
+    /// A state folder of its own with that conversation in it; its transcript.
+    fn written(instance: &std::sync::Arc<vendetta_instance::Instance>) -> PathBuf {
+        let _entered = instance.enter();
+        let path = transcript::root().join("ses_a.jsonl");
+        fs::create_dir_all(path.with_extension("")).unwrap();
+        fs::write(&path, WRITTEN).unwrap();
+        path
+    }
+
+    fn said(records: &[LogRecord]) -> Vec<(&str, u32, String)> {
+        let said = records.iter().map(|record| {
+            let words = match &record.said {
+                LogSaid::Prompt { text, command, .. } if *command => format!("command {text}"),
+                LogSaid::Prompt { text, .. } => format!("prompt {text}"),
+                LogSaid::Reply {
+                    text,
+                    interim,
+                    error,
+                    ..
+                } => match (interim, error) {
+                    (true, _) => format!("interim {text}"),
+                    (_, true) => format!("error {text}"),
+                    _ => format!("reply {text}"),
+                },
+                LogSaid::Thinking { text } => format!("thinking {text}"),
+                LogSaid::Call { name, .. } => format!("call {name}"),
+                LogSaid::Result {
+                    call,
+                    failed,
+                    answer,
+                    decided,
+                } => {
+                    let answer = answer.as_deref().unwrap_or("-");
+                    format!("result {call} {failed} {answer} {}", decided.is_some())
+                }
+                LogSaid::Notice { what, .. } => format!("{what:?}"),
+            };
+            (record.source.as_str(), record.part, words)
+        });
+        said.collect()
+    }
+
+    #[test]
+    fn the_log_gets_each_kind_of_message_once_and_in_order() {
+        let instance = vendetta_instance::Instance::new("opencode-log");
+        let path = written(&instance);
+        let _entered = instance.enter();
+        let part = testing::log_of(&OpenCode, "ses_a", &path).unwrap();
+        let expected = [
+            ("msg_1", 0, "prompt <b>go</b>"),
+            ("msg_2", 0, "thinking hm"),
+            ("msg_2", 1, "interim Looking."),
+            ("msg_2:call_1", 0, "call shell"),
+            ("msg_2:call_1:end", 0, "result msg_2:call_1 false - false"),
+            ("msg_3", 0, "command !pwd"),
+            ("msg_4:call_1", 0, "call question"),
+            ("msg_4:call_2", 0, "call edit"),
+            (
+                "msg_4:call_1:end",
+                0,
+                "result msg_4:call_1 false Blue false",
+            ),
+            ("msg_4:call_2:end", 0, "result msg_4:call_2 true - true"),
+            ("msg_5", 0, "interim half"),
+            ("msg_6", 0, "Interrupted"),
+            ("msg_7", 0, "command /demo"),
+            ("msg_8", 0, "FollowUp"),
+            ("msg_10", 0, "error "),
+            ("msg_11", 0, "reply All done."),
+        ];
+        let expected = expected.map(|(source, part, words)| (source, part, words.to_owned()));
+        assert_eq!(said(&part.records), expected);
+        // Each has the time it was said at.
+        let day = 1_767_312_000_000;
+        assert!(
+            part.records
+                .iter()
+                .all(|record| (day..day + 10_000).contains(&record.ts_ms))
+        );
+        let prompt = &part.records[0].said;
+        // Its picture is not there: the words come all the same.
+        let LogSaid::Prompt {
+            images,
+            given,
+            name,
+            ..
+        } = prompt
+        else {
+            panic!("no prompt");
+        };
+        assert!(images.is_empty() && *given && name.as_deref() == Some(&*"a".repeat(32)));
+        let question = part.records.iter().find_map(|record| match &record.said {
+            LogSaid::Call { asks, asked, .. } if asks.is_some() => Some((*asks, asked.clone())),
+            _ => None,
+        });
+        let asked = "**Which colour?**\n\n- Red: warm\n- Blue".to_owned();
+        assert_eq!(question, Some((Some(Asks::Question), Some(asked))));
+        let declined = part.records.iter().find_map(|record| match record.said {
+            LogSaid::Result { decided, .. } => decided,
+            _ => None,
+        });
+        let by = DecidedBy::Owner;
+        assert_eq!(declined, Some(Decided { allowed: false, by }));
+    }
+
+    #[test]
+    fn a_prompts_pictures_are_read_beside_the_transcript_and_from_nowhere_else() {
+        let instance = vendetta_instance::Instance::new("opencode-pictures");
+        let path = written(&instance);
+        let _entered = instance.enter();
+        let name = |value: &Value| {
+            value["message"]["content"][1]["data"]
+                .as_str()
+                .map(str::to_owned)
+        };
+        let lines = WRITTEN
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap());
+        let name = lines
+            .map(|value: Value| name(&value))
+            .nth(1)
+            .flatten()
+            .unwrap();
+        fs::write(path.with_extension("").join(&name), b"picture").unwrap();
+        let part = testing::log_of(&OpenCode, "ses_a", &path).unwrap();
+        let LogSaid::Prompt { images, .. } = &part.records[0].said else {
+            panic!("no prompt");
+        };
+        assert_eq!((images.len(), &*images[0].mime_type), (1, "image/png"));
+        fs::write(path.with_file_name("other.png"), b"other").unwrap();
+        for outside in ["../other.png", "other.png", "/etc/hosts"] {
+            let content = json!([{"type": "image", "mimeType": "image/png", "data": outside}]);
+            let record =
+                json!({"type": "message", "message": {"role": "user", "content": content}});
+            let folder = path.with_extension("");
+            assert!(transcript::pictures(&record, Some(&folder)).is_empty());
+        }
+    }
+
+    /// The whole history of an old conversation comes at once when its terminal first shows it.
+    #[test]
+    fn an_old_conversation_written_now_is_no_news_and_what_is_said_after_it_is() {
+        let instance = vendetta_instance::Instance::new("opencode-old");
+        let _entered = instance.enter();
+        let harness = testing::harness(&OpenCode);
+        let read =
+            |cursor: Option<&str>| testing::read(harness, "ses_a", "c", None, cursor).unwrap();
+        let since = chrono_ms() - 1000;
+        // Before it is written: as an agent first seen is read, and as one from its process's start.
+        let begun = [
+            read(None).cursor,
+            testing::prepare_input(harness, "ses_a", "c", None).unwrap(),
+            testing::read_since(harness, "ses_a", "c", None, since),
+        ];
+        let path = written(&instance);
+        let next = begun.map(|cursor| {
+            let read = read(Some(&cursor));
+            assert!(
+                read.messages.is_empty() && !read.has_more,
+                "an old reply came as new"
+            );
+            read.cursor
+        });
+        let now = chrono::DateTime::from_timestamp_millis(chrono_ms() + 1000)
+            .unwrap()
+            .to_rfc3339();
+        let say = |id: &str, role: &str, text: &str| {
+            json!({"type": "message", "id": id, "timestamp": now, "message": {"role": role,
+                "content": [{"type": "text", "text": text}], "stopReason": "stop"}})
+        };
+        let reply = say("msg_21", "assistant", "new");
+        // Two terminals that show it may both write the reply.
+        let more = format!("{}\n{reply}\n{reply}\n", say("msg_20", "user", "next"));
+        fs::write(&path, format!("{WRITTEN}{more}")).unwrap();
+        for cursor in next {
+            let read = read(Some(&cursor));
+            let ids: Vec<_> = read.messages.iter().map(|message| &*message.id).collect();
+            assert_eq!(ids, ["msg_21"]);
+        }
+    }
+
+    fn chrono_ms() -> i64 {
+        chrono::Utc::now().timestamp_millis()
+    }
+
+    #[test]
+    fn a_line_cut_short_hides_nothing_after_it() {
+        let instance = vendetta_instance::Instance::new("opencode-cut");
+        let path = written(&instance);
+        let _entered = instance.enter();
+        let cut = WRITTEN.replacen(
+            "\n{",
+            "\n{\"type\":\"message\",\"id\":\"msg_1\",\"tim\n{",
+            1,
+        );
+        let whole = testing::log_of(&OpenCode, "ses_a", &path).unwrap();
+        fs::write(&path, cut).unwrap();
+        let read = testing::log_of(&OpenCode, "ses_a", &path).unwrap();
+        assert_eq!(said(&read.records), said(&whole.records));
+    }
+
+    /// The log takes an interrupt for the end of what no bridge tells of, and OpenCode keeps that.
+    #[test]
+    fn its_bridge_tells_of_its_messages() {
+        let has = OpenCode.declaration().capabilities;
+        assert!(
+            has.contains(&Capability::NativeInteraction)
+                && has.contains(&Capability::NamesMessages)
+        );
+    }
+
+    #[test]
+    fn history_and_what_was_said_since_are_read_from_it() {
+        let instance = vendetta_instance::Instance::new("opencode-history");
+        let path = written(&instance);
+        let _entered = instance.enter();
+        let harness = testing::harness(&OpenCode);
+        let content = HistoryContent {
+            responses: true,
+            reasoning: false,
+            hidden: false,
+        };
+        let shown = testing::history_of(harness, "ses_a", None, 50, content)
+            .unwrap()
+            .unwrap();
+        let shown: Vec<_> = shown.iter().map(|entry| &*entry.text).collect();
+        assert_eq!(shown.first(), Some(&"<b>go</b>"));
+        assert_eq!(shown.last(), Some(&"All done."));
+        let served = Served::unguarded(&OpenCode);
+        let session = SessionRef {
+            session_id: "ses_a".into(),
+            hint: None,
+        };
+        // No copy of it goes anywhere.
+        assert!(served.session_files(&session).unwrap().is_none());
+        let since = |at_ms| {
+            let session_id = "ses_a".into();
+            served
+                .said_since(&SaidSince {
+                    session_id,
+                    path: path.clone(),
+                    at_ms,
+                })
+                .unwrap()
+        };
+        assert!(since(0) && !since(chrono_ms()));
+        let call = vendetta_harness::edits::key_of("msg_2:call_1");
+        let detail = testing::tool_detail(harness, "ses_a", None, &call)
+            .unwrap()
+            .unwrap();
+        assert!(detail.output_truncated && detail.output.unwrap().ends_with("line 4999"));
+    }
 }
 
 mod tools {

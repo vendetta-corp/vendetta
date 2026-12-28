@@ -13,12 +13,16 @@ test = false
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
 rusqlite.workspace = true
 schemars.workspace = true
 serde_json.workspace = true
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-protocol-rt = { path = "../../crates/protocol-rt" }
 vendetta-harness = { path = "../../crates/harness" }
+vendetta-omp-records = { path = "../../crates/omp-records" }
 
 [dev-dependencies]
+chrono.workspace = true
 tempfile.workspace = true
+vendetta-instance = { path = "../../crates/instance" }

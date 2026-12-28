@@ -1,17 +1,29 @@
 //! OpenCode as a Vendetta harness: launched and resumed by session ID, its
 //! questions and images answered through the plugin `install` puts in its
-//! config folder; it keeps no transcripts, and titles are read from its database.
+//! config folder, which also writes the transcripts read here; titles are read
+//! from its database.
 
 use anyhow::Result;
-use std::path::{Path, PathBuf};
-use vendetta_harness::{Extension, ExtensionFile, Plugin, ResumeTarget, Unattended};
+use serde_json::Value;
+use std::{
+    fs::File,
+    io::BufRead,
+    path::{Path, PathBuf},
+};
+use vendetta_harness::{
+    Extension, ExtensionFile, HiddenInput, Message, OtherForm, ParseContext, Plugin,
+    ProgressBlocks, ResumeTarget, SessionLayout, TurnEvent, Unattended,
+    wire::{Asks, Decided, Noted},
+};
+use vendetta_omp_records as records;
 use vendetta_protocol::{
-    Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, ProviderId, Refusals, Services,
-    SharedServer, TitleStep,
+    Capability, Declaration, Detect, HarnessIcon, Logo, MessageImage, PaneTitle, ProviderId,
+    Refusals, Services, SharedServer, TitleStep,
 };
 
 mod titles;
 mod tools;
+mod transcript;
 
 pub struct OpenCode;
 
@@ -44,6 +56,13 @@ impl Plugin for OpenCode {
                 Capability::NativeInteraction,
                 Capability::SystemInstructions,
                 Capability::ConversationTitles,
+                Capability::IndexTitles,
+                Capability::Transcripts,
+                Capability::PluginTranscripts,
+                Capability::DefersBaseline,
+                Capability::ReadsSinceStart,
+                Capability::RepeatsFinals,
+                Capability::NamesMessages,
             ],
             detect: Detect {
                 names: vendetta_harness::owned(&["opencode"]),
@@ -86,6 +105,135 @@ impl Plugin for OpenCode {
             .map(|database| titles::files(&database))
             .unwrap_or_default()
     }
+    /// Its store's, whatever its transcript is.
+    fn conversation_title(&self, _file: &mut File, id: &str) -> Option<String> {
+        self.stored_title(id)
+    }
+
+    fn session_roots(&self, _home: Option<&Path>) -> Vec<PathBuf> {
+        vec![transcript::root()]
+    }
+    fn session_layout(&self, id: &str) -> Option<SessionLayout> {
+        Some(transcript::layout(id))
+    }
+    fn session_header(&self, mut reader: &mut dyn BufRead, id: &str) -> Option<(String, String)> {
+        transcript::header(&mut reader, id)
+    }
+    /// The folder of its pictures, beside it.
+    fn blob_root(&self, session: &Path, _cwd: &str) -> Option<PathBuf> {
+        Some(session.with_extension(""))
+    }
+    fn keeps_log(&self) -> bool {
+        true
+    }
+
+    fn user_text(&self, value: &Value) -> Option<String> {
+        records::user(value).then(|| transcript::text(value))
+    }
+    /// Every word of it: OpenCode has its own context in other records, so what begins with `<` is
+    /// the owner's too.
+    fn history_text(&self, value: &Value) -> Option<String> {
+        self.user_text(value)
+    }
+    fn is_user_input(&self, value: &Value) -> bool {
+        records::user(value)
+    }
+    fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {
+        records::reminder_content(value)
+    }
+    fn is_given(&self, value: &Value) -> bool {
+        self.given_name(value).is_some()
+    }
+    fn given_name(&self, value: &Value) -> Option<String> {
+        transcript::given_name(value)
+    }
+    fn prompt_images(
+        &self,
+        value: &Value,
+        context: &ParseContext<'_>,
+        _: &dyn Fn() -> Option<Value>,
+    ) -> Result<Vec<MessageImage>> {
+        Ok(transcript::pictures(value, context.blob_root))
+    }
+    fn other_forms(&self, value: &Value) -> Vec<OtherForm> {
+        transcript::other_forms(value)
+    }
+    fn hidden_input(&self, value: &Value) -> Option<HiddenInput> {
+        transcript::hidden_input(value)
+    }
+    fn command_typed(&self, value: &Value) -> Option<String> {
+        transcript::command_typed(value)
+    }
+    fn noted(&self, _value: &Value, input: &HiddenInput) -> Option<Noted> {
+        transcript::noted(input)
+    }
+    fn holds_words(&self, value: &Value) -> bool {
+        transcript::holds_words(value)
+    }
+    fn quiet(&self, value: &Value) -> bool {
+        transcript::quiet(value)
+    }
+
+    fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
+        (&value["message"]["content"], "text")
+    }
+    /// Two terminals of one conversation can each write a reply at the same moment.
+    fn final_uuid<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        records::is_final(value)
+            .then(|| value["id"].as_str())
+            .flatten()
+    }
+    fn is_final_record(&self, value: &Value) -> bool {
+        records::is_final(value)
+    }
+    fn is_error(&self, value: &Value) -> bool {
+        value["message"]["role"] == "assistant" && value["message"]["stopReason"] == "error"
+    }
+    fn turn_event(&self, value: &Value, offset: u64) -> TurnEvent {
+        records::turn_event(value, offset, "opencode")
+    }
+    fn parse_final(&self, value: &Value, context: &ParseContext<'_>) -> Result<Option<Message>> {
+        Ok(transcript::parse_final(value, context))
+    }
+    fn progress_blocks<'v>(&self, value: &'v Value) -> Option<ProgressBlocks<'v>> {
+        records::progress_blocks(value)
+    }
+
+    fn calls<'v>(&self, value: &'v Value) -> Vec<(Option<&'v str>, &'v str, &'v Value)> {
+        records::calls(value)
+    }
+    fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
+        records::call_inputs(value)
+    }
+    fn is_tool_result(&self, value: &Value) -> bool {
+        records::is_tool_result(value)
+    }
+    fn result_ids<'v>(&self, value: &'v Value) -> Vec<&'v str> {
+        records::result_ids(value)
+    }
+    fn result_text(&self, value: &Value, id: &str) -> Option<String> {
+        (records::result_ids(value) == [id]).then(|| transcript::text(value))
+    }
+    fn failed<'v>(&self, value: &'v Value) -> Vec<&'v str> {
+        if value["message"]["isError"] == true {
+            records::result_ids(value)
+        } else {
+            Vec::new()
+        }
+    }
+    fn asks(&self, name: &str) -> Option<Asks> {
+        transcript::asks(name)
+    }
+    fn asked(&self, name: &str, input: &Value) -> Option<String> {
+        transcript::asked(name, input)
+    }
+    fn answer(&self, value: &Value, id: &str) -> Option<String> {
+        transcript::answer(value, id)
+    }
+    fn decided(&self, value: &Value, id: &str) -> Option<Decided> {
+        transcript::decided(value, id)
+    }
+
     fn unattended(&self) -> Unattended {
         Unattended {
             arguments: &["--auto"],
@@ -142,6 +290,10 @@ fn extension_in(dir: &Path) -> Extension {
             file(
                 ".vendetta/reporter.ts",
                 include_str!("../integrations/.vendetta/reporter.ts"),
+            ),
+            file(
+                ".vendetta/transcript.ts",
+                include_str!("../integrations/.vendetta/transcript.ts"),
             ),
             file(
                 "vendetta/tui.ts",

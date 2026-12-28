@@ -123,12 +123,13 @@ impl Recorded for Entry {
         self.session_file = path.to_string_lossy().into_owned();
         true
     }
-    /// Whether its harness keeps transcripts and says this one's is gone. A
+    /// Whether its harness resumes from transcripts and says this one's is gone. A
     /// sandbox's is its sandbox's to find; an unreachable harness says nothing.
     fn transcript_gone(&self) -> bool {
-        let Some(provider) = vendetta_base::harnesses::id_of(&self.provider)
-            .filter(|p| crate::agents::harness::capabilities(p).transcripts)
-        else {
+        let Some(provider) = vendetta_base::harnesses::id_of(&self.provider).filter(|p| {
+            let capabilities = crate::agents::harness::capabilities(p);
+            capabilities.transcripts && !capabilities.plugin_transcripts
+        }) else {
             return false;
         };
         if self.elsewhere() || !crate::agents::harness::safe_session_id(&self.session_id) {
@@ -1762,7 +1763,10 @@ pub fn live_entry(
             // Until the agent titles its pane, tmux's is the host's name: no
             // title, so the conversation keeps the one it had.
             crate::agents::titles::terminal(&pane.title).to_owned()
-        } else if capabilities.conversation_titles && capabilities.transcripts {
+        } else if capabilities.conversation_titles
+            && capabilities.transcripts
+            && !capabilities.plugin_transcripts
+        {
             // Only exact conversation metadata or previously saved metadata
             // may supply it: `recover_title` reads the transcript's.
             String::new()

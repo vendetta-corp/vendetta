@@ -155,6 +155,11 @@ impl Watch {
             return None;
         }
         let path = session_file(target);
+        // Its plugin writes it with the first message: one with none has no such plugin, and would
+        // never show this read.
+        if path.is_none() && plugin_writes(target) {
+            return None;
+        }
         let offset = match &path {
             Some(path) => std::fs::metadata(path).ok()?.len(),
             None => 0,
@@ -167,6 +172,13 @@ impl Watch {
             stopped_ms: None,
         })
     }
+}
+
+/// Whether Vendetta's plugin writes the transcripts of its harness. One that lacks a message is no
+/// proof that the agent never reads it: the harness keeps what is queued at a stop or an exit, and
+/// another terminal may run it.
+fn plugin_writes(target: &Target) -> bool {
+    crate::agents::harness::capabilities(target.provider.as_str()).plugin_transcripts
 }
 
 /// The session's transcript, by the file the lifecycle journal recorded for
@@ -441,6 +453,7 @@ impl Prompts {
             offset: None,
             stopped: false,
             ended: false,
+            lost: false,
         };
         if self.apply(vec![learned], now) {
             self.changes += 1;
@@ -744,6 +757,12 @@ impl Prompts {
         let mut changed = false;
         let returned = vendetta_protocol::deadline("RETURNED", RETURNED).as_millis() as i64;
         for mut learned in learned {
+            if learned.lost {
+                let count = self.prompts.len();
+                self.prompts.retain(|p| p.id != learned.id || !p.waiting());
+                changed |= self.prompts.len() != count;
+                continue;
+            }
             let Some(prompt) = self
                 .prompts
                 .iter_mut()
@@ -862,6 +881,8 @@ struct Learned {
     stopped: bool,
     /// Its process ended.
     ended: bool,
+    /// Nothing will tell what becomes of it any more.
+    lost: bool,
 }
 
 /// One pass over the waiting prompts, reading outside the lock; true when a
@@ -904,12 +925,14 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
     for (id, target, watch) in waiting {
         // Only a live process can still read it.
         if crate::agents::discovery::process_start(target.pid) != target.start {
+            let lost = matches!(watch, Some(Watch::Transcript { .. })) && plugin_writes(target);
             learned.push(Learned {
                 id: id.clone(),
                 delivery: Some(Delivery::Dropped),
                 offset: None,
                 stopped: false,
                 ended: true,
+                lost,
             });
             continue;
         }
@@ -930,6 +953,7 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
                     offset: None,
                     stopped: false,
                     ended: false,
+                    lost: false,
                 });
             }
             Some(Watch::Transcript {
@@ -958,8 +982,9 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
                     id: id.clone(),
                     delivery: seen.found.then_some(Delivery::Read),
                     offset: Some((path, seen.offset)),
-                    stopped: seen.stopped,
+                    stopped: seen.stopped && !plugin_writes(target),
                     ended: false,
+                    lost: false,
                 });
             }
             None => {}
@@ -1248,6 +1273,55 @@ mod tests {
         assert!(refresh(&prompts));
         assert_eq!(delivery(&next), Some(Delivery::Read));
         assert!(prompts.lock().unwrap().unread(pid).is_empty());
+    }
+
+    /// OpenCode keeps what is queued at a stop or an exit, and another terminal may run it.
+    #[test]
+    fn a_message_of_a_harness_whose_plugin_writes_its_transcript_is_never_called_dropped() {
+        vendetta_layers_testing::serve();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        std::fs::write(&path, "").unwrap();
+        let (pid, start) = own();
+        let instance = vendetta_instance::Instance::new("plugin-written");
+        instance.set_var("VENDETTA_TEST_RETURNED_MS", "0");
+        let _entered = instance.enter();
+        let stored = vendetta_layers_testing::STORED;
+        // Its terminal has no plugin that would ever show it read.
+        assert_eq!(
+            Watch::transcript(&target(pid, &start, stored), "queued"),
+            None
+        );
+        let prompts = std::sync::Mutex::new(Prompts::default());
+        let send = |start: &str| {
+            let watch = Watch::Transcript {
+                path: Some(path.clone()),
+                offset: 0,
+                digest: digest("queued"),
+                lines: 1,
+                stopped_ms: None,
+            };
+            let to = target(pid, start, stored);
+            let (delivery, watch) = (Some(Delivery::Waiting), Some(watch));
+            let mut prompts = prompts.lock().unwrap();
+            prompts.track(to, delivery, watch, Origin::owner(), "queued", 1)
+        };
+        let (runs, ended) = (send(&start), send("1"));
+        let listed = || {
+            let list = prompts.lock().unwrap().list();
+            let list = list.into_iter().map(|p| (p.prompt, p.delivery));
+            list.collect::<Vec<_>>()
+        };
+        assert_eq!(listed().len(), 2);
+        std::fs::write(&path, "{\"type\":\"stopped\"}\n").unwrap();
+        assert!(refresh(&prompts));
+        // Nobody knows what becomes of that one now, so it is not listed.
+        assert!(listed().iter().all(|(id, _)| *id != ended));
+        assert_eq!(listed(), [(runs.clone(), Some(Delivery::Waiting))]);
+        let read = json!({"type":"message","message":{"role":"user","content":"queued"}});
+        std::fs::write(&path, format!("{{\"type\":\"stopped\"}}\n{read}\n")).unwrap();
+        assert!(refresh(&prompts));
+        assert_eq!(listed(), [(runs, Some(Delivery::Read))]);
     }
 
     #[test]

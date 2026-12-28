@@ -29,7 +29,7 @@ Folders ruled from elsewhere: `crates/{tmux,terminal}`, `plugins/{terminal-*,sho
 
 - tmux is optional. Agents are found in `/proc`, keyed by boot, PID and process start time; a pane is only where one is shown. Agents outside tmux are listed by git project and controlled through native channels; agents in another tmux server, or whose environment names another state directory, stay unlisted. One worker and scheduler per user.
 - Match status records to PID and process start time. Quiet output alone never makes a running agent idle.
-- Hooks only observe. Only the owner decides approvals. Integration errors never break the provider's UI. Never persist prompts, answers, messages or tool arguments (exceptions: `docs/dev/people.md`, `crates/chat-router/AGENTS.md`, and the message log, `crates/message-log`, alone: its words go to no log line, error or fixture).
+- Hooks only observe. Only the owner decides approvals. Integration errors never break the provider's UI. Never persist prompts, answers, messages or tool arguments (exceptions: `docs/dev/people.md`, `crates/chat-router/AGENTS.md`, and the message log, `crates/message-log`, alone: its words go to no log line, error or fixture; OpenCode's plugin also keeps its transcripts, `plugins/harness-opencode/AGENTS.md`).
 - Root sessions get one system-prompt line pointing at the `vendetta` skill; teammates and task agents don't.
 - Installing preserves other hooks, extensions and config. No credentials or network are required; messaging is opt-in.
 - Worker, scheduler and plugins exit on any panic or a quiet heartbeat so the supervisor restarts them; keep every blocking call bounded below the heartbeat limit.

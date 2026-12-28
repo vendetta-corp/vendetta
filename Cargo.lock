@@ -5230,11 +5230,15 @@ name = "vendetta-harness-opencode"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
+ "chrono",
  "rusqlite",
  "schemars",
  "serde_json",
  "tempfile",
  "vendetta-harness",
+ "vendetta-instance",
+ "vendetta-omp-records",
  "vendetta-protocol",
  "vendetta-protocol-rt",
 ]

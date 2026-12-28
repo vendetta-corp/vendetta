@@ -442,6 +442,12 @@ impl Router {
                     self.save()?;
                 }
             } else {
+                // Its first message may have been answered by now.
+                let cursor = if self.has(agent.provider.as_str(), Capability::PluginTranscripts) {
+                    Some(self.cursor_since_start(agent)?)
+                } else {
+                    None
+                };
                 let old_key = self.state.topics[index].conversation_key.clone();
                 self.handles.remove(&old_key);
                 self.synced_titles.remove(&old_key);
@@ -451,6 +457,7 @@ impl Router {
                 topic.hold(agent);
                 topic.session_known = true;
                 topic.start_over();
+                topic.cursor = cursor;
                 self.save()?;
                 return Ok(());
             }
@@ -511,7 +518,10 @@ impl Router {
         // Transcript-backed providers need a conversation identity before a topic
         // is useful. Startup/helper processes may never acquire one; a process
         // title alone must not create an orphan beside the real conversation.
-        if self.has(agent.provider.as_str(), Capability::Transcripts) && agent.session_id.is_empty()
+        // Where a plugin tells of them, a chat's first message starts one.
+        if self.has(agent.provider.as_str(), Capability::Transcripts)
+            && !self.has(agent.provider.as_str(), Capability::PluginTranscripts)
+            && agent.session_id.is_empty()
         {
             return Ok(());
         }
@@ -582,23 +592,10 @@ impl Router {
                 && self.has(agent.provider.as_str(), Capability::Transcripts)
                 && self.has(agent.provider.as_str(), Capability::ReadsSinceStart) =>
             {
-                let read = self.call(
-                    "read_agent_messages",
-                    json!({"id": agent.id, "since_start": true}),
-                )?;
-                ensure!(
-                    read["id"] == agent.id,
-                    "Opened chat baseline identity changed"
-                );
+                let cursor = self.cursor_since_start(agent)?;
                 // Its turns all come as replies: a backfill would show them twice.
                 self.history_shown.insert(agent.conversation_key.clone());
-                Some(
-                    read["cursor"]
-                        .as_str()
-                        .filter(|cursor| bounded(cursor, 8192))
-                        .context("Invalid opened chat reply baseline")?
-                        .to_owned(),
-                )
+                Some(cursor)
             }
             cursor => cursor,
         };
@@ -658,6 +655,7 @@ impl Router {
             observed_ms: None,
             cursor,
             supported: None,
+            unplugged_told: false,
             progress: Vec::new(),
             question_id: None,
             question_pending: false,
@@ -1220,6 +1218,7 @@ impl Router {
                 }
             }
         }
+        self.tell_unplugged(index, agent, &destination)?;
         if shown != AgentState::Approval {
             self.seen(Ask::Approval, &destination, "")?;
         } else if !approval_shown
@@ -1254,6 +1253,71 @@ impl Router {
             self.reads_complete(&agent.process_key);
         }
         streaming.and(drained.map(|_| ()))
+    }
+
+    /// Where the replies to what the owner said since the agent's process started begin.
+    fn cursor_since_start(&mut self, agent: &Agent) -> Result<String> {
+        let read = self.call(
+            "read_agent_messages",
+            json!({"id": agent.id, "since_start": true}),
+        )?;
+        ensure!(
+            read["id"] == agent.id,
+            "Opened chat baseline identity changed"
+        );
+        let cursor = read["cursor"].as_str();
+        let cursor = cursor.filter(|cursor| bounded(cursor, 8192));
+        let cursor = cursor.context("Invalid opened chat reply baseline")?;
+        Ok(cursor.to_owned())
+    }
+
+    /// Says once why a chat stays empty: its terminal runs without the plugin that writes its
+    /// transcript, or that can't write. Then no conversation is known of its agent, or one it ran a
+    /// turn of has no transcript.
+    fn tell_unplugged(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        destination: &Destination,
+    ) -> Result<()> {
+        if self.state.topics[index].unplugged_told
+            || !self.has(agent.provider.as_str(), Capability::PluginTranscripts)
+        {
+            return Ok(());
+        }
+        if agent.session_id.is_empty() {
+            let since = self.unknown_since.get(&agent.process_key);
+            if since.is_none_or(|since| since.elapsed() < UNKNOWN_GRACE) {
+                return Ok(());
+            }
+        } else if !self.stays_unwritten(agent) {
+            return Ok(());
+        }
+        self.state.topics[index].unplugged_told = true;
+        self.save()?;
+        let name = self.harnesses().name(agent.provider.as_str()).to_owned();
+        self.notice(destination, &format!("What is said in this {name} terminal doesn't come here: Vendetta's plugin in it is missing, too old, or can't write. Run `vendetta install {}` on that computer, and restart the terminal if this doesn't help.", agent.provider))
+    }
+
+    /// Whether the conversation still has no transcript a while after a turn of it was first seen.
+    fn stays_unwritten(&mut self, agent: &Agent) -> bool {
+        let key = &agent.conversation_key;
+        let ran = matches!(agent.state, AgentState::Running | AgentState::Input);
+        match self.unwritten_since.get(key) {
+            None if ran => {
+                self.unwritten_since
+                    .insert(key.clone(), Some(Instant::now()));
+                return false;
+            }
+            Some(Some(since)) if since.elapsed() >= UNKNOWN_GRACE => {}
+            _ => return false,
+        }
+        let read = self.call("read_agent_messages", json!({"id": agent.id}));
+        let unwritten = read.map(|read| read["id"] == agent.id && read["unwritten"] == true);
+        // Once it is there it stays; one that can't be read now is asked for again.
+        let next = unwritten.is_err().then(Instant::now);
+        self.unwritten_since.insert(key.clone(), next);
+        unwritten.unwrap_or(false)
     }
 
     /// The topic keeps its last known state until Unknown outlasts the grace.

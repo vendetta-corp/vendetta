@@ -12,6 +12,10 @@ Both load `.vendetta/reporter.ts` (the status record) and `.vendetta/interactive
 with omp, `plugins/harness-omp/AGENTS.md`). `src/titles.rs` reads titles, read-only, from
 `opencode.db` only, never an agent's `OPENCODE_DB` or `opencode-CHANNEL.db`.
 
+`.vendetta/transcript.ts` writes each conversation a terminal shows to
+`STATE/transcripts/opencode/SESSION.jsonl` (its pictures in the folder `SESSION`), which the message
+log and the chats read through `src/transcript.rs`; nothing is written to OpenCode's own store.
+
 ## Behavior to preserve
 
 The owner's rules: change only when asked; add new ones here.
@@ -31,6 +35,16 @@ The owner's rules: change only when asked; add new ones here.
   they are.
 - `session.prompt` is never aborted: OpenCode drops a prompt it still prepares. Its `id` makes
   asking again safe.
+- The transcripts hold only what the message log keeps (a tool's output cut), so none is a backup or
+  goes to a coordinator. Folders 0700, files 0600; each is deleted with its chat (`message_log/own.rs`),
+  and nothing of it goes to a log line or an error.
+- Two terminals may write one line twice: no lock, as the log takes a record's id once. So each line is
+  one appending write and has an id of its own, a call's result too (`CALL:end`). A conversation's
+  history to date comes as one new file, never half of it.
+- `session.step.streamed` comes before OpenCode says how a reply ended, also of one stopped, failed or
+  cut off: a reply is written once it is `completed`, or waits for a tool here.
+- Reverted messages stay in the transcript. A message still queued at an interrupt waits for the next
+  prompt; only `session.inbox.cancelled` ends it.
 - OpenCode 1 loads `vendetta.ts` through its `server` export, which only says it is too old; under
   `opencode attach` that runs in the server, and the terminal shows nothing.
 

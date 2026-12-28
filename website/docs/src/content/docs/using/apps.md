@@ -184,7 +184,7 @@ in a sandbox, on this worker or on another. A chat's [web link](#links) does the
 
 ## Sending
 
-Once Vendetta accepts a message to a Claude, Codex, or omp agent, its mark under the
+Once Vendetta accepts a message to a Claude, Codex, omp, or OpenCode agent, its mark under the
 bubble says what the agent did with it:
 
 - **Queued**: the agent has not taken it yet, as while Claude holds it for its running
@@ -197,8 +197,9 @@ bubble says what the agent did with it:
   whenever the chat takes a prompt. Nothing is resent for you.
 - **Cancelled**: you took it back.
 
-Messages to OpenCode agents, photos, and slash commands show only how they
-arrived. A mark the worker forgets in a restart goes away; it never turns into Read.
+Photos, slash commands, and the message that starts an OpenCode conversation show only how they
+arrived. OpenCode keeps what is queued when a turn is stopped or its terminal closes, so a message
+to it never reads Not delivered. A mark the worker forgets in a restart goes away; it never turns into Read.
 
 **Queue** (Ctrl+Enter on a keyboard) holds up to 50 messages for after the turn;
 reorder, edit, or remove them. A prompt the agent got elsewhere, from the Master, its

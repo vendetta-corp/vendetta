@@ -1568,7 +1568,7 @@ than the topic's now is not drawn, but an open card.
   A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
   `tool_detail` takes the `source`.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
-  log, as Claude Code's and omp's do: the row stands with `state` `waiting` until it is read. One typed to
+  log, as Claude Code's, omp's and OpenCode's do: the row stands with `state` `waiting` until it is read. One typed to
   Antigravity stands too, and is read once a record surely is it: of two equal ones that cannot be told apart both
   stay, beside the record. A row's `request`
   is the `client_id` of what an app sent: the live message with it is that row's, whatever its `sources`

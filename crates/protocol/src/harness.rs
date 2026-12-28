@@ -234,6 +234,10 @@ pub enum Capability {
     /// it, gives it back, and runs one given again under one id once: messages are saved before
     /// they are given. Needs `names_messages`.
     SavesMessages,
+    /// Vendetta's plugin in it writes the transcripts, as its own store is private to it: a
+    /// conversation the plugin never saw has none and goes on all the same, a process without the
+    /// plugin has no conversation, and no copy of them goes to the coordinator.
+    PluginTranscripts,
     /// One whose state stays unknown, though its bridge had reported, is restarted once nothing
     /// is open: its records name its background work, and its prompt is read off the screen.
     RestartsUnknown,
