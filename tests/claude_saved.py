@@ -15,13 +15,15 @@ replaced at random moments, Claude resumed after. In the end every message is in
 once and in the log as read; one that was on its way as Claude died may be told as "may have
 arrived", and is then there once or not at all.
 
-Last, new chats are made with a first message, from the app and by a call as `vendetta agent create`
-makes it, and the worker or the app plugin is killed meanwhile. The app goes on with those it
+Last, new chats are made with a first message, some of them managers with a request, from the app and
+by a call as `vendetta agent create` makes it, and the worker or the app plugin is killed meanwhile. The app goes on with those it
 answered, and each of their messages goes once. One a killed call left goes once too, or ends as
-not sent. None waits for ever, and none that is told as not sent reached a Claude.
+not sent. None waits for ever, and none that is told as not sent reached a Claude. A manager whose
+team changes afterwards gets no second brief.
 
 Then some of those chats are closed, and a message goes to each, from the app or by a call, while its
-Claude stops or after, the worker or the app plugin killed again. Each starts its Claude, which reads
+Claude stops or after, the worker or the app plugin killed again. Some go by `vendetta agent send`, which
+settles itself what a killed worker did not answer. Each starts its Claude, which reads
 it once: the app refuses none, and none has to be sent anew. A chat whose message was sent before it
 was closed stays closed.
 
@@ -552,8 +554,10 @@ def main():
         def firsts():
             # Of the first messages, by their number.
             rows = log_rows(state, root / 'log-firsts')
-            return rows and [(int(MARK.search(text).group(1)), row, why) for _, text, row, why in rows
-                             if text.startswith('SAVEDMSG 9')]
+            # A manager's is in its brief.
+            marked = [(MARK.search(text), row, why) for _, text, row, why in rows or ()]
+            return rows and [(int(mark.group(1)), row, why) for mark, row, why in marked
+                             if mark and mark.group(1).startswith('9')]
 
         def kill_one(app):
             if app:
@@ -574,14 +578,51 @@ def main():
                         taken.update({int(number) for number in MARK.findall(json.dumps(record['message']))})
             return taken
 
+        def managers_keep_their_brief(numbers):
+            """A change of a briefed manager's team is told to it, without its brief again."""
+            assert numbers, 'no manager was made'
+
+            def briefs():
+                return collections.Counter(
+                    int(number) for file in transcripts() for line in file.read_text().splitlines()
+                    if json.loads(line).get('type') == 'user' and 'Vendetta manager brief:' in line
+                    for number in set(MARK.findall(line)))
+
+            def agents():
+                with contextlib.suppress(Exception):
+                    return owned_worker.Control(env, 'claude-saved-teams').call('list_agents')['agents']
+                return []
+            sessions = {number: file.stem for file in transcripts() for number in numbers
+                        if f'SAVEDMSG {number}' in file.read_text()}
+            assert set(sessions) == set(numbers), (sessions, numbers)
+            for number, manager in sessions.items():
+                def idle():
+                    listed = agents()
+                    lead = next((agent for agent in listed if manager in agent['conversation_key']), None)
+                    member = next((agent for agent in listed if agent['conversation_key'] and not agent.get('manager')
+                                   and lead and lead['conversation_key'] not in (agent.get('managers') or ())), None)
+                    return lead and lead['state'] == 'idle' and member and (lead, member)
+                lead, member = wait(idle, lambda: f'{number}: {agents()}', timeout=90)
+                told = owned_worker.Control(env, 'claude-saved-teams').call('assign_agents', {
+                    'manager': lead['conversation_key'], 'members': [member['conversation_key']]}, timeout=60)
+                assert told.get('notified'), told
+            assert briefs() == {number: 1 for number in numbers}, (briefs(), numbers)
+
         def new_chats():
             made, chats, unmade, ends = {}, set(), set(), collections.Counter()
             base = {'provider': 'claude', 'cwd': str(project), 'project': 'new'}
 
+            def leads(number):
+                return number % 3 == 0
+
+            def asked(number):
+                words = f'SAVEDMSG {number}'
+                return {**base, 'manager': True, 'task': words} if leads(number) else {**base, 'prompt': words}
+
             def call(number):
                 with contextlib.suppress(Exception):
                     control = owned_worker.Control(env, 'claude-saved-create')
-                    control.call('create_agent', {**base, 'prompt': f'SAVEDMSG {number}'}, timeout=60)
+                    control.call('create_agent', asked(number), timeout=60)
 
             def create(number):
                 # As a phone: the same request again after a lost link, which makes no second chat.
@@ -589,7 +630,7 @@ def main():
                     client, snapshot = wait(connected, lambda: 'The app did not come back')
                     with contextlib.suppress(OSError, EOFError), contextlib.closing(client.sock):
                         client.send({'type': 'agents', 'request': f'new-{number}', 'action': 'create',
-                                     'args': {**base, 'prompt': f'SAVEDMSG {number}'}})
+                                     'args': asked(number)})
                         answer = client.until(lambda frame: frame['type'] == 'agents_result', 'the new chat',
                                               timeout=60)
                         if answer['ok']:
@@ -632,6 +673,7 @@ def main():
             missing = [number for number in made if taken[number] and number not in {row[0] for row in rows}]
             assert not missing, (missing, rows)
             assert len(unmade) <= len(made) / 4, (unmade, made)
+            managers_keep_their_brief([number for number, state, _ in rows if leads(number) and state == 'read'])
             print(f'PASS {len(made) - len(unmade)} new chats: first messages {dict(ends)}, none twice, none left waiting')
 
         def stopped_chats():
@@ -657,6 +699,22 @@ def main():
                     with contextlib.suppress(Exception):
                         if ask(key, 'send_message', {'text': text, 'request': request}).get('submitted'):
                             return
+                    time.sleep(.3)
+
+            def command(key, request, text):
+                """`vendetta agent send`, as an agent or a script runs it: once, unless it says nothing was sent."""
+                deadline = time.monotonic() + 120
+                while time.monotonic() < deadline:
+                    ran = subprocess.run([str(binary), 'agent', 'send', key, text], env=env,
+                                         capture_output=True, text=True, timeout=180)
+                    if ran.returncode == 0:
+                        answer = json.loads(ran.stdout)
+                        assert answer['submitted'] is True and answer['prompt'], answer
+                        sent[answer['prompt']] = sent.pop(request)
+                        return
+                    if ran.returncode != 1:
+                        failures.append(AssertionError(f'{text}: {ran.returncode} {ran.stdout} {ran.stderr}'))
+                        return
                     time.sleep(.3)
 
             def close(key):
@@ -687,7 +745,7 @@ def main():
                 found = {topic['conversation']: topic['id'] for topic in snapshot['topics'] if topic.get('conversation')}
                 return found if found.keys() >= set(hashed.values()) else None
             topics = wait(topics_of_all, lambda: 'The app does not show every chat')
-            sent, devices, shut, taken_back = {}, [], [], {}
+            sent, devices, shut, taken_back, commands = {}, [], [], {}, []
             try:
                 for number, key in enumerate(chosen, 9500):
                     text, request = f'SAVEDMSG {number}', str(uuid.uuid4())
@@ -706,7 +764,8 @@ def main():
                         threading.Thread(target=close, args=(key,), daemon=True).start()
                         time.sleep(chance.uniform(0, 3))  # sleep-ok: anywhere from the stop to a chat long closed
                         if number % 3:
-                            threading.Thread(target=say, args=(key, request, text), daemon=True).start()
+                            commands.append(threading.Thread(target=command, args=(key, request, text), daemon=True))
+                            commands[-1].start()
                         else:
                             topic = topics[hashed[key]]
                             devices.append(Device(port, token, topic, sent))
@@ -731,6 +790,9 @@ def main():
             finally:
                 for device in devices:
                     device.over = True
+            for thread in commands:
+                thread.join(180)
+            assert not failures, failures
             taken, running = read_by_claude(), wait(claudes, lambda: 'The worker did not answer')
             assert not any(taken[number] for number in taken_back.values()), (taken_back, taken)
             assert not any(device.refused for device in devices), [device.refused for device in devices]

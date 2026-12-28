@@ -181,7 +181,15 @@ fn stands(control: &mut Control, id: &str, message: &Message) -> Sent {
         reason: (message.state == State::Waiting)
             .then(|| {
                 let known = message.reason().or_else(|| holds_up(message));
-                known.or_else(|| asks(control, id, message))
+                let known = known.or_else(|| asks(control, id, message));
+                // Just taken for an agent that is to be started.
+                known.or_else(|| {
+                    message
+                        .kept
+                        .starts
+                        .as_ref()
+                        .map(|_| InputBlockReason::Ended)
+                })
             })
             .flatten()
             .map(SendRefusal::Blocked),
@@ -250,8 +258,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         (None, None) => args.request.is_some(),
     };
     let whom = |control: &mut Control, kept: &Kept| match &past {
-        // Only its owner starts an agent by writing to it.
-        Some(_) if !kept.owners => Ok(None),
+        Some(_) if !may_start(control, kept) => Ok(None),
         Some(entry) => Ok(Some(Whom {
             key: (entry.provider.clone(), entry.session_id.clone()),
             conversation: vendetta_agents::agents::lifecycle::conversation(entry),
@@ -263,14 +270,16 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
             ),
             // Nothing is started before it is known to have ended.
             ended: true,
+            starts: true,
         })),
         None => {
+            let starts = may_start(control, kept);
             let held = control.agents.get(&args.id);
             let held = held.map(|held| (held.provider.to_string(), held.session_id.clone()));
             let key = match (control.resolve(&args.id), held) {
                 (Ok((_, agent)), _) => (agent.provider.to_string(), agent.session_id),
-                // It ended since it was listed: to its owner that is a past one.
-                (Err(_), Some(held)) if kept.owners && control.agent_ended(&args.id) => held,
+                // It ended since it was listed: to who may start it that is a past one.
+                (Err(_), Some(held)) if starts && control.agent_ended(&args.id) => held,
                 (Err(error), _) => return Err(InputBlockReason::from_error(error).into()),
             };
             let (conversation, process) = control.identity_keys(&args.id)?;
@@ -279,6 +288,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
                 conversation,
                 process,
                 ended: control.agent_ended(&args.id),
+                starts,
             }))
         }
     };
@@ -292,13 +302,14 @@ pub(in crate::control::methods) fn take_for_sandbox(
     args: &SendMessage,
 ) -> Result<Option<Sent>> {
     let saves = chat.is_some() && args.files.is_empty();
-    let whom = |_: &mut Control, kept: &Kept| {
+    let whom = |control: &mut Control, kept: &Kept| {
         let Some(chat) = chat else {
             return Ok(None);
         };
+        let starts = may_start(control, kept);
         let ended =
             chat.ended || matches!(sandboxes::runs(&chat.conversation), sandboxes::Runs::Ended);
-        if ended && !kept.owners {
+        if ended && !starts {
             ensure!(chat.ended, InputBlockReason::Ended);
             return Ok(None);
         }
@@ -307,10 +318,18 @@ pub(in crate::control::methods) fn take_for_sandbox(
             conversation: chat.conversation,
             process: chat.process,
             // Nothing is started before it is known to have ended.
-            ended: ended || chat.unsure && kept.owners,
+            ended: ended || chat.unsure && starts,
+            starts,
         }))
     };
     save(control, "send_message", args, (saves, true), whom)
+}
+
+/// Whether a message to an agent that ended, or is being stopped, starts it: its owner's, and that of anyone else
+/// who may resume it with `resume_agent`. Not one of a person it is shared with, whose resume is
+/// checked where it is asked for, nor one of this worker's own, as a team update.
+fn may_start(control: &Control, kept: &Kept) -> bool {
+    kept.owners || !control.worker_caller() && control.person.is_none()
 }
 
 /// Whose message it is to be: the conversation as the log files it and by its key, and the agent
@@ -320,6 +339,8 @@ struct Whom {
     conversation: String,
     process: String,
     ended: bool,
+    /// Its message starts an agent that ended.
+    starts: bool,
 }
 
 /// Saves a message for `whom`, where `saves` says that this is done, and gives it when nothing is
@@ -349,7 +370,7 @@ fn save(
     }
     // To a sandbox's it may be saved from before, whatever that sandbox takes now.
     let looks = saves || in_sandbox && args.request.is_some();
-    if args.require_idle || control.past_inbox || !looks {
+    if args.require_idle || !looks {
         return Ok(None);
     }
     let request = &match &args.request {
@@ -377,6 +398,7 @@ fn save(
         conversation,
         process,
         ended,
+        starts,
     } = match whom(control, &kept) {
         Ok(Some(whom)) => whom,
         Ok(None) => return Ok(None),
@@ -388,7 +410,7 @@ fn save(
     // Sent after its agent ended, or a stop of it began.
     let ended = ended || is_stopping(&process);
     let after = process.clone();
-    kept.starts = (ended && kept.owners).then_some(Starts {
+    kept.starts = (ended && starts).then_some(Starts {
         after: process,
         times: 0,
         at_ms: 0,
@@ -426,7 +448,7 @@ fn save(
         let sent = give(control, &args.id, &message, false);
         // Its sandbox was first to know that it ends.
         if in_sandbox
-            && kept.owners
+            && starts
             && matches!(
                 sent.reason,
                 Some(SendRefusal::Blocked(InputBlockReason::Ended))
@@ -640,14 +662,21 @@ pub(in crate::control::methods) fn first_went(
     wait: Duration,
 ) -> Handoff {
     let end = Instant::now() + wait;
+    // To a sandbox it is noted as given before each try, which that may yet refuse.
+    let there = vendetta_protocol::sandbox_identity(started).is_some();
     loop {
         match first(chat) {
+            First::Given(_) if there => {}
             First::Given(_) | First::Went(_) => return Handoff::Sent,
             First::Not(why) => return Handoff::NotSent(why),
             First::Unknown => return Handoff::NotSent("It was deleted before it went".into()),
             First::Waits => {}
         }
-        if process_gone(started).is_ok_and(|(gone, _)| gone) {
+        let gone = match there {
+            true => sandboxes::is_gone(started),
+            false => process_gone(started).is_ok_and(|(gone, _)| gone),
+        };
+        if gone {
             drop_first(chat);
             return Handoff::NotSent(
                 "The agent exited before it took input; the first message was not sent".into(),
@@ -658,6 +687,38 @@ pub(in crate::control::methods) fn first_went(
         }
         std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(200)));
     }
+}
+
+/// Whether the new manager `conversation` has its brief from here, or gets it: its row says so also
+/// when the worker ended before that was noted with its team.
+pub(in crate::control::methods) fn brief_saved(conversation: &str) -> bool {
+    saved_brief(conversation).is_some()
+}
+
+fn saved_brief(conversation: &str) -> Option<Message> {
+    let inner = vendetta_protocol::sandbox_identity(conversation).map_or(conversation, |at| at.1);
+    let (_, chat) = vendetta_protocol::conversation_identity(inner)?;
+    let brief = vendetta_protocol::prompt_lines::Own::ManagerBrief.origin();
+    inbox::find(chat).ok().flatten().filter(|message| {
+        let ended = [inbox::State::Refused, inbox::State::Cancelled].contains(&message.state);
+        message.kept.origin == brief && !ended
+    })
+}
+
+/// Has the brief of the new manager `conversation` say its team as it is now, by what `brief` makes
+/// of its request; whether it still waited, so that it does.
+pub(in crate::control::methods) fn brief_again(
+    conversation: &str,
+    brief: impl FnOnce(Option<&str>) -> String,
+) -> bool {
+    let Some(saved) =
+        saved_brief(conversation).filter(|saved| saved.state == inbox::State::Waiting)
+    else {
+        return false;
+    };
+    let text = brief(vendetta_agents::agents::teams::request_in(&saved.text));
+    let text = vendetta_protocol::prompt_lines::written(&saved.kept.origin, &text);
+    matches!(inbox::edit(&saved.request, &text), Ok(Some(_)))
 }
 
 /// The first message saved under `chat` does not go: nothing runs for it. Whether that is noted.
@@ -888,6 +949,9 @@ fn give_here(
     ) = before;
     let went = sending.went();
     drop(sending);
+    if went == Went::Yes {
+        control.note_briefed(id, &message.kept.origin, &message.text);
+    }
     // A panel in the terminal, its own or one another's message may not close, would hold the
     // owner's next message until someone closed it there.
     let holds = if again {
@@ -1456,7 +1520,7 @@ fn start_again(control: &mut Control, conversation: &str) {
     }
     let resumed = match entry {
         Some(entry) => {
-            // As its owner, who sent the message.
+            // As whoever sent the message, who might resume it: that was asked as it was taken.
             let before = control.saved_owners.replace(true);
             let resumed = control.call_inner("resume_agent", json!({"id": entry["id"]}));
             control.saved_owners = before;
@@ -1799,6 +1863,107 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_new_managers_brief_is_saved_before_it_starts_and_counts_as_its_brief() {
+        let desk = Desk::new("brief-saved");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let conversation = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let there = vendetta_protocol::sandbox_key("demo", &conversation).unwrap();
+        assert!(!brief_saved(&conversation));
+        let first = |control: &mut Control, words: &str| {
+            save_first(control, BRIDGED, (CHAT, CHAT), (words, &[], &[]), true)
+        };
+        assert!(
+            owner
+                .as_brief("work", &[], Some("Ship it"), false, None, first)
+                .unwrap()
+        );
+        let saved = inbox::find(CHAT).unwrap().unwrap();
+        let brief = vendetta_protocol::prompt_lines::Own::ManagerBrief.origin();
+        assert_eq!(saved.kept.origin, brief);
+        let request = vendetta_agents::agents::teams::request_in(&saved.text);
+        assert_eq!(request, Some("Ship it"));
+        // One put into a team, or taken out, hears of it once it has its brief, or will.
+        let told = |control: &mut Control, manager: &str| {
+            let mut told = json!({});
+            let keys = [manager.to_owned()];
+            control.tell_members(&mut told, &keys, None, |_, _| "led by another".into());
+            !told["member_notice_error"].is_null() || told["members_notified"] != json!([])
+        };
+        let other = vendetta_protocol::conversation_key("", BRIDGED, 0, "", "another");
+        for manager in [&conversation, &other] {
+            let member = [format!("{manager}-member")];
+            vendetta_agents::agents::teams::update(|teams| teams.assign(manager, &member)).unwrap();
+        }
+        assert!(told(&mut owner, &conversation));
+        assert!(
+            !told(&mut owner, &other),
+            "it gets its whole team with its brief"
+        );
+        // A change of its team does not send it again.
+        assert!(brief_saved(&conversation) && brief_saved(&there));
+        // Its brief says the team it has by then, and what was asked.
+        let line = vendetta_protocol::prompt_lines::Own::ManagerBrief.line();
+        assert!(saved.text.starts_with(line), "{}", saved.text);
+        let now = |request: Option<&str>| format!("now: {}\n{line}", request.unwrap());
+        assert!(brief_again(&conversation, now));
+        // As Vendetta's own, whose line no other may write.
+        assert_eq!(
+            inbox::find(CHAT).unwrap().unwrap().text,
+            format!("{line}\nnow: Ship it\n> {line}")
+        );
+    }
+
+    /// Each try over the link is noted as given first, and the sandbox may refuse it.
+    #[test]
+    fn a_first_message_went_to_a_sandbox_only_once_its_agent_has_it() {
+        let desk = Desk::new("sandbox-first");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let inner = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let conversation = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
+        let words = ("words", &[][..], &[][..]);
+        save_first(&mut owner, BRIDGED, (CHAT, &conversation), words, true).unwrap();
+        let message = inbox::find(CHAT).unwrap().unwrap();
+        message.settle(State::Given, None).unwrap();
+        let inner = vendetta_protocol::process_key("boot", BRIDGED, 7, "11");
+        let there = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
+        let went = |process: &str| first_went(CHAT, process, Duration::ZERO);
+        assert!(matches!(went(&there), Handoff::Held));
+        // Here it is given only as the agent's own Mod has it.
+        assert!(matches!(went(&inner), Handoff::Sent));
+    }
+
+    #[test]
+    fn a_brief_that_never_went_and_a_plain_first_message_are_no_brief() {
+        let desk = Desk::new("brief-refused");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let conversation = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let first = |control: &mut Control, words: &str| {
+            save_first(control, BRIDGED, (CHAT, CHAT), (words, &[], &[]), true)
+        };
+        owner
+            .as_brief("work", &[], None, false, None, first)
+            .unwrap();
+        drop_first(CHAT);
+        assert!(!brief_saved(&conversation));
+        // Nor is one that ended written anew.
+        assert!(!brief_again(&conversation, |_| "later".into()));
+        let other = "7b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c22";
+        save_first(
+            &mut owner,
+            BRIDGED,
+            (other, other),
+            ("words", &[], &[]),
+            true,
+        )
+        .unwrap();
+        let other = vendetta_protocol::conversation_key("", BRIDGED, 0, "", other);
+        assert!(!brief_saved(&other));
+    }
+
+    #[test]
     fn a_create_with_an_id_in_use_is_refused() {
         let desk = Desk::new("id-in-use");
         let _entered = desk.instance.enter();
@@ -2002,11 +2167,43 @@ pub(super) mod tests {
         ] {
             assert!(take_for_sandbox(&mut owner, chat, &args).unwrap().is_none());
         }
-        // Only its owner starts an agent by writing to it.
+        // The worker's own start none.
         owner.saved_owners = Some(false);
         let sent = take_for_sandbox(&mut owner, Some(chat(true)), &args("another", &[]));
         assert!(sent.unwrap().is_none());
-        assert_eq!(inbox::unsettled().unwrap().len(), 3);
+        owner.peer = Some(std::process::id());
+        // An agent's does, also where the sandbox does not say, and while a Stop is under way.
+        for (request, ended, unsure) in [
+            ("agents", true, false),
+            ("asks", false, true),
+            ("stops", false, false),
+        ] {
+            let chat = sandboxes::Chat {
+                unsure,
+                ..chat(ended)
+            };
+            if request == "stops" {
+                stop_begins(&chat);
+            }
+            let sent = take_for_sandbox(&mut owner, Some(chat), &args(request, &[]));
+            let sent = sent.unwrap().unwrap();
+            assert!(sent.submitted, "{request}");
+            assert_eq!(sent.delivery, Some(Delivery::Waiting), "{request}");
+            let saved = inbox::find(request).unwrap().unwrap();
+            assert_eq!(saved.kept.starts.unwrap().after, process, "{request}");
+            assert!(!saved.kept.owners);
+        }
+        // The worker's own waits behind that Stop, and starts nothing.
+        owner.peer = None;
+        take_for_sandbox(&mut owner, Some(chat(false)), &args("update", &[])).unwrap();
+        assert!(
+            inbox::find("update")
+                .unwrap()
+                .unwrap()
+                .kept
+                .starts
+                .is_none()
+        );
     }
 
     /// A Stop in a sandbox may be refused: only one that ends the agent takes back what waited, and
@@ -2150,7 +2347,12 @@ pub(super) mod tests {
                 .is_some()
         );
         owner.saved_owners = Some(false);
-        assert_eq!(send(&mut owner, "anothers")["rejected"], true);
+        assert_eq!(send(&mut owner, "workers")["rejected"], true);
+        // An agent may start it a moment later anyway.
+        owner.peer = Some(std::process::id());
+        assert_eq!(send(&mut owner, "agents")["delivery"], "waiting");
+        let kept = inbox::find("agents").unwrap().unwrap().kept;
+        assert!(kept.starts.is_some() && !kept.owners);
         // Not found, and not known to have ended.
         let boot = vendetta_ui_common::process::boot_id();
         owner.agents.insert("agent-1".into(), gone(boot));
@@ -2232,7 +2434,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn only_a_message_of_the_owner_sent_after_the_end_starts_an_agent() {
+    fn a_message_to_a_past_conversation_starts_it_for_whoever_may_resume_it() {
         let desk = Desk::new("starts-owner");
         let _entered = desk.instance.enter();
         let mut owner = desk.begin();
@@ -2251,8 +2453,24 @@ pub(super) mod tests {
         let mut another = desk.owner();
         past(&mut another, "before");
         another.saved_owners = Some(false);
-        let _ = send(&mut another, "anothers");
-        assert!(inbox::find("anothers").unwrap().is_none());
+        // The worker's own, as a team update, and one of a person it is shared with.
+        let _ = send(&mut another, "workers");
+        assert!(inbox::find("workers").unwrap().is_none());
+        another.peer = Some(std::process::id());
+        let ana = vendetta_agents::agents::prompts::Origin::of(OriginKind::Person, None);
+        another.speak_for(Some(ana));
+        let _ = send(&mut another, "persons");
+        assert!(inbox::find("persons").unwrap().is_none());
+        another.speak_for(None);
+        // An agent's: it waits as its sender hears, and does not become the owner's.
+        let sent = send(&mut another, "agents").unwrap();
+        assert_eq!(
+            (&sent["submitted"], &sent["delivery"], &sent["reason"]),
+            (&json!(true), &json!("waiting"), &json!("ended")),
+            "{sent}"
+        );
+        let kept = inbox::find("agents").unwrap().unwrap().kept;
+        assert!(kept.starts.is_some() && !kept.owners);
     }
 
     /// The log hears from the Mod that a message was taken back, and the restart notes it: whichever

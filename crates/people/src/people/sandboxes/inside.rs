@@ -85,7 +85,7 @@ const MAX_PHOTOS: usize = 256;
 /// the coordinator's app), kept 24 hours, named in the prompt. The folder is
 /// a media folder of the notifications directory, which marks the files as
 /// the owner's uploads.
-pub fn photo_prompt(images: &[vendetta_media::Image], text: &str) -> Result<String> {
+pub fn photo_prompt(images: &[vendetta_media::Image], text: &str) -> Result<(String, Vec<String>)> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let directory = vendetta_protocol::media_folder(
         &vendetta_protocol_rt::notifications_directory().join("worker-photos.json"),
@@ -114,6 +114,7 @@ pub fn photo_prompt(images: &[vendetta_media::Image], text: &str) -> Result<Stri
         "This worker keeps too many photos; older ones expire after 24 hours"
     );
     let mut prompt = text.to_owned();
+    let mut files = Vec::new();
     for image in images {
         let path = directory.join(format!(
             "image-{}.{}",
@@ -127,8 +128,9 @@ pub fn photo_prompt(images: &[vendetta_media::Image], text: &str) -> Result<Stri
             .open(&path)?;
         std::io::Write::write_all(&mut file, image.bytes())?;
         prompt = vendetta_protocol::with_photo_file(&prompt, &path);
+        files.push(path.to_string_lossy().into_owned());
     }
-    Ok(prompt)
+    Ok((prompt, files))
 }
 
 fn valid_page(page: &str) -> bool {
@@ -224,7 +226,7 @@ mod tests {
     #[test]
     fn a_photo_prompt_names_each_photo_as_a_private_file_after_the_caption() {
         let image = vendetta_media::Image::from_bytes(png()).unwrap();
-        let prompt =
+        let (prompt, files) =
             photo_prompt(std::slice::from_ref(&image), "What is in this picture?").unwrap();
         assert!(
             prompt.starts_with("What is in this picture?\n\n"),
@@ -239,6 +241,7 @@ mod tests {
             .next()
             .unwrap()
             .unwrap();
+        assert_eq!(files, [path.as_str()]);
         assert_eq!(std::fs::read(&path).unwrap(), png());
         // A media folder of the notifications directory: the owner's upload.
         let folder = std::path::Path::new(&path).parent().unwrap();

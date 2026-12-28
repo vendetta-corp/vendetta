@@ -65,7 +65,7 @@ fn a_prompt_sent_to_another_workers_agent_is_followed_and_withdrawn_there() {
         let found = heard.iter().rev().find(|(name, _)| name == method);
         found.map(|(_, params)| params.clone())
     };
-    let linked = other.link(
+    let linked = other.link_listing(
         &coordinator,
         remote(process, conversation.clone(), heard.clone()),
     );

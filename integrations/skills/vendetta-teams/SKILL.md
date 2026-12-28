@@ -142,6 +142,10 @@ key, or link; `vendetta agent info KEY` then shows its model, context, and cost,
 
 ## When the owner says a message did not arrive
 
+- `vendetta agent send` answers `submitted: true` for each message it took. With
+  `delivery: "waiting"` the message is saved and goes by itself once what `reason` names has
+  passed (`ended`: the agent is starting; `approval`: the owner decides one first). Don't
+  repeat it, and don't restart the agent for it.
 - The worker logs each message the owner sends as `messaging_delivery` lines, with ids
   and fixed codes, never content: `journalctl --user -u vendetta-notify -o cat | grep
   messaging_delivery`, on a Mac, in
