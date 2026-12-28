@@ -15,7 +15,9 @@ use super::{
         agents::{Copy as Told, MOST_BYTES, Told as TellsList, Took, quiet_after},
         lists::{self, List},
     },
-    now_ms, route,
+    now_ms,
+    registry::Record,
+    route,
     serve::Coordinator,
 };
 use serde_json::{Map, Value, json};
@@ -348,31 +350,31 @@ impl Joined {
         let mut records = coordinator.registry.records();
         records.retain(|record| record.id != caller && away(coordinator, &record.id).is_none());
         records.sort_by(|a, b| a.name.cmp(&b.name));
-        let workers = records.into_iter().map(|record| {
-            // By the record it is listed for: a contained one that leaves as it is
-            // read is one still.
-            let owners = !record.made();
-            let (id, name) = (record.id, record.name);
-            let mut answer = match self.present(&id, method) {
-                Ok(answer) => answer,
-                Err(why) => return json!({"id": id, "name": name, "error": why}),
-            };
-            if method == "list_history" {
-                sort_history(&mut answer);
-                let most = params["limit"]
-                    .as_u64()
-                    .map_or(HISTORY, |most| most as usize);
-                if let Some(entries) = answer["entries"].as_array_mut() {
-                    entries.truncate(most);
-                }
-            }
-            let mut result = route::listed(&route::WRAPPING, &id, owners, method, answer);
-            if method == "list_projects" && !owners {
-                joins::leave_out_made_runs(&mut result);
-            }
-            json!({"id": id, "name": name, "result": result})
-        });
+        let workers = records.iter().map(|record| self.of(record, method, params));
         json!({"workers": workers.collect::<Vec<_>>()})
+    }
+
+    /// Worker `record`'s part of [`Self::others`]. What it may offer goes by the
+    /// record alone: a contained one that has just left is one still.
+    fn of(&self, record: &Record, method: &str, params: &Value) -> Value {
+        let (id, name, owners) = (&record.id, &record.name, !record.made());
+        let mut answer = match self.present(id, method) {
+            Ok(answer) => answer,
+            Err(why) => return json!({"id": id, "name": name, "error": why}),
+        };
+        if method == "list_history" {
+            sort_history(&mut answer);
+            let most = params["limit"].as_u64();
+            let most = most.map_or(HISTORY, |most| most as usize);
+            if let Some(entries) = answer["entries"].as_array_mut() {
+                entries.truncate(most);
+            }
+        }
+        let mut result = route::listed(&route::WRAPPING, id, owners, method, answer);
+        if method == "list_projects" && !owners {
+            joins::leave_out_made_runs(&mut result);
+        }
+        json!({"id": id, "name": name, "result": result})
     }
 
     /// Worker `id`'s answer to `method`, by its own keys, or why the copy is not
@@ -929,6 +931,43 @@ mod tests {
         teller.again();
         kept.copy.take(teller.line(&rows, false).unwrap());
         assert_eq!(kept.why(), None);
+    }
+
+    /// Its record is what the list was begun with, and no worker is enrolled here.
+    #[test]
+    fn a_contained_worker_that_has_just_left_offers_no_run_nor_project_file() {
+        use super::super::{link::agents::Teller, registry::tests::record};
+        const LAB: &str = "00112233aabbccdd";
+        let accept = Box::new(|| anyhow::bail!("Nothing asks here"));
+        let link = Link::new(vendetta_link::Side::Listener, accept, Box::new(|_| ())).0;
+        let joined = Joined::default();
+        joined.linked(LAB, &link);
+        for (method, answer) in [
+            (
+                "list_projects",
+                json!({"runs": [{"kind": "svc"}], "projects": [{"id": "p",
+                    "places": [{"place": "host", "kind": "host"},
+                               {"place": "svc", "kind": "run"}]}]}),
+            ),
+            (
+                "project_files",
+                json!({"files": [{"folder": "/svc", "agents": []}]}),
+            ),
+        ] {
+            let rows = lists::list(method).unwrap().rows(answer);
+            let line = Teller::default().line(&rows, true).unwrap();
+            assert!(joined.told((LAB, "lab"), false, &link, method, line));
+            let read = |made: bool| {
+                let record = Record {
+                    provisioned_by: made.then(|| "maker".into()),
+                    ..record(LAB, "lab")
+                };
+                joined.of(&record, method, &json!({}))["result"].to_string()
+            };
+            assert!(read(false).contains("svc"), "{method}: an owner's does");
+            let left = read(true);
+            assert!(left != "null" && !left.contains("svc"), "{method}: {left}");
+        }
     }
 
     /// Whoever read it meanwhile heard why it is not here, and reads it again.
