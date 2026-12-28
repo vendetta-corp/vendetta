@@ -42,6 +42,21 @@ impl SandboxRefused {
         }
     }
 
+    /// Whether it is over by itself: what was asked can't be reached, or taken, only now.
+    pub(super) fn passes(&self) -> bool {
+        use Refusal::{Busy, CoordinatorUnreachable, Starting, Unreachable, Updating};
+        matches!(
+            self.reason,
+            Some(
+                Busy | CoordinatorUnreachable
+                    | Starting
+                    | Unreachable
+                    | Updating
+                    | Refusal::WorkerUnreachable
+            )
+        )
+    }
+
     /// The refusal a worker error is, from its text.
     pub(crate) fn from_error(error: &anyhow::Error) -> Option<Self> {
         let text = error.to_string();

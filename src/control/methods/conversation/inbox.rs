@@ -2638,7 +2638,9 @@ pub(super) mod tests {
             control.call("send_message", args)
         };
         send(&mut owner, "runs").unwrap();
-        assert!(inbox::find("runs").unwrap().unwrap().kept.starts.is_none());
+        // It waits for that agent, and starts none should someone close it afterwards.
+        let runs = inbox::find("runs").unwrap().unwrap();
+        assert!(runs.state == State::Waiting && runs.kept.starts.is_none());
         let mut another = desk.owner();
         past(&mut another, "before");
         another.saved_owners = Some(false);

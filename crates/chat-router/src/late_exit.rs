@@ -263,7 +263,9 @@ impl Router {
             if let Some((_, process)) = &mut update.album_target {
                 process.clone_from(&self.state.topics[index].process_key);
             }
+            self.waited = Some((key.clone(), std::mem::take(&mut held.wait)));
             let sent = self.dispatch_collected_input(&update);
+            self.waited = None;
             self.settle_held(&key, &update);
             sent?;
             // It waits again, as for the restored terminal: so does the rest.

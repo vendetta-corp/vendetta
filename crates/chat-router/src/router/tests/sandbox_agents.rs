@@ -48,25 +48,44 @@ fn a_sandbox_agents_chat_carries_its_sandbox() {
 }
 
 #[test]
-fn a_refused_prompt_is_rejected_with_its_reason_and_the_next_one_goes() {
+fn a_prompt_waits_for_its_sandbox_and_the_next_one_behind_it() {
     let (_directory, harness, mut router) = sandbox_fixture("idle", false);
+    router.retry_after = Duration::ZERO;
     harness.lock().sandbox_refusal = Some(REFUSAL.into());
-    update(&mut router, &harness, 1, "first", false);
-    router.tick().unwrap();
-    assert!(
-        sent_texts(&harness)
-            .iter()
-            .any(|text| text == "Nothing was submitted. The sandbox groceries cannot be reached."),
-        "{:?}",
-        sent_texts(&harness)
-    );
+    for (sequence, text) in [(1, "first"), (2, "second")] {
+        update(&mut router, &harness, sequence, text, false);
+        router.tick().unwrap();
+    }
     assert!(router.state.topics[0].pending.is_none());
+    let held = router.held_prompts.values().next().unwrap();
+    assert_eq!(
+        held.wait.why.as_deref(),
+        Some("Waiting: the sandbox groceries cannot be reached")
+    );
+    let tried = mutations(&harness).len();
     harness.lock().sandbox_refusal = None;
-    update(&mut router, &harness, 2, "second", false);
+    router.tick().unwrap();
     router.tick().unwrap();
     let sent = mutations(&harness);
-    assert_eq!(sent.last().unwrap().1["text"], "second");
-    assert_eq!(sent.last().unwrap().1["id"], "sandbox-170");
+    let sent: Vec<_> = sent[tried..]
+        .iter()
+        .map(|(_, args)| &args["text"])
+        .collect();
+    assert_eq!(sent, ["first", "second"]);
+}
+
+#[test]
+fn a_prompt_to_a_stopped_sandbox_is_refused_with_its_reason() {
+    let (_directory, harness, mut router) = sandbox_fixture("idle", false);
+    harness.lock().sandbox_refusal =
+        Some("sandbox_stopped: The sandbox groceries is stopped.".into());
+    update(&mut router, &harness, 1, "first", false);
+    router.tick().unwrap();
+    assert!(router.held_prompts.is_empty());
+    assert_eq!(
+        sent_texts(&harness),
+        ["Nothing was submitted. The sandbox groceries is stopped."]
+    );
 }
 
 #[test]
@@ -262,25 +281,20 @@ fn another_workers_sandbox_page_replaces_none_of_a_sandbox_here() {
 }
 
 #[test]
-fn a_sandbox_conversation_resumes_by_its_sandbox_and_a_refusal_leaves_it_open() {
+fn a_sandbox_conversation_resumes_by_its_sandbox_and_the_prompt_waits_for_it() {
     let (_directory, harness, mut router) = sandbox_fixture("idle", true);
     update(&mut router, &harness, 1, "/stop", false);
     router.tick().unwrap();
     harness.lock().history[0]["id"] = json!("archive-m");
     // The worker blanks a sandbox entry's folder: it names nothing here.
     harness.lock().history[0]["cwd"] = json!("");
-    // Refused: nothing started, and the topic takes the next prompt.
+    // Not linked: nothing started, and the prompt waits.
     harness.lock().sandbox_refusal = Some(REFUSAL.into());
+    router.retry_after = Duration::ZERO;
     update(&mut router, &harness, 2, "continue", false);
     router.tick().unwrap();
     assert!(router.state.topics[0].pending.is_none());
-    assert!(
-        sent_texts(&harness)
-            .iter()
-            .any(|text| text.ends_with("The sandbox groceries cannot be reached.")),
-        "{:?}",
-        sent_texts(&harness)
-    );
+    assert_eq!(router.held_prompts.len(), 1);
     let resumed = sandbox_agent("idle", 171);
     {
         let mut h = harness.lock();
@@ -290,11 +304,14 @@ fn a_sandbox_conversation_resumes_by_its_sandbox_and_a_refusal_leaves_it_open() 
                 "target":"$0:@1.%3","server_key":"inner-server"}));
         h.resumed_agents = Some(vec![resumed]);
     }
-    update(&mut router, &harness, 3, "continue again", false);
     router.tick().unwrap();
-    assert!(harness.lock().calls.iter().any(|(name, args)| {
-        name == "send_message" && args == &json!({"id":"sandbox-171","text":"continue again"})
-    }));
+    let sent = mutations(&harness);
+    let sent: Vec<_> = sent
+        .iter()
+        .filter(|(_, args)| args["text"] == "continue")
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].1["id"], "sandbox-171");
 }
 
 #[test]
