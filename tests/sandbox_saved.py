@@ -131,8 +131,10 @@ public_url = "wss://example.invalid:{port}/v1"
 
     def transcript():
         read = run([*inside, 'sh', '-c', 'cat "$CLAUDE_CONFIG_DIR"/projects/*/*.jsonl'])
-        # Vendetta names each new chat after its first message, with a command of its own.
-        return [line for line in read.stdout.splitlines() if '<command-name>/rename' not in line]
+        # Vendetta names each new chat after its first message, with a command of its own. The renames
+        # among the numbered messages are the device's.
+        return [line for line in read.stdout.splitlines()
+                if not ('<command-name>/rename' in line and re.search(rf'SAVEDMSG {FIRST // 100}\d\d', line))]
 
     def records(numbers):
         """What the transcripts have of these messages, which are this test's own."""
