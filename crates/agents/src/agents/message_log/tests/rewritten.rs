@@ -203,6 +203,7 @@ fn a_call_still_gets_its_end_and_any_number_of_senders_their_names() {
             command: false,
             unshown: false,
             given: false,
+            name: None,
         },
     });
     let told = part::Told {

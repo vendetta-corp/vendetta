@@ -1441,6 +1441,7 @@ fn the_same_words_again_are_not_the_one_s_who_sent_them_before() {
                     command: false,
                     unshown: false,
                     given: false,
+                    name: None,
                 },
             });
         let told = part::Told {
@@ -1494,6 +1495,7 @@ fn a_message_the_log_has_for_somebody_names_no_other_however_late_it_was_noted()
             command: false,
             unshown: false,
             given: false,
+            name: None,
         },
     };
     let told = part::Told {

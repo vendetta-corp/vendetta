@@ -30,6 +30,8 @@ use vendetta_protocol::rpc::conversation::GivenRow;
 /// How long a row that seems to be a message waits for its bridge's word.
 const WORD: Duration = Duration::from_secs(10);
 const DROPPED: &str = "dropped";
+/// The notice a stopped turn leaves (`Noted::Interrupted`).
+const INTERRUPTED: &str = "interrupted";
 /// In a row's data: the id it was last given under.
 pub(super) const ATTEMPT: &str = "attempt";
 
@@ -57,8 +59,24 @@ vendetta_instance::instance_local! {
     static WORDS: Mutex<Option<Vec<Word>>> = const { Mutex::new(None) };
 }
 
+vendetta_instance::instance_local! {
+    /// The names of messages on their way, which are noted once their harness has them.
+    static GOING: Mutex<Vec<(String, Weak<()>)>> = const { Mutex::new(Vec::new()) };
+}
+
 fn words() -> std::sync::MutexGuard<'static, Option<Vec<Word>>> {
     WORDS.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn going() -> std::sync::MutexGuard<'static, Vec<(String, Weak<()>)>> {
+    GOING.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Whether the message `name` is on its way, and not noted yet.
+fn is_going(name: &str) -> bool {
+    let mut going = going();
+    going.retain(|(_, send)| send.strong_count() > 0);
+    going.iter().any(|(known, _)| known == name)
 }
 
 /// Whether a log is open that takes messages.
@@ -83,6 +101,10 @@ fn said_to_wait(given: &str) -> bool {
         .iter()
         .flatten()
         .any(|word| matches!(word, Word::Refused { id, waits: true, .. } if id == given))
+}
+
+fn untold(error: &Error) {
+    eprintln!("Message log: a message could not be noted: {error}");
 }
 
 /// The message its sender names `request` is not tried again: what waits of it is refused.
@@ -145,6 +167,14 @@ pub struct Sending {
     /// The message of the inbox it is, and whether that is given once more under the id it has: a
     /// harness that got it then does nothing.
     kept: Option<(inbox::Message, bool)>,
+}
+
+/// What a message goes under, and since when.
+pub struct Name {
+    pub id: String,
+    at_ms: i64,
+    /// While this is held, the log waits with a record of that name.
+    _going: Arc<()>,
 }
 
 /// What came of a send that is over.
@@ -244,6 +274,13 @@ impl Sending {
     }
 
     fn give_noted(&mut self, agent: &Agent, start: &str, text: &str) -> Option<String> {
+        let name = self.name(agent, text)?;
+        self.note(agent, start, text, name)
+    }
+
+    /// The id to give the message under, with nothing noted yet: for a harness that may leave it to
+    /// be typed, whose record then names no message. [`note`](Self::note) follows once it has it.
+    pub fn name(&mut self, agent: &Agent, text: &str) -> Option<Name> {
         // Whatever comes of this try, the one before it no longer says how the message went.
         self.refused = false;
         if agent.session_id.is_empty() || text.trim_start().starts_with('/') {
@@ -255,8 +292,6 @@ impl Sending {
             *self = Self::of(self.request.take());
             self.origin = origin;
         }
-        let untold =
-            |error: &Error| eprintln!("Message log: a message could not be noted: {error}");
         let id = match (&self.given, &self.request) {
             (Some((_, last)), _) => next_attempt(last)?,
             (None, Some(request)) => {
@@ -268,8 +303,20 @@ impl Sending {
             }
             (None, None) => new_id()?,
         };
-        let at_ms = chrono::Utc::now().timestamp_millis();
-        // On the disk before it goes. Where that fails it goes all the same: the transcript has it.
+        let held = Arc::new(());
+        going().push((message_of(&id), Arc::downgrade(&held)));
+        Some(Name {
+            id,
+            at_ms: chrono::Utc::now().timestamp_millis(),
+            _going: held,
+        })
+    }
+
+    /// Notes the message as given to `agent` under `name`: that, or none where no log took it.
+    pub fn note(&mut self, agent: &Agent, start: &str, text: &str, name: Name) -> Option<String> {
+        let key = session_key(agent);
+        let (id, at_ms) = (name.id.clone(), name.at_ms);
+        // Where that fails it goes all the same: the transcript has it.
         let row = inbox::note_given(&key, &id, (at_ms, text, self.origin.clone()))
             .inspect_err(untold)
             .ok()??;
@@ -340,6 +387,8 @@ pub(super) struct Open {
     send: Weak<()>,
     /// Its harness surely has not got it, and its sender tries again.
     waits: bool,
+    /// When a turn was seen stopped after it was given, before it was read.
+    pub(super) stopped: Option<Instant>,
 }
 
 impl Open {
@@ -423,6 +472,7 @@ impl Keeper {
                     }),
                     send: Weak::new(),
                     waits: false,
+                    stopped: None,
                 });
             }
             if !open.is_empty() {
@@ -480,6 +530,7 @@ impl Keeper {
                         to: Some((*agent, start)),
                         send,
                         waits: false,
+                        stopped: None,
                     });
                 }
                 Word::Refused {
@@ -671,6 +722,7 @@ impl Keeper {
             self.ask(&key)?;
             self.join_named(&key)?;
             self.place_ran(&key)?;
+            self.drop_unread(&key)?;
             let Some(messages) = self.given.get(&key) else {
                 continue;
             };
@@ -720,6 +772,41 @@ impl Keeper {
             }
         }
         Ok(())
+    }
+
+    /// Settles what a stopped turn had not read, where no bridge tells of it: the harness forgets
+    /// that. One given just as the turn ended can still begin the next, and has a while to. One
+    /// that is matched may be back in its harness's own prompt, and go from there: [`Self::matched`]
+    /// settles it.
+    fn drop_unread(&mut self, key: &Key) -> Result<(), Error> {
+        let harness = crate::agents::harness::capabilities(&key.0);
+        if harness.native_interaction || harness.matches_messages {
+            return Ok(());
+        }
+        let path = self.targets.get(key).and_then(|target| target.path.clone());
+        let is_read =
+            self.read.get(key) == Some(&path.as_deref().and_then(stamp).unwrap_or_default());
+        let (Some(messages), Some(chat)) = (self.given.get_mut(key), self.chats.get(key)) else {
+            return Ok(());
+        };
+        let log = copier::lock(&self.log);
+        for open in messages
+            .open
+            .iter_mut()
+            .filter(|open| open.stopped.is_none())
+        {
+            if log.noticed_after(&chat.id, INTERRUPTED, open.at_ms)? {
+                open.stopped = Some(Instant::now());
+            }
+        }
+        drop(log);
+        // What is not read yet may name it.
+        if !is_read {
+            return Ok(());
+        }
+        self.settle_given(key, State::Refused, Some(DROPPED), |open| {
+            !open.waits && open.stopped.is_some_and(|at| at.elapsed() >= WORD)
+        })
     }
 
     /// A message of the inbox whose record was written before it was known as that: an older worker
@@ -784,6 +871,25 @@ impl Keeper {
         Ok(())
     }
 
+    /// The prompts of `part` whose own records name the message they are. Asked of the log: its
+    /// agent may be gone, and this worker another.
+    fn named(&self, key: &Key, part: &LogPart) -> Result<Vec<StoredRow>, Error> {
+        let mut named = Vec::new();
+        let chat = self.chats.get(key).map(|chat| &chat.id);
+        for (record, id) in names(part) {
+            if let Some(sent) = self.log().sent(&id)?
+                && Some(&sent.chat) == chat
+            {
+                named.push(StoredRow {
+                    id,
+                    row: record.source.clone(),
+                    part: record.part,
+                });
+            }
+        }
+        Ok(named)
+    }
+
     /// Which messages given the prompts of `part` are, or none when a row's word is to be waited
     /// for.
     pub(super) fn tied(
@@ -791,16 +897,24 @@ impl Keeper {
         key: &Key,
         part: &LogPart,
     ) -> Result<Option<Vec<StoredRow>>, Error> {
+        // First: once it is not on its way, what is noted of it is here to take.
+        if names(part).any(|(_, id)| is_going(&id)) {
+            return Ok(None);
+        }
         // Whatever the part holds was given before it was read.
         self.take_given()?;
         if crate::agents::harness::capabilities(&key.0).matches_messages {
             return self.matched(key, part).map(Some);
         }
         self.ask(key)?;
+        let by_record = self.named(key, part)?;
         let Some(messages) = self.given.get(key) else {
-            return Ok(Some(Vec::new()));
+            return Ok(Some(self.without_rows(key, by_record)?));
         };
-        let known = |record: &&LogRecord| messages.rows.iter().any(|row| row.row == record.source);
+        let known = |record: &&LogRecord| {
+            let mut rows = messages.rows.iter().chain(&by_record);
+            rows.any(|row| row.row == record.source)
+        };
         let mut unnamed: Vec<(&LogRecord, &str, bool)> = Vec::new();
         for record in part.records.iter().filter(|record| !known(record)) {
             if let LogSaid::Prompt {
@@ -822,7 +936,10 @@ impl Keeper {
             .open
             .iter()
             .filter(|open| !open.command && !open.waits)
-            .filter(|open| messages.rows.iter().all(|row| row.id != open.name))
+            .filter(|open| {
+                let mut rows = messages.rows.iter().chain(&by_record);
+                rows.all(|row| row.id != open.name)
+            })
             .collect();
         let mut waits = false;
         let mut left = &untied[..];
@@ -871,10 +988,27 @@ impl Keeper {
                 row.id.clone_from(&open.request);
             }
         }
-        // A record already in the log keeps the row it has, and so does a message.
+        tied.extend(by_record);
+        let kept = self.without_rows(key, tied)?;
+        let Some(messages) = self.given.get_mut(key) else {
+            return Ok(Some(kept));
+        };
+        if waits && messages.waits.get_or_insert_with(Instant::now).elapsed() < WORD {
+            return Ok(None);
+        }
+        messages.waits = None;
+        Ok(Some(kept))
+    }
+
+    /// Those of `tied` whose record and message have no row yet: each keeps the one it has. Of
+    /// several records that name one message, it is the first.
+    fn without_rows(&self, key: &Key, tied: Vec<StoredRow>) -> Result<Vec<StoredRow>, Error> {
         let chat = self.chats.get(key).map(|chat| chat.id.clone());
-        let mut kept = Vec::with_capacity(tied.len());
+        let mut kept: Vec<StoredRow> = Vec::with_capacity(tied.len());
         for row in tied {
+            if kept.iter().any(|first| first.id == row.id) {
+                continue;
+            }
             let source = Source {
                 id: row.row.clone(),
                 part: row.part.into(),
@@ -890,14 +1024,7 @@ impl Keeper {
                 kept.push(row);
             }
         }
-        let Some(messages) = self.given.get_mut(key) else {
-            return Ok(Some(kept));
-        };
-        if waits && messages.waits.get_or_insert_with(Instant::now).elapsed() < WORD {
-            return Ok(None);
-        }
-        messages.waits = None;
-        Ok(Some(kept))
+        Ok(kept)
     }
 
     /// Which messages the prompts of `part` are where nothing names them: those of its words, in
@@ -993,6 +1120,16 @@ fn only_run(text: &str, at_ms: i64, open: &[&Open]) -> Option<std::ops::Range<us
         }
     }
     found
+}
+
+/// The prompts of `part` that name the message they are, each with its name.
+fn names(part: &LogPart) -> impl Iterator<Item = (&LogRecord, String)> {
+    part.records.iter().filter_map(|record| match &record.said {
+        LogSaid::Prompt {
+            name: Some(name), ..
+        } => Some((record, message_of(name))),
+        _ => None,
+    })
 }
 
 /// The messages, one after another in `open`, that a prompt's text is: where they begin, and how

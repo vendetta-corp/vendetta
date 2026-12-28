@@ -61,14 +61,22 @@ impl Typing {
         keeper.take_given().unwrap();
     }
 
-    /// agy takes in a prompt `after` seconds from now, stamped to the second as it does.
+    /// agy takes in a prompt `after` seconds from now.
     fn prompt(&self, step: u64, after: i64, text: &str) {
+        let content = format!("<USER_REQUEST>\n{text}\n</USER_REQUEST>");
+        self.record(
+            step,
+            after,
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT",
+            "status": "DONE", "content": content}),
+        );
+    }
+
+    /// A record `after` seconds from now, stamped to the second as agy does.
+    fn record(&self, step: u64, after: i64, mut record: Value) {
         let at = chrono::Utc::now() + chrono::Duration::seconds(after);
-        let record = json!({
-            "step_index": step, "type": "USER_INPUT", "source": "USER_EXPLICIT", "status": "DONE",
-            "created_at": at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            "content": format!("<USER_REQUEST>\n{text}\n</USER_REQUEST>"),
-        });
+        record["step_index"] = json!(step);
+        record["created_at"] = json!(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         let mut file = fs::File::options().append(true).open(&self.path).unwrap();
         writeln!(file, "{record}").unwrap();
     }
@@ -201,4 +209,31 @@ fn one_an_interrupt_put_back_does_not_wait_forever() {
     chat.prompt(4, 30, "next");
     let all = chat.read(&mut keeper);
     assert_eq!(all[2..], [unsure("put back"), typed("next")]);
+}
+
+/// agy puts what a stopped turn had not read back in its prompt: it is not dropped, and may go yet.
+#[test]
+fn one_a_stopped_turn_did_not_read_is_not_said_to_be_dropped() {
+    let chat = Typing::new("log-matched-stopped");
+    let _entered = chat.desk.instance.enter();
+    let mut keeper = chat.keeper();
+    chat.prompt(0, -60, "go");
+    chat.read(&mut keeper);
+    chat.give(&mut keeper, "put back");
+    let given = chrono::Utc::now().timestamp_millis();
+    let stop = json!({"type": "PLANNER_RESPONSE", "source": "MODEL", "status": "CANCELED"});
+    chat.record(2, 1, stop);
+    chat.read(&mut keeper);
+    let id = &keeper.chats[&key()].id;
+    let is_noticed = keeper.log().noticed_after(id, "interrupted", given);
+    assert!(is_noticed.unwrap());
+    keeper.follow_given().unwrap();
+    let open = &keeper.given[&key()].open;
+    assert!(
+        open[0].stopped.is_none(),
+        "nothing counts down to dropping it"
+    );
+    // Sent on as it was, it is its record.
+    chat.prompt(3, 30, "put back");
+    assert_eq!(chat.read(&mut keeper)[1..], [read("put back")]);
 }

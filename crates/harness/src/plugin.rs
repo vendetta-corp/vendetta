@@ -860,12 +860,14 @@ pub trait Plugin: Send + Sync {
         false
     }
 
-    /// The pictures of a prompt's record. An error that is [`NotYet`](crate::NotYet): one is still
-    /// being written.
+    /// The pictures of a prompt's record. `before` reads the record written right before it, for a
+    /// harness that has them there. An error that is [`NotYet`](crate::NotYet): one is still being
+    /// written.
     fn prompt_images(
         &self,
         _value: &Value,
         _context: &ParseContext<'_>,
+        _before: &dyn Fn() -> Option<Value>,
     ) -> Result<Vec<vendetta_protocol::MessageImage>> {
         Ok(Vec::new())
     }
@@ -880,6 +882,12 @@ pub trait Plugin: Send + Sync {
             HiddenInput::Wake => Some(Noted::Woken),
             HiddenInput::Owner | HiddenInput::Command => None,
         }
+    }
+
+    /// The id a prompt's sender gave it under ([`crate::wire::SharedPrompt::name`]), where its
+    /// record keeps that.
+    fn given_name(&self, _value: &Value) -> Option<String> {
+        None
     }
 
     /// What its tool `name` asks the owner, when it does nothing else.

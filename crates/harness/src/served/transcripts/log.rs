@@ -90,7 +90,8 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
             && provider.validate_record(Some(&value), session_id).is_ok()
         {
             let value = provider.placed(value, &mut records_before(&file, to));
-            match said(provider, &value, &context) {
+            let before = || records_before(&file, to)();
+            match said(provider, &value, &context, &before) {
                 Ok(said) => {
                     // Its harness gives such a record an id when it next loads the conversation, and
                     // the log would have it twice.
@@ -161,7 +162,7 @@ pub(crate) fn said_since(provider: &Kit, since: &SaidSince) -> Result<bool> {
             continue;
         }
         if stamp_ms(&value).is_some()
-            && let Ok(said) = said(provider, &value, &context)
+            && let Ok(said) = said(provider, &value, &context, &|| None)
             && said.iter().any(|(_, said)| said.told())
         {
             return Ok(true);
@@ -194,19 +195,20 @@ fn mark(file: &File, end: u64) -> Result<u64> {
 fn records_before(file: &File, start: u64) -> impl FnMut() -> Option<Value> {
     let mut start = start;
     move || {
-        let (line, at) = line_before(file, start)?;
+        let (record, at) = line_before(file, start)?;
         start = at;
-        serde_json::from_slice(&line).ok()
+        Some(record)
     }
 }
 
-/// The line that ends where the one at `start` begins, and where it begins itself.
-fn line_before(file: &File, start: u64) -> Option<(Vec<u8>, u64)> {
-    const STEP: u64 = 16 * 1024;
+/// The record whose line ends where the one at `start` begins, and where it begins itself; none for
+/// one too long.
+fn line_before(file: &File, start: u64) -> Option<(Value, u64)> {
+    const STEP: u64 = 64 * 1024;
     let mut from = start.checked_sub(1)?;
     let mut line = Vec::new();
     while from > 0 && line.len() <= MAX_LINE_BYTES {
-        // Twice as much each time: a line can be long.
+        // Twice as much each time: a line with pictures is long.
         let length = STEP.max(line.len() as u64).min(from);
         let mut more = vec![0; length as usize];
         file.read_exact_at(&mut more, from - length).ok()?;
@@ -220,7 +222,7 @@ fn line_before(file: &File, start: u64) -> Option<(Vec<u8>, u64)> {
             break;
         }
     }
-    (line.len() <= MAX_LINE_BYTES).then_some((line, from))
+    Some((serde_json::from_slice(&line).ok()?, from))
 }
 
 /// The bytes of a record's pictures, which its line may only name.
@@ -309,6 +311,7 @@ fn said(
     provider: &Kit,
     value: &Value,
     context: &ParseContext<'_>,
+    before: &dyn Fn() -> Option<Value>,
 ) -> Result<Vec<(Option<String>, LogSaid)>> {
     let mut said: Vec<LogSaid> = history_thinking(provider, value)
         .into_iter()
@@ -320,6 +323,7 @@ fn said(
         command: false,
         unshown: false,
         given,
+        name: None,
     };
     said.extend(provider.steered_prompts(value).into_iter().map(prompt));
     let is_error = provider.is_error(value);
@@ -332,6 +336,7 @@ fn said(
                 command: true,
                 unshown: true,
                 given: false,
+                name: None,
             },
             OtherForm::Prompt {
                 text,
@@ -343,6 +348,7 @@ fn said(
                 command: false,
                 unshown: !shown,
                 given: provider.is_given(value),
+                name: None,
             },
             OtherForm::Told(text) => LogSaid::Notice {
                 what: Noted::Told,
@@ -364,6 +370,7 @@ fn said(
                 command: true,
                 unshown: true,
                 given: false,
+                name: None,
             },
             input => match provider.noted(value, &input) {
                 Some(what) => noted(what),
@@ -375,10 +382,11 @@ fn said(
     } else if let Some(text) = history_prompt(provider, value) {
         said.push(LogSaid::Prompt {
             text,
-            images: provider.prompt_images(value, context)?,
+            images: provider.prompt_images(value, context, before)?,
             command: false,
             unshown: false,
             given: provider.is_given(value),
+            name: provider.given_name(value),
         });
     } else if provider.is_final_record(value) {
         if let Some(mut message) = provider.parse_final(value, context)? {
@@ -407,7 +415,7 @@ fn said(
         });
     } else {
         // A prompt of pictures alone.
-        let images = provider.prompt_images(value, context)?;
+        let images = provider.prompt_images(value, context, before)?;
         if !images.is_empty() {
             said.push(LogSaid::Prompt {
                 text: String::new(),
@@ -415,6 +423,7 @@ fn said(
                 command: false,
                 unshown: false,
                 given: provider.is_given(value),
+                name: provider.given_name(value),
             });
         }
     }

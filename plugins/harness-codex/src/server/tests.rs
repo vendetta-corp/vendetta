@@ -521,6 +521,7 @@ fn a_prompt_the_server_had_when_it_ended_is_uncertain() {
             server: server.clone(),
             session_id: "a".into(),
             text: "Fix it".into(),
+            name: None,
         })
     };
     let error = asked(&server.process).unwrap_err();
@@ -528,6 +529,8 @@ fn a_prompt_the_server_had_when_it_ended_is_uncertain() {
     server.process.start.push('0');
     assert!(matches!(asked(&server.process), Ok(Took::Refused(_))));
 }
+
+const NAMED: &str = "Fix it again";
 
 /// A prompt goes to its conversation alone, naming nothing of its settings, and
 /// a command that is one request as that; what only a terminal runs is left to
@@ -542,11 +545,12 @@ fn a_prompt_goes_to_the_conversation_named_and_a_command_to_its_terminal() {
             server: server.process.clone(),
             session_id: id.into(),
             text: text.into(),
+            name: (text == NAMED || text == "/compact").then(|| "name".into()),
         })
         .unwrap()
     };
     let path = "/etc/hosts\u{20}reads wrong";
-    for text in ["Fix it", path] {
+    for text in ["Fix it", path, NAMED] {
         assert_eq!(give(&server, "a", text), Took::Taken);
     }
     let refused = give(&server, "b", "Fix it");
@@ -581,7 +585,10 @@ fn a_prompt_goes_to_the_conversation_named_and_a_command_to_its_terminal() {
         let input = json!([{"type": "text", "text": text}]);
         one("turn/start", json!({"input": input}))
     };
-    assert_eq!(taken(), [whole("Fix it"), whole(path)]);
+    // Codex keeps the name in its record of the message; a command has none.
+    let mut named = whole(NAMED);
+    named.1["clientUserMessageId"] = "name".into();
+    assert_eq!(taken(), [whole("Fix it"), whole(path), named]);
 
     let calls = [
         ("/compact", one("thread/compact/start", json!({}))),

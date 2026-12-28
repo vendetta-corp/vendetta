@@ -186,6 +186,142 @@ impl Thread {
     }
 }
 
+/// The parents of rollouts known by their first line, which never changes.
+static PARENTS: LazyLock<Mutex<HashMap<PathBuf, Option<String>>>> = LazyLock::new(Default::default);
+/// The most of them remembered.
+const PARENTS_KEPT: usize = 20_000;
+/// The sub-agents' rollouts of a day's folder by their parent, as of the folder's time.
+type Day = (SystemTime, HashMap<String, Vec<PathBuf>>);
+static DAYS: LazyLock<Mutex<HashMap<PathBuf, Day>>> = LazyLock::new(Default::default);
+/// A folder that changed this recently may change again within the same tick of its time.
+const SETTLED: Duration = Duration::from_secs(2);
+/// The longest first line read: it has the model's instructions.
+const HEADER: u64 = 4 * 1024 * 1024;
+
+/// The parent thread the rollout `path` names; none for no sub-agent's. An error where its first
+/// line is not written yet.
+fn parent(path: &Path) -> std::io::Result<Option<String>> {
+    let mut line = Vec::new();
+    BufReader::new(File::open(path)?.take(HEADER)).read_until(b'\n', &mut line)?;
+    if !line.ends_with(b"\n") && line.len() < HEADER as usize {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    let mut thread = Thread::default();
+    thread.header(&serde_json::from_slice(&line).unwrap_or_default());
+    Ok(thread.parent)
+}
+
+/// `CODEX_HOME`, and in it the rollouts of all sub-agents of session `id`, theirs too: Codex
+/// writes them into the folder of the day each began, never before their parent.
+pub(crate) fn files(transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
+    let named = |name: &str| {
+        let is = |folder: &&Path| folder.file_name().is_some_and(|own| own == name);
+        transcript.ancestors().find(is)
+    };
+    let sessions = named("sessions").or_else(|| named("archived_sessions"));
+    let Some(home) = sessions.and_then(Path::parent) else {
+        let folder = transcript.parent().unwrap_or(transcript);
+        return (folder.to_owned(), Vec::new());
+    };
+    // `rollout-2026-10-13T…`
+    let began = transcript.file_name().and_then(|name| name.to_str());
+    let began = began.and_then(|name| name.strip_prefix("rollout-")?.get(..10));
+    let Some(began) = began else {
+        return (home.to_owned(), Vec::new());
+    };
+    let inside = |folder: PathBuf| {
+        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path())
+    };
+    let days = inside(home.join("sessions"))
+        .flat_map(inside)
+        .flat_map(inside)
+        .filter(|day| {
+            let parts: Vec<_> = day
+                .iter()
+                .rev()
+                .take(3)
+                .filter_map(|part| part.to_str())
+                .collect();
+            matches!(&parts[..], [day, month, year] if *format!("{year}-{month}-{day}") >= *began)
+        });
+    let days: Vec<PathBuf> = days.collect();
+    let mut known = DAYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for day in &days {
+        let changed = fs::metadata(day).and_then(|day| day.modified());
+        let changed = changed.unwrap_or(SystemTime::UNIX_EPOCH);
+        if known.get(day).is_some_and(|(then, _)| *then == changed) {
+            continue;
+        }
+        let (whole, children) = children(day);
+        let is_settled = changed.elapsed().is_ok_and(|since| since > SETTLED);
+        let then = match whole && is_settled {
+            true => changed,
+            // Listed again next time.
+            false => SystemTime::UNIX_EPOCH,
+        };
+        known.insert(day.clone(), (then, children));
+    }
+    let mut files = Vec::new();
+    let mut parents = vec![id.to_owned()];
+    while let Some(id) = parents.pop() {
+        for path in days
+            .iter()
+            .filter_map(|day| known[day].1.get(&id))
+            .flatten()
+        {
+            if !files.contains(path) {
+                parents.extend(thread_of(path));
+                files.push(path.clone());
+            }
+        }
+    }
+    files.sort();
+    (home.to_owned(), files)
+}
+
+/// The rollouts of `day` that are sub-agents', by their parent; and whether every one said its own.
+fn children(day: &Path) -> (bool, HashMap<String, Vec<PathBuf>>) {
+    let mut known = PARENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if known.len() > PARENTS_KEPT {
+        known.clear();
+    }
+    let mut whole = true;
+    let mut children: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    for entry in fs::read_dir(day).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_none_or(|extension| extension != "jsonl")
+        {
+            continue;
+        }
+        let of = match known.get(&path) {
+            Some(of) => of.clone(),
+            None => {
+                let Ok(of) = parent(&path) else {
+                    whole = false;
+                    continue;
+                };
+                known.insert(path.clone(), of.clone());
+                of
+            }
+        };
+        if let Some(of) = of {
+            children.entry(of).or_default().push(path);
+        }
+    }
+    (whole, children)
+}
+
+/// The thread a rollout is of, by its name.
+fn thread_of(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    Some(stem.get(stem.len().checked_sub(36)?..)?.to_owned())
+}
+
 /// The day folders a running sub-agent's rollout can be in: its parent's, and
 /// the newest two under the sessions root.
 fn folders(transcript: &Path) -> Vec<PathBuf> {
@@ -254,12 +390,7 @@ pub(crate) fn running(plugin: &dyn Plugin, session_id: &str, transcript: &Path) 
             if thread.read(plugin, &path).is_err() || thread.parent.as_deref() != Some(session_id) {
                 continue;
             }
-            let id = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .and_then(|stem| stem.get(stem.len().saturating_sub(36)..))
-                .unwrap_or_default()
-                .to_owned();
+            let id = thread_of(&path).unwrap_or_default();
             if let Some(subagent) = thread.shown(id) {
                 shown.push(subagent);
             }
