@@ -50,6 +50,8 @@ pub const CALLS: &[(&str, For)] = &[
     ("fleet_take_back_deletion", For::Owners),
     // The owner's computers, which a contained worker is told nothing of.
     ("fleet_pick_place", For::Owners),
+    ("home_move", For::Owners),
+    ("home_settle", For::Owners),
     ("lease_fence", For::Owners),
     ("lease_release", For::Owners),
     ("lease_renew", For::Owners),

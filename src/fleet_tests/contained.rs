@@ -213,6 +213,11 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         ("credential_get", json!({"name": "fixture"})),
         ("credential_put", json!({"credential": {}})),
         ("credential_forget", json!({"name": "fixture"})),
+        (
+            "home_move",
+            json!({"chat": key(&a.id, "agent"), "to": lab.id, "term": 1}),
+        ),
+        ("home_settle", json!({"conversation": "one", "term": 2})),
         ("log_anew", json!({})),
         ("log_at", json!({})),
         ("log_copy", json!({"changes": {}})),

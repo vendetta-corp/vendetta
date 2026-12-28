@@ -8,7 +8,7 @@ use super::*;
 use std::sync::{Condvar, Mutex};
 use vendetta_agents::agents::{
     annotations::worker_note,
-    bindings,
+    bindings, homes,
     launch::last_start,
     message_log::{
         Sending, Went, attached,
@@ -408,6 +408,7 @@ fn save(
             return Ok(Some(refused(&args.id, reason)));
         }
     };
+    homes::ensure_here(&conversation)?;
     // Updates that wait for a manager go together, in one turn.
     if args.request.is_none()
         && is_team_update(&kept)
@@ -1261,6 +1262,13 @@ pub(super) fn pass(
         seen.insert(conversation.clone());
         // What became of it with its process is read from its transcript.
         if gone {
+            continue;
+        }
+        // One given before is only asked for.
+        if message.state == inbox::State::Waiting
+            && let Some(left) = homes::holds(&conversation, message.at_ms)
+        {
+            rests = rests.min(left);
             continue;
         }
         let due = ASKED

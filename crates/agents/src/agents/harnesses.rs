@@ -595,6 +595,7 @@ pub fn verify_resume(
     session_file: &str,
     cwd: &str,
 ) -> Result<()> {
+    super::homes::ensure_here(&vendetta_protocol::logged_key(provider, session_id))?;
     harness_link::held(provider)?
         .get()
         .verify_resume(&target(session_id, session_file, cwd))?;
@@ -608,6 +609,7 @@ pub fn resume(
     session_file: &str,
     cwd: &str,
 ) -> Result<Vec<String>> {
+    super::homes::ensure_here(&vendetta_protocol::logged_key(provider, session_id))?;
     let arguments =
         harness_link::held(provider)?
             .get()
