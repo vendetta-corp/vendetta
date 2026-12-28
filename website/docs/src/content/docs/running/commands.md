@@ -2103,7 +2103,7 @@ Arguments:
 ```text
 Options:
       --cwd <CWD>
-          Go on in this folder, now and whenever it is resumed: for one whose folder was renamed, moved, or is gone (Claude Code). The owner's alone
+          Go on in this folder, now and whenever it is resumed: for one whose folder was renamed, moved, or is gone. The owner's alone
       --socket <SOCKET>
           Connect to a specific tmux socket
       --client <CLIENT>
