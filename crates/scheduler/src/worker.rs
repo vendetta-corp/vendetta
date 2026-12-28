@@ -112,7 +112,7 @@ pub(crate) fn run(
                 &|schedule| {
                     // Each run may wait for a worker that is away.
                     heartbeat.beat();
-                    agents.dispatch(socket, schedule)
+                    agents.dispatch(socket, schedule, &|| heartbeat.beat())
                 },
                 paths,
                 crate::dispatch::DispatchOptions {

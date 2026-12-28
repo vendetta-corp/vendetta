@@ -73,7 +73,8 @@ pub trait Agents {
     ) -> Result<Option<PathBuf>>;
     /// Runs `schedule` on tmux server `socket`: its receipt, or why it failed;
     /// a [`DispatchUncertain`] error when it may have run.
-    fn dispatch(&self, socket: &Path, schedule: &Schedule) -> Result<Value>;
+    /// `beat` is called between its waits, for the caller's heartbeat.
+    fn dispatch(&self, socket: &Path, schedule: &Schedule, beat: &dyn Fn()) -> Result<Value>;
     /// The tmux server a command names, or the configured one.
     fn resolve_socket(&self, socket: Option<PathBuf>) -> Result<PathBuf>;
     /// The config file the worker was given.

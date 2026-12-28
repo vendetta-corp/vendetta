@@ -164,6 +164,7 @@ def main():
             add('away', AWAY, chat, *soon(5))
 
         began = wait(lambda: run('away'), 'The run did not begin while the worker was away', timeout=30)
+        # sleep-ok: a window in which the run must not end while no worker answers.
         time.sleep(1)
         assert began['finished_ms'] is None and run('away')['finished_ms'] is None, run('away')
         with owned_worker.worker(BINARY, socket, root / 'config.toml', env, root / 'worker.log'):

@@ -65,7 +65,12 @@ impl Agents for Fake {
             })
             .map(|_| file.to_owned()))
     }
-    fn dispatch(&self, _socket: &Path, _schedule: &Schedule) -> Result<serde_json::Value> {
+    fn dispatch(
+        &self,
+        _socket: &Path,
+        _schedule: &Schedule,
+        _beat: &dyn Fn(),
+    ) -> Result<serde_json::Value> {
         bail!("no dispatch in the scheduler's tests")
     }
     fn resolve_socket(&self, socket: Option<PathBuf>) -> Result<PathBuf> {
@@ -2386,8 +2391,13 @@ impl Agents for Calling {
     ) -> Result<Option<PathBuf>> {
         Fake.reusable(schedule, session_id, hint)
     }
-    fn dispatch(&self, socket: &Path, schedule: &Schedule) -> Result<serde_json::Value> {
-        Fake.dispatch(socket, schedule)
+    fn dispatch(
+        &self,
+        socket: &Path,
+        schedule: &Schedule,
+        beat: &dyn Fn(),
+    ) -> Result<serde_json::Value> {
+        Fake.dispatch(socket, schedule, beat)
     }
     fn resolve_socket(&self, socket: Option<PathBuf>) -> Result<PathBuf> {
         Fake.resolve_socket(socket)
