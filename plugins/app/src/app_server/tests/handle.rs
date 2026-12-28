@@ -178,7 +178,7 @@ type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 /// Worker desk's own app with a chat of worker vm's agent, and that agent's
 /// key; `reply` answers as desk does, but for its listing of the workers.
 fn on_desk(
-    vm_linked: bool,
+    vm: &'static str,
     reply: impl Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync + 'static,
 ) -> (Fixture, tempfile::TempDir, Calls, String, String) {
     let directory = tempfile::tempdir().unwrap();
@@ -186,7 +186,7 @@ fn on_desk(
     let calls = fake_control(path.clone(), move |method, params| match method {
         "list_workers" => Some(Ok(json!({"workers": [
             {"id": DESK, "name": "desk", "state": "linked"},
-            {"id": VM, "name": "vm", "state": if vm_linked { "linked" } else { "unreachable" }},
+            {"id": VM, "name": "vm", "state": vm},
         ]}))),
         _ => reply(method, params),
     });
@@ -226,7 +226,7 @@ fn another_workers_chat_takes_input_on_a_worker() {
     };
     let agent = Arc::new(Mutex::new(Value::Null));
     let answers = agent.clone();
-    let (fixture, _directory, calls, topic, key) = on_desk(true, move |method, params| {
+    let (fixture, _directory, calls, topic, key) = on_desk("linked", move |method, params| {
         Some(Ok(match method {
             "list_agents" => answers.lock().unwrap().clone(),
             "list_history" => json!({"entries": []}),
@@ -449,15 +449,14 @@ fn no_button_of_a_chat_without_a_computer_reaches_a_worker() {
 /// the agent already or its link ends as the call goes out.
 #[test]
 fn an_unreachable_workers_agent_is_out_of_reach_never_not_running() {
-    let ask = |vm_linked: bool, lists: bool, says: &'static str| {
+    let ask = |vm: &'static str, lists: bool, says: &'static str| {
         let agent = Arc::new(Mutex::new(Value::Null));
         let listed = agent.clone();
-        let (fixture, _directory, calls, topic, key) =
-            on_desk(vm_linked, move |method, _| match method {
-                "list_agents" => Some(Ok(listed.lock().unwrap().clone())),
-                "list_history" => Some(Ok(json!({"entries": []}))),
-                _ => Some(Err(says.into())),
-            });
+        let (fixture, _directory, calls, topic, key) = on_desk(vm, move |method, _| match method {
+            "list_agents" => Some(Ok(listed.lock().unwrap().clone())),
+            "list_history" => Some(Ok(json!({"entries": []}))),
+            _ => Some(Err(says.into())),
+        });
         let entry = json!({"id": "agent-1", "conversation_key": key, "state": "running",
                            "process_key": "process-1"});
         *agent.lock().unwrap() = json!({"agents": if lists { vec![entry] } else { Vec::new() }});
@@ -483,16 +482,22 @@ fn an_unreachable_workers_agent_is_out_of_reach_never_not_running() {
         (refused, sent)
     };
     const AWAY: &str = "worker_unreachable: vm is not linked to the coordinator now";
-    for (vm_linked, lists, says, calls) in [
-        (false, false, "vm can't be reached. Nothing was ", 0),
+    for (vm, lists, says, calls) in [
+        ("unreachable", false, "vm can't be reached. Nothing was ", 0),
         (
-            true,
+            "needs_update",
+            false,
+            "vm can't be reached. Nothing was ",
+            0,
+        ),
+        (
+            "linked",
             true,
             "vm is not linked to the coordinator now. Nothing was ",
             4,
         ),
     ] {
-        let (refused, sent) = ask(vm_linked, lists, AWAY);
+        let (refused, sent) = ask(vm, lists, AWAY);
         assert_eq!(sent, calls);
         for refused in refused {
             assert_eq!(refused["reason"], "worker_unreachable", "{refused}");
@@ -502,12 +507,12 @@ fn an_unreachable_workers_agent_is_out_of_reach_never_not_running() {
         }
     }
     // Linked, and no such agent there: not running. An outcome not known stays so.
-    for refused in ask(true, false, AWAY).0 {
+    for refused in ask("linked", false, AWAY).0 {
         let message = refused["message"].as_str().unwrap();
         assert!(message.contains("is not running"), "{refused}");
     }
     for refused in ask(
-        true,
+        "linked",
         true,
         "worker_uncertain: vm's link ended; it may have run",
     )

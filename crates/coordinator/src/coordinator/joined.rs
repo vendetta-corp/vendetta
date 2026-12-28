@@ -38,9 +38,6 @@ const LASTING: i64 = 60_000;
 const PUSHES: usize = 6;
 const MINUTE: Duration = Duration::from_secs(60);
 
-/// How long after a worker linked its rows still to come are told of as missing.
-const TELLS: Duration = Duration::from_secs(20);
-
 const NOT_LINKED: &str = "Not linked to the coordinator now";
 const OLD: &str = "It needs the update: its Vendetta is older than the coordinator's";
 const UNTOLD: &str = "It has not told this list yet";
@@ -77,7 +74,6 @@ struct Kept {
 struct Worker {
     /// None once it ended.
     link: Option<Arc<Link>>,
-    linked: Option<Instant>,
     lists: BTreeMap<&'static str, Kept>,
     /// The number of its newest note filed.
     newest_note: Option<u64>,
@@ -169,7 +165,6 @@ impl Joined {
         let worker = state.workers.entry(id.to_owned()).or_default();
         worker.ended();
         worker.link = Some(link.clone());
-        worker.linked = Some(Instant::now());
         for kept in worker.lists.values_mut() {
             kept.copy.linked_again();
             kept.logged = false;
@@ -258,14 +253,6 @@ impl Joined {
         if let Some(worker) = self.lock().workers.get_mut(id) {
             worker.gone.insert(key.to_owned());
         }
-    }
-
-    /// Whether worker `id` linked so lately that rows of its own are to come.
-    fn tells(&self, id: &str) -> bool {
-        let state = self.lock();
-        let worker = state.workers.get(id).filter(|worker| worker.link.is_some());
-        let linked = worker.and_then(|worker| worker.linked);
-        linked.is_some_and(|at| at.elapsed() < TELLS)
     }
 
     /// Worker `id` is no longer enrolled: its rows go.
@@ -371,15 +358,18 @@ impl Joined {
     /// `method`'s list, joined, every row marked with its worker. The rows of
     /// one that is off or tells nothing are left out, but its projects, each a
     /// place that can't be reached, and its `notifications`. While those of one
-    /// that just linked are to come, the agents are `partial` and the history is
+    /// that is linked are left out, the agents are `partial` and the history is
     /// `incomplete`.
     pub(super) fn answer(&self, coordinator: &Coordinator, method: &str) -> Value {
         let mut copies = match method {
             "list_agents" => agents(coordinator),
             _ => self.copies(coordinator, method),
         };
-        let to_come = |copy: &Copy| copy.why.is_some_and(|why| why != OLD) && self.tells(&copy.id);
-        let to_come = copies.iter().any(to_come);
+        let left_out = |copy: &Copy| {
+            copy.why
+                .is_some_and(|why| ![OLD, NOT_LINKED].contains(&why))
+        };
+        let left_out = copies.iter().any(left_out);
         let board = match method {
             "overview" => board(coordinator, &copies),
             _ => Value::Null,
@@ -390,7 +380,7 @@ impl Joined {
         match method {
             "list_agents" => {
                 let mut listing = entries(coordinator, &copies, &["agents"]);
-                if to_come {
+                if left_out {
                     listing["partial"] = json!(true);
                 }
                 listing
@@ -398,7 +388,7 @@ impl Joined {
             "list_history" => {
                 let mut listing = entries(coordinator, &copies, &["entries"]);
                 let incomplete = |(_, answer): (_, &Value)| answer["incomplete"] == true;
-                if to_come || answered(&copies).any(incomplete) {
+                if left_out || answered(&copies).any(incomplete) {
                     listing["incomplete"] = json!(true);
                 }
                 let state = self.lock();

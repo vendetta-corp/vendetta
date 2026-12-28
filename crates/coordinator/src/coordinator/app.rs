@@ -78,8 +78,9 @@ const SAID: &[&str] = &["subscribe", "set_services", "report_health", "hold_aler
 /// The most conversations one `list_history` names.
 const NAMED: usize = 256;
 
-/// How a worker's answer reads to the app: its keys wrapped as its, those of
-/// people's agents too, and a key that says its worker kept.
+/// How an owner's worker's answer reads to the app: its keys wrapped as its,
+/// those of people's agents too, and a key that says its worker kept. Keys in a
+/// made host's answers are its own.
 const ANSWERS: Wrapping = Wrapping {
     key: said_by,
     ..WRAPPING
@@ -192,7 +193,11 @@ fn ask(coordinator: &Coordinator, plugin: &str, call: Direct) -> Result<Value> {
     };
     // What a worker has itself, as a sandbox, names no agent but by plain keys.
     if reach(&call.method) != Some(Reach::At) {
-        ANSWERS.wrap_answer(&worker, &call.method, &mut answer);
+        let wrapping = match coordinator.registry.is_owner_worker(&worker) {
+            true => ANSWERS,
+            false => WRAPPING,
+        };
+        wrapping.wrap_answer(&worker, &call.method, &mut answer);
     }
     vendetta_protocol::computers::name(&worker, &mut answer);
     Ok(answer)
@@ -206,6 +211,9 @@ struct App {
     /// Its hello, said again to the worker the rest goes to.
     hello: Value,
     handles: Handles<Named>,
+    /// In each of its handles, random: a client may keep one longer than its
+    /// connection, or the coordinator, lasts.
+    namespace: String,
     rest: Option<Rest>,
 }
 
@@ -238,6 +246,7 @@ pub(super) fn serve(
         conduit: conduit.clone(),
         hello: params,
         handles: Handles::default(),
+        namespace: vendetta_protocol_rt::process::uuid()?,
         rest: None,
     };
     while !refused && let Ok(Some(line)) = vendetta_link::read_line(&mut reader) {
@@ -330,7 +339,10 @@ impl App {
         for row in &mut *rows {
             let key = text(row, field).to_owned();
             row["id"] = match worker_identity(&key).map(|(worker, _)| worker.to_owned()) {
-                Some(worker) => json!(self.handles.handle(&worker, Named { key, history })),
+                Some(worker) => {
+                    let namespace = format!("{worker}-{}", self.namespace);
+                    json!(self.handles.handle(&namespace, Named { key, history }))
+                }
                 None => Value::Null,
             };
         }

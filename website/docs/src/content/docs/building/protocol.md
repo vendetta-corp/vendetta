@@ -2884,7 +2884,7 @@ and its answer did not come.
 The coordinator answers its app's control connections itself. `list_agents`, `list_history`,
 `overview`, `alerts`, `live`, `notifications`, `list_projects`, `project_files` and `agent_notes` come
 from what each worker told: every row names its `worker`, a worker that is off has none but its projects'
-places, and while a worker that just linked has not told its rows `list_agents` is `partial` and
+places, and while a linked worker's rows are missing `list_agents` is `partial` and
 `list_history` `incomplete`. A call about an agent, a conversation, a prompt, an alert (by its number in
 `alerts` or its worker's own) or a picture, and one with `at`, is one `fleet_call` to that worker on a channel whose
 hello is `{plugin: "relay:NAME", whole: true}`: the worker runs it with the rights of its shipped

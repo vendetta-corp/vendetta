@@ -1,7 +1,7 @@
 //! The coordinator's app, answered from what every worker told (`joined.rs`)
 //! and by the worker a call names (`app.rs`): with none, one or all linked.
 
-use super::{app_delete::connect, served::bridged, *};
+use super::{app_delete::connect, contained::made, served::bridged, *};
 use vendetta_protocol::{Event, Topic, rpc::coordinator::WORKERS_PROTOCOL, worker_key};
 use vendetta_protocol_rt::Client;
 
@@ -447,4 +447,81 @@ fn a_call_of_the_apps_cut_off_is_asked_again_and_runs_once() {
     });
     assert_eq!(closed["terminated"], true, "{closed}");
     assert_eq!(stops(), 1);
+}
+
+/// A client may keep a handle longer than the connection that gave it: on the
+/// next it names nobody, never the agent that has its place there.
+#[test]
+fn a_handle_of_an_earlier_connection_names_no_agent() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let one = StandIn::join(&coordinator, "one");
+    let names = Arc::new(Mutex::new(vec!["ends", "stays"]));
+    let sent = Arc::new(AtomicUsize::new(0));
+    let link = one.link_listing(&coordinator, {
+        let (names, sent) = (names.clone(), sent.clone());
+        Arc::new(move |method, _| match method {
+            "list_agents" => {
+                let row = |name: &&str| {
+                    let key = key(name);
+                    json!({"id": "its own", "process_key": key, "conversation_key": key,
+                        "title": name, "pid": 7, "provider": "claude"})
+                };
+                let rows: Vec<_> = names.lock().unwrap().iter().map(row).collect();
+                Ok(json!({"agents": rows}))
+            }
+            "send_message" => {
+                sent.fetch_add(1, Ordering::SeqCst);
+                Ok(json!({"submitted": true}))
+            }
+            _ => lists("one", method),
+        })
+    });
+    let first = connect(&socket);
+    let rows = has(&first, "list_agents", "agents", &[("one", 2)]);
+    let ends = rows.iter().find(|row| row["title"] == "ends").unwrap();
+    *names.lock().unwrap() = vec!["stays"];
+    link.wake.look();
+    let next = connect(&socket);
+    let rows = has(&next, "list_agents", "agents", &[("one", 1)]);
+    assert_eq!(rows[0]["title"], "stays");
+
+    let send = |id: &Value| json!({"id": id, "text": "hello"});
+    let said = refused(&next, "send_message", send(&ends["id"]));
+    assert!(said.contains("refresh list_agents"), "{said}");
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+    next.call("send_message", send(&rows[0]["id"])).unwrap();
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+}
+
+/// Keys in a made host's answers are its own.
+#[test]
+fn a_made_hosts_answer_names_its_own_agents_alone() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let one = StandIn::join(&coordinator, "one");
+    let theirs = worker_key(&one.id, &key("one-live")).unwrap();
+    let answer = || -> Answer {
+        let theirs = theirs.clone();
+        Arc::new(move |method, _| match method {
+            "agent_info" => Ok(json!({"conversation_key": theirs, "current": key("own")})),
+            _ => lists("one", method),
+        })
+    };
+    let link = one.link_listing(&coordinator, answer());
+    let host = made(&coordinator, &one, &link, "guest");
+    let _host = host.link_listing(&coordinator, answer());
+    let app = connect(&socket);
+    has(&app, "list_agents", "agents", &[("guest", 1), ("one", 1)]);
+    let info = |worker: &StandIn| {
+        let own = worker_key(&worker.id, &key("own")).unwrap();
+        let info = app.call("agent_info", json!({"conversation_key": own}));
+        let info = info.unwrap();
+        assert_eq!(info["current"], own, "{info}");
+        info["conversation_key"].clone()
+    };
+    assert_eq!(info(&one), theirs);
+    assert_ne!(info(&host), theirs);
 }

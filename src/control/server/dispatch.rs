@@ -738,8 +738,8 @@ pub(super) fn try_handle(
             let args: vendetta_protocol::rpc::ui::PictureTargets =
                 serde_json::from_value(params).context("picture_targets takes {style, since?}")?;
             use vendetta_agents::agents::pictures;
-            // Targets come from what listings showed.
-            if pictures::generation() == 0 || pictures::due_look() {
+            // Targets come from what listings showed; until one did, list once.
+            if pictures::generation() == 0 {
                 control.call("list_agents", json!({}))?;
                 control.call("list_history", json!({}))?;
             }
