@@ -638,6 +638,14 @@ fn a_send_lost_in_a_restart_before_the_router_took_it_runs_again() {
     );
     assert_eq!(state.lost_frame("laptop"), None);
     assert_eq!(state.lost_sends, 1);
+    // Also one that comes back days later, whatever was recorded since.
+    let heard = state.lost_frame("phone");
+    let mut state = state;
+    state.age_commands(3 * 24 * 60 * 60 * 1000);
+    let done = ledger::Outcome::Done { reply: json!({}) };
+    state.record_command("laptop", "later", done).unwrap();
+    assert_eq!(state.command("phone", "first"), None);
+    assert_eq!(state.lost_frame("phone"), heard);
     drop(state);
     // So the same send again runs, and the agent gets it.
     let again = send(&reopened, "second");

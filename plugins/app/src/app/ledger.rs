@@ -102,6 +102,13 @@ impl State {
         self.persisted.commands.clear();
         self.persisted.forgotten_ms = crate::app_devices::now_ms();
     }
+
+    /// As if every command had come `ms` earlier.
+    pub(crate) fn age_commands(&mut self, ms: i64) {
+        for command in &mut self.persisted.commands {
+            command.age(ms);
+        }
+    }
 }
 
 impl State {
@@ -137,7 +144,9 @@ impl State {
         let mut at = 0;
         let forgotten = commands.extract_if(.., |command| {
             at += 1;
-            at <= excess || now - command.at_ms >= KEPT_MS
+            // One lost is its device's to hear of, however long that is away.
+            let lost = matches!(command.outcome, Outcome::Lost { .. });
+            at <= excess || (now - command.at_ms >= KEPT_MS && !lost)
         });
         let newest = forgotten.map(|command| command.at_ms).max();
         self.persisted.forgotten_ms = newest.unwrap_or(0).max(self.persisted.forgotten_ms);

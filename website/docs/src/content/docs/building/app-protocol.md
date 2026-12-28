@@ -871,7 +871,8 @@ run again: `agents` `projects`, `options`, `history`, `conversation`, `project_c
 `project_files`, `info`, `commands`, `team_choices`, and `team_updates`, and `schedule` `list`,
 `history`, and `preview`. One refused before it ran (`send_failed`, `error`) is
 not kept, so it may go again under the same ID. One still running when the
-server restarted answers `uncertain`. IDs are kept for a day.
+server restarted answers `uncertain`. IDs are kept for a day,
+that of a send lost in a restart until it is sent again.
 A text send whose `client_id` is a UUID (32 to 64 letters, digits, `-`, `_`) is also saved under
 it on the computer of an agent that saves its messages: sent again, it is that message for as long
 as its chat is kept.

@@ -389,6 +389,28 @@ fn a_send_again_hears_its_outcome_or_that_it_may_have_arrived() {
     assert_eq!(fixture.hub.lock().incoming.len(), waiting + 1);
 }
 
+/// A send a restart lost is known for longer than a day: its device, away since, sends it again
+/// and it runs, though the chat still holds the lost copy.
+#[test]
+fn a_send_lost_more_than_a_day_ago_runs_when_its_device_comes_back() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let fixture = fixture();
+    let (mut socket, _, _) = pair(&fixture);
+    let send = |id: &str, ago: Value| json!({"type": "send", "client_id": id, "topic": null, "text": "Hi", "ago_ms": ago});
+    let lost = sent_as(&mut socket, send("away", Value::Null));
+    {
+        let mut state = fixture.hub.lock();
+        assert!(state.send_lost("away", &lost, &None));
+        state.age_commands(DAY + 60 * 60 * 1000);
+    }
+    // Whatever is recorded next lets go of what is a day old.
+    sent_as(&mut socket, send("other", Value::Null));
+    let waiting = fixture.hub.lock().incoming.len();
+    let again = sent_as(&mut socket, send("away", json!(DAY + 60 * 60 * 1000)));
+    assert_ne!(again, lost, "it ran");
+    assert_eq!(fixture.hub.lock().incoming.len(), waiting + 1);
+}
+
 /// What a send asks of the worker is asked on its device's connection, whose
 /// other frames, and watch, wait for it.
 #[test]
