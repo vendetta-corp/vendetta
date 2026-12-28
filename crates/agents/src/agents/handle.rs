@@ -93,7 +93,13 @@ pub trait Handle {
         settled: bool,
     ) -> Result<std::result::Result<usize, &'static str>>;
     fn tell_master(&mut self, text: &str, own: Own) -> Option<String>;
-    fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String>;
+    /// `about` says what the parts of `text` are about, for one that waits.
+    fn tell_team_update(
+        &mut self,
+        manager: &str,
+        text: &str,
+        about: &[super::relay::About],
+    ) -> Option<String>;
     /// Asks another worker once to tell its `manager` a team update, under the
     /// request ID `id`: asked again under it, that worker tells it no second time.
     fn tell_elsewhere(&mut self, manager: &str, text: &str, id: &str)
