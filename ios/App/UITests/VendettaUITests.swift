@@ -1778,3 +1778,23 @@ final class VendettaUITests: XCTestCase {
         return last
     }
 }
+extension VendettaUITests {
+    /// isim-smoke's fleet case, in the simulator.
+    func testZZFleetSmoke() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestScenario", "paired"]
+        app.launchEnvironment["MUX_FLEET"] = "1"
+        app.launch()
+        let says = { (text: String) in app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch }
+        XCTAssertTrue(says("Master").waitForExistence(timeout: 30))
+        XCTAssertTrue(says("vm · ").waitForExistence(timeout: 10))
+        XCTAssertTrue(says("desk · ").exists)
+        XCTAssertFalse(app.descendants(matching: .any)["connection-banner"].exists)
+        XCUIDevice.shared.system.open(URL(string: "vendetta://mock-fleet/down")!)
+        XCTAssertTrue(says("Can't reach Coordinator").waitForExistence(timeout: 40))
+        XCTAssertTrue(says("vm · ").exists)
+        XCUIDevice.shared.system.open(URL(string: "vendetta://mock-fleet/up")!)
+        XCTAssertTrue(says("Can't reach").waitForNonExistence(timeout: 60))
+        XCTAssertTrue(says("vm · ").exists)
+    }
+}

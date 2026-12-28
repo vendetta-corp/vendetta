@@ -4194,7 +4194,7 @@ extension AppModelTests {
             "topics": [MockSocket.topic("t-gone", "Plan", "idle", group: "g-mux")], "messages": [],
         ])
         let photo = Blob(id: "local-c-photo-0", mime: "image/png", size: 5)
-        left.addOutgoing(clientId: "c-photo", topic: "t-gone", kind: .image, text: "Look", blobs: [photo])
+        left.addOutgoing(clientId: "c-photo", topic: "t-gone", text: "Look", kind: .image, blobs: [photo])
         left.wentTo(clientId: "c-photo")
         left.failUnconfirmed()
         _ = left.apply(["type": "snapshot", "epoch": "mock", "seq": 2, "groups": [], "topics": [], "messages": []])
