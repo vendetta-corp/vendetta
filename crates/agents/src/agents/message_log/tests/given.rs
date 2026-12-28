@@ -1484,7 +1484,7 @@ fn a_record_waits_while_its_message_is_still_on_its_way() {
     send.note(&codex, &start, "words", name).unwrap();
     named.read(&mut keeper);
     let read = (Some(id), State::Read);
-    assert_eq!(named.messages(&keeper), [read.clone()]);
+    assert_eq!(named.messages(&keeper), std::slice::from_ref(&read));
     // One its harness left to be typed was never noted: its record's row is all there is of it.
     let mut typed = Sending::default();
     drop(typed.name(&codex, "typed").unwrap());
