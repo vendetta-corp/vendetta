@@ -8,8 +8,8 @@ use super::wire::{
 };
 use super::{
     BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
-    background_shells, command_time, limit, login_renewed, nonce, parent, peer, store, uid,
-    valid_cwd, valid_session, without_shells,
+    QUIET_HOLD, background_shells, command_time, limit, login_renewed, nonce, parent, peer, store,
+    uid, valid_cwd, valid_session, without_shells,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use std::{
     fs,
     os::unix::{fs::MetadataExt, net::UnixStream},
     path::PathBuf,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use vendetta_harness::Reported;
 use vendetta_harness::native::{self, Delivery, Known, Naming, NativeRecord, StoredRow, Usage};
@@ -88,22 +88,28 @@ impl Host {
                 .bytes()
                 .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
-    /// Whether the poll `bytes` answered with `reply` is left open instead.
+    /// The poll `bytes`, answered with `reply`, if it is left open instead.
     /// With no state known it is answered at once, which has the Mod send it.
-    pub(super) fn holds(&self, path: &str, bytes: &[u8], reply: &Value) -> bool {
-        path == "/poll"
-            && reply["command"].is_null()
-            && self.snapshot.is_some()
-            && serde_json::from_slice::<Poll>(bytes).is_ok_and(|poll| poll.wait)
+    pub(super) fn holds(&self, path: &str, bytes: &[u8], reply: &Value) -> Option<Poll> {
+        (path == "/poll" && reply["command"].is_null() && self.snapshot.is_some())
+            .then(|| serde_json::from_slice::<Poll>(bytes).ok())
+            .flatten()
+            .filter(|poll| poll.wait)
     }
     /// Leaves the poll on `stream` open until a command comes ([`Host::release`]).
-    pub(super) fn hold(&mut self, stream: UnixStream) {
+    pub(super) fn hold(&mut self, stream: UnixStream, long: bool) {
         self.held = Some(Held {
             stream,
-            deadline: Instant::now() + HOLD,
+            since: Instant::now(),
+            long,
         });
     }
-    /// Ends the open poll once a command came, or after [`HOLD`]: the Mod asks
+    /// How long `held` stays open: a session that no longer idles has its Mod asked sooner.
+    pub(super) fn hold_for(&self, held: &Held) -> Duration {
+        let idle = (self.snapshot.as_ref()).is_some_and(|s| matches!(s.state, State::Idle));
+        if held.long && idle { QUIET_HOLD } else { HOLD }
+    }
+    /// Ends the open poll once a command came, or after [`Self::hold_for`]: the Mod asks
     /// again at once, and that request takes the command. One given to the open
     /// poll itself would be lost, or run late, in a Claude that hangs.
     pub(super) fn release(&mut self) {
@@ -114,7 +120,7 @@ impl Host {
         let waits = self.pending.as_ref().is_some_and(|p| p.command.is_some());
         if readable(&held.stream) {
             self.held = None;
-        } else if waits || now >= held.deadline {
+        } else if waits || now >= held.since + self.hold_for(held) {
             self.end_held();
         } else {
             return;

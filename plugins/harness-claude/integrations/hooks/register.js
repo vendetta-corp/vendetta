@@ -99,7 +99,7 @@ export const register = on => {
     // Unread, the session is bound by the heartbeat: an idle one may see no
     // other event for days.
     try { await bridge.refresh(api); bridge.suspended = false; bridge.unbound = false; }
-    catch { bridge.state = 'unknown'; bridge.suspended = true; bridge.unbound = true; }
+    catch { bridge.state = 'unknown'; bridge.suspended = true; bridge.unbound = true; bridge.stir(api); }
     bridge.start(api);
     void bridge.poll(api);
   };
@@ -308,11 +308,13 @@ export const register = on => {
     void bridge.rememberStop(nativeApi($));
     return next(e);
   });
-  on('command.run', ($, e, next) => {
+  on('command.run', async ($, e, next) => {
+    const api = nativeApi($);
     const entered = bridge.takeTyped(e);
     bridge.typed(e);
-    if (entered) void bridge.typedOver(nativeApi($), entered, 'read');
-    return next(e);
+    if (entered) void bridge.typedOver(api, entered, 'read');
+    try { return await next(e); }
+    finally { bridge.rouse(api); }
   });
 
   // Observed: whether Claude waits on the person, and on what.
@@ -340,6 +342,14 @@ export const register = on => {
     const result = await next(e);
     const api = nativeApi($);
     if (await bridge.measured(api, e, true)) void bridge.publish(api);
+    return result;
+  });
+
+  // Observed: the permission mode, whatever view the terminal shows.
+  on('state.set', { plugin: 'engine', key: 'mode' }, async ($, e, next) => {
+    const result = await next(e);
+    const api = nativeApi($);
+    if (await bridge.readMode(api)) void bridge.publish(api);
     return result;
   });
 
