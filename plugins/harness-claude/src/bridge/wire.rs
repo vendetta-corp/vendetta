@@ -521,12 +521,15 @@ pub(super) struct Poll {
     /// Asks to be answered once there is a command, not at once ([`Held`]).
     #[serde(default)]
     pub(super) wait: bool,
+    /// Whether it may be left open for [`QUIET_HOLD`], which a Mod of another release may not.
+    #[serde(default)]
+    pub(super) long: bool,
 }
 /// The Mod's poll, left unanswered until a command comes for it.
 pub(super) struct Held {
     pub(super) stream: UnixStream,
-    /// When it is answered without one.
-    pub(super) deadline: Instant,
+    pub(super) since: Instant,
+    pub(super) long: bool,
 }
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
