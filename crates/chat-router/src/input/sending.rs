@@ -419,6 +419,8 @@ impl Router {
         update.request.is_some()
             && update.callback.is_none()
             && update.reply_to.is_none()
+            // A chat service's recordings are not kept: their words come first.
+            && !(self.transport.capabilities().gives_again && hearing::has_unheard(update))
             && !self.held_prompts.contains_key(key)
             && !self.held_stops.contains_key(key)
     }
