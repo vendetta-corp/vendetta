@@ -67,6 +67,17 @@ pub(super) fn resolve(client: &Client, reference: &str, scope: Scope) -> Result<
     resolve_entry(client, reference, scope).map(|(id, _)| id)
 }
 
+/// [`resolve_listed`]'s handle and conversation_key.
+pub(super) fn resolve_entry(
+    client: &Client,
+    reference: &str,
+    scope: Scope,
+) -> Result<(Value, String)> {
+    let entry = resolve_listed(client, reference, scope)?;
+    let conversation = entry["conversation_key"].as_str().unwrap_or_default();
+    Ok((entry["id"].clone(), conversation.to_owned()))
+}
+
 /// [`resolve`], for a typed request.
 pub(super) fn resolve_id(client: &Client, reference: &str, scope: Scope) -> Result<String> {
     handle(resolve(client, reference, scope)?)
@@ -79,14 +90,10 @@ pub(super) fn handle(id: Value) -> Result<String> {
         .context("Invalid agent handle")
 }
 
-/// [`resolve`]'s handle, and its entry's conversation_key.
-pub(super) fn resolve_entry(
-    client: &Client,
-    reference: &str,
-    scope: Scope,
-) -> Result<(Value, String)> {
+/// The entry [`resolve`]'s handle is of.
+fn resolve_listed(client: &Client, reference: &str, scope: Scope) -> Result<Value> {
     let reference = listed_key(reference)?;
-    let matching = |entries: &Value, exited_only: bool| -> Vec<(Value, String)> {
+    let matching = |entries: &Value, exited_only: bool| -> Vec<Value> {
         entries
             .as_array()
             .into_iter()
@@ -95,10 +102,8 @@ pub(super) fn resolve_entry(
             .filter(|entry| {
                 entry["process_key"] == reference || entry["conversation_key"] == reference
             })
-            .filter_map(|entry| {
-                let conversation = entry["conversation_key"].as_str().unwrap_or_default();
-                Some((entry.get("id")?.clone(), conversation.to_owned()))
-            })
+            .filter(|entry| entry.get("id").is_some())
+            .cloned()
             .collect()
     };
     let mut found = Vec::new();
@@ -144,16 +149,15 @@ fn conversation_history(client: &Client, reference: &str) -> Result<Value> {
     client.call("list_history", json!({"conversation_key": reference}))
 }
 
-/// What `send` names: a live agent's handle, else its exited conversation's
-/// history entry, which it resumes first as the app's send does.
+/// What `send` names, as it is listed: a live agent, else its exited conversation.
 pub(super) enum Target {
     Live(Value),
     Exited(Value),
 }
 
 pub(super) fn live_or_exited(client: &Client, reference: &str) -> Result<Target> {
-    match resolve(client, reference, Scope::Live) {
-        Ok(id) => return Ok(Target::Live(id)),
+    match resolve_listed(client, reference, Scope::Live) {
+        Ok(agent) => return Ok(Target::Live(agent)),
         Err(error) if vendetta_protocol_rt::uncertain(&error) => return Err(error),
         Err(_) => {}
     }
@@ -195,19 +199,98 @@ pub(super) fn live_or_exited(client: &Client, reference: &str) -> Result<Target>
 /// have just started, had its [`vendetta_protocol::starting_limit`].
 const LISTED_SOON: Duration = Duration::from_secs(5);
 
-/// The handle of the live agent `reference` names, which runs, once it is listed.
+/// The live agent `reference` names, which runs, once it is listed.
 fn listed_soon(client: &Client, reference: &str) -> Result<Value> {
     let until = Instant::now()
         + vendetta_protocol::starting_limit()
         + vendetta_protocol::scaled(LISTED_SOON);
     loop {
-        match resolve(client, reference, Scope::Live) {
-            Ok(id) => return Ok(id),
+        match resolve_listed(client, reference, Scope::Live) {
+            Ok(agent) => return Ok(agent),
             Err(error) if vendetta_protocol_rt::uncertain(&error) => return Err(error),
             Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(250)),
             Err(_) => bail!("That agent runs where Vendetta can't see it, so nothing was sent"),
         }
     }
+}
+
+/// The live agent `wait` names: an exited one a message just sent starts is waited for, `within` at
+/// most.
+pub(super) fn live_within(client: &Client, reference: &str, within: Duration) -> Result<Value> {
+    let until = Instant::now() + within;
+    loop {
+        match live_or_exited(client, reference)? {
+            Target::Live(agent) => return Ok(agent["id"].clone()),
+            Target::Exited(_) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Target::Exited(_) => bail!("That agent has exited, and did not start in time"),
+        }
+    }
+}
+
+/// How long a send whose answer was lost is asked for again: a worker that restarts is back by then.
+const ASKED_AGAIN: Duration = Duration::from_secs(60);
+
+/// Sends `text` to `target`, whose computer saves the message before it answers, and resumes an
+/// exited conversation for it. When the answer is lost it is asked for again over a connection
+/// `connect` makes, under the same id, which sends nothing twice.
+pub(super) fn send_saved(
+    client: &Client,
+    connect: impl Fn() -> Result<Client>,
+    target: &Value,
+    text: &str,
+) -> Result<Value> {
+    let request = vendetta_protocol_rt::process::uuid()?;
+    let send = |client: &Client, target: &Value| {
+        client.call(
+            "send_message",
+            json!({"id": target["id"], "text": text, "request": request}),
+        )
+    };
+    let lost = match send(client, target) {
+        Err(error) if vendetta_protocol_rt::uncertain(&error) => error,
+        answer => return answer,
+    };
+    let key = target["conversation_key"].as_str().unwrap_or_default();
+    let until = Instant::now() + vendetta_protocol::scaled(ASKED_AGAIN);
+    loop {
+        std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(500)));
+        let again = connect().and_then(|client| {
+            let (Target::Live(target) | Target::Exited(target)) = live_or_exited(&client, key)?;
+            // Only where it is saved is it known by its id.
+            ensure!(
+                target["saves_messages"] == true,
+                "The agent's computer does not save its messages now"
+            );
+            send(&client, &target)
+        });
+        match again {
+            Ok(sent) => return Ok(sent),
+            Err(error) if Instant::now() >= until => {
+                return Err(vendetta_protocol_rt::Uncertain(format!(
+                    "{lost:#}; asked again under its id: {error:#}"
+                ))
+                .into());
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// Says of a message that was taken and waits that nothing is left to do.
+pub(super) fn explain_waiting(sent: &mut Value) {
+    if sent["submitted"] != true || sent["delivery"] != "waiting" || sent["message"].is_string() {
+        return;
+    }
+    let why = match sent["reason"].as_str() {
+        Some("ended") => "Vendetta starts the agent for it".to_owned(),
+        Some(reason) => format!("it waits: {}", InputBlockReason::words(reason)),
+        None => "it waits for the agent to take it".to_owned(),
+    };
+    sent["message"] = json!(format!(
+        "Sent and saved; {why}. The agent gets it by itself: don't send it again."
+    ));
 }
 
 /// How long a resumed conversation has to take input.

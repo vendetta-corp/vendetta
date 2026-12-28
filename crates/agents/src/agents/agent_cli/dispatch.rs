@@ -6,14 +6,14 @@ use super::format::{
 };
 use super::resolve::{
     RESUME_READY, Scope, Target, checkout_here, conversation, conversations, default_provider,
-    handle, listed_key, listed_keys, live_or_exited, project_id, resolve, resolve_entry,
-    resolve_id, resume_for_input,
+    explain_waiting, handle, listed_key, listed_keys, live_or_exited, live_within, project_id,
+    resolve, resolve_entry, resolve_id, resume_for_input, send_saved,
 };
 use super::{Command, CreateArgs, PlanAction, ServiceCommand};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::io::Read;
+use std::{io::Read, time::Duration};
 use vendetta_protocol::reference;
 use vendetta_protocol::rpc::{
     Request,
@@ -256,8 +256,16 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
                 None | Some("-") => stdin()?,
                 Some(text) => text.to_owned(),
             };
-            let id = match live_or_exited(client, &agent)? {
-                Target::Live(id) => id,
+            let target = live_or_exited(client, &agent)?;
+            let (Target::Live(listed) | Target::Exited(listed)) = &target;
+            if !require_idle && listed["saves_messages"] == true {
+                let mut sent = send_saved(client, worker, listed, &text)?;
+                without_handles(&mut sent);
+                explain_waiting(&mut sent);
+                return Ok(sent);
+            }
+            let id = match target {
+                Target::Live(agent) => agent["id"].clone(),
                 Target::Exited(entry) => resume_for_input(client, &entry, RESUME_READY)?,
             };
             (
@@ -293,7 +301,10 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
         } => (
             "wait_for_agent",
             object([
-                ("id", resolve(client, &agent, Scope::Live)?),
+                (
+                    "id",
+                    live_within(client, &agent, Duration::from_secs(timeout.unwrap_or(10)))?,
+                ),
                 ("state", json!(state)),
                 ("timeout_seconds", json!(timeout)),
             ]),
