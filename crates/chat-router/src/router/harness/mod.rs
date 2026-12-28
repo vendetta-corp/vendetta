@@ -315,6 +315,9 @@ pub struct Harness {
     pub sent_as: Vec<String>,
     /// The messages whose devices were told to send them again.
     pub lost: Vec<String>,
+    /// The platform gives a message again itself, from `rich_updates`; and what it is to keep.
+    pub gives_again: bool,
+    pub kept: Vec<i64>,
     /// Each retried command's method and `request_id`, asks again included;
     /// `calls` has them without it.
     pub request_ids: Vec<(String, String)>,
@@ -395,6 +398,8 @@ pub struct Harness {
     pub linked_file_limit: Option<u64>,
     /// The router runs away from its worker, as the coordinator's app does.
     pub away_from_worker: bool,
+    /// The router shows its worker's agents alone, as that worker's own app does.
+    pub own_alone: bool,
     pub linked_files: Option<crate::linked_files::LinkedFiles>,
     /// Documents sent: their name, bytes, and link's text.
     pub sent_files: Vec<(String, Vec<u8>, String)>,
@@ -420,6 +425,8 @@ pub struct Harness {
     pub confirmed_names: Vec<String>,
     pub remote_name: Option<String>,
     pub fail_confirm: bool,
+    /// The Master's terminal takes nothing yet, so its start is not confirmed.
+    pub fail_confirm_start: bool,
     pub break_store_on_rename: Option<PathBuf>,
     pub stop_after_rename: Option<Arc<AtomicBool>>,
     pub deleted_topics: Vec<Destination>,

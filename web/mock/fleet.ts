@@ -7,7 +7,7 @@
 //                      worker's snapshot gives each chat another id, `w` and the
 //                      coordinator's, and both give it the same `fleet_key`
 //   /fleet?vm=STATE    worker vm, with no app endpoint, reads `linked` or `unreachable` (`old`: that, for want of the update): a `workers` event says so
-//   /fleet?paired      the paired server is worker desk itself (`self_worker`): its list has no endpoints,
+//   /fleet?paired      the paired server is worker desk itself (`self_worker`, `coordinator_web`): its list has no endpoints,
 //                      and vm's chats take input through it while vm is linked
 //   /fleet?icon-refuse=REASON  `workers set_icon` is refused (admin_only, coordinator_unreachable)
 //   /fleet?silent=NAME worker NAME does not answer for its schedules' past runs: a `history` lacks them
@@ -29,6 +29,8 @@ const fleet = { on: false, url: "", down: false, renumber: false, vm: "linked", 
 export const WORKER = { id: "00112233aabbccdd", name: "desk" };
 /** A worker with no app endpoint, which can't be chosen: `/on-workers` runs a chat there. */
 export const VM = { id: "8899aabbccddeeff", name: "vm" };
+/** The web app's address at the coordinator, as worker desk's app names it. */
+export const COORDINATOR_WEB = "https://web.example";
 /** A kind of run a plugin of the worker's makes, by its own mark. */
 export const RUN_KIND = { kind: "github", name: "GitHub run", glyph: "\uf09b", svg: readFileSync(new URL("../../plugins/provision-github/src/github.svg", import.meta.url), "utf8"), png: readFileSync(new URL("fixtures/github-mark.png", import.meta.url), "base64") };
 /** The run going from the start. */
@@ -128,7 +130,7 @@ export function coordinatorDown(url: URL): boolean {
 /** What a coordinator's `welcome` and `snapshot` add for socket `ws`. */
 export function fleetFields(ws: Socket): Record<string, unknown> {
   if (!fleet.on && !fleet.paired) return {};
-  return onWorker(ws) ? { workers: workers(true), self_worker: WORKER.id } : { workers: workers() };
+  return onWorker(ws) ? { workers: workers(true), self_worker: WORKER.id, coordinator_web: COORDINATOR_WEB } : { workers: workers() };
 }
 
 /** Answers `workers {action: "set_icon"}`: the coordinator keeps the icon, and every app hears the list again. */

@@ -15,6 +15,7 @@ use super::{
 use crate::people::handle::Handle;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     io::BufReader,
@@ -28,7 +29,7 @@ use std::{
     thread::JoinHandle,
 };
 use vendetta_protocol::reach::SHARED;
-use vendetta_protocol::rpc::people as wire;
+use vendetta_protocol::rpc::{conversation::SendMessage, people as wire};
 use vendetta_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 
 fn answer(answer: impl serde::Serialize) -> Result<Value> {
@@ -143,6 +144,60 @@ pub(crate) fn prompt_allowed(text: &str) -> bool {
         .unwrap_or_default()
         .to_ascii_lowercase();
     SHARED_COMMANDS.contains(&command.as_str())
+}
+
+/// The ids a person gives their messages, here under a mark made of their name: each sender has
+/// ids of their own. The person reads theirs as they gave them.
+struct Requests(String);
+
+impl Requests {
+    fn of(person: &str) -> Self {
+        Self(format!("p{}_", &Self::digest(person)[..10]))
+    }
+
+    /// Of one length and in the letters an id has, whatever the name.
+    fn digest(text: &str) -> String {
+        let digest = Sha256::digest(text.as_bytes());
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn name(&self, params: &mut Value) -> Result<()> {
+        let Some(request) = params["request"].as_str() else {
+            return Ok(());
+        };
+        ensure!(
+            SendMessage::is_request(request),
+            "A request is 1 to 64 letters, digits, \"-\" or \"_\""
+        );
+        let mut named = format!("{}{request}", self.0);
+        if !SendMessage::is_request(&named) {
+            // Too long with it: the same for every try, though the person reads another.
+            named = format!("{}{}", self.0, &Self::digest(request)[..40]);
+        }
+        params["request"] = named.into();
+        Ok(())
+    }
+
+    fn restore(&self, answer: &mut Value) {
+        match answer {
+            Value::Array(items) => items.iter_mut().for_each(|item| self.restore(item)),
+            Value::Object(fields) => {
+                for (name, value) in fields {
+                    match value {
+                        Value::String(id)
+                            if ["prompt", "request", "source"].contains(&name.as_str()) =>
+                        {
+                            if let Some(own) = id.strip_prefix(&self.0) {
+                                *id = own.to_owned();
+                            }
+                        }
+                        value => self.restore(value),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Binds `path`, a socket only this worker serves: a stale one from an
@@ -580,7 +635,23 @@ impl Session {
         Ok(json!({}))
     }
 
-    fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+    fn call(&mut self, method: &str, mut params: Value) -> Result<Value> {
+        let theirs = Requests::of(&self.person.name);
+        if matches!(method, "send_message" | "send_image" | "deliver_first") {
+            theirs.name(&mut params)?;
+        }
+        let mut answer = self.answer(method, params)?;
+        // A tool call is shown as it was.
+        if matches!(method, "deliver_first" | "prompts")
+            || super::log::METHODS.contains(&method)
+            || allowed(method) && method != "read_agent_tool"
+        {
+            theirs.restore(&mut answer);
+        }
+        Ok(answer)
+    }
+
+    fn answer(&mut self, method: &str, params: Value) -> Result<Value> {
         match method {
             "peer_hello" => {
                 let me = self.directory().me;
@@ -1304,6 +1375,42 @@ mod tests {
         assert!(slots.take("groceries", "carol").is_some());
         drop(bob);
         assert!(slots.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_persons_ids_are_their_own_and_read_as_they_gave_them() {
+        let named = |person: &str, id: &str| {
+            let mut params = json!({"request": id});
+            Requests::of(person).name(&mut params).unwrap();
+            let named = params["request"].as_str().unwrap().to_owned();
+            assert!(SendMessage::is_request(&named), "{named}");
+            named
+        };
+        let id = "0b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c11";
+        let ana = named("ana", id);
+        assert_ne!(ana, id);
+        assert_eq!(ana, named("ana", id), "a retry is the same message");
+        assert_ne!(ana, named("bob", id));
+        let long = "x".repeat(64);
+        assert_eq!(named("ana", &long), named("ana", &long));
+        assert_ne!(named("ana", &long), named("ana", &"y".repeat(64)));
+
+        let bob = named("bob", id);
+        let mut answer = json!({"prompt": ana, "row": {"source": ana},
+            "prompts": [{"prompt": bob}, {"prompt": id}], "text": ana});
+        Requests::of("ana").restore(&mut answer);
+        assert_eq!(
+            answer,
+            json!({"prompt": id, "row": {"source": id},
+                "prompts": [{"prompt": bob}, {"prompt": id}], "text": ana})
+        );
+        let mut none = json!({"text": "words"});
+        Requests::of("ana").name(&mut none).unwrap();
+        assert_eq!(none, json!({"text": "words"}));
+        for bad in ["", "a b"] {
+            let mut params = json!({"request": bad});
+            assert!(Requests::of("ana").name(&mut params).is_err());
+        }
     }
 
     #[test]

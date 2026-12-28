@@ -103,6 +103,9 @@ vendetta schedule disable review   # also: enable, remove
   none. Both answer with the `conversation` they took.
 - A resume that can't be verified, or a startup that hits a dialog or question,
   fails visibly. It never falls back to a new agent.
+- What may pass by itself, such as the conversation's agent just starting or a second agent
+  in its pane, is waited for, up to a minute, before the run fails. Other
+  conversations' agents never hold a run up.
 
 **Failures never repeat.** Each occurrence is recorded before dispatch. A failed
 or uncertain run disables that schedule until you check `schedule history` and the

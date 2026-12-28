@@ -888,7 +888,7 @@ impl Router {
                 })
             {
                 if self.state.topics[index].pending.is_none() {
-                    self.send_held(index)?;
+                    self.send_held(index, None)?;
                 }
                 continue;
             }
@@ -947,6 +947,15 @@ impl Router {
                 }) if sequence < update.sequence && *previous_process != agent.process_key => true,
                 _ => continue, // An uncertain submission blocks all following input.
             };
+            // Its worker saves it whatever the agent does, and those after it.
+            let held = &self.held_prompts[&key];
+            let update = held.updates.front().context("Empty held prompt queue")?;
+            let tries = held.wait.next_try.is_none_or(|next| Instant::now() >= next);
+            if !resuming && tries && self.saved_from_here(update, agent) {
+                self.follow(index, agent)?;
+                self.send_held(index, Some(agent))?;
+                continue;
+            }
             let command = super::asking::is_command(update);
             // What is typed, or was refused by the terminal, waits for the
             // card's own reading to show it free; its worker is not asked

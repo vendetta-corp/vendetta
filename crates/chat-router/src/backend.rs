@@ -55,9 +55,9 @@ impl Standing {
         }
     }
 
-    /// The message `request` as its worker lists it: none while that can't be
-    /// told, an inner none when it has no such message.
-    pub(crate) fn of(&self, request: &str) -> Option<Option<Value>> {
+    /// The message `request` of the conversation `key` as its worker lists it: none while that
+    /// can't be told, an inner none when it has no such message there.
+    pub(crate) fn of(&self, key: &str, request: &str) -> Option<Option<Value>> {
         let answer = self.0.as_ref()?;
         let unanswered = answer["unanswered"].as_array();
         // Another computer's go by its name too.
@@ -71,7 +71,11 @@ impl Standing {
             return None;
         }
         let mut listed = answer["prompts"].as_array()?.iter();
-        Some(listed.find(|listed| is_it(&listed["prompt"])).cloned())
+        let is_there = |listed: &&Value| {
+            let of = listed["conversation_key"].as_str();
+            is_it(&listed["prompt"]) && of.is_none_or(|of| of == key)
+        };
+        Some(listed.find(is_there).cloned())
     }
 }
 

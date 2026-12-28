@@ -285,6 +285,65 @@ fn core_events_cut_a_long_poll_short_and_its_reply_is_used_once() {
     assert_eq!(polls, 1);
 }
 
+/// A message still owed holds where the polls begin, and is given again after a restart; one that
+/// many updates have passed holds nothing.
+#[test]
+fn telegram_keeps_an_owed_message_and_gives_it_again() {
+    let update = |id: i64| json!({"update_id": id, "message": message()});
+    let page = |updates: Vec<Value>| reply(200, json!({"ok": true, "result": updates}));
+    let server = Server::new(vec![
+        identity(),
+        page(vec![update(10), update(11)]),
+        page(vec![]),
+        page(vec![]),
+    ]);
+    let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+    bot.keep(&[10]);
+    assert!(bot.input_lost(&destination(), "8", "").is_err());
+    let updates = bot.poll(Some(11), &[], &[]).unwrap();
+    let new: Vec<_> = updates.iter().map(|update| update.sequence).collect();
+    assert_eq!(new, [11]);
+    let Lost::Here(kept) = bot.input_lost(&destination(), "8", "").unwrap() else {
+        panic!("not kept")
+    };
+    assert_eq!(
+        (kept.sequence, kept.text.as_deref()),
+        (10, Some("owner request"))
+    );
+    assert_eq!(kept.request.as_deref(), Some("telegram-123-42-8"));
+    bot.poll(Some(10 + KEPT), &[], &[]).unwrap();
+    bot.poll(Some(11 + KEPT), &[], &[]).unwrap();
+    bot.keep(&[]);
+    assert!(matches!(
+        bot.input_lost(&destination(), "8", "").unwrap(),
+        Lost::Gone
+    ));
+    let requests = server.requests().into_iter();
+    let from: Vec<_> = requests
+        .filter(|(method, _)| method == "getUpdates")
+        .map(|(_, payload)| payload["offset"].clone())
+        .collect();
+    assert_eq!(from, [json!(10), json!(10), json!(11 + KEPT)]);
+}
+
+/// An album's members come under one id, any other message under its own, within what a worker takes.
+#[test]
+fn a_message_has_the_same_request_whenever_it_comes() {
+    let mut member = message();
+    member["media_group_id"] = json!("13579");
+    assert_eq!(
+        request_of("123", &member).unwrap(),
+        "telegram-123-42-g13579"
+    );
+    member["message_id"] = json!(9);
+    assert_eq!(
+        request_of("123", &member).unwrap(),
+        "telegram-123-42-g13579"
+    );
+    member["media_group_id"] = json!("a/b");
+    assert_eq!(request_of("123", &member), None);
+}
+
 #[test]
 fn polling_keeps_sequences_but_only_accepts_owner_text() {
     let mut variants = vec![message(); 8];

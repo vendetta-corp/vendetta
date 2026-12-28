@@ -148,3 +148,16 @@ test("an empty list, a worker leaving its coordinator, and unpairing each forget
   expect(store.workerList).toHaveLength(0);
   expect(kept()).toBeNull();
 });
+
+test("one computer's own app says where another computer's chat is, not that it is gone", async () => {
+  (globalThis as { VENDETTA_TEST?: object }).VENDETTA_TEST = { PUSH_WAIT_MS: 50 };
+  const { store } = await openApp("#/topic/of-another", { before: () => mock("/fleet?paired") });
+  const says = "This app is connected to desk alone. Chats with agents on other computers are on the coordinator: https://web.example";
+  const chat = within(await screen.findByRole("main"));
+  expect(await chat.findByRole("heading", { name: "This chat isn't here" })).toBeInTheDocument();
+  expect(chat.getByRole("link", { name: "https://web.example" }).closest("p")).toHaveTextContent(says);
+  expect(chat.queryByText("This chat is gone")).toBeNull();
+  // A push of the coordinator's, about a chat desk's app does not list.
+  store.openPush({ topic: "of-another", fleetKey: "fleet-of-another" });
+  await waitFor(() => expect(document.querySelector(".toast")).toHaveTextContent(says));
+});

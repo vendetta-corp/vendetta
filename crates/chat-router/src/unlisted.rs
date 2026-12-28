@@ -131,6 +131,11 @@ impl Router {
         taken_back
     }
 
+    /// Whether `update` is a message for an agent: no button, answer or command of this chat.
+    pub(super) fn is_for_agent(&self, update: &Incoming) -> bool {
+        update.reply_to.is_none() && self.asks(update) == Asks::Agent
+    }
+
     pub(super) fn asks(&self, update: &Incoming) -> Asks {
         if let Some(callback) = &update.callback {
             return match callback.data == crate::STOP_WAITING {
@@ -169,6 +174,7 @@ impl Router {
     /// A Stop in the chat `destination`: what waits there for its agent is not sent, and the
     /// chat is told.
     pub(super) fn drop_waiting_at(&mut self, destination: &Destination) -> Result<()> {
+        self.stop_owed_at(destination);
         if let Some(key) = self.waiting_at(destination)
             && let Some(dropped) = self.drop_waiting(&key)?
         {

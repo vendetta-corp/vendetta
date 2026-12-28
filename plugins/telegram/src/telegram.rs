@@ -1,8 +1,8 @@
 //! Telegram `Transport` implementation over `BotClient` and `Inbox`.
 
 use super::{
-    Callback, Capabilities, Destination, Format, Incoming, InputOutcome, RenameOutcome, Rendered,
-    ReplyDocument, ReplyPhoto, ReplyText, TelegramSettings, Transport, inbox::Inbox,
+    Callback, Capabilities, Destination, Format, Incoming, InputOutcome, Lost, RenameOutcome,
+    Rendered, ReplyDocument, ReplyPhoto, ReplyText, TelegramSettings, Transport, inbox::Inbox,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, atomic::AtomicBool, mpsc},
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use vendetta_media::{
     Image, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES, RemoteDocument, RemotePhoto, RemoteVoice,
@@ -22,6 +22,11 @@ use vendetta_telegram_bot::api::{
 #[cfg(test)]
 use vendetta_telegram_bot::api::{MAX_FILE_ID, MAX_RESPONSE, MAX_VOICE_REFERENCE};
 use vendetta_transcription::{Audio, MAX_AUDIO_BYTES};
+
+/// How many updates may come after a message Telegram keeps for us: a poll answers with 100.
+const KEPT: i64 = 50;
+/// How long a poll that gave only such messages again takes.
+const KEPT_PAUSE: Duration = Duration::from_secs(1);
 
 #[path = "rendering.rs"]
 mod rendering;
@@ -46,9 +51,15 @@ pub(crate) struct Telegram {
     owner_id: i64,
     inbox: Option<Arc<Inbox>>,
     /// A long poll left running when core events cut the wait short. Telegram
-    /// confirms updates only by a later offset, so its reply stays valid for
-    /// the same offset and is never re-requested concurrently.
-    inflight: Option<(Option<i64>, mpsc::Receiver<Result<Value>>)>,
+    /// confirms updates only by a later offset, so its reply stays valid and
+    /// is never re-requested concurrently.
+    inflight: Option<mpsc::Receiver<Result<Value>>>,
+    /// The messages not saved by their worker yet, by sequence (`Transport::keep`).
+    owed: Vec<i64>,
+    /// Those, and what the last poll gave: what `input_lost` gives again.
+    kept: Vec<Incoming>,
+    /// A poll was answered: `kept` has all that Telegram still gives.
+    looked: bool,
     /// The topics of muted agents, whose messages arrive without a sound.
     muted: HashSet<String>,
     /// What is sent now belongs to a quiet turn.
@@ -70,6 +81,10 @@ impl Telegram {
             "Telegram owner must be a positive numeric user ID"
         );
         let token = settings.token.load(&stop)?;
+        #[cfg(test)]
+        if let Ok(api) = std::env::var("VENDETTA_CHAT_SAVED_API") {
+            return Self::connect_for_test(settings, stop, &api, &token);
+        }
         let mut client = Self::new(BotClient::new(token, stop)?, settings.owner_id)?;
         client.verify_identity()?;
         Ok(client)
@@ -87,6 +102,9 @@ impl Telegram {
             username: None,
             inbox: None,
             inflight: None,
+            owed: Vec::new(),
+            kept: Vec::new(),
+            looked: false,
             muted: HashSet::new(),
             quiet: false,
             alerting: false,
@@ -226,6 +244,29 @@ impl Telegram {
         Ok(())
     }
 
+    /// Where a poll begins: at the oldest message still owed, as a later offset would have Telegram
+    /// forget it. One that `KEPT` updates have passed is let go, so that no chat holds up another.
+    fn poll_from(&self, offset: Option<i64>) -> Option<i64> {
+        let offset = offset?;
+        let near = |sequence: &i64| *sequence < offset && offset - sequence <= KEPT;
+        let oldest = self.owed.iter().copied().filter(near).min();
+        Some(oldest.unwrap_or(offset))
+    }
+
+    /// The updates of a poll that are new to `offset`; the owed ones before it are kept.
+    fn take_updates(&mut self, result: &Value, offset: Option<i64>) -> Result<Vec<Incoming>> {
+        let updates = self.decode_updates(result)?;
+        self.looked = true;
+        for update in &updates {
+            let known = |kept: &Incoming| kept.sequence == update.sequence;
+            if !self.kept.iter().any(known) {
+                self.kept.push(update.clone());
+            }
+        }
+        let new = |update: &Incoming| offset.is_none_or(|offset| update.sequence >= offset);
+        Ok(updates.into_iter().filter(new).collect())
+    }
+
     fn decode_updates(&self, result: &Value) -> Result<Vec<Incoming>> {
         let updates = api::parse_updates_batch(result)?;
         let mut incoming = updates
@@ -250,6 +291,7 @@ impl Transport for Telegram {
             settles_unbound_deletions: true,
             retries_voice: true,
             takes_files: true,
+            gives_again: true,
             ..Capabilities::default()
         }
     }
@@ -295,6 +337,22 @@ impl Transport for Telegram {
         })
     }
 
+    fn keep(&mut self, owed: &[i64]) {
+        self.owed = owed.to_vec();
+        self.kept.retain(|update| owed.contains(&update.sequence));
+    }
+
+    fn input_lost(&mut self, destination: &Destination, message_id: &str, _: &str) -> Result<Lost> {
+        let kept = self.kept.iter().find(|update| {
+            update.destination == *destination && update.message_id.as_deref() == Some(message_id)
+        });
+        match kept {
+            Some(update) => Ok(Lost::Here(Box::new(update.clone()))),
+            None if self.looked => Ok(Lost::Gone),
+            None => bail!("Telegram was not asked yet"),
+        }
+    }
+
     fn poll(
         &mut self,
         offset: Option<i64>,
@@ -311,16 +369,18 @@ impl Transport for Telegram {
         let Some(inbox) = self.inbox.clone() else {
             let result = self
                 .client
-                .get_updates(offset, 2, 100, &[])
+                .get_updates(self.poll_from(offset), 2, 100, &[])
                 .map_err(map_api_error)?;
-            return self.decode_updates(&result);
+            return self.take_updates(&result, offset);
         };
+        let from = self.poll_from(offset);
         let receiver = match self.inflight.take() {
-            Some((pending, receiver)) if pending == offset => receiver,
-            _ => {
+            Some(receiver) => receiver,
+            None => {
                 let poller = self.client.clone_client()?;
                 let (sender, receiver) = mpsc::channel();
                 let notify = inbox.clone();
+                let offset = from;
                 thread::Builder::new()
                     .name("telegram-poll".into())
                     .spawn(move || {
@@ -333,14 +393,22 @@ impl Transport for Telegram {
         let mut seen = inbox.generation();
         loop {
             match receiver.try_recv() {
-                Ok(result) => return self.decode_updates(&result.map_err(map_api_error)?),
+                Ok(result) => {
+                    let result = result.map_err(map_api_error)?;
+                    let updates = self.take_updates(&result, offset)?;
+                    // Telegram answers at once while it keeps an update for us.
+                    if updates.is_empty() && from != offset {
+                        inbox.wait(seen, KEPT_PAUSE);
+                    }
+                    return Ok(updates);
+                }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     bail!("Telegram update poll ended without a reply")
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
             if inbox.has_events() {
-                self.inflight = Some((offset, receiver));
+                self.inflight = Some(receiver);
                 return Ok(Vec::new());
             }
             check_stop(self.client.stop())?;
@@ -806,6 +874,21 @@ impl Transport for Telegram {
     }
 }
 
+/// The id a message is saved under, the same whenever Telegram gives it: an album's members share
+/// theirs.
+fn request_of(account: &str, message: &Value) -> Option<String> {
+    let chat = message["chat"]["id"].as_i64()?;
+    let request = match message.get("media_group_id") {
+        Some(group) => format!("telegram-{account}-{chat}-g{}", group.as_str()?),
+        None => format!(
+            "telegram-{account}-{chat}-{}",
+            message["message_id"].as_i64()?
+        ),
+    };
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+    (request.len() <= 64 && request.bytes().all(plain)).then_some(request)
+}
+
 fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> {
     let sequence = update["update_id"]
         .as_i64()
@@ -858,6 +941,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
             .as_i64()
             .filter(|id| *id > 0)
             .map(|id| id.to_string());
+        incoming.request = request_of(account, message);
         incoming.album_invalid = true;
     }
     if !message["date"].as_i64().is_some_and(|date| date > 0)
@@ -1041,6 +1125,7 @@ fn decode_update(update: &Value, owner: i64, account: &str) -> Result<Incoming> 
             });
         }
         incoming.authorized = true;
+        incoming.request = request_of(account, message);
         incoming.message_id = Some(message["message_id"].as_i64().unwrap().to_string());
         incoming.text = text.map(str::to_owned);
         incoming.photo = photo;

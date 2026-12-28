@@ -4578,6 +4578,51 @@ extension AppModelTests {
         XCTAssertFalse(drawn(Self.picture(300)))
     }
 
+    /// The app of one computer lists that computer's chats alone: a chat it lacks may be another's, whose draft of marks
+    /// stays until the chat is deleted. On the coordinator, which lists every chat, one it lacks is gone.
+    func testADraftOfAChatOnAnotherComputerStaysUntilTheChatIsDeleted() async throws {
+        MockFleet.pairedWorker = true
+        addTeardownBlock { @MainActor in
+            MockFleet.pairedWorker = false
+            for key in [AppModel.endpointsKey, AppModel.workersKey, AppModel.markDraftsKey] { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let model = await fleetModel()
+        XCTAssertNotNil(model.pairedWorker)
+        let draft = MarkDraft(message: "g-other", topic: "t-of-another", blobs: ["photo"])
+        model.markDrafts["g-other"] = draft
+        model.pruneMarkDrafts()
+        XCTAssertNotNil(model.markDrafts["g-other"])
+        MockSocket.live?.event(["type": "topic_deleted", "topic": "t-of-another"])
+        let gone = await wait { model.markDrafts["g-other"] == nil }
+        XCTAssertTrue(gone)
+        model.pairedWorker = nil
+        model.markDrafts["g-other"] = draft
+        model.pruneMarkDrafts()
+        XCTAssertNil(model.markDrafts["g-other"])
+    }
+
+    /// Paired with one computer, whose app lists its own agents' chats alone: a push of the coordinator's about
+    /// another computer's chat says where that is, soon, and never that the chat is gone.
+    func testAPushForAnotherComputersChatSaysItIsOnTheCoordinator() async throws {
+        MockFleet.pairedWorker = true
+        let moment = AppModel.pushMoment
+        addTeardownBlock { @MainActor in
+            MockFleet.pairedWorker = false
+            AppModel.pushMoment = moment
+            UserDefaults.standard.removeObject(forKey: AppModel.endpointsKey)
+            UserDefaults.standard.removeObject(forKey: AppModel.workersKey)
+        }
+        let model = await fleetModel()
+        AppModel.pushMoment = 100_000_000
+        model.openPush(["topic": "t-of-another", "fleet_key": "fleet-t-of-another", "message": "1"])
+        let said = await wait { model.toast != nil }
+        XCTAssertTrue(said)
+        XCTAssertEqual(
+            model.toast?.text,
+            "This app is connected to desk alone. Chats with agents on other computers are on the coordinator: https://web.example")
+        XCTAssertTrue(model.path.isEmpty)
+    }
+
     /// Paired with worker desk (`self_worker`), vm's chats take input while the coordinator hears it, and once it
     /// does not, they are read-only: no send, no answer.
     func testAWorkersPairingReachesOtherWorkersChats() async throws {

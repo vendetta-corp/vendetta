@@ -123,7 +123,8 @@ def main():
     document_downloads = []
     failed_file_ids = set()
     update_batches = []
-    # When getUpdates answered with nothing: a quiet window the plugin could see.
+    given_updates = set()
+    # When getUpdates answered with nothing new: a quiet window the plugin could see.
     empty_polls = []
     transcription_requests = []
     wav_buffer = io.BytesIO()
@@ -293,10 +294,14 @@ def main():
                                   'username': 'OwnedLifecycleBot'}
                     elif method == 'getUpdates':
                         result = [u for u in updates if u['update_id'] >= payload.get('offset', 0)]
-                        # As Telegram may, each response carries one member of an album at
-                        # most: the next member waits for the plugin's next poll.
+                        # As Telegram may, each response carries one new member of an album at
+                        # most: the next member waits for the plugin's next poll. What came before
+                        # comes again until a later offset confirms it.
                         albums, kept = set(), []
                         for u in result:
+                            if u['update_id'] in given_updates:
+                                kept.append(u)
+                                continue
                             group = u.get('message', {}).get('media_group_id')
                             if group in albums:
                                 break
@@ -304,9 +309,10 @@ def main():
                                 albums.add(group)
                             kept.append(u)
                         result = kept
-                        if result:
-                            update_batches.append((time.monotonic(),
-                                                   [u['update_id'] for u in result]))
+                        new = [u['update_id'] for u in result if u['update_id'] not in given_updates]
+                        given_updates.update(new)
+                        if new:
+                            update_batches.append((time.monotonic(), new))
                         else:
                             empty_polls.append(time.monotonic())
                     elif method == 'getFile':

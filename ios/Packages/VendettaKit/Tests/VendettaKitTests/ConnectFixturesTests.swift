@@ -25,7 +25,7 @@ final class ConnectFixturesTests: XCTestCase {
                 case "resumed": endpoints.resumed()
                 case "workers": endpoints.workers(workers: Session.workers(step["workers"]))
                 case "unreachable": XCTAssertEqual(endpoints.workerUnreachable(worker: step["worker"].string), expect.bool, what)
-                case "serving": endpoints.serving(selfWorker: step["worker"].string)
+                case "serving": endpoints.serving(selfWorker: step["worker"].string, coordinatorWeb: nil)
                 case "note": XCTAssertEqual(endpoints.unreachableNote(name: step["name"].string ?? ""), expect.string, what)
                 case "coordinator": XCTAssertEqual(endpoints.hasWorkers(), expect.bool, what)
                 case "reload":

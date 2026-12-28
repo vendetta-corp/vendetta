@@ -22,7 +22,7 @@ pub(super) fn cached_bindings(shared: &Shared) -> Arc<CachedBindings> {
     {
         return Arc::clone(bindings);
     }
-    let (topics, deleted) = read_bindings(shared);
+    let (topics, deleted) = read_bindings(&shared.directory);
     let chats = topics
         .iter()
         .filter_map(|(thread, topic)| {
@@ -47,15 +47,24 @@ pub(super) fn bindings(shared: &Shared) -> std::collections::HashMap<String, Val
     cached_bindings(shared).topics.clone()
 }
 
+/// Each chat and its conversation, as the routers' state in `directory` binds them.
+pub(crate) fn saved_chats(directory: &std::path::Path) -> Vec<(String, String)> {
+    let (topics, _) = read_bindings(directory);
+    let key = |topic: Value| Some(topic["conversation_key"].as_str()?.to_owned());
+    let chats = topics.into_iter();
+    chats
+        .filter_map(|(chat, topic)| Some((chat, key(topic)?)))
+        .collect()
+}
+
 /// The app routers' bound topics by chat, and the deleted ones.
-fn read_bindings(shared: &Shared) -> (std::collections::HashMap<String, Value>, Vec<Value>) {
+fn read_bindings(
+    directory: &std::path::Path,
+) -> (std::collections::HashMap<String, Value>, Vec<Value>) {
     const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
     let mut chats = std::collections::HashMap::new();
     let mut deleted = Vec::new();
-    let entries = std::fs::read_dir(&shared.directory)
-        .into_iter()
-        .flatten()
-        .flatten();
+    let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
     for entry in entries {
         let name = entry.file_name();
         let name = name.to_string_lossy();

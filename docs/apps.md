@@ -60,7 +60,8 @@ and Settled, folded; muted chats are left out, except one waiting on an approval
 Chats come first, then pinned projects, then the rest. The Master stays on top either way. Tap a
 section's name to fold it; on the web it stays folded until you open a chat inside it.
 
-**History → All chats** lists every chat with an agent on any of your computers, of any age, also
+**History → All chats** lists every chat with an agent on the computer you are connected to, or on
+any of them when connected to the coordinator, of any age, also
 one whose agent is gone or left with `/clear`; search it by title, project or computer. A chat opens
 to read, and new messages come in while it is open; **Open chat** goes to the live one. What you
 opened stays on this device until you unpair it. While a computer can't be reached, its chats say as

@@ -42,6 +42,23 @@ pub fn uncertain(source: anyhow::Error, receipt: Value) -> anyhow::Error {
     }
 }
 
+/// A refusal that may pass by itself, with nothing started or sent: the run waits and tries again.
+#[derive(Debug)]
+pub struct NotYet(anyhow::Error);
+
+impl std::fmt::Display for NotYet {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for NotYet {}
+
+/// `error` as a [`NotYet`].
+pub fn not_yet(error: anyhow::Error) -> anyhow::Error {
+    NotYet(error).into()
+}
+
 /// A plugin's run of one schedule: `source` is what kind of trigger it is,
 /// such as `webhook`, `name` which one, `run` the ID the plugin gave the run,
 /// and `data` what the trigger sent, when it passes it on.

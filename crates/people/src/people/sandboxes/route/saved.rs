@@ -18,8 +18,10 @@ use vendetta_protocol::{
 /// How long one call about a message may take.
 const CALL: Duration = Duration::from_secs(60);
 
-/// A chat whose messages are saved here, by this host's keys.
+/// A chat of a sandbox's, by this host's keys.
 pub struct Chat {
+    /// Its messages are saved here.
+    pub saves: bool,
     pub provider: String,
     pub conversation: String,
     /// Its last process.
@@ -51,7 +53,7 @@ pub(in crate::people::sandboxes) fn saves(link: &Link, entry: &Value) -> bool {
             .is_empty()
 }
 
-/// The chat `target` names, when messages to it are saved here.
+/// The chat `target` names, where that is known.
 fn chat(links: &Links, target: &Target) -> Option<Chat> {
     let link = links.get(&target.sandbox)?;
     let past = |field: &str| {
@@ -78,11 +80,9 @@ fn chat(links: &Links, target: &Target) -> Option<Chat> {
             None => (past("process_key")?, true),
         },
     };
-    if !saves(&link, &entry) {
-        return None;
-    }
     let (provider, _) = conversation_identity(text(&entry, "conversation_key"))?;
     Some(Chat {
+        saves: saves(&link, &entry),
         provider: provider.to_owned(),
         conversation: sandbox_key(&target.sandbox, text(&entry, "conversation_key"))?,
         process: sandbox_key(&target.sandbox, text(&entry, "process_key"))?,
@@ -114,7 +114,7 @@ pub(super) fn closing(
     target: &Target,
     close: impl FnOnce(&mut dyn Handle) -> Result<Value>,
 ) -> Result<Value> {
-    let Some(chat) = chat(links, target).filter(|chat| !chat.ended) else {
+    let Some(chat) = chat(links, target).filter(|chat| chat.saves && !chat.ended) else {
         return close(control);
     };
     let waited = control.stop_begins(&chat);

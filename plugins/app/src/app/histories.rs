@@ -459,6 +459,7 @@ impl State {
             .unread
             .keys()
             .chain(&self.histories.missing)
+            .filter(|topic| !self.hidden(topic))
             .filter_map(|topic| self.persisted.topics.get(topic))
             .filter_map(|topic| {
                 let destination = self.destination(Some(&topic.id))?;

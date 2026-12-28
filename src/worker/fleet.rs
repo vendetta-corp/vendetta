@@ -29,7 +29,7 @@ use vendetta_people::people::remote::{
 };
 use vendetta_protocol::project_file::FileStatus;
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
-use vendetta_protocol::rpc::coordinator::{FleetCall, PickPlace, PickedPlace};
+use vendetta_protocol::rpc::coordinator::{FleetCall, PickPlace, PickedPlace, WorkerState};
 use vendetta_protocol::rpc::deletions::{DeletedConversation, DeletionAsked, DeletionTakenBack};
 use vendetta_protocol::rpc::launch::{asks_the_next, none_starts};
 use vendetta_protocol::rpc::people::JobKind;
@@ -93,6 +93,89 @@ fn may_ask(control: &Control, name: &str, asker: Asker) -> Result<()> {
         Asker::OwnerOrWorker => control.require_owner_or_worker(name),
         Asker::Owner => control.require_owner(name),
     }
+}
+
+/// What this worker's own app is told of another worker's agent: unknown here, never gone.
+pub(crate) const OWN_ALONE: &str = "worker_unreachable: this app shows its own computer's agents; connect it to the coordinator for the others";
+
+/// One call by this worker's own app, which is answered with this worker's
+/// own alone, its sandboxes and people included, and starts agents only here.
+/// `None` for this worker to answer as it is.
+pub fn own_alone(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
+    use vendetta_projects::projects::registry;
+    use vendetta_protocol::rpc::projects::HOST;
+    let named = match reach(name) {
+        Some(Reach::At) => {
+            let at = text(args, "at");
+            !at.is_empty() && at != registry::me()
+        }
+        Some(Reach::Given(_)) => giver(args).is_some(),
+        _ => names_elsewhere(control, args) || !named_elsewhere(args).is_empty(),
+    };
+    ensure!(!named, OWN_ALONE);
+    match name {
+        "list_projects" => own_projects(control, args).map(Some),
+        "start_master" => {
+            use vendetta_base::enrollment::{MasterPlace, master_place};
+            ensure!(
+                !matches!(master_place(), MasterPlace::Elsewhere(_)),
+                OWN_ALONE
+            );
+            Ok(None)
+        }
+        "create_agent" | "create_schedule" | "update_schedule" if registry::coordinated() => {
+            let place = text(args, "place");
+            ensure!(place.is_empty() || !leaves(place), OWN_ALONE);
+            let id = text(args, "project_id");
+            if !place.is_empty() || id.is_empty() {
+                return Ok(None);
+            }
+            // Its project's default place, unless that is another worker's. Named, as
+            // the coordinator has a schedule without one run where the Master does.
+            let default = registry::records()?
+                .into_iter()
+                .find(|record| record.id == id)
+                .map(|record| record.default_place)
+                .filter(|place| !leaves(place));
+            let mut args = args.clone();
+            args["place"] = json!(default.as_deref().unwrap_or(HOST));
+            control.call_inner(name, args).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Whether an agent started at `place` runs on another worker, or on a host made for it.
+fn leaves(place: &str) -> bool {
+    let on = place.split('/').next().unwrap_or_default();
+    vendetta_projects::projects::registry::fleet_places()
+        .iter()
+        .any(|known| known.place == place || known.place == on)
+        || vendetta_people::hosts::runs::kinds()
+            .iter()
+            .any(|kind| kind.kind == on)
+}
+
+/// `list_projects` for this worker's own app: the projects this worker has,
+/// with its own places and checkouts. One with no checkout anywhere stays.
+fn own_projects(control: &mut Control, args: &Value) -> Result<Value> {
+    use vendetta_protocol::rpc::projects::{HOST, PlaceKind, Projects};
+    let mut listing: Projects =
+        serde_json::from_value(control.call_inner("list_projects", args.clone())?)?;
+    listing.runs.clear();
+    listing.projects.retain_mut(|project| {
+        let record = &mut project.record;
+        let nowhere = record.checkouts.is_empty();
+        record
+            .checkouts
+            .retain(|checkout| checkout.worker.is_empty());
+        project.places.retain(|place| place.kind != PlaceKind::Run);
+        if leaves(&record.default_place) {
+            record.default_place = HOST.into();
+        }
+        record.chats || nowhere || project.agents > 0 || !record.checkouts.is_empty()
+    });
+    Ok(serde_json::to_value(listing)?)
 }
 
 /// Routes one call, or `None` for this worker to answer alone.
@@ -169,7 +252,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "schedule_history" => past_runs(control, Some(&link), args).map(Some),
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
-        "launch_options" => options(control, &link, args).map(Some),
+        "launch_options" => options(control, args).map(Some),
         "agent_instructions" if names_elsewhere(control, args) => {
             may_ask(control, name, Asker::Owner)?;
             let mut result = by_keys(control, &link, name, args, &["key"])?;
@@ -1436,7 +1519,7 @@ fn offer_auto(listing: &mut Value, runs: &[String]) {
 
 /// What a launch takes, with every place it can name: this worker's own
 /// (`host` and its sandboxes), then each other linked worker and its sandboxes.
-fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+fn options(control: &mut Control, args: &Value) -> Result<Value> {
     let mut options: vendetta_protocol::rpc::agents::LaunchChoices =
         serde_json::from_value(control.call_inner("launch_options", args.clone())?)?;
     let mut places = vec![vendetta_protocol::rpc::projects::HOST.to_owned()];
@@ -1444,14 +1527,18 @@ fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Valu
         .call_inner("list_sandboxes", json!({}))
         .unwrap_or_default();
     places.extend(sandbox_names(&own));
-    for (_, name, result) in fleet(link, "list_sandboxes", &json!({})) {
-        let sandboxes: Vec<String> = sandbox_names(&result)
-            .into_iter()
-            .map(|sandbox| format!("{name}/{sandbox}"))
-            .collect();
-        places.push(name);
-        places.extend(sandboxes);
-    }
+    let linked: HashSet<String> = super::coordinator::workers()
+        .workers
+        .into_iter()
+        .filter(|worker| worker.state == WorkerState::Linked)
+        .map(|worker| worker.id)
+        .collect();
+    let known = vendetta_projects::projects::registry::fleet_places().into_iter();
+    places.extend(
+        known
+            .filter(|place| linked.contains(&place.worker))
+            .map(|place| place.place),
+    );
     crate::control::methods::agents::placement(&mut options, &places);
     places.extend(
         vendetta_people::hosts::runs::kinds()

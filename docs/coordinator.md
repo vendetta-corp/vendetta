@@ -147,8 +147,10 @@ An app connects to the host it was paired with; the [chooser](chooser.md#chats) 
 the coordinator, or to the one you pick. Paired with the coordinator, it shows
 every worker's chats live. It stays there until you choose another computer, in the
 [iPhone app](apps.md#which-computer-the-iphone-app-is-on) or the [web app](apps.md#web-app).
-Paired with one worker, it stays there, and works in every worker's chats all the same
-while that worker is linked. A chat whose worker can't be reached stays listed, marked
+Paired with one worker, it stays there and shows that worker alone: its agents, those in
+its sandboxes and of the people on it, its projects, timers, alerts and approvals. Agents
+start only there. Chats of other workers' agents kept there are hidden, not deleted. On the
+coordinator, a chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read. When that worker's
 Vendetta is older than the coordinator's, the chat says that it needs the update.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
@@ -425,7 +427,8 @@ The answer's `place` names the one picked.
   git login can't read the repository), the next one is asked. When its answer is lost, no other
   is, since the agent may already run there.
 - With `--cwd` or `--placement terminal`, without a coordinator, or while it can't be reached,
-  Auto is this computer. So it is for an agent on a host another worker made.
+  Auto is this computer. So it is for an agent on a host another worker made, and in an app
+  connected to one worker.
 
 Without `--place auto`, an agent's own `create` stays on its worker, and a schedule keeps its
 place. No worker, host or sandbox can be named `auto`. While one has the name from before, `auto`
@@ -768,7 +771,7 @@ Vendetta going on after a usage limit); approving a tool without words is not. T
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
 coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
 computers keep everything and catch up then.
-Only your own app reads the messages, and nothing reads the session files yet. Chats in your own sandboxes are copied as well. Other people's chats and those of hosts your workers made are not copied.
+Only your own app reads the messages. The session files are given only to another of your own computers, for a chat to go on there. Chats in your own sandboxes are copied as well. Other people's chats and those of hosts your workers made are not copied.
 About once an hour each computer checks that its chats are whole in its log, in the copy here and in its app.
 What stays missing for over 30 minutes is one alert, and its worker's log names the chats.
 

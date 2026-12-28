@@ -365,9 +365,20 @@ impl ChatView {
                 // It opens where chats do, once it is listed.
                 self.leave_saved();
                 self.model.want(self.names(key));
+                self.sought = Some(key.to_owned());
                 false
             }
         }
+    }
+
+    /// Why the chat last asked for won't be listed: its agent runs on another
+    /// computer than the one the app shows alone.
+    pub(crate) fn sought_elsewhere(&self) -> Option<String> {
+        let endpoints = self.model.endpoints.as_ref()?;
+        let key = self.sought.as_deref()?;
+        let runs_on = vendetta_protocol::worker_identity(key).map(|(worker, _)| worker);
+        let runs_on = runs_on.or(self.own_worker())?;
+        (endpoints.paired_worker() != Some(runs_on)).then(|| endpoints.elsewhere_note())?
     }
 
     /// The transcript's lines from the bottom it shows, and whether it is at the end.
