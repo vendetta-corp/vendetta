@@ -332,6 +332,15 @@ both! {
         let (info, _) = read(Some(&path)).unwrap();
         assert_eq!(info.context.unwrap().window, Some(1_000_000));
 
+        // Compacted: none until the next response says, and a subagent's is not the chat's.
+        let compacted = |sidechain: bool| json!({"type":"system","subtype":"compact_boundary",
+            "isSidechain":sidechain,"sessionId":CLAUDE_ID,"timestamp":"2026-10-30T01:00:04.500Z",
+            "content":"Conversation compacted","compactMetadata":{"trigger":"manual","preTokens":900,"postTokens":9}});
+        append(&path, &[compacted(true)]);
+        assert!(read(Some(&path)).unwrap().0.context.is_some());
+        append(&path, &[compacted(false)]);
+        assert_eq!(read(Some(&path)).unwrap().0.context, None);
+
         // A rewritten transcript is read again from its start.
         fs::write(&path, lines(&[claude_root(dir.path())])).unwrap();
         let (info, _) = read(Some(&path)).unwrap();

@@ -87,9 +87,11 @@ fn usage_bands_turn_at_eighty_and_ninety_five() {
 }
 
 #[test]
-fn a_context_window_says_itself_from_the_first_band() {
-    use vendetta_kit::live::context_words;
-    assert_eq!(context_words(79), None);
-    assert_eq!(context_words(80).as_deref(), Some("80% context"));
-    assert_eq!(context_words(100).as_deref(), Some("100% context"));
+fn a_context_window_says_how_full_it_is_from_the_start() {
+    use vendetta_kit::live::{context_figure, context_label};
+    assert_eq!(context_figure(0), "0%");
+    assert_eq!(context_figure(42), "42%");
+    assert_eq!(context_label(42), "42% of the context used");
+    assert_eq!(context_figure(130), "100%");
+    assert_eq!(context_label(130), "100% of the context used");
 }

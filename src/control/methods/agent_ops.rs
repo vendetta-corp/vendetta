@@ -873,7 +873,10 @@ impl Control {
                 }
                 Ok(receipt(true)?)
             }
-            Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
+            Err(error)
+                if vendetta_agents::agents::interactive::rejected(&error)
+                    || error.downcast_ref() == Some(&InputBlockReason::TerminalDraft) =>
+            {
                 Ok(receipt(false)?)
             }
             Err(error) if vendetta_agents::agents::interactive::never_went(&error) => Err(error),

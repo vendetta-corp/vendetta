@@ -63,8 +63,8 @@ pub struct HookRecord {
     /// …), kept across records that omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
-    /// When the model or effort its next prompt runs with last changed, once the
-    /// harness's own records tell of it.
+    /// When the model or effort its next prompt runs with last changed, or its
+    /// context was compacted, once the harness's own records tell of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_ms: Option<i64>,
     /// While it compacts its conversation, as its harness says it began and
