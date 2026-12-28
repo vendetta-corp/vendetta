@@ -402,10 +402,11 @@ impl Transitions {
             // Only a listing that shows this failure takes it as seen: discovery
             // may know of one that a listing still to come tells, while this
             // one shows the failure before it.
-            let shown_failed = agent["detail"]
-                .as_str()
-                .filter(|detail| detail.starts_with("Agent error"))
-                .and(agent["updated_ms"].as_i64());
+            let shown_failed = agent["updated_ms"].as_i64().filter(|_| {
+                !agent["auth_failed"].is_null()
+                    || (agent["detail"].as_str())
+                        .is_some_and(|detail| detail.starts_with("Agent error"))
+            });
             let failed_unseen = match failed_turn
                 .filter(|(_, at)| shown_failed.is_some_and(|shown| shown >= *at))
             {

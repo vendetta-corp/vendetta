@@ -543,6 +543,11 @@ fn a_turn_that_failed_before_a_listing_saw_it_run_is_told_once_each_time() {
     // A record written now of a turn that failed long ago.
     assert_eq!(told("t5", 86_400_000, &shown(done, 5_000)), 0);
     assert_eq!(told("t5", 86_400_000, &shown(error, 86_400_000)), 0);
+    // One its login refused reads otherwise, and is told as any.
+    let mut refused = shown("Login expired", 2_000);
+    refused[0]["auth_failed"] = serde_json::json!({"login_renewed": false});
+    assert_eq!(told("t6", 2_000, &refused), 1);
+    assert_eq!(told("t6", 2_000, &refused), 0);
 }
 
 #[test]

@@ -38,7 +38,7 @@ vendetta_instance::instance_local! {
 pub(super) fn note_failed(pid: u32, start: &str, signal: &Signal) {
     if !matches!(signal.state, State::Idle | State::Input)
         || signal.question_pending
-        || !signal.detail.starts_with("Agent error")
+        || !(signal.detail.starts_with("Agent error") || signal.auth_failed.is_some())
     {
         return;
     }
@@ -230,6 +230,19 @@ mod tests {
         );
         let again = vendetta_protocol::process_key("boot", "codex", 41, "10");
         assert_eq!(failed(&again), None, "another process under the same pid");
+        // One its login refused reads otherwise.
+        let refused = Signal {
+            updated_ms: 3,
+            auth_failed: Some(vendetta_protocol::AuthFailed {
+                login_renewed: false,
+            }),
+            ..ended("Login expired", Some("t2"))
+        };
+        note_failed(41, "9", &refused);
+        assert_eq!(
+            failed(&process).map(|(turn, _)| turn).as_deref(),
+            Some("t2")
+        );
     }
 
     #[test]
