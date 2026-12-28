@@ -1,7 +1,7 @@
 //! The owner's messages not yet seen to have arrived, kept over the chooser's end: a file each, mode
 //! 0600, in `tui-waiting/` in the state directory, another computer's in a folder of their own, with
-//! their clipboard images. A file goes as its message is seen to have arrived, is cancelled, or
-//! fails; an image, which Send again may still need, a day later. The chooser
+//! their clipboard images. A file goes as its message is seen to have arrived, is refused, or is
+//! discarded; an image left without one, a day later. The chooser
 //! that shows a message holds its file's lock, so of several open ones a single one sends it.
 use super::attach::{self, Attachment};
 use super::hosts::COORDINATOR;
@@ -28,11 +28,9 @@ pub(super) struct Waited {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attachment>,
     pub ts: i64,
-    /// When it was first written to its server, and as which device; none while it waits to be.
+    /// As the kit has it (`Chat::save_send`): when it went, or that it failed, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub device: Option<String>,
+    pub kept: Option<String>,
 }
 
 #[derive(Default)]
@@ -222,8 +220,7 @@ mod tests {
             mentions: vec![("task".into(), "9".into())],
             files: Vec::new(),
             ts,
-            first_ms: None,
-            device: None,
+            kept: None,
         }
     }
 

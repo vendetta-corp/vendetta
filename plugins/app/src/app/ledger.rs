@@ -21,7 +21,7 @@ use super::*;
 const MAX_COMMANDS: usize = 1024;
 const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
 /// How far a send's `ago_ms` may be off, by its way here.
-const CLOCK_MS: i64 = 60 * 1000;
+pub(super) const CLOCK_MS: i64 = 60 * 1000;
 /// What a device hears of a send that may have run, longer ago than this ledger knows.
 pub(crate) const UNSURE: &str = "It may have arrived. Check the chat before you send it again.";
 
@@ -95,6 +95,15 @@ pub(super) fn valid(commands: &[Command]) -> bool {
         })
 }
 
+#[cfg(test)]
+impl State {
+    /// As a day later.
+    pub(crate) fn forget_commands(&mut self) {
+        self.persisted.commands.clear();
+        self.persisted.forgotten_ms = crate::app_devices::now_ms();
+    }
+}
+
 impl State {
     /// What became of `device`'s command `id`, when it sent it before.
     pub(crate) fn command(&self, device: &str, id: &str) -> Option<Outcome> {
@@ -144,6 +153,16 @@ impl State {
     pub(crate) fn may_have_arrived(&self, paired_ms: i64, ago_ms: i64) -> bool {
         let first = crate::app_devices::now_ms().saturating_sub(ago_ms);
         first < paired_ms || first <= self.persisted.forgotten_ms.saturating_add(CLOCK_MS)
+    }
+
+    /// The message a send became, and its outcome, for as long as its chat here has it: also past
+    /// what the ledger knows.
+    pub(crate) fn sent_as(&self, client_id: &str) -> Option<(String, Option<wire::Outcome>)> {
+        let mut messages = self.messages.values().flatten();
+        let message = messages.find(|message| {
+            message.from == wire::Sender::Owner && message.client_id.as_deref() == Some(client_id)
+        })?;
+        Some((message.id.clone(), message.outcome))
     }
 
     /// The send that is message `id` has its `outcome`: its device keeps it no longer. Saved with

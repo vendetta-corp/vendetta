@@ -167,15 +167,18 @@ impl Chat {
                     .get("reason")
                     .and_then(|r| wire::Refusal::deserialize(r).ok());
                 let unsure = frame.get("unsure").and_then(Value::as_bool) == Some(true);
+                let taken = |m: &crate::models::Message| {
+                    matches!(m.delivery, Some(Delivery::Queued | Delivery::Delivered))
+                };
+                if unsure && self.find_send(&client_id).is_some_and(taken) {
+                    // It has arrived: only what became of it is not known yet.
+                    self.update_local(&client_id, |m| (m.due, m.unheard) = (false, 0));
+                    return pass;
+                }
                 self.update_local(&client_id, |m| {
                     m.stop_waiting();
-                    m.due = false;
-                    m.delivery = Some(Delivery::Failed);
-                    m.error = Some(if unsure {
-                        UNCONFIRMED.to_owned()
-                    } else {
-                        message.clone()
-                    });
+                    m.fail(if unsure { UNCONFIRMED } else { &message });
+                    m.unheard = 0;
                     m.refusal = refusal;
                     // The owner's to send again, as if for the first time.
                     m.first_ms = None;

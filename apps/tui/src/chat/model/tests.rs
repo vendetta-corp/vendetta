@@ -142,15 +142,19 @@ fn a_send_shows_at_once_and_goes_at_each_connection_until_it_arrived() {
     assert!(!resume.lock().unwrap().known.is_empty());
     model.apply(Incoming::Link(Link::Online));
     // Under its ID each time, saying how long ago it first went.
-    for _ in 0..3 {
+    for _ in 0..2 {
         let again = sent(&mut model);
         assert_eq!(again.len(), 1, "{again:?}");
         assert_eq!(again[0]["client_id"], out[0]["client_id"]);
         assert!(again[0]["ago_ms"].is_i64());
         relink(&mut model);
     }
-    sent(&mut model);
+    // Three connections ended on it: the owner's to send again, unless it arrived after all.
+    assert_eq!(sends(&mut model), 0);
+    let failed = model.chat.find_local(&client).unwrap();
+    assert_eq!(failed.error.as_deref(), Some("Not confirmed"));
     model.apply(copy(40, "700", &client, "hi there", Some("accepted")));
+    assert!(model.chat.find_local(&client).unwrap().error.is_none());
     relink(&mut model);
     assert_eq!(sends(&mut model), 0);
 }
@@ -235,6 +239,71 @@ fn a_message_that_may_have_arrived_waits_for_the_owner() {
     let again = sent(&mut model);
     assert_eq!(again[0]["type"], "send");
     assert!(again[0].get("ago_ms").is_none(), "{again:?}");
+}
+
+/// Until the owner discards it: also over the chooser's end.
+#[test]
+fn a_message_that_failed_is_kept_until_it_is_discarded() {
+    for unsure in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let waiting = || crate::chat::waiting::Waiting::at(folder.path().join("waiting"));
+        let mut model = online(&[judging()]);
+        model.waiting = waiting();
+        let client = model.send("t1", "hi", None, &[], &[]).unwrap();
+        model.apply(Incoming::Frame(
+            json!({"type": "send_failed", "client_id": client,
+            "unsure": unsure, "message": "No room"}),
+        ));
+        drop(model);
+        let mut model = Model::new(None);
+        model.waiting = waiting();
+        model.apply(Incoming::Link(Link::Online));
+        model.apply(Incoming::Frame(judging()));
+        assert_eq!(sends(&mut model), 0, "never by itself");
+        let message = model.chat.find_local(&client).unwrap().clone();
+        let why = if unsure { "Not confirmed" } else { "No room" };
+        assert_eq!(message.error.as_deref(), Some(why));
+        assert_eq!(message.may_run_twice(), unsure);
+        model.send_again(&message);
+        assert_eq!(texts(&mut model), ["hi"]);
+        model.apply(Incoming::Frame(
+            json!({"type": "send_failed", "client_id": client, "message": "No room"}),
+        ));
+        let message = model.chat.find_local(&client).unwrap().clone();
+        model.discard_failed(&message);
+        drop(model);
+        assert!(waiting().take(|_| true).0.is_empty());
+    }
+}
+
+#[test]
+fn a_message_that_cannot_be_kept_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let full = folder.path().join("full");
+    std::fs::write(&full, b"no folder").unwrap();
+    let mut model = online(&[judging()]);
+    model.waiting = crate::chat::waiting::Waiting::at(full.join("waiting"));
+    model.send("t1", "hi", None, &[], &[]).unwrap();
+    assert_eq!(texts(&mut model), ["hi"]);
+    let (said, _) = model.toast.clone().unwrap();
+    assert!(said.contains("could not be kept"), "{said}");
+}
+
+#[test]
+fn a_written_message_whose_chat_is_no_longer_listed_is_said() {
+    let mut frame = judging();
+    for topic in frame["topics"].as_array_mut().unwrap() {
+        topic["fleet_key"] = json!(format!("key-{}", topic["id"]));
+    }
+    let mut model = online(&[frame.clone()]);
+    model.send("t1", "hi", None, &[], &[]).unwrap();
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    let topics = frame["topics"].as_array_mut().unwrap();
+    topics.retain(|topic| topic["id"] != "t1");
+    frame["epoch"] = json!("another");
+    model.apply(Incoming::Frame(frame));
+    let (said, _) = model.toast.clone().unwrap();
+    assert_eq!(said, "1 message waits for a chat that isn't listed.");
 }
 
 /// Its file goes up again before it does.

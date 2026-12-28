@@ -205,7 +205,9 @@ pub(crate) struct Model {
     tool_detail_requests: HashMap<String, ToolAsk>,
     /// Messages that wait for their server, and whether those of chats not listed were told.
     pub waiting: super::waiting::Waiting,
-    others_told: bool,
+    /// How many messages wait for chats not listed in files no chooser shows, and how many were said.
+    others: usize,
+    others_told: usize,
     /// Images whose preview was asked for.
     previews_asked: HashSet<String>,
     /// What arrived for the view to open or preview, taken by it.
@@ -259,7 +261,8 @@ impl Model {
             opening_media: HashSet::new(),
             tool_detail_requests: HashMap::new(),
             waiting: super::waiting::Waiting::default(),
-            others_told: false,
+            others: 0,
+            others_told: 0,
             previews_asked: HashSet::new(),
             arrived: Vec::new(),
             open_folder: crate::chat::attach::folder("open"),
@@ -403,7 +406,11 @@ impl Model {
         if link != Link::Online && self.link == Link::Online {
             // Sends the old connection carried hear nothing more: each goes again on the next.
             self.hold_uploading();
-            changed.open |= !self.chat.fail_unconfirmed_except(&[]).is_empty();
+            let failed = self.chat.fail_unconfirmed_except(&[]);
+            changed.open |= !failed.is_empty();
+            for client_id in failed {
+                self.keep_here(&client_id);
+            }
             let dropped: Vec<String> = self
                 .requests
                 .iter()
@@ -562,6 +569,7 @@ impl Model {
             self.take_waiting();
         }
         self.let_go_arrived();
+        self.tell_unlisted();
         self.send_waiting();
         if let Some((names, since)) = self.wanted.clone() {
             if let Some(topic) = self.topic_of(&names) {
@@ -611,7 +619,6 @@ impl Model {
                 message,
                 reason,
             } => {
-                self.settled(&client_id);
                 if self.chat.find_send(&client_id).is_none() {
                     // Forgotten with its chat, and said then with its words.
                     return Changed::default();

@@ -1735,6 +1735,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         first_ms: None,
         device: None,
         due: false,
+        unheard: 0,
         reason: m.reason,
         history: m.history,
         transcript: m.transcript,

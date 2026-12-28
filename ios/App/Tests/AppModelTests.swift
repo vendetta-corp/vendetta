@@ -4191,6 +4191,30 @@ extension AppModelTests {
         XCTAssertEqual(connection(of: model)?.worker, false)
     }
 
+    /// One written and not answered, whose chat the server lists no more: over the list, and it goes nowhere else
+    /// until the owner says so.
+    func testAWrittenMessageWhoseChatIsGoneShowsOverTheList() async throws {
+        var left = ChatState()
+        guard case .object(var topic) = MockSocket.topic("d2", "Plan", "idle", group: "g-mux") else { return XCTFail() }
+        topic["fleet_key"] = "fleet-gone"
+        _ = left.apply(["type": "snapshot", "epoch": "desk", "seq": 7, "groups": [], "topics": [.object(topic)], "messages": []])
+        left.addOutgoing(clientId: "c-wrote", topic: "d2", text: "on its way", now: Date(timeIntervalSince1970: 1000))
+        left.keepSend(clientId: "c-wrote", frame: ["type": "send", "client_id": "c-wrote", "topic": "d2", "text": "on its way"])
+        left.wentTo(clientId: "c-wrote")
+        let chats = Dictionary(uniqueKeysWithValues: left.messages.keys.map { ($0, left.savedChat($0)) })
+        let saved = try XCTUnwrap(ChatState(meta: left.savedMeta(), chats: chats))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        StatePersistence(url: directory.appendingPathComponent("state.json")).saveNow(saved)
+        let model = await fleetModel()
+        let shown = await wait { model.unplaced.map(\.message.text) == ["on its way"] }
+        XCTAssertTrue(shown)
+        model.place(try XCTUnwrap(model.unplaced.first).message, in: "t-thinking")
+        let put = try XCTUnwrap(model.state.messages["t-thinking"]?.first { $0.text == "on its way" })
+        XCTAssertEqual(put.delivery, .failed)
+        XCTAssertTrue(model.mayRunTwice(put), "asks first")
+        XCTAssertEqual(sends("c-wrote").count + sends(try XCTUnwrap(put.clientId)).count, 0)
+    }
+
     /// What an app that switched servers left behind: messages written on desk, whose chats the coordinator lists by
     /// other ids, or not at all. None goes by itself; each shows in its chat, or over the list, where the owner puts
     /// it in a chat or discards it.

@@ -89,10 +89,13 @@ pub(super) fn handle_send(
         // One it lost runs again.
         Some(_) => None,
         None => {
-            if let Some(ago_ms) = send.ago_ms
-                && let paired_ms = shared.store.paired_ms(device)
-                && shared.hub.lock().may_have_arrived(paired_ms, ago_ms)
-            {
+            let paired_ms = shared.store.paired_ms(device);
+            let hub = shared.hub.lock();
+            let forgotten =
+                (send.ago_ms).is_some_and(|ago_ms| hub.may_have_arrived(paired_ms, ago_ms));
+            // Its chat may still know what the ledger does not.
+            let sent = forgotten.then(|| hub.sent_as(&client_id)).flatten();
+            if forgotten && sent.is_none() {
                 return Ok(Some(wire::tagged(
                     "send_failed",
                     &wire::SendFailed {
@@ -103,7 +106,7 @@ pub(super) fn handle_send(
                     },
                 )));
             }
-            None
+            sent
         }
     };
     if let Some((id, outcome)) = known {

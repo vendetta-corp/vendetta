@@ -380,7 +380,12 @@ fn a_send_again_hears_its_outcome_or_that_it_may_have_arrived() {
         (&json!("two"), &json!(true))
     );
     assert_eq!(fixture.hub.lock().incoming.len(), waiting, "it ran nothing");
-    sent_as(&mut socket, send("two", Value::Null));
+    let second = sent_as(&mut socket, send("two", Value::Null));
+    assert_eq!(fixture.hub.lock().incoming.len(), waiting + 1);
+    // Forgotten by the ledger, and still in its chat here.
+    fixture.hub.lock().forget_commands();
+    write(&mut socket, send("two", json!(60 * 60 * 1000)));
+    assert_eq!(next_of(&mut socket, "sent")["id"], json!(second));
     assert_eq!(fixture.hub.lock().incoming.len(), waiting + 1);
 }
 

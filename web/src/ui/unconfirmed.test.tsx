@@ -14,13 +14,29 @@ async function send(user: Awaited<ReturnType<typeof openApp>>["user"], text: str
 
 test("a send its connections dropped unread goes again until one takes it, and shows once", async () => {
   const { user } = await openApp("#/topic/t4");
-  await mock("/drop?request=send&times=3");
+  await mock("/drop?request=send&times=2");
   await send(user, "Lost on the way");
   await waitFor(() => expect(mine("Lost on the way")[0]?.querySelector(".receipt")).toHaveTextContent(/^Read$/), { timeout: 20_000 });
   const ids = await heard();
-  expect(ids).toEqual([ids[0], ids[0], ids[0], ids[0]]);
+  expect(ids).toEqual([ids[0], ids[0], ids[0]]);
   expect(mine("Lost on the way")).toHaveLength(1);
 }, 30_000);
+
+test("a send that ends each connection stops after three, holds up no other, and goes again as the owner says", async () => {
+  const { user } = await openApp("#/topic/t4");
+  await mock("/drop?request=send&times=3");
+  await send(user, "Too much");
+  const mark = () => mine("Too much")[0]?.querySelector<HTMLElement>(".failed-mark");
+  await waitFor(() => expect(mark()).toHaveTextContent("Not confirmed"), { timeout: 20_000 });
+  await online();
+  expect(await heard()).toHaveLength(3);
+  await send(user, "And then");
+  await waitFor(() => expect(mine("And then")[0]?.querySelector(".receipt")).toHaveTextContent(/^Read$/), { timeout: 15_000 });
+  await user.click(mark()!);
+  const dialog = await screen.findByRole("dialog", { name: "Send this again?" });
+  await user.click(within(dialog).getByRole("button", { name: "Send again" }));
+  await waitFor(() => expect(mine("Too much")[0]?.querySelector(".receipt")).toHaveTextContent(/^Read$/), { timeout: 15_000 });
+}, 60_000);
 
 test("a send whose answer the ended page never heard goes again as it opens, and runs once", async () => {
   const { user } = await openApp("#/topic/t4");

@@ -181,7 +181,7 @@ next time; `vendetta tui --host NAME` connects to another one that time only. If
 reached, Chats says so and lists the others, and keeps trying it until you pick another; if it
 refuses this terminal, pick it again to retry. A message is kept, with its files, until Chats has seen it arrive: written while the server is away
 it waits, and it goes, or goes again, when that answers and Chats is on it, the next time you open the chooser
-too. It runs once. One Vendetta refused stays with **Send again** until you pick another or close the chooser. The agents list,
+too. It runs once. One that failed stays, with **Send again**, until you discard it. The agents list,
 panes, new agents, tasks, schedules, and pages stay this computer's, and say so while Chats
 is on another computer.
 

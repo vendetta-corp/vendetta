@@ -83,7 +83,7 @@ vi.mock("./storage", () => ({
   writeLocal: vi.fn(),
 }));
 
-import { persistence, writeHere } from "./storage";
+import { heldSends, persistence, writeHere } from "./storage";
 import { AppStore, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
 import { uiBusyKey } from "./slices/ui";
 
@@ -1208,6 +1208,75 @@ describe("the owner's sends", () => {
     await again(store);
     expect(sends(checked)).toHaveLength(2);
     expect(sends(checked)[1]).toMatchObject({ client_id: sends(checked)[0].client_id, page_marks: [] });
+  });
+
+  it("are kept before they are written, as the page may end meanwhile", async () => {
+    const { store } = sending("written");
+    const kept: string[] = [];
+    const keep = vi.spyOn(heldSends, "keep").mockImplementation(async (sends) => void kept.push(...Object.keys(sends)));
+    const seen: boolean[] = [];
+    Object.assign((store as unknown as { session: object }).session, { sendChecked: async (frame: Record<string, unknown>) => (seen.push(kept.includes(String(frame.client_id))), "written") });
+    store.send("Hello", "t1");
+    await settled();
+    expect(seen).toEqual([true]);
+    keep.mockRestore();
+  });
+
+  it("say so instead of going when they carry more inline than a frame takes", async () => {
+    const { store, checked } = sending("written");
+    const big = () => ({ kind: "document" as const, mime: "application/pdf", data: Object.assign(new Blob(["x"]), {}) });
+    const files = [big(), big()];
+    for (const file of files) Object.defineProperty(file.data, "size", { value: 19 * 1024 * 1024 });
+    const clientId = store.send("Two papers", "t1", undefined, files)!;
+    await settled();
+    expect(sends(checked)).toHaveLength(0);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: expect.stringContaining("32 MB together") });
+    // Those behind it go.
+    store.send("Next", "t1");
+    await settled();
+    expect(sends(checked)).toHaveLength(1);
+  });
+
+  it("stay kept, and go, when the state held is dropped or their chat is not found", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const held: Record<string, string> = {};
+    const spies = [
+      vi.spyOn(heldSends, "load").mockImplementation(async () => ({ ...held })),
+      vi.spyOn(heldSends, "keep").mockImplementation(async (sends) => void Object.assign(held, sends)),
+      vi.spyOn(heldSends, "drop").mockImplementation(async (ids) => ids.forEach((id) => delete held[id])),
+    ];
+    const { store, checked } = sending("written");
+    const clientId = store.send("Hello", "t1")!;
+    await settled();
+    Object.assign((store as unknown as { session: object }).session, { resync() {} });
+    store.startOver(new Error("unreadable"));
+    store.settleHeld();
+    expect(Object.keys(held)).toEqual([clientId]);
+    await settled();
+    receive(store, snapshot);
+    await again(store);
+    expect(sends(checked).map((frame) => frame.client_id)).toEqual([clientId, clientId]);
+    chatAway(store).leaves();
+    store.settleHeld();
+    expect(Object.keys(held)).toEqual([clientId]);
+    spies.forEach((spy) => spy.mockRestore());
+  });
+
+  it("are put back as an earlier version of the app kept them", async () => {
+    const { store, checked } = sending("written");
+    const message = (text: string, more: object) => ({ id: `local-${text}`, clientId: text, topic: "t1", from: "owner", ts: 5, kind: "text", text, format: "plain", blobs: [], delivery: "sending", ...more });
+    const frame = JSON.stringify({ type: "send", client_id: "never", topic: "t1", text: "never" });
+    const held = {
+      never: { message: message("never", { unsent: frame }) },
+      went: { message: message("went", {}), at: Date.now() - 1000, went: true },
+      failed: { message: message("failed", { delivery: "failed", error: "No room" }) },
+    } as unknown as Parameters<AppStore["takeHeld"]>[1];
+    store.state = store.takeHeld(store.state, held);
+    store.settleHeld();
+    await again(store);
+    expect(mine(store, "went")).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    expect(mine(store, "failed")).toMatchObject({ delivery: "failed", error: "No room" });
+    expect(sends(checked).map((sent) => sent.client_id)).toEqual(["never"]);
   });
 
   it("go no more once refused", async () => {

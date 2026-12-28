@@ -739,12 +739,13 @@ impl Transport for App {
             InputOutcome::Accepted => wire::Outcome::Accepted,
             InputOutcome::Rejected => wire::Outcome::Rejected,
         };
+        // First: a restart forgets the message, and its device still asks after it.
+        state.send_ended(message_id, outcome);
         let message = state
             .message_mut(&topic, message_id)
             .context("Unknown app input message")?;
         message.outcome = Some(outcome);
         message.reason = None;
-        state.send_ended(message_id, outcome);
         state
             .emit(json!({"type": "outcome", "topic": topic, "id": message_id, "outcome": outcome}));
         if outcome == wire::Outcome::Rejected

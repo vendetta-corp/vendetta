@@ -25,6 +25,9 @@ pub struct Held {
 
 /// How long a server that can't judge a send's `ago_ms` (`Features::send_age`) surely knows its ID.
 const KNOWN_MS: i64 = 23 * 60 * 60 * 1000;
+/// After how many connections that ended with it written and not answered a message waits for its
+/// owner: it may be what ends them.
+const TRIES: u32 = 3;
 /// The `ago_ms` of one first written later than now: a clock was set back since, and nobody knows.
 const LONG_AGO_MS: i64 = 10 * 365 * 24 * 60 * 60 * 1000;
 
@@ -63,7 +66,7 @@ impl Message {
     pub(super) fn keep_as(&mut self, held: &Message) {
         self.unsent.clone_from(&held.unsent);
         self.device.clone_from(&held.device);
-        (self.first_ms, self.due) = (held.first_ms, held.due);
+        (self.first_ms, self.due, self.unheard) = (held.first_ms, held.due, held.unheard);
         self.let_go();
     }
 
@@ -71,8 +74,13 @@ impl Message {
     pub(super) fn let_go(&mut self) {
         if !self.keeps() && self.delivery != Some(Delivery::Failed) {
             self.unsent = None;
-            (self.first_ms, self.due) = (None, false);
+            (self.first_ms, self.due, self.unheard) = (None, false, 0);
         }
+    }
+
+    /// Whether it goes by itself no more: its server never answered it.
+    pub(super) fn is_given_up(&self) -> bool {
+        self.keeps() && self.unheard >= TRIES
     }
 
     /// The connection ended, or the app starts: once written, it goes again at the next one. A
@@ -82,6 +90,13 @@ impl Message {
         let written = self.keeps() && !self.is_unsent();
         self.due |= written && (judged || sending);
         written
+    }
+
+    /// It goes no more by itself, for `why`.
+    pub(super) fn fail(&mut self, why: &str) {
+        self.due = false;
+        self.delivery = Some(Delivery::Failed);
+        self.error = Some(why.to_owned());
     }
 
     pub(super) fn wait(&mut self, why: &str) {
@@ -117,6 +132,13 @@ impl Chat {
         self.find_send(client_id).is_some_and(Message::keeps)
     }
 
+    /// Whether a message is here and needs nothing kept: it arrived, or was refused. One found
+    /// nowhere may be in chats not loaded.
+    pub fn is_settled(&self, client_id: &str) -> bool {
+        let settled = |m: &Message| !m.keeps() && m.delivery != Some(Delivery::Failed);
+        self.find_send(client_id).is_some_and(settled)
+    }
+
     /// How long before `now_ms` a message was first written, for its `send`'s `ago_ms`; none for
     /// one that goes for the first time.
     pub fn ago(&self, client_id: &str, now_ms: i64) -> Option<i64> {
@@ -137,7 +159,7 @@ impl Chat {
                     return;
                 }
                 (m.receipt, m.reason, m.cancellable) = (None, None, false);
-                (m.first_ms, m.due) = (None, kept);
+                (m.first_ms, m.due, m.unheard) = (None, kept, 0);
                 m.went_to.clear();
                 m.delivery = Some(if kept {
                     Delivery::Sending
@@ -179,7 +201,7 @@ impl Chat {
             m.unsent = Some(frame);
             m.delivery = Some(Delivery::Sending);
             (m.error, m.refusal) = (None, None);
-            (m.due, m.ts) = (true, now_ms);
+            (m.due, m.unheard, m.ts) = (true, 0, now_ms);
         });
         if let Some(list) = self.state.messages.get_mut(&k) {
             list.sort_by_key(sort_key);
@@ -262,6 +284,8 @@ impl Chat {
             || ago.is_none_or(|ago| ago < KNOWN_MS) && message.device == self.state.device;
         if ago.is_some() && !known {
             self.fail_local(client_id, super::UNCONFIRMED);
+            // The owner's to send again, as if for the first time.
+            self.update_local(client_id, |m| m.first_ms = None);
             return false;
         }
         self.update_local(client_id, |m| {

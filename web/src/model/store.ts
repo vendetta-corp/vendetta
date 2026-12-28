@@ -479,10 +479,7 @@ export class AppStore {
     Promise.all([persistence.load(), heldSends.load()]).then(([saved, held]) => {
       if ((saved || Object.keys(held).length) && this.state.epoch === "") {
         // A send the page ended with goes again once Vendetta answers.
-        this.state = this.takeHeld(saved ?? this.state, held);
-        const [failed, unconfirmed] = chat.failUnconfirmed(this.state);
-        this.state = failed;
-        this.record(unconfirmed);
+        this.loadHeld(held, saved ?? this.state);
         this.settleHeld();
       }
       this.loaded = true;

@@ -668,6 +668,12 @@ impl WebChatEngine {
         self.chat.keeps(client_id)
     }
 
+    /// Whether a message arrived, or was refused: nothing is kept of it (`Chat::is_settled`).
+    #[wasm_bindgen(js_name = isSettled)]
+    pub fn is_settled(&self, client_id: &str) -> bool {
+        self.chat.is_settled(client_id)
+    }
+
     /// Whether Send again may run a message twice (`Message::may_run_twice`).
     #[wasm_bindgen(js_name = mayRunTwice)]
     pub fn may_run_twice(&self, client_id: &str) -> bool {

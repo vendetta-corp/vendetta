@@ -47,6 +47,7 @@ export {
   holdBehind,
   holdNext,
   isHeld,
+  isSettled,
   keepSend,
   knownKeys,
   referenceReply,

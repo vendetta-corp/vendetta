@@ -888,14 +888,15 @@ runs; one it can no longer send shows as not sent.
 A client keeps a message until it sees that it arrived: its `outcome`, a `receipt` of `read`, `cancelled`
 or `dropped`, or its row in [the message log](#the-message-log), whose `request` is its `client_id`. Until then it
 goes at each connection, over the client's end too, each chat's in the order written, and again when `lost` names
-it, always under the same `client_id`, so it runs once. There is no time limit. A `sent` for one sent again says its
+it, always under the same `client_id`, so it runs once. There is no time limit, but after three connections in a row
+that ended without an answer to it, it waits as not confirmed for the owner: it may be what ends them. A `sent` for one sent again says its
 `outcome` once there is one. Attachments go again too, under their uploads' same IDs: an upload the server still
 holds whole needs no bytes again.
 
 With `features.send_age` a send that was written before says how long ago it first was, `ago_ms`. When that is
-longer than the server knows (before this device was paired, or before the oldest send it has forgotten) and it
-doesn't have the ID, it answers `send_failed` with `unsure: true`: the message may have arrived. The client shows it
-as not confirmed and never sends it by itself; when the owner does, it goes without `ago_ms` and runs. To a server
+longer than the server knows (before this device was paired, or before the oldest send it has forgotten) and neither
+its record nor the chat has the ID, it answers `send_failed` with `unsure: true`: the message may have arrived. The client shows it,
+unless it had a `sent` for it, as not confirmed and never sends it by itself; when the owner does, it goes without `ago_ms` and runs. To a server
 without `send_age`, a client sends one again for 23 hours, as the same device, and then shows it as not confirmed.
 
 Clients send an unanswered `stop` or `interrupt` again once when they reconnect, under the same ID.

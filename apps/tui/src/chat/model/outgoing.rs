@@ -103,8 +103,7 @@ impl Model {
                 .collect(),
             files: attachments.to_vec(),
             ts: super::now_ms(),
-            first_ms: None,
-            device: None,
+            kept: None,
         };
         let frame = self.show_outgoing(&client_id, &waited, mentions);
         let waits = if self.online() {
@@ -228,9 +227,20 @@ impl Model {
         {
             let id = id.clone();
             self.chat.discard(&id);
+            self.waiting.forget(&id);
             self.settled(&id);
             self.forget_resend(&id);
         }
+    }
+
+    /// Whether a message may go again: it is not seen to have arrived, or failed.
+    fn may_go(&self, client_id: &str) -> bool {
+        self.chat.keeps(client_id) || self.has_failed(client_id)
+    }
+
+    fn has_failed(&self, client_id: &str) -> bool {
+        let message = self.chat.find_send(client_id);
+        message.is_some_and(|m| m.delivery == Some(models::Delivery::Failed))
     }
 
     /// Lets go of what a send kept to go again: its clipboard images too,
@@ -267,7 +277,7 @@ impl Model {
         if self.resendable.len() > SENDS_KEPT
             && let Some(oldest) = (self.resendable.iter())
                 .map(|(id, _)| id)
-                .find(|id| *id != client_id && !self.chat.keeps(id))
+                .find(|id| *id != client_id && !self.may_go(id))
                 .cloned()
         {
             self.forget_resend(&oldest);
@@ -389,7 +399,7 @@ impl Model {
     }
 
     /// Keeps a message as it now is, with what it goes with, over the chooser's end.
-    fn keep_here(&mut self, client_id: &str) {
+    pub(super) fn keep_here(&mut self, client_id: &str) {
         let Some(message) = self.chat.find_send(client_id).cloned() else {
             return;
         };
@@ -418,12 +428,11 @@ impl Model {
             mentions,
             files,
             ts: message.ts,
-            first_ms: message.first_ms,
-            device: message.device.clone(),
+            kept: self.chat.save_send(client_id),
         };
-        if !self.waiting.keep(client_id, &waited) && message.is_held() {
+        if !self.waiting.keep(client_id, &waited) {
             self.toast = Some((
-                "It waits, but could not be kept: closing the chooser loses it.".into(),
+                "Your message could not be kept: closing the chooser may lose it.".into(),
                 true,
             ));
         }
@@ -438,15 +447,19 @@ impl Model {
         }
     }
 
-    /// Lets go of the messages seen to have arrived, and of those that failed: their files here,
-    /// their uploads, and their clipboard images.
+    /// Lets go of the messages seen to have arrived: their files here, their uploads, and their
+    /// clipboard images. A failed one stays as it is, but for its uploads, until the owner discards it.
     pub(super) fn let_go_arrived(&mut self) {
         let noted = self.leftover.keys().chain(self.waiting.ids());
         let done: std::collections::HashSet<String> =
             noted.filter(|id| !self.chat.keeps(id)).cloned().collect();
         for id in done {
             self.sending.remove(&id);
-            self.waiting.forget(&id);
+            if !self.has_failed(&id) {
+                self.waiting.forget(&id);
+            } else if self.leftover.contains_key(&id) {
+                self.keep_here(&id);
+            }
             self.settled(&id);
         }
     }
@@ -464,17 +477,23 @@ impl Model {
                 })
                 .collect();
             self.show_outgoing(&client_id, &waited, &mentions);
-            if let Some(first_ms) = waited.first_ms {
-                self.chat
-                    .went_from(&client_id, first_ms, waited.device.clone());
+            if let Some(kept) = &waited.kept {
+                self.chat.load_send(&client_id, Some(kept));
             }
             self.chat.hold(&client_id);
         }
-        if others > 0 && !std::mem::replace(&mut self.others_told, true) {
-            let words = if others == 1 {
+        self.others = others;
+    }
+
+    /// Says that messages wait for chats no longer listed, as no chat shows them.
+    pub(super) fn tell_unlisted(&mut self) {
+        let count = self.others + self.chat.unplaced().len();
+        if count > self.others_told {
+            self.others_told = count;
+            let words = if count == 1 {
                 "1 message waits for a chat that isn't listed.".to_owned()
             } else {
-                format!("{others} messages wait for chats that aren't listed.")
+                format!("{count} messages wait for chats that aren't listed.")
             };
             self.toast = Some((words, true));
         }
@@ -593,7 +612,7 @@ impl Model {
     /// Fails a send that did not leave this device, saying why.
     fn fail_unsent(&mut self, client_id: &str, why: &str) {
         self.chat.fail_local(client_id, why);
-        self.waiting.forget(client_id);
+        self.keep_here(client_id);
         self.toast = Some((why.to_owned(), true));
     }
 

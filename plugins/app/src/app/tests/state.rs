@@ -894,8 +894,11 @@ fn a_send_from_before_what_the_ledger_knows_may_have_arrived() {
     };
     {
         let mut state = hub.lock();
-        sent(&mut state, "first");
         let paired = now - 48 * hour;
+        // No file: one it had may be gone, with what it knew.
+        assert!(state.may_have_arrived(paired, 30 * hour));
+        state.persisted.forgotten_ms = 0;
+        sent(&mut state, "first");
         assert!(!state.may_have_arrived(paired, 30 * hour), "it forgot none");
         assert!(
             state.may_have_arrived(now - hour, 2 * hour),
@@ -924,6 +927,26 @@ fn a_send_from_before_what_the_ledger_knows_may_have_arrived() {
         hub.lock().may_have_arrived(0, 25 * hour),
         "a restart knows it too"
     );
+}
+
+#[test]
+fn a_chats_file_put_back_knows_nothing_of_the_sends_since() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let hour = 60 * 60 * 1000;
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    hub.lock().persisted.forgotten_ms = 0;
+    hub.lock().save().unwrap();
+    drop(hub);
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    assert!(!hub.lock().may_have_arrived(0, hour), "as it was left");
+    drop(hub);
+    let file = directory.path().join(TOPICS_FILE);
+    let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    saved["saved_ms"] = json!(crate::app_devices::now_ms() - 2 * hour);
+    fs::write(&file, saved.to_string()).unwrap();
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    assert!(hub.lock().may_have_arrived(0, hour));
 }
 
 #[test]

@@ -148,6 +148,9 @@ export interface Outgoing {
   upload?: string;
 }
 
+/** Why a message with too much inline does not go. */
+export const INLINE_FULL = "A message's photos, voice notes and files up to 20 MB take 32 MB together at most.";
+
 /** Attachments as `send` and `agents create` carry them; a video or large file by its complete upload, without its bytes. */
 export function uploads(attachments: Outgoing[]): Promise<Wire.Upload[]> {
   return Promise.all(

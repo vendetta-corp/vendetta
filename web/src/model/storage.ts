@@ -2,6 +2,7 @@
 // and unsent things; and narrated audio, for all of them.
 import { type UseStore, clear, createStore, del, delMany, entries, get, keys, set, setMany, update } from "idb-keyval";
 import { type ChatState, STATE_VERSION, sameMeta, saveChat, saveMeta, tryRestoreState } from "../kit/chatState";
+import type { Message } from "../kit/models";
 import type { KeptVoice } from "../kit/voice";
 import { keeping, refuse, unneeded } from "./local";
 import { openStore } from "./servers";
@@ -240,12 +241,20 @@ export const keptLog = {
   clear: () => del("log", state).catch(() => {}),
 };
 
+/** A send as this browser may still hold it from before the kit saved it: when, and as which device, it first went. */
+export interface HeldSend {
+  message: Message;
+  at?: number;
+  device?: string;
+  went?: boolean;
+}
+
 /**
  * The owner's sends kept here or failed, by client ID, as the kit saves them, each until it is seen to have arrived or the owner discards it.
  * They are kept beside the chats: another tab on this server saves its own copy of those, without them.
  */
 export const heldSends = {
-  load: async (): Promise<Record<string, string>> => (await get<Record<string, string>>("held", state).catch(() => undefined)) ?? {},
+  load: async (): Promise<Record<string, string | HeldSend>> => (await get<Record<string, string | HeldSend>>("held", state).catch(() => undefined)) ?? {},
   keep: (sends: Record<string, string>) => keeping("held", update<Record<string, string>>("held", (kept) => ({ ...kept, ...sends }), state)),
   drop: (ids: string[]) =>
     keeping(

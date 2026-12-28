@@ -458,6 +458,9 @@ pub struct Message {
     /// It goes again at the next connection.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub due: bool,
+    /// How often it was written since its server last answered it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unheard: u32,
     /// Why the worker refused it, while `rejected`.
     pub reason: Option<String>,
     pub refusal: Option<wire::Refusal>,
@@ -630,6 +633,10 @@ fn look(from: Sender, plain: bool, text: &str) -> bool {
     }
 }
 
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
 impl Message {
     pub fn from_wire(message: wire::Message) -> Message {
         let delivery = match message.outcome {
@@ -680,6 +687,7 @@ impl Message {
             first_ms: None,
             device: None,
             due: false,
+            unheard: 0,
             reason,
             refusal: None,
             history: message.history,

@@ -350,7 +350,15 @@ export class ConnectionSlice {
     void persistence.clear();
     this.state = chat.emptyState();
     this.changed();
-    this.session?.resync();
+    // What only this browser has comes back before what the server says.
+    void heldSends
+      .load()
+      .then((held) => this.loadHeld(held))
+      .catch(() => {})
+      .then(() => {
+        this.changed();
+        this.session?.resync();
+      });
   }
 
   /** Keeps when each chat's turn was first seen running here. */

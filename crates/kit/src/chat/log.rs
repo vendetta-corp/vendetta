@@ -81,15 +81,21 @@ impl Chat {
         again_ms
     }
 
-    /// Lets go of the messages kept here whose row is among `rows`: they have arrived.
+    /// Lets go of the messages kept here, or not confirmed, whose row is among `rows`: they have arrived.
     fn see_rows(&mut self, topic: &str, rows: &[&LogRow]) {
-        let kept = self.list(topic).iter().filter(|m| m.keeps());
+        let unconfirmed = |m: &Message| {
+            m.from == Sender::Owner
+                && m.delivery == Some(Delivery::Failed)
+                && m.error.as_deref() == Some(super::UNCONFIRMED)
+        };
+        let kept = (self.list(topic).iter()).filter(|m| m.keeps() || unconfirmed(m));
         let kept: Vec<String> = kept.filter_map(|m| m.client_id.clone()).collect();
         for id in kept {
             if rows.iter().any(|row| row.request.as_ref() == Some(&id)) {
                 self.update_local(&id, |m| {
                     m.stop_waiting();
                     m.delivery = Some(Delivery::Accepted);
+                    m.error = None;
                     m.went_to.clear();
                     m.let_go();
                 });

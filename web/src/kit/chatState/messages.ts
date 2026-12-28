@@ -62,9 +62,12 @@ export function failUnconfirmed(state: ChatState, uploading: string[] = []): [Ch
 }
 
 /** Notes the server a send is written to, the only one that knows its ID: the worker serving directly, or the paired one. */
-export function wentTo(state: ChatState, clientId: string): ChatState {
-  return call(state, (e) => e.wentTo(clientId, Date.now()))[0];
+export function wentTo(state: ChatState, clientId: string, at = Date.now()): ChatState {
+  return call(state, (e) => e.wentTo(clientId, at))[0];
 }
+
+/** Whether a message arrived or was refused, so nothing of it is kept; one found nowhere may be in chats not loaded. */
+export const isSettled = (state: ChatState, clientId: string): boolean => engineOf(state).isSettled(clientId);
 
 /** Whether this browser keeps a message still, to send again at each connection: it is not seen to have arrived. */
 export const keeps = (state: ChatState, clientId: string): boolean => engineOf(state).keeps(clientId);

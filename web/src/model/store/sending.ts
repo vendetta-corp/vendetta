@@ -7,9 +7,9 @@ import type * as Wire from "../../kit/wire";
 import { type VoiceNote } from "../recorder";
 import { type SendDelivery } from "../session";
 import { keptVoice, writeHere } from "../storage";
-import { UploadFailed, UploadStopped, uploads as uploaded } from "../upload";
+import { UploadFailed, UploadStopped, overInline, uploads as uploaded } from "../upload";
 import type { AppStore } from "../store";
-import { CANCEL_WAITING, CHAT_AWAY, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, UNREADABLE, uploadId, uploads } from "./types";
+import { CANCEL_WAITING, CHAT_AWAY, INLINE_FULL, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, UNREADABLE, uploadId, uploads } from "./types";
 
 export class SendingSlice {
   /** Sends a message as the owner; `page` names the page it came from. Returns its client ID. */
@@ -67,6 +67,8 @@ export class SendingSlice {
 
   async uploadAndSend(this: AppStore, frame: Record<string, unknown>, clientId: string, attachments: Outgoing[]) {
     if (attachments.length) {
+      // Its server would end the connection over it.
+      if (overInline(attachments)) return this.failLocal(clientId, INLINE_FULL);
       // Seen to have arrived meanwhile, or discarded, it goes no more.
       const going = () => chat.keeps(this.state, clientId);
       try {
@@ -163,6 +165,8 @@ export class SendingSlice {
 
   /** `sendOwned`, once its chat's one `before` was written; when that one waits instead, it waits behind it. */
   async writeOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, before?: Promise<unknown>): Promise<SendDelivery> {
+    // Kept before it goes: the page may end at any time.
+    this.record([clientId]);
     if (before) {
       await before.catch(() => {});
       if (this.waits(clientId, [])) {

@@ -109,9 +109,6 @@ test("a send whose link died after it went goes on each next one, and asks Send 
   await expect(first.locator(".failed-mark")).toHaveCount(0);
   // And again on the one after; Vendetta forgot what it took by then.
   await fetch(`${MOCK}/lost?forget`);
-  await link("drop");
-  await expect.poll(async () => (await link()).unread.length, { timeout: 15_000 }).toBe(6);
-  await expect(first.locator(".failed-mark")).toHaveCount(0);
   await link("clear");
   await link("drop");
   await expect(first.locator(".failed-mark")).toContainText("Not confirmed", { timeout: 20_000 });
