@@ -359,7 +359,7 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.clientId == client }.count, 1)
     }
 
-    func testAMessageLostAsItsClipGoesUpAgainWaitsForTheOwnerOnceCancelledOrPairedAgain() async throws {
+    func testAMessageLostAsItsClipGoesUpAgainWaitsForTheOwnerOnceCancelledAndGoesOncePairedAgain() async throws {
         defer { MockSocket.forgets = false }
         let computers = await started()
         let model = computers.model
@@ -370,8 +370,8 @@ final class ComputersTests: XCTestCase {
         MockSocket.forgets = true
         try pairAgain(computers)
         MockSocket.uploads.delay = 0
-        await until("it says so") { self.message(model, "lost, then paired again")?.error == ChatState.unconfirmed }
-        XCTAssertTrue(try XCTUnwrap(message(model, "lost, then paired again")).offersSendAgain)
+        // Vendetta said it never ran: to any device it is new.
+        await until("it went") { self.message(model, "lost, then paired again")?.delivery == .accepted }
         XCTAssertEqual(sends("lost, then cancelled"), 1)
         XCTAssertEqual(sends("lost, then paired again"), 2)
     }
@@ -642,6 +642,7 @@ final class ComputersTests: XCTestCase {
         MockFleet.setVmLinked(true)
         await until("they went") { home.state.held.isEmpty && self.message(home, "for vm")?.delivery == .accepted }
         XCTAssertEqual(sends("for vm"), 1)
+        await until("the notes too") { MockSocket.sends.filter { $0["text"].string == nil }.count == 22 }
     }
 
     /// The clip's upload loses its server: it waits, and goes on from there, before what was written after it.

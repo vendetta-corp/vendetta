@@ -479,10 +479,12 @@ extension AppModel {
             offersKnown = false
             // Sends the old connection carried will hear nothing more: each goes again on the
             // next, under its ID. A link that changes and leaves nothing unconfirmed redraws no
-            // view. One still uploading goes on with the next link.
+            // view. One still uploading goes on with the next link; one not written yet ends as it
+            // finds no link, and waits (`sendOwned`).
             var unconfirmed: [String] = []
             change { state in
-                let failed = state.failingUnconfirmed(except: uploadTasks.keys.sorted())
+                let unwritten = writes.keys.filter { state.ago(clientId: $0) == nil }
+                let failed = state.failingUnconfirmed(except: (unwritten + uploadTasks.keys).sorted())
                 unconfirmed = failed.clients
                 return failed.changes
             }
