@@ -17,6 +17,7 @@ test("a reader who scrolls up as the chat opens is not taken back to its end, th
     return chat.querySelector<HTMLElement>(".chat__scroll")!;
   };
   /** The last time the end is followed as a chat opens, and a little. */
+  // sleep-ok: a chat follows its end by timers until 800 ms after it opens, and one that rightly moves nothing tells nobody.
   const settled = () => act(() => new Promise<void>((done) => setTimeout(done, 1000)));
 
   // Left alone, one that grew stands at its end.
