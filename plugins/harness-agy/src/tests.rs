@@ -616,21 +616,27 @@ fn the_real_edit_and_write_tools_are_edit_calls() {
         calls.iter().map(|call| call.index).collect::<Vec<_>>(),
         [0, 1, 2]
     );
-    assert_eq!(calls[0].id.as_deref(), Some("agy-5-0"));
+    assert_eq!(calls[0].id.as_deref(), Some("agy--5-0"));
     assert!(calls.iter().all(|call| !call.confirmed));
 }
 
 #[test]
 fn agy_calls_get_made_up_ids_and_record_no_results() {
-    let record = json!({"step_index": 7, "type": "PLANNER_RESPONSE", "tool_calls": [
+    let record = json!({"step_index": 7, "created_at": "2026-12-28T01:05:32Z",
+        "type": "PLANNER_RESPONSE", "tool_calls": [
         {"name": "run_command", "args": {"CommandLine": "ls"}},
         {"name": "read_file", "args": {"Path": "/w/a.rs"}}]});
     assert_eq!(
         Agy.call_ids(&record),
-        [Some("agy-7-0".to_owned()), Some("agy-7-1".to_owned())]
+        [
+            Some("agy-2026-12-28T01:05:32Z-7-0".to_owned()),
+            Some("agy-2026-12-28T01:05:32Z-7-1".to_owned())
+        ]
     );
     assert!(!Agy.records_results());
 }
+
+mod log;
 
 mod tools {
     use super::*;

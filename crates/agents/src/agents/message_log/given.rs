@@ -348,7 +348,7 @@ impl Sending {
     }
 
     /// The harness surely never got what was last given.
-    pub(crate) fn refused(&mut self) {
+    pub fn refused(&mut self) {
         self.refused = true;
     }
 }
@@ -775,9 +775,12 @@ impl Keeper {
     }
 
     /// Settles what a stopped turn had not read, where no bridge tells of it: the harness forgets
-    /// that. One given just as the turn ended can still begin the next, and has a while to.
+    /// that. One given just as the turn ended can still begin the next, and has a while to. One
+    /// that is matched may be back in its harness's own prompt, and go from there: [`Self::matched`]
+    /// settles it.
     fn drop_unread(&mut self, key: &Key) -> Result<(), Error> {
-        if crate::agents::harness::capabilities(&key.0).native_interaction {
+        let harness = crate::agents::harness::capabilities(&key.0);
+        if harness.native_interaction || harness.matches_messages {
             return Ok(());
         }
         let path = self.targets.get(key).and_then(|target| target.path.clone());
@@ -900,6 +903,9 @@ impl Keeper {
         }
         // Whatever the part holds was given before it was read.
         self.take_given()?;
+        if crate::agents::harness::capabilities(&key.0).matches_messages {
+            return self.matched(key, part).map(Some);
+        }
         self.ask(key)?;
         let by_record = self.named(key, part)?;
         let Some(messages) = self.given.get(key) else {
@@ -1021,6 +1027,59 @@ impl Keeper {
         Ok(kept)
     }
 
+    /// Which messages the prompts of `part` are where nothing names them: those of its words, in
+    /// the order given, before it. Where more than one could be meant none is said to be. Whatever
+    /// waits there is taken in with the next prompt: a message that is in none of a later one may
+    /// have been taken back, as an interrupt does, and is no longer waited for.
+    fn matched(&mut self, key: &Key, part: &LogPart) -> Result<Vec<StoredRow>, Error> {
+        let Some(messages) = self.given.get(key) else {
+            return Ok(Vec::new());
+        };
+        let chat = self.chats.get(key).map(|chat| chat.id.clone());
+        let open = messages.open.iter();
+        let mut left: Vec<&Open> = open.filter(|open| !open.command && !open.waits).collect();
+        let mut tied = Vec::new();
+        let mut passed = Vec::new();
+        for record in &part.records {
+            let LogSaid::Prompt {
+                text,
+                command: false,
+                ..
+            } = &record.said
+            else {
+                continue;
+            };
+            let source = Source {
+                id: record.source.clone(),
+                part: record.part.into(),
+            };
+            // One in the log already stays as it was told then.
+            if let Some(chat) = &chat
+                && self.log().find(chat, &source)?.is_some()
+            {
+                continue;
+            }
+            if let Some(run) = only_run(text, record.ts_ms, &left) {
+                let rows = (record.part..).zip(left.drain(run));
+                tied.extend(rows.map(|(part, open)| StoredRow {
+                    id: open.request.clone(),
+                    row: record.source.clone(),
+                    part,
+                }));
+            }
+            // It may be typed for a while after it was noted.
+            let is_passed = |open: &&Open| open.at_ms + WORD.as_millis() as i64 <= record.ts_ms;
+            passed.extend(
+                left.extract_if(.., |open| is_passed(open))
+                    .map(|open| open.request.clone()),
+            );
+        }
+        self.settle_given(key, State::MayHaveArrived, None, |open| {
+            passed.contains(&open.request)
+        })?;
+        Ok(tied)
+    }
+
     /// The rows `read` were written. One given before them may still wait in its harness, and stays
     /// open as long as its agent runs.
     pub(super) fn given_read(&mut self, key: &Key, read: &[StoredRow]) {
@@ -1036,6 +1095,44 @@ impl Keeper {
             self.given.remove(key);
         }
     }
+}
+
+/// The messages, one after another in `open`, that a prompt's text is; none when others of them
+/// could be it as well. Its harness stamps it to the second, so one of that second counts.
+fn only_run(text: &str, at_ms: i64, open: &[&Open]) -> Option<std::ops::Range<usize>> {
+    let text = without_spaces(text);
+    if text.is_empty() {
+        return None;
+    }
+    let given = open.partition_point(|open| open.at_ms / 1000 <= at_ms / 1000);
+    let given: Vec<String> = open[..given]
+        .iter()
+        .map(|open| without_spaces(&open.text))
+        .collect();
+    let mut found = None;
+    for from in 0..given.len() {
+        let mut left = &text[..];
+        for (at, one) in given.iter().enumerate().skip(from) {
+            let Some(rest) = left.strip_prefix(&one[..]) else {
+                break;
+            };
+            left = rest;
+            if left.is_empty() {
+                if found.replace(from..at + 1).is_some() {
+                    return None;
+                }
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// A message as it can be told again: its harness may write a tab as spaces, and put no line break
+/// between two it joins.
+pub(super) fn without_spaces(text: &str) -> String {
+    let is_space = |one: char| one.is_whitespace() || one.is_control();
+    text.replace(is_space, "")
 }
 
 /// The prompts of `part` that name the message they are, each with its name.

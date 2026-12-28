@@ -87,6 +87,8 @@ pub struct Capabilities {
     pub terminal_holds: bool,
     /// A message goes to it under the log's id, which names its record.
     pub names_messages: bool,
+    /// Nothing names the record of a message typed to it: that is told by words, order and time.
+    pub matches_messages: bool,
     /// Its bridge tells what became of each message, gives it back, and runs one given again once.
     pub saves_messages: bool,
     /// One whose state stays unknown is restarted.
@@ -138,6 +140,7 @@ impl Capabilities {
             idle_until_recorded: has(Capability::IdleUntilRecorded),
             terminal_holds: has(Capability::TerminalHolds),
             names_messages: has(Capability::NamesMessages),
+            matches_messages: has(Capability::MatchesMessages),
             saves_messages: has(Capability::SavesMessages),
             restarts_unknown: has(Capability::RestartsUnknown),
         }
@@ -836,6 +839,18 @@ pub trait Plugin: Send + Sync {
     /// The message log is kept of its conversations, from its transcripts.
     fn keeps_log(&self) -> bool {
         false
+    }
+
+    /// What the agent had written of a reply its owner stopped, where that is in the record that
+    /// says so ([`HiddenInput::Interrupt`]).
+    fn stopped_words<'v>(&self, _value: &'v Value) -> Option<&'v str> {
+        None
+    }
+
+    /// The record as the log takes it, for a harness whose results name no call and only stand after
+    /// it. `before` reads the records before this one, the nearest first.
+    fn placed(&self, value: Value, _before: &mut dyn FnMut() -> Option<Value>) -> Value {
+        value
     }
 
     /// The files and folders a conversation needs to go on elsewhere, besides its `transcript`, and
