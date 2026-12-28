@@ -852,9 +852,16 @@ impl Chat {
             return;
         };
         message.take_marks();
-        match known.map(|m| m.went_to.len() > message.went_to.len()) {
+        // A refusal takes back that it went (`send_failed`), and is the later word.
+        let refused = message.delivery == Some(Delivery::Failed)
+            && message.error.as_deref() != Some(UNCONFIRMED);
+        match known.map(|m| !refused && m.went_to.len() > message.went_to.len()) {
             Some(true) => {}
-            Some(false) => self.update_local(client_id, |m| *m = message),
+            // Its chat may have a new ID since, which only the chats saved know.
+            Some(false) => self.update_local(client_id, |m| {
+                message.topic = m.topic.take();
+                *m = message;
+            }),
             None => self.upsert_all(vec![message]),
         }
     }

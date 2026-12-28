@@ -69,10 +69,10 @@ A save rewrites what changed, not the whole store, and skips the write when noth
   two minutes of a real chat (4.5 answers a second together): 1.0 → 3.3 writes a second, 58 → 150 KB
   a second to its journal, its thread 0.13 → 0.3% of a core. At eight times that pace 9.5 writes a
   second and 0.8%: it rests nine times as long as it worked, and what came meanwhile goes in one.
-- The iPhone saved its chats once events paused for 0.8 s: never while agents worked. It saves them 15 s after
+- The iPhone saved its chats once events paused for 0.8 s: never while agents worked. It saves them 60 s after
   the first change at the latest (`AppModel.saveLimit`), only the chats that changed, off the main thread. 12
   agents at work, 100 chats of 400 messages (simulator, optimized): 7.8 MB and 30 to 60 ms of CPU a save, so
-  0.5 MB a second (1.5 at a limit of 5 s); the main thread works as long as without it, 81 ms a second. With 20
+  0.13 MB a second (1.5 at a limit of 5 s; the server sends again what was not saved); the main thread works as long as without it, 81 ms a second. With 20
   messages a chat: 0.6 MB a save. The owner's own message is written at once, alone, on the main thread: 4 ms.
 - The Resources page republished as CPU percentages flickered: 29 → 5 `ui` frames in 3
   minutes in the bench once its nav badge moved in steps (below: live it still sent 31).

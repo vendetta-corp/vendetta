@@ -601,6 +601,7 @@ extension AppModel {
         else { return false }
         let text = message.text
         change { $0.discard(clientId: client) }
+        keep(client)
         toast = Toast(text: "Queued: it goes once the agent is ready.")
         Task { @MainActor in
             if await queue("add", topic: topic, text: text) == false {

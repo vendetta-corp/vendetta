@@ -699,6 +699,7 @@ extension AppModel {
                 letSleep(client)
                 settleSend(client, .accepted(client))
             case .sendFailed(let client, let message, _):
+                keep(client)
                 unanswered[client] = nil
                 forgetAttempt(client)
                 toast = Toast(text: message, isError: true)
@@ -799,7 +800,7 @@ extension AppModel {
 
     /// The longest a change waits to be saved while others keep coming, in seconds. The server sends again what was
     /// not saved, so it is as long as the disk is spared (PERFORMANCE.md).
-    nonisolated(unsafe) static var saveLimit = 15.0
+    nonisolated(unsafe) static var saveLimit = 60.0
 
     /// Saves what the server sent once it pauses, or `saveLimit` after the first change not saved yet.
     /// The owner's own messages are on disk before (`keep`): the server can't send those again.

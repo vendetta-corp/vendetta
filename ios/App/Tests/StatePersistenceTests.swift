@@ -1,4 +1,5 @@
 import AVFoundation
+import ShareQueue
 import VendettaKit
 import Observation
 import SwiftUI
@@ -148,6 +149,34 @@ final class StatePersistenceTests: XCTestCase {
         persistence.clear()
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
+
+    /// The state says up to where the chats are current: with a chat that could not be written it stays where it was,
+    /// and the owner's messages stay beside it.
+    func testAChatThatCannotBeWrittenKeepsTheStateAndTheOwnersMessagesAsTheyWere() throws {
+        let url = directory.appendingPathComponent("state.json")
+        let sends = directory.appendingPathComponent("state.sends")
+        func kept() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: sends.path)) ?? []).count }
+        var state = state()
+        let persistence = StatePersistence(url: url)
+        persistence.saveNow(state)
+        let before = try Data(contentsOf: url)
+        // A folder with something in it stands where the chat's file goes.
+        let file = persistence.directory.appendingPathComponent("chat-7431.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file.appendingPathComponent("in the way"), withIntermediateDirectories: true)
+        state.addOutgoing(clientId: "c1", topic: "t1", text: "mine")
+        XCTAssertTrue(persistence.keep("c1", message: state.savedSend("c1"), draft: nil))
+        state.epoch = "e2"
+        persistence.saveNow(state)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        XCTAssertEqual(kept(), 1)
+
+        try FileManager.default.removeItem(at: file)
+        persistence.saveNow(state)
+        XCTAssertNotEqual(try Data(contentsOf: url), before)
+        XCTAssertEqual(kept(), 0)
+        XCTAssertEqual(StatePersistence(url: url).load(), state)
+    }
 }
 
 /// What the owner sends is on disk before a screen shows it: the app may end any moment after.
@@ -233,5 +262,56 @@ extension AppModelTests {
         }
         XCTAssertTrue(saved, "within the limit, not once they pause")
         await model.session?.stop()
+    }
+
+    /// Refused as its agent still starts, it is in the chat's queue: not in the chat too.
+    func testARefusedMessageIsAsItWasRefusedThoughTheAppEndsAtOnce() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        defer { MockSocket.starts["t-running"] = nil }
+        MockSocket.starts["t-running"] = ["phase": "launching"]
+        for starting in [true, false] {
+            let topic = starting ? "t-running" : "t-pantry"
+            let text = starting ? "refused as it starts" : "refused as it is stopped"
+            model.send(text: text, topic: topic)
+            let client = try XCTUnwrap(model.state.messages[topic]?.last { $0.text == text }?.clientId)
+            // Saved with its chat as it goes.
+            model.flush()
+            let told = await wait { self.owned(model, client, in: topic).first?.delivery != .sending }
+            XCTAssertTrue(told)
+            XCTAssertEqual(sends(client).count, 1)
+            XCTAssertEqual(owned(ended(model), client, in: topic).map(\.error), starting ? [] : [MockSocket.sandboxStopped])
+        }
+        await model.session?.stop()
+    }
+
+    func testAShareSentAsTheAppEndedGoesOnce() async throws {
+        let queue = ShareQueue(root: directory.appendingPathComponent("Share"))
+        let share = try queue.begin()
+        try share.commit(target: .chat(id: "t-running"), caption: "shared once")
+        let pending = queue.root.appendingPathComponent("pending/\(share.id)"), copy = directory.appendingPathComponent("copy")
+        try FileManager.default.copyItem(at: pending, to: copy)
+        func went() -> Int { MockSocket.sends.filter { $0["text"].string == "shared once" }.count }
+        let first = model()
+        first.start()
+        _ = await wait { first.isOnline && first.synced }
+        first.takeShares(from: queue)
+        let sent = await wait { self.owned(first, share.id).first?.delivery == .accepted }
+        XCTAssertTrue(sent)
+        await first.session?.stop()
+
+        // Ended before the share was finished with: it is put back, as `restore` does.
+        try FileManager.default.copyItem(at: copy, to: pending)
+        let again = ended(first)
+        again.start()
+        _ = await wait { again.isOnline && again.synced }
+        again.takeShares(from: queue)
+        let finished = await wait { !queue.holds(share.id) }
+        XCTAssertTrue(finished)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(went(), 1)
+        XCTAssertEqual(again.state.messages["t-running"]?.filter { $0.text == "shared once" }.count, 1)
+        await again.session?.stop()
     }
 }
