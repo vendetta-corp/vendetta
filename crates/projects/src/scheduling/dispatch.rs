@@ -493,18 +493,22 @@ pub(super) fn await_worker() -> Result<()> {
 }
 
 /// Waits until the worker, just started or linked again, knows whether the conversation `schedule`
-/// goes on with lives at another computer by now; one that never hears stops waiting by itself.
+/// goes on with lives at another computer by now; one that never hears stops waiting by itself, within
+/// a minute. One that restarts meanwhile waits anew, so it has another.
 pub(super) fn await_homes(schedule: &Schedule) -> Result<()> {
     if schedule.session_id.is_none() && !schedule.reuse {
         return Ok(());
     }
+    let deadline = Instant::now() + worker_wait() * 2;
     loop {
-        let status =
-            worker_client()?.call_timeout("coordinator_status", json!({}), WORKER_LISTS)?;
-        if status["awaits_homes_ms"].is_null() {
-            return Ok(());
+        let status = worker_client()
+            .and_then(|client| client.call_timeout("coordinator_status", json!({}), WORKER_LISTS));
+        let late = Instant::now() >= deadline;
+        match status {
+            Ok(status) if late || status["awaits_homes_ms"].is_null() => return Ok(()),
+            Err(error) if late => return Err(error),
+            _ => thread::sleep(WORKER_AGAIN),
         }
-        thread::sleep(WORKER_AGAIN);
     }
 }
 
@@ -1994,10 +1998,12 @@ mod tests {
         let answer = move |method: &str, _: &Value| {
             assert_eq!(method, "coordinator_status");
             let before = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Some(match before {
-                0 | 1 => json!({"state": "linking", "awaits_homes_ms": 50}),
-                _ => json!({"state": "linked"}),
-            })
+            match before {
+                // It restarts just then: the connection ends without an answer.
+                1 => None,
+                0 | 2 => Some(json!({"state": "linking", "awaits_homes_ms": 50})),
+                _ => Some(json!({"state": "linked"})),
+            }
         };
         let new = Schedule {
             session_id: None,
@@ -2011,7 +2017,25 @@ mod tests {
             }
             await_homes(&nightly()).unwrap();
         });
-        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn a_run_waits_for_that_word_only_so_long() {
+        let waits = |answer: fn() -> Option<Value>| {
+            beside(
+                "400",
+                move |_, _| answer(),
+                || {
+                    while worker_client().is_err() {
+                        thread::sleep(WORKER_AGAIN);
+                    }
+                    await_homes(&nightly())
+                },
+            )
+        };
+        waits(|| Some(json!({"awaits_homes_ms": 50}))).unwrap();
+        waits(|| None).unwrap_err();
     }
 
     #[test]
