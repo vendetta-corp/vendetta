@@ -132,19 +132,22 @@ const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src '
  * answered: a press before that would write an empty page over what was saved. It
  * clicks what the owner pressed when the host got that press instead of it (`press`). Until the
  * host says that the page is `seen`, no key reaches it, nor one held since: its code may take the
- * focus. It runs in strict mode and keeps its own copies of the browser functions it uses.
+ * focus. Nor does a press that began before it could: a finger down on the cover clicks what is
+ * under it as it lifts. The host says so when it got the start of one on the page itself (`began`). It runs in strict mode and keeps its own copies of the browser functions it uses.
  */
 export function pageScript(token: string): string {
   return `(function(){"use strict";
-var token=${JSON.stringify(token)},window_=${PAGE_SEND_WINDOW},channel=new MessageChannel(),port=channel.port1,seq=0,waiting={},touched=0,seen=false,fresh=false;
+var token=${JSON.stringify(token)},window_=${PAGE_SEND_WINDOW},channel=new MessageChannel(),port=channel.port1,seq=0,waiting={},touched=0,seen=false,fresh=false,began=false;
 var now=Date.now,apply=Reflect.apply,own=Object.hasOwn,post=MessagePort.prototype.postMessage,read=Object.getOwnPropertyDescriptor(MessageEvent.prototype,"data").get;
 function tell(m){apply(post,port,[m])}
 var me=document.currentScript;if(me&&me.parentNode)me.parentNode.removeChild(me);
 parent.postMessage({vendettaPage:token,kind:"hello"},"*",[channel.port2]);
 ["keydown","keypress","keyup"].forEach(function(kind){addEventListener(kind,function(e){if(!e.isTrusted)return;if(seen&&kind==="keydown"&&!e.repeat)fresh=true;if(!fresh){e.preventDefault();e.stopImmediatePropagation()}},true)});
+addEventListener("pointerdown",function(e){if(e.isTrusted)began=true},true);
+["pointerup","touchend","mousedown","mouseup","click"].forEach(function(kind){addEventListener(kind,function(e){if(!e.isTrusted||began||kind==="click"&&!e.pointerType)return;if(e.cancelable)e.preventDefault();e.stopImmediatePropagation()},true)});
 function note(e){if(e.isTrusted)touched=now()}
 addEventListener("click",note,true);addEventListener("keydown",note,true);${PAGE_SCROLL}var listeners=[];
-port.onmessage=function(e){var d=apply(read,e,[]),method=own(d,"method")?d.method:"";if(method==="state"){listeners.slice().forEach(function(f){try{f(d.value===undefined?null:d.value)}catch(err){console.error(err)}});return}if(method==="press"){press(d.x,d.y);return}if(method==="seen"){seen=true;return}var w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Vendetta refused it"))};
+port.onmessage=function(e){var d=apply(read,e,[]),method=own(d,"method")?d.method:"";if(method==="state"){listeners.slice().forEach(function(f){try{f(d.value===undefined?null:d.value)}catch(err){console.error(err)}});return}if(method==="press"){press(d.x,d.y);return}if(method==="seen"){seen=true;return}if(method==="began"){began=true;return}var w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Vendetta refused it"))};
 function press(x,y){var at=document.elementFromPoint(x,y);touched=now();if(!at)return;var f=at.closest("a[href],button,input,select,textarea,[tabindex],[contenteditable]");if(f)f.focus({preventScroll:true});if(at.click)at.click();else at.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,clientX:x,clientY:y}))}
 function call(method,fields){return new Promise(function(resolve,reject){var id=String(++seq);waiting[id]={resolve:resolve,reject:reject};var m={id:id,method:method};for(var k in fields)if(own(fields,k))m[k]=fields[k];tell(m)})}
 function send(text){

@@ -9,6 +9,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- Web: a tap that began before a page was shown no longer presses what is under it once it is.
 - The iPhone app shows its chats sooner after a start, and stays responsive while it catches up, most with many unread messages. Swiping back from a chat is smoother.
 - A message to a Claude in a [sandbox](/running/sandboxes/#its-chats) is saved on your computer first, as for any other Claude. It waits there through restarts and while the sandbox is stopped, and is sent once. A message to a chat that ended starts its sandbox and its Claude. Update your sandboxes to have it.
 - A chat whose agent goes on with no new message now says "Continued by itself".

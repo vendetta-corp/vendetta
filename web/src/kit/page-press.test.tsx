@@ -98,3 +98,28 @@ test("a page is shown once its saved state is read, and saves nothing over it be
   expect(told.filter((m) => m.method === "save" || m.method === "shown")).toEqual([{ method: "shown" }, expect.objectContaining({ json: '{"sets":[1,2]}' })]);
   port.close();
 });
+
+test("a press that began before the page could hear it does not reach it, a later one does", async () => {
+  document.body.innerHTML = `<button id="yes">Approve</button>`;
+  const heard: string[] = [];
+  for (const kind of ["pointerup", "click"]) document.body.addEventListener(kind, () => heard.push(kind));
+  const port = await run();
+  // As the browser's own: a script's events are never trusted.
+  const browser = (kind: string, fields: Record<string, unknown> = {}) => {
+    const event = new Event(kind, { bubbles: true, cancelable: true });
+    for (const [name, value] of Object.entries({ isTrusted: true, ...fields })) Object.defineProperty(event, name, { value });
+    document.getElementById("yes")!.dispatchEvent(event);
+    return event;
+  };
+  browser("pointerup", { pointerType: "touch" });
+  expect(browser("click", { pointerType: "touch" }).defaultPrevented).toBe(true);
+  expect(heard).toEqual([]);
+  // A key's click, or a screen reader's, has no pointer.
+  browser("click", { pointerType: "" });
+  expect(heard).toEqual(["click"]);
+  browser("pointerdown", { pointerType: "touch" });
+  browser("pointerup", { pointerType: "touch" });
+  browser("click", { pointerType: "touch" });
+  expect(heard).toEqual(["click", "pointerup", "click"]);
+  port.close();
+});
