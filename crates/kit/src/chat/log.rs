@@ -5,7 +5,7 @@ use super::Chat;
 use crate::live_log::Composed;
 use crate::log::LogBook;
 use crate::models::{AgentState, Delivery, Format, Message, Sender, Topic};
-use vendetta_app_wire as wire;
+use vendetta_app_wire::{self as wire, Receipt};
 
 /// A chat of the log as it is drawn.
 #[derive(Clone, Default)]
@@ -88,8 +88,9 @@ impl Chat {
         again_ms
     }
 
-    /// Lets go of the messages kept here, or not confirmed, whose row the log has: they have arrived,
-    /// be it in another of its computer's chats, as the one begun by a `/clear` they came after.
+    /// Lets go of the messages kept here, or not confirmed, whose row the log has, be it in another of
+    /// its computer's chats, as the one begun by a `/clear` they came after: none goes again by itself.
+    /// Each then shows what its row says became of it.
     fn see_rows(&mut self, topic: &str, worker: &str, book: &LogBook) {
         let unconfirmed = |m: &Message| {
             m.from == Sender::Owner
@@ -97,15 +98,35 @@ impl Chat {
                 && m.error.as_deref() == Some(super::UNCONFIRMED)
         };
         let kept = (self.list(topic).iter()).filter(|m| m.keeps() || unconfirmed(m));
-        let mut arrived: Vec<String> = kept.filter_map(|m| m.client_id.clone()).collect();
-        arrived.retain(|id| book.has_sent(worker, id));
-        for id in arrived {
-            self.update_local(&id, |m| {
+        let kept = kept.filter_map(|m| {
+            let request = m.client_id.clone()?;
+            let state = book.sent(worker, &request)?.state.as_deref();
+            // Said already, or the owner sends it again all the same.
+            let is_told = m.delivery == Some(Delivery::Failed) || m.due && m.first_ms.is_none();
+            let is_unknown = state == Some("may_have_arrived");
+            (!(is_unknown && is_told)).then(|| (request, state.map(str::to_owned)))
+        });
+        for (request, state) in kept.collect::<Vec<_>>() {
+            self.update_local(&request, |m| {
                 m.stop_waiting();
-                m.delivery = Some(Delivery::Accepted);
-                m.error = None;
+                if state.as_deref() == Some("may_have_arrived") {
+                    m.fail(super::UNCONFIRMED);
+                    (m.receipt, m.reason, m.cancellable) = (None, None, false);
+                    (m.first_ms, m.unheard) = (None, 0);
+                    m.went_to = vec![super::state::PAIRED.to_owned()];
+                    return;
+                }
+                let (delivery, receipt) = match state.as_deref() {
+                    Some("waiting" | "given") => (Delivery::Queued, Some(Receipt::Waiting)),
+                    Some("refused") => (Delivery::Accepted, Some(Receipt::Dropped)),
+                    Some("cancelled") => (Delivery::Accepted, Some(Receipt::Cancelled)),
+                    _ => (Delivery::Accepted, m.receipt),
+                };
+                (m.delivery, m.receipt, m.error) = (Some(delivery), receipt, None);
                 m.went_to.clear();
-                m.let_go();
+                // Its row has it: also of one that waits, nothing is kept here.
+                m.unsent = None;
+                (m.first_ms, m.due, m.unheard) = (None, false, 0);
             });
         }
     }

@@ -139,6 +139,10 @@ impl Chat {
                 (message.receipt, message.reason, message.cancellable) = (None, None, false);
             }
             message.reply_to = None;
+            // Its row, if it has one, is the other chat's.
+            message.log_chat = None;
+            message.sources.clear();
+            message.said_ms.clear();
             message.id = format!("local-{new_id}");
             message.client_id = Some(new_id.to_owned());
             let old = format!("local-{client_id}-");

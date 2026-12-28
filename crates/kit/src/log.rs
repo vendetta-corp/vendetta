@@ -1342,14 +1342,11 @@ impl LogBook {
         rows
     }
 
-    /// Whether any chat of a computer has the row of what an app sent as `request`.
-    pub(crate) fn has_sent(&self, worker: &str, request: &str) -> bool {
-        let held = self.computers.get(worker).map(|it| &it.held);
-        let mut rows = held.into_iter().flat_map(|held| held.values());
-        rows.any(|held| {
-            let mut rows = held.shown().values();
-            rows.any(|row| row.request.as_deref() == Some(request))
-        })
+    /// The row of what an app sent as `request`, in any chat of a computer.
+    pub(crate) fn sent(&self, worker: &str, request: &str) -> Option<&LogRow> {
+        let held = self.computers.get(worker)?.held.values();
+        let mut rows = held.flat_map(|held| held.shown().values());
+        rows.find(|row| row.request.as_deref() == Some(request))
     }
 
     /// Another one each time the rows of any chat change.
