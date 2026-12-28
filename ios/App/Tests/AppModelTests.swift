@@ -1579,7 +1579,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// The connection drops after Vendetta ran a send but before its answer:
-    /// the app sends it once more under the same ID on the next connection,
+    /// the app sends it again under the same ID on the next connection,
     /// and Vendetta answers with the message it made, running nothing again.
     func testASendTheLinkDroppedGoesOnceMoreUnderItsOwnIDAndRunsOnce() async throws {
         defer { MockSocket.cutSends = [] }
@@ -1592,34 +1592,53 @@ final class AppModelTests: XCTestCase {
         let answered = await wait { self.owned(model, client).first?.delivery == .queued }
         XCTAssertTrue(answered)
         XCTAssertEqual(sends(client).count, 2, "sent once more, under the same ID")
+        XCTAssertNil(sends(client).first?["ago_ms"].number)
+        XCTAssertNotNil(sends(client).last?["ago_ms"].number, "it says how long ago it first went")
         XCTAssertEqual(owned(model, client).count, 1)
         XCTAssertEqual(owned(model, client).first?.id, MockSocket.taken[client], "the message Vendetta made the first time")
         XCTAssertNil(owned(model, client).first?.error)
     }
 
-    /// One unanswered again after it went once more fails as Not confirmed;
-    /// Send again sends it under the same ID.
-    func testASendUnansweredTwiceWaitsAsNotConfirmedAndSendAgainKeepsItsID() async throws {
+    /// However often its connection drops, it goes on the next, and shows as on its way until then.
+    func testASendGoesAtEachConnectionUntilItIsTaken() async throws {
         defer { MockSocket.cutSends = [] }
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
-        MockSocket.cutSends = [.unheard, .unheard]
-        model.send(text: "cut twice", topic: "t-running")
-        let client = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "cut twice" }?.clientId)
-        let failed = await wait { self.owned(model, client).first?.delivery == .failed }
-        XCTAssertTrue(failed)
-        let message = try XCTUnwrap(owned(model, client).first)
-        XCTAssertEqual(message.error, ChatState.unconfirmed)
-        XCTAssertEqual(sends(client).count, 2, "once more, and no more")
-        _ = await wait { model.isOnline && model.synced }
-        try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertEqual(sends(client).count, 2, "not again on the next connection either")
-        model.resend(message)
-        let accepted = await wait { self.owned(model, client).first?.delivery == .accepted }
+        MockSocket.cutSends = [.unheard, .unheard, .unheard]
+        model.send(text: "cut thrice", topic: "t-running")
+        let client = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "cut thrice" }?.clientId)
+        var failed = false
+        let accepted = await wait {
+            failed = failed || self.owned(model, client).first?.delivery == .failed
+            return self.owned(model, client).first?.delivery == .accepted
+        }
         XCTAssertTrue(accepted)
-        XCTAssertEqual(sends(client).count, 3)
+        XCTAssertFalse(failed)
+        XCTAssertEqual(sends(client).count, 4)
         XCTAssertEqual(owned(model, client).count, 1)
+        await model.session?.reconnect()
+        _ = await wait { model.isOnline && model.synced }
+        XCTAssertEqual(sends(client).count, 4, "seen to have arrived, it goes no more")
+    }
+
+    /// The app ends after Vendetta ran a send and before it heard so: the next launch sends it again, and it is there once.
+    func testASendTheAppEndedBeforeItSawItArriveIsThereOnce() async throws {
+        defer { MockSocket.cutSends = [] }
+        let first = model()
+        first.start()
+        _ = await wait { first.isOnline && first.synced }
+        MockSocket.cutSends = [.taken]
+        first.send(text: "ended after it ran", topic: "t-running")
+        let client = try XCTUnwrap(first.state.messages["t-running"]?.last { $0.text == "ended after it ran" }?.clientId)
+        _ = await wait { self.sends(client).count == 1 }
+        first.leave()
+        let second = model()
+        second.start()
+        let known = await wait { self.sends(client).count == 2 && self.owned(second, client).first?.id == MockSocket.taken[client] }
+        XCTAssertTrue(known)
+        XCTAssertNotNil(sends(client).last?["ago_ms"].number)
+        XCTAssertEqual(owned(second, client).count, 1)
     }
 
     /// A stop whose connection dropped before its answer goes once more
@@ -2004,7 +2023,8 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.state.messages["t-running"]?.contains { $0.clientId == note.clientId } ?? false)
     }
 
-    func testASendTheAppEndedBeforeVendettaAnsweredWaitsAsUnconfirmed() throws {
+    /// An earlier version kept no `send` of it.
+    func testASendAnEarlierVersionLeftUnansweredWaitsAsUnconfirmed() throws {
         var saved = ChatState()
         saved.epoch = "mock"
         saved.addOutgoing(clientId: "c-cut", topic: "t-running", text: "Ship it")
@@ -4337,7 +4357,6 @@ extension AppModelTests {
         let cut = await wait { self.sends(client).count == 1 }
         XCTAssertTrue(cut)
         model.unpair()
-        XCTAssertTrue(model.unanswered.isEmpty)
         XCTAssertTrue(model.unansweredRequests.isEmpty)
         model.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: MockServer.code)), deviceName: "Test")
         let paired = await wait { model.isOnline && model.state.topics["t-running"] != nil }

@@ -197,7 +197,9 @@ fn a_message_is_there_once_whatever_ends_before_it_is_seen() {
         let again: Vec<_> = again.iter().filter(|f| f["type"] == "send").collect();
         assert_eq!(again.len(), 1, "{case:?}: {again:?}");
         assert_eq!(again[0]["client_id"], json!(client), "{case:?}");
-        assert!(again[0]["ago_ms"].is_i64(), "{case:?}");
+        // One the server says it lost never ran: it goes as new.
+        let went = case != Case::Restarted;
+        assert_eq!(again[0]["ago_ms"].is_i64(), went, "{case:?}");
         model.apply(Incoming::Frame(
             json!({"type": "sent", "client_id": client, "id": "701"}),
         ));

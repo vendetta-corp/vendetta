@@ -174,60 +174,58 @@ final class ComputersTests: XCTestCase {
         await until("sent again, with its file") { self.message(home, "failed")?.delivery == .accepted }
     }
 
-    /// Vendetta forgets a message's ID after a day, and would run it again.
-    func testAMessageHeldForADayIsNotSentByItself() async throws {
+    /// Vendetta can't say whether it took a message it would have forgotten since: the owner decides.
+    func testAMessageThatMayHaveArrivedWaitsForTheOwner() async throws {
+        defer { MockSocket.forgets = false }
         let computers = await started()
         let home = computers.model
         MockSocket.cutSends = [.unheard]
         home.send(text: "long ago", topic: "t-running")
         await until("it went") { self.sends("long ago") == 1 }
         computers.choose(try worker(computers, desk))
-        let client = try XCTUnwrap(message(home, "long ago")?.clientId)
-        home.attempts[client]?.at = Date(timeIntervalSinceNow: -86_400)
+        MockSocket.forgets = true
         computers.choose(computers.all[0])
-        await online(computers)
         await until("it says so") { self.message(home, "long ago")?.error == ChatState.unconfirmed }
-        XCTAssertEqual(sends("long ago"), 1)
-        XCTAssertTrue(home.mayRunTwice(try XCTUnwrap(message(home, "long ago"))))
+        XCTAssertEqual(sends("long ago"), 2)
+        let failed = try XCTUnwrap(message(home, "long ago"))
+        XCTAssertTrue(home.mayRunTwice(failed))
+        XCTAssertEqual(home.sendAgainNote(failed), AppModel.words.againTwice)
+        await home.session?.reconnect()
+        await online(computers)
+        XCTAssertEqual(sends("long ago"), 2, "never by itself")
+        home.resend(failed)
+        await until("taken") { self.message(home, "long ago")?.delivery == .accepted }
+        XCTAssertEqual(sends("long ago"), 3)
     }
 
     private func pairAgain(_ computers: Computers) throws {
         computers.model.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: MockServer.code)), deviceName: "Test")
     }
 
-    /// The same server, paired with again, knows this iPhone as another device: a repeat would be a second message to it.
-    func testAfterPairingAgainNothingUnansweredGoesByItself() async throws {
+    /// The same server, paired with again, knows this iPhone as another device, and can't say what the last one sent.
+    func testAfterPairingAgainWhatWentUnansweredMayHaveArrived() async throws {
+        defer { MockSocket.forgets = false }
         let computers = await started()
         let model = computers.model
         MockSocket.cutSends = [.unheard]
         model.send(text: "once only", topic: "t-running")
         await until("it went, and its link dropped") { self.sends("once only") == 1 && !model.isOnline }
-        let client = try XCTUnwrap(message(model, "once only")?.clientId)
-        let first = try XCTUnwrap(model.attempts[client])
-        XCTAssertEqual(first.device, "d")
+        MockSocket.forgets = true
         try pairAgain(computers)
         await until("it says so") { self.message(model, "once only")?.error == ChatState.unconfirmed }
-        await online(computers)
         XCTAssertEqual(keychain.load()?.device, "mock-device")
-        XCTAssertEqual(sends("once only"), 1)
 
-        // Kept across a launch, and through the owner's Send again, whose link drops too.
+        // Kept so across a launch.
         model.flush()
         model.leave()
         let again = launch().model
         again.start()
         await until("online again") { again.isOnline && again.synced }
-        XCTAssertEqual(again.attempts[client], first)
         let failed = try XCTUnwrap(message(again, "once only"))
         XCTAssertEqual(again.sendAgainNote(failed), AppModel.words.againTwice)
-        MockSocket.cutSends = [.unheard]
+        XCTAssertEqual(sends("once only"), 2)
         again.resend(failed)
-        await until("not by itself after that either") { self.sends("once only") == 2 && self.message(again, "once only")?.error == ChatState.unconfirmed }
-        await until("online") { again.isOnline }
-        XCTAssertEqual(again.attempts[client], first)
-        again.resend(try XCTUnwrap(message(again, "once only")))
         await until("taken") { self.message(again, "once only")?.delivery == .accepted }
-        XCTAssertNil(again.attempts[client], "answered")
         XCTAssertEqual(sends("once only"), 3)
     }
 
@@ -250,62 +248,27 @@ final class ComputersTests: XCTestCase {
         return client
     }
 
-    func testAClipGoingUpAgainAsTheOwnerPairsAgainDoesNotSendItsMessageTwice() async throws {
+    func testAClipGoingUpAgainAsTheOwnerPairsAgainDoesNotRunItsMessageTwice() async throws {
+        defer { MockSocket.forgets = false }
         let computers = await started()
         let model = computers.model
         let client = try await uploadingAgain(computers, "a clip, then paired again")
         // Never written: it goes by itself, once.
         model.send(text: "a clip never written", topic: "t-running", attachments: [try clip()])
+        MockSocket.forgets = true
         try pairAgain(computers)
         XCTAssertNotNil(model.uploadTasks[client], "still going up")
         MockSocket.uploads.delay = 0
         await until("it says so") { self.message(model, "a clip, then paired again")?.error == ChatState.unconfirmed }
         await until("the other goes") { self.message(model, "a clip never written")?.delivery == .accepted }
-        XCTAssertEqual(sends("a clip, then paired again"), 1)
+        XCTAssertEqual(sends("a clip, then paired again"), 2)
         XCTAssertEqual(sends("a clip never written"), 1)
         // The owner's own Send again goes, its clip first.
         let failed = try XCTUnwrap(message(model, "a clip, then paired again"))
         XCTAssertTrue(model.mayRunTwice(failed))
         model.resend(failed)
         await until("taken") { self.message(model, "a clip, then paired again")?.delivery == .accepted }
-        XCTAssertEqual(sends("a clip, then paired again"), 2)
-    }
-
-    func testAClipGoingUpAgainForADayDoesNotSendItsMessageTwice() async throws {
-        let computers = await started()
-        let home = computers.model
-        let client = try await uploadingAgain(computers, "a clip for a day")
-        computers.choose(try worker(computers, desk))
-        await online(computers)
-        XCTAssertNotNil(home.uploadTasks[client], "it waits for its computer")
-        home.attempts[client]?.at = Date(timeIntervalSinceNow: -86_400)
-        MockSocket.uploads.delay = 0
-        computers.choose(computers.all[0])
-        await until("it says so") { self.message(home, "a clip for a day")?.error == ChatState.unconfirmed }
-        await online(computers)
-        XCTAssertEqual(sends("a clip for a day"), 1)
-    }
-
-    func testAnAttemptTimedByAClockSinceSetRightIsNotKnownAgain() async throws {
-        let model = await started().model
-        for (ahead, known) in [(0.0, true), (30, true), (3600, false), (2 * 86_400, false)] {
-            model.attempts["c"] = .init(device: "d", topic: nil, at: Date(timeIntervalSinceNow: ahead))
-            XCTAssertEqual(model.knownAgain("c"), known, "\(ahead) s ahead")
-        }
-    }
-
-    func testAnAnswerTheChatAloneShowsForgetsTheAttempt() async throws {
-        let model = await started().model
-        MockSocket.cutSends = [.unheard]
-        model.send(text: "shown", topic: "t-running")
-        await until("it went, and its link dropped") { self.sends("shown") == 1 && !model.isOnline }
-        let client = try XCTUnwrap(message(model, "shown")?.clientId)
-        model.failLocal(clientId: client, message: ChatState.unconfirmed)
-        XCTAssertNotNil(model.attempts[client])
-        await until("online again") { model.isOnline && model.synced }
-        XCTAssertNotNil(model.attempts[client], "only this device says it went")
-        try showTaken(client, "shown")
-        await until("forgotten") { model.attempts[client] == nil }
+        XCTAssertEqual(sends("a clip, then paired again"), 3)
     }
 
     /// The IDs Vendetta gave them, by client ID.
@@ -340,8 +303,6 @@ final class ComputersTests: XCTestCase {
         let shown = try XCTUnwrap(message(model, text))
         XCTAssertEqual(shown.delivery, .accepted)
         XCTAssertFalse(shown.offersSendAgain)
-        XCTAssertNil(model.attempts[client])
-        XCTAssertNil(model.unanswered[client])
         XCTAssertEqual(sends(text), 1)
     }
 
@@ -364,8 +325,6 @@ final class ComputersTests: XCTestCase {
                 return model.uploadTasks[client] == nil
             }
             XCTAssertEqual(message(model, text)?.delivery, .accepted)
-            XCTAssertNil(model.unanswered[client])
-            XCTAssertNil(model.attempts[client])
             MockSocket.uploads.delay = 0
             await model.session?.reconnect()
             await online(computers)
@@ -384,7 +343,7 @@ final class ComputersTests: XCTestCase {
         try showTaken(client, text, outcome: .null)
         await until("queued") { self.message(model, text)?.delivery == .queued }
         try XCTUnwrap(MockSocket.live).push(["type": "lost", "sends": [lost(client)]])
-        await until("heard") { model.lostUploading.contains(client) }
+        await until("heard") { self.message(model, text)?.delivery == .sending }
         XCTAssertNotNil(model.uploadTasks[client], "still going up")
         return client
     }
@@ -398,27 +357,28 @@ final class ComputersTests: XCTestCase {
         await until("it went") { self.message(model, text)?.delivery == .accepted }
         XCTAssertEqual(sends(text), 2)
         XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.clientId == client }.count, 1)
-        XCTAssertTrue(model.lostUploading.isEmpty)
     }
 
     func testAMessageLostAsItsClipGoesUpAgainWaitsForTheOwnerOnceCancelledOrPairedAgain() async throws {
+        defer { MockSocket.forgets = false }
         let computers = await started()
         let model = computers.model
         _ = try await lostAsItsClipGoesUp(computers, "lost, then cancelled")
         model.cancelUpload(try XCTUnwrap(message(model, "lost, then cancelled")))
         XCTAssertEqual(message(model, "lost, then cancelled")?.delivery, .failed)
-        let second = try await lostAsItsClipGoesUp(computers, "lost, then paired again")
+        _ = try await lostAsItsClipGoesUp(computers, "lost, then paired again")
+        MockSocket.forgets = true
         try pairAgain(computers)
         MockSocket.uploads.delay = 0
-        await until("its clip is up") { model.uploadTasks[second] == nil }
-        XCTAssertEqual(message(model, "lost, then paired again")?.error, ChatState.unconfirmed)
+        await until("it says so") { self.message(model, "lost, then paired again")?.error == ChatState.unconfirmed }
         XCTAssertTrue(try XCTUnwrap(message(model, "lost, then paired again")).offersSendAgain)
         XCTAssertEqual(sends("lost, then cancelled"), 1)
-        XCTAssertEqual(sends("lost, then paired again"), 1)
+        XCTAssertEqual(sends("lost, then paired again"), 2)
     }
 
     /// Sent again once its clip is up, the lost copy no longer stands for a message Vendetta has.
     func testALostMessageWhoseLinkDropsAsItGoesAgainWaitsForTheOwnerOncePairedAgain() async throws {
+        defer { MockSocket.forgets = false }
         let computers = await started()
         let model = computers.model
         let text = "lost, then dropped"
@@ -426,20 +386,17 @@ final class ComputersTests: XCTestCase {
         MockSocket.cutSends = [.unheard]
         MockSocket.uploads.delay = 0
         await until("it went, and its link dropped") { self.sends(text) == 2 && !model.isOnline }
-        MockSocket.uploads.delay = held
+        MockSocket.forgets = true
         try pairAgain(computers)
-        await until("paired") { self.keychain.load()?.device == "mock-device" }
-        await online(computers)
+        await until("it says so") { self.message(model, text)?.error == ChatState.unconfirmed }
         let failed = try XCTUnwrap(message(model, text))
-        XCTAssertEqual(failed.error, ChatState.unconfirmed)
         XCTAssertTrue(failed.offersSendAgain)
         XCTAssertEqual(failed.blobs.count, 1)
         XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.clientId == client }.count, 1)
-        XCTAssertEqual(sends(text), 2)
-        MockSocket.uploads.delay = 0
+        XCTAssertEqual(sends(text), 3)
         model.resend(failed)
         await until("taken") { self.message(model, text)?.delivery == .accepted }
-        XCTAssertEqual(sends(text), 3)
+        XCTAssertEqual(sends(text), 4)
         XCTAssertEqual(MockSocket.sends.last?["attachments"].array?.count, 1, "with its clip")
     }
 
@@ -510,6 +467,7 @@ final class ComputersTests: XCTestCase {
 
     /// Every computer knows this iPhone by its pairing with the coordinator.
     func testAfterPairingWithTheCoordinatorAgainEachComputersMessagesWaitForTheOwner() async throws {
+        defer { MockSocket.forgets = false }
         let computers = await started()
         let home = computers.model
         MockSocket.cutSends = [.unheard, .unheard]
@@ -521,18 +479,17 @@ final class ComputersTests: XCTestCase {
         chosen.send(text: "for desk", topic: "t-running")
         await until("it went too") { self.sends("for desk") == 1 && !chosen.isOnline }
         home.send(text: "never written", topic: "t-running")
+        MockSocket.forgets = true
         try pairAgain(computers)
         XCTAssertTrue(computers.model === home)
-        await until("both say so") {
-            self.message(home, "for the coordinator")?.error == ChatState.unconfirmed && self.message(chosen, "for desk")?.error == ChatState.unconfirmed
-        }
+        await until("it says so") { self.message(home, "for the coordinator")?.error == ChatState.unconfirmed }
         await online(computers)
         await until("it goes") { self.message(home, "never written")?.delivery == .accepted }
         computers.choose(try worker(computers, desk))
-        await online(computers)
+        await until("desk's says so too") { self.message(chosen, "for desk")?.error == ChatState.unconfirmed }
         XCTAssertEqual(sends("never written"), 1)
-        XCTAssertEqual(sends("for the coordinator"), 1)
-        XCTAssertEqual(sends("for desk"), 1)
+        XCTAssertEqual(sends("for the coordinator"), 2)
+        XCTAssertEqual(sends("for desk"), 2)
         XCTAssertTrue(chosen.mayRunTwice(try XCTUnwrap(message(chosen, "for desk"))))
     }
 
@@ -808,7 +765,7 @@ final class ComputersTests: XCTestCase {
         computers.choose(computers.all[0])
         let welcome: JSON = ["type": "welcome", "epoch": "mock", "seq": .number(Double(home.state.seq)), "device": "mock-device"]
         home.take(welcome, text: welcome.serialized(), from: late)
-        XCTAssertEqual(home.unanswered.values.map(\.resent), [false])
+        XCTAssertEqual(sends("left early"), 1)
         await until("it went") { self.message(home, "left early")?.delivery == .accepted }
         XCTAssertEqual(sends("left early"), 2)
     }

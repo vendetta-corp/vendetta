@@ -326,8 +326,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         failingUnconfirmed().clients
     }
 
-    /// As `failUnconfirmed`, but the sends `keep` names stay on their way:
-    /// the app sends those once more when it reconnects.
+    /// As `failUnconfirmed`, but for the sends `keep` names, which are still on their way to this connection.
     public mutating func failingUnconfirmed(except keep: [String] = []) -> (clients: [String], changes: Changes) {
         let failed = own().failUnconfirmed(keep: keep)
         return (failed.clients, take(failed.report))
@@ -336,17 +335,29 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// Notes that a send is written to the server, the only one that knows its ID.
     @discardableResult
     public mutating func wentTo(clientId: String) -> Changes {
-        take(own().wentTo(clientId: clientId))
+        take(own().wentTo(clientId: clientId, nowMs: Self.nowMs))
     }
 
-    /// Keeps the `send` of a message just put in its chat, but for its attachments, until it is written: with its
-    /// server away it waits instead of failing.
+    /// Keeps the `send` of a message just put in its chat, but for its attachments, until it is seen to have arrived:
+    /// it goes at each connection, and with its server away it waits.
     @discardableResult
     public mutating func keepSend(clientId: String, frame: JSON) -> Changes {
         take(own().keepSend(clientId: clientId, frame: frame.serialized()))
     }
 
-    /// Has a message wait for its server, unless it was written or is not kept (`keepSend`).
+    /// Whether this device still keeps a message, to send again at each connection: it is not seen to have arrived.
+    public func keeps(clientId: String) -> Bool { engine.engine.keeps(clientId: clientId) }
+
+    /// How long ago a message was first written, for its `send`'s `ago_ms`; none for one that goes for the first time.
+    public func ago(clientId: String) -> Int64? { engine.engine.ago(clientId: clientId, nowMs: Self.nowMs) }
+
+    /// The owner sends a failed message again, as it first went; it stays failed when too little of it is kept.
+    @discardableResult
+    public mutating func again(clientId: String) -> Changes { take(own().again(clientId: clientId, nowMs: Self.nowMs)) }
+
+    private static var nowMs: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    /// Has a message wait for its server; one already written goes again at the next connection.
     @discardableResult
     public mutating func hold(clientId: String) -> Changes { take(own().hold(clientId: clientId)) }
 
@@ -358,11 +369,11 @@ public struct ChatState: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func holdNext(clientId: String) -> Changes { take(own().holdNext(clientId: clientId)) }
 
-    /// A message that waited goes now.
+    /// A message goes now; it fails, not confirmed, when its server may no longer know it and would run it twice.
     @discardableResult
-    public mutating func go(clientId: String) -> Changes { take(own().go(clientId: clientId)) }
+    public mutating func go(clientId: String) -> Changes { take(own().go(clientId: clientId, nowMs: Self.nowMs)) }
 
-    /// The messages that wait on this device, in the order written; one whose chat the server doesn't list is not
+    /// The messages to write at this connection, in the order written; one whose chat the server doesn't list is not
     /// among them.
     public var held: [KitHeld] { engine.engine.held() }
 

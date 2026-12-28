@@ -477,22 +477,15 @@ extension AppModel {
         }
         if state != .online {
             offersKnown = false
-            // Sends the old connection carried will hear nothing more. One not
-            // yet sent again stays on its way, to go once more under its ID when
-            // the app reconnects; any other waits as failed for the owner,
-            // cleared if Vendetta had it after all. A link that changes and
-            // leaves nothing unconfirmed redraws no view. One still uploading
-            // goes on with the next link.
-            // One not written yet ends as it finds no link, and waits (`write`).
-            let again = Set(unanswered.filter { !$0.value.resent || writes[$0.key] != nil }.keys)
+            // Sends the old connection carried will hear nothing more: each goes again on the
+            // next, under its ID. A link that changes and leaves nothing unconfirmed redraws no
+            // view. One still uploading goes on with the next link.
             var unconfirmed: [String] = []
             change { state in
-                let failed = state.failingUnconfirmed(except: again.union(uploadTasks.keys).sorted())
+                let failed = state.failingUnconfirmed(except: uploadTasks.keys.sorted())
                 unconfirmed = failed.clients
                 return failed.changes
             }
-            unanswered = unanswered.filter { again.contains($0.key) }
-            for client in again where writes[client] == nil { unanswered[client]?.due = true }
             if !unconfirmed.isEmpty {
                 unconfirmed.forEach(letSleep)
                 updateBadge()
@@ -511,7 +504,7 @@ extension AppModel {
                 }
                 settle(id, .uncertain(Self.droppedReply))
             }
-            for id in Array(sendWaiters.keys) where !again.contains(id) {
+            for id in Array(sendWaiters.keys) where !self.state.keeps(clientId: id) {
                 settleSend(id, .uncertain(Self.sendDropped))
             }
         }
@@ -646,7 +639,6 @@ extension AppModel {
         if !markSends.isEmpty, !changes.isEmpty { settleAcceptedMarks() }
         if !uploadSends.isEmpty, !changes.isEmpty { settleAcceptedUploads() }
         if !heldSends.isEmpty, !changes.isEmpty { settleHeldSends() }
-        if !attempts.isEmpty, !changes.isEmpty { settleAttempts() }
         for event in events {
             guard event["type"] == "message", event["message"]["from"] == "owner",
                 let client = event["message"]["client_id"].string,
@@ -654,7 +646,7 @@ extension AppModel {
             else { continue }
             // Our own uploads are cached under their server IDs without a
             // download. The copies kept under the client ID stay until
-            // Vendetta passes it on, so one a restart lost goes again. A voice
+            // it is seen to have arrived, so one a restart lost goes again. A voice
             // note stays kept until Vendetta accepts it, so Send again finds it.
             let voice = event["message"]["kind"] == "voice"
             let topic = event["message"]["topic"].string
@@ -694,21 +686,15 @@ extension AppModel {
                 toast = Toast(text: text, isWarning: warning)
             // Refused because its chat's agent is still starting: queued instead.
             case .sendFailed(let client, _, "starting") where queueStarting(client):
-                unanswered[client] = nil
-                forgetAttempt(client)
                 letSleep(client)
                 settleSend(client, .accepted(client))
             case .sendFailed(let client, let message, _):
                 keep(client)
-                unanswered[client] = nil
-                forgetAttempt(client)
                 toast = Toast(text: message, isError: true)
                 Haptics.error()
                 letSleep(client)
                 settleSend(client, .failed(message))
             case .sent(let client, let id):
-                unanswered[client] = nil
-                forgetAttempt(client)
                 letSleep(client)
                 settleSend(client, .accepted(id))
             case .alerted(let message):
@@ -755,9 +741,10 @@ extension AppModel {
             case .narrationPart(let request, _, let data, let length):
                 narrations[request]?(data, length)
             case .connected:
-                // What the last connection carried unanswered goes once more, under its own ID.
-                sendUnansweredAgain()
+                // What the last connection carried unanswered goes again, under its own ID.
+                if shown { left = nil }
                 sendWaiting()
+                askAgain()
                 // Changes made while away are not replayed: a new connection,
                 // with a snapshot or only the missed events, asks again.
                 Task { await refreshProjectFiles() }
@@ -788,8 +775,11 @@ extension AppModel {
                 askOlder(topic, before: before)
             }
         }
-        // Sends a restart lost, after this connection's own sent again.
-        takeLost(events)
+        // Sends a restart lost go again on this connection.
+        if events.contains(where: { $0["type"] == "lost" }) {
+            keepCancelled(events)
+            sendWaiting()
+        }
         // Voice mode reads the chat as this frame left it.
         voiceMode?.update()
         command?.update(topics: !changes.topics.isEmpty || changes.list || changes.dropped)
@@ -852,22 +842,10 @@ extension AppModel {
         return Task(priority: .userInitiated) { await session?.send(frame, saysLost: saysLost) ?? false }
     }
 
-    /// Sends a message the owner wrote, checking a silent link first.
-    /// Offline, it waits for its server (`AppModel+Waiting`). Written, it waits for
-    /// Vendetta's answer; if its connection drops first, it goes once more
-    /// under its own ID on the next (`sendUnansweredAgain`), with `files`
-    /// uploaded again first, and fails as unconfirmed only if that too goes
-    /// unanswered.
-    func sendOwned(_ frame: JSON, clientId: String, files: [OutgoingAttachment] = []) {
-        if unanswered[clientId] == nil {
-            unansweredCount += 1
-            unanswered[clientId] = Unanswered(frame: frame, files: files, order: unansweredCount)
-        }
-        write(clientId)
-    }
-
-    private func write(_ clientId: String) {
-        guard let frame = unanswered[clientId]?.frame else { return }
+    /// Sends a message the owner wrote, checking a silent link first, once its chat's one before was written.
+    /// Offline, it waits for its server (`AppModel+Waiting`). Once written it is kept, and goes
+    /// again at each connection, until it is seen to have arrived.
+    func sendOwned(_ frame: JSON, clientId: String) {
         let session = session
         let topic = frame["topic"].string
         let before = lastWrite[topic]
@@ -875,43 +853,33 @@ extension AppModel {
             await before?.value
             if let self, waits(clientId, files: false) {
                 writes[clientId] = nil
-                unanswered[clientId] = nil
                 letSleep(clientId)
                 return sendWaiting()
             }
+            var aged = frame
+            if let ago = self?.state.ago(clientId: clientId), case .object(var fields) = frame {
+                fields["ago_ms"] = .number(Double(ago))
+                aged = .object(fields)
+            }
             let delivery =
-                await session?.sendChecked(frame) { [weak self] in await self?.went(clientId) } ?? .notSent
+                await session?.sendChecked(aged) { [weak self] in await self?.went(clientId, frame) } ?? .notSent
             guard let self else { return }
             writes[clientId] = nil
-            guard let entry = unanswered[clientId] else { return }
-            // Nothing left this iPhone: it waits, however long, and goes by itself.
-            if delivery == .notSent, waitForServer(clientId) {
-                // The next link may have come before this one was given up.
-                return sendWaiting()
-            }
-            switch delivery {
-            case .written:
-                return
-            case .notSent where entry.resent, .unconfirmed where entry.resent:
-                // Its first time may have reached Vendetta.
-                failLocal(clientId: clientId, message: ChatState.unconfirmed)
-            case .notSent where left != nil:
-                // It waited for a link as another computer was chosen: it waits for this one.
-                unanswered[clientId]?.due = true
-            case .notSent:
-                failLocal(clientId: clientId, message: "Offline. Not sent.")
-            case .unconfirmed:
-                // Its connection is gone: it goes once more on the next.
-                unanswered[clientId]?.due = true
-            }
+            // Its connection is gone: it goes on the next, which may have come before this one was given up.
+            guard delivery != .written else { return }
+            if waitForServer(clientId) { return sendWaiting() }
+            failLocal(clientId: clientId, message: "Offline. Not sent.")
         }
         (writes[clientId], lastWrite[topic]) = (write, write)
     }
 
-    /// Notes that a send is written to the server, the only one that knows its ID.
-    private func went(_ clientId: String) {
-        attempted(clientId)
-        change(quiet: true) { $0.wentTo(clientId: clientId) }
+    /// Notes that a send is written to the server; a page's, which did not wait, is kept from here on.
+    private func went(_ clientId: String, _ frame: JSON) {
+        change(quiet: true) { state in
+            var changes = state.keeps(clientId: clientId) ? Changes() : state.keepSend(clientId: clientId, frame: frame)
+            changes.formUnion(state.wentTo(clientId: clientId))
+            return changes
+        }
         keep(clientId)
         scheduleSave()
     }
@@ -919,37 +887,15 @@ extension AppModel {
     /// Nothing on its way to the server paired until now goes to the next one.
     private func dropUnanswered() {
         for client in Array(uploadTasks.keys) { stopUploading(client) }
-        unanswered = [:]
-        lostUploading = []
-        attempts = [:]
-        defaults.removeObject(forKey: Self.attemptsKey)
         for id in Array(unansweredRequests.keys) { settle(id, .uncertain(Self.droppedReply)) }
         for id in Array(sendWaiters.keys) { settleSend(id, .uncertain(Self.sendDropped)) }
     }
 
-    /// Sends once more, under the same IDs, what the last connection carried
-    /// and never heard answered: sends in the order they were made (their
-    /// files uploaded again first, resumed when Vendetta holds them whole),
-    /// then stops and interrupts. Each goes again once. After a day or a
-    /// new pairing the server would run what it ran already (`knownAgain`): those are not confirmed.
-    private func sendUnansweredAgain() {
+    /// Asks once more, under the same IDs, for the stops and interrupts the last connection
+    /// carried and never heard answered.
+    private func askAgain() {
         // Connected behind another computer for a moment only: what waits here waits for this one to be chosen.
         guard shown else { return }
-        left = nil
-        for (client, entry) in unanswered.filter({ $0.value.due }).sorted(by: { $0.value.order < $1.value.order }) {
-            guard knownAgain(client) else {
-                failLocal(clientId: client, message: ChatState.unconfirmed)
-                continue
-            }
-            unanswered[client]?.due = false
-            unanswered[client]?.resent = true
-            if sendsOut[client] == nil { holdAwake(client) }
-            if entry.files.isEmpty {
-                write(client)
-            } else {
-                sendAfterUploading(entry.frame, clientId: client, files: entry.files, topic: entry.frame["topic"].string)
-            }
-        }
         for (id, entry) in unansweredRequests where entry.due {
             unansweredRequests[id]?.due = false
             unansweredRequests[id]?.resent = true

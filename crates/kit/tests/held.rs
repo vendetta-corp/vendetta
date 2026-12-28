@@ -237,6 +237,24 @@ fn a_message_the_server_says_it_lost_goes_on_the_same_connection() {
     }
 }
 
+/// As after the owner stopped it, or from an earlier version: nothing here says it still goes.
+#[test]
+fn a_lost_message_this_device_does_not_keep_shows_as_not_sent() {
+    let mut chat = online();
+    let copy = json!({"id": "20000", "topic": "t1", "from": "owner", "ts": 9, "kind": "text",
+                      "format": "plain", "text": "old", "client_id": "a"});
+    chat.apply(&json!({"type": "message", "seq": 90, "message": copy}));
+    assert!(!chat.keeps("a"));
+    chat.apply(
+        &json!({"type": "lost", "sends": [{"client_id": "a", "id": "20000", "topic": "t1"}]}),
+    );
+    assert!(held(&chat).is_empty());
+    let message = of(&chat, "a");
+    assert_eq!(message.delivery, Some(Delivery::Failed));
+    assert_eq!(message.error.as_deref(), Some("Not sent"));
+    assert!(!message.may_run_twice() && message.offers_send_again());
+}
+
 #[test]
 fn one_that_may_have_arrived_waits_for_the_owner_and_then_goes_as_new() {
     let mut chat = at(true);

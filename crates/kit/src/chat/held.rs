@@ -11,6 +11,9 @@ pub const AWAY: &str = "Its chat can't be reached. It goes by itself once it can
 /// What one waits for whose earlier ones go first.
 pub const BEHIND: &str = "It goes after the ones before it.";
 
+/// Why one the server lost, of which this device keeps nothing, is the owner's to send again.
+const NOT_SENT: &str = "Not sent";
+
 /// A send to write now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Held {
@@ -121,16 +124,28 @@ impl Chat {
         Some(if ago < 0 { LONG_AGO_MS } else { ago })
     }
 
-    /// The server lost these, by client ID, and says so on a connection that goes on.
+    /// The server lost these, by client ID, before they ran, and says so on a connection that goes
+    /// on: each goes again as if never written. One this device doesn't keep shows as not sent.
     pub(super) fn lost(&mut self, sends: &[Value]) {
         for client_id in sends.iter().filter_map(|lost| lost["client_id"].as_str()) {
-            if self.keeps(client_id) {
-                self.update_local(client_id, |m| {
-                    m.due = true;
-                    m.delivery = Some(Delivery::Sending);
-                    m.went_to = vec![super::PAIRED.to_owned()];
+            let Some(kept) = self.find_send(client_id).map(Message::keeps) else {
+                continue;
+            };
+            self.update_local(client_id, |m| {
+                let unheard = matches!(m.delivery, Some(Delivery::Queued | Delivery::Delivered));
+                if !kept && !unheard {
+                    return;
+                }
+                (m.receipt, m.reason, m.cancellable) = (None, None, false);
+                (m.first_ms, m.due) = (None, kept);
+                m.went_to.clear();
+                m.delivery = Some(if kept {
+                    Delivery::Sending
+                } else {
+                    Delivery::Failed
                 });
-            }
+                m.error = (!kept).then(|| NOT_SENT.to_owned());
+            });
         }
     }
 
