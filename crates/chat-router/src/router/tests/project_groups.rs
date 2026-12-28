@@ -219,7 +219,7 @@ fn grouped_state_rejects_bogus_bindings_and_ungrouped_transports() {
     malformed.push(state);
     let mut wrong_group = bound.clone();
     wrong_group.group = Some("group-2".into());
-    for field in ["history", "notices", "update"] {
+    for field in ["history", "update"] {
         let mut state = valid.clone();
         state["projects"]
             .as_array_mut()
@@ -227,7 +227,6 @@ fn grouped_state_rejects_bogus_bindings_and_ungrouped_transports() {
             .push(json!({"project":"other","id":"group-2"}));
         state[field] = match field {
             "history" => json!([{"destination":wrong_group,"message_id":1}]),
-            "notices" => json!([{"destination":wrong_group,"chunk":0}]),
             _ => {
                 state["offset"] = json!(2);
                 json!({"destination":wrong_group,"sequence":1})

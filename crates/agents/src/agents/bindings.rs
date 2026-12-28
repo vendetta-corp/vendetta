@@ -361,7 +361,9 @@ pub fn declared_here(conversation: &str, process: &str) -> bool {
     })
 }
 
-/// Someone stopped it: it is not started again until someone starts it.
+/// Someone stopped it: it is not started again until someone starts it. A
+/// start or resume of its conversation not yet seen listed is over with it;
+/// one that has no conversation yet still has to name it.
 /// Returns the bindings this paused, which `unpause` takes back.
 pub fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
     update(|store| {
@@ -372,6 +374,9 @@ pub fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
                 && keys.iter().any(|key| !key.is_empty() && agent.names(key))
             {
                 agent.paused = true;
+                if agent.session_id.is_some() {
+                    agent.starting = None;
+                }
                 paused.push((agent.folder.clone(), agent.id.clone()));
             }
         }
@@ -870,6 +875,40 @@ mod tests {
         assert_eq!(over(&agent).as_deref(), Some("run"));
         unpause(&paused, &["talk".into(), "run".into()]).unwrap();
         assert_eq!(over(&agent), None);
+    }
+
+    /// Stopped before a listing showed the run its resume started.
+    #[test]
+    fn one_stopped_as_soon_as_it_was_resumed_is_resumed_again() {
+        vendetta_layers_testing::serve();
+        let agent = Declared {
+            folder: "/p".into(),
+            id: "resumed".into(),
+            provider: "claude".into(),
+            cwd: "/p".into(),
+            process_key: Some("first-run".into()),
+            conversation_key: Some("resumed-talk".into()),
+            session_id: Some("s".into()),
+            paused: true,
+            idle_stopped: false,
+            failed: None,
+            superseded: false,
+            untrusted: false,
+            starting: None,
+            place: None,
+            spec: Spec::default(),
+        };
+        update(|store| {
+            store.agents.push(agent);
+            Ok(())
+        })
+        .unwrap();
+        for _ in 0..2 {
+            let claim = claim_resume(&["resumed-talk"]).unwrap().unwrap();
+            settle_resume(&claim, None).unwrap();
+            assert!(claim_resume(&["resumed-talk"]).is_err(), "resumed twice");
+            assert_eq!(pause(&["resumed-talk", "second-run"]).unwrap().len(), 1);
+        }
     }
 
     #[test]

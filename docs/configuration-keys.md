@@ -17,7 +17,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[auto_delete] projects` | list of string | `[]` | yes | Regexes over project names; empty means every project. |
 | `[auto_delete] skip_projects` | list of string | `[]` | yes | Regexes over project names; a match is never auto-deleted. |
 | `[claude]` | table |  | some | Where targets' Claude login comes from by default. |
-| `[claude] login` | `"own"`, `"coordinator"`, `"auto"` | `"auto"` | yes | `auto`: the coordinator's while joined to one that runs it, else this worker's own; `own` or `coordinator` always. |
+| `[claude] login` | `"own"`, `"coordinator"`, `"auto"` | `"auto"` | yes | `auto`: the coordinator's while joined to one that runs it, else this worker's own, which its own agents also take where the coordinator has no such login; `own` or `coordinator` always. |
 | `[coordinator]` | table |  |  | The coordinator this worker joined; `vendetta coordinator join` writes it. Without it, the worker works alone. |
 | `[coordinator] url` | string |  |  | The coordinator's address, as `vendetta coordinator join` wrote it. |
 | `[deploy]` | table |  |  | Deploy round settings: checkout, hosts, roles, probes, TestFlight, and people updates. `scripts/deploy/` reads it, the worker does not. |

@@ -157,6 +157,7 @@ impl Plugin for Codex {
                 }),
                 shared_server: Some(SharedServer {
                     session_variable: THREAD_VARIABLE.into(),
+                    recorded: false,
                 }),
                 ..Detect::default()
             },

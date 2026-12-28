@@ -7,7 +7,7 @@ import { displayName, key as chatKey, quote } from "../kit/chatState";
 import { type Mention, insertMention, mentionRefs, noteWarning, peopleNamed, photoRefs, photoRemoved, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import type { NotePerson } from "../kit/wire";
-import { permissionModeLabel } from "../kit/rust";
+import { contextFigure, contextLabel, permissionModeLabel } from "../kit/rust";
 import { sharedNames } from "../kit/sharing";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { type Outgoing, type ProgressReply, type ReplyTarget, store, useApp } from "../model/store";
@@ -27,25 +27,32 @@ import { QuickVoiceNote, RecordingBar, VoiceButton, VoiceModeButton } from "./co
 
 export { AttachmentTray, QuickVoiceNote, RecordingBar, VoiceButton, attachAll, prepareFiles };
 
-/** What the next turn runs on, and how full the agent's context is: each opens Usage. */
-function ComposerFacts({ topic, running, onUsage }: { topic: string; running: boolean; onUsage: () => void }) {
+/** What the next turn runs on, which opens Usage, and how full the agent's context is, which opens its details. */
+function ComposerFacts({ topic, running, onUsage, onDetails }: { topic: string; running: boolean; onUsage: () => void; onDetails: () => void }) {
   const facts = useAgentFacts(topic, running);
   const mode = useApp((s) => s.state.topics[topic]?.permissionMode);
   if (!facts?.supported) return null;
   const percent = facts.context?.window ? percentOf(facts.context.used, facts.context.window) : undefined;
-  const setting = [facts.model && (facts.model.name || facts.model.id), facts.model?.effort].filter(Boolean).join(" · ");
-  const asks = mode && permissionModeLabel(mode);
+  const setting = [
+    { part: "model", text: facts.model && (facts.model.name || facts.model.id) },
+    { part: "effort", text: facts.model?.effort },
+    { part: "mode", text: mode && permissionModeLabel(mode) },
+  ].filter(({ text }) => text);
   return (
     <>
-      {(setting || asks) && (
+      {setting.length > 0 && (
         <button type="button" className="composer__setting" onClick={onUsage} title="Model, effort and permission mode: change them in Usage">
-          {setting}
-          {asks && (setting ? <span className="composer__mode">{` · ${asks}`}</span> : asks)}
+          {setting.map(({ part, text }, i) => (
+            <span key={part} className={`composer__${part}`}>
+              {i > 0 && " · "}
+              {text}
+            </span>
+          ))}
         </button>
       )}
       {percent !== undefined && (
-        <button type="button" className="composer__setting composer__context num" data-fill={fill(percent)} onClick={onUsage} title={contextLine(facts.context)} aria-label={`Context ${percent}% used`}>
-          {percent}% context
+        <button type="button" className="composer__setting composer__context num" data-fill={fill(percent)} onClick={onDetails} title={contextLine(facts.context)} aria-label={contextLabel(percent)}>
+          {contextFigure(percent)}
         </button>
       )}
     </>
@@ -62,6 +69,7 @@ export function Composer({
   pending,
   clearPending,
   onUsage,
+  onDetails,
 }: {
   topic?: string;
   replyTo?: Message;
@@ -74,8 +82,10 @@ export function Composer({
   queuing?: boolean;
   pending: Outgoing[];
   clearPending: () => void;
-  /** Its chips and context ring open Usage, where the model and effort change. */
+  /** Its model and effort open Usage, where they change. */
   onUsage?: () => void;
+  /** How full its context is opens the agent's details, as Details in the chat's menu does. */
+  onDetails?: () => void;
 }) {
   const [text, setText] = useState(() => store.draft(topic));
   const [attachments, setAttachments] = useState<Outgoing[]>([]);
@@ -496,7 +506,7 @@ export function Composer({
       <div className={cx("composer__row", running && "is-running")}>
         {/* Starting: photos, files, and voice wait until it is ready, as on iOS. */}
         {!queuing && !recording && <Button variant="ghost" size="sm" label="Attach" icon={<Plus size={17} />} onClick={attachMenu.fromButton} className="composer__attach" />}
-        {topic && onUsage && !recording && !noting && <ComposerFacts topic={topic} running={running} onUsage={onUsage} />}
+        {topic && onUsage && !recording && !noting && <ComposerFacts topic={topic} running={running} onUsage={onUsage} onDetails={onDetails ?? onUsage} />}
         <span className="composer__gap" />
         {/* While Alt is held over an empty box: the key that reaches it from outside, or Esc that leaves it once inside. */}
         {!recording && !text && !expanded && hintsShown && (

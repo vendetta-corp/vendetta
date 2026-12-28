@@ -102,14 +102,15 @@ pub fn objects(value: &Value, list: &str) -> Vec<Value> {
 }
 
 /// The entries of worker `id`'s `list` that have a number, each with one that
-/// meets no other worker's.
-pub fn numbered(id: &str, list: &str, result: &Value) -> Vec<Value> {
+/// meets no other worker's: its own number when `plain`, which one worker's may
+/// have, as the numbers phones hold.
+pub fn numbered(id: &str, list: &str, result: &Value, plain: bool) -> Vec<Value> {
     let mut added = Vec::new();
     for mut entry in result[list].as_array().cloned().unwrap_or_default() {
         let Some(own) = entry["id"].as_u64() else {
             continue;
         };
-        entry["id"] = json!(alert_id(id, own));
+        entry["id"] = json!(if plain { own } else { alert_id(id, own) });
         entry["worker"] = json!(id);
         added.push(entry);
     }
@@ -117,13 +118,14 @@ pub fn numbered(id: &str, list: &str, result: &Value) -> Vec<Value> {
 }
 
 /// Worker `id`'s Live Activities: an agent's named by its wrapped conversation,
-/// any other's by its worker too.
-pub fn activities(id: &str, result: &Value) -> Vec<Value> {
+/// any other's by its worker too, unless `plain` as [`numbered`]'s.
+pub fn activities(id: &str, result: &Value, plain: bool) -> Vec<Value> {
     let mut added = Vec::new();
     for mut activity in objects(result, "activities") {
         let own = text(&activity, "id").to_owned();
         activity["id"] = json!(match activity["conversation_key"].as_str() {
             Some(key) if own.starts_with("agent:") => format!("agent:{key}"),
+            _ if plain => own,
             _ => format!("{own}:{id}"),
         });
         activity["worker"] = json!(id);

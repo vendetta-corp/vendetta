@@ -76,17 +76,12 @@ fn a_restart_settles_an_earlier_delivery_where_chats_live_in_memory() {
     router.tick().unwrap();
     assert!(router.state.topics[0].pending.is_some());
     let destination = router.state.topics[0].destination.clone().unwrap();
-    router.state.notices.push(NoticeIntent {
-        destination: destination.clone(),
-        chunk: 0,
-    });
     router.persist().unwrap();
     drop(router);
     let mut resumed = reopen(&directory, &harness);
     resumed.tick().unwrap();
     assert!(resumed.state.topics[0].pending.is_none());
     assert_eq!(harness.lock().lacking, [destination]);
-    assert!(resumed.state.notices.is_empty());
     assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
     assert_eq!(resumed.state.topics[0].cursor.as_deref(), Some("finished"));
 }
@@ -298,7 +293,6 @@ fn rate_limited_reply_waits_then_sends_without_uncertainty() {
         replies(&harness),
         ["first", "refused", "remainder", "NEXT REPLY"]
     );
-    assert!(router.state.notices.is_empty());
     assert_eq!(router.state.topics[0].cursor.as_deref(), Some("finished"));
 }
 
@@ -327,7 +321,6 @@ fn reply_a_stop_left_unsent_is_sent_once_by_the_next_run() {
             replies(&harness),
             ["first", "refused", "remainder", "NEXT REPLY"]
         );
-        assert!(resumed.state.notices.is_empty());
     }
 }
 

@@ -146,6 +146,24 @@ def main() -> None:
         assert "going back is free" in said and "1 `kept` marks of stops or deletions under way: Boat (1)" in said, said
         run()
         assert own.read_bytes() == ending(b"")
+        # What asked something and may not have arrived is asked anew: nothing counts it as told.
+        def asking(told):
+            value = json.loads(chats())
+            first, second = value["topics"]
+            first.update(state="approval" if told else None, question_id="q" if told else None, question_pending=told, dialog={"id": "d"})
+            second.update(state="approval", question_id="q", question_pending=True, **({"dialog": {"id": "d"}} if told else {}))
+            if told:
+                asks = (("question", "t0", "q"), ("approval", "t0", ""), ("dialog", "t1", "d"), ("approval", "t1", "a"), ("secret", "t1", "r"))
+                value["unseen"] = [{"ask": ask, "destination": place(thread), "id": one, "tries": 0} for ask, thread, one in asks]
+            return compact(value)
+        for path in (own, ann, edge):
+            write(path, asking(True))
+        said = run("--look")
+        assert "going back is free" in said and "5 marks of what asked something and may not have arrived (it is asked anew): Boat (3), Groceries – März (2)" in said, said
+        run()
+        assert [path.read_bytes() for path in (own, ann, edge)] == [asking(False)] * 3
+        write(edge, chats())
+        write(ann, chats())
         write(own, carded(False))
         # Updates for a manager elsewhere are counted, on going back too, and left there.
         updates = state / "vendetta/updates.json"

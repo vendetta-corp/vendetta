@@ -82,6 +82,8 @@ pub(crate) fn control_described(error: &anyhow::Error) -> Option<String> {
 }
 #[path = "../notes.rs"]
 mod notes;
+#[path = "../notices.rs"]
+mod notices;
 #[path = "../person_notes.rs"]
 mod person_notes;
 #[cfg(feature = "testing")]
@@ -172,7 +174,7 @@ use reply_media::{fingerprint, reply_images};
 use state::{Stamp, bounded, private_directory, private_file, valid_destination};
 pub use state::{State, StateFile};
 pub use types::{
-    Agent, DashboardPage, Message, NoticeIntent, Pending, RenameIntent, StatusCache, StatusControl,
+    Agent, DashboardPage, Message, Pending, RenameIntent, StatusCache, StatusControl,
     StatusReceipt, Topic,
 };
 use types::{
@@ -459,7 +461,7 @@ pub struct Router {
     owed_answers: HashMap<String, std::sync::mpsc::Receiver<owed::Answer>>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
     observed: events::Observed,
-    /// When each uncertain fence or notice intent was first seen.
+    /// When each uncertain fence was first seen.
     fence_seen: HashMap<String, Instant>,
     alerts: alerts::Alerts,
     secrets: secrets::Secrets,
@@ -503,6 +505,7 @@ impl Router {
             history: Vec::new(),
             update: None,
             notices: Vec::new(),
+            unseen: Vec::new(),
             topics: Vec::new(),
             projects: Vec::new(),
             dashboard: Vec::new(),
@@ -994,13 +997,6 @@ impl Router {
         self.heard(name, args, timeout)
     }
 
-    fn notice_pending(&self, destination: &Destination) -> bool {
-        self.state
-            .notices
-            .iter()
-            .any(|notice| &notice.destination == destination)
-    }
-
     /// `send` of `agent`'s approval, which only the owner answers: a team
     /// member's sounds even in its muted chat (owner, 2026-11-18). An agent
     /// the owner muted alone stays silent.
@@ -1014,87 +1010,6 @@ impl Router {
         let result = send(self);
         self.transport.unrecorded().set_alerting(false);
         result
-    }
-
-    fn notice(&mut self, destination: &Destination, text: &str) -> Result<()> {
-        if let Some((refused, message_id)) = &self.refused
-            && refused == destination
-        {
-            let message_id = message_id.clone();
-            self.active()?;
-            // Best effort, as the outcome it explains: never a notice instead.
-            let _ = self
-                .effect()?
-                .explain_rejection(destination, &message_id, text);
-            return Ok(());
-        }
-        let parts = self.transport.render(text, Format::Plain)?;
-        self.notice_parts(destination, &parts)
-    }
-
-    /// A notice that only reports the agent's state, left out where the
-    /// client shows that state itself.
-    fn status_notice(&mut self, destination: &Destination, text: &str) -> Result<()> {
-        if !self.transport.capabilities().shows_status_notices {
-            return Ok(());
-        }
-        self.notice(destination, text)
-    }
-
-    fn notice_parts(&mut self, destination: &Destination, parts: &[super::Rendered]) -> Result<()> {
-        let footer = self
-            .lists_tasks(destination)
-            .then(|| self.personal_footer());
-        let extra = footer
-            .as_ref()
-            .map(|footer| self.transport.render_styled(footer))
-            .transpose()?
-            .unwrap_or_default();
-        ensure!(
-            !self.notice_pending(destination) && self.state.notices.len() <= MAX_TOPICS,
-            "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
-        );
-        for (chunk, part) in parts.iter().chain(&extra).enumerate() {
-            let menu_topic = if part.payload.get("reply_markup").is_some() {
-                let index = self
-                    .state
-                    .topics
-                    .iter()
-                    .position(|topic| topic.destination.as_ref() == Some(destination))
-                    .context("Question menu destination is unbound")?;
-                ensure!(
-                    self.state.topics[index].question_menus.len() < MAX_QUESTION_MENUS,
-                    "Too many outstanding question menus"
-                );
-                Some(index)
-            } else {
-                None
-            };
-            self.active()?;
-            self.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk,
-            });
-            self.save()?;
-            self.active()?;
-            if let Some(index) = menu_topic {
-                let id = self
-                    .delivery()?
-                    .send_tracked(destination, part)
-                    .map_err(|_| anyhow::anyhow!("Question menu send outcome is uncertain"))?;
-                ensure!(bounded(&id, 256), "Invalid question menu receipt");
-                self.state.topics[index].question_menus.push(id);
-            } else {
-                self.delivery()?.send(destination, part).map_err(|_| {
-                    anyhow::anyhow!(
-                        "Messaging notice outcome is uncertain; it will not be replayed"
-                    )
-                })?;
-            }
-            self.state.notices.pop();
-            self.save()?;
-        }
-        Ok(())
     }
 }
 

@@ -535,9 +535,6 @@ impl Router {
     /// effort: Progress is display only, and a failed post is not retried.
     fn post_progress(&mut self, index: usize, key: &str, posted: Posted) -> Option<String> {
         let destination = self.state.topics[index].destination.clone()?;
-        if self.notice_pending(&destination) {
-            return None;
-        }
         let rendered = match &posted {
             Posted::Card(progress) => {
                 let markdown = self.card_markdown(progress);
@@ -611,7 +608,7 @@ impl Router {
     /// Master's chat, the personal tasks.
     pub(super) fn progress_command(&mut self, destination: &Destination) -> Result<()> {
         if self.personal_destination(destination) {
-            return self.notice_parts(destination, &[]);
+            return self.notice_parts(destination, &[]).map(|_| ());
         }
         let index = self.state.topics.iter().position(|topic| {
             topic.destination.as_ref() == Some(destination)
@@ -645,7 +642,7 @@ impl Router {
         let parts =
             self.transport
                 .render_progress_card(&progress, &card_text(&progress), &markdown)?;
-        self.notice_parts(destination, &parts)
+        self.notice_parts(destination, &parts).map(|_| ())
     }
 
     /// The plan the chat shows, numbered: what `/progress` sends and an item

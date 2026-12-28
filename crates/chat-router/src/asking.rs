@@ -1,5 +1,6 @@
 //! What an agent asks: todos, structured questions and their menus, and approvals with their buttons.
 
+use super::notices::{Ask, OLDER, marked};
 use super::waiting::Block;
 use super::*;
 use crate::app_wire::{Answerable, UnanswerableReason as Why, unanswerable_notice};
@@ -285,20 +286,27 @@ impl Router {
             .context("Question is no longer active")?;
         let (text, markup) = draft.render()?;
         let call = draft.call.clone();
+        let id = draft.nonce().to_owned();
         self.unannounced.remove(key);
         let card = if self.transport.capabilities().question_cards {
             Some(serde_json::to_value(draft.card()?)?)
         } else {
             None
         };
-        let mut parts = self.transport.render(&text, Format::Question)?;
+        let again = self.asking(Ask::Question, destination, &id)?;
+        let mut parts = self
+            .transport
+            .render(&marked(&text, again), Format::Question)?;
         let last = parts.last_mut().context("Question has no visible text")?;
         last.payload["reply_markup"] = markup;
         if let Some(card) = card {
             last.payload["question"] = card;
             last.payload["call"] = json!(call);
         }
-        self.notice_parts(destination, &parts)
+        if self.notice_parts(destination, &parts)? {
+            self.seen(Ask::Question, destination, &id)?;
+        }
+        Ok(())
     }
 
     /// After input refused because a question is open, its card again, so
@@ -447,10 +455,15 @@ impl Router {
                 .unwrap_or(false),
             None => false,
         };
-        let drop = if cancels {
+        let ends = waiting::stop_ends(agent);
+        let drop = if cancels && ends {
             "Cancel on a message drops it; /stop drops all that waits and ends the agent"
-        } else if self.transport.capabilities().owner_chat {
+        } else if cancels {
+            "Cancel on a message drops it; /stop drops all that waits"
+        } else if self.transport.capabilities().owner_chat && ends {
             "/stop drops what waits and ends the agent"
+        } else if self.transport.capabilities().owner_chat {
+            "/stop drops what waits"
         } else {
             "/stop, once the agent is idle, drops what waits"
         };
@@ -682,8 +695,8 @@ impl Router {
         if message.is_some_and(|message| self.shows_held(&destination, &message)) {
             return Ok(());
         }
-        let owner_chat = self.transport.capabilities().owner_chat;
-        self.notice(&destination, &waiting::wait_line(&why, count, owner_chat))
+        let ends = self.transport.capabilities().owner_chat && waiting::stop_ends(agent);
+        self.notice(&destination, &waiting::wait_line(&why, count, ends))
     }
 
     /// Shows on `update`, held for `key`, what it waits for.
@@ -851,6 +864,14 @@ impl Router {
         let resolved = id.is_none()
             && (self.state.topics[index].question_id.is_some() || self.answered.contains(key));
         let changed = self.state.topics[index].question_id != id;
+        let destination = self.state.topics[index].destination.clone();
+        // Empty where the chat is only told that the agent asks.
+        let asked = id.clone().unwrap_or_default();
+        let mut again = false;
+        if let Some(destination) = &destination {
+            self.still_open(Ask::Question, destination, |open| pending && open == asked)?;
+            again = self.due_again(Ask::Question, destination, &asked);
+        }
         let pending_changed = self.state.topics[index].question_pending != pending;
         if changed {
             self.clear_question_menus(index)?;
@@ -890,12 +911,9 @@ impl Router {
         let announce = announce
             && pending
             && !resolved
-            && (changed || pending_changed || self.unannounced.remove(key));
+            && (changed || pending_changed || again || self.unannounced.remove(key));
         if announce {
-            let destination = self.state.topics[index]
-                .destination
-                .clone()
-                .context("Unbound question topic")?;
+            let destination = destination.context("Unbound question topic")?;
             if self.questions.contains_key(key) {
                 self.young_dialogs.remove(key);
                 self.show_question(key, &destination)?;
@@ -903,7 +921,14 @@ impl Router {
                 self.unannounced.insert(key.clone());
             } else {
                 self.young_dialogs.remove(key);
-                self.status_notice(&destination, "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.")?;
+                let again = self.asking(Ask::Question, &destination, "")?;
+                let text = marked(
+                    "Agent has a structured question. This provider/session has no active native question bridge; answer in its terminal. Ordinary messages and photos will not be typed into the dialog.",
+                    again,
+                );
+                if self.status_notice(&destination, &text)? {
+                    self.seen(Ask::Question, &destination, "")?;
+                }
             }
         }
         Ok(pending)
@@ -926,30 +951,17 @@ impl Router {
         &mut self,
         destination: &Destination,
         text: &str,
-    ) -> Result<String> {
+    ) -> Result<Option<String>> {
         // Send the complete projection first, retaining the native force-reply prompt
         // as the final message so replies still bind to the exact question.
         if self.personal_destination(destination) {
             self.notice_parts(destination, &[])?;
         }
-        ensure!(
-            !self.notice_pending(destination),
-            "A question prompt delivery is uncertain"
-        );
-        self.state.notices.push(NoticeIntent {
-            destination: destination.clone(),
-            chunk: 0,
-        });
-        self.save()?;
-        self.active()?;
-        let id = self
-            .effect()?
-            .request_reply(destination, text)
-            .map_err(|_| anyhow::anyhow!("Question reply prompt outcome is uncertain"))?;
-        ensure!(bounded(&id, 128), "Invalid question reply prompt receipt");
-        self.state.notices.pop();
-        self.save()?;
-        Ok(id)
+        self.say(destination, |transport| {
+            let id = transport.request_reply(destination, text)?;
+            ensure!(bounded(&id, 128), "Invalid question reply prompt receipt");
+            Ok(id)
+        })
     }
 
     /// Shows each permission dialog the agent has open, its subagents' too,
@@ -969,13 +981,17 @@ impl Router {
         } else {
             Vec::new()
         };
-        if open.is_empty() && self.state.topics[index].approvals.is_empty() {
-            return Ok(false);
-        }
         let destination = self.state.topics[index]
             .destination
             .clone()
             .context("Unbound approval topic")?;
+        self.still_open(Ask::Approval, &destination, |id| {
+            // Without an id it is told of, while no card can show it.
+            open.iter().any(|open| open.id == id) || (id.is_empty() && open.is_empty())
+        })?;
+        if open.is_empty() && self.state.topics[index].approvals.is_empty() {
+            return Ok(false);
+        }
         let (kept, closed): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.state.topics[index].approvals)
                 .into_iter()
@@ -1012,7 +1028,8 @@ impl Router {
                 None => self.show_approval(index, agent, &destination, open)?,
             }
         }
-        Ok(!self.state.topics[index].approvals.is_empty())
+        // One that may not have arrived is shown again as a card, not told.
+        Ok(!open.is_empty())
     }
 
     /// Sends the card of `open`, and remembers its buttons.
@@ -1023,44 +1040,35 @@ impl Router {
         destination: &Destination,
         open: &vendetta_protocol::relayed::Approval,
     ) -> Result<()> {
-        ensure!(
-            !self.notice_pending(destination),
-            "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
-        );
-        let (token, parts) = self.approval_parts(open)?;
-        let count = parts.len();
-        for (chunk, part) in parts.iter().enumerate() {
-            self.active()?;
-            self.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk,
-            });
-            self.save()?;
-            self.active()?;
-            if chunk + 1 == count {
-                let message = self
-                    .approval_send(agent, |router| {
-                        router.delivery()?.send_tracked(destination, part)
-                    })
-                    .map_err(|_| anyhow::anyhow!("Approval send outcome is uncertain"))?;
-                ensure!(bounded(&message, 256), "Invalid approval receipt");
-                self.state.topics[index].approvals.push(ApprovalMenu {
-                    id: open.id.clone(),
-                    process_key: agent.process_key.clone(),
-                    message,
-                    token: token.clone(),
-                    terminal: open.terminal,
-                });
-            } else {
-                self.approval_send(agent, |router| router.delivery()?.send(destination, part))
-                    .map_err(|_| {
-                        anyhow::anyhow!(
-                            "Messaging notice outcome is uncertain; it will not be replayed"
-                        )
-                    })?;
-            }
-            self.state.notices.pop();
-            self.save()?;
+        if self.waits_again(Ask::Approval, destination, &open.id)
+            && !self.due_again(Ask::Approval, destination, &open.id)
+        {
+            return Ok(());
+        }
+        let again = self.asking(Ask::Approval, destination, &open.id)?;
+        let (token, parts) = self.approval_parts(open, again)?;
+        let Some(message) =
+            self.approval_send(agent, |router| router.say_card(destination, &parts))?
+        else {
+            return Ok(());
+        };
+        self.state.topics[index].approvals.push(ApprovalMenu {
+            id: open.id.clone(),
+            process_key: agent.process_key.clone(),
+            message,
+            token,
+            terminal: open.terminal,
+        });
+        self.seen(Ask::Approval, destination, &open.id)?;
+        self.save()
+    }
+
+    /// Tells the chat of an approval only the agent's terminal answers.
+    pub(super) fn tell_approval(&mut self, agent: &Agent, destination: &Destination) -> Result<()> {
+        let again = self.asking(Ask::Approval, destination, "")?;
+        let text = marked(status(AgentState::Approval), again);
+        if self.approval_send(agent, |router| router.tell(destination, &text))? {
+            self.seen(Ask::Approval, destination, "")?;
         }
         Ok(())
     }
@@ -1070,12 +1078,14 @@ impl Router {
     fn approval_parts(
         &self,
         open: &vendetta_protocol::relayed::Approval,
+        again: bool,
     ) -> Result<(String, Vec<crate::transport::Rendered>)> {
         let token: String = crate::random_bytes::<16>()?
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        let mut parts = self.transport.render(&approval_text(open), Format::Plain)?;
+        let text = marked(&approval_text(open), again);
+        let mut parts = self.transport.render(&text, Format::Plain)?;
         let last = parts.last_mut().context("Approval has no visible text")?;
         last.payload["approval"] = serde_json::to_value(open.card())?;
         last.payload["call"] = json!(open.call);
@@ -1109,7 +1119,7 @@ impl Router {
             .destination
             .clone()
             .context("Unbound approval topic")?;
-        let (token, parts) = self.approval_parts(open)?;
+        let (token, parts) = self.approval_parts(open, false)?;
         let menu = &mut self.state.topics[index].approvals[at];
         menu.token = token;
         menu.terminal = open.terminal;
@@ -1120,10 +1130,10 @@ impl Router {
         Ok(())
     }
 
-    /// Tells the chat, once, of a dialog the agent waits on in its terminal
-    /// that no one can answer from here (its harness's own confirmations, an
-    /// MCP server's request): what it asks and its choices. Recorded before
-    /// it is sent, so it is never told twice.
+    /// Tells the chat of a dialog the agent waits on in its terminal that no
+    /// one can answer from here (its harness's own confirmations, an MCP
+    /// server's request): what it asks and its choices. Recorded before it is
+    /// sent, and told again only where that may not have arrived.
     pub(super) fn sync_dialog(&mut self, index: usize, agent: &Agent) -> Result<()> {
         let key = agent.conversation_key.clone();
         if agent.state != AgentState::Input || agent.question_pending {
@@ -1164,6 +1174,9 @@ impl Router {
         }
         let Some(open) = open else {
             self.young_dialogs.remove(&key);
+            if let Some(destination) = self.state.topics[index].destination.clone() {
+                self.still_open(Ask::Dialog, &destination, |_| false)?;
+            }
             return Ok(());
         };
         // One the owner answers here is its question card instead; one they
@@ -1198,23 +1211,23 @@ impl Router {
             }
         }
         self.young_dialogs.remove(&key);
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Unbound dialog topic")?;
         if self.state.topics[index]
             .dialog
             .as_ref()
             .is_some_and(|told| told.id == open.id && told.process_key == agent.process_key)
         {
-            return Ok(());
+            if !self.due_again(Ask::Dialog, &destination, &open.id) {
+                return Ok(());
+            }
+        } else {
+            // Another id is not another dialog: what the screen offers is part of it.
+            self.settle_dialog(index, vendetta_protocol::Dialog::moved_text)?;
         }
-        // Another id is not another dialog: what the screen offers is part of it.
-        self.settle_dialog(index, vendetta_protocol::Dialog::moved_text)?;
-        let destination = self.state.topics[index]
-            .destination
-            .clone()
-            .context("Unbound dialog topic")?;
-        ensure!(
-            !self.notice_pending(&destination),
-            "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
-        );
+        let again = self.asking(Ask::Dialog, &destination, &open.id)?;
         self.state.topics[index].dialog = Some(DialogNotice {
             id: open.id.clone(),
             process_key: agent.process_key.clone(),
@@ -1222,38 +1235,26 @@ impl Router {
         });
         self.save()?;
         let name = self.harnesses().name(agent.provider.as_str());
-        let parts = self.transport.render(&open.text(&name), Format::Plain)?;
-        for (chunk, part) in parts.iter().enumerate() {
-            self.active()?;
-            self.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk,
-            });
-            self.save()?;
-            self.active()?;
-            let message = self
-                .delivery()?
-                .send_tracked(&destination, part)
-                .map_err(|_| {
-                    anyhow::anyhow!(
-                        "Messaging notice outcome is uncertain; it will not be replayed"
-                    )
-                })?;
-            ensure!(bounded(&message, 256), "Invalid dialog notice receipt");
-            // The last part says to answer it there: the one closing edits.
-            if let Some(told) = &mut self.state.topics[index].dialog {
-                told.message = Some(message);
-            }
-            self.state.notices.pop();
-            self.save()?;
+        let text = marked(&open.text(&name), again);
+        let parts = self.transport.render(&text, Format::Plain)?;
+        // The last part says to answer it there: the one closing edits.
+        let Some(message) = self.say_card(&destination, &parts)? else {
+            return Ok(());
+        };
+        if let Some(told) = &mut self.state.topics[index].dialog {
+            told.message = Some(message);
         }
-        Ok(())
+        self.seen(Ask::Dialog, &destination, &open.id)?;
+        self.save()
     }
 
     /// The dialog the chat was told of closed, or is told below its notice
     /// now: `text` says which in place of asking for the terminal. Forgotten
     /// before the edit, which is never retried.
     fn settle_dialog(&mut self, index: usize, text: fn(&str) -> String) -> Result<()> {
+        if let Some(destination) = self.state.topics[index].destination.clone() {
+            self.still_open(Ask::Dialog, &destination, |_| false)?;
+        }
         let Some(told) = self.state.topics[index].dialog.take() else {
             return Ok(());
         };
@@ -1306,9 +1307,21 @@ impl Router {
                 Some((index, menus.position(|menu| menu.token == token)?))
             });
         let Some((index, at)) = pressed else {
-            // Settled already, perhaps by an edit whose outcome is unknown,
-            // which is never replayed.
-            self.callback_refusal(update, "This approval is no longer open. Nothing was sent.");
+            // An older card, or one settled already, perhaps by an edit whose
+            // outcome is unknown, which is never replayed.
+            let shown = self.state.topics.iter().any(|topic| {
+                topic.destination.as_ref() == Some(&update.destination)
+                    && !topic.approvals.is_empty()
+            });
+            let again = self.any_unseen(Ask::Approval, &update.destination);
+            self.callback_refusal(
+                update,
+                if shown || again {
+                    OLDER
+                } else {
+                    "This approval is no longer open. Nothing was sent."
+                },
+            );
             return Ok(());
         };
         let key = self.state.topics[index].conversation_key.clone();
@@ -1485,6 +1498,15 @@ impl Router {
             return Ok(true);
         }
         let nonce = draft.nonce().to_owned();
+        let menus = &self.state.topics[index].question_menus;
+        if let Some(callback) = &update.callback
+            && !menus.is_empty()
+            && !menus.contains(&callback.message_id)
+        {
+            self.refuse_input(update, Refusal::InvalidAnswer)?;
+            self.callback_refusal(update, OLDER);
+            return Ok(true);
+        }
         let action = if let Some(callback) = &update.callback {
             draft.callback(&callback.data)
         } else if update.reply_to.is_some() {
@@ -1534,6 +1556,10 @@ impl Router {
                 .push(callback.message_id.clone());
             self.save()?;
         }
+        if update.callback.is_some() {
+            // The card pressed did arrive.
+            self.seen(Ask::Question, &update.destination, &nonce)?;
+        }
         match action {
             Action::Selected(text) => self.callback_notice(update, &text),
             Action::Render => {
@@ -1567,7 +1593,11 @@ impl Router {
                     menu.clone()
                 } else {
                     self.callback_notice(update, "Reply to the new question prompt.");
-                    self.request_reply(&update.destination, &text)?
+                    match self.request_reply(&update.destination, &text)? {
+                        Some(id) => id,
+                        // What they write goes the same way as a reply to the menu.
+                        None => menu.clone(),
+                    }
                 };
                 self.questions
                     .get_mut(key)
@@ -1700,7 +1730,7 @@ impl Router {
             last.payload["answered"] = serde_json::to_value(answered)?;
             last.payload["call"] = json!(call);
         }
-        self.notice_parts(&update.destination, &parts)
+        self.notice_parts(&update.destination, &parts).map(|_| ())
     }
 
     /// The owner's answer to a dialog its card showed: the worker types it

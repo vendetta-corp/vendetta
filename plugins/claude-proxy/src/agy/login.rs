@@ -17,7 +17,7 @@ use std::{
 };
 use vendetta_protocol_rt::child::LastingChild;
 
-pub use crate::token::{Refresh, now_ms};
+pub use crate::token::{Kept, Refresh, now_ms};
 
 /// Refreshed once within this much of the expiry: Google's tokens last an
 /// hour, and agy refreshes one only within five minutes of it.
@@ -105,7 +105,7 @@ pub fn rfc3339_ms(text: &str) -> Option<u64> {
 
 /// The login in agy's JSON: the access token and its expiry. Its refresh
 /// token and email are never read into a value.
-pub fn parse(bytes: &[u8]) -> Option<Token> {
+pub fn parse(bytes: &[u8]) -> Kept<Token> {
     #[derive(serde::Deserialize)]
     struct Stored {
         token: Option<Inner>,
@@ -115,53 +115,67 @@ pub fn parse(bytes: &[u8]) -> Option<Token> {
         access_token: Option<String>,
         expiry: Option<String>,
     }
-    let inner = serde_json::from_slice::<Stored>(bytes).ok()?.token?;
-    let access = inner.access_token.filter(|access| {
-        !access.is_empty() && access.len() <= 16384 && access.bytes().all(|b| b.is_ascii_graphic())
-    })?;
-    Some(Token {
-        expires_ms: inner.expiry.as_deref().and_then(rfc3339_ms),
-        access,
-    })
+    let Ok(stored) = serde_json::from_slice::<Stored>(bytes) else {
+        return Kept::Unread;
+    };
+    let Some(inner) = stored.token else {
+        return Kept::None;
+    };
+    match inner.access_token {
+        Some(access) if access.is_empty() => Kept::None,
+        None => Kept::None,
+        Some(access) if access.len() <= 16384 && access.bytes().all(|b| b.is_ascii_graphic()) => {
+            Kept::Login(Token {
+                expires_ms: inner.expiry.as_deref().and_then(rfc3339_ms),
+                access,
+            })
+        }
+        Some(_) => Kept::Unread,
+    }
 }
 
-/// The keyring item's secret, read with `secret-tool lookup`, bounded.
-fn read_keyring(secret_tool: &Path) -> Option<Vec<u8>> {
+/// The login in the keyring's item, read with `secret-tool lookup`, bounded.
+/// It says the same of no item as of a keyring that stayed locked: not known.
+fn read_keyring(secret_tool: &Path) -> Kept<Token> {
     let mut command = Command::new(secret_tool);
     command.arg("lookup");
     for (key, value) in KEYRING {
         command.args([key, value]);
     }
-    read_secret(&mut command)
+    read_secret(&mut command).map_or(Kept::Unread, |bytes| parse(&bytes))
 }
 
-/// What `command`, a keyring's own tool, prints, if it succeeds in time.
-pub(crate) fn read_secret(command: &mut Command) -> Option<Vec<u8>> {
+/// What `command`, a keyring's own tool, prints, if it succeeds in time; else
+/// what it exited with, if it did.
+pub(crate) fn read_secret(command: &mut Command) -> Result<Vec<u8>, Option<i32>> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
+        .map_err(|_| None)?;
+    let mut stdout = child.stdout.take().ok_or(None)?;
     let reader = thread::spawn(move || {
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut stdout, &mut bytes).map(|_| bytes)
     });
     let deadline = Instant::now() + KEYRING_READ;
-    let done = loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
+            Ok(Some(status)) => break Some(status),
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break false;
+                break None;
             }
         }
     };
-    let bytes = reader.join().ok()?.ok()?;
-    done.then_some(bytes)
+    let bytes = reader.join();
+    match status {
+        Some(status) if status.success() => bytes.ok().and_then(Result::ok).ok_or(None),
+        status => Err(status.and_then(|status| status.code())),
+    }
 }
 
 #[derive(Default)]
@@ -169,7 +183,7 @@ struct Read {
     /// A file's identity, or when the keyring was read.
     key: Option<(u64, i64, i64, u64)>,
     at: Option<Instant>,
-    token: Option<Token>,
+    token: Kept<Token>,
 }
 
 #[derive(Default)]
@@ -211,18 +225,18 @@ impl Login {
                     return;
                 }
                 read.key = key;
-                read.token = key
-                    .and_then(|_| std::fs::read(path).ok())
-                    .and_then(|bytes| parse(&bytes));
+                read.token = Kept::in_file(path, parse);
             }
             Source::Keyring(secret_tool) | Source::Either(secret_tool, _) => {
                 if !force && read.at.is_some_and(|at| at.elapsed() < KEYRING_AGAIN) {
                     return;
                 }
                 read.at = Some(Instant::now());
-                read.token = read_keyring(secret_tool).and_then(|bytes| parse(&bytes));
-                if let (None, Source::Either(_, path)) = (&read.token, source) {
-                    read.token = std::fs::read(path).ok().and_then(|bytes| parse(&bytes));
+                read.token = read_keyring(secret_tool);
+                if let (None, Source::Either(_, path)) = (read.token.login(), source)
+                    && let Kept::Login(token) = Kept::in_file(path, parse)
+                {
+                    read.token = Kept::Login(token);
                 }
             }
         }
@@ -232,13 +246,18 @@ impl Login {
     pub fn current(&self) -> Option<Token> {
         let mut state = self.state.lock().unwrap();
         Self::reread(&self.source, &mut state.read, false);
-        state.read.token.clone()
+        state.read.token.login().cloned()
     }
 
     pub fn status(&self) -> (Option<Token>, Option<Refresh>, Option<u64>) {
         let token = self.current();
         let state = self.state.lock().unwrap();
         (token, state.refresh, state.refreshed_ms)
+    }
+
+    /// Whether, when last read, there was surely no login.
+    pub fn signed_out(&self) -> bool {
+        self.state.lock().unwrap().read.token.is_none()
     }
 
     fn due(token: &Token, now: u64) -> bool {
@@ -266,7 +285,7 @@ impl Login {
             }
             state = self.done.wait_timeout(state, left).unwrap().0;
         }
-        let token = state.read.token.clone()?;
+        let token = state.read.token.login().cloned()?;
         let expired = token.expires_ms.is_some_and(|expires| expires <= now_ms());
         (!expired).then_some(token)
     }
@@ -288,7 +307,7 @@ impl Login {
     pub fn start_refresh(self: &Arc<Self>) {
         {
             let mut state = self.state.lock().unwrap();
-            let Some(token) = state.read.token.clone() else {
+            let Some(token) = state.read.token.login().cloned() else {
                 return;
             };
             if state.refresh == Some(Refresh::Running) || state.tried_for == Some(token.expires_ms)
@@ -308,7 +327,7 @@ impl Login {
                 let fresh = state
                     .read
                     .token
-                    .as_ref()
+                    .login()
                     .is_some_and(|token| !Self::due(token, now_ms()));
                 state.refresh = Some(if ok && fresh {
                     Refresh::Ok
@@ -371,12 +390,16 @@ mod tests {
         let stored = br#"{"token":{"access_token":"ya29.real","token_type":"Bearer",
             "refresh_token":"never-read","expiry":"2026-12-09T08:51:53.199661553+02:00",
             "expires_in":3599},"auth_method":"consumer","id_token_email":"never-read"}"#;
-        let token = parse(stored).unwrap();
+        let token = parse(stored);
+        let token = token.login().unwrap();
         assert_eq!(token.access, "ya29.real");
         assert_eq!(token.expires_ms, Some(1_796_799_113_199));
         assert!(!format!("{token:?}").contains("ya29.real"));
         assert!(parse(br#"{"access_token":"legacy"}"#).is_none());
-        assert!(parse(br#"{"token":{"access_token":"has space"}}"#).is_none());
+        // Not a token, and a file caught half written: not known.
+        for odd in [&br#"{"token":{"access_token":"has space"}}"#[..], b"{\"tok"] {
+            assert!(matches!(parse(odd), Kept::Unread));
+        }
         assert_eq!(rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(rfc3339_ms("2030-01-01T00:00:00Z"), Some(1_893_456_000_000));
         assert_eq!(
@@ -384,5 +407,21 @@ mod tests {
             Some(1_893_456_000_500)
         );
         assert_eq!(rfc3339_ms("2030-13-01T00:00:00Z"), None);
+    }
+
+    /// A keyring that answers nothing may be locked: no word that there is
+    /// no login. A file that is not there is one.
+    #[test]
+    fn only_a_file_can_say_that_there_is_no_login() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("antigravity-oauth-token");
+        let signed_out = |source| {
+            let login = Login::new(source, "/bin/false".into());
+            assert!(login.status().0.is_none());
+            login.signed_out()
+        };
+        assert!(signed_out(Source::File(path.clone())));
+        assert!(!signed_out(Source::Keyring("/usr/bin/false".into())));
+        assert!(!signed_out(Source::Either("/usr/bin/false".into(), path)));
     }
 }

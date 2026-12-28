@@ -313,7 +313,6 @@ fn idle_timeout_is_invisible_through_archive_and_restart() {
     assert_eq!(idle_close_calls(&harness).len(), 1);
     assert_eq!(router.state.topics[0].name, name);
     assert_eq!(router.state.topics[0].destination, destination);
-    assert!(router.state.notices.is_empty());
 }
 
 #[test]
@@ -772,13 +771,12 @@ fn a_settled_spoken_send_to_a_gone_chat_keeps_the_input_behind_it() {
         let _ = router.tick();
         update(&mut router, &harness, 2, "held behind", false);
         let _ = router.tick();
-        let destination = router.state.topics[0].destination.clone().unwrap();
         match gone {
             "deleted" => router.state.topics[0].deleted = true,
-            _ => router.state.notices.push(NoticeIntent {
-                destination: destination.clone(),
-                chunk: 0,
-            }),
+            _ => {
+                let mut harness = harness.lock();
+                harness.fail_send_at = Some(harness.send_attempts + 1);
+            }
         }
         let sent = harness.lock().sent.len();
         gate.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -813,7 +811,7 @@ fn a_settled_spoken_send_to_a_gone_chat_keeps_the_input_behind_it() {
         );
         let after = harness.lock().sent.clone();
         let through = usize::from(gone == "notice");
-        assert_eq!(after.len(), sent + through, "{gone}: {after:?}");
+        assert_eq!(after.len(), sent, "{gone}: {after:?}");
         assert_eq!(mutations(&harness).len(), through, "{gone}");
         assert!(router.spoken.is_empty());
     }

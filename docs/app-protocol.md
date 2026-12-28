@@ -173,8 +173,8 @@ Events (`type`):
   approvals and questions: its working line's elapsed time counts from it on every client and
   open; `permission_mode` (live, never history), the harness's permission mode, shown as
   plain text after the effort, absent where it reports none; `choice_ms` (live, never history),
-  when its model or effort last changed outside a turn: read `agents` `info` again once it
-  moves; `compacting_ms` (live, never history), since when its agent compacts its
+  when its model or effort last changed outside a turn, or its context was compacted: read
+  `agents` `info` again once it moves; `compacting_ms` (live, never history), since when its agent compacts its
   conversation, beside any `state` but `exited`: shown as "Compacting…" in place of what a
   working or idle chat says, its messages staying as they are; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'
@@ -1552,11 +1552,13 @@ than the topic's now is not drawn, but an open card.
   A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
   `tool_detail` takes the `source`.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
-  log, as Claude Code's does: the two never both show, and the row stands with `state` `waiting` until
-  it is read. Codex's own record of a message sent to its background server has the message's name: its row is
-  there once the server has it. Elsewhere, as for one typed into a terminal, its row comes from the transcript, and an `edit` names it then: the `log` event of
-  that row waits up to 250 ms for it. Later than that, while the message waits, or when other news came
-  just before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
+  log, as Claude Code's does: the row stands with `state` `waiting` until it is read. A row's `request`
+  is the `client_id` of what an app sent: the live message with it is that row's, whatever its `sources`
+  say or lack, so the two never both show. Codex's own record of a message sent to its background server
+  has the message's name: its row is there once the server has it. The row of any other, as of one typed
+  into a terminal, comes from the transcript, and an `edit` names it then: the `log` event of that row
+  waits up to 250 ms for it. Later than that, while the message waits, or when other news came just
+  before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
   `message` has the files of all. While a row has no `n`, the live message, if
   held, is drawn in its place, with Cancel and Send now: last until its `receipt` is `read`, and from then on
   above every piece without a row that came after that. A slash command that
@@ -1572,7 +1574,7 @@ than the topic's now is not drawn, but an open card.
   `history` messages are never drawn: they have rows. What was sent live by a server that named no
   rows comes as `history` too; one held from before the chat first got its `log`, with neither `sources` nor
   `call`, is left out like it if it is of a kind that gets a row: the agent's `markdown`, `progress` and closed
-  cards, and the owner's messages but notes and those that wait, were dropped, cancelled or refused. Nothing is drawn before the chat's newest page is read, but open cards;
+  cards, and the owner's messages but notes and those that wait, have no `outcome` yet, or were dropped, cancelled or refused. Nothing is drawn before the chat's newest page is read, but open cards;
   a chat that showed its `messages` as it got its `log` goes on with those until then.
 - **What is further up.** While there are older rows to load, a piece `said` no later than the `ts` of
   the oldest row held is not drawn. `said` has a time for each of `sources`: the row's `ts`, so both
