@@ -131,6 +131,7 @@ export const register = on => {
     await hearDialogs(api);
     const result = await next(e);
     readiness.start(e.isInteractive);
+    bridge.headless = e.isInteractive === false;
     await bridge.markTitled(api);
     // The shared skills the model was listed at start; kept across reloads.
     await bridge.skillsAtStart(api);
