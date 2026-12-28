@@ -1898,7 +1898,7 @@ mod tests {
         let mut control = desk.begin();
         let conversation = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
         let stopped = serde_json::from_value(json!({
-            "folder": "/p", "id": "lead", "provider": BRIDGED, "cwd": "/p", "idle_stopped": true,
+            "folder": "/p", "id": "lead", "provider": BRIDGED, "cwd": "/p", "spec": vendetta_agents::agents::bindings::Spec::default(), "idle_stopped": true,
             "process_key": vendetta_protocol::process_key("before", BRIDGED, 7, "11"),
             "conversation_key": conversation, "session_id": CHAT,
         }));
