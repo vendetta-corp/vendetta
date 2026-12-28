@@ -395,3 +395,102 @@ fn a_projects_agent_elsewhere_is_asked_for_by_its_id() {
     assert_eq!(here["project"], "shop");
     assert_eq!(here["cwd"], json!(std::env::current_dir().unwrap()));
 }
+
+/// A worker that saves messages, whose exited conversation is `claude:past`: it answers a
+/// `send_message` with `sent`, an `error` in it as that, or ends the connection for none. Every
+/// message it was sent is noted.
+fn saving_worker(
+    sent: Option<Value>,
+    noted: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+) -> vendetta_protocol_rt::Client {
+    use vendetta_protocol::{Frame, read_frame, write_frame};
+    let (near, far) = std::os::unix::net::UnixStream::pair().unwrap();
+    std::thread::spawn(move || {
+        let mut writer = far.try_clone().unwrap();
+        let mut reader = std::io::BufReader::new(far);
+        while let Ok(Some(Frame::Request { id, method, params })) = read_frame(&mut reader) {
+            let answer = match method.as_str() {
+                "hello" => json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": ""}),
+                "list_agents" => json!({"agents": []}),
+                "list_history" => json!({"entries": [{"id": "h", "process_key": "p",
+                    "conversation_key": "claude:past", "exited": true, "saves_messages": true}]}),
+                "send_message" => {
+                    noted.lock().unwrap().push(params);
+                    match &sent {
+                        Some(sent) => sent.clone(),
+                        None => return,
+                    }
+                }
+                method => panic!("{method}: nothing else is asked"),
+            };
+            let frame = match answer.get("error") {
+                Some(error) => json!({"type": "response", "id": id, "error": error}),
+                None => json!({"type": "response", "id": id, "result": answer}),
+            };
+            let frame: Frame = serde_json::from_value(frame).unwrap();
+            write_frame(&mut writer, &frame).unwrap();
+        }
+    });
+    vendetta_protocol_rt::Client::over(near, "cli").unwrap()
+}
+
+/// The worker ended as it was asked: the message is asked for under its id, and an exited agent's
+/// is never resumed by the command itself.
+#[test]
+fn a_send_whose_answer_was_lost_is_asked_for_under_its_own_id() {
+    use super::resolve::{Target, explain_waiting, live_or_exited, send_saved};
+    let noted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let waits = json!({"id": "h", "submitted": true, "delivery": "waiting", "reason": "ended"});
+    let first = saving_worker(None, noted.clone());
+    let Target::Exited(target) = live_or_exited(&first, "claude:past").unwrap() else {
+        panic!("it runs");
+    };
+    let again = || Ok(saving_worker(Some(waits.clone()), noted.clone()));
+    let mut sent = send_saved(&first, again, &target, "go on").unwrap();
+    let noted = noted.lock().unwrap();
+    assert_eq!(noted.len(), 2);
+    assert!(noted[0]["request"].is_string());
+    assert_eq!(noted[0], noted[1]);
+    explain_waiting(&mut sent);
+    let message = sent["message"].as_str().unwrap();
+    assert!(message.contains("starts the agent"), "{message}");
+    // A refusal says why itself.
+    let mut refused = json!({"submitted": false, "rejected": true, "reason": "stopped"});
+    explain_waiting(&mut refused);
+    assert!(refused["message"].is_null());
+}
+
+/// From another computer a lost answer comes as an error in words: the coordinator's, or that of the
+/// worker's request ledger after a restart. Any other error is the answer.
+#[test]
+fn a_send_another_computer_lost_is_asked_for_under_its_own_id_too() {
+    use super::resolve::{Target, live_or_exited, send_saved};
+    let waits = json!({"id": "h", "submitted": true, "delivery": "waiting", "reason": "ended"});
+    for (error, asked) in [
+        ("worker_uncertain: the link ended; it may have run", 2),
+        (
+            "Vendetta restarted while send_message ran; its outcome is uncertain, check before trying again",
+            2,
+        ),
+        (
+            "send_message is uncertain: timed out; it ran at most once, check before trying again",
+            2,
+        ),
+        ("worker_unreachable: it is off", 1),
+    ] {
+        let noted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let first = saving_worker(Some(json!({"error": error})), noted.clone());
+        let (Target::Live(target) | Target::Exited(target)) =
+            live_or_exited(&first, "claude:past").unwrap();
+        let again = || Ok(saving_worker(Some(waits.clone()), noted.clone()));
+        let sent = send_saved(&first, again, &target, "go on");
+        assert_eq!(sent.is_ok(), asked == 2, "{error}");
+        let noted = noted.lock().unwrap();
+        assert_eq!(noted.len(), asked, "{error}");
+        assert!(
+            noted
+                .iter()
+                .all(|sent| sent["request"] == noted[0]["request"])
+        );
+    }
+}

@@ -137,7 +137,10 @@ impl Session {
                     if matches!(event, Event::ProxyTargets | Event::Sandboxes) {
                         coordinator.proxy_targets.changed();
                     }
-                    coordinator.router.event(&id, event.clone());
+                    // Of its lists the others hear once they are here (`Own::List`).
+                    if !super::joined::Joined::tells(&event) {
+                        coordinator.router.event(&id, event.clone());
+                    }
                     super::app::heard(&coordinator, &id, &event);
                 }
             })
@@ -389,6 +392,7 @@ impl At {
             Own::List { list, told } => {
                 let news = (coordinator.joined).told((id, name), !contained, link, &list, told);
                 if news {
+                    coordinator.joined.tell_others(coordinator, id, &list);
                     super::app::list_told(coordinator, &list);
                 }
             }

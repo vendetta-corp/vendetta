@@ -210,7 +210,7 @@ fn no_answer_of_another_workers_ends_this_one_or_hides_the_rest() {
         move |method: &str| types.example(types.result(method), "", &keys(None), 5)
     };
     let maker = StandIn::join(&coordinator, "maker");
-    let maker_link = maker.link(&coordinator, {
+    let maker_link = maker.link_listing(&coordinator, {
         let good = good.clone();
         Arc::new(move |method, _| Ok(good(method)))
     });
@@ -219,14 +219,15 @@ fn no_answer_of_another_workers_ends_this_one_or_hides_the_rest() {
     type Says = Box<dyn Fn(&str) -> Option<Value> + Send>;
     let says: Arc<Mutex<Says>> = Arc::new(Mutex::new(Box::new(|_| None)));
     let asked: Arc<Mutex<HashSet<String>>> = Arc::default();
-    let lab_link = lab.link(&coordinator, {
+    let of_the_lab: Answer = {
         let (says, asked, good) = (says.clone(), asked.clone(), good.clone());
         Arc::new(move |method, _| {
             asked.lock().unwrap().insert(method.to_owned());
             let said = says.lock().unwrap()(method);
             Ok(said.unwrap_or_else(|| good(method)))
         })
-    });
+    };
+    let mut lab_link = lab.link_listing(&coordinator, of_the_lab.clone());
     let (of_lab, of_maker) = (keys(Some(&lab.id)), keys(Some(&maker.id)));
     wait(
         || "both stand-ins' agents are listed".into(),
@@ -322,6 +323,9 @@ fn no_answer_of_another_workers_ends_this_one_or_hides_the_rest() {
             let odd = odd.clone();
             Box::new(move |method| Some(odd[method][round].1.clone()))
         };
+        // Linked anew, it tells all its lists.
+        lab_link.close();
+        lab_link = lab.link_listing(&coordinator, of_the_lab.clone());
         lab_link.tells();
         // Its events say its answers changed.
         a.0.run(|| crate::worker::fleet::forget_kept(None));

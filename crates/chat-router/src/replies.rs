@@ -33,7 +33,7 @@ pub(crate) fn load(
 /// The local images, videos, audio files, subtitle files, and documents a final reply links, resolved against the
 /// agent's working directory, images first, for history copies. Artifact
 /// (`local://`) images are left out: their session root is not known here.
-pub(crate) fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
+pub fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
     let resolve = |path: PathBuf| {
         if path.is_absolute() {
             Some(path)

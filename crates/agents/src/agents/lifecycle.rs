@@ -627,7 +627,7 @@ pub struct ChatsChanged {
 
 impl std::fmt::Display for ChatsChanged {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str("Topics or chats changed; review a fresh confirmation")
+        out.write_str(vendetta_protocol::rpc::deletions::CHATS_CHANGED)
     }
 }
 

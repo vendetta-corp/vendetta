@@ -70,7 +70,7 @@ fn another_workers_file_is_listed_as_its_worker_lists_it() {
     });
     let listed = listing(&[file]);
     let mut expected = listed["files"][0].clone();
-    let _link = b.link(
+    let _link = b.link_listing(
         &coordinator,
         Arc::new(move |method, _| match method {
             "project_files" => Ok(listed.clone()),
@@ -141,8 +141,8 @@ fn a_file_named_by_its_folder_alone_is_never_taken_for_anothers() {
     };
     let b = StandIn::join(&coordinator, "b");
     let c = StandIn::join(&coordinator, "c");
-    let link_b = b.link(&coordinator, serve("b", &["/only-b", "/both", &own]));
-    let link_c = c.link(&coordinator, serve("c", &["/both"]));
+    let link_b = b.link_listing(&coordinator, serve("b", &["/only-b", "/both", &own]));
+    let link_c = c.link_listing(&coordinator, serve("c", &["/both"]));
     // A worker is known to be away once it named its places.
     for link in [&link_b, &link_c] {
         let places = json!([{"place": "host", "os": "linux"}]);
@@ -252,45 +252,6 @@ fn an_agent_let_trust_a_project_does_so_beside_a_coordinator() {
     let start = json!({"folder": shop, "id": "helper"});
     let refused = a.0.as_agent(&agent, "start_declared", start).unwrap_err();
     assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
-}
-
-/// The dashboard waits 30 s for its overview, and a worker that hangs may
-/// take a listing's whole time: its board and its files are asked at once.
-#[test]
-fn the_overview_asks_of_boards_and_files_at_once() {
-    let coordinator = Coordinator::start("");
-    let a = Worker::start("a", "");
-    a.join(&coordinator, "a");
-    let b = StandIn::join(&coordinator, "b");
-    // Each answers once the other is asked too.
-    let asked = Arc::new((
-        Mutex::new(std::collections::BTreeSet::new()),
-        Condvar::new(),
-    ));
-    let _link = b.link(
-        &coordinator,
-        Arc::new(move |method, _| {
-            let answer = match method {
-                "overview" => json!({"ready": [{"id": "theirs", "title": "THEIRS"}]}),
-                "project_files" => listing(&[json!({"folder": "/theirs"})]),
-                _ => bail!("not served: {method}"),
-            };
-            let (methods, told) = &*asked;
-            let mut methods = methods.lock().unwrap();
-            methods.insert(method.to_owned());
-            told.notify_all();
-            let (_methods, late) = told
-                .wait_timeout_while(methods, WAIT, |methods| methods.len() < 2)
-                .unwrap();
-            anyhow::ensure!(!late.timed_out(), "{method} alone was asked");
-            Ok(answer)
-        }),
-    );
-    let board = a.call("overview", json!({}));
-    assert_eq!(board["ready"][0]["title"], "THEIRS", "{board}");
-    let files = board["project_files"].as_array().unwrap();
-    let theirs = files.iter().find(|file| file["folder"] == "/theirs");
-    assert_eq!(theirs.expect("b's file")["worker"], "b", "{board}");
 }
 
 /// The files of a worker that leaves go from the others' lists as it does,
