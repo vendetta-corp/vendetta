@@ -1082,7 +1082,7 @@ pub(crate) fn agent_main() {
     // With `tool-SESSION`, that conversation runs a tool: its own program again, which
     // looks like an agent and never reports.
     if dir.join(format!("tool-{session}")).exists() {
-        std::process::Command::new(std::env::args_os().next().unwrap())
+        let mut tool = std::process::Command::new(std::env::args_os().next().unwrap())
             .args(std::env::args_os().skip(1))
             .env(AGENT_OWNER, "1")
             .stdin(std::process::Stdio::null())
@@ -1090,6 +1090,7 @@ pub(crate) fn agent_main() {
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
+        vendetta_instance::spawn(move || tool.wait());
     }
     // With `crash`, a resume exits once the worker records its start: a quick
     // exit, not a start that never showed.
