@@ -50,7 +50,7 @@ pub(super) struct Left {
 
 /// Whom an input is for.
 #[derive(PartialEq)]
-enum Asks {
+pub(super) enum Asks {
     Agent,
     /// It stops the agent, and what was not sent yet.
     Stop,
@@ -63,13 +63,6 @@ impl Router {
     /// router's connection ended, after which every call fails.
     pub(super) fn unlisted(&self, error: &anyhow::Error) -> bool {
         error.is::<Unlisted>() || self.control.closed()
-    }
-
-    /// Whether `update` restores the conversation of topic `index`: that is under way, so it is
-    /// not taken anew.
-    pub(super) fn restores_for(&self, index: usize, update: &Incoming) -> bool {
-        matches!(self.state.topics[index].pending,
-            Some(Pending::Resume { sequence, .. }) if sequence == update.sequence)
     }
 
     pub(super) fn before(&self, update: &Incoming) -> Before {
@@ -138,7 +131,7 @@ impl Router {
         taken_back
     }
 
-    fn asks(&self, update: &Incoming) -> Asks {
+    pub(super) fn asks(&self, update: &Incoming) -> Asks {
         if let Some(callback) = &update.callback {
             return match callback.data == crate::STOP_WAITING {
                 true => Asks::Stop,

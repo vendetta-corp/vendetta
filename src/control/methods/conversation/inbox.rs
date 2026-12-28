@@ -261,8 +261,8 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
                 entry.pid,
                 &entry.process_start,
             ),
-            // Not where the listing that calls it over is old.
-            ended: control.agent_ended(&args.id),
+            // Nothing is started before it is known to have ended.
+            ended: true,
         })),
         None => {
             let held = control.agents.get(&args.id);

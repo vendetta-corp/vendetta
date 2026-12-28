@@ -662,6 +662,7 @@ impl Router {
         let since = (!own).then(|| *held.wait.since.get_or_insert_with(Instant::now));
         held.wait.stop_drops |= !own;
         let lasts = since.is_some_and(|since| since.elapsed() >= self.passing_wait);
+        let ends = self.transport.capabilities().owner_chat && waiting::stop_ends(agent);
         let (what, passes) = match (agent.state, block) {
             _ if agent.question_pending => (format!("{name} asks a question"), false),
             (AgentState::Approval, _) => (waiting::words(&name, Some(Reason::Approval)), false),
@@ -676,7 +677,23 @@ impl Router {
             }
             (_, None) => (waiting::words(&name, None), true),
         };
-        let why = format!("Waiting: {what}");
+        self.waits_for(key, format!("Waiting: {what}"), passes, ends)
+    }
+
+    /// Shows on each message held for `key` `why` it waits, and tells a chat that marks none, once
+    /// it lasts. `ends`: a `/stop` there ends the agent too.
+    pub(super) fn waits_for(
+        &mut self,
+        key: &str,
+        why: String,
+        passes: bool,
+        ends: bool,
+    ) -> Result<()> {
+        let Some(held) = self.held_prompts.get_mut(key) else {
+            return Ok(());
+        };
+        let since = held.wait.since;
+        let lasts = since.is_some_and(|since| since.elapsed() >= self.passing_wait);
         if held.wait.why.as_ref() != Some(&why) {
             held.wait.why = Some(why.clone());
             for update in held.updates.clone() {
@@ -695,7 +712,6 @@ impl Router {
         if message.is_some_and(|message| self.shows_held(&destination, &message)) {
             return Ok(());
         }
-        let ends = self.transport.capabilities().owner_chat && waiting::stop_ends(agent);
         self.notice(&destination, &waiting::wait_line(&why, count, ends))
     }
 

@@ -220,6 +220,9 @@ impl Router {
         update: &Incoming,
         error: &anyhow::Error,
     ) -> Result<bool> {
+        if self.hold_not_yet(update, error)? {
+            return Ok(true);
+        }
         // A sandbox refusal reached nothing: what this update claimed is
         // released, and the owner reads why.
         if sandboxes::refused(error).is_some() {

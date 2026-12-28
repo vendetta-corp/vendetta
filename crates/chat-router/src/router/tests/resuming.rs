@@ -225,16 +225,20 @@ fn uncertain_resume_is_never_relaunched_or_replayed_across_restart() {
     live["process_key"] = json!("new-process");
     harness.lock().agents = vec![live];
     let _ = router.tick();
-    assert!(mutations(&harness).is_empty());
+    // What waited for that launch goes to the agent it brought, once.
     update(&mut router, &harness, 3, "independent future prompt", false);
     let _ = router.tick();
+    let sent = |text| {
+        (
+            "send_message".to_owned(),
+            json!({"id":"confirmed","text":text}),
+        )
+    };
     assert_eq!(
         mutations(&harness),
-        vec![(
-            "send_message".into(),
-            json!({"id":"confirmed","text":"independent future prompt"})
-        )]
+        [sent("must not relaunch"), sent("independent future prompt")]
     );
+    assert_eq!(resume_calls(&harness).len(), 1);
 }
 
 #[test]
@@ -344,7 +348,9 @@ fn resume_deadline_unknown_and_approval_never_queue_the_original() {
             router.state.topics[0].pending,
             Some(Pending::Resume { .. })
         ));
-        assert!(router.prompt_target(0, 1, Duration::ZERO, None).is_err());
+        // The agent that launch brought is never launched beside.
+        let again = router.prompt_target(0, 1, Duration::ZERO, None);
+        assert_eq!(again.is_ok(), state.is_some());
         assert_eq!(resume_calls(&harness).len(), 1);
         assert!(mutations(&harness).is_empty());
     }
@@ -400,13 +406,17 @@ fn a_running_agent_a_listing_briefly_missed_gets_the_prompt_and_is_never_resumed
             "exited":false, "resumed":false, "title":"Worker", "project":"project"
         })];
     }
-    let agent = router.prompt_target(0, 1, Duration::ZERO, None).unwrap();
-    assert_eq!(agent.conversation_key, "conversation-a");
+    update(&mut router, &harness, 1, "hello", false);
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(mutations(&harness).len(), 1);
+    assert_eq!(mutations(&harness)[0].1["text"], "hello");
+    assert!(sent_texts(&harness).is_empty());
     assert!(resume_calls(&harness).is_empty());
 }
 
 #[test]
-fn a_running_agent_discovery_keeps_missing_is_refused_without_resuming() {
+fn a_prompt_waits_for_a_running_agent_that_discovery_keeps_missing() {
     let (_directory, harness, mut router) = fixture("idle");
     router.tick().unwrap();
     {
@@ -418,13 +428,22 @@ fn a_running_agent_discovery_keeps_missing_is_refused_without_resuming() {
             "exited":false, "resumed":false, "title":"Worker", "project":"project"
         })];
     }
-    let error = router
-        .prompt_target(0, 1, Duration::ZERO, None)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("running"), "{error}");
+    update(&mut router, &harness, 1, "hello", false);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(mutations(&harness).is_empty());
     assert!(resume_calls(&harness).is_empty());
     assert!(router.state.topics[0].pending.is_none());
+    assert!(
+        !sent_texts(&harness)
+            .iter()
+            .any(|text| text.contains("replayed"))
+    );
+    harness.lock().agents = vec![agent("idle")];
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(mutations(&harness).len(), 1);
 }
 
 #[test]

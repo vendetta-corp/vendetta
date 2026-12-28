@@ -221,8 +221,11 @@ impl Router {
                 Some(Pending::Terminate { sequence, delete: false, .. }) if sequence < update.sequence
             )
             && {
-                let ended = self.ended_target(index, update);
-                self.input_preflight(update, ended)?.is_some()
+                match self.ended_target(index, update).map_err(waiting::unsent) {
+                    // It waits for the exit.
+                    Err(error) if waiting::passes(&error).is_some() => false,
+                    ended => self.input_preflight(update, ended)?.is_some(),
+                }
             };
         if matches!(
             self.state.topics[index].pending,
