@@ -4,10 +4,12 @@ use crate::{Client, Heartbeat};
 use anyhow::{Context, Result};
 use std::{
     io::{Read, Write},
-    os::unix::net::UnixStream,
+    os::{fd::AsRawFd, unix::net::UnixStream},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
-    thread,
+    sync::{
+        Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicI32, Ordering},
+    },
     time::Duration,
 };
 use vendetta_protocol::SOCKET_ENV;
@@ -17,8 +19,44 @@ pub const HANDOVER_ACK_ENV: &str = "VENDETTA_HANDOVER_ACK";
 static TERMINATE: AtomicBool = AtomicBool::new(false);
 static STANDBY: AtomicBool = AtomicBool::new(false);
 
+/// The socket a signal writes a byte to, for the thread that then wakes every wait.
+static SIGNALLED: AtomicI32 = AtomicI32::new(-1);
+
+/// The longest a supervised loop waits with nothing to do, well below a [`Heartbeat`]'s
+/// limit. The process being asked to end cuts it short in [`rest`] and in
+/// [`Client::next_event`], so no loop wakes to look for that.
+pub const QUIET: Duration = Duration::from_secs(30);
+
+/// How often [`rest`] was cut short, and what tells it.
+static RESTS: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
 extern "C" fn on_terminate(_: i32) {
     TERMINATE.store(true, Ordering::Release);
+    let one = 1u8;
+    // SAFETY: write is async-signal-safe, and the nonblocking socket is never closed.
+    unsafe {
+        libc::write(
+            SIGNALLED.load(Ordering::Acquire),
+            (&raw const one).cast(),
+            1,
+        )
+    };
+}
+
+/// Sleeps `time`, less once this process is asked to end.
+pub fn rest(time: Duration) {
+    let cut = RESTS.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = *cut;
+    let _ = RESTS
+        .1
+        .wait_timeout_while(cut, time, |cut| *cut == before && !terminating());
+}
+
+/// Ends every wait that [`QUIET`] names.
+fn wake_all() {
+    *RESTS.0.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+    RESTS.1.notify_all();
+    crate::client::wake_all();
 }
 
 /// Whether the worker asked this plugin to end: SIGTERM, or its stdin closed.
@@ -79,9 +117,19 @@ impl Heartbeat {
     }
 }
 
-/// Watch for the worker's SIGTERM and for its stdin pipe reaching end of file.
+/// Watch for the worker's SIGTERM and for its stdin pipe reaching end of file. Either wakes
+/// what waits in [`rest`] and [`Client::next_event`].
 pub fn watch_termination() -> Result<()> {
-    // SAFETY: the handler only stores to an atomic flag.
+    let (signalled, raise) = UnixStream::pair()?;
+    raise.set_nonblocking(true)?;
+    signalled.set_nonblocking(true)?;
+    crate::client::wakes();
+    // Never closed: a signal may come for as long as the process runs.
+    SIGNALLED.store(
+        std::os::fd::IntoRawFd::into_raw_fd(raise),
+        Ordering::Release,
+    );
+    // SAFETY: the handler only stores to an atomic flag and writes to a socket.
     unsafe {
         unsafe extern "C" {
             fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
@@ -90,27 +138,52 @@ pub fn watch_termination() -> Result<()> {
     }
     vendetta_instance::Builder::new()
         .name("supervisor-pipe".into())
-        .spawn(|| {
-            let mut stdin = std::io::stdin();
-            let mut buf = [0u8; 64];
-            let mut seen = Vec::new();
-            loop {
-                match stdin.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(read) => {
-                        if seen.len() < 64 {
-                            let take = (64 - seen.len()).min(read);
-                            seen.extend_from_slice(&buf[..take]);
-                            if seen.windows(7).any(|w| w == b"standby") {
-                                STANDBY.store(true, Ordering::Release);
-                            }
-                        }
+        .spawn(move || until_ended(&signalled))?;
+    Ok(())
+}
+
+/// Wakes every wait at each signal and at stdin's end, for as long as the process runs.
+fn until_ended(mut signalled: &UnixStream) {
+    let mut stdin = libc::STDIN_FILENO;
+    let mut buf = [0u8; 64];
+    let mut seen = Vec::new();
+    loop {
+        let polled = |fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // A negative descriptor, stdin's once it ended, is passed over.
+        let mut fds = [polled(stdin), polled(signalled.as_raw_fd())];
+        // SAFETY: `fds` lives across the call, which is given its length.
+        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) } < 0 {
+            continue;
+        }
+        // Stdin first: a `standby` written before the signal is known when the loops wake.
+        if fds[0].revents != 0 {
+            // SAFETY: reads at most `buf.len()` bytes into `buf`.
+            match unsafe { libc::read(stdin, buf.as_mut_ptr().cast(), buf.len()) } {
+                read @ 1.. => {
+                    let take = (64 - seen.len()).min(read as usize);
+                    seen.extend_from_slice(&buf[..take]);
+                    if seen.windows(7).any(|w| w == b"standby") {
+                        STANDBY.store(true, Ordering::Release);
                     }
                 }
+                -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {
+                }
+                _ => {
+                    stdin = -1;
+                    TERMINATE.store(true, Ordering::Release);
+                    wake_all();
+                }
             }
-            TERMINATE.store(true, Ordering::Release);
-        })?;
-    Ok(())
+        }
+        if fds[1].revents != 0 {
+            let _ = signalled.read(&mut buf);
+            wake_all();
+        }
+    }
 }
 
 /// The control socket the worker passed to this plugin.
@@ -201,7 +274,7 @@ pub fn idle(client: &Client, heartbeat: &Heartbeat, notice: &str) -> Result<()> 
     eprintln!("{notice}");
     while !terminating() && !client.closed() {
         heartbeat.beat();
-        thread::sleep(Duration::from_secs(1));
+        let _ = client.next_event(QUIET);
     }
     Ok(())
 }
@@ -209,7 +282,70 @@ pub fn idle(client: &Client, heartbeat: &Heartbeat, notice: &str) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{os::unix::net::UnixListener, time::Instant};
+    use std::{os::unix::net::UnixListener, thread, time::Instant};
+
+    /// Run in a child by `what_a_plugin_waits_in_ends_as_it_is_asked_to_end`: rests, waits for
+    /// an event, and says when each wait ended.
+    #[test]
+    #[ignore]
+    fn waiting_child() {
+        let Some(path) = vendetta_instance::var_os("VENDETTA_WAITING_CHILD") else {
+            return;
+        };
+        watch_termination().unwrap();
+        let client = Client::connect(Path::new(&path), "waiting").unwrap();
+        let resting = thread::spawn(|| rest(QUIET));
+        println!("it waits");
+        assert!(client.next_event(QUIET).unwrap().is_none());
+        resting.join().unwrap();
+        assert!(terminating());
+        println!("ended, standby {}", terminating_standby());
+    }
+
+    #[test]
+    fn what_a_plugin_waits_in_ends_as_it_is_asked_to_end() {
+        use std::io::{BufRead, BufReader};
+        for signal in [true, false] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("control.sock");
+            let listener = UnixListener::bind(&path).unwrap();
+            let core = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                let hello: serde_json::Value =
+                    serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+                let answer = serde_json::json!({"type": "response", "id": hello["id"],
+                    "result": {"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": ""}});
+                writeln!(&stream, "{answer}").unwrap();
+                while lines.next().is_some_and(|line| line.is_ok()) {}
+            });
+            let mut child = vendetta_instance::command(std::env::current_exe().unwrap())
+                .args(["--exact", "supervised::tests::waiting_child"])
+                .args(["--ignored", "--nocapture"])
+                .env("VENDETTA_WAITING_CHILD", &path)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut said = BufReader::new(child.stdout.take().unwrap()).lines();
+            assert!(said.any(|line| line.unwrap().contains("it waits")));
+            let asked = Instant::now();
+            let mut stdin = child.stdin.take().unwrap();
+            if signal {
+                // SAFETY: the child is ours and unreaped.
+                unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+            } else {
+                stdin.write_all(b"standby\n").unwrap();
+                drop(stdin);
+            }
+            // To its end: a test process that cannot write its last lines fails.
+            let rest: String = said.map(Result::unwrap).collect();
+            assert!(asked.elapsed() < Duration::from_secs(10), "{signal}");
+            assert!(rest.contains(&format!("standby {}", !signal)), "{rest}");
+            assert!(child.wait().unwrap().success());
+            core.join().unwrap();
+        }
+    }
 
     #[test]
     fn a_last_error_is_one_short_line_of_its_own_process_and_read_once() {

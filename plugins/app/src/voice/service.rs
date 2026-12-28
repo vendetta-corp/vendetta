@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Event, ServiceCall, Topic};
-use vendetta_protocol_rt::{Client, Heartbeat};
+use vendetta_protocol_rt::{Client, Heartbeat, QUIET};
 
 pub(crate) const SERVICE: &str = "voice";
 const TICK: Duration = Duration::from_millis(500);
@@ -74,10 +74,13 @@ fn connect(control: &std::path::Path) -> Result<Client> {
 
 fn serve(client: Client, hub: &Arc<Hub>, stop: &AtomicBool, heartbeat: &Heartbeat) {
     let client = Arc::new(client);
+    hub.started.follow(&client);
     let mut ticked = Instant::now();
     while !stop.load(Ordering::Acquire) && !client.closed() {
         heartbeat.beat();
-        match client.next_event(TICK) {
+        // A call that starts wakes it.
+        let wait = if hub.in_call() { TICK } else { QUIET };
+        match client.next_event(wait) {
             Ok(Some(Event::ServiceCall { call, service })) if service == SERVICE => {
                 let Ok(taken) = client
                     .call("service_take", json!({"call": call}))

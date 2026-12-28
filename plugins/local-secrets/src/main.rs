@@ -26,7 +26,7 @@ use vendetta_protocol::{
     Event, MethodDeclaration, ServiceCall, ServiceDeclaration, Topic,
     secrets::{DESCRIBE, REVEAL, SAVE, SEARCH, STATUS, UPDATE, service_for},
 };
-use vendetta_protocol_rt::{Client, Heartbeat};
+use vendetta_protocol_rt::{Client, Heartbeat, QUIET};
 
 /// The scheme this provider serves: `local://VAULT/ITEM[/FIELD]`.
 const SCHEME: &str = "local";
@@ -181,7 +181,7 @@ fn run() -> Result<()> {
     let stops: Stops = Arc::default();
     let heartbeat = Heartbeat::new("Local secrets", Duration::from_secs(120));
     while heartbeat.running(&client)? {
-        match client.next_event(Duration::from_millis(250))? {
+        match client.next_event(QUIET)? {
             Some(Event::ServiceCall {
                 call,
                 service: named,

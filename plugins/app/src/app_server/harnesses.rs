@@ -34,7 +34,7 @@ pub(super) fn watch_harnesses(shared: Arc<Shared>) -> Result<()> {
                     continue;
                 };
                 if let Some(at) = checked {
-                    match client.next_event(Duration::from_secs(1)) {
+                    match client.next_event(RECHECK.saturating_sub(at.elapsed())) {
                         Ok(None) if at.elapsed() < RECHECK => continue,
                         Ok(_) => {}
                         Err(_) => {

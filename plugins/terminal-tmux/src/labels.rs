@@ -13,7 +13,6 @@ use vendetta_ui_common::icons::IconSet;
 use vendetta_ui_common::team::width as cells;
 
 const LABEL: &str = "@vendetta-tab-label";
-const TICK: Duration = Duration::from_millis(200);
 /// How often published labels are reconciled with tmux, which also repairs
 /// labels that were cleared or changed externally.
 const RECONCILE: Duration = Duration::from_secs(1);
@@ -33,7 +32,7 @@ fn label(tmux: &Tmux, icons: &IconSet, width: usize) -> Result<()> {
     let mut reconciled = Instant::now() - RECONCILE;
     while !terminating() {
         heartbeat.beat();
-        feed.wait(TICK)?;
+        feed.wait(RECONCILE.saturating_sub(reconciled.elapsed()))?;
         ensure!(!feed.closed(), "Control connection closed");
         if feed.dirty() {
             match feed.agents() {

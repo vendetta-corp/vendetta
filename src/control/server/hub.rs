@@ -733,6 +733,7 @@ pub(super) fn subscribe_events(
             sink: Sink::Conduit(writer.clone()),
         },
     );
+    list_order::stir();
     key
 }
 

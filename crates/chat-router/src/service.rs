@@ -18,7 +18,7 @@ use vendetta_protocol::services::{
     APP_CHATS, BOUND_TOPICS, BoundTopic, ENDED_CHATS, ENDPOINT, Endpoint, PAIR,
 };
 use vendetta_protocol::{Destination, Event, ServiceCall, Topic, WebClient};
-use vendetta_protocol_rt::{Client, Heartbeat, Kept};
+use vendetta_protocol_rt::{Client, Heartbeat, Kept, QUIET};
 
 /// The largest checkpoint read; the router keeps its own under this.
 const MAX_CHECKPOINT: u64 = 64 * 1024 * 1024;
@@ -117,15 +117,13 @@ pub fn start(
             // The main loop ends a plugin whose worker went.
             while kept.running(&heartbeat).unwrap_or(false) {
                 let client = kept.client().clone();
-                match client.next_event(Duration::from_secs(1)) {
-                    Ok(Some(Event::ServiceCall {
-                        call,
-                        service: called,
-                    })) if called == service => {
-                        serve(&client, platform, call, apps.as_ref(), &directory);
-                    }
-                    Ok(_) => {}
-                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                if let Some(Event::ServiceCall {
+                    call,
+                    service: called,
+                }) = kept.wait(QUIET)
+                    && called == service
+                {
+                    serve(&client, platform, call, apps.as_ref(), &directory);
                 }
             }
         })?;

@@ -4,9 +4,11 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
+
+use crate::supervisor::Bell;
 
 /// How long an on-demand plugin keeps running with nothing asking for it.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -26,6 +28,27 @@ vendetta_instance::instance_local! {
 vendetta_instance::instance_local! {
     /// What each supervisor in this process last set. The coordinator runs two.
     static SETS: Mutex<HashMap<u64, Set>> = Mutex::new(HashMap::new());
+}
+
+vendetta_instance::instance_local! {
+    /// The supervising threads of plugins, by plugin: what is asked of one rings it.
+    static BELLS: Mutex<Vec<(String, Weak<Bell>)>> = Mutex::new(Vec::new());
+}
+
+/// Rings `bell` whenever plugin `name` is asked for or held.
+pub(crate) fn rings(name: &str, bell: &Arc<Bell>) {
+    let mut bells = BELLS.lock().unwrap();
+    bells.retain(|(_, bell)| bell.strong_count() > 0);
+    bells.push((name.to_owned(), Arc::downgrade(bell)));
+}
+
+fn ring(names: &BTreeSet<String>) {
+    let bells = BELLS.lock().unwrap();
+    for (_, bell) in bells.iter().filter(|(name, _)| names.contains(name)) {
+        if let Some(bell) = bell.upgrade() {
+            bell.ring();
+        }
+    }
 }
 
 /// A supervisor's plugins.
@@ -104,10 +127,15 @@ pub(crate) fn idle() -> Duration {
 /// Plugin `name` is wanted now: an on-demand plugin starts if it is not
 /// running, and runs at least [`IDLE`] more. Any other ignores it.
 pub fn demand(name: &str) {
+    let before = wanted(name);
     ASKED
         .lock()
         .unwrap()
         .insert(name.to_owned(), Instant::now());
+    // One already wanted runs, or its thread was rung.
+    if !before {
+        ring(&BTreeSet::from([name.to_owned()]));
+    }
 }
 
 /// The harness plugins `names`, and no other, are wanted until [`release`]d by
@@ -115,9 +143,13 @@ pub fn demand(name: &str) {
 pub fn hold(names: BTreeSet<String>) {
     let mut held = HELD.lock().unwrap();
     held.retain(|name, _| names.contains(name));
-    for name in names {
-        held.entry(name).or_insert_with(Instant::now);
-    }
+    let new: BTreeSet<String> = names
+        .into_iter()
+        .filter(|name| !held.contains_key(name))
+        .collect();
+    held.extend(new.iter().map(|name| (name.clone(), Instant::now())));
+    drop(held);
+    ring(&new);
 }
 
 /// Since when plugin `name` is held.

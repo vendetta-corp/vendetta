@@ -442,6 +442,21 @@ def tree_cpu(root):
     return total, names
 
 
+def wakeups(pids):
+    """How often each thread of `pids` went to sleep, and so woke, since it started. All of a
+    process's threads: its own /proc/PID/status counts the first alone."""
+    total = {}
+    for pid in pids:
+        for status in Path(f'/proc/{pid}/task').glob('*/status'):
+            try:
+                total[(pid, status.parent.name)] = next(
+                    int(line.split()[1]) for line in status.read_text().splitlines()
+                    if line.startswith('voluntary_ctxt_switches'))
+            except (OSError, StopIteration):
+                continue
+    return total
+
+
 def thread_cpu(pids, names):
     """CPU seconds of each thread of `pids`, by process and thread name."""
     total = collections.Counter()
@@ -1087,6 +1102,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         before, names = tree_cpu(worker.pid)
         parents = [pid for pid in before if names[pid].startswith('vendetta')]
         threads_before = thread_cpu(parents, names)
+        woken_before, woken_at = wakeups(parents), time.monotonic()
         futexes = None
         if args.futex:
             # perf follows threads started meanwhile; strace would slow them.
@@ -1163,6 +1179,9 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
             label += ' (under perf)'
         after, names = tree_cpu(worker.pid)
         threads_after = thread_cpu(parents, names)
+        woken, woken_for = collections.Counter(), time.monotonic() - woken_at
+        for thread, count in wakeups(parents).items():
+            woken[names[thread[0]]] += count - woken_before.get(thread, 0)
         if futexes:
             subprocess.run(['sudo', '-n', 'kill', '-INT', str(futexes.pid)], capture_output=True)
             _, err = futexes.communicate(timeout=30)
@@ -1187,6 +1206,8 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
             by[names[pid]] += value - before.get(pid, 0)
         print(f'CPU {label}: {100 * sum(by.values()) / args.seconds:.1f}% of a core  '
               + '  '.join(f'{name}={100 * v / args.seconds:.2f}%' for name, v in by.most_common(12)))
+        print(f'wake-ups {label}: {sum(woken.values()) / woken_for:.1f} a second  '
+              + '  '.join(f'{name}={count / woken_for:.1f}' for name, count in woken.most_common(12)))
         memory = collections.Counter()
         for pid in after:
             memory[names[pid]] += pss(pid)

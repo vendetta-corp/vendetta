@@ -212,8 +212,12 @@ pub fn start(
             let mut next = Instant::now();
             loop {
                 heartbeat.beat();
-                if Instant::now() < next {
-                    std::thread::sleep(Duration::from_millis(250).min(every));
+                // At most this long: well within the heartbeat's limit.
+                if let Some(left) = next
+                    .checked_duration_since(Instant::now())
+                    .filter(|left| !left.is_zero())
+                {
+                    std::thread::sleep(left.min(vendetta_protocol_rt::QUIET));
                     continue;
                 }
                 next = Instant::now() + every;

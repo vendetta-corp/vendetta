@@ -2,6 +2,7 @@
 //! links, and reading and writing a WebSocket's frames.
 use super::*;
 use crate::origin::{Asker, Sent};
+use std::os::fd::AsRawFd;
 
 pub(super) fn serve(listener: TcpListener, shared: Arc<Shared>) -> Result<()> {
     thread::Builder::new()
@@ -31,7 +32,13 @@ pub(super) fn serve(listener: TcpListener, shared: Arc<Shared>) -> Result<()> {
                         }
                     }
                     Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(50));
+                        let mut ready = libc::pollfd {
+                            fd: listener.as_raw_fd(),
+                            events: libc::POLLIN,
+                            revents: 0,
+                        };
+                        // SAFETY: one descriptor, which lives across the call.
+                        unsafe { libc::poll(&mut ready, 1, ACCEPT_WAIT.as_millis() as i32) };
                     }
                     Err(_) => thread::sleep(Duration::from_millis(200)),
                 }
@@ -494,9 +501,9 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     {
         let mut state = shared.hub.lock();
         state.foreground.remove(&id);
-        state.command.remove(&id);
         state.no_diffs.remove(&id);
         state.devices.remove(&id);
+        state.set_command(id, false, None);
         state.open.remove(&id);
         state.direct.retain(|item| item.connection != id);
     }

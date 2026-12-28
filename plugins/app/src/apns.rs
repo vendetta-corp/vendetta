@@ -24,6 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_credentials::TokenSource;
+use vendetta_protocol_rt::QUIET;
 
 const PREVIEW_CHARS: usize = 150;
 const TOKEN_LIFETIME: Duration = Duration::from_secs(40 * 60);
@@ -251,10 +252,7 @@ fn load_key(
                 }
                 let until = Instant::now() + wait;
                 while !stop.load(Ordering::Acquire) && Instant::now() < until {
-                    thread::sleep(
-                        Duration::from_millis(100)
-                            .min(until.saturating_duration_since(Instant::now())),
-                    );
+                    thread::sleep(until.saturating_duration_since(Instant::now()));
                 }
             }
         }
@@ -290,7 +288,7 @@ fn worker(
     // Devices told of once: a stale pairing is skipped on every push.
     let mut skipped = std::collections::HashSet::new();
     while !stop.load(Ordering::Acquire) {
-        let notice = match receiver.recv_timeout(Duration::from_millis(500)) {
+        let notice = match receiver.recv_timeout(QUIET) {
             Ok(notice) => notice,
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,

@@ -224,6 +224,7 @@ impl Plugin {
             &vendetta_chat_router::plugin::Serving {
                 control: control.clone(),
                 directory: state.clone(),
+                status: Default::default(),
             },
             vendetta_chat_router::run::Platform {
                 name: crate::PLUGIN,

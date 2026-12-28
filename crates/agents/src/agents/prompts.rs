@@ -47,6 +47,31 @@ vendetta_instance::instance_local! {
         std::sync::OnceLock::new();
 }
 
+vendetta_instance::instance_local! {
+    /// Rung when a prompt or a switch to follow is added, or one changes.
+    static STIRRED: vendetta_protocol_rt::Chime = vendetta_protocol_rt::Chime::new();
+}
+
+/// Ends the wait in [`until_stirred`].
+pub fn stir() {
+    STIRRED.ring();
+}
+
+/// Waits for the next pass over `prompts` and the followed switches: `tick` while any is
+/// followed, else until one is, at most [`vendetta_protocol_rt::QUIET`].
+pub fn until_stirred(prompts: &std::sync::Mutex<Prompts>, tick: std::time::Duration) {
+    let busy = prompts
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .busy()
+        || crate::agents::switches::any();
+    STIRRED.wait(if busy {
+        tick
+    } else {
+        vendetta_protocol_rt::QUIET
+    });
+}
+
 /// Makes `prompts` the worker's own; once per process.
 pub fn install(prompts: std::sync::Arc<std::sync::Mutex<Prompts>>) {
     let _ = INSTALLED.set(prompts);
@@ -376,7 +401,9 @@ impl Prompts {
             State::Refused => Delivery::Dropped,
             State::MayHaveArrived => {
                 let shown = at.and_then(|at| self.prompts.remove(at)).is_some();
-                self.changes += u64::from(shown);
+                if shown {
+                    self.moved();
+                }
                 return shown;
             }
         };
@@ -394,7 +421,7 @@ impl Prompts {
             matches!(delivery, Delivery::Waiting | Delivery::Read).then(|| message.text.clone());
         let text_hash = vendetta_protocol::reference::prompt_hash(&message.text);
         let Some(shown) = at.and_then(|at| self.prompts.get_mut(at)) else {
-            self.changes += 1;
+            self.moved();
             self.prompts.push_back(Prompt {
                 id: id.clone(),
                 conversation_key: message.conversation_key(),
@@ -426,7 +453,7 @@ impl Prompts {
             shown.watch = watch;
             shown.held = held;
             shown.target = target.or(shown.target.take());
-            self.changes += 1;
+            self.moved();
             self.keep_newest_read();
             self.trim();
         }
@@ -456,7 +483,7 @@ impl Prompts {
             lost: false,
         };
         if self.apply(vec![learned], now) {
-            self.changes += 1;
+            self.moved();
         }
     }
 
@@ -464,6 +491,17 @@ impl Prompts {
     /// pass's own changes are said by [`refresh`].
     pub fn revision(&self) -> u64 {
         self.next + self.changes
+    }
+
+    /// Something shown changed outside a pass.
+    fn moved(&mut self) {
+        self.changes += 1;
+        stir();
+    }
+
+    /// Whether a pass has anything to follow or save.
+    fn busy(&self) -> bool {
+        self.unsaved || self.prompts.iter().any(Prompt::waiting)
     }
 
     fn add(&mut self, mut prompt: Prompt) -> String {
@@ -482,6 +520,7 @@ impl Prompts {
             });
         }
         self.next += 1;
+        stir();
         prompt.id = format!("{:x}-{}", self.epoch, self.next);
         let id = prompt.id.clone();
         self.prompts.push_back(prompt);
@@ -534,6 +573,7 @@ impl Prompts {
             self.remembered.pop_front();
         }
         self.unsaved = true;
+        stir();
     }
 
     fn senders_of(&self, conversation: &str, text: &str, at_ms: i64) -> Vec<(Origin, i64)> {
@@ -670,7 +710,7 @@ impl Prompts {
         prompt.changed_ms = now;
         prompt.watch = None;
         prompt.held = None;
-        self.changes += 1;
+        self.moved();
         self.trim();
         true
     }

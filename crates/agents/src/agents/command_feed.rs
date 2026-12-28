@@ -296,7 +296,7 @@ impl Waiting {
         due
     }
 
-    /// How long until the next window closes, at most a second.
+    /// How long until the next window closes, at most [`vendetta_protocol_rt::QUIET`].
     fn wait(&self, now: Instant, short: Duration, long: Duration) -> Duration {
         [
             self.urgent.map(|first| first + short),
@@ -306,8 +306,8 @@ impl Waiting {
         .flatten()
         .map(|at| at.saturating_duration_since(now))
         .min()
-        .unwrap_or(Duration::from_secs(1))
-        .min(Duration::from_secs(1))
+        .unwrap_or(vendetta_protocol_rt::QUIET)
+        .min(vendetta_protocol_rt::QUIET)
     }
 
     fn clear(&mut self) {

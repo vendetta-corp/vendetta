@@ -877,7 +877,7 @@ impl State {
             .collect();
         if self.masters != masters {
             self.masters = masters;
-            self.put_away_changes += 1;
+            self.put_away_changed();
         }
         self.locals = locals;
         self.listed_managers = listed_managers;
@@ -1043,7 +1043,7 @@ impl State {
         let rebound = self.conversation_keys != conversation_keys;
         if rebound {
             let before = std::mem::replace(&mut self.conversation_keys, conversation_keys);
-            self.put_away_changes += 1;
+            self.put_away_changed();
             for (topic, key) in before {
                 let now = self.conversation_keys.get(&topic);
                 if now.is_some_and(|now| *now != key) {

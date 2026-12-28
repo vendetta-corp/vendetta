@@ -1,7 +1,10 @@
 //! A supervised plugin's control connection. A worker's own plugin ends with its worker. The
 //! coordinator's plugins are relayed to one linked worker, whose link may drop at any time:
 //! theirs is made again, off the plugin's thread, and the plugin goes on meanwhile.
-use crate::{Client, Heartbeat, supervised::terminating};
+use crate::{
+    Client, Heartbeat, Waker,
+    supervised::{rest, terminating},
+};
 use anyhow::{Result, ensure};
 use std::{
     path::PathBuf,
@@ -9,9 +12,9 @@ use std::{
         Arc,
         mpsc::{self, Receiver, TryRecvError},
     },
-    thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::Event;
 
 /// Set for the coordinator's own plugins, which run beside it.
 pub const COORDINATOR_PLUGIN_ENV: &str = "VENDETTA_COORDINATOR_PLUGIN";
@@ -35,6 +38,7 @@ pub struct Kept {
     /// What each connection does first, as subscribing.
     ready: Ready,
     client: Arc<Client>,
+    waker: Waker,
     /// Made again when lost; a worker's own plugin ends instead.
     again: bool,
     connecting: Option<Receiver<Result<Client>>>,
@@ -99,18 +103,21 @@ impl Kept {
                 Err(error) if !again || terminating() => return Err(error),
                 Err(error) => {
                     log(refusal.say(plugin, &error, wait));
-                    thread::sleep(wait);
+                    rest(wait);
                 }
             }
             wait = (wait * 2).min(AGAIN_MAX);
         };
         log(refusal.over(plugin));
         let now = Instant::now();
+        let waker = Waker::default();
+        waker.follow(&client);
         Ok(Self {
             path,
             plugin: plugin.to_owned(),
             ready,
             client: Arc::new(client),
+            waker,
             again,
             connecting: None,
             since: now,
@@ -123,6 +130,20 @@ impl Kept {
     /// The connection now, perhaps lost.
     pub fn client(&self) -> &Arc<Client> {
         &self.client
+    }
+
+    /// Ends [`Kept::wait`] from another thread, whichever connection is there.
+    pub fn waker(&self) -> Waker {
+        self.waker.clone()
+    }
+
+    /// Waits up to `most` for the connection's next event. A lost one ends the wait at
+    /// once, and [`Kept::running`] is then asked every [`AGAIN`] until it is made again.
+    pub fn wait(&self, most: Duration) -> Option<Event> {
+        self.client.next_event(most).unwrap_or_else(|_| {
+            rest(AGAIN.min(most));
+            None
+        })
     }
 
     /// A turn of a supervised loop: false once the worker asks the process to end; else beats
@@ -146,6 +167,7 @@ impl Kept {
                     self.wait = AGAIN;
                 }
                 self.since = now;
+                self.waker.follow(&client);
                 self.client = Arc::new(client);
             }
             Some(Err(TryRecvError::Empty)) => {}
@@ -192,6 +214,7 @@ mod tests {
             Mutex,
             atomic::{AtomicBool, AtomicUsize, Ordering},
         },
+        thread,
     };
 
     /// A control socket whose connections the test cuts, and which refuses while `down`.

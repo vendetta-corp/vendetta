@@ -9,11 +9,10 @@ use serde::de::DeserializeOwned;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
     time::Duration,
 };
 use vendetta_protocol::Master;
-use vendetta_protocol_rt::{Heartbeat, Kept};
+use vendetta_protocol_rt::{Heartbeat, Kept, QUIET, Waker};
 
 pub use vendetta_protocol::CONFIG_ENV;
 
@@ -182,6 +181,8 @@ pub struct Serving {
     pub control: PathBuf,
     /// The notification state directory holding router checkpoints.
     pub directory: PathBuf,
+    /// Told when the router's status changed, which its health report waits for.
+    pub status: Waker,
 }
 
 /// Runs until the supervising worker closes stdin or the plugin is
@@ -202,7 +203,11 @@ pub fn serve(
     let directory = vendetta_protocol_rt::notifications_directory();
     vendetta_protocol_rt::private_state_directory(&directory)?;
     service::start(&control, plugin, apps, directory.clone())?;
-    let runtime = start(&Serving { control, directory })?;
+    let runtime = start(&Serving {
+        control,
+        directory,
+        status: health.waker(),
+    })?;
     // What each connection's worker was told last.
     let mut reported = (health.client().clone(), "starting");
     let heartbeat = Heartbeat::new(format!("{plugin} health"), Duration::from_secs(120));
@@ -220,7 +225,7 @@ pub fn serve(
                 reported.1 = state;
             }
         }
-        thread::sleep(Duration::from_millis(250));
+        health.wait(QUIET);
     }
     drop(runtime);
     Ok(())

@@ -14,7 +14,7 @@ use vendetta_protocol::{
     Topic,
     rpc::ui::{PictureDrawn, PictureReport, PictureTargets},
 };
-use vendetta_protocol_rt::{Client, Heartbeat};
+use vendetta_protocol_rt::{Client, Heartbeat, QUIET};
 
 mod style;
 
@@ -130,7 +130,12 @@ fn run() -> Result<()> {
     let heartbeat = Heartbeat::new("pictures", Duration::from_secs(120));
     let mut last = Instant::now();
     while heartbeat.running(&client)? {
-        if client.next_event(Duration::from_millis(500))?.is_some() {
+        let wait = if dirty {
+            SETTLE.saturating_sub(last.elapsed())
+        } else {
+            QUIET
+        };
+        if client.next_event(wait)?.is_some() {
             client.drain_events()?;
             dirty = true;
             asked.rechecked = false;

@@ -163,9 +163,8 @@ impl Consumer {
 }
 
 fn sleep_unless(stop: &AtomicBool, wait: Duration) {
-    let until = std::time::Instant::now() + wait;
-    while !stop.load(Ordering::Acquire) && std::time::Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(100));
+    if !stop.load(Ordering::Acquire) {
+        vendetta_protocol_rt::rest(wait);
     }
 }
 

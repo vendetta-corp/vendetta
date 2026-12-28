@@ -845,6 +845,9 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
                 if fresh {
                     // A change while unsubscribed went unannounced.
                     all = true;
+                    if let Some(client) = &events {
+                        shared.hub.lock().put_away_told.follow(client);
+                    }
                 }
                 if all {
                     if contributions(&shared).is_err() {
@@ -854,7 +857,7 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
                 } else {
                     match events
                         .as_ref()
-                        .map(|client| client.next_event(Duration::from_millis(250)))
+                        .map(|client| client.next_event(RELINK.saturating_sub(relinked.elapsed())))
                     {
                         Some(Ok(Some(vendetta_protocol::Event::Ui { plugin }))) => {
                             fetch.insert(plugin);

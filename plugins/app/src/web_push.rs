@@ -21,6 +21,7 @@ use std::{
     thread,
     time::Duration,
 };
+use vendetta_protocol_rt::QUIET;
 
 const KEY_FILE: &str = "web-push.json";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -330,7 +331,7 @@ fn worker(
 ) {
     let agent = vendetta_http::agent(vendetta_http::strict_direct(REQUEST_TIMEOUT));
     while !stop.load(Ordering::Acquire) {
-        let notice = match receiver.recv_timeout(Duration::from_millis(500)) {
+        let notice = match receiver.recv_timeout(QUIET) {
             Ok(notice) => notice,
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,

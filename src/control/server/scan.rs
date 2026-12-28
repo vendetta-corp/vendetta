@@ -136,7 +136,7 @@ impl Observed {
     }
 }
 
-/// Follows each sent prompt until it lands, a tick at a time, and says when
+/// Follows each sent prompt until it lands, a tick at a time while one is under way, and says when
 /// one is added or withdrawn: a host linked to this worker in a sandbox reads
 /// them again.
 pub(super) fn fates_loop(hub: &Mutex<Hub>, stop: &AtomicBool) {
@@ -152,7 +152,7 @@ pub(super) fn fates_loop(hub: &Mutex<Hub>, stop: &AtomicBool) {
         added = now;
         vendetta_agents::agents::prompts::save(&prompts);
         vendetta_agents::agents::switches::refresh();
-        thread::sleep(FILE_TICK);
+        vendetta_agents::agents::prompts::until_stirred(&prompts, FILE_TICK);
     }
 }
 

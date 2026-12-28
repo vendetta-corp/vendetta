@@ -90,6 +90,11 @@ impl State {
     }
 
     /// Goes up each time a chat is put away or comes back, or a conversation gets another chat.
+    pub(super) fn put_away_changed(&mut self) {
+        self.put_away_changes += 1;
+        self.put_away_told.wake();
+    }
+
     pub(crate) fn put_away_changes(&self) -> u64 {
         self.put_away_changes
     }
@@ -135,7 +140,7 @@ impl State {
             ) = before;
             return Err(error);
         }
-        self.put_away_changes += 1;
+        self.put_away_changed();
         self.emit_topic(&shown);
         Ok(())
     }

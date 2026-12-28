@@ -26,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_media::{RemoteDocument, RemotePhoto, RemoteVoice};
+use vendetta_protocol_rt::{Chime, Waker};
 
 pub(crate) const CHANNEL: &str = "app";
 pub(crate) const ACCOUNT: &str = "native";
@@ -257,6 +258,8 @@ pub(crate) struct State {
     pub foreground: HashMap<u64, ForegroundClaim>,
     /// The connections in command mode, each with the agent it looks at.
     pub command: HashMap<u64, Option<String>>,
+    /// Rung as `command` changed.
+    pub(crate) command_changed: Arc<Chime>,
     /// The connections that turned live edits off.
     pub no_diffs: HashSet<u64>,
     /// The paired device behind each open connection.
@@ -274,6 +277,8 @@ pub(crate) struct State {
     life: HashMap<String, lifecycle::Seen>,
     life_swept: Option<Instant>,
     put_away_changes: u64,
+    /// The pages' thread, told of each.
+    pub(crate) put_away_told: Waker,
     /// `[plugins.app] settle_after`; none settles nothing on its own.
     settle_after_ms: Option<i64>,
     /// Whether a chat's checkout has nothing uncommitted, where known; never persisted.
@@ -604,6 +609,7 @@ impl Hub {
                 life: HashMap::new(),
                 life_swept: None,
                 put_away_changes: 0,
+                put_away_told: Waker::default(),
                 settle_after_ms: None,
                 logs: live_log::LiveLogs::default(),
                 me: None,
@@ -617,6 +623,7 @@ impl Hub {
                 callbacks: HashMap::new(),
                 foreground: HashMap::new(),
                 command: HashMap::new(),
+                command_changed: Arc::default(),
                 no_diffs: HashSet::new(),
                 devices: HashMap::new(),
                 push: Vec::new(),

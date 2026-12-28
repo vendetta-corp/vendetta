@@ -1,13 +1,12 @@
 //! The `list_order` event: the list recomputed once what it reads changed
 //! and the changes paused, published only when it differs from the last.
 
-use super::{FILE_TICK, Hub};
+use super::Hub;
 use crate::control::load::{Count, count};
 use crate::control::methods::{ListPart, ListReading};
 use serde_json::Value;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::{Duration, Instant};
 use vendetta_protocol::Event;
 use vendetta_protocol::rpc::teams::ListOrder;
@@ -87,19 +86,38 @@ impl ListState {
         let now = Instant::now();
         self.first.get_or_insert(now);
         self.latest = Some(now);
+        stir();
     }
 
-    /// What changed, once the changes paused for [`QUIET`] (another worker's
-    /// agents, which come gathered, for as much longer) or began [`MOST`] ago, or `None`; clears it.
+    /// When [`Self::take`] gives what changed, if nothing more does; none with nothing changed.
+    fn due(&self) -> Option<Instant> {
+        self.changed.any().then(|| {
+            let settled = self.latest.map(|at| at + QUIET + self.gathered());
+            let overdue = self.first.map(|at| at + MOST);
+            settled
+                .into_iter()
+                .chain(overdue)
+                .min()
+                .unwrap_or_else(Instant::now)
+        })
+    }
+
+    /// Another worker's agents come gathered, so their changes pause for as much longer.
+    fn gathered(&self) -> Duration {
+        match self.changed.fleet_agents {
+            true => vendetta_base::link::agents::gather(),
+            false => Duration::ZERO,
+        }
+    }
+
+    /// What changed, once the changes paused for [`QUIET`] and [`Self::gathered`],
+    /// or began [`MOST`] ago, or `None`; clears it.
     fn take(&mut self, now: Instant) -> Option<Changed> {
         if !self.changed.any() {
             return None;
         }
-        let gathered = match self.changed.fleet_agents {
-            true => vendetta_base::link::agents::gather(),
-            false => Duration::ZERO,
-        };
-        let settled = (self.latest).is_none_or(|at| now.duration_since(at) >= QUIET + gathered);
+        let settled =
+            (self.latest).is_none_or(|at| now.duration_since(at) >= QUIET + self.gathered());
         let overdue = self.first.is_some_and(|at| now.duration_since(at) >= MOST);
         if !(settled || overdue) {
             return None;
@@ -131,6 +149,16 @@ impl ListState {
             *latest = now;
         }
     }
+}
+
+vendetta_instance::instance_local! {
+    /// Rung when the list may have to be recomputed.
+    static STIRRED: vendetta_protocol_rt::Chime = vendetta_protocol_rt::Chime::new();
+}
+
+/// Has [`list_loop`] look at what changed, and whether anyone listens.
+pub(super) fn stir() {
+    STIRRED.ring();
 }
 
 impl Hub {
@@ -178,10 +206,22 @@ pub(super) fn list_loop(tmux_socket: &std::path::Path, hub: &Mutex<Hub>, stop: &
     let log_every = crate::control::load::every();
     while !stop.load(Ordering::Acquire) {
         heartbeat.beat();
-        thread::sleep(FILE_TICK);
-        // This loop wakes every tick: it logs the worker's load counts too.
+        // This loop always runs: it logs the worker's load counts too.
         crate::control::load::log_when_due(log_every);
-        if retry.is_some_and(|at| Instant::now() < at) {
+        let due = {
+            let mut hub = hub.lock().unwrap();
+            if hub.active() {
+                hub.list.due()
+            } else {
+                hub.list = ListState::default();
+                None
+            }
+        };
+        let now = Instant::now();
+        let wait = due.map(|at| at.max(retry.unwrap_or(at)).saturating_duration_since(now));
+        if wait != Some(Duration::ZERO) {
+            let most = vendetta_protocol_rt::QUIET.min(log_every);
+            STIRRED.wait(wait.map_or(most, |wait| wait.min(most)));
             continue;
         }
         retry = None;

@@ -33,6 +33,7 @@ impl State {
         } else {
             self.command.remove(&connection);
         }
+        self.command_changed.ring();
     }
 
     /// Whether a chat is the Master's: its own, or the root chat, whose
