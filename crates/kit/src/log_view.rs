@@ -225,6 +225,8 @@ pub(crate) fn noted_of(
                 call.map_or(name, str::to_owned),
             )
         }
+        // It was saved on after all.
+        "notice" if name == "saved_on" => return None,
         "notice" => (LogLineKind::Note, noted(&name), String::new()),
         _ => return None,
     })
@@ -271,6 +273,7 @@ fn noted(what: &str) -> &'static str {
         "sent_back" => "A reply was sent back to the agent",
         "continued" => "An error was passed over",
         "too_long" => "Too long to show",
+        "saved_up_to" => "Saved only up to here: the chat, or all of its sandbox, is too large",
         _ => "Something here can't be shown",
     }
 }
