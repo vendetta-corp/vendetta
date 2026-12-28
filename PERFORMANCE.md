@@ -30,6 +30,15 @@ a cheap check.
 - The tmux host listed every pane each 500 ms. It now pipes new panes from tmux's
   `after-new-session`, `after-new-window` and `after-split-window` hooks, with a 30 s backstop:
   `list-panes` 0.79 → 0.19 per second idle.
+- Nearly every process woke 4 to 20 times a second to look at a flag, a deadline or a queue. A loop now
+  waits for what it acts on: an event or a `Waker` (`Client::next_event`), a `Chime`, or its own next
+  deadline, and `QUIET` (30 s) at most; being asked to end cuts each short (`crates/protocol-rt`). Worker and
+  plugins with 5 idle Claude agents: 242 → 69 wake-ups a second, 1.23 → 0.98% of a core; with none
+  223 → 53, 0.80 → 0.50%. The rest of the CPU is mostly the 2 s agent scan. `wake.idle.*` in
+  `tests/perf/nightly.py` guards it.
+- The Claude Mod's timer fires every 2 s, not 500 ms, while its session is quiet; a turn, a command or a
+  dialog sets it back at once. The Mod's thread: 5.1 → 3.2 wake-ups a second, 0.14 → 0.07% of a core each.
+- An agent scan ran tmux twice, for the panes and for their input marks; one listing now reads both.
 - Plugin supervision polled each child with `try_wait` every 100 ms (~220 wakeups a
   second); a pidfd and an eventfd now wake it on exit (`crates/plugins/src/lib.rs`).
 - The Personal Hub plugin listed agents every 3 s; it now lists after an `agents` event.
