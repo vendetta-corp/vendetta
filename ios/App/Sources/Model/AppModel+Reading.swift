@@ -372,8 +372,9 @@ extension AppModel {
         send(.object(frame))
     }
 
-    /// Unread across the chats that notify, as the engine counts them.
-    var unreadCount: Int { state.totalUnread }
+    /// Unread across the chats that notify, as `ChatState.totalUnread`, added up from the feeds: they hold
+    /// each chat's count, and asking the engine counts every chat's messages again at each event.
+    var unreadCount: Int { feeds.values.reduce(0) { $1.topic?.muted == false ? $0 + $1.unread : $0 } }
 
     func updateBadge() {
         let count = unreadCount

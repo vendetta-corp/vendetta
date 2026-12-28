@@ -422,9 +422,10 @@ final class MockUploads {
             status["size"] = 0
         }
         if let message { status["message"] = .string(message) }
-        let delay = delay
+        let asked = Date()
         Task { @MainActor in
-            if delay > 0 { try? await Task.sleep(nanoseconds: delay * 1_000_000) }
+            // As `delay` is by then: a test holds the answers, and lets them go with 0.
+            while Date().timeIntervalSince(asked) * 1_000 < Double(self.delay) { try? await Task.sleep(nanoseconds: 10_000_000) }
             socket.push(.object(status))
         }
     }

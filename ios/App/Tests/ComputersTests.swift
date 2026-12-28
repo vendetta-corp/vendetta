@@ -20,6 +20,7 @@ final class ComputersTests: XCTestCase {
             StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d"))
         defaults = UserDefaults(suiteName: suite)
         MockSocket.resetRecords()
+        MockSocket.sends = []
         MockList.reset()
         MockLog.reset()
         MockFleet.on = true
@@ -32,6 +33,7 @@ final class ComputersTests: XCTestCase {
         MockFleet.on = false
         MockFleet.setDown(false)
         (MockSocket.cutSends, MockSocket.cutRequests) = ([], [])
+        MockSocket.uploads.delay = 0
         MockSocket.uploads = MockUploads()
         (MockSocket.showsLive, MockSocket.tokens) = (false, [])
         AppModel.pushMoment = 3_000_000_000
@@ -229,16 +231,20 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(sends("once only"), 3)
     }
 
-    /// A message with a clip that went and was not answered, its clip on its way up again.
+    /// Longer than a test takes: a clip goes up until the test sets 0.
+    private let held: UInt64 = 600_000
+
+    /// A message with a clip that went and was not answered, its clip on its way up again, for as long as it is `held`.
     private func uploadingAgain(_ computers: Computers, _ text: String) async throws -> String {
         // Chosen, its link comes back to it, and not to another computer.
         computers.choose(computers.all[0])
         await online(computers)
         let model = computers.model
         MockSocket.cutSends = [.unheard]
+        MockSocket.uploads.delay = 0
         model.send(text: text, topic: "t-running", attachments: [try clip()])
         await until("it went, and its link dropped") { self.sends(text) == 1 && !model.isOnline }
-        MockSocket.uploads.delay = 1_500
+        MockSocket.uploads.delay = held
         let client = try XCTUnwrap(message(model, text)?.clientId)
         await until("its clip goes up again") { model.isOnline && model.uploadTasks[client] != nil }
         return client
@@ -323,14 +329,13 @@ final class ComputersTests: XCTestCase {
         let model = computers.model
         let text = "a clip taken meanwhile"
         let client = try await uploadingAgain(computers, text)
-        // Longer than the new link takes.
-        MockSocket.uploads.delay = 4_000
         try pairAgain(computers)
         await until("paired") { self.keychain.load()?.device == "mock-device" }
         await online(computers)
         try showTaken(client, text)
         await until("taken") { self.message(model, text)?.delivery == .accepted }
         XCTAssertNotNil(model.uploadTasks[client], "still going up")
+        MockSocket.uploads.delay = 0
         await until("its clip is up") { model.uploadTasks[client] == nil }
         let shown = try XCTUnwrap(message(model, text))
         XCTAssertEqual(shown.delivery, .accepted)
@@ -350,12 +355,14 @@ final class ComputersTests: XCTestCase {
             try showTaken(client, text)
             await until("taken") { self.message(model, text)?.delivery == .accepted }
             XCTAssertNotNil(model.uploadTasks[client], "still going up")
-            if cancels {
-                model.cancelUpload(try XCTUnwrap(message(model, text)))
-            } else {
-                model.receiveUploadStatus(["type": "upload_status", "upload": .string(AppModel.uploadId(client, 0)), "received": 0, "complete": false, "message": "Refused"])
+            if cancels { model.cancelUpload(try XCTUnwrap(message(model, text))) }
+            await until("its upload is over") {
+                // Refused once, it goes from its start again; refused again, it is over.
+                if !cancels {
+                    model.receiveUploadStatus(["type": "upload_status", "upload": .string(AppModel.uploadId(client, 0)), "received": 0, "complete": false, "message": "Refused"])
+                }
+                return model.uploadTasks[client] == nil
             }
-            await until("its upload is over") { model.uploadTasks[client] == nil }
             XCTAssertEqual(message(model, text)?.delivery, .accepted)
             XCTAssertNil(model.unanswered[client])
             XCTAssertNil(model.attempts[client])
@@ -387,6 +394,7 @@ final class ComputersTests: XCTestCase {
         let model = computers.model
         let text = "a clip lost meanwhile"
         let client = try await lostAsItsClipGoesUp(computers, text)
+        MockSocket.uploads.delay = 0
         await until("it went") { self.message(model, text)?.delivery == .accepted }
         XCTAssertEqual(sends(text), 2)
         XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.clientId == client }.count, 1)
@@ -416,7 +424,9 @@ final class ComputersTests: XCTestCase {
         let text = "lost, then dropped"
         let client = try await lostAsItsClipGoesUp(computers, text)
         MockSocket.cutSends = [.unheard]
+        MockSocket.uploads.delay = 0
         await until("it went, and its link dropped") { self.sends(text) == 2 && !model.isOnline }
+        MockSocket.uploads.delay = held
         try pairAgain(computers)
         await until("paired") { self.keychain.load()?.device == "mock-device" }
         await online(computers)
@@ -716,8 +726,10 @@ final class ComputersTests: XCTestCase {
         await online(computers)
         // Already closed, the first is over as soon as it is connected.
         home.cleared.insert("closed")
+        XCTAssertNil(home.session)
         let slow = Task { await computers.answer(topic: "t-running", message: "gone", data: "x") }
-        await until("connected behind") { home.isOnline }
+        // Both wait for the one connection: asked for once it is up, the second would have it made anew, and end last.
+        while home.session == nil { await Task.yield() }
         _ = await computers.answer(topic: "t-running", message: "closed", data: "x")
         XCTAssertNotNil(home.session, "the other still waits for its reply")
         _ = await slow.value

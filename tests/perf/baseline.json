@@ -446,7 +446,9 @@
       "value": 0.061
     },
     "kit.stream_deflate_3_busy_minutes": {
-      "value": 1.51
+      "tolerance": 1.9,
+      "value": 1.51,
+      "why": "Deflate is far slower on one runner CPU, by more than kit.calibration evens out. Medians of 15 perf runs, calibrated (2026-12-18 to 2026-12-28): EPYC 9V45 1.20-1.55 ms, Xeon 6973P-C and 6975P-C 1.45-1.52, Xeon 8370C 1.85, EPYC 7763 2.24, EPYC 9V74 3.75 and 3.98. The limit, 2.9x the value (4.38), passes the slowest with 10% to spare, so a 2x regression fails only on the 7763 and the 9V74, and a 3x one only on runners that take 1.46 ms or more."
     },
     "kit.stream_inflate_3_busy_minutes": {
       "value": 0.599

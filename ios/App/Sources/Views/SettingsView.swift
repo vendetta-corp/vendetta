@@ -314,7 +314,7 @@ struct BarSettings: View {
             }
             Button {
                 Haptics.select()
-                withAnimation(.quietMotion) { model.bar = BarLayout() }
+                model.resetBar()
             } label: {
                 SettingsLabel("Reset", symbol: "arrow.counterclockwise")
             }
