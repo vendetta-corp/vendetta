@@ -10,18 +10,14 @@ use std::{
 };
 use vendetta_base::link::{
     Link, ask, link,
-    settled::{cut_off, settles, still_runs},
+    settled::{ask_again, cut_off},
 };
 use vendetta_people::people::remote::{inner_handle, wait_time};
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind};
 use vendetta_protocol::rpc::coordinator::{CALLS_PROTOCOL, COORDINATOR_UNREACHABLE, FleetCall};
 use vendetta_protocol_rt::deadline;
 
-/// How long a call that was cut off is asked again for while nothing answers,
-/// within the time it has: a worker that restarts links again by then.
-/// `VENDETTA_TEST_FLEET_REASK_MS` in a test.
-const REASK: Duration = Duration::from_secs(10);
-/// How often it is asked while the link, or the worker's, is still down.
+/// How often the list is read meanwhile.
 const AGAIN: Duration = Duration::from_millis(200);
 /// How long a call waits for the agent it names to run again, its process gone:
 /// a restart's next one takes a moment. `VENDETTA_TEST_RUNS_AGAIN_MS` in a test.
@@ -51,25 +47,9 @@ pub(crate) fn send(first: &Arc<Link>, mut call: FleetCall) -> Result<Value> {
         Err(error) if call.request_id.is_some() && cut_off(&error) => error,
         answer => return answer,
     };
-    let reask = vendetta_protocol::deadline("FLEET_REASK", REASK);
-    let mut until = Instant::now() + reask;
-    loop {
-        std::thread::sleep(AGAIN);
-        let now = Instant::now();
-        if now >= end.min(until) {
-            return Err(error);
-        }
-        let Some(link) = link() else { continue };
-        match send_once(&link, &call, end - now) {
-            Err(again) if !settles(&again) => {
-                // Reached, and it runs there: its answer is worth the wait.
-                if still_runs(&again) {
-                    until = Instant::now() + reask;
-                }
-            }
-            answer => return answer,
-        }
-    }
+    ask_again(error, end, |left| {
+        link().map(|link| send_once(&link, &call, left))
+    })
 }
 
 /// The argument of `method` that holds words for an agent, which are written
@@ -171,8 +151,12 @@ fn runs_now(
 /// `call`'s arguments as this worker takes them: the agent it names by this
 /// connection's own handle, as `list` lists it, and its words as those of who
 /// speaks. Words nobody signed are unconfirmed, never the owner's.
+///
+/// Of the coordinator's own `plugin`, nobody decided who speaks: this worker
+/// does, as for its own plugins.
 pub(crate) fn taken(
     call: FleetCall,
+    plugin: bool,
     mut list: impl FnMut(&str, Value) -> Result<Value>,
 ) -> Result<Value> {
     let FleetCall {
@@ -199,7 +183,7 @@ pub(crate) fn taken(
             None => inner_handle(&mut list, &key, history)?,
         });
     }
-    if let Some(field) = words(&method) {
+    if let Some(field) = words(&method).filter(|_| !plugin) {
         let origin = origin.unwrap_or_else(|| Origin::of(OriginKind::Unconfirmed, None));
         if method == "send_message" {
             params["origin"] = serde_json::to_value(origin)?;
@@ -277,11 +261,11 @@ mod tests {
             ..Default::default()
         };
         let claims = json!({"text": "hi", "origin": {"kind": "owner"}});
-        let sent = taken(call("send_message", claims), list).unwrap();
+        let sent = taken(call("send_message", claims), false, list).unwrap();
         assert_eq!(sent["origin"]["kind"], "unconfirmed");
         let line = vendetta_protocol::prompt_lines::Own::TeamUpdate.line();
         for (method, field) in [("create_agent", "prompt"), ("send_image", "text")] {
-            let taken = taken(call(method, json!({field: line})), list).unwrap();
+            let taken = taken(call(method, json!({field: line})), false, list).unwrap();
             assert_eq!(taken[field], format!("> {line}"), "{method}");
         }
     }

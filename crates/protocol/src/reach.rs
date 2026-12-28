@@ -605,6 +605,119 @@ pub fn at_a_worker() -> impl Iterator<Item = &'static str> {
         .flat_map(|(_, methods)| methods.iter().copied())
 }
 
+/// The reads: a call of one leaves everything as it was.
+pub fn is_read_method(name: &str) -> bool {
+    reads_recent_scan(name)
+        || matches!(
+            name,
+            "agent_commands"
+                | "agent_in_window"
+                | "app_snapshot"
+                | "auto_delete_plan"
+                | "caller_identity"
+                | "chat_log"
+                | "chat_log_changes"
+                | "chat_log_chats"
+                | "chat_log_file"
+                | "chat_log_page"
+                | "chat_log_row"
+                | "chat_people"
+                | "check_links"
+                | "check_project_file"
+                | "conversation_unsaved"
+                | "coordinator_status"
+                | "deletions_list"
+                | "expose_targets"
+                | "fleet_resources"
+                | "harness_logo"
+                | "harnesses"
+                | "launch_options"
+                | "list_tmux_sessions"
+                | "list_workers"
+                | "notifications"
+                | "page_state"
+                | "person_notes"
+                | "picture_targets"
+                | "pins"
+                | "waiting_deletions"
+                | "preview_schedule"
+                | "read_page"
+                | "process_gone"
+                | "process_replaced"
+                | "project_files"
+                | "prompts"
+                | "read_agent"
+                | "sandbox_projects"
+                | "sandbox_stats"
+                | "schedule_snapshot"
+                | "screen"
+                | "service_call"
+                | "admin_service_call"
+                | "proxy_call"
+                | "service_reply"
+                | "service_take"
+                | "services"
+                | "shares_with_me"
+                | "team"
+                | "tools_targets"
+                | "ui_contributions"
+                | "ui_page"
+                | "ui_set_page"
+                | "worker_status"
+        )
+}
+
+/// Whether a call of another worker's changes nothing here, so that asking it
+/// twice is as good as once: the reads above, and those of its own machine.
+pub fn changes_nothing(method: &str) -> bool {
+    is_read_method(method)
+        || matches!(
+            method,
+            "agent_instructions"
+                | "agent_place"
+                | "host_list"
+                | "host_options"
+                | "jobs"
+                | "prepare_agent_messages"
+                | "read_agent_file"
+                | "read_agent_file_image"
+                | "read_final"
+                | "sandbox_project_remove_plan"
+                | "sandbox_runtimes"
+                | "wait_for_agent"
+        )
+}
+
+/// The reads a connection serves on a recent scan (`Control::read`):
+/// they change nothing, and each checks again freshly what it then reads
+/// of one agent. Writes, waits for an agent to appear, and `read_agent`,
+/// which says whether an agent takes input now, scan afresh.
+pub fn reads_recent_scan(method: &str) -> bool {
+    matches!(
+        method,
+        "list_agents"
+            | "list_history"
+            | "list_order"
+            | "list_projects"
+            | "list_sandboxes"
+            | "agent_info"
+            | "overview"
+            | "teams"
+            | "people_overview"
+            | "idle_agent_status"
+            | "project_colors"
+            | "read_agent_history"
+            | "read_agent_messages"
+            | "read_agent_progress"
+            | "read_agent_tool"
+            | "read_agent_todos"
+            | "read_agent_question"
+            | "read_agent_approval"
+            | "read_agent_dialog"
+            | "read_agent_page"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
