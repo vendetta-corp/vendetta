@@ -1,6 +1,6 @@
 //! Chats as devices see them: topics, project groups, teams, and the
 //! bindings the router names for each chat.
-use super::*;
+use super::{log::is_shared, *};
 
 impl State {
     pub(crate) fn wire_topic(&self, topic: &TopicMeta) -> wire::Topic {
@@ -12,8 +12,12 @@ impl State {
             .group
             .as_deref()
             .and_then(|group| self.group_label(group));
+        let log = self.topic_log(&topic.id);
+        let is_shared = log.as_ref().is_some_and(|log| is_shared(&log.worker));
+        let (shared_log, log) = if is_shared { (log, None) } else { (None, log) };
         wire::Topic {
-            log: self.topic_log(&topic.id),
+            log,
+            shared_log,
             id: topic.id.clone(),
             title: wire::clean_title(name, project.as_deref()),
             state,
@@ -346,7 +350,7 @@ impl State {
 
     /// This endpoint's worker's id: none on the coordinator's app, whose keys
     /// all say theirs.
-    pub(super) fn own_id(&self) -> Option<&str> {
+    pub(crate) fn own_id(&self) -> Option<&str> {
         self.worker_id.as_deref()
     }
 

@@ -183,3 +183,29 @@ test("a reply names the row it replies to", async () => {
   await user.type(within(main()).getByRole("textbox"), "Thanks{Enter}");
   await waitFor(() => expect(sentFrames(["send"]).at(-1)).toMatchObject({ topic: "t1", reply_to: `${CHAT}.5` }));
 });
+
+test("draws a chat someone shares from their log, and keeps nothing of it", async () => {
+  const { store } = await openApp("#/topic/t1", { before: async () => { await mock("/log/share?on=1"); await live("c-ana"); } });
+  const { BlobCache, keptLog } = await import("../model/storage");
+  await waitFor(() => expect(shown()).toEqual(["This is the garden", "Plant the beans in May."]));
+  const picture = () => main().querySelector(".tile img");
+  await waitFor(() => expect(picture()).not.toBeNull());
+  const files = sentFrames(["log"]).filter((frame) => frame.action === "file");
+  expect(files[0].args).toMatchObject({ worker: "person:ana", chat: "c-ana" });
+  // Beside it, an own chat's rows are kept.
+  store.log.show("w-desk", CHAT);
+  await waitFor(() => expect(store.log.draw("w-desk", CHAT, { showThinking: true, showToolCalls: true, mode: "normal" })?.shown.length).toBeGreaterThan(0));
+  store.flush();
+  await waitFor(async () => expect(await keptLog.load()).toContain("It is **level** now."));
+  const kept = await keptLog.load();
+  for (const its of ["person:ana", "Garden plan", "This is the garden", "Plant the beans"]) expect(kept).not.toContain(its);
+  const id = store.log.draw("person:ana", "c-ana", { showThinking: true, showToolCalls: true, mode: "normal" })!.shown[0].blobs[0].id;
+  // What this page has goes with it: the next one finds none in the browser.
+  expect(await new BlobCache().blob(id)).toBeUndefined();
+
+  // They share it no longer: its rows go from the screen.
+  await mock("/log/share?on=0");
+  await waitFor(() => expect(main()).toHaveTextContent("This chat is no longer shared with you"));
+  expect(shown()).not.toContain("Plant the beans in May.");
+  expect(picture()).toBeNull();
+});

@@ -141,7 +141,7 @@ impl KitLogBook {
     }
 }
 
-/// The computer, hash and type of the stored file an attachment ID names; empty for any other's.
+/// The computer, chat, hash and type of the stored file an attachment ID names; empty for any other's.
 #[wasm_bindgen(js_name = logFileOf)]
 pub fn log_file_of(blob: &str) -> Vec<String> {
     let named = log_view::file_of(blob);
@@ -152,4 +152,10 @@ pub fn log_file_of(blob: &str) -> Vec<String> {
 #[wasm_bindgen(js_name = logBlobsOf)]
 pub fn log_blobs_of(worker: &str, chat: &str) -> String {
     log_view::blobs_of(worker, chat)
+}
+
+/// Whether a person shares what `worker` names: nothing of it is kept on the device.
+#[wasm_bindgen(js_name = logIsShared)]
+pub fn log_is_shared(worker: &str) -> bool {
+    vendetta_app_wire::shared_by(worker).is_some()
 }

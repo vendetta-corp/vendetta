@@ -624,7 +624,9 @@ program the worker does not find; `undeclared`: those it finds whose plugin is i
   or Mod adds the owner's workflows to each root session's system prompt; otherwise the worker
   sends them ahead of a first prompt or brief), `launch_instructions` (it takes them as a
   launch argument at start and at each resume: Codex's `developer_instructions`), `names_messages`
-  (a message goes to it under the message log's id, which names its record), `saves_messages` (its
+  (a message goes to it under the message log's id, which names its record), `matches_messages`
+  (a message is typed to it, and the log ties it to its record by words, order and time, never where two
+  could be meant), `saves_messages` (its
   bridge tells what became of each message by that id, gives it back, and runs one given again
   once), `restarts_unknown` (an agent whose state stays unknown is restarted once nothing is open).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.
@@ -872,7 +874,7 @@ the deletion [waits](#deletions-that-wait), as any.
 ### A shared chat's log
 
 `chat_log {people: true}` lists instead who shares something with this person, each as `worker`
-`person:NAME`; one who is away has `failed` and `as_of_ms`. The other methods take that `worker` and are
+`person:NAME`; `failed` is one who can't be asked, and may share nothing: away since `as_of_ms`, if known. The other methods take that `worker` and are
 answered by the sharer's worker at that moment, `conversation` as this worker lists it. The coordinator's app, relayed
 to the worker, may call them for people's logs alone. `chat_log {worker: "person:NAME"}` is the event.
 
@@ -1456,8 +1458,8 @@ only these, with the caller's shares applied:
 - `hello` as above, then `peer_hello` `{name, display_name, admin, version, build}`,
   `build` a hash of the running executable (a person whose `build` differs from the
   admin's is `outdated`);
-  `subscribe` to `agents`, `history`, `teams`, `transcripts`, `prompts`, `shares`, and `people`;
-  `chat_log` events come with `transcripts`, when a chat shared with the caller has something new;
+  `subscribe` to `agents`, `history`, `teams`, `transcripts`, `prompts`, `shares`, `people`, and
+  `chat_log`: a chat shared with the caller has something new in the log;
 - `list_agents`, `list_history`, `overview`, and `prompts`, filtered to what is shared
   with the caller, each entry with `share` `{id}` and nothing of who else sees it;
   `teams` `{teams: [{manager, members, team_updates}], managers}`, only the shared managers

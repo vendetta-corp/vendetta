@@ -1078,3 +1078,23 @@ fn a_restart_leaves_queued_only_what_still_waits() {
     assert_eq!(offers(&model, "403"), (None, false));
     assert!(sent(&mut model).is_empty());
 }
+
+#[test]
+fn a_picture_someone_shares_is_shown_and_never_opened_from_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = online(&fixture("sync.json")[..1]);
+    model.open_folder = dir.path().join("open");
+    let id = "log:c:person:ana:ab12:image/png";
+    let blob = json!({"id": id, "mime": "image/png", "size": 3});
+    model.open_blob(&serde_json::from_value(blob).unwrap());
+    assert!(sent(&mut model).is_empty());
+    assert!(model.toast.is_some());
+    // Its preview asks for it by its chat, which its sharer goes by.
+    assert!(model.fetch_logged(id));
+    let asked = sent(&mut model).remove(0);
+    assert_eq!(
+        asked["args"],
+        json!({"worker": "person:ana", "chat": "c", "hash": "ab12", "offset": 0})
+    );
+    assert!(!model.open_folder.exists());
+}

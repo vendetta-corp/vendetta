@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashSet, fmt, sync::Mutex};
+use std::{borrow::Cow, collections::HashSet, fmt, sync::Mutex};
 use vendetta_harness::{
     hash_bytes,
     wire::{HistoryContent, HistoryEntry, HistoryRead, SessionRef},
@@ -49,10 +49,14 @@ impl Drawn {
         while !text.is_char_boundary(end) {
             end -= 1;
         }
+        let mut text = Cow::Borrowed(&text[..end]);
+        if kind == Kind::Message {
+            text = super::given::without_spaces(&text).into();
+        }
         (!text.is_empty()).then(|| Self {
             kind,
-            bytes: end,
-            hash: hash_bytes(&text.as_bytes()[..end]),
+            bytes: text.len(),
+            hash: hash_bytes(text.as_bytes()),
         })
     }
 }

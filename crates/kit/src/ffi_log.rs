@@ -79,10 +79,11 @@ pub struct KitLogSpan {
     pub newest: i64,
 }
 
-/// The computer, hash and type of a stored file.
+/// The computer, chat, hash and type of a stored file.
 #[derive(uniffi::Record)]
 pub struct KitLogFile {
     pub worker: String,
+    pub chat: String,
     pub hash: String,
     pub mime: String,
 }
@@ -90,8 +91,19 @@ pub struct KitLogFile {
 /// The stored file an attachment ID names; none for any other's.
 #[uniffi::export]
 pub fn log_file_of(blob: &str) -> Option<KitLogFile> {
-    let [worker, hash, mime] = log_view::file_of(blob)?.map(str::to_owned);
-    Some(KitLogFile { worker, hash, mime })
+    let [worker, chat, hash, mime] = log_view::file_of(blob)?.map(str::to_owned);
+    Some(KitLogFile {
+        worker,
+        chat,
+        hash,
+        mime,
+    })
+}
+
+/// Whether a person shares what `worker` names: nothing of it is kept on the device.
+#[uniffi::export]
+pub fn log_is_shared(worker: &str) -> bool {
+    vendetta_app_wire::shared_by(worker).is_some()
 }
 
 /// What the attachment IDs of a chat's files start with: a deleted one's go by it.
