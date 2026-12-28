@@ -5124,7 +5124,7 @@ Options:
       --chats              Open on the Chats view (overrides [tui] start)
       --picker             Run as a picker, as the popup binding does: Enter on an agent does [tui] picker_enter, not [tui] enter
       --profile <PROFILE>  Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile)
-      --host <NAME>        Open Chats connected to this computer of yours, by its name, or to `coordinator`; without it, to this one
+      --host <NAME>        Open Chats connected to this computer of yours, by its name, or to `coordinator`; without it, to the one picked last
 ```
 
 ### `vendetta tui popup`
@@ -5143,7 +5143,7 @@ Options:
       --chats              Open on the Chats view (overrides [tui] start)
       --picker             Run as a picker, as the popup binding does: Enter on an agent does [tui] picker_enter, not [tui] enter
       --profile <PROFILE>  Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile)
-      --host <NAME>        Open Chats connected to this computer of yours, by its name, or to `coordinator`; without it, to this one
+      --host <NAME>        Open Chats connected to this computer of yours, by its name, or to `coordinator`; without it, to the one picked last
 ```
 
 ### `vendetta tui check`
@@ -5162,5 +5162,5 @@ Options:
       --chats              Open on the Chats view (overrides [tui] start)
       --picker             Run as a picker, as the popup binding does: Enter on an agent does [tui] picker_enter, not [tui] enter
       --profile <PROFILE>  Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile)
-      --host <NAME>        Open Chats connected to this computer of yours, by its name, or to `coordinator`; without it, to this one
+      --host <NAME>        Open Chats connected to this computer of yours, by its name, or to `coordinator`; without it, to the one picked last
 ```

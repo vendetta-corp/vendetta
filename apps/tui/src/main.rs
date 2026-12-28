@@ -124,7 +124,7 @@ struct Cli {
     #[arg(long, global = true)]
     profile: Option<String>,
     /// Open Chats connected to this computer of yours, by its name, or to
-    /// `coordinator`; without it, to this one.
+    /// `coordinator`; without it, to the one picked last.
     #[arg(long, global = true, value_name = "NAME")]
     host: Option<String>,
     #[command(subcommand)]
@@ -164,7 +164,10 @@ fn main() -> Result<()> {
         config.enter = config.picker_enter;
     }
     let chats = cli.chats || cli.host.is_some() || config.start == config::Start::Chats;
-    config.host = cli.host;
+    config.host = cli
+        .host
+        .map(chat::hosts::Chosen::named)
+        .or_else(chat::hosts::Chosen::remembered);
     ui::run(terminals, cli.client, config, cli.overview, chats)
 }
 

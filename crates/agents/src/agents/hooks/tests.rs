@@ -33,6 +33,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         compacting_ms: Some(1),
         turn: None,
         unseen: None,
+        question_call: None,
         model_moved: None,
         approval_ms: None,
     };
@@ -92,6 +93,7 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
         compacting_ms: None,
         turn: None,
         unseen: None,
+        question_call: None,
         model_moved: None,
         approval_ms: None,
     };
@@ -150,6 +152,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
         compacting_ms: None,
         turn: None,
         unseen: None,
+        question_call: None,
         model_moved: None,
         approval_ms: None,
     };
@@ -202,6 +205,7 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         compacting_ms: None,
         turn: None,
         unseen: None,
+        question_call: None,
         model_moved: None,
         approval_ms: None,
     };
@@ -263,6 +267,7 @@ fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
         compacting_ms: None,
         turn: None,
         unseen: None,
+        question_call: None,
         model_moved: None,
         approval_ms: None,
     };
@@ -328,6 +333,7 @@ fn native_records_are_read_only_from_the_runtime_records_folder() {
         compacting_ms: None,
         turn: None,
         unseen: None,
+        question_call: None,
         model_moved: None,
         approval_ms: None,
     };

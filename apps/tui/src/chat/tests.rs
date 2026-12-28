@@ -2235,7 +2235,10 @@ fn a_chat_asked_for_while_the_link_is_planned_still_opens() {
 /// A view whose owner chose `pi`, as a plan and its link leave it.
 fn on_pi() -> ChatView {
     let mut view = view(&fixture("sync.json")[..1]);
-    view.chosen = Some("pi".into());
+    view.chosen = Some(hosts::Chosen {
+        id: "w3".into(),
+        name: "pi".into(),
+    });
     view.host = Some(hosts::Host {
         id: "w3".into(),
         name: "pi".into(),
@@ -2283,14 +2286,7 @@ fn a_chosen_computer_out_of_reach_offers_the_others_once_and_stays_chosen() {
     // As its read answers: none is chosen for the owner.
     let (sender, receiver) = mpsc::channel();
     view.hosts_read = Some(receiver);
-    let coordinator = hosts::Host {
-        id: hosts::COORDINATOR.into(),
-        name: "Coordinator".into(),
-        url: Some("wss://hub.example/v1".into()),
-        here: false,
-        linked: true,
-        needs_update: false,
-    };
+    let coordinator = coordinator();
     let pi = view.host.clone().unwrap();
     sender.send(Ok(vec![coordinator.clone(), pi])).unwrap();
     assert!(view.poll());
@@ -2362,6 +2358,42 @@ fn linked(view: &mut ChatView, until: impl Fn(&Value) -> bool) -> Vec<Value> {
     panic!("never came: {heard:?}");
 }
 
+/// The coordinator, as the worker lists it.
+fn coordinator() -> hosts::Host {
+    hosts::Host {
+        id: hosts::COORDINATOR.into(),
+        name: "Coordinator".into(),
+        url: Some("wss://hub.example/v1".into()),
+        here: false,
+        linked: true,
+        needs_update: false,
+    }
+}
+
+#[test]
+fn the_coordinator_nobody_chose_is_named_and_offers_the_others_when_out_of_reach() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    // Where nothing chosen leads isn't read yet: no place is claimed.
+    view.start = Start::Off(Off::new(hosts::NO_WORKER.into()));
+    view.poll();
+    let top = drawn(&mut view, 100, 24)[0].clone();
+    assert!(!top.contains(" on "), "{top}");
+    assert!(view.dialog.is_none(), "there is nothing to offer");
+    view.start = Start::Detached;
+    view.host = Some(coordinator());
+    assert!(drawn(&mut view, 100, 24)[0].starts_with("Chats  on the coordinator"));
+    // It shows this computer's chats too: what opens here needs no word on it.
+    assert_eq!(view.on_another_computer(), None);
+    view.model.apply(Incoming::Link(Link::Waiting(2.0)));
+    view.poll();
+    let screen = drawn(&mut view, 100, 24).join("\n");
+    assert!(
+        screen.contains("Can't connect to the coordinator."),
+        "{screen}"
+    );
+    assert_eq!(view.place(), "the coordinator");
+}
+
 #[test]
 fn leaving_a_computer_holds_its_messages_until_it_is_chosen_again() {
     use crate::chat::attach::Attachment;
@@ -2373,6 +2405,7 @@ fn leaving_a_computer_holds_its_messages_until_it_is_chosen_again() {
         Attachment::from_path(&path).unwrap()
     };
     let mut view = on_pi();
+    let pi = view.host.clone().unwrap();
     view.open_chat("t1");
     // One written and not answered, one whose file is still going, one
     // refused, and a file in the box.
@@ -2387,9 +2420,9 @@ fn leaving_a_computer_holds_its_messages_until_it_is_chosen_again() {
     view.composer.attach(vec![file("next.txt")]).unwrap();
     assert_eq!(view.leave(), Some(Some("w3".into())));
     // Left again before it linked, it holds them still.
-    view.come_back(Some("w3".into()));
+    view.come_back(hosts::Chosen::from(&pi));
     assert_eq!(view.leave(), Some(Some("w3".into())));
-    view.come_back(Some("w3".into()));
+    view.come_back(hosts::Chosen::from(&pi));
 
     let is = |frame: &Value, kind: &str| frame["type"] == kind;
     let heard = linked(&mut view, |frame| is(frame, "upload_start"));
@@ -2407,7 +2440,7 @@ fn leaving_a_computer_holds_its_messages_until_it_is_chosen_again() {
 
     // Left once more without an answer: not a third time, and it says so.
     assert!(view.leave().is_some());
-    view.come_back(Some("w3".into()));
+    view.come_back(hosts::Chosen::from(&pi));
     let heard = linked(&mut view, |frame| is(frame, "upload_start"));
     assert!(!heard.iter().any(|frame| is(frame, "send")), "{heard:?}");
     assert_eq!(delivery(&view, &asked), Some(Delivery::Failed));
@@ -2416,11 +2449,12 @@ fn leaving_a_computer_holds_its_messages_until_it_is_chosen_again() {
 #[test]
 fn a_message_held_longer_than_the_server_knows_its_id_is_not_sent_by_itself() {
     let mut view = on_pi();
+    let pi = view.host.clone().unwrap();
     let id = view.model.send("t1", "hi", None, &[], &[]).unwrap();
     view.leave();
     // Away for a moment only: the day is from when it first went.
     view.model.attempts.get_mut(&id).unwrap().at_ms -= 24 * 60 * 60 * 1000;
-    view.come_back(Some("w3".into()));
+    view.come_back(hosts::Chosen::from(&pi));
     view.model.open = Some("t1".into());
     let heard = linked(&mut view, |frame| frame["type"] == "agents");
     assert!(

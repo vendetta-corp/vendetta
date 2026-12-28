@@ -35,7 +35,7 @@ from app_transport import Client, free_port  # noqa: E402
 from claude_saved import COUNT, SEED, Device, chance, children, heard, log_rows, wait, words  # noqa: E402
 from fixtures.boxes import Boxes, host_binary  # noqa: E402
 import owned_worker  # noqa: E402
-from sandboxes import BINARY, RELAY, Owner, proxy_fixture, run  # noqa: E402
+from sandboxes import BINARY, proxy_fixture, run  # noqa: E402
 
 RUNTIME = sys.argv[3] if len(sys.argv) > 3 else 'podman'
 NAME = 'saved'
@@ -62,9 +62,8 @@ def main():
                VENDETTA_TEST_LINK_SILENCE_MS='6000', VENDETTA_TEST_IMAGE_CHECK='claude',
                VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1')
     boxes = Boxes(RUNTIME, scratch, env)
-    tmux_socket, relay_socket = runtime_dir / 'tmux.sock', runtime_dir / 'relay.sock'
+    tmux_socket = runtime_dir / 'tmux.sock'
     repo, state, log = scratch / NAME, scratch / 'state', scratch / 'worker.log'
-    (scratch / 'relay.py').write_text(RELAY)
     model, proxy_table = proxy_fixture(scratch)
     config, port = scratch / 'config.toml', free_port()
     config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
@@ -79,9 +78,6 @@ memory = "2g"
 listen = "127.0.0.1:{port}"
 public_url = "wss://example.invalid:{port}/v1"
 
-[plugins.relay]
-command = ["{sys.executable}", "{scratch / 'relay.py'}"]
-listen = "{relay_socket}"
 ''')
     owned_worker.sandbox_projects(env, {NAME: repo})
     cli = [str(binary), '--config', str(config), 'sandbox']
@@ -96,7 +92,8 @@ listen = "{relay_socket}"
 
     @contextlib.contextmanager
     def owner():
-        control = Owner(relay_socket)
+        # As the owner at their terminal: a plugin's message starts no agent that ended.
+        control = owned_worker.Control(env, 'sandbox-saved')
         try:
             yield control
         finally:
@@ -135,6 +132,11 @@ listen = "{relay_socket}"
     def transcript():
         read = run([*inside, 'sh', '-c', 'cat "$CLAUDE_CONFIG_DIR"/projects/*/*.jsonl'])
         return read.stdout.splitlines()
+
+    def records(numbers):
+        """What the transcripts have of these messages, which are this test's own."""
+        uuids = set().union(*numbers.values())
+        return '\n'.join(line[:1500] for line in transcript() if any(uuid in line for uuid in uuids))
 
     def told():
         """What to say of a wait that ended: the log, the agents, the screens."""
@@ -287,11 +289,11 @@ listen = "{relay_socket}"
         lost = sorted(accepted[request] for request, (stands, _) in rows.items()
                       if stands == 'read' and not seen[accepted[request]])
         assert not twice and not lost and not set(states) - {'read', 'may_have_arrived'}, \
-            f'twice: {twice}; lost: {lost}; {states}\n{told()}'
+            f'twice: {twice}; lost: {lost}; {states}\n{records(twice)}\n{told()}'
         # A link or a host's worker that died is asked again, and Claude's Mod says how it stands.
         ended = killed['claude'] + killed['stop'] + killed['crash']
         assert states['may_have_arrived'] <= ended, f'{states} {killed}\n{told()}'
-        assert len(seen[FIRST]) == 1, seen[FIRST]
+        assert len(seen[FIRST]) == 1, f'{seen[FIRST]}\n{records(seen)}'
         print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile', flush=True)
 
         # Closed, a chat goes on with the owner's next message, also in a sandbox that was stopped.

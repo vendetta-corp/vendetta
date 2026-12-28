@@ -129,7 +129,7 @@ fn local_url(endpoint: &Value) -> Option<String> {
 
 /// Reads where to connect, pairing first when this device has no token.
 /// `wanted` names the computer the owner chose. Blocking: run it off the UI thread.
-pub(crate) fn plan(wanted: Option<&str>) -> Plan {
+pub(crate) fn plan(chosen: Option<&hosts::Chosen>) -> Plan {
     if let Ok(url) = std::env::var(URL_ENV) {
         let token = std::env::var(TOKEN_ENV).unwrap_or_default();
         return Plan::Ready(Box::new(Settings {
@@ -145,11 +145,7 @@ pub(crate) fn plan(wanted: Option<&str>) -> Plan {
         }));
     }
     let saved = load_device();
-    let plan = match wanted {
-        Some(wanted) => plan_to(control(), saved, wanted),
-        None => plan_with(control(), saved),
-    };
-    match plan {
+    match plan_to(control(), saved, chosen) {
         Ok(plan) => plan,
         Err(error) => Plan::Failed(format!("{error:#}")),
     }
@@ -165,15 +161,23 @@ fn control() -> Result<vendetta_protocol_rt::Client> {
 const SPREADS_EVERY: Duration = Duration::from_secs(3);
 const SPREADS_WITHIN: Duration = Duration::from_secs(12);
 
-/// The plan for the computer the owner named, which the link never leaves.
+/// The plan for the one the owner chose, or the default; the link never
+/// leaves it.
 fn plan_to(
     control: Result<vendetta_protocol_rt::Client>,
     saved: Option<Device>,
-    wanted: &str,
+    chosen: Option<&hosts::Chosen>,
 ) -> Result<Plan> {
+    // This computer's app may answer while its worker doesn't.
+    if chosen.is_some_and(hosts::Chosen::here) {
+        return plan_with(control, saved);
+    }
     let control = control.context(hosts::NO_WORKER)?;
     let known = hosts::known(&control)?;
-    let host = hosts::find(&known, wanted)?;
+    let host = match chosen {
+        Some(chosen) => hosts::find(&known, chosen)?,
+        None => (hosts::default_of(&known).cloned()).context(hosts::NO_WORKER)?,
+    };
     if host.here {
         return plan_with(Ok(control), saved);
     }
@@ -1008,9 +1012,19 @@ mod tests {
     }
 
     fn plan_named(wanted: &str) -> Result<Plan> {
+        plan_on(
+            hosts::tests::fleet,
+            Some(hosts::Chosen::named(wanted.into())),
+        )
+    }
+
+    fn plan_on(
+        script: impl FnOnce(&crate::server::fake::Worker),
+        chosen: Option<hosts::Chosen>,
+    ) -> Result<Plan> {
         let folder = crate::test_support::tempdir().unwrap();
         let worker = crate::server::fake::Worker::serve(&folder.path().join("tmux"));
-        hosts::tests::fleet(&worker);
+        script(&worker);
         worker.reply("service_call", json!({"listen": "127.0.0.1:2"}));
         let control = vendetta_protocol_rt::Client::over(worker.connect(), "chooser");
         let saved = Device {
@@ -1018,7 +1032,56 @@ mod tests {
             device: "d".into(),
             url: "ws://127.0.0.1:1/v1".into(),
         };
-        plan_to(control, Some(saved), wanted)
+        plan_to(control, Some(saved), chosen.as_ref())
+    }
+
+    #[test]
+    fn with_nothing_chosen_it_is_the_coordinator_or_this_computer_without_one() {
+        let at = |status: serde_json::Value| {
+            let script = |worker: &crate::server::fake::Worker| {
+                worker
+                    .reply("coordinator_status", status)
+                    .reply("list_workers", json!({"workers": []}));
+            };
+            match plan_on(script, None).unwrap() {
+                Plan::Ready(settings) => (settings.url, settings.host.map(|host| host.id)),
+                other => panic!("{other:?}"),
+            }
+        };
+        let hub = ("wss://hub.example/v1".into(), Some("coordinator".into()));
+        let here = ("ws://127.0.0.1:2/v1".into(), None);
+        for state in ["linked", "unreachable", "off"] {
+            // Known before the worker's link has tried, and while it is down.
+            let status = json!({"state": state, "app_url": "wss://hub.example/v1"});
+            assert_eq!(at(status), hub, "{state}");
+        }
+        assert_eq!(at(json!({"state": "linked"})), here, "it runs no app");
+        assert_eq!(at(json!({"state": "off"})), here);
+        // Nobody knows which it is: said, and this computer not taken instead.
+        let saved = Device {
+            token: "kept".into(),
+            device: "d".into(),
+            url: "ws://127.0.0.1:1/v1".into(),
+        };
+        let down = plan_to(Err(anyhow!("down")), Some(saved), None).unwrap_err();
+        assert!(down.to_string().contains("is not running"), "{down}");
+    }
+
+    #[test]
+    fn a_remembered_computer_is_found_by_its_id_and_missed_by_its_name() {
+        let remembered = |id: &str, name: &str| {
+            let (id, name) = (id.into(), name.into());
+            plan_on(hosts::tests::fleet, Some(hosts::Chosen { id, name }))
+        };
+        let url = |plan: Result<Plan>| match plan.unwrap() {
+            Plan::Ready(settings) => settings.url,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(url(remembered("w3", "old name")), "wss://pi.example/v1");
+        let here = remembered(hosts::HERE, hosts::HERE);
+        assert_eq!(url(here), "ws://127.0.0.1:2/v1");
+        let gone = remembered("w9", "shed").unwrap_err().to_string();
+        assert_eq!(gone, "shed is no longer one of your computers.");
     }
 
     #[test]
@@ -1059,7 +1122,12 @@ mod tests {
         let why = |wanted| plan_named(wanted).unwrap_err().to_string();
         assert_eq!(why("shed"), "No computer is named shed.");
         assert_eq!(why("attic"), "There is no app to connect to on attic.");
-        let down = plan_to(Err(anyhow!("down")), None, "pi").unwrap_err();
+        let down = plan_to(
+            Err(anyhow!("down")),
+            None,
+            Some(&hosts::Chosen::named("pi".into())),
+        )
+        .unwrap_err();
         assert!(down.to_string().contains("is not running"), "{down}");
     }
 

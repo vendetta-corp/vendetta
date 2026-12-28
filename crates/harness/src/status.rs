@@ -22,6 +22,9 @@ pub struct HookRecord {
     pub activity: Option<Activity>,
     #[serde(default)]
     pub question_pending: Option<bool>,
+    /// The key of the tool call that asks the question pending, where its transcript tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_call: Option<String>,
     pub detail: String,
     /// When the observed state last changed.
     pub updated_ms: i64,
@@ -335,6 +338,7 @@ mod tests {
             state: State::Input,
             activity: Some(Activity::Completed),
             question_pending: Some(false),
+            question_call: None,
             detail: detail.into(),
             updated_ms: 1,
             cwd: String::new(),
@@ -381,6 +385,7 @@ mod tests {
             state: State::Running,
             activity: None,
             question_pending: None,
+            question_call: None,
             detail: String::new(),
             updated_ms: 1,
             cwd: String::new(),

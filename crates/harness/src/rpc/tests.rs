@@ -147,6 +147,7 @@ impl Harness for Echo {
                     command: false,
                     unshown: true,
                     given: false,
+                    name: None,
                 }),
                 record(LogSaid::Call {
                     asked: Some("Which?".into()),
@@ -658,6 +659,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
                 server: process(1),
                 session_id: id.into(),
                 text: text.into(),
+                name: Some("name".into()),
             };
             let took = harness.prompt(&prompt).unwrap();
             assert_eq!(took, local.prompt(&prompt).unwrap());
@@ -967,6 +969,7 @@ fn only_a_prompt_the_harness_had_is_uncertain_without_its_answer() {
         },
         session_id: "s1".into(),
         text: "hi".into(),
+        name: None,
     };
     let answers = |answer: &'static str| {
         stand_in(move |stream| {
