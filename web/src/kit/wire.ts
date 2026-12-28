@@ -1773,6 +1773,11 @@ export interface WorkerAddress {
 	url?: string;
 	/** Whether the coordinator hears it now. */
 	state: WorkerState;
+	/**
+	 * `unreachable` because its Vendetta is older than the coordinator's:
+	 * linked, and to be updated first.
+	 */
+	needs_update?: boolean;
 }
 
 /**

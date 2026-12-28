@@ -43,6 +43,9 @@ pub struct Worker {
     pub url: Option<String>,
     /// Whether the coordinator hears it.
     pub state: WorkerState,
+    /// Its Vendetta is older than the coordinator's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_update: bool,
 }
 
 /// How long the coordinator may be silent before a worker serves, and how
@@ -404,6 +407,12 @@ impl Endpoints {
     /// and the one serving the app while that has no link to the coordinator,
     /// by which it reaches every other.
     pub fn unreachable_note(&self, name: &str) -> String {
+        let mut old = self.workers.iter().filter(|worker| worker.needs_update);
+        if old.any(|worker| worker.name == name) {
+            return format!(
+                "{name} needs the update: its Vendetta is older than the coordinator's. What shows is the last it sent; send again once it's updated."
+            );
+        }
         let cut_off = self
             .serving_worker()
             .filter(|serving| self.unlinked(serving))
@@ -535,6 +544,7 @@ mod tests {
                 name: (*name).into(),
                 url: Some(format!("wss://{name}/v1")),
                 state: WorkerState::Linked,
+                needs_update: false,
             })
             .collect()
     }
@@ -662,6 +672,8 @@ mod ffi {
         pub url: Option<String>,
         /// Whether the coordinator hears it.
         pub linked: bool,
+        /// Its Vendetta is older than the coordinator's.
+        pub needs_update: bool,
     }
 
     impl From<Worker> for KitWorker {
@@ -671,6 +683,7 @@ mod ffi {
                 name: worker.name,
                 url: worker.url,
                 linked: worker.state == WorkerState::Linked,
+                needs_update: worker.needs_update,
             }
         }
     }
@@ -719,6 +732,7 @@ mod ffi {
                     } else {
                         WorkerState::Unreachable
                     },
+                    needs_update: worker.needs_update,
                 })
                 .collect();
             self.with(|endpoints| endpoints.workers(workers));

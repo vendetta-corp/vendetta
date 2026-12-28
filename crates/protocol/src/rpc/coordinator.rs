@@ -8,7 +8,6 @@ use super::{conversation::Origin, request};
 use crate::BuildInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 /// The worker ↔ coordinator link's protocol, by what each number added.
 /// 2: the coordinator's proxies, as pipes (`connect`) and the welcome's
@@ -21,12 +20,16 @@ use std::collections::BTreeMap;
 /// live agents, only those that changed (`agents`). 10: a deletion that waited
 /// for a worker, which it refuses of a chat started again since. 11: a
 /// worker's other lists, only the rows that changed (`list`), and the agents of
-/// people who share with it.
+/// people who share with it. 12: a whole call with the rights of the
+/// coordinator's own app, and which pictures it drew (`pictures`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 11;
-/// The oldest link protocol calls between workers go over: a worker that
-/// speaks an older one hears of the coordinator alone, its update first.
+pub const LINK_PROTOCOL: u32 = 12;
+/// The oldest link protocol a worker sends its coordinator calls to other
+/// workers over.
 pub const CALLS_PROTOCOL: u32 = 8;
+/// The oldest link protocol the coordinator works with a worker over: one that
+/// speaks an older one hears of the coordinator alone, its update first.
+pub const WORKERS_PROTOCOL: u32 = 12;
 
 /// The oldest link protocol a waiting deletion goes over.
 pub const DELETIONS_PROTOCOL: u32 = 10;
@@ -93,7 +96,7 @@ pub fn valid_worker_id(id: &str) -> bool {
 #[serde(rename_all = "snake_case")]
 pub enum WorkerState {
     Linked,
-    /// Linked, by a Vendetta older than [`CALLS_PROTOCOL`]: it hears of its
+    /// Linked, by a Vendetta older than [`WORKERS_PROTOCOL`]: it hears of its
     /// update, and no other worker reaches it.
     NeedsUpdate,
     #[default]
@@ -754,83 +757,6 @@ pub struct RolloutStart {
 }
 
 request!(RolloutStart = "rollout_start" => Rollout);
-
-/// Compare the lists the coordinator joins from its workers' own with the
-/// answers one worker gives for all. The owner, on the coordinator.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CoordinatorCompare {}
-
-request!(CoordinatorCompare = "coordinator_compare" => Comparison);
-
-/// Counts, keys, and field names alone: no title and no message.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct Comparison {
-    /// The worker that gave today's answers.
-    pub relay: String,
-    pub lists: Vec<ListComparison>,
-    /// What each linked worker told of its lists, by its id.
-    pub told: BTreeMap<String, ListsTold>,
-    /// The CPU time the coordinator used meanwhile, for everything it does.
-    pub cpu_ms: u64,
-    pub took_ms: u64,
-}
-
-/// One list as both have it. A difference counts once it is there before and
-/// after today's answer is read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ListComparison {
-    /// The method that answers it.
-    pub list: String,
-    pub today: usize,
-    pub joined: usize,
-    /// Rows both have, looked at field by field.
-    pub compared: usize,
-    /// Rows left out of the comparison: of a worker whose rows are not its
-    /// present ones, of people who share with another worker than the one that
-    /// answered, and today's notes from before the coordinator heard any.
-    pub apart: usize,
-    /// Keys only today's answer has.
-    pub missing: Vec<String>,
-    /// Keys only the joined list has.
-    pub extra: Vec<String>,
-    /// The keys whose rows differ, by field.
-    pub fields: BTreeMap<String, Vec<String>>,
-    /// Alerts and Live Activities whose number the app has today is another in
-    /// the joined list, by that one.
-    pub renumbered: Vec<String>,
-    /// The workers whose rows are not their present ones.
-    pub behind: Vec<ListReads>,
-    /// Why there is nothing to compare with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refused: Option<String>,
-}
-
-/// How a worker's rows in a joined list stand.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ListReads {
-    pub id: String,
-    /// When they were last its present ones, unless they are now or it never
-    /// gave any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub as_of_ms: Option<i64>,
-    /// Why they are not.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
-}
-
-/// What a worker told of its lists on its link.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ListsTold {
-    /// How long the link is up.
-    pub linked_ms: u64,
-    pub lines: u64,
-    /// Lines that told a whole list: one for each list, unless one was asked
-    /// for again.
-    pub whole: u64,
-    /// Rows that changed or went, those of the whole lists too.
-    pub rows: u64,
-}
 
 /// The current or last rollout. Any client, on the coordinator.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

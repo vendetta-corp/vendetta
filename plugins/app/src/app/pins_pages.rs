@@ -53,7 +53,8 @@ impl State {
         match self.page_home(name) {
             PageHome::On { .. } => true,
             PageHome::Here(page) => self.sandboxes.iter().any(|(topic, sandbox)| {
-                self.locals.contains(topic)
+                let on = self.topic_workers.get(topic);
+                (self.locals.contains(topic) || on.is_some_and(|at| self.own_id() == Some(&at.id)))
                     && page
                         .strip_prefix(sandbox.name.as_str())
                         .is_some_and(|rest| rest.starts_with("--"))

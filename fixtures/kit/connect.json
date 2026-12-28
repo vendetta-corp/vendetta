@@ -203,6 +203,19 @@
       ]
     },
     {
+      "name": "a chat on a worker whose Vendetta is older than the coordinator's says that it needs the update",
+      "steps": [
+        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 0, "do": "answered"},
+        {"at": 0, "do": "workers", "workers": [
+          {"id": "00112233aabbccdd", "name": "desk", "state": "linked"},
+          {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable", "needs_update": true}
+        ]},
+        {"at": 0, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"at": 0, "do": "note", "name": "lab", "expect": "lab needs the update: its Vendetta is older than the coordinator's. What shows is the last it sent; send again once it's updated."}
+      ]
+    },
+    {
       "name": "a worker the coordinator lists without its endpoint any more is never fallen back to, nor after a restart",
       "steps": [
         {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},

@@ -458,6 +458,35 @@ fn place_of(key: &str) -> Option<Place> {
     .then(|| (worker.to_owned(), sandbox.to_owned()))
 }
 
+/// Every conversation's picture, by its key; none while nothing draws here.
+pub fn all() -> Vec<(String, String)> {
+    if !drawing() {
+        return Vec::new();
+    }
+    with_index(|_, index| {
+        let all = index
+            .iter()
+            .map(|(key, drawn)| (key.clone(), drawn.id.clone()));
+        Ok(all.collect())
+    })
+    .unwrap_or_default()
+}
+
+/// Whether the conversations to draw are to be listed now: at first, and
+/// again in a while, as those of other workers may be listed to nobody here.
+pub fn due_look() -> bool {
+    const LOOK: Duration = Duration::from_secs(10);
+    vendetta_instance::instance_local! {
+        static LOOKED: Mutex<Option<Instant>> = Mutex::new(None);
+    }
+    let mut looked = (LOOKED.lock()).unwrap_or_else(|poisoned| poisoned.into_inner());
+    let due = looked.is_none_or(|at| at.elapsed() >= LOOK);
+    if due {
+        *looked = Some(Instant::now());
+    }
+    due
+}
+
 /// Remembers the conversations `entries` list, for [`targets`], and adds
 /// `picture` to each that has one, while an enabled plugin draws them.
 pub fn mark(entries: &mut [Value]) {

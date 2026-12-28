@@ -270,7 +270,6 @@ const TABLE: &[(Reach, &[&str])] = &[
     (
         Fleet,
         &[
-            "coordinator_compare",
             "coordinator_invite",
             "coordinator_remove",
             "coordinator_status",
@@ -419,6 +418,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "lease_fence",
             "notification_delivered",
             "picture_read",
+            "pictures",
             "picture_report",
             "picture_targets",
             "plugin_secret_read",
@@ -638,6 +638,7 @@ pub fn is_read_method(name: &str) -> bool {
                 | "page_state"
                 | "person_notes"
                 | "picture_targets"
+                | "pictures"
                 | "pins"
                 | "waiting_deletions"
                 | "preview_schedule"

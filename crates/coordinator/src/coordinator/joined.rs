@@ -5,34 +5,26 @@
 //! They decide nothing: a call about an agent goes to its worker, which refuses
 //! or takes it. The live agents' copies are `agents.rs`'s.
 //!
-//! The coordinator's ntfy (`served.rs`) and `vendetta coordinator compare`
-//! (`compare.rs`) read them.
+//! The coordinator's app (`app.rs`) and its ntfy (`served.rs`) read them.
 
 use super::{
     Line, Own, joins,
     link::{
         Link,
         agents::{Copy as Told, MOST_BYTES, Told as TellsList, Took, quiet_after},
-        lists::{self, LISTS, List},
+        lists::{self, List},
     },
     now_ms, route,
     serve::Coordinator,
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use vendetta_people::people::remote::{SECTIONS, sort_history, sort_overview, text};
-use vendetta_protocol::{
-    peer_identity,
-    rpc::{
-        coordinator::{ListReads, ListsTold},
-        overview::Dashboard,
-    },
-    worker_identity,
-};
+use vendetta_protocol::{peer_identity, rpc::overview::Dashboard, worker_identity};
 
 /// The newest notes kept.
 const NOTES: usize = 64;
@@ -45,6 +37,9 @@ const CONTAINED: usize = 4 * 1024 * 1024;
 const LASTING: i64 = 60_000;
 const PUSHES: usize = 6;
 const MINUTE: Duration = Duration::from_secs(60);
+
+/// How long after a worker linked its rows still to come are told of as missing.
+const TELLS: Duration = Duration::from_secs(20);
 
 const NOT_LINKED: &str = "Not linked to the coordinator now";
 const OLD: &str = "It needs the update: its Vendetta is older than the coordinator's";
@@ -82,13 +77,12 @@ struct Kept {
 struct Worker {
     /// None once it ended.
     link: Option<Arc<Link>>,
-    /// The link's protocol is older than these lines.
-    old: bool,
     linked: Option<Instant>,
     lists: BTreeMap<&'static str, Kept>,
     /// The number of its newest note filed.
     newest_note: Option<u64>,
-    told: ListsTold,
+    /// Conversations it deleted while its history may still list them.
+    gone: HashSet<String>,
     /// Of a made host's.
     pushed: Pushed,
 }
@@ -132,10 +126,6 @@ struct State {
 #[derive(Default)]
 pub struct Joined {
     state: Mutex<State>,
-    /// A list was told.
-    woken: Condvar,
-    /// Held by the one comparison that runs.
-    pub(super) comparing: Mutex<()>,
 }
 
 /// A worker's rows as they are kept, for one list.
@@ -173,16 +163,13 @@ impl Joined {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Worker `id` linked, speaking `protocol`: its lists come, and until then
-    /// each is as it was.
-    pub(super) fn linked(&self, id: &str, link: &Arc<Link>, protocol: u32) {
+    /// Worker `id` linked: its lists come, and until then each is as it was.
+    pub(super) fn linked(&self, id: &str, link: &Arc<Link>) {
         let mut state = self.lock();
         let worker = state.workers.entry(id.to_owned()).or_default();
         worker.ended();
         worker.link = Some(link.clone());
         worker.linked = Some(Instant::now());
-        worker.old = protocol < lists::PROTOCOL;
-        worker.told = ListsTold::default();
         for kept in worker.lists.values_mut() {
             kept.copy.linked_again();
             kept.logged = false;
@@ -196,7 +183,6 @@ impl Joined {
             worker.ended();
             worker.link = None;
         }
-        self.woken.notify_all();
     }
 
     /// Worker `id`, one of the `owners`' or on a host one made, told `method`'s
@@ -217,9 +203,6 @@ impl Joined {
         let Some(worker) = state.workers.get_mut(id).filter(|worker| worker.has(link)) else {
             return false;
         };
-        worker.told.lines += 1;
-        worker.told.whole += u64::from(line.whole);
-        worker.told.rows += (line.changed.len() + line.gone.len()) as u64;
         let most = match owners {
             true => MOST_BYTES,
             false => {
@@ -251,6 +234,9 @@ impl Joined {
         let changed = took == Took::Changed;
         if changed {
             kept.answer = None;
+            if list.method == "list_history" {
+                worker.gone.clear();
+            }
             if list.method == "agent_notes" {
                 let notes = kept.wrapped(id, owners, list);
                 let newest = file_notes(id, worker.newest_note, &notes, |mut note| {
@@ -263,8 +249,23 @@ impl Joined {
                 state.notes.drain(..old);
             }
         }
-        self.woken.notify_all();
         changed
+    }
+
+    /// Worker `id` answered that it deleted the conversation or process `key`,
+    /// which its history may say only after: whoever asked reads it next.
+    pub(super) fn deleted(&self, id: &str, key: &str) {
+        if let Some(worker) = self.lock().workers.get_mut(id) {
+            worker.gone.insert(key.to_owned());
+        }
+    }
+
+    /// Whether worker `id` linked so lately that rows of its own are to come.
+    fn tells(&self, id: &str) -> bool {
+        let state = self.lock();
+        let worker = state.workers.get(id).filter(|worker| worker.link.is_some());
+        let linked = worker.and_then(|worker| worker.linked);
+        linked.is_some_and(|at| at.elapsed() < TELLS)
     }
 
     /// Worker `id` is no longer enrolled: its rows go.
@@ -272,43 +273,6 @@ impl Joined {
         let mut state = self.lock();
         state.workers.remove(id);
         state.notes.retain(|note| note["worker"] != id);
-        self.woken.notify_all();
-    }
-
-    /// Waits up to `within` for the lists of every worker that is linked.
-    pub(super) fn settled(&self, within: Duration) {
-        let until = Instant::now() + within;
-        let mut state = self.lock();
-        loop {
-            let waits = state.workers.values().any(|worker| {
-                let told = |list: &List| {
-                    let kept = worker.lists.get(list.method);
-                    kept.is_some_and(|kept| kept.why().is_none())
-                };
-                worker.link.is_some() && !worker.old && !LISTS.iter().all(told)
-            });
-            let left = until.saturating_duration_since(Instant::now());
-            if !waits || left.is_zero() {
-                return;
-            }
-            let woken = self.woken.wait_timeout(state, left);
-            state = woken.unwrap_or_else(|poison| poison.into_inner()).0;
-        }
-    }
-
-    /// What each linked worker told on its link.
-    pub(super) fn lines(&self) -> BTreeMap<String, ListsTold> {
-        let state = self.lock();
-        let linked = (state.workers.iter()).filter(|(_, worker)| worker.link.is_some());
-        let told = linked.map(|(id, worker)| {
-            let since = worker.linked.map_or(Duration::ZERO, |at| at.elapsed());
-            let told = ListsTold {
-                linked_ms: since.as_millis() as u64,
-                ..worker.told.clone()
-            };
-            (id.clone(), told)
-        });
-        told.collect()
     }
 
     /// Every enrolled worker's rows of `method`.
@@ -326,8 +290,6 @@ impl Joined {
                 name: record.name,
             };
             let worker = state.workers.get_mut(&copy.id);
-            let old = worker.as_ref().is_some_and(|worker| worker.old);
-            copy.why = copy.why.or(old.then_some(OLD));
             let kept = worker.and_then(|worker| worker.lists.get_mut(method));
             let (Some(kept), Some(list)) = (kept, list) else {
                 copy.why = copy.why.or(Some(UNTOLD));
@@ -344,46 +306,119 @@ impl Joined {
         copies.collect()
     }
 
-    /// The worker whose alert the joined `notifications` number `id`, and its
-    /// own number there.
-    pub(super) fn own_notification(
+    /// The worker whose row of the joined `alerts` or `notifications` has the
+    /// number `id`, and its own number there; of an alert, `id` may be that too.
+    pub(super) fn own_number(
         &self,
         coordinator: &Coordinator,
+        method: &str,
         id: u64,
     ) -> Option<(String, u64)> {
-        let copies = self.copies(coordinator, "notifications");
-        answered(&copies).find_map(|(copy, answer)| {
-            let mut numbers =
-                (answer["notifications"].as_array()?.iter()).filter_map(|row| row["id"].as_u64());
-            let own = numbers.find(|own| joins::alert_id(&copy.id, *own) == id)?;
-            Some((copy.id.clone(), own))
+        let copies = self.copies(coordinator, method);
+        let find = |is: &dyn Fn(&str, u64) -> bool| {
+            answered(&copies).find_map(|(copy, answer)| {
+                let rows = answer[method].as_array()?.iter();
+                let mut numbers = rows.filter_map(|row| row["id"].as_u64());
+                let own = numbers.find(|own| is(&copy.id, *own))?;
+                Some((copy.id.clone(), own))
+            })
+        };
+        find(&|worker, own| joins::alert_id(worker, own) == id).or_else(|| {
+            let own = (method == "alerts").then(|| master(coordinator)).flatten();
+            find(&|worker, number| number == id && own.as_deref() == Some(worker))
+                .or_else(|| find(&|_, number| method == "alerts" && number == id))
         })
     }
 
-    /// `method`'s list, joined: as today's answer has it but that every row is
-    /// marked with its worker, and `computers` says of each whose rows are not
-    /// its present ones since when, and why.
+    /// The worker that drew picture `id`.
+    pub(super) fn drew(&self, coordinator: &Coordinator, id: &str) -> Option<String> {
+        let copies = self.copies(coordinator, "pictures");
+        let drew = answered(&copies).find(|(copy, answer)| {
+            let mut pictures = answer["pictures"].as_array().into_iter().flatten();
+            copy.why.is_none() && pictures.any(|picture| picture["picture"] == id)
+        });
+        drew.map(|(copy, _)| copy.id.clone())
+    }
+
+    /// Marks each of `rows` with the picture drawn for its conversation and the
+    /// owner's deletion of it that waits.
+    pub(super) fn mark<'a>(
+        &self,
+        coordinator: &Coordinator,
+        rows: impl Iterator<Item = &'a mut Value>,
+    ) {
+        let copies = self.copies(coordinator, "pictures");
+        let mut pictures: HashMap<&str, &Value> = HashMap::new();
+        for (_, answer) in answered(&copies).filter(|(copy, _)| copy.why.is_none()) {
+            for picture in answer["pictures"].as_array().into_iter().flatten() {
+                pictures.insert(text(picture, "conversation_key"), &picture["picture"]);
+            }
+        }
+        for row in rows {
+            let key = text(row, "conversation_key").to_owned();
+            if let Some(picture) = pictures.get(key.as_str()) {
+                row["picture"] = (*picture).clone();
+            }
+            match coordinator.deletions.of(&key) {
+                Some(deletion) => row["deletion"] = json!(deletion),
+                None => {
+                    row.as_object_mut().map(|row| row.remove("deletion"));
+                }
+            }
+        }
+    }
+
+    /// `method`'s list, joined, every row marked with its worker. The rows of
+    /// one that is off or tells nothing are left out, but its projects, each a
+    /// place that can't be reached, and its `notifications`. While those of one
+    /// that just linked are to come, the agents are `partial` and the history is
+    /// `incomplete`.
     pub(super) fn answer(&self, coordinator: &Coordinator, method: &str) -> Value {
         let mut copies = match method {
             "list_agents" => agents(coordinator),
             _ => self.copies(coordinator, method),
         };
-        let mut listing = match method {
-            "list_agents" => entries(coordinator, &copies, &["agents"]),
+        let to_come = |copy: &Copy| copy.why.is_some_and(|why| why != OLD) && self.tells(&copy.id);
+        let to_come = copies.iter().any(to_come);
+        let board = match method {
+            "overview" => board(coordinator, &copies),
+            _ => Value::Null,
+        };
+        if !["notifications", "list_projects"].contains(&method) {
+            copies.retain(|copy| copy.why.is_none());
+        }
+        match method {
+            "list_agents" => {
+                let mut listing = entries(coordinator, &copies, &["agents"]);
+                if to_come {
+                    listing["partial"] = json!(true);
+                }
+                listing
+            }
             "list_history" => {
                 let mut listing = entries(coordinator, &copies, &["entries"]);
+                let incomplete = |(_, answer): (_, &Value)| answer["incomplete"] == true;
+                if to_come || answered(&copies).any(incomplete) {
+                    listing["incomplete"] = json!(true);
+                }
+                let state = self.lock();
+                let gone = |row: &Value| {
+                    let worker = state.workers.get(text(&row["worker"], "id"));
+                    worker.is_some_and(|worker| {
+                        let mut keys = ["conversation_key", "process_key"].iter();
+                        keys.any(|key| worker.gone.contains(text(row, key)))
+                    })
+                };
+                if let Some(rows) = listing["entries"].as_array_mut() {
+                    rows.retain(|row| !gone(row));
+                }
                 sort_history(&mut listing);
                 listing
             }
             "overview" => {
-                let files = self.copies(coordinator, "project_files");
-                let board = overview(coordinator, &copies, &files);
-                for copy in &mut copies {
-                    if let Some(files) = files.iter().find(|files| files.id == copy.id) {
-                        copy.with(files);
-                    }
-                }
-                board
+                let mut files = self.copies(coordinator, "project_files");
+                files.retain(|copy| copy.why.is_none());
+                overview(coordinator, board, &copies, &files)
             }
             "list_projects" => projects(coordinator, &copies),
             "project_files" => json!({"files": files(coordinator, &copies)}),
@@ -417,18 +452,12 @@ impl Joined {
                 json!({"activities": live.collect::<Vec<_>>()})
             }
             _ => json!({}),
-        };
-        let computers = copies.into_iter().map(|copy| ListReads {
-            as_of_ms: (copy.why.is_some() && copy.at_ms > 0).then_some(copy.at_ms),
-            why: copy.why.map(str::to_owned),
-            id: copy.id,
-        });
-        listing["computers"] = json!(computers.collect::<Vec<_>>());
-        listing
+        }
     }
 }
 
-fn overview(coordinator: &Coordinator, copies: &[Copy], files: &[Copy]) -> Value {
+/// The overview's schedules and tasks, as the Master's worker last told them.
+fn board(coordinator: &Coordinator, copies: &[Copy]) -> Value {
     let master = master(coordinator);
     let board = answered(copies).find(|(copy, _)| Some(&copy.id) == master.as_ref());
     // Its schedules and tasks are the Master's worker's.
@@ -438,6 +467,10 @@ fn overview(coordinator: &Coordinator, copies: &[Copy], files: &[Copy]) -> Value
     let master = copies.iter().find(|copy| Some(&copy.id) == master.as_ref());
     let made = master.map_or(0, |copy| copy.why.map_or_else(now_ms, |_| copy.at_ms));
     board["as_of_ms"] = json!(made);
+    board
+}
+
+fn overview(coordinator: &Coordinator, mut board: Value, copies: &[Copy], files: &[Copy]) -> Value {
     let sections = entries(coordinator, copies, &SECTIONS);
     for section in SECTIONS {
         board[section] = sections[section].clone();
@@ -446,18 +479,6 @@ fn overview(coordinator: &Coordinator, copies: &[Copy], files: &[Copy]) -> Value
     board["project_files"] = json!(vendetta_projects::projects::file::waiting(files));
     sort_overview(&mut board);
     board
-}
-
-impl Copy {
-    /// Its rows are shown with those of `other`, of the same worker: old when
-    /// either is.
-    fn with(&mut self, other: &Copy) {
-        if self.why.is_none() {
-            (self.why, self.at_ms) = (other.why, other.at_ms);
-        } else if other.why.is_some() {
-            self.at_ms = self.at_ms.min(other.at_ms);
-        }
-    }
 }
 
 /// The overview while the Master's worker never answered: what it alone says
@@ -471,6 +492,13 @@ fn unknown_board() -> Value {
 /// Worker `id`'s answer, its keys wrapped as its. Only the `owners`' workers
 /// tell of people's agents.
 fn listed(id: &str, owners: bool, method: &str, mut answer: Value) -> Value {
+    if method == "pictures" {
+        if !owners {
+            return json!({});
+        }
+        vendetta_protocol::computers::name(id, &mut answer);
+        return answer;
+    }
     if owners {
         return route::listed(&route::RELAYED, id, owners, method, answer);
     }
@@ -765,7 +793,7 @@ mod tests {
         let accept = Box::new(|| anyhow::bail!("Nothing asks here"));
         let link = Link::new(vendetta_link::Side::Listener, accept, Box::new(|_| ())).0;
         let joined = Joined::default();
-        joined.linked("lab", &link, lists::PROTOCOL);
+        joined.linked("lab", &link);
         let rows = json!([{"title": "x".repeat(CONTAINED / 2)}]);
         let tell = |list: &str| {
             let line = Teller::default().line(&rows, false).unwrap();

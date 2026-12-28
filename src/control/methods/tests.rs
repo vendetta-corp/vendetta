@@ -477,7 +477,7 @@ const ANY_PLUGIN: &str = "
     caller_identity cancel_alert cancel_prompt canvas_color chat_people check_links
     check_project_file chooser_focus_master chooser_shown claude_login claude_push
     claude_sync close_agent close_idle_agent command_feed_take command_mode config_reload
-    confirm_master_start conversation_unsaved coordinator_compare coordinator_status
+    confirm_master_start conversation_unsaved coordinator_status
     create_agent create_schedule credential_list delete_bound_chats delete_schedule
     deletions_list deletions_recover_prepared deletions_transition deliver_first
     deliver_notifications dictation_state disable_schedule edit_prompt enable_schedule
@@ -489,7 +489,7 @@ const ANY_PLUGIN: &str = "
     list_sandboxes list_schedules list_tmux_sessions list_workers live live_end live_set
     master_feed master_location mcp_list mute_agents notification_delivered notifications
     notify_reply open_project overview owner_agents page_state people people_overview
-    people_remove_plan person_notes picture_read picture_report picture_targets pins
+    people_remove_plan person_notes picture_read picture_report picture_targets pictures pins
     plan_history_deletion plan_selection plugin_call plugin_install_confirm
     plugin_install_retry plugin_installs plugin_prompt plugin_secret_read
     plugin_secret_references plugin_secret_save plugin_secret_update prepare_agent_messages
@@ -1555,7 +1555,6 @@ fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods()
         .to_string();
     assert!(error.starts_with("invalid icon:"), "{error}");
     for (method, arguments) in [
-        ("coordinator_compare", json!({})),
         ("coordinator_invite", json!({"name": "arch"})),
         ("coordinator_remove", json!({"id": "00112233aabbccdd"})),
         ("list_releases", json!({})),

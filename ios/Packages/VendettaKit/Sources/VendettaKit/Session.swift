@@ -438,7 +438,9 @@ public actor Session {
     public static func workers(_ value: JSON) -> [KitWorker] {
         (value.array ?? []).compactMap { worker in
             guard let id = worker["id"].string, let name = worker["name"].string else { return nil }
-            return KitWorker(id: id, name: name, url: worker["url"].string, linked: worker["state"].string == "linked")
+            return KitWorker(
+                id: id, name: name, url: worker["url"].string, linked: worker["state"].string == "linked",
+                needsUpdate: worker["needs_update"].bool == true)
         }
     }
 

@@ -17,7 +17,7 @@ use std::{
 use vendetta_protocol::{
     BuildInfo, Event,
     rpc::coordinator::{
-        CALLS_PROTOCOL, LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, RolloutLeftOut, Worker,
+        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, RolloutLeftOut, WORKERS_PROTOCOL, Worker,
         WorkerState, valid_worker_id,
     },
 };
@@ -328,7 +328,7 @@ impl Registry {
                 tags: record.tags.clone(),
                 state: match spoken.get(&record.id) {
                     _ if !live.contains_key(&record.id) => WorkerState::Unreachable,
-                    Some(protocol) if *protocol < CALLS_PROTOCOL => WorkerState::NeedsUpdate,
+                    Some(protocol) if *protocol < WORKERS_PROTOCOL => WorkerState::NeedsUpdate,
                     _ => WorkerState::Linked,
                 },
                 last_seen_ms: record.last_seen_ms,
@@ -533,12 +533,12 @@ impl Registry {
     }
 
     /// Refuses worker `id` while it is linked by a Vendetta older than calls
-    /// between workers take ([`CALLS_PROTOCOL`]): no call of theirs goes over
+    /// between workers take ([`WORKERS_PROTOCOL`]): no call of theirs goes over
     /// that link, only what the coordinator itself tells it.
     pub fn current(&self, id: &str) -> Result<()> {
         let spoken = self.spoken.lock().unwrap().get(id).copied();
         ensure!(
-            !self.linked(id) || spoken.is_none_or(|protocol| protocol >= CALLS_PROTOCOL),
+            !self.linked(id) || spoken.is_none_or(|protocol| protocol >= WORKERS_PROTOCOL),
             "worker_unreachable: {} needs the update: its Vendetta is older than the coordinator's",
             self.name(id).unwrap_or_default()
         );
@@ -679,7 +679,7 @@ impl Registry {
                 made_by: maker.map(|maker| maker.name.clone()),
                 run: record.run.is_some(),
                 link_protocol,
-                cut_off: link_protocol < CALLS_PROTOCOL,
+                cut_off: link_protocol < WORKERS_PROTOCOL,
             }
         })
         .collect()

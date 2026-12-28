@@ -738,8 +738,8 @@ pub(super) fn try_handle(
             let args: vendetta_protocol::rpc::ui::PictureTargets =
                 serde_json::from_value(params).context("picture_targets takes {style, since?}")?;
             use vendetta_agents::agents::pictures;
-            // Targets come from what listings showed; until one did, list once.
-            if pictures::generation() == 0 {
+            // Targets come from what listings showed.
+            if pictures::generation() == 0 || pictures::due_look() {
                 control.call("list_agents", json!({}))?;
                 control.call("list_history", json!({}))?;
             }
@@ -810,6 +810,18 @@ pub(super) fn try_handle(
             Ok(serde_json::to_value(
                 vendetta_protocol::rpc::ui::PicturesKept { pictures },
             )?)
+        })(),
+        "pictures" => (|| -> Result<Value> {
+            use vendetta_protocol::rpc::ui::{ListPictures, PictureOf, Pictures};
+            let _: ListPictures = serde_json::from_value(params)?;
+            let pictures = vendetta_agents::agents::pictures::all().into_iter();
+            let pictures = pictures.map(|(conversation_key, picture)| PictureOf {
+                conversation_key,
+                picture,
+            });
+            Ok(serde_json::to_value(Pictures {
+                pictures: pictures.collect(),
+            })?)
         })(),
         "picture_read" => (|| -> Result<Value> {
             supervised("picture_read")?;

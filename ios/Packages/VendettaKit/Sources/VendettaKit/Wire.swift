@@ -2688,8 +2688,11 @@ public struct WireWorkerAddress: Codable, Equatable, Sendable {
 	public let url: String?
 	/// Whether the coordinator hears it now.
 	public let state: WireWorkerState
+	/// `unreachable` because its Vendetta is older than the coordinator's:
+	/// linked, and to be updated first.
+	public let needs_update: Bool?
 
-	public init(id: String, name: String, os: String?, icon: String?, run: WireRunKind?, url: String?, state: WireWorkerState) {
+	public init(id: String, name: String, os: String?, icon: String?, run: WireRunKind?, url: String?, state: WireWorkerState, needs_update: Bool?) {
 		self.id = id
 		self.name = name
 		self.os = os
@@ -2697,6 +2700,7 @@ public struct WireWorkerAddress: Codable, Equatable, Sendable {
 		self.run = run
 		self.url = url
 		self.state = state
+		self.needs_update = needs_update
 	}
 }
 
