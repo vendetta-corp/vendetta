@@ -16,7 +16,7 @@ import { type Credentials, type LinkState, type NetworkPath, Session, pathReconn
 import { base64ToBlob, credentials, draftAttachments, heldSends, keptVoice, persistence, readHere, writeHere, writeLocal } from "../storage";
 import { uploads as uploaded } from "../upload";
 import type { AppStore } from "../store";
-import { FETCH_PREFIX, type LostSend, PAGE_SEND_DROPPED, PASSED_ON, REQUESTS, currentPath } from "./types";
+import { FETCH_PREFIX, PAGE_SEND_DROPPED, REQUESTS, currentPath } from "./types";
 
 /** How long unpairing waits for the browser to end its push subscription. */
 const UNSUBSCRIBE_MS = 5000;
@@ -164,10 +164,7 @@ export class ConnectionSlice {
     this.session?.stop();
     this.session = undefined;
     credentials.clear();
-    this.held.clear();
-    this.firstSent.clear();
-    this.askAgain.clear();
-    this.lostUploading.clear();
+    this.recorded.clear();
     await heldSends.clear();
     this.cancelSave();
     await persistence.clear();
@@ -182,7 +179,6 @@ export class ConnectionSlice {
     this.state = chat.emptyState();
     // Nothing on its way to this server goes to the next one paired. Their
     // messages went with the state, so none is saved again as failed.
-    this.unanswered.clear();
     for (const clientId of [...this.uploading.keys()]) this.stopUpload(clientId);
     for (const [id, pending] of [...this.requests]) if (pending.again) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
     this.tasks = undefined;
@@ -251,13 +247,10 @@ export class ConnectionSlice {
     this.link = state;
     if (state.kind !== "online") {
       this.log.disconnected();
-      // Sends the old connection carried will hear nothing more. Each goes again
-      // once on the next, under its own ID, and waits as sending; one that already
-      // did waits as failed for the owner, cleared if Vendetta had it after all.
+      // Sends the old connection carried will hear nothing more: each goes again on the
+      // next, under its own ID, and those never written wait, and say so.
       // An upload under way resumes from what Vendetta holds once a connection is back.
-      for (const [clientId, held] of [...this.unanswered]) if (held.again) this.unanswered.delete(clientId);
-      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.underWay.keys(), ...this.unanswered.keys(), ...this.held]);
-      // Those never written wait, and say so.
+      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.underWay.keys()]);
       this.state = failed;
       if (unconfirmed.length) {
         this.record(unconfirmed);
@@ -315,20 +308,11 @@ export class ConnectionSlice {
   }
 
   /**
-   * Sends, stops, and interrupts the last connection wrote and heard nothing
+   * Stops and interrupts the last connection wrote and heard nothing
    * of go again once, under the same IDs: Vendetta answers one it had with its
    * first reply and runs nothing twice.
    */
   sendUnanswered(this: AppStore) {
-    for (const [clientId, held] of [...this.unanswered]) {
-      if (held.again) continue;
-      if (chat.findLocal(this.state, clientId)?.delivery !== "sending") {
-        this.unanswered.delete(clientId);
-        continue;
-      }
-      held.again = true;
-      void this.sendOwned(held.frame, clientId, true);
-    }
     for (const [id, pending] of [...this.requests]) {
       if (!pending.again || pending.again.sent) continue;
       pending.again.sent = true;
@@ -424,8 +408,6 @@ export class ConnectionSlice {
       }
       if (event.type === "voice") this.voiceCall?.voice(event as unknown as Wire.VoiceCall);
       if (event.type === "voice_provider") this.voiceCall?.provider(event as unknown as Wire.VoiceCallProvider);
-      if (event.type === "lost" && Array.isArray(event.sends)) void this.sendLost(event.sends as LostSend[]);
-      if ((event.type === "delivered" || event.type === "outcome") && event.id != null) this.passedOn(String(event.id));
       if (event.type !== "message") continue;
       const message = event.message as Record<string, unknown>;
       const client = typeof message?.client_id === "string" ? message.client_id : undefined;
@@ -450,14 +432,11 @@ export class ConnectionSlice {
         this.saveKept();
       }
     }
-    if (frame.type === "snapshot") for (const client of [...this.localUploads.keys()]) {
-      const message = chat.findLocal(this.state, client);
-      if (message && PASSED_ON.has(message.delivery ?? "")) this.letGo(client, message.blobs.length);
-    }
     // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
     if (frame.type === "welcome") this.fetchAgain();
     const named = events.some((event) => event.type === "topic" && !!(event.topic as Wire.Topic).fleet_key && !stateBefore.topics[(event.topic as Wire.Topic).id]?.fleetKey);
-    if (frame.type === "welcome" || frame.type === "snapshot" || named) void this.sendHeld();
+    const lost = events.some((event) => event.type === "lost");
+    if (frame.type === "welcome" || frame.type === "snapshot" || named || lost) this.sendAllWaiting();
     this.settleHeld();
     if (events.some((event) => event.type === "snapshot" || event.type === "topic_deleted")) this.forgetGone(stateBefore, new Set(events.flatMap((event) => (event.type === "topic_deleted" ? [String(event.topic)] : []))));
     this.reconcileKept();
@@ -498,8 +477,7 @@ export class ConnectionSlice {
           else this.showToast(effect.text);
           break;
         case "sendFailed":
-          this.unanswered.delete(effect.clientId);
-          this.noteWent(effect.clientId, true);
+          this.record([effect.clientId]);
           // Kept at once: a failed note must survive the page closing right after.
           this.flush();
           // One forgotten with its chat was said already, with its words.
@@ -507,8 +485,6 @@ export class ConnectionSlice {
           this.settlePageSend(effect.clientId, { kind: "failed", message: effect.message });
           break;
         case "sent":
-          this.unanswered.delete(effect.clientId);
-          this.settleHeld(effect.clientId);
           this.settlePageSend(effect.clientId, { kind: "done", value: effect.id });
           break;
         case "incoming":

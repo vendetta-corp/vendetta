@@ -879,6 +879,48 @@ fn commands_outlive_a_restart_and_one_running_then_reads_uncertain() {
 }
 
 #[test]
+fn a_send_from_before_what_the_ledger_knows_may_have_arrived() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    let hour = 60 * 60 * 1000;
+    let now = crate::app_devices::now_ms();
+    let sent = |state: &mut State, id: &str| {
+        let outcome = ledger::Outcome::Sent {
+            message: id.into(),
+            outcome: None,
+        };
+        state.record_command("phone", id, outcome).unwrap();
+    };
+    {
+        let mut state = hub.lock();
+        sent(&mut state, "first");
+        let paired = now - 48 * hour;
+        assert!(!state.may_have_arrived(paired, 30 * hour), "it forgot none");
+        assert!(state.may_have_arrived(now - hour, 2 * hour), "an earlier pairing's");
+        // Its outcome goes with every later answer.
+        state.send_ended("first", wire::Outcome::Accepted);
+        sent(&mut state, "second");
+        assert_eq!(
+            state.command("phone", "first"),
+            Some(ledger::Outcome::Sent {
+                message: "first".into(),
+                outcome: Some(wire::Outcome::Accepted)
+            })
+        );
+        // A day later it goes, as do the oldest of too many.
+        state.persisted.commands[0].age(25 * hour);
+        sent(&mut state, "third");
+        assert_eq!(state.command("phone", "first"), None);
+        assert!(state.may_have_arrived(paired, 25 * hour));
+        assert!(!state.may_have_arrived(paired, 24 * hour));
+    }
+    drop(hub);
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    assert!(hub.lock().may_have_arrived(0, 25 * hour), "a restart knows it too");
+}
+
+#[test]
 fn snapshot_keeps_newest_live_messages_after_late_history_backfill() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);

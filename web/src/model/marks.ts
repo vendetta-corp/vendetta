@@ -37,8 +37,6 @@ export interface MarkHost {
   /** Sends a frame for that message, checking a quiet link first; one that can't go fails it at once. */
   sendOwned(frame: Record<string, unknown>, clientId: string): unknown;
   /** Takes a failed message out of the chat. */
-  /** Takes the owner's copy of a send out of the chat, as it goes again under its client ID. */
-  forget(clientId: string): void;
   showToast(text: string, error?: boolean): void;
   changed(): void;
 }
@@ -221,10 +219,9 @@ export class MarkStore {
   /**
    * Sends marks as a reply, with the pictures that show them and the
    * recordings that speak for them, all kept here until the agent accepts it.
-   * Returns false when a recording is no longer in this browser. `replacing`
-   * takes the failed copy it goes again for out of the chat, once nothing can stop it.
+   * Returns false when a recording is no longer in this browser.
    */
-  async post(send: Omit<MarkSend, "pictures">, pictures: PreparedPicture[], clientId: string = crypto.randomUUID(), replacing?: () => void): Promise<boolean> {
+  async post(send: Omit<MarkSend, "pictures">, pictures: PreparedPicture[], clientId: string = crypto.randomUUID()): Promise<boolean> {
     if (!send.marks.length) return false;
     const voices = sendVoices(send);
     const clips: Blob[] = [];
@@ -245,8 +242,6 @@ export class MarkStore {
     const text = sentText(send);
     const marks = send.marks.map(wireMark);
     const spoken: Wire.Spoken[] = voices.map((v) => ({ ...(v.mark !== undefined ? { mark: v.mark } : {}), blob: { id: v.clip.id, mime: v.clip.mime, size: v.clip.size, ...(v.clip.duration !== undefined ? { duration: v.clip.duration } : {}) } }));
-    // In one step: a page left between the two would have neither copy.
-    replacing?.();
     this.host.stageMarked(clientId, { topic: send.topic, text, replyTo: send.replyTo, marks, marked: send.marked, ...(spoken.length ? { spoken } : {}) });
     const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: send.topic ?? null, reply_to: send.replyTo, marks };
     if (text) frame.text = text;
@@ -278,12 +273,11 @@ export class MarkStore {
   }
 
   /**
-   * Sends a marked send again whole. With `sameId` (a failed one, or one a
-   * restart lost) it goes under its own ID, which Vendetta runs at most once,
-   * and replaces it, or keeps its place `inPlace`; else as a new send, the old one staying as it was.
+   * Sends a marked send again whole. With `sameId` it goes under its own ID, which Vendetta runs
+   * at most once, in its place; else as a new send, the old one staying as it was.
    * Undefined once on its way, else why not ("" while it already goes).
    */
-  async again(message: Message, sameId = message.delivery === "failed", inPlace = false): Promise<string | undefined> {
+  async again(message: Message, sameId = false): Promise<string | undefined> {
     const client = message.clientId;
     if (!client || this.resending.has(client)) return "";
     const send = this.sends[client];
@@ -297,7 +291,7 @@ export class MarkStore {
         pictures.push({ data, numbers: picture.numbers });
       }
       const { pictures: _, ...rest } = send;
-      if (!(await this.post(rest, pictures, sameId ? client : undefined, sameId && !inPlace ? () => this.host.forget(client) : undefined))) {
+      if (!(await this.post(rest, pictures, sameId ? client : undefined))) {
         return "Its recordings are no longer in this browser.";
       }
       if (sameId) return undefined;

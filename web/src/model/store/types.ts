@@ -251,8 +251,6 @@ export const UNREADABLE = "Its attachment can't be read.";
 export const CANCEL_WAITING = "n:cancel";
 
 export const CHAT_AWAY = "Its chat was away. Not sent.";
-/** A send Vendetta lost in a restart, as `lost` names it. */
-export type LostSend = { client_id: string; id: string; topic?: string | null };
 
 /** A send's uploads' IDs, from its client ID, so sending it again finds what Vendetta holds (1 to 64 characters). */
 export const uploadId = (clientId: string, index: number) => `${clientId}-${index}`;

@@ -129,21 +129,14 @@ export class AppStore {
   asking?: ServerLink & { place?: Place };
   /** Another server was chosen: what is unsent is being kept, then the page loads on it. */
   leaving = false;
-  /** Sends on their way when this server was left, to go again once it answers. @internal */
-  held = new Set<string>();
-  /** When each send not yet confirmed first went, as this browser keeps it (`heldSends`). @internal */
-  firstSent = new Map<string, FirstSent>();
+  /** The sends this browser keeps apart from their chats (`heldSends`). @internal */
+  recorded = new Set<string>();
   /** Tells the other tabs on this server which sends the owner discarded. @internal */
   discards = "BroadcastChannel" in globalThis ? new BroadcastChannel(`vendetta-discards${here && `.${here}`}`) : undefined;
-  /** Sends going again that this server would know: whether it still does is asked once their files are up. @internal */
-  askAgain = new Set<string>();
-  /** Those a restart lost, though the chat may show them taken, until their files are up. @internal */
-  lostUploading = new Set<string>();
   /** The device Vendetta knows this browser as: another pairing is another. @internal */
   device: string | undefined;
   /** This page's pairing ended, or it only made one: nothing more is saved here. @internal */
   over = false;
-  /** @internal */ sendingHeld = false;
   /** What the server says of its workers: which of them its chats can reach. */
   endpoints?: Endpoints;
   /** Whether the server is a coordinator with workers. */
@@ -398,12 +391,6 @@ export class AppStore {
   toolDetails = new Map<string, Wire.ToolDetail | null>();
   /** @internal */ toolDetailInFlight = new Map<string, Promise<Wire.ToolDetail | null>>();
   /** @internal */ toolDetailEpoch = 0;
-  /**
-   * The owner's sends written to a connection and not yet answered, by client
-   * ID: should it drop, each goes again once on the next, under that ID, which
-   * Vendetta runs at most once. `again` once it has. @internal
-   */
-  unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean; server?: string }>();
   /** Sends on their way to a connection, their files read or going up: one that drops takes none of them. @internal */
   underWay = new Map<string, Promise<void>>();
   /** The chats whose waiting messages are going now, one after another. @internal */
@@ -412,8 +399,6 @@ export class AppStore {
   writing = new Map<string | undefined, Promise<unknown>>();
   /** Messages on their way as their chat was deleted, said and forgotten: the server's refusal says nothing more. */
   gone = new Set<string>();
-  /** Sends a restart lost that this browser could not send again, said once per page load. @internal */
-  lostUnsendable = new Set<string>();
   /** Pages' sends waiting for Vendetta to take them, by client ID. @internal */
   pageSends = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
   /** @internal */ blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
@@ -493,11 +478,9 @@ export class AppStore {
     void this.blobs.prune();
     Promise.all([persistence.load(), heldSends.load()]).then(([saved, held]) => {
       if ((saved || Object.keys(held).length) && this.state.epoch === "") {
-        // A send the page ended before Vendetta answered is no longer on its way:
-        // it waits as failed for the owner to send again or discard.
-        // One held since the owner chose another server goes by itself.
+        // A send the page ended with goes again once Vendetta answers.
         this.state = this.takeHeld(saved ?? this.state, held);
-        const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.held]);
+        const [failed, unconfirmed] = chat.failUnconfirmed(this.state);
         this.state = failed;
         this.record(unconfirmed);
         this.settleHeld();

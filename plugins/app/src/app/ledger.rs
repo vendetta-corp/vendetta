@@ -30,6 +30,14 @@ pub(crate) struct Command {
     outcome: Outcome,
 }
 
+#[cfg(test)]
+impl Command {
+    /// As if it had come `ms` earlier.
+    pub(super) fn age(&mut self, ms: i64) {
+        self.at_ms -= ms;
+    }
+}
+
 /// What became of a command.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
