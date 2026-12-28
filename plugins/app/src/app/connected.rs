@@ -37,27 +37,6 @@ impl State {
                 || topic.launch.as_ref().is_some_and(|launch| launch.exited))
     }
 
-    /// What a chat says of its history.
-    pub(super) fn topic_history(&self, topic: &TopicMeta) -> Option<wire::TopicHistory> {
-        if self.unconnected(topic) {
-            return Some(wire::TopicHistory::Unconnected);
-        }
-        let messages = self.messages.get(&Some(topic.id.clone()));
-        self.histories.state(&topic.id).or_else(|| {
-            (messages.is_none_or(VecDeque::is_empty) && self.lost_history(topic))
-                .then_some(wire::TopicHistory::Missing)
-        })
-    }
-
-    /// Whether a chat with nothing to show had something: no worker has its conversation any
-    /// more, or it ended and its transcript is gone.
-    fn lost_history(&self, topic: &TopicMeta) -> bool {
-        self.histories.missing(&topic.id)
-            || self.histories.was_read(&topic.id)
-                && (topic.read > 0 || !topic.unread.is_empty())
-                && self.topic_state(topic) == TopicState::Exited
-    }
-
     /// Whether the worker a chat's agent was started on is out of reach.
     fn launched_away(&self, topic: &TopicMeta) -> bool {
         let keys = topic.launch.iter().flat_map(|launch| {
@@ -146,7 +125,7 @@ impl State {
             (!meta.deleted).then(|| AppChat {
                 topic: topic.clone(),
                 conversation_key: key.clone(),
-                history: self.histories.stands(topic),
+                history: self.history_stands(topic),
             })
         });
         Ok(chats.collect())

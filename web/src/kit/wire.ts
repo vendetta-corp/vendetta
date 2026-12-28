@@ -794,14 +794,6 @@ export interface ProgressDelta {
 }
 
 /**
- * The owner's Retry on a chat whose `history` is `failed`: the server reads
- * its history again at once. No reply; the topic's `history` says how it went.
- */
-export interface RetryHistory {
-	topic: string;
-}
-
-/**
  * A client's request for a message's current copy, when a `progress` event
  * does not apply to the copy it holds.
  */
@@ -1151,8 +1143,11 @@ export interface ChatInLog {
 	chat: string;
 }
 
-/** Why a chat may lack messages (`Topic::history`). */
-export type TopicHistory = "failed" | "retrying" | "missing" | "unconnected";
+/**
+ * Why a chat may lack messages (`Topic::lacks`): one from before the server started, which the
+ * message log has nothing of.
+ */
+export type TopicLacks = "loading" | "unsaved" | "away" | "missing" | "unreadable" | "unconnected";
 
 /**
  * The checkout a chat's agent works in: its project's chats are grouped
@@ -1362,20 +1357,18 @@ export interface Topic {
 	deletion?: TopicDeletion;
 	/**
 	 * The chat is kept in the message log: an app draws it from there, and of what comes live only
-	 * what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness
-	 * keeps no log, or the server took this back, which it may do at any time.
+	 * what is not a row yet. Absent, it is drawn from its messages, which are those since the
+	 * server started: the log has nothing of it yet, or no more.
 	 */
 	log?: ChatInLog;
 	/** The same of a chat someone shares, in their log: of its rows an app keeps nothing on the device. */
 	shared_log?: ChatInLog;
 	/**
-	 * Its conversation's history could not be read from its transcript
-	 * (`failed`), or is not read yet, as after a restart or `retry_history`
-	 * (`retrying`); absent once read. Clients show "Couldn't load this chat's
-	 * history" with Retry, or "Loading history", never an empty chat; live
-	 * state, never history.
+	 * Why its messages from before the server started are not there, while the message log has
+	 * nothing of it. Clients say so, never show an empty chat; live state, never history. A reason
+	 * a reader does not know is none.
 	 */
-	history?: TopicHistory;
+	lacks?: TopicLacks;
 	/**
 	 * Its agent exited and its conversation can't continue (its saved
 	 * conversation or project is gone): why, as a sentence. Clients show it
@@ -1865,11 +1858,6 @@ export interface Snapshot {
 	 * request reads them.
 	 */
 	older?: string[];
-	/**
-	 * Of those, the chats where what the client holds (`known`) reaches into what the snapshot
-	 * carries or left out as held: nothing between is missing.
-	 */
-	joined?: string[];
 	/**
 	 * Every owner message that waits for its agent, also one past the
 	 * snapshot's messages or from before a restart. One a client holds as

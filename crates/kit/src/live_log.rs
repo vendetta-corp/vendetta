@@ -323,7 +323,8 @@ pub fn compose(memory: &mut Memory, drawn: &mut Composed, of: &Source) {
     let same = kept.places.take(of.rows, of.stamp);
     let here = |message: &&Message| {
         let is_of_it = message.log_chat_is(&of.log.chat);
-        !message.history && (is_open(message) || (is_of_it && of.stand.read) || is_local(message))
+        let is_here = is_of_it && (of.stand.read || is_local(message));
+        !message.history && (is_open(message) || is_here)
     };
     let live = of.live.iter().filter(here);
     kept.live = kept::refreshed(std::mem::take(&mut kept.live), live, &mut kept.stamp);

@@ -403,8 +403,6 @@ pub(crate) struct State {
     /// Why each chat whose exited conversation can't continue can't.
     ended: HashMap<String, String>,
     histories: histories::Histories,
-    /// The transcript entries each live message stands for, by its ID.
-    copies: HashMap<String, vendetta_app_wire::copies::Copies>,
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
@@ -700,7 +698,6 @@ impl Hub {
                 pictures: HashMap::new(),
                 ended: HashMap::new(),
                 histories,
-                copies: HashMap::new(),
                 deletes: HashMap::new(),
                 sandboxes: HashMap::new(),
                 topic_workers: HashMap::new(),
@@ -970,9 +967,7 @@ mod connected;
 mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
-pub(crate) mod histories;
-mod known;
-pub(crate) use known::Known;
+mod histories;
 mod live_diffs;
 pub(crate) mod live_log;
 mod log;
@@ -988,6 +983,7 @@ mod pins_pages;
 mod queue;
 mod reads;
 mod saves;
+mod sent_rows;
 mod starting;
 mod state;
 mod submit;

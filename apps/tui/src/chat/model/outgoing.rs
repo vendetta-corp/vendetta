@@ -591,10 +591,8 @@ impl Model {
 
     /// Writes a send to the server, which keeps it here until it is seen to have arrived.
     fn write_send(&mut self, client_id: &str, mut frame: Value) {
-        if let Some(reply) = frame["reply_to"].as_str()
-            && let Some(entry) = self.chat.reply_entry(frame["topic"].as_str(), reply)
-        {
-            frame["reply_entry"] = json!(entry);
+        if let Some(reply) = frame["reply_to"].as_str() {
+            frame["reply_to"] = json!(self.chat.replied(frame["topic"].as_str(), reply));
         }
         let now = super::now_ms();
         let ago = self.chat.ago(client_id, now);

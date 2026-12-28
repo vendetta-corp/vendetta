@@ -3,11 +3,6 @@ import type { Message } from "../models";
 import type * as Wire from "../wire";
 import { type ChatState, call, engineOf, key } from "./engine";
 
-/** What is held, as a hello's `known` says it: the server sends only the transcript history missing here. */
-export function knownKeys(state: ChatState): string[] {
-  return engineOf(state).knownKeys();
-}
-
 export function find(state: ChatState, topic: string | undefined, messageId: string): Message | undefined {
   return state.messages[key(topic)]?.find((m) => m.id === messageId);
 }
@@ -145,9 +140,9 @@ export function findLocal(state: ChatState, clientId: string): Message | undefin
   return undefined;
 }
 
-/** The transcript entry a reply to a message names beside its ID, which is only its own server's. */
-export function replyEntry(state: ChatState, topic: string | undefined, id: string): string | undefined {
-  return engineOf(state).replyEntry(topic, id);
+/** What a reply to a message names: the row of the message log it became, else its ID, which is only its own server's. */
+export function replied(state: ChatState, topic: string | undefined, id: string): string {
+  return engineOf(state).replied(topic, id);
 }
 
 /** Whether a send in a chat a snapshot set aside, which no chat shows, still waits for Vendetta; undefined when it is in none. */

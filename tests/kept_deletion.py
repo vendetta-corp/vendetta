@@ -160,7 +160,7 @@ def main():
             def confirmation(frame):
                 found = [m for m in (frame.get('messages') or [frame.get('message') or {}])
                          if m.get('topic') == chat and m.get('buttons')]
-                return found[0] if frame['type'] in ('message', 'messages') and found else None
+                return found[0] if frame['type'] == 'message' and found else None
             confirm = next((confirmation(f) for f in seen[frames:] if confirmation(f)), None) \
                 or confirmation(client.until(lambda f: seen.append(f) or confirmation(f),
                                              'the delete confirmation', timeout=60))

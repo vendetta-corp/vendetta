@@ -113,11 +113,6 @@ extension AppModel {
             resume: { [weak self] in
                 await MainActor.run { (self?.state.epoch ?? "", self?.state.seq ?? 0) }
             },
-            known: { [weak self] in
-                // The state is taken on the main actor and its keys listed away from it.
-                let state = await MainActor.run { self?.chat.reading }
-                return state?.knownKeys() ?? []
-            },
             endpoints: endpoints,
             onWorkers: { [weak self] in await self?.of(run) { $0.workersChanged(endpoints) } },
             liveDiffs: { Self.liveDiffsOn },
@@ -145,10 +140,6 @@ extension AppModel {
         let session = Session(
             factory: factory, url: credentials.server, credentials: .token(credentials.token),
             resume: { [weak self] in await MainActor.run { (self?.state.epoch ?? "", self?.state.seq ?? 0) } },
-            known: { [weak self] in
-                let state = await MainActor.run { self?.chat.reading }
-                return state?.knownKeys() ?? []
-            },
             onFrame: { frame, _ in feed.yield(frame) },
             onState: { if case .refused = $0 { feed.finish() } })
         await session.start()

@@ -1,10 +1,10 @@
-//! What an app gets of its chats after the plugin restarted, with as many chats on record as
-//! the owner has: the whole plugin against a stand-in worker, its reads and bytes counted.
+//! What an app has of its chats after the plugin restarted: the whole plugin against a stand-in
+//! worker with its message log, and an app as its kit keeps it.
 
 use super::plugin::*;
 use super::sandbox::harnesses;
 use super::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashSet};
 
 /// A chat of the stand-in's.
 #[derive(Clone)]
@@ -16,17 +16,23 @@ struct Chat {
     runs: usize,
     /// The coordinator's worker it is on, when not the one asked.
     worker: Option<&'static str>,
+    /// How often its conversation was cleared: it has another one since.
+    clears: usize,
+    /// The change of the log that brought each of its turns there, of as many as the log has.
+    logged: Vec<i64>,
     /// Its worker never listed it running, as what an agent runs in a turn of its own.
     nested: bool,
 }
 
-/// A record of a transcript.
+/// A message of its conversation.
 #[derive(Clone, Debug, PartialEq)]
 struct Turn {
     owner: bool,
     text: String,
     ts_ms: i64,
     key: u64,
+    /// What an app sent it under.
+    request: Option<String>,
 }
 
 const WORKER: &str = "ffeeddccbbaa9988";
@@ -49,8 +55,51 @@ impl Chat {
     }
 
     fn conversation(&self) -> String {
-        let session = format!("session-{}", self.number);
-        wrapped(self, key("conversation", &["claude", &session]))
+        wrapped(self, self.own_conversation())
+    }
+
+    /// As its own computer names it.
+    fn own_conversation(&self) -> String {
+        key("conversation", &["claude", &self.session()])
+    }
+
+    fn session(&self) -> String {
+        match self.clears {
+            0 => format!("session-{}", self.number),
+            clears => format!("session-{}-{clears}", self.number),
+        }
+    }
+
+    /// Its name in the log.
+    fn log_id(&self) -> String {
+        self.session().replace("session", "log")
+    }
+
+    /// Its rows in the log, the newest last.
+    fn rows(&self) -> Vec<Value> {
+        let rows = self.turns.iter().zip(&self.logged);
+        rows.map(|(turn, rev)| {
+            let n = turn.key + 1;
+            json!({"chat": self.log_id(), "key": n, "n": n, "rev": rev, "at_ms": turn.ts_ms,
+                   "kind": if turn.owner { "message" } else { "reply" }, "text": turn.text,
+                   "source": self.source(turn), "request": turn.request})
+        })
+        .collect()
+    }
+
+    fn source(&self, turn: &Turn) -> String {
+        format!("{}-{}", self.session(), turn.key)
+    }
+
+    /// As its log's list has it; none before anything of it is there.
+    fn log_chat(&self) -> Option<Value> {
+        let rows = self.rows();
+        let last = rows.last()?;
+        Some(
+            json!({"id": self.log_id(), "harness": "claude", "created_ms": 1 + self.clears,
+                    "conversation": self.own_conversation(), "n": last["n"],
+                    "at_ms": last["at_ms"], "read_n": 0, "said": last}),
+        )
     }
 
     fn entry(&self) -> Value {
@@ -58,24 +107,13 @@ impl Chat {
                "title": format!("Chat {}", self.number), "state": "idle",
                "pid": self.pid(), "process_key": self.process(),
                "conversation_key": self.conversation(),
-               "session_id": format!("session-{}", self.number), "project": "vendetta",
+               "session_id": self.session(), "project": "vendetta",
+               "boot": "boot-h", "server": "", "tmux_session": "", "process_start": "9", "tab": "",
                "updated_ms": self.turns.last().map_or(0, |turn| turn.ts_ms), "cwd": "/nowhere", "pane": "", "window": "",
                "tmux_session_id": "", "sessions": [], "server_key": "", "managed": true,
-               "exited": !self.live, "observed": !self.nested, "resumed": false, "named": false})
-    }
-
-    /// Its transcript's newest `limit` entries up to `before`, the newest last.
-    fn transcript(&self, limit: usize, before: Option<i64>) -> Vec<Value> {
-        let turns = self.turns.iter();
-        let turns: Vec<&Turn> = turns
-            .filter(|turn| before.is_none_or(|before| turn.ts_ms <= before))
-            .collect();
-        turns[turns.len().saturating_sub(limit)..]
-            .iter()
-            .map(|turn| {
-                json!({"owner": turn.owner, "text": turn.text, "ts_ms": turn.ts_ms, "key": turn.key})
-            })
-            .collect()
+               "exited": !self.live, "observed": !self.nested, "resumed": false, "named": false,
+               "project_id": "vendetta", "starting": false, "manager": false, "managers": [], "muted": false,
+               "kept": false, "team_working": false, "ephemeral": false, "saves_messages": true})
     }
 
     /// Its replies from the record `cursor` names on.
@@ -86,7 +124,8 @@ impl Chat {
             .map(|turn| {
                 json!({"id": format!("reply-{}", turn.key), "text": turn.text,
                        "schedule_run": null,
-                       "record": {"ts_ms": turn.ts_ms, "key": turn.key}})
+                       "record": {"ts_ms": turn.ts_ms, "key": turn.key,
+                                  "source": self.source(turn)}})
             })
             .collect()
     }
@@ -99,96 +138,178 @@ impl Chat {
             text: text.into(),
             ts_ms: crate::app_devices::now_ms().max(last + 1),
             key: self.turns.len() as u64,
+            request: None,
         });
     }
 
     fn fleet_key(&self) -> String {
         vendetta_protocol::reference::place_hash(&self.conversation(), None)
     }
-
-    /// The content keys an app holding all but its newest `lacks` messages lists, newest first.
-    fn known(&self, lacks: usize) -> Vec<String> {
-        let held = self.transcript(usize::MAX, None);
-        held[..held.len() - lacks]
-            .iter()
-            .rev()
-            .flat_map(|entry| {
-                let from = match entry["owner"] == true {
-                    true => wire::Sender::Owner,
-                    false => wire::Sender::Agent,
-                };
-                let text = entry["text"].as_str().unwrap().to_owned();
-                let mut message =
-                    wire::Message::new("1".into(), None, from, 0, wire::Kind::Text, text);
-                crate::app_wire::derive(&mut message);
-                message.same
-            })
-            .map(|key| vendetta_app_wire::known_key(&self.fleet_key(), &key))
-            .collect()
-    }
-
-    /// As [`Self::known`], as apps list them now: each entry by its ID.
-    fn listed(&self, lacks: usize) -> Vec<String> {
-        let held = &self.turns[..self.turns.len() - lacks];
-        let id = |turn: &Turn| turn.ts_ms as u64 * 1000 + 500 + turn.key % 500;
-        let lines = held.iter().rev().map(|turn| format!("#{}", id(turn)));
-        lines
-            .map(|line| vendetta_app_wire::known_key(&self.fleet_key(), &line))
-            .collect()
-    }
-
-    fn newest(&self) -> String {
-        format!("Chat {} message {}:", self.number, self.turns.len() - 1)
-    }
 }
 
-/// The stand-in's chats, and which of its calls fail or wait.
+/// The stand-in's chats and their log, and which of its calls fail or wait.
 struct Fleet {
     chats: Vec<Chat>,
-    /// Reads of these fail with this.
-    fails: HashMap<usize, &'static str>,
+    /// The conversations agents left by `/clear`, which the log keeps.
+    left: Vec<Chat>,
+    /// The log's last change, all computers' together.
+    rev: i64,
+    /// What is said since is not in the log yet.
+    behind: bool,
+    /// The chats whose log can't be read.
+    fails: HashSet<usize>,
     /// Calls that name this worker's chats have no answer while it is set, for `bound`.
     hung: Arc<AtomicBool>,
     bound: Duration,
-    /// The chats' harness is not listed.
-    unlisted: bool,
-    /// It is, and keeps no transcripts.
-    keeps_none: bool,
     /// `WORKER`'s link is down: no list has its chats.
     away: bool,
+    /// Chats whose conversation no worker has any more.
+    gone: HashSet<usize>,
+    /// The question which logs there are is answered with an error; and `WORKER`'s can't be read.
+    unlisted: bool,
+    unreadable: bool,
 }
 
 impl Fleet {
+    /// With `chats`, all of which the log has.
     fn new(chats: Vec<Chat>) -> Arc<Mutex<Self>> {
-        Arc::new(Mutex::new(Self {
+        let mut fleet = Self {
             chats,
-            fails: HashMap::new(),
+            left: Vec::new(),
+            rev: 0,
+            behind: false,
+            fails: HashSet::new(),
             hung: Arc::default(),
             bound: Duration::from_secs(3600),
-            unlisted: false,
-            keeps_none: false,
             away: false,
+            gone: HashSet::new(),
+            unlisted: false,
+            unreadable: false,
+        };
+        fleet.log();
+        Arc::new(Mutex::new(fleet))
+    }
+
+    /// Every conversation there is.
+    fn kept(&self) -> impl Iterator<Item = &Chat> {
+        self.chats.iter().chain(&self.left)
+    }
+
+    /// What was said comes to the log, unless it is behind.
+    fn log(&mut self) {
+        if self.behind {
+            return;
+        }
+        for chat in self.chats.iter_mut().chain(&mut self.left) {
+            for _ in chat.logged.len()..chat.turns.len() {
+                self.rev += 1;
+                chat.logged.push(self.rev);
+            }
+        }
+    }
+
+    fn say(&mut self, chat: usize, owner: bool, text: &str) {
+        self.chats[chat].say(owner, text);
+        self.log();
+    }
+
+    fn place(&self) -> Value {
+        json!({"epoch": "e", "rev": self.rev, "seen": self.rev, "before": []})
+    }
+
+    /// The log's answers; none to any other method.
+    fn logged(&self, method: &str, params: &Value) -> Option<Reply> {
+        let worker = params["worker"].as_str().unwrap_or_default();
+        let of = |chat: &&Chat| chat.worker.unwrap_or_default() == worker;
+        let named = || {
+            let mut chats = self.kept().filter(of);
+            chats.find(|chat| params["chat"] == chat.log_id().as_str())
+        };
+        let newer = |row: &Value| row["rev"].as_i64() > params["after"]["rev"].as_i64();
+        Some(Reply::Ok(match method {
+            "chat_log" if params["people"] == true => json!({"computers": []}),
+            "chat_log" if self.unlisted => {
+                return Some(Reply::Err("The message log can't be read".into()));
+            }
+            "chat_log" => {
+                let computers = ["", WORKER].iter();
+                let computers =
+                    computers.map(|worker| match self.unreadable && *worker == WORKER {
+                        true => json!({"worker": worker, "failed": true}),
+                        false => json!({"worker": worker, "at": self.place()}),
+                    });
+                json!({"computers": computers.collect::<Vec<_>>()})
+            }
+            "chat_log_chats" => {
+                let chats = self.kept().filter(of).filter_map(Chat::log_chat);
+                json!({"chats": chats.collect::<Vec<_>>(), "more": false})
+            }
+            "chat_log_changes" => {
+                let changed = self.kept().filter(of);
+                let changed = changed.filter(|chat| chat.rows().iter().any(newer));
+                let chats: Vec<&Chat> = changed.collect();
+                let open = params["open"].as_array().cloned().unwrap_or_default();
+                let read = chats
+                    .iter()
+                    .filter(|chat| open.contains(&json!(chat.log_id())));
+                if read.clone().any(|chat| self.fails.contains(&chat.number)) {
+                    return Some(Reply::Err("The message log is busy".into()));
+                }
+                let rows: Vec<Value> = read.flat_map(|chat| chat.rows()).filter(newer).collect();
+                let chats: Vec<_> = chats.iter().filter_map(|chat| chat.log_chat()).collect();
+                json!({"rows": rows, "chats": chats, "gone": [], "at": self.place(), "more": false})
+            }
+            "chat_log_page" => {
+                let chat = named()?;
+                if self.fails.contains(&chat.number) {
+                    return Some(Reply::Err("The message log is busy".into()));
+                }
+                let before = params["before"].as_i64().unwrap_or(i64::MAX);
+                let limit = params["limit"].as_u64().unwrap_or(50) as usize;
+                let mut rows = chat.rows();
+                rows.retain(|row| row["n"].as_i64() < Some(before));
+                let from = rows.len().saturating_sub(limit);
+                json!({"rows": rows[from..], "more": from > 0, "at": self.place()})
+            }
+            "chat_log_row" => {
+                let rows = named()?.rows();
+                let row = rows.iter().rfind(|row| match params["key"].as_i64() {
+                    Some(key) => row["key"] == key,
+                    None => row["at_ms"].as_i64() <= params["until_ms"].as_i64(),
+                });
+                json!({ "row": row })
+            }
+            _ => return None,
         }))
     }
 
     fn answer(fleet: &Mutex<Self>, method: &str, params: &Value) -> Reply {
         let ok = Reply::Ok;
         let mut held = fleet.lock().unwrap();
-        let named = |key: &str| held.chats.iter().find(|chat| chat.conversation() == key);
+        if let Some(reply) = held.logged(method, params) {
+            return reply;
+        }
+        let named = |key: &str| held.kept().find(|chat| chat.conversation() == key);
         let away = held.away;
-        let there = |chat: &&Chat| !away || chat.worker.is_none();
+        let linked = |chat: &&Chat| !away || chat.worker.is_none();
+        let there = |chat: &&Chat| linked(chat) && !held.gone.contains(&chat.number);
         match method {
             "list_agents" => {
-                let live = held.chats.iter().filter(there).filter(|chat| chat.live);
+                let live = held.chats.iter().filter(linked).filter(|chat| chat.live);
                 ok(json!({"agents": live.map(Chat::entry).collect::<Vec<_>>()}))
             }
             "list_history" => {
-                let entries: Vec<Value> = match params["conversation_key"].as_str() {
-                    Some(key) => {
-                        let chat = named(key).cloned();
+                let asked: Option<Vec<String>> = match params["conversation_key"].as_str() {
+                    Some(key) => Some(vec![key.into()]),
+                    None => serde_json::from_value(params["conversation_keys"].clone()).ok(),
+                };
+                let entries: Vec<Value> = match asked {
+                    Some(keys) => {
+                        let chats = keys.iter().filter_map(|key| named(key));
+                        let chats: Vec<Chat> = chats.filter(there).cloned().collect();
                         let (hung, until) = (held.hung.clone(), Instant::now() + held.bound);
                         drop(held);
-                        if chat.as_ref().is_some_and(|chat| chat.worker.is_some()) {
+                        if chats.iter().any(|chat| chat.worker.is_some()) {
                             while hung.load(Ordering::Acquire) {
                                 if Instant::now() > until {
                                     return Reply::Err("worker_unreachable: no answer".into());
@@ -196,27 +317,13 @@ impl Fleet {
                                 thread::sleep(Duration::from_millis(10));
                             }
                         }
-                        chat.iter().map(Chat::entry).collect()
+                        chats.iter().map(Chat::entry).collect()
                     }
-                    None if params["conversation_keys"].is_array() => Vec::new(),
                     None => held.chats.iter().filter(there).map(Chat::entry).collect(),
                 };
                 ok(json!({ "entries": entries }))
             }
-            "read_agent_history" => {
-                let id = params["id"].as_str().unwrap_or_default();
-                let chat = held
-                    .chats
-                    .iter()
-                    .find(|chat| id == format!("agent-{}", chat.number))
-                    .unwrap();
-                let limit = params["limit"].as_u64().unwrap_or(60) as usize;
-                match held.fails.get(&chat.number) {
-                    Some(error) => Reply::Err((*error).into()),
-                    None => ok(json!({"supported": true,
-                        "messages": chat.transcript(limit, params["before_ms"].as_i64())})),
-                }
-            }
+            "read_agent_history" => ok(json!({"supported": true, "messages": []})),
             "read_agent_messages" | "prepare_agent_messages" => {
                 let id = params["id"].as_str().unwrap_or_default();
                 let chat = held
@@ -243,9 +350,15 @@ impl Fleet {
             "send_message" => {
                 let id = params["id"].as_str().unwrap_or_default();
                 let text = params["text"].as_str().unwrap_or_default();
-                let mut chats = held.chats.iter_mut();
-                let chat = chats.find(|chat| id == format!("agent-{}", chat.number));
-                chat.unwrap().say(true, text);
+                let mut chats = held.chats.iter();
+                let chat = chats.position(|chat| id == format!("agent-{}", chat.number));
+                let chat = chat.unwrap();
+                let request = params["request"].as_str().map(str::to_owned);
+                let turns = &held.chats[chat].turns;
+                if request.is_none() || turns.iter().all(|turn| turn.request != request) {
+                    held.say(chat, true, text);
+                    held.chats[chat].turns.last_mut().unwrap().request = request;
+                }
                 ok(json!({"id": id, "submitted": true, "completed": false}))
             }
             "read_agent_progress" => ok(json!({"id": params["id"], "supported": false,
@@ -262,20 +375,7 @@ impl Fleet {
             "ui_contributions" => ok(json!({"version": 1, "contributions": []})),
             "deletions_list" => ok(json!({"requests": []})),
             "teams" => ok(json!({"managers": []})),
-            "harnesses" => {
-                let mut listed = harnesses();
-                if held.keeps_none {
-                    let mut listed = listed.as_array_mut().unwrap().iter_mut();
-                    let claude = listed.find(|harness| harness["id"] == "claude").unwrap();
-                    let can = claude["capabilities"].as_array_mut().unwrap();
-                    can.retain(|can| can != "transcripts");
-                }
-                if held.unlisted {
-                    let listed = listed.as_array_mut().unwrap();
-                    listed.retain(|harness| harness["id"] != "claude");
-                }
-                ok(json!({ "harnesses": listed }))
-            }
+            "harnesses" => ok(json!({"harnesses": harnesses()})),
             "launch_options" => ok(json!({"default_provider": "claude",
                 "ephemeral_after_ms": 1_800_000, "master_start": false,
                 "providers": [{"provider": "claude"}]})),
@@ -287,8 +387,8 @@ impl Fleet {
 }
 
 /// The plugin with `fleet`'s chats on record from before it started, and its worker.
-struct Restarted<P = Plugin> {
-    plugin: P,
+struct Restarted {
+    plugin: Plugin,
     worker: Arc<Worker>,
     fleet: Arc<Mutex<Fleet>>,
     token: String,
@@ -310,17 +410,6 @@ fn restarted(
     unread: &[usize],
     active_ms: impl Fn(usize) -> i64,
 ) -> Restarted {
-    let start = |directory| Plugin::start(directory, None, None);
-    restarted_as(fleet, unread, active_ms, start)
-}
-
-/// As [`restarted`], `start` starting the plugin over its folder.
-fn restarted_as<P>(
-    fleet: &Arc<Mutex<Fleet>>,
-    unread: &[usize],
-    active_ms: impl Fn(usize) -> i64,
-    start: impl FnOnce(tempfile::TempDir) -> P,
-) -> Restarted<P> {
     let chats = fleet.lock().unwrap().chats.clone();
     let (directory, folder) = state();
     let first = Fleet::new(vec![Chat {
@@ -338,9 +427,6 @@ fn restarted_as<P>(
         let topics: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
         (topics["topics"].as_object()?.len() == 1).then_some(())
     });
-    wait_for("the first chat's history was not read", || {
-        (!plugin.fixture.hub.lock().messages.is_empty()).then_some(())
-    });
     let fixture = plugin.end();
     let (next, folder) = state();
     for entry in std::fs::read_dir(&fixture.directory).unwrap().flatten() {
@@ -353,7 +439,7 @@ fn restarted_as<P>(
     let topics = record(&folder, &chats, unread, active_ms);
     let worker = serve(&folder, fleet);
     Restarted {
-        plugin: start(next),
+        plugin: Plugin::start(next, None, None),
         worker,
         fleet: fleet.clone(),
         token,
@@ -425,23 +511,6 @@ fn record(
 }
 
 impl Restarted {
-    fn resume(&self, known: Vec<String>) -> Client {
-        let mut socket = connect(&self.plugin.fixture);
-        write(
-            &mut socket,
-            json!({"type": "hello", "token": self.token, "epoch": "before", "cursor": "1",
-                   "known": known}),
-        );
-        socket
-    }
-
-    fn open(&self, socket: &mut Client, chat: usize) {
-        write(
-            socket,
-            json!({"type": "presence", "foreground": true, "topic": self.topics[&chat]}),
-        );
-    }
-
     /// The worker says that a chat's transcript grew.
     fn wrote(&self, chat: usize) {
         let process = self.fleet.lock().unwrap().chats[chat].process();
@@ -449,17 +518,28 @@ impl Restarted {
         self.worker.event(event);
     }
 
-    /// The chats whose transcript the plugin read, in order.
-    fn read(&self) -> Vec<usize> {
-        self.worker
-            .called("read_agent_history")
-            .iter()
-            .filter(|params| params["limit"].is_null())
-            .map(|params| {
-                let id = params["id"].as_str().unwrap();
-                id.trim_start_matches("agent-").parse().unwrap()
-            })
-            .collect()
+    /// Its worker tells that something changed: its agents, their conversations and its log.
+    fn tell(&self) {
+        self.worker.emit("agents");
+        self.worker.emit("history");
+        self.told();
+    }
+
+    /// The log has something new.
+    fn told(&self) {
+        for worker in ["", WORKER] {
+            self.worker
+                .event(json!({"kind": "chat_log", "worker": worker}));
+        }
+    }
+
+    /// The chat drawn from `chat`'s log.
+    fn topic_of(&self, chat: &Chat) -> Option<String> {
+        let snapshot = self.plugin.fixture.hub.lock().snapshot_json();
+        let mut topics = snapshot["topics"].as_array()?.iter();
+        let log = json!({"worker": chat.worker.unwrap_or_default(), "chat": chat.log_id()});
+        let topic = topics.find(|topic| topic["log"] == log)?;
+        Some(topic["id"].as_str()?.to_owned())
     }
 
     /// What the chat's topic says of its history now.
@@ -469,22 +549,7 @@ impl Restarted {
         let topic = topics
             .iter()
             .find(|topic| topic["id"] == self.topics[&chat].as_str());
-        topic.unwrap()["history"].clone()
-    }
-}
-
-/// The texts of the messages of a frame.
-fn texts(frame: &Value) -> Vec<String> {
-    let text = |message: &Value| message["text"].as_str().unwrap_or_default().to_owned();
-    match frame["type"].as_str() {
-        Some("messages" | "snapshot") => frame["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(text)
-            .collect(),
-        Some("message") => vec![text(&frame["message"])],
-        _ => Vec::new(),
+        topic.unwrap()["lacks"].clone()
     }
 }
 
@@ -495,6 +560,7 @@ fn turn(number: usize, at: usize) -> Turn {
         text: format!("Chat {number} message {at}: {}", "word ".repeat(60)),
         ts_ms: 1_700_000_000_000 + (number * 1_000_000 + at * 1000) as i64,
         key: at as u64,
+        request: None,
     }
 }
 
@@ -506,19 +572,21 @@ fn chats(exited: usize, live: usize, messages: usize) -> Vec<Chat> {
             turns: (0..messages).map(|at| turn(number, at)).collect(),
             runs: 0,
             worker: None,
+            clears: 0,
+            logged: Vec::new(),
             nested: false,
         })
         .collect()
 }
 
-/// How long the plugin waits before each read of a chat nobody asked for; its router looks
-/// around often.
-fn rest(wait: Duration) {
-    let wait = wait.as_millis().to_string();
+/// The plugin's router looks around often, and follows its log closely.
+fn quick() {
     // SAFETY: this test's own process, before any other thread reads its environment.
     unsafe {
-        std::env::set_var("VENDETTA_TEST_HISTORY_REST_MS", wait);
         std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "50");
+        std::env::set_var("VENDETTA_TEST_ROUTER_READ_MS", "100");
+        std::env::set_var("VENDETTA_TEST_LIVE_LOG_AGAIN_MS", "50");
+        std::env::set_var("VENDETTA_TEST_UNSAVED_AGAIN_MS", "50");
     }
 }
 
@@ -536,300 +604,6 @@ fn active(recent: &'static [usize]) -> impl Fn(usize) -> i64 {
     }
 }
 
-/// An idle agent's chat far down the record says its history is not read yet, and has it
-/// before the chats whose agents exited.
-#[test]
-fn a_running_agents_chat_is_read_first_and_says_it_was_not_read() {
-    let fleet = Fleet::new(chats(120, 1, 4));
-    let app = restarted(&fleet, &[], active(&[]));
-    let mut socket = app.resume(Vec::new());
-    let snapshot = next(&mut socket);
-    let topics = snapshot["topics"].as_array().unwrap();
-    assert_eq!(topics.len(), 121);
-    let unread = |chat: usize| {
-        let topic = topics
-            .iter()
-            .find(|topic| topic["id"] == app.topics[&chat].as_str());
-        topic.unwrap()["history"] == "retrying"
-    };
-    assert!(unread(0), "an exited chat says its history is not read yet");
-    let newest = fleet.lock().unwrap().chats[120].newest();
-    let mut seen = Vec::new();
-    if !texts(&snapshot)
-        .iter()
-        .any(|text| text.starts_with(&newest))
-    {
-        assert!(unread(120), "a chat without its messages says so");
-        socket.until(&mut seen, "the running agent's chat", |frame| {
-            texts(frame).iter().any(|text| text.starts_with(&newest))
-        });
-    }
-    let read = app.read();
-    assert_eq!(read.first(), Some(&120), "{read:?}");
-}
-
-/// An app that holds everything gets no message again, and only the chats an app may lack are
-/// read: the running agents', those unread, those active lately, and the one it opens.
-#[test]
-fn an_app_that_is_up_to_date_gets_nothing_extra() {
-    nothing_extra(|chat| chat.listed(0));
-}
-
-/// The same for an app of 0.3.0, which lists texts alone.
-#[test]
-fn an_older_app_that_is_up_to_date_gets_nothing_extra() {
-    nothing_extra(|chat| chat.known(0));
-}
-
-fn nothing_extra(known: impl Fn(&Chat) -> Vec<String>) {
-    rest(Duration::from_secs(3600));
-    let all = chats(60, 3, 30);
-    let fleet = Fleet::new(all.clone());
-    let app = restarted(&fleet, &[7], active(&[9]));
-    let mut socket = app.resume(all.iter().flat_map(known).collect());
-    let snapshot = next(&mut socket);
-    assert_eq!(snapshot["type"], "snapshot");
-    assert!(texts(&snapshot).is_empty(), "{:?}", texts(&snapshot));
-    let expected = [7, 9, 60, 61, 62];
-    wait_for("the chats that may have changed are read", || {
-        expected
-            .iter()
-            .all(|chat| app.history(*chat).is_null())
-            .then_some(())
-    });
-    // Quiet for long, only its newest message is kept: opened, it is read again whole.
-    app.open(&mut socket, 60);
-    wait_for("the opened chat is read again", || {
-        let reads = app.read().iter().filter(|chat| **chat == 60).count();
-        (reads > 1 && app.history(60).is_null()).then_some(())
-    });
-    // Every frame until its own answer, their bytes as sent before any deflating.
-    let (mut seen, mut bytes) = (Vec::new(), 0);
-    write(&mut socket, json!({"type": "ping"}));
-    socket.until(&mut seen, "pong", |frame| frame["type"] == "pong");
-    for frame in &seen {
-        assert!(texts(frame).is_empty(), "sent again: {frame}");
-        bytes += frame.to_string().len();
-    }
-    assert!(bytes < 32 * 1024, "{bytes} bytes to an app that has it all");
-    let mut read = app.read();
-    read.sort_unstable();
-    assert_eq!(read, [7, 9, 60, 60, 61, 62]);
-}
-
-/// An app behind in an exited chat it opens gets the messages it lacks there, and no others.
-#[test]
-fn an_app_that_is_behind_gets_what_it_lacks_of_the_chat_it_opens() {
-    rest(Duration::from_secs(3600));
-    let all = chats(40, 1, 30);
-    let fleet = Fleet::new(all.clone());
-    let app = restarted(&fleet, &[], active(&[]));
-    let lacks = |chat: &Chat| if chat.number == 5 { 2 } else { 0 };
-    let known = all.iter().flat_map(|chat| chat.known(lacks(chat)));
-    let mut socket = app.resume(known.collect());
-    let snapshot = next(&mut socket);
-    assert!(texts(&snapshot).is_empty());
-    assert_eq!(app.history(5), "retrying");
-    app.open(&mut socket, 5);
-    let mut seen = Vec::new();
-    let frame = socket.until(&mut seen, "what it lacks", |frame| !texts(frame).is_empty());
-    let got = texts(&frame);
-    assert_eq!(got.len(), 2, "{got:?}");
-    assert!(got[1].starts_with(&all[5].newest()), "{got:?}");
-    socket.until(&mut seen, "the chat is read", |frame| {
-        frame["type"] == "topic"
-            && frame["topic"]["id"] == app.topics[&5].as_str()
-            && frame["topic"].get("history").is_none()
-    });
-    let mut read = app.read();
-    read.sort_unstable();
-    assert_eq!(read, [5, 40]);
-}
-
-/// A history that cannot be read after a restart says so, never an empty chat, and is read
-/// again until it can be.
-#[test]
-fn a_history_that_fails_at_first_is_read_again_until_it_is_there() {
-    // SAFETY: this test's own process, before any other thread reads its environment.
-    unsafe { std::env::set_var("VENDETTA_TEST_HISTORY_RETRY_MS", "50") };
-    let fleet = Fleet::new(chats(3, 1, 4));
-    fleet.lock().unwrap().fails = HashMap::from([(1, "Transcript is busy"), (3, "No transcript")]);
-    let app = restarted(&fleet, &[], active(&[1]));
-    let mut socket = app.resume(Vec::new());
-    let snapshot = next(&mut socket);
-    let failing = |text: &String| text.starts_with("Chat 1") || text.starts_with("Chat 3");
-    assert!(!texts(&snapshot).iter().any(failing));
-    let tries = |chat: usize| app.read().iter().filter(|read| **read == chat).count();
-    wait_for("both are tried again", || {
-        (tries(1) > 1 && tries(3) > 1).then_some(())
-    });
-    for chat in [1, 3] {
-        assert!(
-            ["failed", "retrying"].contains(&app.history(chat).as_str().unwrap()),
-            "an unread chat never passes for empty"
-        );
-    }
-    fleet.lock().unwrap().fails.clear();
-    let mut seen = Vec::new();
-    for chat in [1, 3] {
-        let newest = fleet.lock().unwrap().chats[chat].newest();
-        let there = |frame: &Value| texts(frame).iter().any(|text| text.starts_with(&newest));
-        if !seen.iter().any(there) {
-            socket.until(&mut seen, "its messages", there);
-        }
-        wait_for("it no longer says so", || {
-            app.history(chat).is_null().then_some(())
-        });
-    }
-}
-
-/// The worker's connection lost with the plugin going on: nothing it holds is read or sent again.
-#[test]
-fn a_lost_connection_reads_no_history_again() {
-    let fleet = Fleet::new(chats(6, 2, 4));
-    let app = restarted(&fleet, &[], active(&[4]));
-    let mut socket = app.resume(Vec::new());
-    let snapshot = next(&mut socket);
-    wait_for("the chats are read", || {
-        [4, 6, 7]
-            .iter()
-            .all(|chat| app.history(*chat).is_null())
-            .then_some(())
-    });
-    // A pong may overtake them: only their arrival says that they were sent.
-    let mut seen = Vec::new();
-    for chat in [4, 6, 7] {
-        let newest = fleet.lock().unwrap().chats[chat].newest();
-        let there = |frame: &Value| texts(frame).iter().any(|text| text.starts_with(&newest));
-        if !there(&snapshot) {
-            socket.until(&mut seen, "its messages", there);
-        }
-    }
-    let read = app.read();
-    for _ in 0..2 {
-        app.worker.cut();
-        let listed = app.worker.called("list_agents").len();
-        wait_for("the router goes on over another", || {
-            app.worker.emit("agents");
-            (app.worker.called("list_agents").len() > listed + 2).then_some(())
-        });
-    }
-    assert_eq!(app.read(), read);
-    seen.clear();
-    write(&mut socket, json!({"type": "ping"}));
-    socket.until(&mut seen, "pong", |frame| frame["type"] == "pong");
-    assert!(seen.iter().all(|frame| texts(frame).is_empty()), "{seen:?}");
-}
-
-/// A chat last said to have no history, or to be gone, is read once the worker's connection is
-/// back: an owner's Retry that met the end of a read, and a conversation nothing listed for a
-/// moment, leave no chat empty for good.
-#[test]
-fn a_chat_without_a_history_is_read_again_after_a_lost_connection() {
-    rest(Duration::from_millis(30));
-    let fleet = Fleet::new(chats(3, 1, 0));
-    let app = restarted(&fleet, &[], active(&[0, 1]));
-    let ticked = || {
-        let listed = app.worker.called("list_agents").len();
-        wait_for("the router goes on", || {
-            app.worker.emit("agents");
-            (app.worker.called("list_agents").len() > listed + 2).then_some(())
-        });
-    };
-    wait_for("the chats are read", || {
-        [0, 1]
-            .iter()
-            .all(|chat| app.history(*chat).is_null())
-            .then_some(())
-    });
-    {
-        let mut hub = app.plugin.fixture.hub.lock();
-        let (retried, gone) = (&app.topics[&0], &app.topics[&1]);
-        hub.set_history_failed(retried, true);
-        assert!(hub.retry_history(retried));
-        hub.set_history_read(retried);
-        hub.set_history_missing(gone);
-    }
-    ticked();
-    // Nothing tells the router: its connection is cut first.
-    for chat in [0, 1] {
-        let mut fleet = fleet.lock().unwrap();
-        fleet.chats[chat].say(false, &format!("Chat {chat} went on"));
-    }
-    app.worker.cut();
-    for chat in [0, 1] {
-        wait_for("the chat shows what it said", || {
-            let hub = app.plugin.fixture.hub.lock();
-            let messages = hub.messages.get(&Some(app.topics[&chat].clone()))?;
-            messages
-                .iter()
-                .any(|message| message.text.ends_with("went on"))
-                .then_some(())
-        });
-    }
-}
-
-/// A worker that hangs keeps only its own chats waiting, with one read of them at a time.
-#[test]
-fn a_worker_that_hangs_holds_up_only_its_own_chats() {
-    let mut all = chats(12, 2, 4);
-    for chat in &mut all[..6] {
-        chat.worker = Some(WORKER);
-    }
-    let fleet = Fleet::new(all.clone());
-    let hung = fleet.lock().unwrap().hung.clone();
-    hung.store(true, Ordering::Release);
-    let app = restarted(&fleet, &[], active(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]));
-    let mut socket = app.resume(Vec::new());
-    next(&mut socket);
-    app.open(&mut socket, 0);
-    wait_for("the other chats are read", || {
-        (6..14)
-            .all(|chat| app.history(chat).is_null())
-            .then_some(())
-    });
-    assert!((0..6).all(|chat| app.history(chat) == "retrying"));
-    let asked = |calls: Vec<Value>| {
-        let hung = all[..6].iter().map(Chat::conversation).collect::<Vec<_>>();
-        let named = |params: &&Value| hung.iter().any(|key| params["conversation_key"] == **key);
-        calls.iter().filter(named).count()
-    };
-    assert_eq!(asked(app.worker.called("list_history")), 1);
-    hung.store(false, Ordering::Release);
-    wait_for("its chats are read once it answers", || {
-        (0..6).all(|chat| app.history(chat).is_null()).then_some(())
-    });
-}
-
-/// An answer that never came says its worker is away: none of its other chats is tried as well.
-#[test]
-fn a_worker_that_leaves_a_read_unanswered_is_away_for_all_its_chats() {
-    let mut all = chats(12, 1, 4);
-    for chat in &mut all[..6] {
-        chat.worker = Some(WORKER);
-    }
-    let fleet = Fleet::new(all);
-    let cut = "worker_uncertain: the link ended; it may have run";
-    fleet.lock().unwrap().fails = (0..6).map(|chat| (chat, cut)).collect();
-    let app = restarted(&fleet, &[], active(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]));
-    wait_for("the other chats are read", || {
-        (6..13)
-            .all(|chat| app.history(chat).is_null())
-            .then_some(())
-    });
-    let tried = app.read().into_iter().filter(|chat| *chat < 6).count();
-    assert_eq!(tried, 1);
-}
-
-/// Counts of `texts` that begin with `chat`'s name.
-fn of(chat: usize, texts: &[String]) -> usize {
-    let begins = format!("Chat {chat} ");
-    texts
-        .iter()
-        .filter(|text| text.starts_with(&begins))
-        .count()
-}
-
 /// Every frame up to its own answer.
 fn settled(socket: &mut Client) -> Vec<Value> {
     let mut seen = Vec::new();
@@ -838,352 +612,14 @@ fn settled(socket: &mut Client) -> Vec<Value> {
     seen
 }
 
-/// Whatever names a chat opens it: an app that shows one beside a page, or in the chooser,
-/// says no more than that it read it, or asks for its commands.
-#[test]
-fn any_frame_that_names_a_chat_reads_it() {
-    rest(Duration::from_secs(3600));
-    let frames: [fn(&str) -> Value; 4] = [
-        |topic| json!({"type": "read", "topic": topic, "upto": "1"}),
-        |topic| {
-            json!({"type": "agents", "request": "r1", "action": "commands",
-                   "args": {"topic": topic}})
-        },
-        |topic| json!({"type": "older", "request": "r2", "topic": topic, "before": ""}),
-        |topic| json!({"type": "retry_history", "topic": topic}),
-    ];
-    let fleet = Fleet::new(chats(6, 1, 30));
-    let app = restarted(&fleet, &[], active(&[]));
-    let mut socket = app.resume(Vec::new());
-    next(&mut socket);
-    for (chat, frame) in frames.iter().enumerate() {
-        write(&mut socket, frame(&app.topics[&chat]));
-        let mut seen = Vec::new();
-        let shown = socket.until(&mut seen, "the chat it names", |frame| {
-            of(chat, &texts(frame)) > 0
-        });
-        assert_eq!(texts(&shown).len(), 30, "of chat {chat}");
-    }
-    assert!(!app.read().contains(&5));
-}
-
-/// The chats nobody opens are read one at a time, after all others; an app gets the newest
-/// message of each it lacks, and the rest once it opens the chat.
-/// Chats said to be gone while nothing listed them: the one an app opens is read before the rest.
-#[test]
-fn an_opened_chat_that_was_said_to_be_gone_is_read_first() {
-    rest(Duration::from_millis(20));
-    // SAFETY: nextest runs each test in its own process.
-    unsafe { std::env::set_var("VENDETTA_TEST_HISTORY_AWAY_MS", "50") };
-    let mut all = chats(8, 0, 1);
-    // One computer's, which are read one by one.
-    for chat in &mut all {
-        chat.worker = Some(WORKER);
-    }
-    let fleet = Fleet::new(all);
-    let app = restarted(&fleet, &[], active(&[]));
-    wait_for("the chats are read", || {
-        (0..8).all(|chat| app.history(chat).is_null()).then_some(())
-    });
-    let mut socket = app.resume(Vec::new());
-    for topic in app.topics.values() {
-        let mut hub = app.plugin.fixture.hub.lock();
-        hub.drop_messages(topic);
-        hub.set_history_missing(topic);
-    }
-    let before = app.read().len();
-    let asked = || {
-        let calls = app.worker.called("list_history").into_iter();
-        let keys =
-            calls.filter_map(|params| params["conversation_key"].as_str().map(str::to_owned));
-        keys.collect::<Vec<_>>()
-    };
-    let asked_before = asked().len();
-    let hung = fleet.lock().unwrap().hung.clone();
-    hung.store(true, Ordering::Release);
-    app.worker.cut();
-    let key = wait_for("the new router reads one", || {
-        asked().get(asked_before).cloned()
-    });
-    let chats = fleet.lock().unwrap().chats.clone();
-    let first = chats.iter().position(|chat| chat.conversation() == key);
-    let first = first.unwrap();
-    // They are read from one end to the other.
-    let opened = if first == 0 { 7 } else { 0 };
-    assert_eq!(app.history(opened), "missing");
-    app.open(&mut socket, opened);
-    wait_for("the opened one says that it is read", || {
-        (app.history(opened) == "retrying").then_some(())
-    });
-    hung.store(false, Ordering::Release);
-    wait_for("all are read again", || {
-        (app.read().len() >= before + 8).then_some(())
-    });
-    assert_eq!(app.read()[before..before + 2], [first, opened]);
-}
-
-#[test]
-fn chats_nobody_opens_are_read_last_and_send_their_newest_message() {
-    rest(Duration::from_millis(50));
-    let all = chats(8, 1, 30);
-    let fleet = Fleet::new(all.clone());
-    let app = restarted(&fleet, &[], active(&[5]));
-    let mut socket = app.resume(all[..4].iter().flat_map(|chat| chat.known(0)).collect());
-    let mut seen = vec![next(&mut socket)];
-    wait_for("every chat is read", || {
-        (0..9).all(|chat| app.history(chat).is_null()).then_some(())
-    });
-    assert!([[5, 8], [8, 5]].contains(&[app.read()[0], app.read()[1]]));
-    seen.extend(settled(&mut socket));
-    let got: Vec<String> = seen.iter().flat_map(texts).collect();
-    let counts: Vec<usize> = (0..9).map(|chat| of(chat, &got)).collect();
-    // Of the running one's too: it did nothing lately.
-    assert_eq!(
-        [&counts[..5], &counts[6..]],
-        [&[0, 0, 0, 0, 1][..], &[1, 1, 1]]
-    );
-    // As a snapshot carries it, or as it is read.
-    assert!(counts[5] >= 20);
-    assert!(got.iter().any(|text| text.starts_with(&all[4].newest())));
-    app.open(&mut socket, 4);
-    let mut seen = Vec::new();
-    let whole = socket.until(&mut seen, "the whole chat", |frame| {
-        of(4, &texts(frame)) > 1
-    });
-    assert_eq!(texts(&whole).len(), 29);
-    // Read whole once, it is not read again.
-    app.open(&mut socket, 4);
-    settled(&mut socket);
-    assert_eq!(app.read().iter().filter(|chat| **chat == 4).count(), 2);
-}
-
-/// A chat whose agent was resumed, given a turn and left while the plugin, or another worker,
-/// was out of reach is read again once it is back.
-#[test]
-fn an_exited_chat_with_a_turn_during_an_outage_is_read_again() {
-    rest(Duration::from_secs(3600));
-    let mut all = chats(4, 1, 4);
-    all[1].worker = Some(WORKER);
-    let fleet = Fleet::new(all);
-    let app = restarted(&fleet, &[], active(&[0, 1, 2]));
-    let mut socket = app.resume(Vec::new());
-    next(&mut socket);
-    wait_for("the chats are read", || {
-        [0, 1, 2, 4]
-            .iter()
-            .all(|chat| app.history(*chat).is_null())
-            .then_some(())
-    });
-    settled(&mut socket);
-    let read = app.read().len();
-    // The plugin's own link: the turn is there as it is back.
-    {
-        let mut fleet = fleet.lock().unwrap();
-        fleet.chats[0].say(true, "Chat 0 asked meanwhile");
-        fleet.chats[0].say(false, "Chat 0 answered meanwhile");
-    }
-    app.worker.cut();
-    let mut seen = Vec::new();
-    let told = |frame: &Value| texts(frame).iter().any(|text| text.contains("answered"));
-    let frame = socket.until(&mut seen, "the turn", told);
-    assert_eq!(
-        texts(&frame),
-        ["Chat 0 asked meanwhile", "Chat 0 answered meanwhile"]
-    );
-    // Another worker's: this plugin's own connection goes on.
-    fleet.lock().unwrap().chats[1].say(false, "Chat 1 answered meanwhile");
-    app.worker.emit("history");
-    app.worker.emit("agents");
-    let frame = socket.until(&mut seen, "the other's turn", told);
-    assert_eq!(texts(&frame), ["Chat 1 answered meanwhile"]);
-    assert_eq!(app.read().len(), read + 2, "{:?}", app.read());
-}
-
-/// A Retry while the chat is read changes nothing: it stays unread until it was read.
-#[test]
-fn a_retry_during_a_read_never_makes_a_chat_look_empty() {
-    rest(Duration::from_secs(3600));
-    let mut all = chats(1, 1, 4);
-    all[0].worker = Some(WORKER);
-    let fleet = Fleet::new(all);
-    let hung = fleet.lock().unwrap().hung.clone();
-    hung.store(true, Ordering::Release);
-    let app = restarted(&fleet, &[], active(&[]));
-    let mut socket = app.resume(Vec::new());
-    next(&mut socket);
-    let retry = json!({"type": "retry_history", "topic": app.topics[&0]});
-    app.open(&mut socket, 0);
-    let listed = || {
-        let listed = app.worker.called("list_history");
-        let of = |params: &&Value| !params["conversation_key"].is_null();
-        listed.iter().filter(of).count()
-    };
-    wait_for("the chat is being read", || (listed() > 0).then_some(()));
-    // As the owner's Retry on one that failed just before it was read again.
-    app.plugin
-        .fixture
-        .hub
-        .lock()
-        .set_history_failed(&app.topics[&0], true);
-    write(&mut socket, retry);
-    let mut seen = settled(&mut socket);
-    for _ in 0..3 {
-        app.worker.emit("agents");
-        // sleep-ok: a window in which the chat may not change
-        thread::sleep(Duration::from_millis(100));
-    }
-    assert_eq!(app.history(0), "retrying");
-    hung.store(false, Ordering::Release);
-    let shown = socket.until(&mut seen, "its messages", |frame| of(0, &texts(frame)) > 0);
-    assert_eq!(texts(&shown).len(), 4);
-}
-
-/// A chat whose harness is not listed yet, as its worker is not there, is unread, not empty.
-#[test]
-fn a_chat_whose_harness_is_not_listed_yet_stays_unread() {
-    rest(Duration::from_millis(20));
-    let fleet = Fleet::new(chats(2, 0, 4));
-    fleet.lock().unwrap().unlisted = true;
-    let app = restarted(&fleet, &[], active(&[0, 1]));
-    let mut socket = app.resume(Vec::new());
-    next(&mut socket);
-    app.open(&mut socket, 0);
-    wait_for("the router goes on", || {
-        app.worker.emit("agents");
-        (app.worker.called("list_agents").len() > 4).then_some(())
-    });
-    assert_eq!([app.history(0), app.history(1)], ["retrying", "retrying"]);
-    fleet.lock().unwrap().unlisted = false;
-    app.worker.emit("harnesses");
-    wait_for("both are read", || {
-        [0, 1]
-            .iter()
-            .all(|chat| app.history(*chat).is_null())
-            .then_some(())
-    });
-}
-
-/// One whose harness, listed only later, keeps no transcripts has none to load.
-#[test]
-fn a_chat_whose_harness_turns_out_to_keep_no_transcripts_is_not_loading() {
-    rest(Duration::from_millis(20));
-    let fleet = Fleet::new(chats(3, 0, 0));
-    fleet.lock().unwrap().unlisted = true;
-    // One is waited for with the recent ones, the others with the rest.
-    let app = restarted(&fleet, &[], active(&[0]));
-    wait_for("the router goes on", || {
-        app.worker.emit("agents");
-        (app.worker.called("list_agents").len() > 4).then_some(())
-    });
-    assert!((0..3).all(|chat| app.history(chat) == "retrying"));
-    {
-        let mut fleet = fleet.lock().unwrap();
-        (fleet.unlisted, fleet.keeps_none) = (false, true);
-    }
-    app.worker.emit("harnesses");
-    wait_for("none says it is loading", || {
-        (0..3).all(|chat| app.history(chat).is_null()).then_some(())
-    });
-}
-
-/// The same words typed again in a terminal reach an app that holds them already, each time.
-#[test]
-fn a_prompt_typed_again_reaches_the_apps_each_time() {
-    rest(Duration::from_secs(3600));
-    let mut all = chats(0, 1, 2);
-    all[0].say(true, "continue");
-    let fleet = Fleet::new(all.clone());
-    for known in [all[0].listed(0), all[0].known(0)] {
-        let app = restarted(&fleet, &[], active(&[]));
-        let mut socket = app.resume(known);
-        next(&mut socket);
-        wait_for("the chat is read", || {
-            app.history(0).is_null().then_some(())
-        });
-        for _ in 0..2 {
-            {
-                let chat = &mut fleet.lock().unwrap().chats[0];
-                chat.say(true, "continue");
-                chat.say(false, "Done.");
-            }
-            app.worker.emit("agents");
-            app.wrote(0);
-            let again = |frame: &Value| texts(frame) == ["continue"];
-            socket.until(&mut Vec::new(), "the prompt", again);
-        }
-    }
-}
-
-/// A prompt that could not be read as its reply came is read later, though its agent ended and
-/// the connection was lost since.
-#[test]
-fn a_prompt_that_could_not_be_read_is_read_later() {
-    rest(Duration::from_secs(3600));
-    let fleet = Fleet::new(chats(0, 1, 2));
-    let app = restarted(&fleet, &[], active(&[]));
-    let mut socket = app.resume(Vec::new());
-    wait_for("the chat is read", || {
-        app.history(0).is_null().then_some(())
-    });
-    {
-        let mut fleet = fleet.lock().unwrap();
-        fleet.fails.insert(0, "Transcript is busy");
-        fleet.chats[0].say(true, "Typed");
-        fleet.chats[0].say(false, "Answered");
-    }
-    app.wrote(0);
-    let mut seen = Vec::new();
-    let says =
-        |text: &'static str| move |frame: &Value| texts(frame).iter().any(|said| said == text);
-    socket.until(&mut seen, "the reply", says("Answered"));
-    {
-        let mut fleet = fleet.lock().unwrap();
-        fleet.fails.clear();
-        fleet.chats[0].live = false;
-    }
-    app.worker.cut();
-    socket.until(&mut seen, "the prompt", says("Typed"));
-}
-
-/// An app that misses more than one read, or a snapshot, brings gets all of it: what a chat
-/// holds comes at once, and what is before that in pages down to what the app holds.
-#[test]
-fn an_app_far_behind_gets_every_message() {
-    rest(Duration::from_secs(3600));
-    let fleet = Fleet::new(chats(1, 1, 10));
-    let mut app = restarted(&fleet, &[], active(&[]));
-    let mut phone = Phone::new("behind");
-    phone.connect(&app);
-    for chat in [0, 1] {
-        phone.open(&app.topics[&chat]);
-        wait_for("the chats are read", || {
-            phone.settle();
-            (phone.shows(&app.topics[&chat]).len() == 10).then_some(())
-        });
-    }
-    phone.leave();
-    for chat in &mut fleet.lock().unwrap().chats {
-        for at in 0..500 {
-            chat.say(at % 2 == 0, &format!("Meanwhile {at}"));
-        }
-    }
-    app.plugin = app.plugin.restarted();
-    phone.connect(&app);
-    for chat in [0, 1] {
-        phone.open(&app.topics[&chat]);
-        // Without the owner scrolling.
-        wait_for("everything is there", || {
-            phone.settle();
-            (phone.shows(&app.topics[&chat]).len() == 510).then_some(())
-        });
-    }
-}
-
 /// An app as its kit keeps it: online over one connection at a time, asking for what the kit
 /// says to ask for.
 struct Phone {
     name: &'static str,
     chat: vendetta_kit::chat::Chat,
+    book: vendetta_kit::log::LogBook,
+    /// The log's chat that is open.
+    open: Option<(String, String)>,
     socket: Option<Client>,
     asked: usize,
     /// What it was told and asked, for a walk that fails.
@@ -1195,6 +631,8 @@ impl Phone {
         Self {
             name,
             chat: vendetta_kit::chat::Chat::new(),
+            book: vendetta_kit::log::LogBook::default(),
+            open: None,
             socket: None,
             asked: 0,
             trace: Vec::new(),
@@ -1204,24 +642,22 @@ impl Phone {
     fn connect(&mut self, app: &Restarted) {
         let state = &self.chat.state;
         let (epoch, cursor) = (state.epoch.clone(), state.seq.to_string());
-        let known = self.chat.known_keys(vendetta_kit::chat::KNOWN_KEYS);
         let mut socket = connect(&app.plugin.fixture);
         write(
             &mut socket,
-            json!({"type": "hello", "token": app.token, "epoch": epoch, "cursor": cursor,
-                   "known": known}),
+            json!({"type": "hello", "token": app.token, "epoch": epoch, "cursor": cursor}),
         );
         let first = next(&mut socket);
         assert!(["snapshot", "welcome"].contains(&first["type"].as_str().unwrap()));
         self.socket = Some(socket);
-        for chat in app.topics.values() {
-            self.trace.push(format!("{chat} connects"));
-        }
+        self.trace.push(format!("connects: {}", first["type"]));
         self.take(&first);
+        self.book.connected();
     }
 
     fn leave(&mut self) {
         self.socket = None;
+        self.book.disconnected();
     }
 
     fn send(&mut self, frame: Value) {
@@ -1231,62 +667,58 @@ impl Phone {
     }
 
     fn note(&mut self, frame: &Value) {
-        if frame["type"] == "outcome" {
-            let chat = frame["topic"].as_str().unwrap_or_default();
-            self.trace.push(format!("{chat} {frame}"));
-        }
-        if frame["type"] == "topic" {
-            let (topic, history) = (&frame["topic"], &frame["topic"]["history"]);
-            let chat = topic["id"].as_str().unwrap_or_default();
-            self.trace
-                .push(format!("{chat} is {} history {history}", topic["state"]));
-        }
-        let mut chats: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        let lone = [frame["message"].clone()];
-        let messages = frame["messages"]
-            .as_array()
-            .map_or(&lone[..], Vec::as_slice);
-        for message in messages.iter().filter(|message| message.is_object()) {
-            let told = chats.entry(message["topic"].as_str().unwrap_or_default());
-            told.or_default()
-                .push(message["text"].as_str().unwrap_or_default());
-            if message["from"] == "owner" && message["history"].is_null() {
-                let chat = message["topic"].as_str().unwrap_or_default();
-                let told = format!(
-                    "{chat} live {} {} {}",
-                    message["id"], message["text"], message["outcome"]
-                );
-                self.trace.push(told);
+        let kind = frame["type"].as_str().unwrap_or_default();
+        let told = match kind {
+            "outcome" | "log" => frame.to_string(),
+            "log_result" => frame.to_string().chars().take(400).collect(),
+            "topic" => {
+                let topic = &frame["topic"];
+                let (log, history) = (&topic["log"], &topic["lacks"]);
+                format!(
+                    "{} is {} log {log} history {history}",
+                    topic["id"], topic["state"]
+                )
             }
-        }
-        let flags = ["catch_up", "between", "older", "joined", "more", "before"];
-        let flags: Vec<String> = flags
-            .iter()
-            .filter(|flag| !frame[*flag].is_null())
-            .map(|flag| format!("{flag}={}", frame[*flag]))
-            .collect();
-        for (chat, told) in chats {
-            self.trace.push(format!(
-                "{chat} {} {} of {}, {:?} to {:?}",
-                frame["type"],
-                flags.join(" "),
-                told.len(),
-                told.first(),
-                told.last()
-            ));
-        }
+            "message" | "edit" => {
+                let it = &frame["message"];
+                let of = (
+                    &it["topic"],
+                    &it["id"],
+                    &it["text"],
+                    &it["sources"],
+                    &it["receipt"],
+                );
+                format!("{kind} {of:?}")
+            }
+            _ => return,
+        };
+        self.trace.push(told);
     }
 
     fn take(&mut self, frame: &Value) {
         use vendetta_kit::chat::Effect;
         self.note(frame);
-        for effect in self.chat.apply(frame) {
-            match effect {
-                Effect::Older { topic, before } => self.older(topic, before),
-                Effect::GetMessage { topic, id } => {
-                    self.send(json!({"type": "get_message", "topic": topic, "id": id}));
+        let request = frame["request"].as_str().unwrap_or_default();
+        match frame["type"].as_str() {
+            Some("log") => self.book.told(frame["worker"].as_str()),
+            Some("log_result") if frame["ok"] == true => {
+                self.book.answered(request, &frame["value"].to_string());
+            }
+            Some("log_result") => {
+                // Its pause is over at once.
+                self.book.failed(request, frame["error"].as_str());
+                self.book.again();
+            }
+            _ => {
+                for effect in self.chat.apply(frame) {
+                    match effect {
+                        Effect::Older { topic, before } => self.older(topic, before),
+                        Effect::GetMessage { topic, id } => {
+                            self.send(json!({"type": "get_message", "topic": topic, "id": id}));
+                        }
+                        _ => {}
+                    }
                 }
-                _ => {}
             }
         }
     }
@@ -1294,12 +726,10 @@ impl Phone {
     fn older(&mut self, topic: Option<String>, before: String) {
         self.asked += 1;
         let request = format!("older-{}", self.asked);
-        let chat = topic.as_deref().unwrap_or_default();
-        self.trace.push(format!("{chat} asks before {before}"));
         self.send(json!({"type": "older", "request": request, "topic": topic, "before": before}));
     }
 
-    /// Applies what has come.
+    /// Applies what has come, and asks for what the log's book wants.
     fn settle(&mut self) {
         let Some(socket) = &mut self.socket else {
             return;
@@ -1307,10 +737,35 @@ impl Phone {
         for frame in settled(socket) {
             self.take(&frame);
         }
+        for ask in self.book.asks() {
+            let args = serde_json::to_value(&ask.args).unwrap();
+            self.trace
+                .push(format!("asks {} {} {args}", ask.id, ask.action));
+            self.send(
+                json!({"type": "log", "request": ask.id, "action": ask.action, "args": args}),
+            );
+        }
     }
 
     fn open(&mut self, topic: &str) {
         self.send(json!({"type": "presence", "foreground": true, "topic": topic}));
+        self.look(topic);
+    }
+
+    /// The chat of the log `topic` is drawn from now is the one that is open.
+    fn look(&mut self, topic: &str) {
+        let log = self.chat.log_of(Some(topic));
+        let log = log.map(|log| (log.worker.clone(), log.chat.clone()));
+        if self.open == log {
+            return;
+        }
+        if let Some((worker, chat)) = self.open.take() {
+            self.book.close(&worker, &chat);
+        }
+        if let Some((worker, chat)) = &log {
+            self.book.open(worker, chat);
+        }
+        self.open = log;
     }
 
     /// The owner writes `text` in a chat.
@@ -1321,12 +776,30 @@ impl Phone {
     }
 
     /// What a chat shows of its conversation, oldest first; not what the app itself says.
-    fn shows(&self, topic: &str) -> Vec<(bool, String)> {
-        let messages = self.chat.list(topic).iter();
+    fn shows(&mut self, topic: &str) -> Vec<(bool, String)> {
+        let now = crate::app_devices::now_ms();
+        self.chat.draw_logged(topic, &mut self.book, now);
+        let messages = match self.chat.logged(Some(topic)) {
+            Some(drawn) if !self.chat.draws_messages(topic) => &drawn.messages[..],
+            _ => self.chat.list(topic),
+        };
         messages
+            .iter()
             .filter(|message| !message.text.starts_with("Agent resumed") && !refused(message))
             .map(|message| (message.from == wire::Sender::Owner, message.text.clone()))
             .collect()
+    }
+
+    /// Older rows of the open chat are there, and are asked for.
+    fn asks_older(&mut self) -> bool {
+        let Some((worker, chat)) = &self.open else {
+            return false;
+        };
+        let more = self.book.stand(worker, chat).more;
+        if more {
+            self.book.older(worker, chat);
+        }
+        more
     }
 }
 
@@ -1336,25 +809,6 @@ fn refused(message: &vendetta_kit::models::Message) -> bool {
         message.delivery,
         Some(Delivery::Rejected | Delivery::Failed)
     )
-}
-
-impl Restarted {
-    /// What the server holds of a chat, for a walk that fails.
-    fn held(&self, chat: usize) -> String {
-        let mut state = self.plugin.fixture.hub.lock();
-        let pages = state.wanted_pages().len();
-        let messages = state.messages.get(&Some(self.topics[&chat].clone()));
-        let messages = messages.into_iter().flatten().map(|message| {
-            let kind = if message.history { "entry" } else { "live" };
-            let of = message.copy_of.as_deref().unwrap_or_default();
-            format!("{kind} {} {:?} {of}", message.id, message.text)
-        });
-        let messages = messages.collect::<Vec<_>>().join("; ");
-
-        let read = self.worker.called("read_agent_history");
-        let read = &read[read.len().saturating_sub(4)..];
-        format!("{pages} pages wanted, last read {read:?}: {messages}")
-    }
 }
 
 /// Numbers that look random, the same for a seed.
@@ -1373,16 +827,10 @@ impl Dice {
     }
 }
 
-/// Texts sorted, to compare how often each is there.
-fn counted(mut texts: Vec<(bool, String)>) -> Vec<(bool, String)> {
-    texts.sort();
-    texts
-}
-
-/// One walk: `steps` random events, then calm, and every app has every message exactly once.
+/// One walk: `steps` random events, then calm, and every app shows every message once, in order.
 fn walk(seed: u64, steps: usize) {
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-    let mut log: Vec<String> = Vec::new();
+    let mut events: Vec<String> = Vec::new();
     let mut all = chats(4, 3, 0);
     for chat in &mut all {
         // Some longer than a page, some than what a chat keeps in memory; much of it repeats.
@@ -1402,14 +850,15 @@ fn walk(seed: u64, steps: usize) {
     let fleet = Fleet::new(all);
     fleet.lock().unwrap().bound = Duration::from_millis(200);
     let hung = fleet.lock().unwrap().hung.clone();
-    let now = crate::app_devices::now_ms();
-    let recent = dice.roll(2) == 0;
-    let mut app = restarted(&fleet, &[2], |chat| {
-        if recent && chat < 2 {
-            now - 60_000
-        } else {
-            now - 30 * DAY
-        }
+    let mut app = restarted(&fleet, &[2], active(&[]));
+    // It ran before: of a computer never looked at, no conversation counts as missed.
+    let seen = app
+        .plugin
+        .fixture
+        .directory
+        .join("messaging-app-native-owner.json.seen");
+    wait_for("the computers were not looked at", || {
+        seen.exists().then_some(())
     });
     let mut phones = [Phone::new("kept"), Phone::new("often away")];
     phones[0].connect(&app);
@@ -1417,8 +866,8 @@ fn walk(seed: u64, steps: usize) {
     for step in 0..steps {
         let chat = dice.roll(count);
         let topic = app.topics[&chat].clone();
-        let event = dice.roll(15);
-        log.push(format!("{step}: event {event} chat {chat}"));
+        let event = dice.roll(16);
+        events.push(format!("{step}: event {event} chat {chat}"));
         match event {
             // A turn typed in the terminal, of an agent running or resumed and left.
             0..=2 => {
@@ -1431,16 +880,15 @@ fn walk(seed: u64, steps: usize) {
                         0 => "continue".to_owned(),
                         _ => format!("Asked {said}"),
                     };
-                    fleet.chats[chat].say(true, &text);
+                    fleet.say(chat, true, &text);
                     let text = match dice.roll(3) {
                         0 => "Done.".to_owned(),
                         _ => format!("Answered {said}"),
                     };
-                    fleet.chats[chat].say(false, &text);
+                    fleet.say(chat, false, &text);
                 }
                 drop(fleet);
-                app.worker.emit("agents");
-                app.worker.emit("history");
+                app.tell();
                 app.wrote(chat);
             }
             // One written in an app.
@@ -1456,7 +904,8 @@ fn walk(seed: u64, steps: usize) {
                     };
                     let turns = || fleet.lock().unwrap().chats[chat].turns.len();
                     let before = turns();
-                    let id = format!("c{said}");
+                    // As long as an app's own, which its agent's computer saves it under.
+                    let id = format!("c{said:0>40}");
                     phone.write(&topic, &id, &text);
                     // Refused, as the agent just ended or is another now, it is no message.
                     let taken = wait_for("the agent has the prompt", || {
@@ -1467,10 +916,9 @@ fn walk(seed: u64, steps: usize) {
                             .or(refused.then_some(false))
                     });
                     if taken {
-                        fleet.lock().unwrap().chats[chat].say(false, "Done.");
+                        fleet.lock().unwrap().say(chat, false, "Done.");
                     }
-                    app.worker.emit("agents");
-                    app.worker.emit("history");
+                    app.tell();
                 }
             }
             4 | 12 => app.worker.cut(),
@@ -1491,18 +939,24 @@ fn walk(seed: u64, steps: usize) {
                 }
             }
             7 => phones[dice.roll(2)].open(&topic),
-            8 => phones[0].send(json!({"type": "retry_history", "topic": topic})),
+            // A copy of the log is behind, or has it all again.
+            8 => {
+                let mut fleet = fleet.lock().unwrap();
+                fleet.behind = !fleet.behind;
+                fleet.log();
+                drop(fleet);
+                app.told();
+            }
             9 => {
                 let mut fleet = fleet.lock().unwrap();
-                if fleet.fails.remove(&chat).is_none() {
-                    fleet.fails.insert(chat, "Transcript is busy");
+                if !fleet.fails.remove(&chat) {
+                    fleet.fails.insert(chat);
                 }
             }
             // The other worker hangs, or answers again; its agents are gone and back with it.
             10 => {
                 hung.fetch_xor(true, Ordering::AcqRel);
-                app.worker.emit("agents");
-                app.worker.emit("history");
+                app.tell();
             }
             // An agent is resumed, or ends.
             14 => {
@@ -1511,8 +965,26 @@ fn walk(seed: u64, steps: usize) {
                 chat.live = !chat.live;
                 chat.runs += usize::from(chat.live);
                 drop(fleet);
-                app.worker.emit("agents");
-                app.worker.emit("history");
+                app.tell();
+            }
+            // `/clear`: its next message is the first of another conversation.
+            15 => {
+                let mut fleet = fleet.lock().unwrap();
+                if fleet.chats[chat].live {
+                    let left = Chat {
+                        live: false,
+                        ..fleet.chats[chat].clone()
+                    };
+                    fleet.left.push(left);
+                    let cleared = &mut fleet.chats[chat];
+                    cleared.clears += 1;
+                    cleared.turns.clear();
+                    cleared.logged.clear();
+                    said += 1;
+                    fleet.say(chat, true, &format!("Asked {said}"));
+                }
+                drop(fleet);
+                app.tell();
             }
             // sleep-ok: a pause of the walk, after which nothing is expected
             _ => thread::sleep(Duration::from_millis(dice.roll(150) as u64)),
@@ -1522,10 +994,13 @@ fn walk(seed: u64, steps: usize) {
         }
     }
     // Calm: everything answers, and each app opens each chat, and scrolls to its start.
-    fleet.lock().unwrap().fails.clear();
+    let mut calm = fleet.lock().unwrap();
+    calm.fails.clear();
+    calm.behind = false;
+    calm.log();
+    drop(calm);
     hung.store(false, Ordering::Release);
-    app.worker.emit("agents");
-    app.worker.emit("history");
+    app.tell();
     let mut fresh = Phone::new("new");
     fresh.connect(&app);
     for phone in &mut phones {
@@ -1533,61 +1008,54 @@ fn walk(seed: u64, steps: usize) {
             phone.connect(&app);
         }
     }
+    // After `/clear` the agent goes on in its chat, or in a new one beside the one it left.
+    type Truth = Vec<(bool, String)>;
+    let shown: Vec<(usize, String, Truth)> = {
+        let all: Vec<Chat> = fleet.lock().unwrap().kept().cloned().collect();
+        let of = |(at, chat): (usize, &Chat)| {
+            let topic = match at < count {
+                true => wait_for(&format!("seed {seed}: chat {at} is shown"), || {
+                    app.topic_of(chat).or_else(|| {
+                        (chat.turns.is_empty()).then(|| app.topics[&chat.number].clone())
+                    })
+                }),
+                false => app.topic_of(chat)?,
+            };
+            let turns = chat.turns.iter();
+            let truth = turns.map(|turn| (turn.owner, turn.text.clone())).collect();
+            Some((chat.number, topic, truth))
+        };
+        all.iter().enumerate().filter_map(of).collect()
+    };
     let [kept, away] = phones;
     for mut phone in [kept, away, fresh] {
-        for chat in 0..count {
-            let topic = app.topics[&chat].clone();
-            let truth: Vec<(bool, String)> = {
-                let fleet = fleet.lock().unwrap();
-                let turns = fleet.chats[chat].turns.iter();
-                turns.map(|turn| (turn.owner, turn.text.clone())).collect()
-            };
-            phone.open(&topic);
+        for (chat, topic, truth) in &shown {
+            phone.open(topic);
             let deadline = Instant::now() + Duration::from_secs(40);
             loop {
                 phone.settle();
-                let shows = counted(phone.shows(&topic));
-                let loading = phone.chat.loading_older(Some(&topic));
-                if !loading && shows == counted(truth.clone()) {
+                phone.look(topic);
+                let shows = phone.shows(topic);
+                let older = phone.asks_older();
+                if !older && shows == *truth {
                     break;
                 }
-                // Up to the chat's start: a hole on the way there is never filled.
-                if !loading && let Some(before) = phone.chat.load_older(Some(&topic)) {
-                    phone.older(Some(topic.clone()), before);
-                }
                 if Instant::now() > deadline {
-                    // Which of the chat's messages it lacks, and what it shows too often.
-                    let mut extra = shows.clone();
-                    let mut lacks = Vec::new();
-                    for (at, text) in truth.iter().enumerate().rev() {
-                        match extra.iter().position(|other| other == text) {
-                            Some(found) => drop(extra.remove(found)),
-                            None => lacks.push((at, text)),
-                        }
-                    }
-                    lacks.reverse();
-                    let tail = &truth[truth.len().saturating_sub(20)..];
-                    let shown = phone.shows(&topic);
-                    let shown = &shown[shown.len().saturating_sub(20)..];
+                    let end = |of: &[(bool, String)]| of[of.len().saturating_sub(20)..].to_vec();
+                    let trace = &phone.trace[phone.trace.len().saturating_sub(150)..];
                     panic!(
-                        "HUB {}\nseed {seed}: the {} app shows {} of chat {chat}'s {} messages, \
-                         loading {loading}, older {}, gap {:?}, history {}; lacks {lacks:?}, extra {extra:?}\n\
-                         shows {shown:?}\nof    {tail:?}\n{}\n{}",
-                        app.held(chat),
+                        "seed {seed}: the {} app shows {} of chat {chat}'s {} messages, topic \
+                         {topic}, log {:?}, stand {:?}, history {}\nshows {:?}\nof    {:?}\n{}\n{}",
                         phone.name,
                         shows.len(),
                         truth.len(),
-                        phone.chat.has_older(Some(&topic)),
-                        phone.chat.state.gaps.get(&topic),
-                        app.history(chat),
-                        log.join("\n"),
-                        phone
-                            .trace
-                            .iter()
-                            .filter(|line| line.starts_with(&topic))
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join("\n"),
+                        phone.open,
+                        (phone.open.as_ref()).map(|(worker, id)| phone.book.stand(worker, id)),
+                        app.history(*chat),
+                        end(&shows),
+                        end(truth),
+                        events.join("\n"),
+                        trace.join("\n"),
                     );
                 }
                 thread::sleep(Duration::from_millis(10));
@@ -1596,18 +1064,13 @@ fn walk(seed: u64, steps: usize) {
     }
 }
 
-/// Random orders of lost links, restarts, turns, opens, retries and failures: at the end every
-/// app, one that was there, one often away and a new one, has every message exactly once.
+/// Random orders of lost links, restarts, turns, clears, opens, a log that is behind and
+/// failures: at the end every app, one that was there, one often away and a new one, shows every
+/// message exactly once.
 /// `VENDETTA_WALKS` seeds from `VENDETTA_WALK` on.
 #[test]
 fn every_app_has_every_message_once_whatever_happened() {
-    rest(Duration::from_millis(30));
-    // SAFETY: this test's own process, before any other thread reads its environment.
-    unsafe {
-        std::env::set_var("VENDETTA_TEST_HISTORY_RETRY_MS", "20");
-        std::env::set_var("VENDETTA_TEST_ROUTER_READ_MS", "100");
-        std::env::set_var("VENDETTA_TEST_HISTORY_FOLLOWED_MS", "200");
-    }
+    quick();
     let number = |name: &str, or: u64| std::env::var(name).map_or(or, |text| text.parse().unwrap());
     let first = number("VENDETTA_WALK", 1);
     for seed in first..first + number("VENDETTA_WALKS", 3) {
@@ -1615,191 +1078,83 @@ fn every_app_has_every_message_once_whatever_happened() {
     }
 }
 
-/// The time to a usable list and to an open chat's newest message, the bytes sent and what
-/// the plugin, in a process of its own, took, for the owner's number of chats: of an app that is
-/// up to date, one a message behind in each chat, and a new one; and once the chats nobody opens
-/// are read as well, which takes the better part of an hour at their real pace.
-/// `VENDETTA_MEASURE_S` seconds are watched.
+/// A chat from before a restart that the log has nothing of says so, and whether its messages may
+/// still come; one the log has says nothing, whatever its computer does.
 #[test]
-#[ignore = "a measurement"]
-fn measures_a_restart() {
-    let window = std::env::var("VENDETTA_MEASURE_S").map_or(45, |text| text.parse().unwrap());
-    type Known = fn(&Chat) -> Vec<String>;
-    let apps: [(&str, Known, u64); 4] = [
-        ("up to date", |chat| chat.listed(0), 2000),
-        ("one behind", |chat| chat.listed(1), 2000),
-        ("new", |_| Vec::new(), 2000),
-        ("up to date, the rest at once", |chat| chat.listed(0), 1),
-    ];
-    for (name, known, pace) in apps {
-        let mut all = chats(1360, 40, 40);
-        for chat in all.iter_mut().filter(|chat| chat.number % 200 == 199) {
-            chat.turns = (0..400).map(|at| turn(chat.number, at)).collect();
-        }
-        let fleet = Fleet::new(all.clone());
-        let unread: Vec<usize> = (1330..1340).collect();
-        let recent = active(&[1340, 1341, 1342, 1343, 1344]);
-        let app = restarted_as(&fleet, &unread, recent, |folder| Alone::start(folder, pace));
-        let (mut alone, worker) = (app.plugin, app.worker);
-        let began = Instant::now();
-        // As an app lists them: each chat's newest, then the rest, as many as a `hello` takes.
-        let held: Vec<Vec<String>> = all.iter().rev().map(known).collect();
-        let newest = held.iter().filter_map(|lines| lines.first());
-        let rest = held.iter().flat_map(|lines| lines.iter().skip(1));
-        let known = newest.chain(rest).take(vendetta_kit::chat::KNOWN_KEYS);
-        let known: Vec<String> = known.cloned().collect();
-        let (ws, _) = tungstenite::connect(format!("ws://{}{PATH}", alone.address)).unwrap();
-        if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
-            let wait = Some(Duration::from_millis(200));
-            stream.set_read_timeout(wait).unwrap();
-        }
-        let pending = VecDeque::new();
-        let mut socket = Client { ws, pending };
-        write(
-            &mut socket,
-            json!({"type": "hello", "token": app.token, "epoch": "before", "cursor": "1",
-                   "known": known}),
-        );
-        let (mut first, mut newest, mut list) = (0, None, Duration::ZERO);
-        let (mut frames, mut bytes, mut messages) = (0, 0, 0);
-        let open = &all[1399];
-        while began.elapsed() < Duration::from_secs(window) {
-            let (size, frame): (usize, Value) = match socket.ws.read() {
-                Ok(Message::Text(text)) => (text.len(), serde_json::from_str(&text).unwrap()),
-                Ok(Message::Binary(data)) => {
-                    (data.len(), serde_json::from_str(&inflate(&data)).unwrap())
-                }
-                _ => continue,
-            };
-            let parts = match frame["type"] == "events" {
-                true => frame["events"].as_array().unwrap().clone(),
-                false => vec![frame.clone()],
-            };
-            if frame["type"] == "snapshot" {
-                list = began.elapsed();
-                first = size;
-                write(
-                    &mut socket,
-                    json!({"type": "presence", "foreground": true, "topic": app.topics[&1399]}),
-                );
-            } else {
-                frames += 1;
-                bytes += size;
-            }
-            for part in &parts {
-                let said = texts(part);
-                messages += said.len();
-                if newest.is_none() && said.iter().any(|text| text.starts_with(&open.newest())) {
-                    newest = Some(began.elapsed());
-                }
-            }
-        }
-        let read = worker.called("read_agent_history");
-        let took = alone.took();
-        println!(
-            "{name}: list {list:?}; newest message {newest:?}; snapshot {first} B; then {frames} frames, {bytes} B, {messages} messages; {} reads; {took}",
-            read.iter().filter(|read| read["limit"].is_null()).count(),
-        );
+fn a_chat_the_log_lacks_says_whether_its_messages_may_still_come() {
+    quick();
+    let mut all = chats(6, 1, 2);
+    for chat in &mut all[2..4] {
+        chat.worker = Some(WORKER);
     }
-}
-
-/// The plugin in a process of its own, for what it takes itself.
-struct Alone {
-    child: std::process::Child,
-    said: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
-    address: String,
-    _folder: tempfile::TempDir,
-}
-
-impl Alone {
-    fn start(folder: tempfile::TempDir, pace_ms: u64) -> Self {
-        let name = "app_server::tests::histories::a_plugin_alone";
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([name, "--exact", "--ignored", "--nocapture"])
-            .env("VENDETTA_MEASURE_FOLDER", folder.path())
-            .env("VENDETTA_TEST_HISTORY_REST_MS", pace_ms.to_string())
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let said = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
-        let mut alone = Self {
-            child,
-            said,
-            address: String::new(),
-            _folder: folder,
-        };
-        alone.address = alone.hear("address ");
-        alone
+    let fleet = Fleet::new(all);
+    let mut held = fleet.lock().unwrap();
+    // Of the others the log has nothing; two of those no worker has any more.
+    for chat in [0, 1, 2, 3, 4] {
+        held.chats[chat].logged.clear();
     }
-
-    fn hear(&mut self, what: &str) -> String {
-        let mut said = self.said.by_ref().map(Result::unwrap);
-        said.find_map(|line| Some(line.split_once(what)?.1.to_owned()))
-            .unwrap()
-    }
-
-    /// What it took until now; it ends.
-    fn took(&mut self) -> String {
-        drop(self.child.stdin.take());
-        let took = self.hear("took ");
-        self.child.wait().unwrap();
-        took
-    }
-}
-
-/// The process of [`Alone`]: serves the folder it is given until its input ends.
-#[test]
-#[ignore = "the plugin `measures_a_restart` starts"]
-fn a_plugin_alone() {
-    let Some(folder) = std::env::var_os("VENDETTA_MEASURE_FOLDER") else {
-        return;
+    held.behind = true;
+    held.gone.extend([1, 3]);
+    held.hung.store(true, Ordering::Release);
+    held.bound = Duration::from_millis(20);
+    (held.unlisted, held.unreadable) = (true, true);
+    drop(held);
+    let app = restarted(&fleet, &[], active(&[]));
+    let says = |chat: usize, what: Value| {
+        wait_for(&format!("chat {chat} says {what}"), || {
+            (app.history(chat) == what).then_some(())
+        });
     };
-    let plugin = Plugin::start_in(folder.into(), state().0, None, None);
-    println!("\naddress {}", plugin.fixture.address);
-    let _ = std::io::read_to_string(std::io::stdin());
-    println!("\ntook cpu {:.0} ms, peak {} MB", cpu_ms(), peak_mb());
-}
+    // Whether the log has them can't be found out, of no chat and then of one computer's.
+    for chat in 0..=6 {
+        says(chat, json!("unreadable"));
+    }
+    fleet.lock().unwrap().unlisted = false;
+    says(0, json!("unsaved"));
+    // Its agent runs, and says as little.
+    says(1, json!("missing"));
+    says(2, json!("unreadable"));
+    says(3, json!("unreadable"));
+    fleet.lock().unwrap().unreadable = false;
+    // Their computer does not answer, so it may have both.
+    says(2, json!("away"));
+    says(3, json!("away"));
+    says(4, json!("unsaved"));
+    for logged in [5, 6] {
+        says(logged, Value::Null);
+    }
+    fleet.lock().unwrap().hung.store(false, Ordering::Release);
+    says(2, json!("unsaved"));
+    says(3, json!("missing"));
+    // What is known of it stays while its computer is away again.
+    fleet.lock().unwrap().hung.store(true, Ordering::Release);
+    let asked = app.worker.called("list_history").len();
+    wait_for("it is asked again", || {
+        (app.worker.called("list_history").len() > asked + 4).then_some(())
+    });
+    assert_eq!(app.history(2), json!("unsaved"));
+    assert_eq!(app.history(3), json!("missing"));
 
-fn usage() -> libc::rusage {
-    // SAFETY: getrusage fills the zeroed struct it is given.
-    unsafe {
-        let mut usage = std::mem::zeroed();
-        libc::getrusage(libc::RUSAGE_SELF, &raw mut usage);
-        usage
+    let mut held = fleet.lock().unwrap();
+    held.behind = false;
+    held.log();
+    drop(held);
+    app.told();
+    for chat in [0, 2, 4] {
+        says(chat, Value::Null);
     }
 }
 
-fn cpu_ms() -> f64 {
-    let usage = usage();
-    let ms = |time: libc::timeval| time.tv_sec as f64 * 1e3 + time.tv_usec as f64 / 1e3;
-    ms(usage.ru_utime) + ms(usage.ru_stime)
-}
-
-fn peak_mb() -> i64 {
-    let unit = if cfg!(target_os = "macos") {
-        1 << 20
-    } else {
-        1 << 10
-    };
-    usage().ru_maxrss / unit
-}
-
-/// The messages of the chat of `chat`, once the app lists it over.
-fn over(app: &Restarted, chat: &Chat) -> Vec<String> {
-    let topic = wait_for("the conversation has its chat, over and read", || {
+/// The conversation of `chat` has its chat, over, which is drawn from its log.
+fn over(app: &Restarted, chat: &Chat) {
+    wait_for("the conversation has its chat, over and logged", || {
         let snapshot = app.plugin.fixture.hub.lock().snapshot_json();
         let topics = snapshot["topics"].as_array()?;
         let topic = topics
             .iter()
             .find(|topic| topic["fleet_key"] == chat.fleet_key().as_str())?;
-        (topic["state"] == "exited" && topic.get("history").is_none())
-            .then(|| topic["id"].as_str().unwrap().to_owned())
+        (topic["state"] == "exited" && topic["log"]["chat"] == chat.log_id().as_str()).then_some(())
     });
-    let hub = app.plugin.fixture.hub.lock();
-    let messages = hub.messages.get(&Some(topic)).into_iter().flatten();
-    messages.map(|message| message.text.clone()).collect()
 }
 
 /// A conversation of two messages that ran and ended just now.
@@ -1818,7 +1173,7 @@ fn ended(number: usize, worker: Option<&'static str>) -> Chat {
 /// listed running gets none, nor one that was over before.
 #[test]
 fn a_conversation_that_began_and_ended_while_the_link_was_down_has_its_chat() {
-    rest(Duration::from_millis(30));
+    quick();
     let mut all = chats(2, 2, 2);
     all[3].worker = Some(WORKER);
     let fleet = Fleet::new(all.clone());
@@ -1835,14 +1190,19 @@ fn a_conversation_that_began_and_ended_while_the_link_was_down_has_its_chat() {
             (app.worker.called("list_agents").len() > listed + 2).then_some(())
         });
     };
-    wait_for("the chats are read", || {
+    wait_for("the chats are there", || {
         (0..4).all(|chat| app.history(chat).is_null()).then_some(())
     });
+    let begins = |chats: &[&Chat]| {
+        let mut fleet = fleet.lock().unwrap();
+        fleet.chats.extend(chats.iter().copied().cloned());
+        fleet.log();
+    };
     let before = Chat {
         turns: vec![turn(0, 0)],
         ..ended(4, None)
     };
-    fleet.lock().unwrap().chats.push(before);
+    begins(&[&before]);
     app.worker.emit("history");
     ticked();
     assert_eq!(count(), 4);
@@ -1853,19 +1213,19 @@ fn a_conversation_that_began_and_ended_while_the_link_was_down_has_its_chat() {
         nested: true,
         ..ended(6, None)
     };
-    fleet.lock().unwrap().chats.extend([own.clone(), nested]);
+    begins(&[&own, &nested]);
     app.worker.cut();
-    assert_eq!(over(&app, &own), ["Chat 5 asked", "Chat 5 answered"]);
+    over(&app, &own);
 
     // Another worker's link: the router goes on meanwhile.
     fleet.lock().unwrap().away = true;
     app.worker.emit("history");
     ticked();
     let theirs = ended(7, Some(WORKER));
-    fleet.lock().unwrap().chats.push(theirs.clone());
+    begins(&[&theirs]);
     fleet.lock().unwrap().away = false;
     app.worker.emit("history");
-    assert_eq!(over(&app, &theirs), ["Chat 7 asked", "Chat 7 answered"]);
+    over(&app, &theirs);
     ticked();
     assert_eq!(count(), 6, "each once, and no other");
     app.worker.cut();
@@ -1885,7 +1245,7 @@ fn a_conversation_that_began_and_ended_while_the_link_was_down_has_its_chat() {
 
     // Without it only what ended before the next look is missed.
     std::fs::write(file(".seen"), "{").unwrap();
-    fleet.lock().unwrap().chats.push(ended(8, None));
+    begins(&[&ended(8, None)]);
     app.worker.cut();
     wait_for("what is seen is saved again", || {
         let raw = std::fs::read(file(".seen")).ok()?;
@@ -1894,9 +1254,9 @@ fn a_conversation_that_began_and_ended_while_the_link_was_down_has_its_chat() {
     ticked();
     assert_eq!(count(), 6);
     let next = ended(9, None);
-    fleet.lock().unwrap().chats.push(next.clone());
+    begins(&[&next]);
     app.worker.cut();
-    assert_eq!(over(&app, &next), ["Chat 9 asked", "Chat 9 answered"]);
+    over(&app, &next);
     assert_eq!(count(), 7);
 }
 

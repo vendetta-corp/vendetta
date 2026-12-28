@@ -36,7 +36,7 @@ test("refreshes a chat to bring back a reply it missed", async () => {
   await waitFor(() => expect(pill).toContain("Up to date"));
 });
 
-test("refreshes with what it holds, so a snapshot leaves out history it has", async () => {
+test("refreshes anew, and still shows what it holds", async () => {
   const hellos = sentFrames(["hello"]);
   const { user } = await openApp("#/topic/master");
   const chat = () => within(screen.getByRole("main", { name: "Master" }));
@@ -45,10 +45,8 @@ test("refreshes with what it holds, so a snapshot leaves out history it has", as
   await more(user, "Master");
   await pick(user, "Refresh");
   await waitFor(() => expect(pill).toContain("Up to date"));
-  const hello = hellos.at(-1) as { epoch: string; known?: string[] } | undefined;
+  const hello = hellos.at(-1) as { epoch: string } | undefined;
   expect(hello?.epoch).toBe("");
-  expect(hello?.known?.length).toBeGreaterThan(0);
-  // Left out of the snapshot, the history it held is still shown.
   expect(chat().getByText("What needs my attention today?")).toBeInTheDocument();
 });
 
