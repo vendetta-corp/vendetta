@@ -79,19 +79,21 @@ fn ask(worker: &Worker, method: &str, params: Value) -> Result<Value> {
     })
 }
 
-/// Waits until the coordinator has a copy of `chat`, of which it can't tell whether it is whole, as
-/// these harnesses do not say: how the owner has it moved all the same.
+/// Waits until the coordinator has a copy of `chat`, whole or one of which that can't be told yet:
+/// how the owner has it moved all the same. Asked with an older term, which moves nothing.
 fn copied(by: &Worker, chat: &str, to: &str, term: i64) -> Value {
-    let mut asked = json!({"chat": chat, "to": to, "term": term});
+    let mut asked = json!({"chat": chat, "to": to, "term": term - 1});
     let says = std::cell::RefCell::new(String::new());
     wait(
         || format!("its copy is there: {}", says.borrow()),
         || {
             let error = ask(by, "home_move", asked.clone()).unwrap_err();
             *says.borrow_mut() = format!("{error:#}");
-            says.borrow().contains("copy_unclear: ").then_some(())
+            let says = says.borrow();
+            (says.contains("copy_unclear: ") || says.contains("chat_moved")).then_some(())
         },
     );
+    asked["term"] = term.into();
     asked["knowing"] = "copy_unclear".into();
     asked
 }

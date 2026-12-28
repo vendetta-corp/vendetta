@@ -294,12 +294,14 @@ pub fn awaits() -> Option<Duration> {
 
 /// How long a message for `key` that came at `at_ms` still waits, whatever its agent does.
 pub fn holds(key: &str, at_ms: i64) -> Option<Duration> {
+    // First: once the word came, what it said is known below.
+    let left = awaits();
+    let since_ms = awaited().as_ref().map(|awaited| awaited.since_ms);
     // It is looked at again as soon as the coordinator says more.
     if unknown() || elsewhere(key).is_some() {
         return Some(WORD);
     }
-    let left = awaits()?;
-    (at_ms < awaited().as_ref()?.since_ms).then_some(left)
+    left.filter(|_| since_ms.is_some_and(|since| at_ms < since))
 }
 
 #[cfg(test)]
