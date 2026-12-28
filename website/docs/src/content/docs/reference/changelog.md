@@ -9,7 +9,6 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
-- `vendetta agent send` to a Claude that has exited saves the message, starts Claude for it, and answers at once with `delivery: "waiting"`. A restart of Vendetta in between loses nothing and sends nothing twice. `vendetta agent wait` waits for an agent that is starting.
 - Deleting an agent that just started, in the chooser, asks again with the chat it got meanwhile, instead of only refusing.
 - A Claude turn that fails at once, as when its login expired, says so in its chat and alerts you.
 - A chat of a sandbox that was just removed can be deleted at once, instead of being refused because its sandbox "is stopped".
