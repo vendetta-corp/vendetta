@@ -1904,13 +1904,14 @@ test("omp says which record each message became, by omp's own stamp and never by
     expect(await f.request({ op: "inspect" })).toMatchObject({ takes_ids: true, rows: [] });
     // The same words three times at once, one of them typed in the terminal.
     for (const one of ["a", "b"]) expect((await f.request({ op: "text", text: "same", request: id(one) })).ok).toBe(true);
-    await delay(3);
+    // Typed once the clock is past the last one's millisecond.
+    const last = Date.now();
+    while (Date.now() <= last) await new Promise(setImmediate);
     waiting.push({ role: "user", timestamp: Date.now(), content: "same" });
     const image = { mime_type: "image/png", data: "iVBORw0KGgo=" };
     expect((await f.request({ op: "image", images: [image], text: "same", request: id("c") })).ok).toBe(true);
     // Not stored yet: nothing is said of them.
     expect(await rows()).toEqual([]);
-    await delay(3);
     store();
     const named = [["a", "e1"], ["b", "e2"], ["c", "e4"]].map(([one, row]) => ({ id: id(one!), row, part: 0 }));
     expect(await rows()).toEqual(named);
