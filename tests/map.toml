@@ -1580,6 +1580,15 @@ dirs = "real"  # rootless Podman
 note = "What only a real runtime shows: the image, its network, ownership, and limits."
 
 [[test]]
+run = "python3 tests/sandbox_saved.py 30"
+tier = "nightly"
+paths = ["src/control/methods/conversation/inbox.rs", "src/control/methods/conversation/prompts.rs", "crates/agents/src/agents/message_log/given.rs", "crates/agents/src/agents/message_log/sandboxes.rs", "crates/people/src/people/sandboxes/route/saved.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/sandbox_saved.py"]
+before = ["itest", "sandbox"]
+needs = "Podman"
+dirs = "real"  # rootless Podman
+note = "No message to a Claude in a real sandbox is lost or runs twice, whatever dies on its way: the host's worker, the link, the app, the Mod's helper, Claude, the sandbox's worker, the sandbox; a message starts what stopped."
+
+[[test]]
 run = "python3 tests/remote_services.py"
 tier = "nightly"
 paths = ["crates/people/src/people/remote_services.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/report.rs", "crates/plugins/src/services.rs", "crates/protocol/src/services.rs", "tests/remote_services.py", "crates/people/src/people/above.rs", "crates/projects/src/above.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]

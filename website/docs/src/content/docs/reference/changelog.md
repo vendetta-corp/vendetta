@@ -9,6 +9,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- A message to a Claude in a [sandbox](/running/sandboxes/#its-chats) is saved on your computer first, as for any other Claude. It waits there through restarts and while the sandbox is stopped, and is sent once. A message to a chat that ended starts its sandbox and its Claude. Update your sandboxes to have it.
 - A chat whose agent goes on with no new message now says "Continued by itself".
 - A message written while the server can't be reached waits and goes by itself, once, when it answers: in the iPhone and web apps and the chooser, with its photos, files, and voice notes, in the order written. It shows what it waits for, stays over a restart of the app, and can be cancelled.
 - The apps stay on the server they are connected to. When it can't be reached, they say so, keep showing what they had, and offer your other computers; they move only when you choose one. A message on its way goes to its own server, once.
@@ -32,6 +33,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 - Notes to the people you share a chat with work from the app, Telegram, or Discord on any of your computers, whichever one runs the chat. Before, only that one took them.
 - `vendetta agent send` to an agent whose computer is just starting waits for it, instead of saying that Vendetta can't see where it runs.
 - A computer that joined a moment ago and doesn't answer is named beside the open requests.
+- When the coordinator restarts, the apps no longer show your computers as offline: you can go on writing in every chat, and a computer reads as unreachable only once it doesn't come back.
 
 ## 0.3.0
 

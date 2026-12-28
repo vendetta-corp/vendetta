@@ -1785,4 +1785,8 @@ fn only_what_ran_among_the_workers_agents_was_observed() {
     assert!(!observed_in(dir.path(), &entry));
     observe(dir.path(), &entry);
     assert!(observed_in(dir.path(), &entry));
+    // Looked for once: what was observed stays so, its journal there or not.
+    let journal = dir.path().join(format!("{}.json", observation(&entry)));
+    fs::remove_file(journal).unwrap();
+    assert!(observed_in(dir.path(), &entry));
 }

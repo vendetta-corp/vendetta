@@ -43,8 +43,6 @@ struct ChatView: View {
     @State private var confirmStop = false
     /// Force stop, asked once its agent ran on after a Stop.
     @State private var confirmForceStop = false
-    /// Now, ticking while its agent is stopping, so Stop's label counts.
-    @State private var stopNow = Date()
     /// A Restart the worker refused as busy, asking to force it.
     @State private var restartAsking: String?
     @State private var confirmDelete = false
@@ -309,8 +307,7 @@ struct ChatView: View {
         .toolbar { chatToolbar(title: title) }
         .modifier(LimitClock(topic: topic))
         .modifier(ChatAlerts(
-            topic: topic ?? "", title: title, stoppingMs: info?.stoppingMs, renaming: $renaming, stopNow: $stopNow,
-            restartAsking: $restartAsking))
+            topic: topic ?? "", title: title, renaming: $renaming, restartAsking: $restartAsking))
         .modifier(ChatDialogs(
             topic: topic, title: title, info: info,
             picturing: $picturing, inspecting: $inspecting, viewingChanges: $viewingChanges, changedFile: $changedFile, facts: facts, running: running, choosingTeam: $choosingTeam,
@@ -349,13 +346,12 @@ struct ChatView: View {
                 // first had: a new name, as after a rename, or a new width builds a new one.
                 let room = ChatTitleWidth.afterBack(chatWidth)
                 ChatTitle(topic: topic, title: title, width: room.width, middle: room.middle) {
-                    ChatMenuHead(topic: topic, title: title) { inspecting = .agent }
-                    ChatBarMenuItems(
-                        topic: topic, stopNow: stopNow, photos: $photos, refreshes: $refreshes, finds: $finds,
+                    ChatBarMenu(
+                        model: model, topic: topic, title: title, photos: $photos, refreshes: $refreshes, finds: $finds,
                         inspecting: $inspecting, mode: $modeSetting, changes: $viewingChanges, renaming: $renaming, choosingManagers: $choosingManagers,
                         choosingTeam: $choosingTeam, addingToTeam: $addingToTeam, picturing: $picturing,
                         confirmStop: $confirmStop, confirmForceStop: $confirmForceStop, restartAsking: $restartAsking,
-                        confirmDelete: $confirmDelete)
+                        confirmDelete: $confirmDelete).items()
                 }
                 .id("\(title) \(Int(chatWidth))")
             }

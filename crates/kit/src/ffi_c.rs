@@ -1,5 +1,5 @@
-//! The stroke math Swift runs on every touch of a mark, and a message read
-//! from its JSON, as plain C calls: numbers and `#[repr(C)]` records by
+//! The stroke math Swift runs on every touch of a mark, a message read
+//! from its JSON, and Markdown, as plain C calls: numbers and `#[repr(C)]` records by
 //! value, point lists and bytes by pointer.
 //! A UniFFI record crosses as a serialized buffer, about 0.6 µs a call; these
 //! cost what a Swift function does. `ios/Packages/VendettaKit/FFI/include/
@@ -89,6 +89,34 @@ fn message_from_json(json: &str) -> Option<Vec<u8>> {
     Message::from_json(value).map(|m| crate::ffi_chat::pack([&m]))
 }
 
+/// The text in `count` bytes; none when it isn't UTF-8.
+///
+/// # Safety
+/// `bytes` holds `count` readable bytes, or `count` is 0.
+#[cfg(feature = "ffi")]
+unsafe fn text<'a>(bytes: *const u8, count: usize) -> Option<&'a str> {
+    if bytes.is_null() || count == 0 {
+        return Some("");
+    }
+    // SAFETY: the caller passes `count` readable bytes.
+    std::str::from_utf8(unsafe { std::slice::from_raw_parts(bytes, count) }).ok()
+}
+
+/// Bytes for the caller to free with `vendetta_kit_c_free`, their length in `len`; null for none.
+///
+/// # Safety
+/// `len` is writable.
+#[cfg(feature = "ffi")]
+unsafe fn hand_out(packed: Option<Vec<u8>>, len: *mut usize) -> *mut u8 {
+    let Some(packed) = packed else {
+        return std::ptr::null_mut();
+    };
+    let packed = packed.into_boxed_slice();
+    // SAFETY: the caller passes a writable length.
+    unsafe { *len = packed.len() };
+    Box::into_raw(packed).cast()
+}
+
 /// The packed message `json` holds, its length in `len`, for
 /// `vendetta_kit_c_free`; null when it holds none, or isn't UTF-8.
 ///
@@ -101,22 +129,45 @@ pub unsafe extern "C" fn vendetta_kit_c_message_from_json(
     count: usize,
     len: *mut usize,
 ) -> *mut u8 {
-    let bytes = if json.is_null() || count == 0 {
-        &[][..]
-    } else {
-        // SAFETY: the caller passes `count` readable bytes.
-        unsafe { std::slice::from_raw_parts(json, count) }
-    };
-    let Some(packed) = std::str::from_utf8(bytes).ok().and_then(message_from_json) else {
-        return std::ptr::null_mut();
-    };
-    let packed = packed.into_boxed_slice();
-    // SAFETY: the caller passes a writable length.
-    unsafe { *len = packed.len() };
-    Box::into_raw(packed).cast()
+    // SAFETY: as the caller promises.
+    unsafe { hand_out(text(json, count).and_then(message_from_json), len) }
 }
 
-/// Frees what `vendetta_kit_c_message_from_json` returned.
+/// A call that reads `count` bytes of text and hands out what `$read` packs of it
+/// (`ffi_markdown.rs`), its length in `len`, for `vendetta_kit_c_free`; null when it isn't UTF-8.
+#[cfg(feature = "ffi")]
+macro_rules! markdown {
+    ($name:ident, $read:expr) => {
+        /// # Safety
+        /// `bytes` holds `count` readable bytes, or `count` is 0; `len` is writable.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(bytes: *const u8, count: usize, len: *mut usize) -> *mut u8 {
+            // SAFETY: as the caller promises.
+            unsafe { hand_out(text(bytes, count).map($read), len) }
+        }
+    };
+}
+
+#[cfg(feature = "ffi")]
+mod markdown_calls {
+    use super::{hand_out, text};
+    use crate::{excerpt, ffi_markdown as packed, markdown};
+
+    markdown!(vendetta_kit_c_markdown_blocks, |text| packed::blocks(
+        &markdown::blocks(text)
+    ));
+    markdown!(vendetta_kit_c_markdown_rendered, |text| packed::rendered(
+        &excerpt::rendered(text)
+    ));
+    markdown!(vendetta_kit_c_markdown_inline, |text| packed::runs(
+        &markdown::inline(text)
+    ));
+    markdown!(vendetta_kit_c_markdown_linked, |text| packed::runs(
+        &markdown::linked(text)
+    ));
+}
+
+/// Frees the bytes a call here handed out.
 ///
 /// # Safety
 /// `bytes` and `len` are as that call returned them, freed once; or `bytes` is null.
@@ -167,6 +218,27 @@ mod tests {
         assert!(
             unsafe { vendetta_kit_c_message_from_json(std::ptr::null(), 0, &mut none) }.is_null()
         );
+    }
+
+    #[cfg(feature = "ffi")]
+    #[test]
+    fn markdown_crosses_packed() {
+        let read = |text: &[u8]| {
+            let mut len = 0;
+            let call = markdown_calls::vendetta_kit_c_markdown_inline;
+            let packed = unsafe { call(text.as_ptr(), text.len(), &mut len) };
+            if packed.is_null() {
+                return None;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(packed, len) }.to_vec();
+            unsafe { vendetta_kit_c_free(packed, len) };
+            Some(bytes)
+        };
+        // Two runs: plain `a `, then bold (1) with a link (32).
+        let expected = b"\x02\0\0\0\0\x02\0\0\0a \x21\x01\0\0\0b\x0a\0\0\0http://e.x";
+        assert_eq!(read(b"a [**b**](http://e.x)").unwrap(), expected);
+        assert_eq!(read(b"").unwrap(), [0; 4]);
+        assert_eq!(read(b"\xff"), None);
     }
 
     /// As VendettaKitC.h lays them out.

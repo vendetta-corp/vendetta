@@ -6,7 +6,10 @@
 //! has the bridge's mark, and is the message given with its text. What no row was found for may have
 //! arrived.
 
-use super::{HashMap, Instant, Keeper, Key, Target, attached, copier, inbox, session_key, stamp};
+use super::{
+    HashMap, Instant, Keeper, Key, Target, attached, copier, inbox, is_sandboxes, sandboxes,
+    session_key, stamp,
+};
 use crate::agents::{
     discovery::Agent,
     history,
@@ -30,6 +33,11 @@ use vendetta_protocol::rpc::conversation::GivenRow;
 /// How long a row that seems to be a message waits for its bridge's word.
 const WORD: Duration = Duration::from_secs(10);
 const DROPPED: &str = "dropped";
+/// How long the copy of a sandbox's transcript has to come once its agent ended: a sandbox that is
+/// stopped sends none.
+const COPIED: Duration = Duration::from_secs(60);
+/// How far a sandbox's clock may be from this one's.
+const CLOCKS_MS: i64 = 2 * 60 * 1000;
 /// The notice a stopped turn leaves (`Noted::Interrupted`).
 const INTERRUPTED: &str = "interrupted";
 /// In a row's data: the id it was last given under.
@@ -57,6 +65,12 @@ enum Word {
 vendetta_instance::instance_local! {
     /// None while no log is kept here.
     static WORDS: Mutex<Option<Vec<Word>>> = const { Mutex::new(None) };
+}
+
+vendetta_instance::instance_local! {
+    /// What each sandbox last said became of the messages given it, by their ids: also before the
+    /// log is open, and before it knows of the message.
+    static TOLD: Mutex<HashMap<String, Vec<(String, Delivery)>>> = Mutex::new(HashMap::new());
 }
 
 vendetta_instance::instance_local! {
@@ -101,6 +115,14 @@ fn said_to_wait(given: &str) -> bool {
         .iter()
         .flatten()
         .any(|word| matches!(word, Word::Refused { id, waits: true, .. } if id == given))
+}
+
+/// What `sandbox` says of all the messages its host gave it, each time it is asked.
+pub fn told(sandbox: &str, fates: Vec<(String, Delivery)>) {
+    let mut told = TOLD.lock().unwrap_or_else(|poison| poison.into_inner());
+    told.insert(sandbox.to_owned(), fates);
+    drop(told);
+    super::wake();
 }
 
 fn untold(error: &Error) {
@@ -167,6 +189,8 @@ pub struct Sending {
     /// The message of the inbox it is, and whether that is given once more under the id it has: a
     /// harness that got it then does nothing.
     kept: Option<(inbox::Message, bool)>,
+    /// In a sandbox: the id its host's log gave it, which no log here has.
+    under: Option<String>,
 }
 
 /// What a message goes under, and since when.
@@ -213,9 +237,16 @@ impl Sending {
         send
     }
 
+    /// A send, in a sandbox, of a message its host has in its log and gives under the id `under`.
+    pub fn under(id: String) -> Self {
+        let mut send = Self::default();
+        send.under = Some(id);
+        send
+    }
+
     /// Whether it may be given again under one id: only a bridge that knows it by that may have it.
     pub(crate) fn comes_again(&self) -> bool {
-        self.kept.is_some()
+        self.kept.is_some() || self.under.is_some()
     }
 
     pub fn went(&self) -> Went {
@@ -237,6 +268,11 @@ impl Sending {
     pub fn give(&mut self, agent: &Agent, start: &str, text: &str) -> Anyhow<Option<String>> {
         if self.kept.is_some() {
             return self.give_kept(agent, start).map(Some);
+        }
+        if let Some(id) = &self.under {
+            self.refused = false;
+            self.given = Some((session_key(agent), id.clone()));
+            return Ok(Some(id.clone()));
         }
         Ok(self.give_noted(agent, start, text))
     }
@@ -376,6 +412,8 @@ pub(super) struct Open {
     kept: bool,
     command: bool,
     ran: Option<Instant>,
+    /// Since when its agent in a sandbox is known to have ended.
+    gone: Option<Instant>,
     /// What it was last given under.
     id: String,
     row: i64,
@@ -464,6 +502,7 @@ impl Keeper {
                     kept: kept.is_some(),
                     command: kept.is_some_and(|kept| kept.command),
                     ran: None,
+                    gone: None,
                     row: row.key,
                     at_ms: row.at_ms,
                     text: row.text,
@@ -505,6 +544,9 @@ impl Keeper {
                     if self.without.contains(&key.0) {
                         continue;
                     }
+                    if is_sandboxes(&key) {
+                        sandboxes::given(&key.1);
+                    }
                     let target = self.targets.entry(key.clone());
                     let target = target.or_insert_with(|| Target::unlisted(at_ms, true));
                     target.live = true;
@@ -523,6 +565,7 @@ impl Keeper {
                         kept,
                         command,
                         ran: None,
+                        gone: None,
                         id,
                         row,
                         at_ms,
@@ -555,7 +598,64 @@ impl Keeper {
                 }
             }
         }
+        self.hear_sandboxes()
+    }
+
+    /// Takes what the sandboxes last said of the messages still open.
+    fn hear_sandboxes(&mut self) -> Result<(), Error> {
+        let mut heard = Vec::new();
+        {
+            let told = TOLD.lock().unwrap_or_else(|poison| poison.into_inner());
+            for (key, messages) in &self.given {
+                let of = vendetta_protocol::sandbox_identity(&key.1);
+                let Some(fates) = of.and_then(|(sandbox, _)| told.get(sandbox)) else {
+                    continue;
+                };
+                let is_open = |id: &String| messages.open.iter().any(|open| &open.id == id);
+                let fates = fates.iter().filter(|(id, _)| is_open(id));
+                heard.extend(fates.map(|(id, fate)| (key.clone(), id.clone(), *fate)));
+            }
+        }
+        for (key, id, fate) in heard {
+            if fate == Delivery::Read
+                && let Some(prompts) = crate::agents::prompts::installed()
+                && let Some(messages) = self.given.get(&key)
+            {
+                let now = chrono::Utc::now().timestamp_millis();
+                let mut prompts = prompts.lock().unwrap_or_else(|poison| poison.into_inner());
+                for open in messages.open.iter().filter(|open| open.id == id) {
+                    // What waits behind it may go now.
+                    if prompts.still_waits(&open.request) == Some(true) {
+                        prompts.was_read(&open.request, now);
+                        inbox::changed();
+                    }
+                }
+            }
+            self.fate(&key, id, fate)?;
+        }
         Ok(())
+    }
+
+    /// Notes what the harness of `key` says of the message last given as `id`.
+    fn fate(&mut self, key: &Key, id: String, fate: Delivery) -> Result<(), Error> {
+        let (to, why) = match fate {
+            Delivery::Dropped => (State::Refused, Some(DROPPED)),
+            Delivery::Cancelled => (State::Cancelled, None),
+            Delivery::Read => {
+                let open = self.given.get_mut(key).into_iter();
+                for open in open.flat_map(|messages| &mut messages.open) {
+                    if open.command && open.id == id {
+                        open.ran.get_or_insert_with(Instant::now);
+                    }
+                }
+                return Ok(());
+            }
+            Delivery::Waiting => return Ok(()),
+        };
+        // One taken back for now is dropped there too.
+        self.settle_given(key, to, why, |open| {
+            open.id == id && !open.waits && !said_to_wait(&id)
+        })
     }
 
     /// The message last given as `id` waits again.
@@ -626,8 +726,15 @@ impl Keeper {
         Ok(())
     }
 
-    /// Whether the agent `open` was given to is gone.
+    /// Whether the agent `open` was given to is gone. One in a sandbox is once all it wrote is here,
+    /// or will not come.
     fn ended(&self, key: &Key, open: &Open) -> bool {
+        if is_sandboxes(key) {
+            let limit = vendetta_protocol::deadline("SANDBOX_COPIED", COPIED);
+            return open
+                .gone
+                .is_some_and(|gone| sandboxes::is_whole(&key.1) || gone.elapsed() >= limit);
+        }
         match (&open.to, self.targets.get(key)) {
             (Some((agent, start)), _) => history::process_exited(agent.pid, start),
             (None, Some(target)) => !target.live,
@@ -668,24 +775,7 @@ impl Keeper {
             messages.rows = told;
         }
         for (id, fate) in fates {
-            let (to, why) = match fate {
-                Delivery::Dropped => (State::Refused, Some(DROPPED)),
-                Delivery::Cancelled => (State::Cancelled, None),
-                Delivery::Read => {
-                    let open = self.given.get_mut(key).into_iter();
-                    for open in open.flat_map(|messages| &mut messages.open) {
-                        if open.command && open.id == id {
-                            open.ran.get_or_insert_with(Instant::now);
-                        }
-                    }
-                    continue;
-                }
-                Delivery::Waiting => continue,
-            };
-            // One taken back for now is dropped there too.
-            self.settle_given(key, to, why, |open| {
-                open.id == id && !open.waits && !said_to_wait(&id)
-            })?;
+            self.fate(key, id, fate)?;
         }
         Ok(())
     }
@@ -705,7 +795,8 @@ impl Keeper {
     /// What the bridge of the conversation's agent tells. One that hangs is waited for once in a
     /// transcript's reading, not at each of its parts: every chat waits with it.
     fn tells(&mut self, key: &Key, agent: &Agent, start: &str) -> Option<Told> {
-        if self.silent.contains(key) {
+        // A sandbox's says so through its worker (`told`).
+        if is_sandboxes(key) || self.silent.contains(key) {
             return None;
         }
         let told = (self.asks)(agent, start);
@@ -723,6 +814,18 @@ impl Keeper {
             self.join_named(&key)?;
             self.place_ran(&key)?;
             self.drop_unread(&key)?;
+            let Some(messages) = self.given.get_mut(&key) else {
+                continue;
+            };
+            if is_sandboxes(&key) {
+                for open in &mut messages.open {
+                    if let Some((agent, start)) = &open.to
+                        && sandboxes::has_ended(&key.1, agent.pid, start)
+                    {
+                        open.gone.get_or_insert_with(Instant::now);
+                    }
+                }
+            }
             let Some(messages) = self.given.get(&key) else {
                 continue;
             };
@@ -763,7 +866,8 @@ impl Keeper {
                 .targets
                 .get(&key)
                 .and_then(|target| target.path.as_deref());
-            if self.read.get(&key) == Some(&path.and_then(stamp).unwrap_or_default()) {
+            let nothing = is_sandboxes(&key) && path.is_none();
+            if nothing || self.read.get(&key) == Some(&path.and_then(stamp).unwrap_or_default()) {
                 self.settle_given(&key, State::MayHaveArrived, None, |open| {
                     ended.contains(&open.request)
                 })?;
@@ -941,15 +1045,21 @@ impl Keeper {
                 rows.all(|row| row.id != open.name)
             })
             .collect();
+        // Nobody says which record a sandbox's was: its text alone tells, by another clock.
+        let (told_later, clocks) = match is_sandboxes(key) {
+            true => (false, CLOCKS_MS),
+            false => (true, 0),
+        };
         let mut waits = false;
         let mut left = &untied[..];
         for (record, text, given) in unnamed {
-            let Some((at, count)) = named_by(text, record.ts_ms, left) else {
+            let Some((at, count)) = named_by(text, record.ts_ms + clocks, left) else {
                 continue;
             };
-            waits |= left[at..at + count]
-                .iter()
-                .any(|open| !self.ended(key, open));
+            waits |= told_later
+                && left[at..at + count]
+                    .iter()
+                    .any(|open| !self.ended(key, open));
             // Only the mark tells it from the same words typed in the terminal.
             if given {
                 tied.extend(
@@ -964,17 +1074,20 @@ impl Keeper {
                 left = &left[at + count..];
             }
         }
-        // A bridge names no command: its record is the first given in those words.
+        // A bridge names no command: its record is the first given in those words. Nor does anyone
+        // name a sandbox's `/word` that Claude doesn't know and takes as text.
         let mut commands: Vec<&Open> = messages.open.iter().filter(|open| open.command).collect();
         for record in &part.records {
             if let LogSaid::Prompt {
                 text,
-                command: true,
+                command,
+                given,
                 ..
             } = &record.said
-                && let Some(at) = commands
-                    .iter()
-                    .position(|open| open.at_ms <= record.ts_ms && open.text.trim() == text.trim())
+                && (*command || *given && is_sandboxes(key))
+                && let Some(at) = commands.iter().position(|open| {
+                    open.at_ms <= record.ts_ms + clocks && open.text.trim() == text.trim()
+                })
             {
                 tied.push(StoredRow {
                     id: commands.remove(at).name.clone(),

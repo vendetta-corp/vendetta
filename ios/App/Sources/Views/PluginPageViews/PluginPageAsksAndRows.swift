@@ -366,6 +366,7 @@ struct ForwardSheet: View {
     @Environment(\.dismiss) private var dismiss
     let draft: String
     var message: Message?
+    var lost: String?
     @State private var query = ""
     @State private var worked = WorkedOut<ChatsAsked, [Topic]>()
 
@@ -411,7 +412,13 @@ struct ForwardSheet: View {
         Button {
             Haptics.select()
             dismiss()
-            if let message { model.place(message, in: topic.id) } else { model.forward(draft, to: topic.id) }
+            if let message {
+                model.place(message, in: topic.id)
+            } else if let lost {
+                model.place(draft: lost, in: topic.id)
+            } else {
+                model.forward(draft, to: topic.id)
+            }
         } label: {
             AgentRow(topic: topic) {
                 if !model.draft(topic.id).isEmpty {

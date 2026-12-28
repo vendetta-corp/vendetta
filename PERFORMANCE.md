@@ -126,8 +126,15 @@ changes is kept for a bounded time, never forever.
 - Listing plugins resolved `/proc/self/exe` and searched `PATH` for every plugin on every call:
   453 readlinks and ~650 stats per 2 s. The executable's path is read once, a program lookup
   kept 10 s (`crates/plugins/src/lib.rs`, `has_program`). Live: readlink 2,265 → 105 per 10 s.
-- An unchanged history folder's listing is reused for at most 2 s: the Overview statted every
-  transcript (~2,200) on each call; live it now stats ~24.
+- An unchanged history folder's listing is reused for up to 60 s: the Overview statted every
+  transcript (~2,200) on each call; live it now stats ~24. Every writer there renames its file in,
+  which changes the folder's own times. `file_wake::Changes` likewise looks at the folder alone
+  before its backstop has a caller read every file.
+- What was observed of a process stays so: its journal, once found, is remembered
+  (`history::was_observed`), not looked for by every listing for every row.
+- A live transcript is looked at once inotify tells of a write in its folder
+  (`file_wake::Wake::quiet`), else every 10 s; the publisher looked at each every 250 ms.
+  With the two above, idle looks at history files: 31,929 → 10,011 a minute in the nightly's bench.
 - `list_projects` read the config ~274 times per call; it now reads it once.
 - A conversation's title is asked for when a file its harness named changed, at most every 5 s,
   off the scan. One not recorded yet, which its harness looks through its folders for, is asked
@@ -335,6 +342,11 @@ sampled 6.3 → 5.1 ns (8 threads: 0.64 ns, 1.14 → 0.92 ns).
   deletion listing are shared (`Arc`), not copied per call. Bench, `--readers 30` beside the
   app: `list_history` 15.9 → 8.6 ms; control connections 6.3 → 4.0% of a core with agents
   running, 3.1 → 1.6% idle; the worker 10.6 → 8.2%.
+- What the kit hands Swift in hundreds of small records crosses packed in one buffer that
+  `Pack` reads, not as UniFFI records, whose every field is a checked read of its own: a reply's
+  Markdown is a run per change of style, seven fields each. On a Mac, release build: a one-line
+  message 8.1 → 1.2 µs, a 5.5 KB reply 402 → 63 µs, of which the parser is 0.8 and 39
+  (`crates/kit/src/ffi_markdown.rs`).
 
 ## Read through the coordinator only what another worker changed
 

@@ -492,6 +492,8 @@ impl Control {
             compacting_ms: agent.compacting_ms,
             saves_messages: !agent.session_id.is_empty()
                 && vendetta_agents::agents::message_log::inbox::saves(agent.provider.as_str()),
+            takes_given: !agent.session_id.is_empty()
+                && vendetta_agents::agents::message_log::inbox::host_saves(agent.provider.as_str()),
         };
         if let Some(pane) = pane {
             described.project = pane.project().to_owned();

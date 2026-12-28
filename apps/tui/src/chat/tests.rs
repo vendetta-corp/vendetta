@@ -675,6 +675,8 @@ fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
 /// A coordinator that is down, with a worker the app could reach.
 #[test]
 fn a_server_out_of_reach_is_waited_for_and_no_other_is_tried() {
+    // SAFETY: nextest runs each test in a process of its own, and nothing else runs yet.
+    unsafe { std::env::set_var("VENDETTA_TEST_SERVER_BACKOFF_MS", "50") };
     let coordinator = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let worker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = coordinator.local_addr().unwrap().port();

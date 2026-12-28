@@ -443,6 +443,7 @@ mod tests {
     ) -> HistoryListing {
         HistoryListing {
             saves_messages: false,
+            takes_given: false,
             early_keys: Vec::new(),
             closed: false,
             log_chat: None,

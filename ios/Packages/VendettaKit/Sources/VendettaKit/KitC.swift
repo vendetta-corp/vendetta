@@ -2,7 +2,7 @@ import Foundation
 import VendettaKitFFI
 
 // The kit's plain C calls (FFI/include/VendettaKitC.h) for math run on every
-// touch of a stroke, and a message read from its JSON: points and bytes by
+// touch of a stroke, a message read from its JSON, and Markdown: points and bytes by
 // pointer, where a UniFFI call would serialize and copy each.
 
 enum KitC {
@@ -38,14 +38,43 @@ enum KitC {
         written(list) { vendetta_kit_c_stroke_points($0, $1, aspect, $2, $3) }
     }
 
+    typealias Packed = (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<Int>?) -> UnsafeMutablePointer<UInt8>?
+
+    /// What a call packs of a text, as `read` reads it; nil where it packs nothing.
+    private static func packed<T>(_ text: String, _ call: Packed, _ read: (inout Pack) -> T) -> T? {
+        var text = text
+        return text.withUTF8 { text in
+            var count = 0
+            guard let packed = call(text.baseAddress, text.count, &count) else { return nil }
+            defer { vendetta_kit_c_free(packed, count) }
+            var pack = Pack(bytes: UnsafeRawBufferPointer(start: packed, count: count))
+            return read(&pack)
+        }
+    }
+
     /// The message JSON text holds, as the kit reads and packs it.
     static func message(json: String) -> Message? {
-        var json = json
-        return json.withUTF8 { text in
-            var count = 0
-            guard let packed = vendetta_kit_c_message_from_json(text.baseAddress, text.count, &count) else { return nil }
-            defer { vendetta_kit_c_free(packed, count) }
-            return Pack.messages(UnsafeRawBufferPointer(start: packed, count: count)).first
-        }
+        packed(json, vendetta_kit_c_message_from_json) { $0.message() }
+    }
+
+    static func markdownBlocks(_ text: String) -> [Block] {
+        KitCalls.crossed()
+        return packed(text, vendetta_kit_c_markdown_blocks) { $0.blocks() } ?? []
+    }
+
+    /// A message's blocks, and where they cut collapsed.
+    static func markdownRendered(_ text: String) -> (blocks: [Block], start: Range<Int>?, end: Range<Int>?) {
+        KitCalls.crossed()
+        return packed(text, vendetta_kit_c_markdown_rendered) { ($0.blocks(), $0.shown(), $0.shown()) } ?? ([], nil, nil)
+    }
+
+    static func markdownInline(_ text: String) -> [TextRun] {
+        KitCalls.crossed()
+        return packed(text, vendetta_kit_c_markdown_inline) { $0.runs() } ?? []
+    }
+
+    static func markdownLinked(_ text: String) -> [TextRun] {
+        KitCalls.crossed()
+        return packed(text, vendetta_kit_c_markdown_linked) { $0.runs() } ?? []
     }
 }

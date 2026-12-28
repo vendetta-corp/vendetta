@@ -1649,6 +1649,11 @@ fn a_retry_asks_for_the_run_whose_making_could_not_be_followed() {
 
 #[test]
 fn a_restart_while_a_run_is_made_keeps_its_name_for_retry() {
+    // SAFETY: nextest runs each test in a process of its own, and nothing else runs yet.
+    unsafe {
+        std::env::set_var("VENDETTA_TEST_AGENT_WAITS_MS", "300");
+        std::env::set_var("VENDETTA_TEST_START_LOOK_MS", "20");
+    }
     for (place, named) in [("svc", "svc-hello"), ("mac/svc", "mac/svc-hello")] {
         let making = || {
             Ok(
@@ -2056,6 +2061,8 @@ fn of<'a>(calls: &'a [(String, Value)], method: &str) -> Vec<&'a Value> {
 
 #[test]
 fn a_saved_first_message_goes_from_its_computer_and_outlasts_a_long_start() {
+    // SAFETY: nextest runs each test in a process of its own, and nothing else runs yet.
+    unsafe { std::env::set_var("VENDETTA_TEST_AGENT_WAITS_MS", "300") };
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let taken = Arc::new(AtomicBool::new(false));
@@ -2491,6 +2498,8 @@ fn an_agent_restarted_before_it_took_input_gets_its_first_message() {
 /// Once the start is over there is no Retry: the message says itself that it did not go.
 #[test]
 fn an_agent_that_quits_after_its_start_drops_its_first_message() {
+    // SAFETY: nextest runs each test in a process of its own, and nothing else runs yet.
+    unsafe { std::env::set_var("VENDETTA_TEST_AGENT_WAITS_MS", "300") };
     let directory = tempfile::tempdir().unwrap();
     let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let quits = over.clone();

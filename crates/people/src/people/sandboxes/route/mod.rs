@@ -10,6 +10,7 @@ mod attach;
 mod forward;
 mod lifecycle;
 mod listings;
+pub mod saved;
 mod teams;
 #[cfg(test)]
 mod tests;
@@ -52,6 +53,27 @@ pub trait Handle: crate::people::handle::Handle {
     fn is_sandboxes_only(&self) -> bool;
     fn sandbox_handle(&mut self, target: Target) -> String;
     fn sandbox_handles(&self) -> &Handles;
+    /// `send_message` for a sandbox's chat whose messages this host saves; none for one that goes
+    /// as it always did, unless it was saved before.
+    fn save_for_sandbox(
+        &mut self,
+        chat: Option<saved::Chat>,
+        args: &Value,
+    ) -> Result<Option<Value>>;
+    /// A stop of the chat's agent begins: nothing is given to it meanwhile. The messages that wait.
+    fn stop_begins(&mut self, chat: &saved::Chat) -> Vec<String>;
+    /// That stop is over. When the agent `ends`, it takes back those that waited as it began.
+    fn stop_over(&mut self, chat: &saved::Chat, waited: &[String], ends: bool);
+    /// Saves the first message of the conversation a create begins: whether it is saved.
+    fn save_first_for_sandbox(
+        &mut self,
+        provider: &str,
+        chat: &str,
+        conversation: &str,
+        words: &str,
+    ) -> Result<bool>;
+    /// `deliver_first` of one saved so; none for any other.
+    fn first_for_sandbox(&mut self, args: &Value) -> Result<Option<Value>>;
     fn place_attach(&self, cwd: &str, project: &str, command: &[&str]) -> Result<()>;
     fn read_by_manager_routed(
         &mut self,
@@ -94,7 +116,7 @@ const WRAPPING: Wrapping = Wrapping {
     prompt: sandbox_prompt,
     prompt_of: prompt_sandbox,
     marker: "sandbox",
-    removed: &["image_refs", "local_root"],
+    removed: &["image_refs", "local_root", "takes_given"],
     emptied: &["cwd"],
 };
 
@@ -293,6 +315,9 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
                 .as_str()
                 .is_some_and(|key| sandbox_identity(key).is_some())
             {
+                if let Some(delivered) = control.first_for_sandbox(&args)? {
+                    return Ok(Some(delivered));
+                }
                 write_words(control, &mut args, "prompt")?;
             }
             return teams::keys_call(control, &links, name, &args, &["agent"]);

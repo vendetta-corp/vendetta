@@ -134,10 +134,86 @@ extension AppModel {
 
     func setDraft(_ text: String, for topic: String?) {
         let key = ChatState.key(topic)
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        // The message box of a chat the owner deleted closes with its words still in it: they went with the chat.
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || deletedChats.contains(key) ? nil : text
         guard drafts[key] != value else { return }
         drafts[key] = value
         defaults.set(drafts, forKey: Self.draftsKey)
+    }
+
+    /// Unsent words or files kept for a chat the server doesn't list: no chat's message box shows them.
+    struct LostDraft: Identifiable, Equatable {
+        /// The key they are kept under, its chat's id.
+        var id: String
+        var text: String
+        var files: Int
+    }
+
+    /// Those the owner puts in a chat or discards, over the list; none until the server's chats are known.
+    var lostDrafts: [LostDraft] {
+        guard synced, !drafts.isEmpty || !draftAttached.isEmpty else { return [] }
+        return Set(drafts.keys).union(draftAttached.keys)
+            .filter { $0 != ChatState.key(nil) && listing.topics[$0] == nil }.sorted()
+            .map { LostDraft(id: $0, text: drafts[$0] ?? "", files: draftAttached[$0] ?? 0) }
+    }
+
+    /// Puts a lost draft in `topic`'s message box, after what it holds, and opens the chat. Files past what one
+    /// message takes stay lost, to put in another.
+    func place(draft id: String, in topic: String) {
+        let (held, files) = (draftAttachments(topic), draftAttachments(id))
+        let fit = files.prefix(max(0, ShareQueue.maxFiles - held.count))
+        if !fit.isEmpty {
+            setDraftAttachments(held + fit, for: topic)
+            // Written before their own folder goes: they are linked from there.
+            draftStore.flush()
+            setDraftAttachments(Array(files.dropFirst(fit.count)), for: id)
+        }
+        let text = draft(id)
+        setDraft("", for: id)
+        if text.isEmpty {
+            draftForward = DraftForward(topic: ChatState.key(topic), text: draft(topic))
+            push(.topic(topic))
+        } else {
+            forward(text, to: topic)
+        }
+    }
+
+    func discard(draft id: String) {
+        setDraft("", for: id)
+        setDraftAttachments([], for: id)
+    }
+
+    /// The conversations' names of the chats with a draft, before a snapshot that may list them by other ids.
+    func draftNames() -> [String: String] {
+        Set(drafts.keys).union(draftAttached.keys).reduce(into: [:]) { $0[$1] = state.topics[$1]?.fleetKey }
+    }
+
+    /// Moves the drafts of chats the server lists by another id now, as what an earlier version typed on another
+    /// server is, to those chats, unless they have one of their own.
+    func moveDrafts(_ names: [String: String]) {
+        for (id, name) in names where state.topics[id] == nil {
+            guard let to = state.topics.values.first(where: { $0.fleetKey == name })?.id,
+                drafts[to] == nil, draftAttached[to] == nil
+            else { continue }
+            if draftAttached[id] != nil {
+                setDraftAttachments(draftAttachments(id), for: to)
+                draftStore.flush()
+                setDraftAttachments([], for: id)
+            }
+            setDraft(draft(id), for: to)
+            setDraft("", for: id)
+        }
+    }
+
+    static let newAgentDraftKey = "newAgentDraft"
+
+    /// The first message typed for an agent not started yet, kept on this device until it is started or cleared.
+    var newAgentDraft: String {
+        get { defaults.string(forKey: Self.newAgentDraftKey) ?? "" }
+        set {
+            let blank = newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            defaults.set(blank ? nil : newValue, forKey: Self.newAgentDraftKey)
+        }
     }
 
     // MARK: Reading and presence

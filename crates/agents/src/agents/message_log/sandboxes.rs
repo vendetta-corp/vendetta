@@ -19,7 +19,7 @@ use std::{
     io,
     os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard},
+    sync::{Mutex, MutexGuard, OnceLock},
     time::UNIX_EPOCH,
 };
 use vendetta_harness::wire::{LogRead, SessionFile, SessionFiles, SessionRef};
@@ -351,6 +351,44 @@ impl Store {
             );
         }
     }
+}
+
+/// Whether the process with this pid and start, of the conversation with this whole key, surely ended
+/// in its sandbox: its host's links know.
+pub type Ended = fn(&str, u32, &str) -> bool;
+static ENDED: OnceLock<Ended> = OnceLock::new();
+
+pub fn ends_by(ended: Ended) {
+    let _ = ENDED.set(ended);
+}
+
+pub(super) fn has_ended(conversation: &str, pid: u32, start: &str) -> bool {
+    ENDED
+        .get()
+        .is_some_and(|ended| ended(conversation, pid, start))
+}
+
+/// A message goes to an agent of `conversation`: what is here of it is not all there will be.
+pub(super) fn given(conversation: &str) {
+    let _ = with(|store| {
+        let Some(copy) = store.copies.get_mut(conversation) else {
+            return Ok(());
+        };
+        copy.done = None;
+        if std::mem::take(&mut copy.note.ended) {
+            copy.save()?;
+        }
+        Ok(())
+    });
+}
+
+/// Whether all that was said in `conversation` until its agent ended is here.
+pub(super) fn is_whole(conversation: &str) -> bool {
+    let whole = with(|store| {
+        let copy = store.copies.get(conversation);
+        Ok(copy.is_some_and(|copy| copy.done.is_some_and(|(_, live)| !live && !copy.live)))
+    });
+    whole.unwrap_or(false)
 }
 
 /// Which sandbox of its name the copy of `conversation` is of, or was until its chat was deleted, as

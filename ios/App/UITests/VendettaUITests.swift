@@ -1734,6 +1734,57 @@ final class VendettaUITests: XCTestCase {
         XCTAssertFalse(element(app, "jump-to-latest").exists, "at the end, the chat follows what arrives")
     }
 
+    /// A chat's menus stay as they opened, and where they were scrolled to, while its agent works.
+    func testTheTitlesMenuKeepsItsPlaceWhileItsAgentWorks() {
+        let app = openWorkingChat("UICTContentSizeCategoryAccessibilityM")
+        XCTAssertTrue(app.buttons["Details"].waitForExistence(timeout: 5))
+        keepsItsPlace(app, last: app.buttons["chat-delete"], by: -260)
+        screenshot(app, "title-menu-end")
+    }
+
+    func testTheModelMenuKeepsItsPlaceWhileItsAgentWorks() {
+        let app = openWorkingChat("UICTContentSizeCategoryAccessibilityXXXL")
+        let details = app.buttons["Details"], pick = app.buttons["usage-model"]
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        details.tap()
+        XCTAssertTrue(pick.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !pick.isHittable { app.swipeUp() }
+        pick.tap()
+        XCTAssertTrue(app.buttons["Other…"].waitForExistence(timeout: 5))
+        keepsItsPlace(app, last: app.buttons["Other…"], by: -150)
+    }
+
+    /// The menu of a chat whose agent works, in type so large that no menu fits the screen.
+    private func openWorkingChat(_ category: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestScenario", "paired", "-UIPreferredContentSizeCategoryName", category]
+        app.launchEnvironment["MUX_GROUPING"] = "projects"
+        app.launchEnvironment["MUX_ARRIVALS"] = "t-lead"
+        app.launchEnvironment["MUX_ARRIVALS_MS"] = "300"
+        app.launch()
+        launched = app
+        let row = app.buttons["topic-t-lead"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 10))
+        app.buttons["chat-title"].tap()
+        return app
+    }
+
+    private func keepsItsPlace(_ app: XCUIApplication, last: XCUIElement, by: CGFloat) {
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55))
+        for _ in 0..<8 where !last.exists || !last.isHittable {
+            low.press(forDuration: 0.05, thenDragTo: low.withOffset(CGVector(dx: 0, dy: by)), withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(last.isHittable, "scrolled to its end")
+        let place = settled(last)
+        for _ in 0..<6 {
+            Thread.sleep(forTimeInterval: 0.5)
+            XCTAssertTrue(last.isHittable, "still at its end")
+            XCTAssertEqual(last.frame.minY, place, accuracy: 2, "it stays where it was scrolled")
+        }
+    }
+
     /// Holding a link in a message shows the link's own menu, wherever the link sits; holding
     /// other words shows the message's. The screenshots show what lifts, in light and dark mode.
     func testHoldingALinkInAMessage() {

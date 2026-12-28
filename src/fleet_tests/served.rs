@@ -11,8 +11,23 @@ use vendetta_protocol_rt::Client;
 /// The coordinator with `plugin` a bridge at the socket returned: what connects
 /// there is that plugin to it.
 pub(super) fn bridged(dir: &std::path::Path, plugin: &str) -> (Coordinator, PathBuf) {
+    bridged_until(dir, plugin, None)
+}
+
+/// As [`bridged`]; told to end, the plugin does once `ends` is there.
+pub(super) fn bridged_until(
+    dir: &std::path::Path,
+    plugin: &str,
+    ends: Option<&std::path::Path>,
+) -> (Coordinator, PathBuf) {
     let (bridge, socket) = (dir.join("bridge.py"), dir.join("plugin.sock"));
-    std::fs::write(&bridge, BRIDGE).unwrap();
+    let ends = ends.map(|ends| {
+        let wait =
+            format!("import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n{BRIDGE}");
+        let until = format!("while not os.path.exists({ends:?}): time.sleep(0.01)\nos._exit(0)");
+        wait.replace("os._exit(0)", &until)
+    });
+    std::fs::write(&bridge, ends.as_deref().unwrap_or(BRIDGE)).unwrap();
     let extra = match plugin {
         "ntfy" => "url = \"https://ntfy.invalid/topic\"\n",
         _ => "",

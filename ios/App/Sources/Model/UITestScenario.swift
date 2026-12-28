@@ -41,6 +41,7 @@ struct UITestScenario {
             UserDefaults.standard.removeObject(forKey: BarLayout.storageKey)
             UserDefaults.standard.removeObject(forKey: NavPage.storageKey)
             Computers.keys.forEach(UserDefaults.standard.removeObject)
+            [AppModel.draftsKey, AppModel.draftAttachedKey, AppModel.newAgentDraftKey].forEach(UserDefaults.standard.removeObject)
         }
         let computers = Computers(factory: MockServer(), keychain: MemoryCredentialStore(credentials)) { .at(base, $0) }
         let model = computers.model

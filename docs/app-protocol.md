@@ -612,7 +612,8 @@ coordinator finds nothing serving, and for a [host](hosts.md) a worker made; `st
 linked but its Vendetta is older than the coordinator's. A worker's app serves the list it last
 heard from the coordinator: while its link is down, every worker reads `unreachable`, itself too.
 A `workers` event carries the whole list again whenever it changes, as a worker links or
-drops off or its icon changes.
+drops off or its icon changes. A coordinator that just started names none (`[]`, and no event) while
+one that was linked as it stopped may be about to link again, 30 s at most.
 
 Clients name each chat's worker in words, first in the line that says where it runs, wherever the chat
 is listed and in its header; its icon goes with the name where a worker is picked.

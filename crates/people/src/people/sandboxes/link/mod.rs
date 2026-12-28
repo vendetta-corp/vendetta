@@ -237,6 +237,11 @@ impl Link {
         self.snapshot.lock().unwrap().clone()
     }
 
+    /// Reads its listings as last read, without a copy of them.
+    pub(super) fn with_snapshot<T>(&self, read: impl FnOnce(&Snapshot) -> T) -> T {
+        read(&self.snapshot.lock().unwrap())
+    }
+
     /// Its agents and teams as last read, without the rest of its snapshot.
     pub fn agents_and_teams(&self) -> (Vec<Value>, Vec<Value>) {
         let snapshot = self.snapshot.lock().unwrap();
@@ -432,6 +437,7 @@ impl Link {
         if dirty.prompts
             && let Some(prompts) = read("prompts", json!({}), "prompts", 256)
         {
+            super::route::saved::told(self, &prompts);
             let mut snapshot = self.snapshot.lock().unwrap();
             if snapshot.prompts != prompts {
                 snapshot.prompts = prompts;

@@ -345,6 +345,10 @@ pub struct AgentInfo {
     /// Its worker saves a message sent with a `request` before it gives it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saves_messages: bool,
+    /// In a sandbox: a message is given to it under the id its host's log has
+    /// (`send_message`'s `given`), so that the host saves it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_given: bool,
     /// When the model or effort its next prompt runs with last changed, or its
     /// context was compacted, as its harness says: `agent_info` tells of them, read
     /// again when this moves.

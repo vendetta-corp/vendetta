@@ -350,6 +350,10 @@ can't be deleted: start it first. With a
 [coordinator](coordinator.md) they are copied there too, for your own sandboxes; not another person's. 1 GB of a chat and
 10 GB of a sandbox are kept at most. The sandbox needs an image of this version ([`update`](#commands) it).
 
+A message you write to a Claude in a sandbox is saved on this computer first. It waits there while the
+sandbox is busy, stopped, or not reachable, and goes once. One you write to a chat that ended starts the
+sandbox and its Claude. Photos and files go at once or not at all.
+
 ## Branches
 
 Commits in a sandbox are yours by default: its git gets your `user.name` and `user.email`

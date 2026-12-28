@@ -213,8 +213,10 @@ itself, with its attachments.
 
 The composer writes rich text: bold, italic, strikethrough, code, links, quotes, lists, and
 code blocks, from the Format menu or the keyboard; it goes as Markdown. A draft keeps its
-text and attachments on the device until sent, across a relaunch too. Tap an attached
-photo to draw on it, crop it, or turn it. `@` names an attached photo (`@Photo 2`), another
+text and attachments on the device until sent, across a relaunch too, and so do the words for
+an agent not started yet. On the iPhone, a draft whose chat is no longer listed shows over
+the list, to put in another chat or discard. Tap an attached photo to draw on it, crop it, or
+turn it. `@` names an attached photo (`@Photo 2`), another
 agent, or an open task; the agents of the chat's project come first, in its order. Replying
 to a message, an in-between response included, sends its text as quoted context. Typing `/`
 suggests the commands the chat runs: its agent's own (skills, plugins, and MCP prompts

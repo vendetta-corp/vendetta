@@ -142,7 +142,7 @@ class Device:
 
     def __init__(self, port, token, chat, accepted):
         self.port, self.token, self.chat, self.accepted = port, token, chat, accepted
-        self.ids, self.refused = {}, collections.Counter()
+        self.ids, self.refused, self.failed = {}, collections.Counter(), collections.Counter()
         self.unsent, self.sent, self.resent = {}, {}, 0
         self.client = None
         self.over = self.held = self.resent_anew = False
@@ -201,6 +201,11 @@ class Device:
                     self.unsent[request] = self.sent.pop(refused)
                     time.sleep(.5)  # sleep-ok: the owner reads why before they send it again
                     self.post(request, self.unsent[request])
+            elif frame['type'] == 'send_failed' and frame['client_id'] in self.unsent:
+                # As the app's own: what is not taken stays with the device, and goes again.
+                self.failed[frame['message']] += 1
+                time.sleep(.5)  # sleep-ok: the pause between two tries
+                self.post(frame['client_id'], self.unsent[frame['client_id']])
             elif frame['type'] == 'error' and frame.get('client_id') in self.unsent:
                 raise AssertionError(frame)
             elif frame['type'] == 'lost':
@@ -210,6 +215,42 @@ class Device:
                         self.unsent[request] = self.sent.pop(request)
                         self.resent += 1
                         self.post(request, self.unsent[request])
+
+
+def log_rows(state, copy):
+    """The messages the worker's log under `state` has: request, words, state and why. The worker holds
+    the log alone, so a copy is read: one made while it writes may not open, and reads as none."""
+    shutil.rmtree(copy, ignore_errors=True)
+    copy.mkdir()
+    try:
+        for file in (state / 'vendetta/log').glob('log.db*'):
+            shutil.copy(file, copy)
+        with contextlib.closing(sqlite3.connect(copy / 'log.db')) as db:
+            return db.execute("SELECT request, text, state, why FROM row "
+                              "WHERE kind = 'message' AND request IS NOT NULL").fetchall()
+    except (OSError, sqlite3.DatabaseError):
+        return None
+
+
+def heard(lines):
+    """The records of a transcript that say each numbered message."""
+    seen = collections.defaultdict(set)
+    for line in lines:
+        record = json.loads(line)
+        if record.get('type') == 'user':
+            said = json.dumps(record['message'])
+            # A rename's reminder to the model.
+            if 'The user named this session' in said:
+                continue
+        elif record.get('type') == 'attachment':
+            said = json.dumps(record.get('attachment'))
+        elif record.get('subtype') == 'local_command':
+            said = record['content'] if '<command-name>' in record['content'] else ''
+        else:
+            continue
+        for number in MARK.findall(said):
+            seen[int(number)].add(record['uuid'])
+    return seen
 
 
 def remove(folder):
@@ -349,19 +390,8 @@ def main():
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
 
         def logged(asked):
-            # The worker holds the log alone, so a copy is read: one made while it writes may not open.
-            copy = root / 'log-copy'
-            shutil.rmtree(copy, ignore_errors=True)
-            copy.mkdir()
-            try:
-                for file in (state / 'vendetta/log').glob('log.db*'):
-                    shutil.copy(file, copy)
-                with contextlib.closing(sqlite3.connect(copy / 'log.db')) as db:
-                    return {request: (row, why) for request, row, why in db.execute(
-                        "SELECT request, state, why FROM row WHERE kind = 'message' AND request IS NOT NULL")
-                        if request in asked}
-            except (OSError, sqlite3.DatabaseError):
-                return {}
+            rows = log_rows(state, root / 'log-copy') or ()
+            return {request: (row, why) for request, _, row, why in rows if request in asked}
 
         def settled(asked):
             rows = logged(asked)
@@ -439,19 +469,10 @@ def main():
             return [pid for pid, command in children(workers[-1][1].pid) if 'vendetta-app' in command]
 
         def firsts():
-            # As `logged`: of the first messages, by their number.
-            copy = root / 'log-firsts'
-            shutil.rmtree(copy, ignore_errors=True)
-            copy.mkdir()
-            try:
-                for file in (state / 'vendetta/log').glob('log.db*'):
-                    shutil.copy(file, copy)
-                with contextlib.closing(sqlite3.connect(copy / 'log.db')) as db:
-                    return [(int(MARK.search(text).group(1)), row, why) for text, row, why in db.execute(
-                        "SELECT text, state, why FROM row WHERE kind = 'message' AND request IS NOT NULL "
-                        "AND text LIKE 'SAVEDMSG 9%'")]
-            except (OSError, sqlite3.DatabaseError):
-                return None
+            # Of the first messages, by their number.
+            rows = log_rows(state, root / 'log-firsts')
+            return rows and [(int(MARK.search(text).group(1)), row, why) for _, text, row, why in rows
+                             if text.startswith('SAVEDMSG 9')]
 
         def connected():
             with contextlib.suppress(OSError, EOFError, ValueError, AssertionError):
@@ -717,23 +738,7 @@ def main():
 
         rows = wait(lambda: not device.unsent and settled(dict(accepted)),
                     lambda: f'{device.unsent} {dict(device.refused)} {open_ones(dict(accepted))}', timeout=240, step=1)
-        seen = collections.defaultdict(set)
-        for file in transcripts():
-            for line in file.read_text().splitlines():
-                record = json.loads(line)
-                if record.get('type') == 'user':
-                    said = json.dumps(record['message'])
-                    # A rename's reminder to the model.
-                    if 'The user named this session' in said:
-                        continue
-                elif record.get('type') == 'attachment':
-                    said = json.dumps(record.get('attachment'))
-                elif record.get('subtype') == 'local_command':
-                    said = record['content'] if '<command-name>' in record['content'] else ''
-                else:
-                    continue
-                for number in MARK.findall(said):
-                    seen[int(number)].add(record['uuid'])
+        seen = heard(line for file in transcripts() for line in file.read_text().splitlines())
         states = collections.Counter(row for row, _ in rows.values())
         twice = {number: records for number, records in seen.items() if len(records) > 1}
         unheard = sorted(accepted[request] for request, (row, _) in rows.items()

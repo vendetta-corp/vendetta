@@ -1095,3 +1095,42 @@ fn a_stop_takes_back_a_message_that_starts_its_agent() {
         h.input_deliveries.last() == Some(&("1".into(), Some(crate::app_wire::Receipt::Cancelled)))
     });
 }
+
+/// Words to an agent in a sandbox are saved by the host's worker as any other's; a photo goes as
+/// bytes, which nothing keeps, so it waits here as ever.
+#[test]
+fn words_to_a_sandboxes_agent_are_saved_and_a_photo_is_not() {
+    let (_directory, harness, mut router) = saving("approval", waits(Some("approval")));
+    harness.lock().agents[0]["sandbox"] = json!({"name": "groceries", "state": "running", "pid": 5,
+        "pane": "%3", "window": "@1", "session": "groceries"});
+    router.tick().unwrap();
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| !h.waits.is_empty());
+    assert_eq!(harness.lock().sent_as, ["request-1"]);
+    assert!(router.held_prompts.is_empty());
+    let agent = super::super::targets::listed_agent(&harness.lock().agents[0]);
+    let agent = agent.unwrap().unwrap();
+    let mut photo = rich_update(2, router.state.topics[0].destination.clone().unwrap());
+    photo.request = Some("request-2".into());
+    assert!(router.goes_saved(&photo, &agent));
+    photo.photo = Some(vendetta_media::RemotePhoto {
+        id: "image".into(),
+        unique_id: "unique".into(),
+        size: Some(image_bytes().len() as u64),
+    });
+    assert!(!router.goes_saved(&photo, &agent));
+}
+
+/// A command to an agent whose sandbox does not answer now is saved as words are: whether a question
+/// is open there is asked before it is given.
+#[test]
+fn a_command_to_a_sandbox_that_does_not_answer_is_saved() {
+    let (_directory, harness, mut router) = saving("idle", waits(Some("unavailable")));
+    harness.lock().agents[0]["sandbox"] = json!({"name": "groceries", "state": "unreachable",
+        "pid": 5, "pane": "%3", "window": "@1", "session": "groceries"});
+    router.tick().unwrap();
+    harness.lock().question_refused = Some("sandbox_unreachable: groceries's link is down");
+    say(&harness, &router, 1, "/rename sentinel");
+    until(&mut router, &harness, |h| !h.waits.is_empty());
+    assert_eq!(harness.lock().sent_as, ["request-1"]);
+}

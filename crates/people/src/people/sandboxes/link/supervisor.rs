@@ -102,6 +102,12 @@ pub fn links() -> Option<Arc<Links>> {
     LINKS.get().cloned()
 }
 
+/// Links a test made stand for the worker's.
+#[cfg(test)]
+pub(super) fn install(links: Arc<Links>) {
+    assert!(LINKS.set(links).is_ok());
+}
+
 /// Starts linking sandboxes; the worker calls this once.
 pub fn start(config: Option<PathBuf>, publish: Publish) -> Arc<Links> {
     let links = Arc::new(Links {
@@ -113,6 +119,9 @@ pub fn start(config: Option<PathBuf>, publish: Publish) -> Arc<Links> {
     if LINKS.set(links.clone()).is_err() {
         return LINKS.get().cloned().unwrap();
     }
+    vendetta_agents::agents::message_log::sandboxes::ends_by(
+        crate::people::sandboxes::route::saved::has_ended,
+    );
     // Linked before plugins start, so a call to every sandbox finds each.
     if let Ok(settings) = links.settings() {
         links.table(&settings);
