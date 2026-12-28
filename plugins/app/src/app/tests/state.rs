@@ -838,6 +838,7 @@ fn commands_outlive_a_restart_and_one_running_then_reads_uncertain() {
                 "phone",
                 "c-1",
                 ledger::Outcome::Sent {
+                    outcome: None,
                     message: "7".into(),
                 },
             )
@@ -859,6 +860,7 @@ fn commands_outlive_a_restart_and_one_running_then_reads_uncertain() {
     assert_eq!(
         state.command("phone", "c-1"),
         Some(ledger::Outcome::Sent {
+            outcome: None,
             message: "7".into()
         })
     );

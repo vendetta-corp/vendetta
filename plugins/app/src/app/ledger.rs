@@ -16,6 +16,10 @@ use super::*;
 /// The most commands kept, newest last, and how long one is.
 const MAX_COMMANDS: usize = 1024;
 const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
+/// How far a send's `ago_ms` may be off, by its way here.
+const CLOCK_MS: i64 = 60 * 1000;
+/// What a device hears of a send that may have run, longer ago than this ledger knows.
+pub(crate) const UNSURE: &str = "It may have arrived. Check the chat before you send it again.";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,8 +34,13 @@ pub(crate) struct Command {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Outcome {
-    /// A send the router has taken, now the chat's message `message`.
-    Sent { message: String },
+    /// A send the router has taken, now the chat's message `message`; `outcome` once its agent's
+    /// computer has it, or it was refused or cancelled.
+    Sent {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<wire::Outcome>,
+    },
     /// A send waiting in memory for the router, whose last update is `sequence`.
     Queued {
         message: String,
@@ -94,11 +103,9 @@ impl State {
         outcome: Outcome,
     ) -> Result<()> {
         let now = crate::app_devices::now_ms();
-        let before = self.persisted.commands.clone();
+        let before = (self.persisted.commands.clone(), self.persisted.forgotten_ms);
         let commands = &mut self.persisted.commands;
-        commands.retain(|command| {
-            !(command.device == device && command.id == id) && now - command.at_ms < KEPT_MS
-        });
+        commands.retain(|command| !(command.device == device && command.id == id));
         commands.push(Command {
             device: device.to_owned(),
             id: id.to_owned(),
@@ -106,12 +113,42 @@ impl State {
             outcome,
         });
         let excess = commands.len().saturating_sub(MAX_COMMANDS);
-        commands.drain(..excess);
+        let mut at = 0;
+        let forgotten = commands.extract_if(.., |command| {
+            at += 1;
+            at <= excess || now - command.at_ms >= KEPT_MS
+        });
+        let newest = forgotten.map(|command| command.at_ms).max();
+        self.persisted.forgotten_ms = newest.unwrap_or(0).max(self.persisted.forgotten_ms);
         if let Err(error) = self.save() {
-            self.persisted.commands = before;
+            (self.persisted.commands, self.persisted.forgotten_ms) = before;
             return Err(error.context("The command could not be saved, so it did not run"));
         }
         Ok(())
+    }
+
+    /// Whether a send not known here, first written `ago_ms` ago by a device paired at `paired_ms`,
+    /// may have run all the same: under an earlier pairing, or before what the ledger still knows.
+    pub(crate) fn may_have_arrived(&self, paired_ms: i64, ago_ms: i64) -> bool {
+        let first = crate::app_devices::now_ms().saturating_sub(ago_ms);
+        first < paired_ms || first <= self.persisted.forgotten_ms.saturating_add(CLOCK_MS)
+    }
+
+    /// The send that is message `id` has its `outcome`: its device keeps it no longer. Saved with
+    /// what is saved next; lost before that, the device only asks once more.
+    pub(crate) fn send_ended(&mut self, id: &str, outcome: wire::Outcome) {
+        for command in self.persisted.commands.iter_mut().rev() {
+            if let Outcome::Sent { message, .. } | Outcome::Queued { message, .. } =
+                &command.outcome
+                && message == id
+            {
+                command.outcome = Outcome::Sent {
+                    message: id.to_owned(),
+                    outcome: Some(outcome),
+                };
+                return;
+            }
+        }
     }
 
     /// Settles the sends waiting for the router, given the offset below which
@@ -133,6 +170,7 @@ impl State {
             if offset.is_some_and(|offset| *sequence < offset) {
                 command.outcome = Outcome::Sent {
                     message: message.clone(),
+                    outcome: None,
                 };
             } else if !waiting.contains(sequence) {
                 // Lost with the memory it waited in: the device sends it again.

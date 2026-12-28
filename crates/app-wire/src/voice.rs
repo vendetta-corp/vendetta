@@ -43,6 +43,9 @@ pub struct Features {
     /// ending at a sync flush with its last four bytes (`00 00 ff ff`) left off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deflate_stream: bool,
+    /// The server judges a `send` that comes again by its `ago_ms`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_age: bool,
 }
 
 /// Where a voice call is.

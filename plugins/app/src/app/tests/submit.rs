@@ -617,6 +617,7 @@ fn a_send_lost_in_a_restart_before_the_router_took_it_runs_again() {
     assert_eq!(
         state.command("phone", "first"),
         Some(ledger::Outcome::Sent {
+            outcome: None,
             message: first.clone()
         }),
         "taken by the router before the restart: done"

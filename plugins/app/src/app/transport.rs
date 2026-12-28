@@ -744,6 +744,7 @@ impl Transport for App {
             .context("Unknown app input message")?;
         message.outcome = Some(outcome);
         message.reason = None;
+        state.send_ended(message_id, outcome);
         state
             .emit(json!({"type": "outcome", "topic": topic, "id": message_id, "outcome": outcome}));
         if outcome == wire::Outcome::Rejected

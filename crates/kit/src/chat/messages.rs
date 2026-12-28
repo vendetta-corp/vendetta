@@ -138,6 +138,7 @@ impl Chat {
                     blob.id = format!("local-{new_id}-{rest}");
                 }
             }
+            (message.first_ms, message.device) = (None, None);
             if !message.went_to.is_empty() || message.error.as_deref() == Some(UNCONFIRMED) {
                 message.went_to = vec![PLACED.to_owned()];
             }
@@ -408,13 +409,15 @@ impl Chat {
 
     /// Notes that a send is written to the server, the only one that knows its
     /// ID. One that waited for its link may read as not confirmed by then.
-    pub fn went_to(&mut self, client_id: &str) {
-        if (self.find_send(client_id)).is_some_and(|m| m.unsent.is_some()) {
-            self.update_local(client_id, |m| {
-                m.stop_waiting();
-                m.unsent = None;
-            });
-        }
+    pub fn went_to(&mut self, client_id: &str, now_ms: i64) {
+        let device = self.state.device.clone();
+        self.update_local(client_id, |m| {
+            m.stop_waiting();
+            m.due = false;
+            if m.first_ms.is_none() {
+                (m.first_ms, m.device) = (Some(now_ms), device);
+            }
+        });
         let noted = |m: &Message| {
             let on_its_way = m.delivery == Some(Delivery::Sending)
                 || m.delivery == Some(Delivery::Failed) && m.error.as_deref() == Some(UNCONFIRMED);
@@ -433,13 +436,18 @@ impl Chat {
     /// confirmed.
     pub fn fail_local(&mut self, client_id: &str, why: &str) {
         self.update_local(client_id, |m| {
+            // The server has it: only asking again failed.
+            if matches!(m.delivery, Some(Delivery::Queued | Delivery::Delivered)) {
+                m.due = false;
+                return;
+            }
             let why = if m.went_to.is_empty() {
                 why
             } else {
                 UNCONFIRMED
             };
             m.stop_waiting();
-            m.unsent = None;
+            m.due = false;
             m.delivery = Some(Delivery::Failed);
             m.error = Some(why.to_owned());
             m.refusal = None;
@@ -449,9 +457,12 @@ impl Chat {
     /// Keeps where these unanswered sends went, as they leave the chat to go again.
     fn keep_unanswered(&mut self, gone: impl Fn(&Message) -> bool) {
         let gone = self.state.messages.values().flatten().filter(|m| gone(m));
-        let went = gone
-            .filter(|m| !m.went_to.is_empty())
-            .filter_map(|m| Some((m.client_id.clone()?, m.went_to.clone())));
+        let went = gone.filter(|m| !m.went_to.is_empty()).filter_map(|m| {
+            Some((
+                m.client_id.clone()?,
+                (m.went_to.clone(), m.first_ms, m.device.clone()),
+            ))
+        });
         self.unanswered.extend(went);
     }
 
@@ -518,6 +529,7 @@ impl Chat {
                     if message.from == Sender::Owner {
                         message.delivery = delivery(previous, &message);
                         message.reason = reason(previous, &message);
+                        message.keep_as(previous);
                     }
                     if sort_key(previous) != sort_key(&message) {
                         sorted = false;
@@ -534,6 +546,9 @@ impl Chat {
                 {
                     message.delivery = delivery(&list[index], &message);
                     message.reason = reason(&list[index], &message);
+                    if !message.id.starts_with("local-") {
+                        message.keep_as(&list[index]);
+                    }
                     list.remove(index);
                     positions = None;
                     removed = true;
@@ -560,7 +575,7 @@ impl Chat {
                 list.retain(|m| {
                     let goes = over > 0;
                     over = over.saturating_sub(1);
-                    !goes || m.is_unconfirmed()
+                    !goes || m.is_unconfirmed() || m.keeps()
                 });
             }
             let trimmed = list.len() != untrimmed;
@@ -596,17 +611,24 @@ impl Chat {
             return false;
         };
         message.delivery = Some(Delivery::Sending);
-        message.went_to = self.unanswered.remove(client_id).unwrap_or_default();
+        (message.went_to, message.first_ms, message.device) =
+            self.unanswered.remove(client_id).unwrap_or_default();
         // One that waited here and goes keeps its place.
-        if let Some(held) = self.find_local(client_id).filter(|m| m.unsent.is_some()) {
+        if let Some(held) = self.find_local(client_id).filter(|m| m.keeps()) {
+            if held.delivery != Some(Delivery::Sending) {
+                // The server's copy shows it.
+                return true;
+            }
             message.ts = held.ts;
             message.unsent.clone_from(&held.unsent);
+            message.went_to.clone_from(&held.went_to);
+            (message.first_ms, message.device) = (held.first_ms, held.device.clone());
         }
         self.upsert_all(vec![message]);
         true
     }
 
-    pub(super) fn confirm_sent(&mut self, client_id: &str, id: &str) {
+    pub(super) fn confirm_sent(&mut self, client_id: &str, id: &str, outcome: Option<Delivery>) {
         for (k, list) in self.state.messages.iter_mut() {
             let Some(index) = list
                 .iter()
@@ -621,7 +643,7 @@ impl Chat {
                 return;
             }
             let waited = !sent(&list[index]);
-            taken(&mut list[index], id);
+            taken(&mut list[index], id, outcome);
             let at = sort_key(&list[index]);
             list.sort_by_key(sort_key);
             let change = self.changes.messages.entry(k.clone()).or_default();
@@ -634,19 +656,22 @@ impl Chat {
             return;
         }
         // In a chat set aside: it shows as taken once a chat claims it.
-        self.update_local(client_id, |m| taken(m, id));
+        self.update_local(client_id, |m| taken(m, id, outcome));
     }
 
-    /// Sends still waiting to hear whether Vendetta took them, but for those
-    /// `keep` names, become failed: the web's uploads go on across a new
-    /// connection and send once they end. One never written waits instead
-    /// (`chat/held.rs`). Returns the client IDs of the failed.
+    /// The connection ended, or the app starts. What is kept (`chat/held.rs`) goes at the next one,
+    /// and shows that it waits if it was never written, but for those `keep` names: their uploads
+    /// go on, and send once they end. Others not answered become failed. Returns the client IDs of
+    /// the failed.
     pub fn fail_unconfirmed_except(&mut self, keep: &[String]) -> Vec<String> {
         let mut failed = Vec::new();
+        let judged = self.state.features.send_age;
         let mut fail = |m: &mut Message| {
-            let waits = m.from == Sender::Owner
-                && m.delivery == Some(Delivery::Sending)
-                && !m.client_id.as_ref().is_some_and(|id| keep.contains(id));
+            let kept = m.client_id.as_ref().is_some_and(|id| keep.contains(id));
+            if !kept && m.is_due(judged) {
+                return false;
+            }
+            let waits = m.from == Sender::Owner && m.delivery == Some(Delivery::Sending) && !kept;
             if waits && m.unsent.is_some() {
                 let said = m.is_held().then(|| m.reason.clone());
                 m.wait(super::held::AWAY);
@@ -1080,9 +1105,8 @@ pub(super) fn retopic(messages: Vec<Message>, to: &str) -> impl Iterator<Item = 
 }
 
 /// Vendetta took a send as message `id`, whatever this device last feared.
-fn taken(message: &mut Message, id: &str) {
+fn taken(message: &mut Message, id: &str, outcome: Option<Delivery>) {
     message.stop_waiting();
-    message.unsent = None;
     if message.id.starts_with("local-") {
         message.id = id.to_owned();
     }
@@ -1093,4 +1117,7 @@ fn taken(message: &mut Message, id: &str) {
     } else {
         message.delivery = later(message.delivery, Some(Delivery::Queued));
     }
+    message.delivery = later(message.delivery, outcome);
+    message.due = false;
+    message.let_go();
 }

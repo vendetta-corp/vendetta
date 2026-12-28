@@ -20,12 +20,16 @@ pub use state::{
 };
 
 use crate::models::Delivery;
+use events::outcome_of;
 use log::Logged;
 use serde::Deserialize;
 use serde_json::Value;
 use state::{has_null, id, seq_of, text};
 use std::collections::HashMap;
 use vendetta_app_wire as wire;
+
+/// Where a send went, when it first did, and the device it went as.
+type Went = (Vec<String>, Option<i64>, Option<String>);
 
 /// The engine: the state held, and what changed since the last report.
 #[derive(Default)]
@@ -34,7 +38,7 @@ pub struct Chat {
     pub(super) changes: Changes,
     /// Where each send taken out unconfirmed went, by client ID: one going
     /// again under its ID may still have run there.
-    pub(super) unanswered: HashMap<String, Vec<String>>,
+    pub(super) unanswered: HashMap<String, Went>,
     /// The chats drawn from the message log, by topic, as last drawn (`log.rs`).
     logged: HashMap<String, Logged>,
 }
@@ -149,7 +153,8 @@ impl Chat {
                 else {
                     return vec![];
                 };
-                self.confirm_sent(&client_id, &id);
+                let outcome = text(frame, "outcome");
+                self.confirm_sent(&client_id, &id, outcome.as_deref().and_then(outcome_of));
                 vec![Effect::Sent { client_id, id }]
             }
             "send_failed" => {
@@ -161,14 +166,25 @@ impl Chat {
                 let refusal = frame
                     .get("reason")
                     .and_then(|r| wire::Refusal::deserialize(r).ok());
+                let unsure = frame.get("unsure").and_then(Value::as_bool) == Some(true);
                 self.update_local(&client_id, |m| {
                     m.stop_waiting();
-                    m.unsent = None;
+                    m.due = false;
                     m.delivery = Some(Delivery::Failed);
-                    m.error = Some(message.clone());
+                    m.error = Some(if unsure {
+                        UNCONFIRMED.to_owned()
+                    } else {
+                        message.clone()
+                    });
                     m.refusal = refusal;
-                    // The server it went to last ran nothing.
-                    m.went_to.pop();
+                    // The owner's to send again, as if for the first time.
+                    m.first_ms = None;
+                    if unsure {
+                        m.went_to = vec![PAIRED.to_owned()];
+                    } else {
+                        // The server it went to last ran nothing.
+                        m.went_to.pop();
+                    }
                 });
                 let reason = text(frame, "reason").filter(|reason| !reason.is_empty());
                 vec![Effect::SendFailed {
@@ -176,6 +192,11 @@ impl Chat {
                     message,
                     reason,
                 }]
+            }
+            "lost" => {
+                let sends = frame.get("sends").and_then(Value::as_array);
+                self.lost(sends.map_or(&[], Vec::as_slice));
+                pass
             }
             "features" => {
                 if self.newer(frame)

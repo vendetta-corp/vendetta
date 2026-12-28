@@ -156,6 +156,9 @@ pub struct SendRequest {
     pub marks: Option<Vec<Mark>>,
     #[serde(default)]
     pub page_marks: Option<Vec<PageMark>>,
+    /// Sent again: how long ago, by the device's clock, it was first written to a server.
+    #[serde(default)]
+    pub ago_ms: Option<i64>,
 }
 
 /// What a text names as `@Name`.
@@ -199,6 +202,9 @@ pub struct Sent {
     pub client_id: String,
     /// The message made.
     pub id: String,
+    /// Once its agent's computer has it, or it was refused: the device keeps it no longer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<crate::Outcome>,
 }
 
 /// `send_failed`: nothing was sent.
@@ -208,6 +214,9 @@ pub struct SendFailed {
     /// A sandbox refusal's reason, `message` the worker's sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<Refusal>,
+    /// It may have arrived earlier, longer ago than the server knows: only the owner sends it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
     pub message: String,
 }
 

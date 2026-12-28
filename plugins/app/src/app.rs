@@ -174,6 +174,13 @@ struct Persisted {
     /// The commands devices sent, by their own IDs, and what became of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     commands: Vec<ledger::Command>,
+    /// When the newest command no longer among them came: of one from before, nothing is known.
+    #[serde(default, skip_serializing_if = "never")]
+    forgotten_ms: i64,
+}
+
+fn never(ms: &i64) -> bool {
+    *ms == 0
 }
 
 /// Where a page was last delivered or pinned: an agent chat, or the root chat.

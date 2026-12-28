@@ -622,8 +622,8 @@ impl WebChatEngine {
 
     /// Notes that a send is written to the server (`Chat::went_to`).
     #[wasm_bindgen(js_name = wentTo)]
-    pub fn went_to(&mut self, client_id: &str) -> String {
-        self.chat.went_to(client_id);
+    pub fn went_to(&mut self, client_id: &str, now_ms: f64) -> String {
+        self.chat.went_to(client_id, now_ms as i64);
         report(&mut self.chat, vec![], false, Map::new())
     }
 
@@ -656,10 +656,41 @@ impl WebChatEngine {
         report(&mut self.chat, vec![], false, Map::new())
     }
 
-    /// A message that waited goes now (`Chat::go`).
+    /// A message that waited goes now, or fails: this browser then keeps it no longer (`Chat::go`).
     #[wasm_bindgen(js_name = go)]
-    pub fn go(&mut self, client_id: &str) -> String {
-        self.chat.go(client_id);
+    pub fn go(&mut self, client_id: &str, now_ms: f64) -> String {
+        self.chat.go(client_id, now_ms as i64);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// Whether this browser still keeps a message (`Chat::keeps`).
+    pub fn keeps(&self, client_id: &str) -> bool {
+        self.chat.keeps(client_id)
+    }
+
+    /// How long ago a message was first written, for its `send` (`Chat::ago`).
+    pub fn ago(&self, client_id: &str, now_ms: f64) -> Option<f64> {
+        self.chat
+            .ago(client_id, now_ms as i64)
+            .map(|ago| ago as f64)
+    }
+
+    /// The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
+    pub fn again(&mut self, client_id: &str, now_ms: f64) -> String {
+        self.chat.again(client_id, now_ms as i64);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// One of the owner's messages, to save apart from its chat (`Chat::save_send`).
+    #[wasm_bindgen(js_name = saveSend)]
+    pub fn save_send(&self, client_id: &str) -> Option<String> {
+        self.chat.save_send(client_id)
+    }
+
+    /// Takes what `saveSend` gave, after the chats are loaded (`Chat::load_send`).
+    #[wasm_bindgen(js_name = loadSend)]
+    pub fn load_send(&mut self, client_id: &str, json: Option<String>) -> String {
+        self.chat.load_send(client_id, json.as_deref());
         report(&mut self.chat, vec![], false, Map::new())
     }
 
