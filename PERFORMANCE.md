@@ -180,6 +180,9 @@ change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
   drawn, 12 agents streaming, CPU slowed four times, medians of three: a letter typed
   5,560 → 248 ms, Enter to the message shown 387 → 224 ms, scrolling 1 → 6 fps; an event
   elsewhere, 35 → 24 ms of script (`redraws.test.tsx` pins both).
+- The web's accent faded to a chat's project colour as a transition of `--accent` on the root, which
+  restyled the whole page for each frame of it. It changes at once. Opening a long chat, CPU slowed
+  four times, medians of four: 658 → 368 ms busy, 312 → 75 ms of it style.
 - iOS chats were a SwiftUI lazy stack whose every row reported its place (`onGeometryChange`),
   and the hidden home list redrew for every message elsewhere (rows and menus read `model.state`).
   Now a chat is a `UICollectionView` that draws a row again only when its look changes, and the

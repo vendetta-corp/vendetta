@@ -17,19 +17,6 @@
 
 /* Match project colors: the chat's team or project, or the project page's, set by ContextAccent.tsx
    with both themes' values; the dark theme is the default. Status tones stay as they are. */
-@property --accent {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
-@property --accent-ink {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
-:root {
-  transition: --accent 0.35s ease-in-out, --accent-ink 0.35s ease-in-out;
-}
 :root[data-context] {
   --accent: var(--ctx-dark);
   --accent-ink: var(--ctx-on-dark);
