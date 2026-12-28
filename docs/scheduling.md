@@ -78,7 +78,8 @@ vendetta schedule disable review   # also: enable, remove
   `--cwd`, `--tmux-session`, or `--project`, its folder and project.
 
 - An existing conversation receives the prompt in place if it is running.
-  Otherwise its exact conversation is resumed (omp, Codex, and Claude Code).
+  Otherwise its exact conversation is resumed (omp, Codex, and Claude Code), in the folder it
+  lives in, also when that was [changed](agents.md#a-folder-that-moved) since.
 - `--new` starts a fresh agent (Codex, omp, Claude Code, or OpenCode) in
   the Agents tab of `--tmux-session`.
 - `--project ID` instead of `--cwd` and `--tmux-session` runs in that project's checkout
