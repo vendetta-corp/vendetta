@@ -17,6 +17,7 @@ mod auto_delete;
 mod command_feed;
 mod control;
 pub(crate) mod coordinator;
+mod create_interrupted;
 mod create_photos;
 mod ephemeral;
 mod held_restart;
