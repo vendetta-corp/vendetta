@@ -34,9 +34,10 @@ const MAX_ENDED_READ: usize = 256;
 pub(super) struct Chats {
     /// What the transport was last told.
     told: Option<Vec<Chat>>,
-    /// Until when what it was told stands, unless the state, the agents or the
-    /// history changes first ([`Router::chats_changed`]).
-    pub(super) stands: Option<Instant>,
+    /// How often something it is told of changed ([`Router::chats_changed`]).
+    changes: u64,
+    /// What it was told stands while [`Self::changes`] is this, until then.
+    pub(super) stands: Option<(u64, Instant)>,
     /// Mutes made here, by conversation, until listings agree.
     made: HashMap<String, (bool, Instant)>,
     /// Keeps made here, by conversation, until listings agree.
@@ -214,17 +215,19 @@ fn standing(
 
 impl Router {
     /// Tells the transport its bound chats after any change: live agents'
-    /// flags from `agents`, exited ones' from history. A failed history read
-    /// changes nothing this time.
+    /// flags from `agents`, or a listing read since, exited ones' from
+    /// history. A failed history read changes nothing this time.
     pub(super) fn sync_chats(&mut self, agents: &[Agent]) {
-        if self
-            .chats
-            .stands
-            .is_some_and(|until| Instant::now() < until)
-        {
+        // Counted before anything is read: what changes from here on, also by
+        // an event these reads take, has it worked out again.
+        let changes = self.chats.changes;
+        let stands = self.chats.stands.take();
+        if stands.is_some_and(|(at, until)| at == changes && Instant::now() < until) {
+            self.chats.stands = stands;
             return;
         }
-        self.chats.stands = None;
+        let held = self.held_agents();
+        let agents = held.as_deref().unwrap_or(agents);
         let exited = if self
             .state
             .topics
@@ -362,13 +365,13 @@ impl Router {
             || !self.chats.unread.is_empty();
         if !unsettled && self.listings_held() {
             let again = self.chats.ended.values().map(|(_, again)| *again).min();
-            self.chats.stands = Some(again.unwrap_or(now + ENDED_RECHECK));
+            self.chats.stands = Some((changes, again.unwrap_or(now + ENDED_RECHECK)));
         }
     }
 
     /// Something [`Self::sync_chats`] reads changed.
     pub(super) fn chats_changed(&mut self) {
-        self.chats.stands = None;
+        self.chats.changes += 1;
     }
 
     /// Each chat's early keys as the worker lists them, from the history too
@@ -525,6 +528,7 @@ impl Router {
             };
             self.chats.ended.insert(key.clone(), (why, now + after));
         }
+        self.chats_changed();
     }
 
     /// The sentence `ended_chats` last found for conversation `key`.

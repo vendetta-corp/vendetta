@@ -645,12 +645,8 @@ fn an_alert_of_a_worker_that_was_away_is_told_once() {
     assert_eq!(read(vec![alert(2)], &["mac"]), 3);
 }
 
-/// What the chats show is worked out again for a change, never for a tick alone: a
-/// router with thousands of chats does nothing for each while nothing happens.
-#[test]
-fn chats_are_worked_out_again_only_as_something_they_show_changes() {
-    use vendetta_protocol::Event;
-    let (_directory, harness, mut router) = fixture("idle");
+/// An agent beside [`agent`]'s.
+fn second_agent() -> Value {
     let mut other = agent("idle");
     for (field, value) in [
         ("id", "live-b"),
@@ -661,18 +657,97 @@ fn chats_are_worked_out_again_only_as_something_they_show_changes() {
     ] {
         other[field] = json!(value);
     }
-    harness.lock().agents.push(other);
+    other
+}
+
+/// The history's entry of [`second_agent`] once it ended.
+fn second_ended() -> Value {
+    json!({"id": "h", "provider": "omp", "conversation_key": "conversation-b",
+        "process_key": "process-b", "session_id": "session-b", "project": "project",
+        "title": "Worker", "state": "exited", "updated_ms": 1})
+}
+
+/// The chat of conversation `key` as the transport was last told of it.
+fn shown(harness: &Arc<Mutex<Harness>>, key: &str) -> crate::Chat {
+    let harness = harness.lock();
+    let mut chats = harness.chats.as_ref().unwrap().iter();
+    let chat = chats.find(|chat| chat.conversation_key == key);
+    chat.unwrap().clone()
+}
+
+/// A turn's end without transcripts reads the terminal and lists the agents again, partway
+/// through a tick that began with an older listing: what the newer one says shows.
+#[test]
+fn a_listing_read_during_a_tick_shows_over_the_one_it_began_with() {
+    let (_directory, harness, mut router) = fixture("running");
+    harness.lock().agents[0]["provider"] = json!("agy");
+    harness.lock().agents.push(second_agent());
     let inbox = Arc::new(crate::inbox::Inbox::default());
     router.set_inbox(inbox.clone());
-    let shown = |key: &str| {
-        let harness = harness.lock();
-        let chats = harness.chats.as_ref().unwrap().iter();
-        chats
-            .clone()
-            .find(|chat| chat.conversation_key == key)
-            .cloned()
-            .unwrap()
-    };
+    for _ in 0..5 {
+        router.tick().unwrap();
+    }
+    harness.lock().agents[0]["state"] = json!("idle");
+    let mut muted = harness.lock().agents.clone();
+    muted[1]["muted"] = json!(true);
+    harness.lock().after_read = Some(muted);
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert!(harness.lock().after_read.is_none(), "no terminal was read");
+    // The mute's own event finds nothing newer than that listing.
+    inbox.push(vendetta_protocol::Event::Agents);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(shown(&harness, "conversation-b").muted);
+}
+
+/// The history changes while it is read, and says so before what was read is used.
+#[test]
+fn a_history_that_changes_while_it_is_read_shows_its_change() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().agents.push(second_agent());
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    for _ in 0..5 {
+        router.tick().unwrap();
+    }
+    harness.lock().agents.pop();
+    harness.lock().history = vec![second_ended()];
+    inbox.push(vendetta_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::History);
+    for _ in 0..5 {
+        router.tick().unwrap();
+    }
+    assert!(!shown(&harness, "conversation-b").kept);
+    let mut kept = second_ended();
+    kept["kept"] = json!(true);
+    let told = inbox.clone();
+    let tell = Box::new(move || told.push(vendetta_protocol::Event::History));
+    harness.lock().after_history = Some((vec![kept], tell));
+    inbox.push(vendetta_protocol::Event::History);
+    let agents = router.discover_observed().unwrap();
+    router.sync_chats(&agents);
+    assert!(
+        harness.lock().after_history.is_none(),
+        "no history was read"
+    );
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(shown(&harness, "conversation-b").kept);
+}
+
+/// What the chats show is worked out again for a change, never for a tick alone: a
+/// router with thousands of chats does nothing for each while nothing happens.
+#[test]
+fn chats_are_worked_out_again_only_as_something_they_show_changes() {
+    use vendetta_protocol::Event;
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().agents.push(second_agent());
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let shown = |key: &str| shown(&harness, key);
     let settle = |router: &mut Router| {
         for _ in 0..5 {
             router.tick().unwrap();
@@ -692,9 +767,7 @@ fn chats_are_worked_out_again_only_as_something_they_show_changes() {
     assert!(shown("conversation-a").muted);
 
     // An exited one's history, as it goes and as it changes since.
-    let entry = json!({"id": "h", "provider": "omp", "conversation_key": "conversation-b",
-        "process_key": "process-b", "session_id": "session-b", "project": "project",
-        "title": "Worker", "state": "exited", "updated_ms": 1});
+    let entry = second_ended();
     harness.lock().agents.pop();
     harness.lock().history = vec![entry.clone()];
     inbox.push(Event::Agents);

@@ -111,6 +111,9 @@ pub fn enable_hub(directory: &TempDir, harness: &Arc<Mutex<Harness>>, router: &m
     router.discover().unwrap();
 }
 
+/// Pushes the event that tells of a change.
+pub type Tell = Box<dyn FnOnce() + Send>;
+
 #[derive(Default)]
 pub struct Harness {
     /// Voice downloads fail as too large for the transport to fetch.
@@ -238,6 +241,8 @@ pub struct Harness {
     pub fail_resume: bool,
     pub resume_state_path: Option<PathBuf>,
     pub after_read: Option<Vec<Value>>,
+    /// The history as it is once a read of it was answered, and what tells of that.
+    pub after_history: Option<(Vec<Value>, Tell)>,
     pub fail_discovery: bool,
     /// The worker just started and has not found the agents' terminals.
     pub partial_listing: bool,

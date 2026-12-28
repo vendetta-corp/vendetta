@@ -190,7 +190,7 @@ impl Router {
                     self.observed.deletions_settled = false;
                     self.observed.history = None;
                     self.observed.waiting = None;
-                    self.chats.stands = None;
+                    self.chats_changed();
                 }
                 Event::Tasks
                 | Event::Schedules
@@ -494,6 +494,11 @@ impl Router {
         if self.observed.inbox.is_some() {
             self.observed.agents = Some(agents.to_vec());
         }
+    }
+
+    /// The last listing, while no agents event came since.
+    pub(super) fn held_agents(&self) -> Option<Vec<Agent>> {
+        self.observed.agents.clone()
     }
 
     /// Whether what was listed is held, so an event says when it changes.

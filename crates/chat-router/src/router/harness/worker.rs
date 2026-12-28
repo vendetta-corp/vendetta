@@ -456,6 +456,10 @@ pub fn open_with(
                 {
                     entries.retain(|entry| entry["conversation_key"] == key);
                 }
+                if let Some((history, tell)) = harness.after_history.take() {
+                    harness.history = history;
+                    tell();
+                }
                 let mut listing = json!({"entries":entries});
                 if args["conversation_keys"].is_array() && !harness.deleted.is_empty() {
                     let deleted = harness.deleted.iter();
