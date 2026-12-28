@@ -616,7 +616,12 @@ fn a_message_left_by_a_restart_on_a_removed_computer_is_unconfirmed() {
 }
 
 /// Cancel pressed on the owner's message `message`.
-fn press_cancel(harness: &Arc<Mutex<Harness>>, router: &Router, sequence: i64, message: &str) {
+pub(super) fn press_cancel(
+    harness: &Arc<Mutex<Harness>>,
+    router: &Router,
+    sequence: i64,
+    message: &str,
+) {
     let destination = router.state.topics[0].destination.clone().unwrap();
     let mut press = rich_update(sequence, destination);
     (press.message_id, press.text) = (None, None);

@@ -603,6 +603,18 @@ impl Router {
         if let Ok(receipt) = &receipt {
             self.row_named(update, receipt);
         }
+        // Not one that a stop took back meanwhile.
+        let goes = index.is_some_and(|i| {
+            matches!(self.state.topics[i].pending,
+                Some(Pending::Input { sequence }) if sequence == update.sequence)
+        });
+        if let Err(error) = &receipt
+            && goes
+            && !deleted
+            && self.hold_not_yet(update, error)?
+        {
+            return Ok(());
+        }
         // A sandbox refusal reached nothing: the prompt is rejected, never
         // uncertain, and the topic stays open for the next one.
         let receipt = match receipt {

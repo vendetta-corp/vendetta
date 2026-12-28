@@ -306,6 +306,10 @@ again and goes once. If it is gone there (you deleted it, or Telegram dropped it
 chat asks you to send it again.
 A message to a deleted chat is refused.
 
+A message waits the same way for an agent that can't take it yet: its sandbox isn't linked or is being updated,
+its computer is away, or the agent is still starting, as right after Vendetta restarted. In the
+apps the message shows what it waits for, with Cancel.
+
 ## Stopping and deleting
 
 - `/stop`, crashes, and the [idle timeout](/using/agents/#idle-timeout) keep the conversation
