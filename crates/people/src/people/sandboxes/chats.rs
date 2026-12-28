@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
     io,
+    ops::Deref,
     rc::Rc,
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
@@ -34,6 +35,8 @@ const GAP: Duration = Duration::from_secs(1);
 /// The most parts of one chat, and of one sandbox, before the others' turn.
 const CHAT_PARTS: usize = 16;
 const SANDBOX_PARTS: usize = 64;
+/// The most conversations one question names: as many as it may.
+const KEYS: usize = 256;
 /// How long one sandbox's turn takes, but for the part it is at.
 const TURN: Duration = Duration::from_secs(15);
 /// The rest after a part, in times as long as it took.
@@ -123,8 +126,10 @@ struct Side {
     without: bool,
     backoff: Backoff,
     /// What this computer's app lists of it that it no longer lists itself, as after seven days:
-    /// asked for by key, once a link. None until then.
-    older: Option<Vec<Found>>,
+    /// asked for by key, once a link. Those still to be asked for; none until the app told.
+    unasked: Option<Vec<String>>,
+    /// The entries it answered with, each until it lists that conversation itself again.
+    older: Vec<Value>,
     /// Waits after a question about those that had no answer, apart from the copying.
     asks: Backoff,
 }
@@ -190,15 +195,11 @@ impl<B: Fn()> Copier<B> {
             let anew = std::mem::replace(&mut side.link, number) != number;
             if anew {
                 side.without = false;
-                side.older = None;
+                side.unasked = None;
+                side.older.clear();
                 side.asks.reset();
             }
-            if side.older.is_none() && side.asks.ready() {
-                side.older = app.as_deref().and_then(|app| older(link, &made, app));
-                if side.older.is_none() {
-                    side.asks.failed();
-                }
-            }
+            more |= side.ask_older(link, &app, &self.beat);
             let mut due = Vec::new();
             for (found, process) in chats(link, &made) {
                 let grew = news.changed.contains(&process);
@@ -209,8 +210,9 @@ impl<B: Fn()> Copier<B> {
                     due.push(found);
                 }
             }
-            let older = side.older.iter().flatten();
-            due.extend(older.filter(|found| copies::is_due(found)).cloned());
+            let older = side.older.iter();
+            let older = older.filter_map(|entry| found(link, &made, entry));
+            due.extend(older.filter(copies::is_due));
             // The next pass finds them due still.
             if side.without || !side.backoff.ready() {
                 continue;
@@ -338,7 +340,7 @@ impl<B: Fn()> Copier<B> {
 fn found(link: &Link, made: &str, entry: &Value) -> Option<Found> {
     Found::new(
         (&link.sandbox.name, made),
-        entry["conversation_key"].as_str()?,
+        key_of(entry)?,
         route::listed_as(&link.sandbox, entry).0,
         entry["title"].as_str().unwrap_or_default(),
         entry["updated_ms"].as_i64().unwrap_or_default(),
@@ -357,32 +359,66 @@ fn chats(link: &Link, made: &str) -> Vec<(Found, String)> {
     link.with_history(|entries| entries.iter().filter_map(listed).collect())
 }
 
-/// Those of the conversations `app` lists that are the sandbox's, not all here, and in its own list
-/// no more, as it finds them by key; none when it did not answer.
-fn older(link: &Link, made: &str, app: &[String]) -> Option<Vec<Found>> {
-    let name = &link.sandbox.name;
-    let listed: BTreeSet<String> = link.with_history(|entries| {
-        let keys = entries
-            .iter()
-            .filter_map(|entry| entry["conversation_key"].as_str());
-        keys.map(str::to_owned).collect()
-    });
-    let wanted = app.iter().filter(|key| copies::is_wanted(key));
-    let wanted = wanted.filter_map(|key| sandbox_identity(key));
-    let wanted = wanted.filter(|(sandbox, key)| sandbox == name && !listed.contains(*key));
-    let wanted: Vec<&str> = wanted.map(|(_, key)| key).collect();
-    let mut older = Vec::new();
-    for keys in wanted.chunks(256) {
-        let answer = link.call(
-            "list_history",
-            json!({"conversation_keys": keys}),
-            vendetta_protocol::deadline("SANDBOX_CHATS_PART", PART),
-        );
-        let answer = answer.ok().filter(|answer| answer["incomplete"] != true)?;
-        let entries = answer["entries"].as_array().into_iter().flatten();
-        older.extend(entries.filter_map(|entry| found(link, made, entry)));
+impl Side {
+    /// Asks for what is still to be asked for by key, one turn's time at most; whether some is left
+    /// for the next.
+    fn ask_older(
+        &mut self,
+        link: &Link,
+        app: &impl Deref<Target = Option<Vec<String>>>,
+        beat: &impl Fn(),
+    ) -> bool {
+        let listed: BTreeSet<String> = link.with_history(|entries| {
+            let keys = entries.iter().filter_map(key_of);
+            keys.map(str::to_owned).collect()
+        });
+        self.older
+            .retain(|entry| key_of(entry).is_some_and(|key| !listed.contains(key)));
+        if !self.asks.ready() {
+            return false;
+        }
+        if self.unasked.is_none() {
+            let of_it = |key: &String| {
+                let (sandbox, inner) = sandbox_identity(key).filter(|_| copies::is_wanted(key))?;
+                let is_it = sandbox == link.sandbox.name && !listed.contains(inner);
+                is_it.then(|| inner.to_owned())
+            };
+            let app = app.as_ref();
+            self.unasked = app.map(|app| app.iter().filter_map(of_it).collect());
+        }
+        let Some(unasked) = &mut self.unasked else {
+            self.asks.failed();
+            return false;
+        };
+        let until = Instant::now() + vendetta_protocol::deadline("SANDBOX_CHATS_TURN", TURN);
+        while !unasked.is_empty() {
+            if Instant::now() >= until {
+                return true;
+            }
+            beat();
+            let keys = &unasked[..unasked.len().min(KEYS)];
+            let answer = link.call(
+                "list_history",
+                json!({"conversation_keys": keys}),
+                vendetta_protocol::deadline("SANDBOX_CHATS_PART", PART),
+            );
+            let Some(answer) = answer.ok().filter(|answer| answer["incomplete"] != true) else {
+                self.asks.failed();
+                return false;
+            };
+            let entries = answer["entries"].as_array().into_iter().flatten();
+            let asked = |entry: &&Value| {
+                key_of(entry).is_some_and(|key| keys.iter().any(|asked| asked == key))
+            };
+            self.older.extend(entries.filter(asked).cloned());
+            unasked.drain(..keys.len());
+        }
+        false
     }
-    Some(older)
+}
+
+fn key_of(entry: &Value) -> Option<&str> {
+    entry["conversation_key"].as_str()
 }
 
 /// Tells the sandbox named `name` now from the earlier ones of its name; none for one there is not,

@@ -1608,23 +1608,16 @@ mod tests {
         store
             .record_export(Some("7"), "a1", Path::new("/x/one.png"), &first)
             .unwrap();
-        // Make it the oldest by far, then fill the store past its file bound.
-        store
-            .index
-            .blobs
-            .values_mut()
-            .for_each(|meta| meta.pinned_ms = 0);
-        let mut last = String::new();
-        for shade in 0..MAX_FILES as u32 {
-            last = store
-                .pin_image(
-                    &png(2 + shade % 50, 2 + shade / 50, 2),
-                    None,
-                    Some("7"),
-                    false,
-                )
-                .unwrap();
-        }
+        // Make it the oldest by far, then fill the store up to its file bound, and past it.
+        let blobs = &mut store.index.blobs;
+        let oldest = blobs.values_mut().next().unwrap();
+        oldest.pinned_ms = 0;
+        let mut later = oldest.clone();
+        later.pinned_ms = 1;
+        blobs.extend((1..MAX_FILES).map(|at| (format!("{at:064x}"), later.clone())));
+        let last = store
+            .pin_image(&png(3, 2, 2), None, Some("7"), false)
+            .unwrap();
         assert!(store.meta(&first).is_none() && store.path(&first).is_none());
         assert!(store.was_removed(&first) && !store.was_removed(&last));
         assert!(!store.was_removed("m-00000000000000000000000000000000"));

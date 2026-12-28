@@ -11,14 +11,23 @@ fn a_reply_read_from_the_log_gets_the_files_it_links_on_this_computer_alone() {
     let plot = files.path().join("plot.png");
     fs::write(&plot, png(3, 2)).unwrap();
     let text = format!("Here: ![plot]({})", plot.display());
-    let row: vendetta_protocol::rpc::chat_log::LogRow = serde_json::from_value(json!({
+    let mut row: vendetta_protocol::rpc::chat_log::LogRow = serde_json::from_value(json!({
         "chat": "log", "key": 1, "n": 1, "rev": 1, "kind": "reply", "at_ms": 1000, "text": text,
     }))
     .unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
     let own = conversation("one");
     let elsewhere = vendetta_protocol::worker_key("0123456789abcdef", &own).unwrap();
     let boxed = vendetta_protocol::sandbox_key("box", &own).unwrap();
-    for (key, kept) in [(elsewhere, 0), (boxed, 0), (own, 1)] {
+    // Said an hour before the file was written, the reply meant another at its path.
+    let hour = 3_600_000;
+    for (key, ago, kept) in [
+        (elsewhere, 0, 0),
+        (boxed, 0, 0),
+        (own.clone(), hour, 0),
+        (own, 0, 1),
+    ] {
+        row.at_ms = now - ago;
         let topic = app.create("✓ shop / One", None).unwrap().thread;
         hub.lock().set_chats(vec![BoundChat {
             topic: topic.clone().unwrap(),

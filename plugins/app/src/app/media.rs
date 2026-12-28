@@ -27,6 +27,9 @@ pub(super) const HISTORY_FILES_PER_TICK: usize = 4;
 
 pub(super) const HISTORY_BYTES_PER_TICK: u64 = 64 * 1024 * 1024;
 
+/// How long after a reply a file it links may still have been written to be the one it meant.
+const REUSED_MS: i64 = 5 * 60 * 1000;
+
 struct TrackInput<'a> {
     topic: Option<&'a str>,
     anchor: &'a str,
@@ -431,7 +434,14 @@ impl App {
     /// Copies what the replies read from the log link, as far as one tick may.
     pub(super) fn copy_linked(&mut self) {
         let next = |app: &Self| app.hub.linked.lock().unwrap().pop_front();
-        while let Some((topic, entry)) = next(self) {
+        while let Some((topic, mut entry)) = next(self) {
+            // Written well after the reply, it is another file at the path the reply had.
+            let latest = u64::try_from(entry.ts_ms + REUSED_MS).unwrap_or_default();
+            let latest = std::time::UNIX_EPOCH + Duration::from_millis(latest);
+            let modified = |path: &PathBuf| fs::metadata(path)?.modified();
+            entry
+                .files
+                .retain(|path| modified(path).is_ok_and(|at| at <= latest));
             match self.history_media(Some(&topic), std::slice::from_ref(&entry)) {
                 Ok(_) => {}
                 Err(error) if error.is::<crate::HistoryDeferred>() => {
