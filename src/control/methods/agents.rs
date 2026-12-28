@@ -1033,10 +1033,10 @@ pub(super) fn live_created(agent: &Value) -> Option<i64> {
         })
 }
 
-/// Whether a message its owner sends to this past conversation is saved, and starts it again.
+/// Whether a message its owner sends to this conversation is saved, and starts it again once it
+/// ended: right after a restart history has one that no listing does.
 fn saves_messages(entry: &history::Entry) -> bool {
-    entry.exited
-        && !entry.session_id.is_empty()
+    !entry.session_id.is_empty()
         && vendetta_agents::agents::message_log::inbox::saves(&entry.provider)
 }
 

@@ -570,6 +570,8 @@ export class NativeBridge {
     this.limit = null;
     /** The main loop's last turn ended on a refused login, until another starts. */
     this.authFailed = false;
+    /** No one sits at it, as in `claude -p`, which ends only once no request of ours is open. */
+    this.headless = false;
     /** Shared skills that came or went at a reload, for the next prompt sent. */
     this.reminder = null;
     this.cwd = null;
@@ -1611,7 +1613,7 @@ export class NativeBridge {
   // Asks for a command. The helper leaves the request open until one comes, 60 s
   // at most, 20 s while something goes on, and has the Mod ask again for it. One answered with nothing,
   // or not at all, is asked again at the next heartbeat, the state sent first:
-  // the helper may have none.
+  // the helper may have none. In a headless session it is open only while a turn is at work.
   async poll(api) {
     if (this.pollBusy || !this.socket || this.suspended || !this.enabled) return;
     this.pollBusy = true;
@@ -1623,7 +1625,7 @@ export class NativeBridge {
       await this.publish(api);
       let response;
       this.polling = true;
-      try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true, long: true }); }
+      try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true, long: true, turn: this.headless }); }
       finally { this.polling = false; }
       if (!this.enabled) return;
       await this.refresh(api);

@@ -45,7 +45,7 @@ setTimeout(() => {
   stop(1);
 }, limit).unref();
 
-const args = process.argv.slice(2).filter((arg) => arg !== "--failed");
+let args = process.argv.slice(2).filter((arg) => arg !== "--failed");
 // The failed tests of the last run of each set of arguments: a check run between another and its rerun
 // empties Playwright's own .last-run.json files.
 const LAST = join("test-results-failed", "last.json");
@@ -71,7 +71,8 @@ if (failedOnly.length) {
   mkdirSync("test-results", { recursive: true });
   // Which Playwright's --last-failed reads.
   writeFileSync(join("test-results", ".last-run.json"), JSON.stringify({ status: "failed", failedTests: failedOnly }));
-  args.push("--last-failed");
+  // Unsharded: a part of the failed ones would leave some out.
+  args = [...args.filter((arg) => !arg.startsWith("--shard=")), "--last-failed"];
   console.log(`e2e: running the ${failedOnly.length} test(s) that failed last time`);
 }
 const shards = failedOnly.length || args.some((arg) => arg.startsWith("--shard")) ? 1 : Math.max(1, Number(process.env.E2E_SHARDS) || 4);
