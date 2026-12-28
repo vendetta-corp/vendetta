@@ -30,6 +30,8 @@ use vendetta_protocol::rpc::conversation::GivenRow;
 /// How long a row that seems to be a message waits for its bridge's word.
 const WORD: Duration = Duration::from_secs(10);
 const DROPPED: &str = "dropped";
+/// The notice a stopped turn leaves (`Noted::Interrupted`).
+const INTERRUPTED: &str = "interrupted";
 /// In a row's data: the id it was last given under.
 pub(super) const ATTEMPT: &str = "attempt";
 
@@ -385,6 +387,8 @@ pub(super) struct Open {
     send: Weak<()>,
     /// Its harness surely has not got it, and its sender tries again.
     waits: bool,
+    /// When a turn was seen stopped after it was given, before it was read.
+    pub(super) stopped: Option<Instant>,
 }
 
 impl Open {
@@ -468,6 +472,7 @@ impl Keeper {
                     }),
                     send: Weak::new(),
                     waits: false,
+                    stopped: None,
                 });
             }
             if !open.is_empty() {
@@ -525,6 +530,7 @@ impl Keeper {
                         to: Some((*agent, start)),
                         send,
                         waits: false,
+                        stopped: None,
                     });
                 }
                 Word::Refused {
@@ -716,6 +722,7 @@ impl Keeper {
             self.ask(&key)?;
             self.join_named(&key)?;
             self.place_ran(&key)?;
+            self.drop_unread(&key)?;
             let Some(messages) = self.given.get(&key) else {
                 continue;
             };
@@ -765,6 +772,38 @@ impl Keeper {
             }
         }
         Ok(())
+    }
+
+    /// Settles what a stopped turn had not read, where no bridge tells of it: the harness forgets
+    /// that. One given just as the turn ended can still begin the next, and has a while to.
+    fn drop_unread(&mut self, key: &Key) -> Result<(), Error> {
+        if crate::agents::harness::capabilities(&key.0).native_interaction {
+            return Ok(());
+        }
+        let path = self.targets.get(key).and_then(|target| target.path.clone());
+        let is_read =
+            self.read.get(key) == Some(&path.as_deref().and_then(stamp).unwrap_or_default());
+        let (Some(messages), Some(chat)) = (self.given.get_mut(key), self.chats.get(key)) else {
+            return Ok(());
+        };
+        let log = copier::lock(&self.log);
+        for open in messages
+            .open
+            .iter_mut()
+            .filter(|open| open.stopped.is_none())
+        {
+            if log.noticed_after(&chat.id, INTERRUPTED, open.at_ms)? {
+                open.stopped = Some(Instant::now());
+            }
+        }
+        drop(log);
+        // What is not read yet may name it.
+        if !is_read {
+            return Ok(());
+        }
+        self.settle_given(key, State::Refused, Some(DROPPED), |open| {
+            !open.waits && open.stopped.is_some_and(|at| at.elapsed() >= WORD)
+        })
     }
 
     /// A message of the inbox whose record was written before it was known as that: an older worker
@@ -955,11 +994,15 @@ impl Keeper {
         Ok(Some(kept))
     }
 
-    /// Those of `tied` whose record and message have no row yet: each keeps the one it has.
+    /// Those of `tied` whose record and message have no row yet: each keeps the one it has. Of
+    /// several records that name one message, it is the first.
     fn without_rows(&self, key: &Key, tied: Vec<StoredRow>) -> Result<Vec<StoredRow>, Error> {
         let chat = self.chats.get(key).map(|chat| chat.id.clone());
-        let mut kept = Vec::with_capacity(tied.len());
+        let mut kept: Vec<StoredRow> = Vec::with_capacity(tied.len());
         for row in tied {
+            if kept.iter().any(|first| first.id == row.id) {
+                continue;
+            }
             let source = Source {
                 id: row.row.clone(),
                 part: row.part.into(),

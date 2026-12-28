@@ -1494,3 +1494,122 @@ fn a_record_waits_while_its_message_is_still_on_its_way() {
     let typed = (None, State::Read);
     assert_eq!(named.messages(&keeper), [read, typed]);
 }
+
+/// Codex forgets what a stopped turn had not read, and nothing says so but the stop.
+#[test]
+fn what_a_stopped_turn_never_read_is_dropped_after_a_while() {
+    let named = Named::new("log-named-stopped");
+    let _entered = named.desk.instance.enter();
+    let mut keeper = named.keeper();
+    let (codex, start) = Named::agent(true);
+    let give = |text: &str| {
+        let mut send = Sending::default();
+        let name = send.name(&codex, text).unwrap();
+        send.note(&codex, &start, text, name).unwrap()
+    };
+    let stop = || {
+        let at = chrono::Utc::now() + chrono::Duration::milliseconds(5);
+        json!({"type": "event_msg", "timestamp": at.to_rfc3339(),
+            "payload": {"type": "turn_aborted", "reason": "interrupted"}})
+    };
+    let is = |id: &str, state| (Some(id.to_owned()), state);
+    let wait = |keeper: &mut Keeper| {
+        let open = &mut keeper.given.get_mut(&named.key).unwrap().open;
+        for stopped in open.iter_mut().filter_map(|open| open.stopped.as_mut()) {
+            *stopped -= Duration::from_secs(11);
+        }
+    };
+    let (lost, next) = (give("lost"), give("next"));
+    named.desk.write(&[named.header(), stop()]);
+    named.read(&mut keeper);
+    keeper.follow_given().unwrap();
+    let given = [is(&lost, State::Given), is(&next, State::Given)];
+    assert_eq!(named.messages(&keeper), given);
+    // Given as the turn ended, one began the next.
+    named.desk.write(&[Named::prompt("next", Some(&next))]);
+    std::thread::sleep(Duration::from_millis(10));
+    let after = give("after");
+    // Its record may be in what is not read yet.
+    wait(&mut keeper);
+    keeper.follow_given().unwrap();
+    assert!(named.messages(&keeper).contains(&is(&lost, State::Given)));
+    named.read(&mut keeper);
+    keeper.follow_given().unwrap();
+    let row = |keeper: &Keeper, id: &str| keeper.log().sent(id).unwrap().unwrap();
+    let states = [&lost, &next, &after].map(|id| row(&keeper, id).state.unwrap());
+    assert_eq!(states, [State::Refused, State::Read, State::Given]);
+    assert_eq!(row(&keeper, &lost).why.as_deref(), Some("dropped"));
+    // A worker that starts between the stop and its end finds the stop in the log.
+    named.desk.write(&[stop()]);
+    named.read(&mut keeper);
+    drop(keeper);
+    let mut keeper = named.keeper();
+    named.read(&mut keeper);
+    keeper.follow_given().unwrap();
+    wait(&mut keeper);
+    keeper.follow_given().unwrap();
+    assert_eq!(row(&keeper, &after).state, Some(State::Refused));
+    // Read after all, it is that.
+    named.desk.write(&[Named::prompt("after", Some(&after))]);
+    named.read(&mut keeper);
+    assert_eq!(row(&keeper, &after).state, Some(State::Read));
+}
+
+#[test]
+fn of_two_records_that_name_one_message_it_is_the_first() {
+    let named = Named::new("log-named-twice");
+    let _entered = named.desk.instance.enter();
+    let mut keeper = named.keeper();
+    let (codex, start) = Named::agent(true);
+    let mut send = Sending::default();
+    let name = send.name(&codex, "words").unwrap();
+    let id = send.note(&codex, &start, "words", name).unwrap();
+    let record = || Named::prompt("words", Some(&id));
+    named.desk.write(&[named.header(), record(), record()]);
+    named.read(&mut keeper);
+    named.desk.write(&[record()]);
+    named.read(&mut keeper);
+    let another = (None, State::Read);
+    let read = (Some(id.clone()), State::Read);
+    assert_eq!(named.messages(&keeper), [read, another.clone(), another]);
+}
+
+#[test]
+fn a_chat_the_log_does_not_take_leaves_the_others_theirs() {
+    let named = Named::new("log-named-refused");
+    let _entered = named.desk.instance.enter();
+    drop(named.keeper());
+    let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON row WHEN new.text = 'refused'
+                      BEGIN SELECT raise(ABORT, 'refused'); END";
+    let database = || rusqlite::Connection::open(directory().join("log.db")).unwrap();
+    database().execute_batch(refuse).unwrap();
+    let mut keeper = named.keeper();
+    named
+        .desk
+        .write(&[named.header(), Named::prompt("refused", None)]);
+    assert!(!keeper.read_first(&named.codex, &named.key).unwrap());
+    assert!(named.messages(&keeper).is_empty());
+    // Not before its time, and ever later.
+    keeper.look(|_, _| true);
+    assert!(keeper.queue.is_empty());
+    assert!(!keeper.read_first(&named.codex, &named.key).unwrap());
+    assert_eq!(keeper.unread[&named.key].1, Duration::from_secs(60));
+    // The log is as well as it was.
+    let other = Entry {
+        source: Source {
+            id: "other".into(),
+            part: 0,
+        },
+        kind: Kind::Reply,
+        request: None,
+        content: Content::default(),
+    };
+    let chat = keeper.chats[&named.key].id.clone();
+    keeper.log().append(&chat, &[other], None).unwrap();
+    drop(keeper);
+    database().execute_batch("DROP TRIGGER refuse").unwrap();
+    let mut keeper = named.keeper();
+    assert!(!keeper.read_first(&named.codex, &named.key).unwrap());
+    assert_eq!(named.messages(&keeper), [(None, State::Read)]);
+    assert!(keeper.unread.is_empty());
+}
