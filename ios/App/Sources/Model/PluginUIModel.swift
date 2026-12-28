@@ -32,6 +32,8 @@ struct ForwardAsk: Identifiable, Equatable {
     let id = UUID()
     var draft: String
     var message: Message?
+    /// The draft of a chat the server doesn't list (`AppModel.lostDrafts`), which `draft` is.
+    var lost: String?
 }
 
 /// A forward's draft put in a chat's composer: the composer takes it in

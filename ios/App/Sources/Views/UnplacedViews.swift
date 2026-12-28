@@ -1,20 +1,26 @@
 import SwiftUI
 import VendettaKit
 
-/// Over the list while messages of the owner's wait whose chat the server doesn't list: no chat shows them.
+/// Over the list while messages of the owner's wait, or drafts are kept, whose chat the server doesn't list: no chat shows them.
 struct UnplacedBanner: View {
     @Environment(AppModel.self) private var model
     @State private var shown = false
 
+    static func words(messages: Int, drafts: Int) -> String {
+        let count = messages + drafts
+        let what = drafts == 0 ? (count == 1 ? "message" : "messages") : messages == 0 ? (count == 1 ? "draft" : "drafts") : "messages and drafts"
+        return count == 1 ? "1 \(what) waits, and its chat isn't listed" : "\(count) \(what) wait, and their chats aren't listed"
+    }
+
     var body: some View {
-        let count = model.unplaced.count
+        let (messages, drafts) = (model.unplaced.count, model.lostDrafts.count)
         // The sheet stays through the last one going.
         ZStack {
-            if count > 0 {
+            if messages + drafts > 0 {
                 Button { shown = true } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.circle")
-                        Text(count == 1 ? "1 message waits, and its chat isn't listed" : "\(count) messages wait, and their chats aren't listed")
+                        Text(Self.words(messages: messages, drafts: drafts))
                     }
                     .font(Quiet.Fonts.meta)
                     .foregroundStyle(Quiet.alarmInk)
@@ -32,7 +38,7 @@ struct UnplacedBanner: View {
     }
 }
 
-/// Those messages, each to put in a chat or to discard.
+/// Those messages and drafts, each to put in a chat or to discard.
 struct UnplacedSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -40,30 +46,62 @@ struct UnplacedSheet: View {
     /// A message in words: its text, else what it holds.
     static func words(_ message: Message) -> String {
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let files = message.blobs.isEmpty ? "" : message.blobs.count == 1 ? "1 file" : "\(message.blobs.count) files"
-        return [text, files].filter { !$0.isEmpty }.joined(separator: " · ")
+        return words(text, files: message.blobs.count)
+    }
+
+    static func words(_ text: String, files: Int) -> String {
+        let count = files == 0 ? "" : files == 1 ? "1 file" : "\(files) files"
+        return [text.trimmingCharacters(in: .whitespacesAndNewlines), count].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var body: some View {
         NavigationStack {
             List {
                 Group {
-                    Section {
-                        ForEach(model.unplaced) { row($0) }
-                    } footer: {
-                        Text("Put each in a chat, or discard it. One not sent goes by itself once its chat is listed. One not confirmed may have reached an agent all the same, and waits for you there.")
+                    if !model.unplaced.isEmpty {
+                        Section {
+                            ForEach(model.unplaced) { row($0) }
+                        } footer: {
+                            Text("Put each in a chat, or discard it. One not sent goes by itself once its chat is listed. One not confirmed may have reached an agent all the same, and waits for you there.")
+                        }
+                    }
+                    if !model.lostDrafts.isEmpty {
+                        Section {
+                            ForEach(model.lostDrafts) { row($0) }
+                        } header: {
+                            ListLabel("Drafts")
+                        } footer: {
+                            Text("Put each in a chat's message box, or discard it. Nothing is sent until you send it.")
+                        }
                     }
                 }
                 .quietFormRows()
             }
             .quietForm()
-            .navigationTitle("Messages without a chat")
+            .navigationTitle("Without a chat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        .onChange(of: model.unplaced.isEmpty) { _, none in if none { dismiss() } }
+        .onChange(of: model.unplaced.isEmpty && model.lostDrafts.isEmpty) { _, none in if none { dismiss() } }
+    }
+
+    private func row(_ draft: AppModel.LostDraft) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Self.words(draft.text, files: draft.files)).lineLimit(6)
+            HStack(spacing: 20) {
+                Button("Put in a chat…") {
+                    model.closeCovers { model.forwardAsk = ForwardAsk(draft: Self.words(draft.text, files: draft.files), lost: draft.id) }
+                }
+                .accessibilityIdentifier("draft-put-\(draft.id)")
+                Button("Discard", role: .destructive) { model.discard(draft: draft.id) }
+                    .accessibilityIdentifier("draft-discard-\(draft.id)")
+                Spacer(minLength: 0)
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.vertical, 4)
     }
 
     private func row(_ waiting: ChatState.Unplaced) -> some View {

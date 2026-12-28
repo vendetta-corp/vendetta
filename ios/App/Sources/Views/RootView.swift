@@ -44,7 +44,7 @@ struct RootView: View {
             .fullScreenCover(item: newAgentAsk) { ask in NewChatScreen(project: ask.project, draft: ask.draft).environment(model) }
             .onChange(of: model.sharesCame, initial: true) { model.openShared() }
             .onChange(of: model.coverAsked) { _, asked in if !asked { model.openSharedAfterLink() } }
-            .sheet(item: forwardAsk) { ask in ForwardSheet(draft: ask.draft, message: ask.message).environment(model) }
+            .sheet(item: forwardAsk) { ask in ForwardSheet(draft: ask.draft, message: ask.message, lost: ask.lost).environment(model) }
             .sheet(item: snoozeAsk) { SnoozeSheet(pick: $0).environment(model) }
             .fullScreenCover(item: pageViewAsk) { view in AppPageScreen(view: view).environment(model) }
             .fullScreenCover(isPresented: $previewGallery) { PreviewGallery().environment(model) }

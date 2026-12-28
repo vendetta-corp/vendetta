@@ -12,6 +12,7 @@ final class CoversTests: XCTestCase {
     private var models: [AppModel] = []
 
     override func tearDown() async throws {
+        [AppModel.draftsKey, AppModel.draftAttachedKey, AppModel.newAgentDraftKey].forEach(UserDefaults.standard.removeObject)
         // What they still close or open would be the next test's.
         for model in models {
             model.coverings += 1
@@ -341,6 +342,38 @@ final class CoversTests: XCTestCase {
         XCTAssertEqual(words ?? "", "")
     }
 
+    /// What was typed for an agent not started stays when the form is closed by hand, and after the app ends.
+    func testANewAgentsWordsStayUntilItStarts() async throws {
+        func open(_ model: AppModel) throws -> Nest {
+            let nest = Nest()
+            nest.form = AnyView(NewChatScreen().environment(model))
+            try show(NestView(nest: nest), model)
+            nest.first = true
+            return nest
+        }
+        let model = await synced()
+        let nest = try open(model)
+        try await type("Plan the trip")
+        nest.first = false
+        let closed = await wait { self.cover == nil }
+        XCTAssertTrue(closed)
+        nest.first = true
+        let back = await wait { self.words == "Plan the trip" }
+        XCTAssertTrue(back, "opened again")
+        window?.isHidden = true
+        let next = await synced()
+        _ = try open(next)
+        let kept = await wait { self.words == "Plan the trip" }
+        XCTAssertTrue(kept, "after a relaunch")
+        window?.isHidden = true
+        _ = next.forms.send(FormDrafts.newAgent)
+        _ = try open(next)
+        let up = await wait { self.field?.window != nil }
+        XCTAssertTrue(up)
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(words ?? "", "", "one on its way is offered to no other form")
+    }
+
     /// A page's words come before what was typed, and are no draft themselves.
     func testAPagesWordsJoinAKeptDraft() async throws {
         XCTAssertEqual(NewChatScreen.opening(nil, kept: "left"), "left")
@@ -623,7 +656,8 @@ final class CoversTests: XCTestCase {
         XCTAssertTrue(back)
     }
 
-    /// Every form that takes words has them again when opened after a link closed it, and not after Cancel.
+    /// Every form that takes words has them again when opened after a link closed it, and not after Cancel: only a
+    /// new agent's stay until it starts.
     func testAFormALinkClosedKeepsWhatWasTyped() async throws {
         let model = await synced()
         let probe = Nest()
@@ -667,7 +701,7 @@ final class CoversTests: XCTestCase {
             let again = await wait { self.field?.window != nil }
             XCTAssertTrue(again, name)
             try? await Task.sleep(for: .milliseconds(200))
-            XCTAssertEqual(words ?? "", empty, name)
+            XCTAssertEqual(words ?? "", name == "agent" ? "x1" : empty, name)
             nest.first = false
             let over = await wait { self.cover == nil }
             XCTAssertTrue(over, name)
