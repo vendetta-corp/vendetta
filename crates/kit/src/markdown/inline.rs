@@ -91,7 +91,6 @@ fn opens(place: &str) -> bool {
 }
 
 /// One stretch of text whose lines are all inline Markdown: a thought, a choice's label.
-#[cfg_attr(feature = "ffi", uniffi::export(name = "markdown_inline"))]
 pub fn inline(text: &str) -> Vec<TextRun> {
     let mut out: Vec<TextRun> = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -117,7 +116,6 @@ pub fn link_opens(link: &str) -> bool {
 }
 
 /// Plain text with its bare web and email addresses as links.
-#[cfg_attr(feature = "ffi", uniffi::export(name = "markdown_linked"))]
 pub fn linked(text: &str) -> Vec<TextRun> {
     let mut out = Vec::new();
     let mut last = 0;

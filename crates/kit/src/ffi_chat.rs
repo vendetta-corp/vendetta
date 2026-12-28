@@ -137,13 +137,13 @@ pub struct KitMessage {
 /// `may_be_spoken`, `is_thinking` and `step` (a shown response's), `is_blank`, and of one drawn
 /// from the message log `row` and `unlogged`.
 /// VendettaKit's `Pack` reads it.
-struct Pack(Vec<u8>);
+pub(crate) struct Pack(pub(crate) Vec<u8>);
 
 impl Pack {
-    fn u8(&mut self, v: u8) {
+    pub(crate) fn u8(&mut self, v: u8) {
         self.0.push(v);
     }
-    fn u32(&mut self, v: u32) {
+    pub(crate) fn u32(&mut self, v: u32) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
     fn i64(&mut self, v: i64) {
@@ -152,10 +152,10 @@ impl Pack {
     fn f64(&mut self, v: f64) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
-    fn bool(&mut self, v: bool) {
+    pub(crate) fn bool(&mut self, v: bool) {
         self.u8(v as u8);
     }
-    fn str(&mut self, v: &str) {
+    pub(crate) fn str(&mut self, v: &str) {
         self.u32(v.len() as u32);
         self.0.extend_from_slice(v.as_bytes());
     }
@@ -168,13 +168,13 @@ impl Pack {
             None => self.u8(0),
         }
     }
-    fn ostr(&mut self, v: Option<&str>) {
+    pub(crate) fn ostr(&mut self, v: Option<&str>) {
         self.opt(v, |p, v| p.str(v));
     }
     fn ou32(&mut self, v: Option<u32>) {
         self.opt(v, |p, v| p.u32(v));
     }
-    fn list<T>(&mut self, items: &[T], mut f: impl FnMut(&mut Self, &T)) {
+    pub(crate) fn list<T>(&mut self, items: &[T], mut f: impl FnMut(&mut Self, &T)) {
         self.u32(items.len() as u32);
         for item in items {
             f(self, item);
