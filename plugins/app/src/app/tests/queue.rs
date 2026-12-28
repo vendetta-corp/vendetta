@@ -128,3 +128,34 @@ fn a_manager_whose_team_works_takes_its_queued_message() {
     let meta = state.persisted.topics[&id].clone();
     assert_eq!(state.wire_topic(&meta).state, TopicState::TeamWorking);
 }
+
+/// Its device asks after it still, and hears it.
+#[test]
+fn an_outcome_after_a_restart_is_known_though_the_message_is_not() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let mut app = App::with_hub(hub.clone(), Arc::new(AtomicBool::new(false)));
+    let destination = Destination {
+        channel: CHANNEL.into(),
+        thread: None,
+        group: None,
+    };
+    let outcome = ledger::Outcome::Sent {
+        message: "77".into(),
+        outcome: None,
+    };
+    hub.lock().record_command("phone", "one", outcome).unwrap();
+    assert!(
+        app.acknowledge_input(&destination, "77", InputOutcome::Accepted)
+            .is_err(),
+        "no message here has that ID"
+    );
+    assert_eq!(
+        hub.lock().command("phone", "one"),
+        Some(ledger::Outcome::Sent {
+            message: "77".into(),
+            outcome: Some(wire::Outcome::Accepted)
+        })
+    );
+}

@@ -179,11 +179,9 @@ computer, and its top line says which. **Ctrl+t** lists what it can connect to: 
 coordinator first, then this computer and your others. What you pick is remembered for the
 next time; `vendetta tui --host NAME` connects to another one that time only. If it can't be
 reached, Chats says so and lists the others, and keeps trying it until you pick another; if it
-refuses this terminal, pick it again to retry. A message written while it is away waits, with its files, and
-goes by itself, once, when it answers and Chats is on it; one left as you close the chooser goes the next time
-you open it. Messages it has not confirmed and failed ones wait for it too: when you pick it again, unconfirmed
-ones go once more, never twice. Those are lost if the chooser closes, and one sent a day ago, or before pairing
-again, shows as not confirmed. The agents list,
+refuses this terminal, pick it again to retry. A message is kept, with its files, until Chats has seen it arrive: written while the server is away
+it waits, and it goes, or goes again, when that answers and Chats is on it, the next time you open the chooser
+too. It runs once. One that failed stays, with **Send again**, until you discard it. The agents list,
 panes, new agents, tasks, schedules, and pages stay this computer's, and say so while Chats
 is on another computer.
 

@@ -7,7 +7,7 @@
 //   /lost?hold    sends from now on are taken (`sent`) and held, as the router has yet to take them
 //   /lost         the held sends are lost, as in a restart: the connections close, and each
 //                 connection after hears `lost` until each is sent again, which runs
-//   /lost?forget  the ledger forgets every send, as one past its day
+//   /lost?forget  the ledger forgets every send, as one past its day: one that comes again may have arrived
 
 type Socket = { data: Record<string, unknown>; close(): void };
 type J = Record<string, any>;
@@ -25,6 +25,8 @@ const lostSends = new Map<string, { client_id: string; id: string; topic: string
 /** Sends taken and held while `/lost?hold` is on, as the router has yet to take them. */
 const held: J[] = [];
 let holding = false;
+/** Its sends were forgotten: one of before that is not known. */
+let forgot = false;
 
 /** The ledger's key for a frame, or none for one that runs every time. */
 function keyOf(frame: J): string | undefined {
@@ -45,6 +47,10 @@ export function repeated(ws: Socket, frame: J, out: (ws: Socket, text: string) =
   if (!key) return false;
   if (frame.type === "send" && lostSends.delete(frame.client_id)) first.delete(key);
   const seen = first.get(key);
+  if (!seen && forgot && frame.type === "send" && frame.ago_ms !== undefined) {
+    out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, unsure: true, message: "It may have arrived. Check the chat before you send it again." }));
+    return true;
+  }
   if (!seen) {
     // A press answers nothing of its own.
     first.set(key, frame.type === "press" ? { reply: "", waiting: [] } : { waiting: [] });
@@ -98,6 +104,7 @@ export function resetLedger() {
   lostSends.clear();
   held.length = 0;
   holding = false;
+  forgot = false;
 }
 
 /** Answers `/lost`; undefined for any other path. `forget` drops the lost messages from the mock's chats. */
@@ -109,6 +116,7 @@ export function lostRequest(url: URL, sockets: Set<Socket>, forget: (owner: J) =
   }
   if (url.searchParams.has("forget")) {
     first.clear();
+    forgot = true;
     return Response.json({ forgotten: true });
   }
   holding = false;

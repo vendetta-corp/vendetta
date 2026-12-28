@@ -257,7 +257,7 @@ function SendAgain({ message, onClose }: { message: Message; onClose: () => void
           </>
         }
       >
-        <p className="muted">{REQUESTS.againOnce}</p>
+        <p className="muted">{message.clientId && chat.mayRunTwice(store.state, message.clientId) ? REQUESTS.againTwice : REQUESTS.againOnce}</p>
       </Dialog>
     </span>
   );

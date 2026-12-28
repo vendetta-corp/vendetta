@@ -92,22 +92,16 @@ test("a voice note Vendetta refuses waits in the chat, across a reload, until Re
   await expect(page.locator(".failed-mark")).toHaveCount(0);
 });
 
-test("a voice note whose connection drops before Vendetta confirms it reads unconfirmed, and Retry sends it once", async ({ page }) => {
+test("a voice note whose connection drops before Vendetta confirms it goes again by itself, and shows once", async ({ page }) => {
   await open(page, "#/topic/t5");
   // Unanswered on this connection and once more on the next.
   await fetch(`${MOCK}/drop?request=send&times=2`);
   await holdToRecord(page);
   const note = page.locator(".message--owner").filter({ has: page.locator(".audio") });
-  // The next connection's missed events do not have it, so it never arrived.
-  await expect(note.locator(".failed-mark")).toContainText("Not confirmed", { timeout: 15_000 });
-  await note.locator(".audio").click({ button: "right" });
-  await expect(page.getByRole("menuitem", { name: "Discard" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  // Vendetta may have it: the mark asks first.
-  await note.locator(".failed-mark").click();
-  await page.getByRole("dialog", { name: "Send this again?" }).getByRole("button", { name: "Send again" }).click();
-  await expect(note.locator(".transcript")).toContainText("transcribed");
+  await expect(note.locator(".transcript")).toContainText("transcribed", { timeout: 15_000 });
   await expect(note).toHaveCount(1);
+  await expect(note.locator(".failed-mark")).toHaveCount(0);
+  expect(await voicesSent()).toHaveLength(1);
 });
 
 // MARK: The voice limit

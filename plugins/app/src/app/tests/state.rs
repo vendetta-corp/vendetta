@@ -838,6 +838,7 @@ fn commands_outlive_a_restart_and_one_running_then_reads_uncertain() {
                 "phone",
                 "c-1",
                 ledger::Outcome::Sent {
+                    outcome: None,
                     message: "7".into(),
                 },
             )
@@ -859,6 +860,7 @@ fn commands_outlive_a_restart_and_one_running_then_reads_uncertain() {
     assert_eq!(
         state.command("phone", "c-1"),
         Some(ledger::Outcome::Sent {
+            outcome: None,
             message: "7".into()
         })
     );
@@ -874,6 +876,77 @@ fn commands_outlive_a_restart_and_one_running_then_reads_uncertain() {
         (reply["ok"].clone(), reply["uncertain"].clone()),
         (json!(false), json!(true))
     );
+}
+
+#[test]
+fn a_send_from_before_what_the_ledger_knows_may_have_arrived() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    let hour = 60 * 60 * 1000;
+    let now = crate::app_devices::now_ms();
+    let sent = |state: &mut State, id: &str| {
+        let outcome = ledger::Outcome::Sent {
+            message: id.into(),
+            outcome: None,
+        };
+        state.record_command("phone", id, outcome).unwrap();
+    };
+    {
+        let mut state = hub.lock();
+        let paired = now - 48 * hour;
+        // No file: one it had may be gone, with what it knew.
+        assert!(state.may_have_arrived(paired, 30 * hour));
+        state.persisted.forgotten_ms = 0;
+        sent(&mut state, "first");
+        assert!(!state.may_have_arrived(paired, 30 * hour), "it forgot none");
+        assert!(
+            state.may_have_arrived(now - hour, 2 * hour),
+            "an earlier pairing's"
+        );
+        // Its outcome goes with every later answer.
+        state.send_ended("first", wire::Outcome::Accepted);
+        sent(&mut state, "second");
+        assert_eq!(
+            state.command("phone", "first"),
+            Some(ledger::Outcome::Sent {
+                message: "first".into(),
+                outcome: Some(wire::Outcome::Accepted)
+            })
+        );
+        // A day later it goes, as do the oldest of too many.
+        state.persisted.commands[0].age(25 * hour);
+        sent(&mut state, "third");
+        assert_eq!(state.command("phone", "first"), None);
+        assert!(state.may_have_arrived(paired, 25 * hour));
+        assert!(!state.may_have_arrived(paired, 24 * hour));
+    }
+    drop(hub);
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    assert!(
+        hub.lock().may_have_arrived(0, 25 * hour),
+        "a restart knows it too"
+    );
+}
+
+#[test]
+fn a_chats_file_put_back_knows_nothing_of_the_sends_since() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let hour = 60 * 60 * 1000;
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    hub.lock().persisted.forgotten_ms = 0;
+    hub.lock().save().unwrap();
+    drop(hub);
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    assert!(!hub.lock().may_have_arrived(0, hour), "as it was left");
+    drop(hub);
+    let file = directory.path().join(TOPICS_FILE);
+    let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    saved["saved_ms"] = json!(crate::app_devices::now_ms() - 2 * hour);
+    fs::write(&file, saved.to_string()).unwrap();
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    assert!(hub.lock().may_have_arrived(0, hour));
 }
 
 #[test]

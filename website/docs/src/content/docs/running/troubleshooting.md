@@ -83,7 +83,7 @@ Its last turn ended on its provider refusing the login. When another session has
 
 ### A message waits, or reads "Not confirmed"
 
-The device lost its connection. A message that waits was never sent: it goes by itself when the server answers and the app is open, or **Cancel** takes it back. A "Not confirmed" one was sent and not answered; **Retry** sends it again. It runs at most once on the server it first went to. When another server has taken over, such as a worker while the coordinator is down, Retry warns you: check the chat first, as it may run twice.
+The device lost its connection. A message that waits goes by itself when the server answers and the app is open; **Cancel** takes it back. One that was sent and not seen to arrive goes again by itself, and runs once. "Not confirmed" means Vendetta can no longer say whether it arrived, as after many days or once you paired the device again, or that three connections in a row ended before it answered. **Retry** says first whether it may run twice: then check the chat.
 
 ## The worker
 

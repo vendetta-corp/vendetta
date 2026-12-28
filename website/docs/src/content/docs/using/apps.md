@@ -37,9 +37,8 @@ The app stays there, across relaunches too, and never moves by itself. When that
 banner says so and offers the others; the app keeps showing what it had and keeps trying.
 
 Chats, drafts and unsent files are kept for each computer, and show again when you go back to it.
-Messages not sent or not confirmed, uploads and shares wait for it too: when you go back they go on, never
-twice. One that was sent and not answered shows as not confirmed, with **Send again**, after a day, when
-the app closed meanwhile, or once you paired the iPhone again.
+Messages that have not arrived, uploads and shares wait for it too: when you go back they go on, never
+twice.
 Notifications and Live Activities come from the coordinator wherever the app is connected: the app
 connects to it for a moment whenever iOS gives it a new token for them. While the coordinator can't be
 reached they may stop; opening the app tries again, and **Settings** says whether the iPhone is
@@ -206,16 +205,14 @@ to it never reads Not delivered. A mark the worker forgets in a restart goes awa
 reorder, edit, or remove them. A prompt the agent got elsewhere, from the Master, its
 terminal, or a schedule, shows in its chat too.
 
-A message written while the server can't be reached waits on the device, says so, and goes by itself, once,
-when the server answers, however long that takes: photos, files, and voice notes too, each chat's in the
-order written. It is saved before it shows, so it survives the app ending at any moment; **Cancel** takes it back. **Retry** is for one Vendetta
-refused. The app has to be open for it to go. A message, Stop, or
-Interrupt whose connection dropped before Vendetta answered goes once more on reconnect,
-under the same ID, so it runs at most once; unanswered again, it reads "Not confirmed"
-and Retry asks first. When a message's chat is no longer listed, the iPhone app says so over the list, where
+The device keeps a message until it has seen it arrive in the chat. Written while the server can't be reached,
+it waits, says so, and goes by itself when the server answers, however long that takes: photos, files, and voice
+notes too, each chat's in the order written. If the app ends, the server restarts, or an answer is lost, it goes
+again and still runs only once. **Cancel** takes back one that waits; **Retry** is for one Vendetta refused. The app
+has to be open for it to go. A message reads "Not confirmed" only when Vendetta can no longer say whether it
+arrived, as after many days or a new pairing: check the chat, as Retry may then run it twice. Stop and Interrupt go
+once more on reconnect. When a message's chat is no longer listed, the iPhone app says so over the list, where
 you put the message in another chat or discard it.
-A message Vendetta took but lost in a restart before the agent had it goes again by
-itself, with its attachments.
 
 The composer writes rich text: bold, italic, strikethrough, code, links, quotes, lists, and
 code blocks, from the Format menu or the keyboard; it goes as Markdown. A draft keeps its
