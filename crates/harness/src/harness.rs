@@ -8,7 +8,7 @@ use vendetta_protocol::{FinalReference, Profile};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
-pub const CONTRACT: u32 = 19;
+pub const CONTRACT: u32 = 20;
 
 /// The error of a call a harness does not answer.
 fn unsupported<T>(call: &str) -> Result<T> {
@@ -71,6 +71,11 @@ pub trait Harness: Send + Sync {
     /// transcript.
     fn session_files(&self, _session: &SessionRef) -> Result<Option<SessionFiles>> {
         unsupported("session_files")
+    }
+    /// What the conversation shares with its project's others, as it is now; `None` where the
+    /// harness keeps no such thing, or has none of it.
+    fn project_files(&self, _project: &ProjectRef) -> Result<Option<ProjectFiles>> {
+        unsupported("project_files")
     }
     /// Whether anybody said anything to the conversation after a time, whoever: false only when
     /// every record since is known to be nobody's words, an error when that can't be told.

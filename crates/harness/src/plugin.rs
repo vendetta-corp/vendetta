@@ -870,6 +870,12 @@ pub trait Plugin: Send + Sync {
         (folder.to_owned(), Vec::new())
     }
 
+    /// The folder of what the conversations of the project at `project` share, as its memory, for
+    /// one with this `transcript`; it need not be there.
+    fn project_folder(&self, _transcript: &Path, _project: &Path) -> Option<PathBuf> {
+        None
+    }
+
     /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes
     /// only when all its later records are: one that may not be is not.
     fn quiet(&self, _value: &Value) -> bool {

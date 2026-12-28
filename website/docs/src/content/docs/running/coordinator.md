@@ -762,10 +762,12 @@ coordinator's `local://`.
 
 Each of your computers copies its message log here, so your chats outlive it: conversations
 with Claude, omp and Antigravity, with their pictures, readable by the coordinator's user alone. Their session files are
-copied too, whole: Claude's transcript, its subagents, large tool outputs, the task list, uploaded files, and the
+copied too, whole: Claude's transcript, its subagents, large tool outputs, the task list, its plans, uploaded files, and the
 versions `/rewind` goes back to; omp's transcript, its subagents, large tool outputs, and pictures; Antigravity's transcript, its plans,
 pictures, and its entry in the list of conversations, without the database `agy` resumes from. They hold
-everything tools gave back. They stay when the agent's program has cleaned up its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
+everything tools gave back. They stay when the agent's program has cleaned up its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment is not copied. The memory Claude
+keeps of a project is copied once for all its chats there: a file it removed goes from the copy too, and the rest goes with
+the last of those chats. A copy stays until you
 delete the chat. A chat you delete while its computer is off stays until the computer is back and
 confirms it; then the computer's own history and the copies all go. Until then the chat says which
 computer it waits for, and **Take back** keeps it. If the computer keeps it, as its

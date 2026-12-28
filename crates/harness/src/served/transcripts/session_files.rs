@@ -2,7 +2,7 @@
 //! beside it. Regular files only: a link may lead to what is not the conversation's.
 
 use super::super::Kit;
-use crate::wire::{SessionFile, SessionFiles, SessionRef};
+use crate::wire::{ProjectFiles, ProjectRef, SessionFile, SessionFiles, SessionRef};
 use anyhow::{Result, ensure};
 use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
 
@@ -25,6 +25,18 @@ pub(crate) fn session_files(provider: &Kit, session: &SessionRef) -> Result<Opti
         add(&root, &path, &mut found);
     }
     Ok(Some(found))
+}
+
+/// What is in the folder a project's conversations share; none where there is no such folder.
+pub(crate) fn project_files(provider: &Kit, project: &ProjectRef) -> Option<ProjectFiles> {
+    let folder = provider.project_folder(&project.transcript, &project.project)?;
+    // A link may lead to what is another's.
+    if !fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir()) {
+        return None;
+    }
+    let mut files = SessionFiles::default();
+    add(&folder, &folder, &mut files);
+    Some(ProjectFiles { folder, files })
 }
 
 /// Adds the file `path`, or all in that folder. What went meanwhile is left out, and what cannot be
