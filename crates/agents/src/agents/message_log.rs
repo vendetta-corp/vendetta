@@ -746,12 +746,12 @@ impl Keeper {
         };
         let mut log = self.log();
         let known = log.find(&chat.id, &source)?;
+        // Two copies may have one stamp: it is the last one's only while that is the one read.
+        let aimed = self.targets.get(&kept.key);
+        let is_read = aimed.is_some_and(|target| target.path.as_ref() == Some(path))
+            && self.read.get(&kept.key) == Some(&stamp(path).unwrap_or_default());
         let what = match limit {
-            sandboxes::Limit::Reached
-                if self.read.get(&kept.key) == Some(&stamp(path).unwrap_or_default()) =>
-            {
-                "saved_up_to"
-            }
+            sandboxes::Limit::Reached if is_read => "saved_up_to",
             sandboxes::Limit::Past if known.is_some() => "saved_on",
             _ => return Ok(()),
         };

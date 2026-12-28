@@ -476,6 +476,12 @@ fn a_chat_over_a_bound_says_up_to_where_it_is_saved_until_it_goes_on() {
             }
         }
     }
+    // Copies written at once have one time, and here one length.
+    let at = std::time::SystemTime::now();
+    for file in copies::session_files(&boxed()).unwrap().files {
+        let file = fs::File::options().append(true).open(file.path).unwrap();
+        file.set_modified(at).unwrap();
+    }
     read(&desk, &mut keeper);
     // Nothing new brings it here: the next look at the copies does.
     read(&desk, &mut keeper);
