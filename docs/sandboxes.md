@@ -347,8 +347,8 @@ with Claude, as those outside. They stay when the sandbox stops, and when it is 
 `--purge`, until you delete each chat. What was not copied
 yet, such as what was said while the link was down, goes with the volumes. A stopped sandbox's chat
 can't be deleted: start it first. With a
-[coordinator](coordinator.md) they are copied there too, for your own sandboxes; not another person's. 1 GB of a chat and
-10 GB of a sandbox are kept at most. The sandbox needs an image of this version ([`update`](#commands) it).
+[coordinator](coordinator.md) they are copied there too, for your own sandboxes; not another person's. 4 GB of a chat and
+10 GB of a sandbox are kept at most; a chat that reaches it says "Saved only up to here". The sandbox needs an image of this version ([`update`](#commands) it).
 
 A message you write to a Claude in a sandbox is saved on this computer first. It waits there while the
 sandbox is busy, stopped, or not reachable, and goes once. One you write to a chat that ended starts the
