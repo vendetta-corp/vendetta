@@ -359,11 +359,13 @@ struct UiToggleRowView: View {
 // MARK: Forward
 
 /// A page's `forward`: the live agents, as the chat list has them, searchable;
-/// the one chosen opens with the page's draft in its composer.
+/// the one chosen opens with the page's draft in its composer, or with a message
+/// whose own chat is not listed (`AppModel.place`).
 struct ForwardSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let draft: String
+    var message: Message?
     @State private var query = ""
     @State private var worked = WorkedOut<ChatsAsked, [Topic]>()
 
@@ -375,13 +377,15 @@ struct ForwardSheet: View {
             List {
                 Group {
                     Section {
-                        Text(draft.trimmingCharacters(in: .whitespacesAndNewlines))
+                        Text(message.map(UnplacedSheet.words) ?? draft.trimmingCharacters(in: .whitespacesAndNewlines))
                             .secondLine()
                             .lineLimit(3)
                     } header: {
-                        ListLabel("Draft")
+                        ListLabel(message == nil ? "Draft" : "Message")
                     } footer: {
-                        Text("It goes in the chat's message box, after anything already there. Nothing is sent until you send it.")
+                        Text(message == nil
+                            ? "It goes in the chat's message box, after anything already there. Nothing is sent until you send it."
+                            : "It waits in the chat you pick. Nothing is sent until you tap Send again there.")
                     }
                     if !live.isEmpty {
                         Section(label: "Agents") { ForEach(live) { row($0) } }
@@ -407,7 +411,7 @@ struct ForwardSheet: View {
         Button {
             Haptics.select()
             dismiss()
-            model.forward(draft, to: topic.id)
+            if let message { model.place(message, in: topic.id) } else { model.forward(draft, to: topic.id) }
         } label: {
             AgentRow(topic: topic) {
                 if !model.draft(topic.id).isEmpty {

@@ -87,8 +87,6 @@ and every call in flight turns uncertain. So:
   channels and answer their `hello`, so a call waiting on a worker never holds up the link that
   brings its answer; clients; and the channels' calls, capped at `CALLS`, so calls stuck on one
   worker hold up no other worker nor any client.
-- Links due on the clock are served together on one thread; a turn that runs past `ROUND_TURN`
-  brings another thread for the rest.
 - Writes to a channel's local stream time out after `LOCAL_WRITE`, ending that channel, never the link.
 
 ## Leases on a worker

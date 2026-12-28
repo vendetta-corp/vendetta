@@ -122,12 +122,12 @@ final class Computers {
         return workers.first { $0.id == chosen.id } ?? chosen
     }
 
-    /// The one connected to now: before a choice, the worker serving while the coordinator doesn't answer.
-    var name: String { model.direct?.name ?? current.name }
+    /// The one connected to, or tried until it answers.
+    var name: String { current.name }
 
-    /// What to say while the chosen one can't be reached; nil while it can, and before a choice.
+    /// What to say while it can't be reached; nil while it can, and with no other to choose.
     var unreached: String? {
-        guard model.chosen != nil, let missed = model.missed else { return nil }
+        guard model.chosen != nil || !workers.isEmpty, let missed = model.missed else { return nil }
         return missed.isEmpty ? "Can't reach \(name). Choose another" : "\(name): \(missed) Choose another"
     }
 
@@ -216,8 +216,8 @@ final class Computers {
         return model
     }
 
-    /// The computer a push came from, when it is another than the one chosen. None before a choice: the app moves by
-    /// itself then, and a tap chooses nothing for the owner.
+    /// The computer a push came from, when it is another than the one chosen. None before a choice: a tap chooses
+    /// nothing for the owner.
     func sender(of target: PushTarget) -> Computer? {
         guard model.chosen != nil else { return nil }
         let sender: Computer
@@ -225,7 +225,6 @@ final class Computers {
         case .here: return nil
         case .paired: sender = home
         case .worker(let id):
-            if model.direct?.id == id { return nil }
             sender = workers.first { $0.id == id } ?? home
         }
         return sender.id == current.id ? nil : sender
@@ -235,7 +234,7 @@ final class Computers {
     /// or on any other.
     func unknown(_ target: PushTarget) -> Bool {
         guard case .worker(let id) = target.sender, !workers.isEmpty else { return false }
-        return id != model.direct?.id && id != model.pairedWorker && !workers.contains { $0.id == id }
+        return id != model.pairedWorker && !workers.contains { $0.id == id }
     }
 
     /// Opens a push's chat on the computer it came from, and says the app moved there.

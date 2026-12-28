@@ -273,13 +273,9 @@ final class AppModel {
     var link: LinkState = .idle
     /// Why the server can't be reached, empty for no answer, until it can: it stands while each try connects.
     var missed: String?
-    /// The worker serving directly while the coordinator does not answer; nil on the paired server.
-    var direct: KitWorker? {
-        didSet {
-            forgetReach()
-            if direct != oldValue { refreshLooks(feeds.keys) }
-        }
-    }
+    /// Tries that failed since the server last answered; whether it did since it was chosen.
+    @ObservationIgnored var misses = 0
+    @ObservationIgnored var wasOnline = false
     /// The chats run on more than one worker (one naming none counts as one), as the web
     /// counts them: only then do chats name their worker.
     var onWorkers = false { didSet { if onWorkers != oldValue { refreshWords(feeds.keys) } } }
@@ -299,25 +295,22 @@ final class AppModel {
     /// The coordinator's workers with their OS and icon, as its latest list gives them, kept
     /// between runs so icons draw before the first snapshot; empty off a coordinator.
     var workers: [WireWorkerAddress] { didSet { if workers != oldValue { refreshWords(feeds.keys) } } }
-    /// The worker the app is paired with, on a worker's pairing (`self_worker`): it never falls
-    /// back.
+    /// The worker the app is paired with, on a worker's pairing (`self_worker`).
     var pairedWorker: String? {
         didSet {
             forgetReach()
             if pairedWorker != oldValue { refreshLooks(feeds.keys) }
         }
     }
-    /// The paired server's endpoints, the session's.
+    /// What the server says of its workers, the session's.
     @ObservationIgnored var endpoints: KitEndpoints? {
         didSet {
             forgetReach()
             refreshLooks(feeds.keys)
         }
     }
-    /// What the endpoints say of the worker serving directly and of each worker's reach, as
-    /// rows ask while they draw: kept until the endpoints, the direct worker, the pairing or
-    /// the coordinator's links change.
-    @ObservationIgnored var directWorker: String??
+    /// What the endpoints say of each worker's reach, as rows ask while they draw: kept until
+    /// the endpoints, the pairing or the coordinator's links change.
     @ObservationIgnored var reach: [String: Bool] = [:]
 
     var server: URL?
@@ -493,6 +486,8 @@ final class AppModel {
     var newAgentAsk: NewAgentAsk?
     /// A page's `forward`, while the owner picks its chat.
     var forwardAsk: ForwardAsk?
+    /// The owner's messages whose chat the server doesn't list (`ChatState.unplaced`).
+    var unplaced: [ChatState.Unplaced] = []
     /// A forward's draft on its way to its chat's composer.
     var draftForward: DraftForward?
     /// When the home list last read its project colours.
@@ -747,12 +742,6 @@ final class AppModel {
     /// Each project with declared agents, by name: its section with them placed among its chats.
     var placed: [String: TreeSection] = [:]
 
-    /// The worker each chat runs on as the coordinator named it, by `fleet_key`: a worker
-    /// serving directly names none for another worker's chat, which is still that worker's.
-    var fleetWorkers: [String: WireTopicWorker]
-    /// An endpoint switch waiting for the new endpoint's snapshot.
-    @ObservationIgnored let carry = EndpointCarry()
-    @ObservationIgnored var carryWait: Task<Void, Never>?
     var collapsed: [String]
     /// Unsent marks per message, kept on this device until sent or discarded.
     var markDrafts: [String: MarkDraft]
@@ -806,7 +795,6 @@ final class AppModel {
         uploadSends = Self.loadUploadSends(defaults)
         heldSends = Self.loadHeldSends(defaults)
         attempts = Self.loadAttempts(defaults)
-        fleetWorkers = Self.savedFleetWorkers(defaults)
         collapsed = defaults.stringArray(forKey: Self.collapsedKey) ?? []
         markDrafts = Self.loadMarkDrafts(defaults)
         self.drafts = defaults.dictionary(forKey: Self.draftsKey) as? [String: String] ?? [:]

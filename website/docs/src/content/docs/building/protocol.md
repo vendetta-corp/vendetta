@@ -623,7 +623,9 @@ program the worker does not find; `undeclared`: those it finds whose plugin is i
   or Mod adds the owner's workflows to each root session's system prompt; otherwise the worker
   sends them ahead of a first prompt or brief), `launch_instructions` (it takes them as a
   launch argument at start and at each resume: Codex's `developer_instructions`), `names_messages`
-  (a message goes to it under the message log's id, which names its record), `saves_messages` (its
+  (a message goes to it under the message log's id, which names its record), `matches_messages`
+  (a message is typed to it, and the log ties it to its record by words, order and time, never where two
+  could be meant), `saves_messages` (its
   bridge tells what became of each message by that id, gives it back, and runs one given again
   once), `restarts_unknown` (an agent whose state stays unknown is restarted once nothing is open).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.
@@ -2659,8 +2661,8 @@ an unknown or revoked token, another protocol, or a bad code. A linked worker an
 coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 s ends,
 and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
 `refused`. A channel the coordinator does not serve is answered `closed`. A worker's
-`hello` carries `app_url`, its app plugin's `public_url` as `wss://…/v1`, which apps
-fall back to; the coordinator keeps and lists none for a [host](#hosts) a worker made. Once
+`hello` carries `app_url`, its app plugin's `public_url` as `wss://…/v1`, which the owner
+can choose in an app; the coordinator keeps and lists none for a [host](#hosts) a worker made. Once
 a minute it opens the WebSocket there of each linked worker, sending nothing. `list_workers`
 leaves out an address where nothing serves (it refuses the connection, or answers HTTP with
 no WebSocket) until one opens; an address that has opened stays through two such misses,

@@ -586,7 +586,7 @@ Needs you rows first.
 `self_worker`, on `snapshot` and `welcome`, is the id of the worker this endpoint is: a
 worker's own app while it has a coordinator, linked or not. Absent on the coordinator's app
 and on a worker with no coordinator. A server naming `self_worker` is a worker: a client
-paired with it never falls back from it, and reads its `workers` for showing and for which are in reach.
+reads its `workers` for showing and for which are in reach.
 
 A topic carries `worker: {id, name}`, the worker its agent runs on. On a worker with a
 coordinator every chat names one, even while the link is down: its own chats `self_worker`
@@ -616,30 +616,24 @@ drops off or its icon changes.
 Clients name each chat's worker in words, first in the line that says where it runs, wherever the chat
 is listed and in its header; its icon goes with the name where a worker is picked.
 
-A device paired with the coordinator is paired with each worker too. The web app stays on the
-server the owner chose; in the iPhone app, while the coordinator
-does not answer, the client connects to a worker's `url` (never to one without) with the same
-token, takes a snapshot there, and returns to the coordinator once it answers again. Time
-the client spent suspended, hidden, or without a network is no silence: back, it tries the
-coordinator first, or, while a worker serves it, at once beside that worker. Workers last heard
-`unreachable` are tried after the others. Until a connection was answered or failed since, it
-says that it connects, and a list that reads every worker `unreachable` marks none so. It
-keeps the coordinator's last `workers` for that, across its own restarts too: a worker that
-list gives no `url` is not tried any more, and a direct worker's list, which has none,
-neither takes a `url` away nor adds one.
+A device paired with the coordinator is paired with each worker too, so a client can offer
+the owner each worker with a `url` to connect to, with the same token. It stays on the server
+it is connected to until the owner chooses another: while that one does not answer it says so,
+keeps showing what it had, and tries it again, a coordinator with workers at least every 2 s. A
+message on its way goes to the server it was written for and to no other.
+Until a connection was answered or failed since the client was last suspended, hidden, or
+without a network, a list that reads every worker `unreachable` marks none so. It keeps the
+last `workers` across its own restarts too; an empty list clears none it knows.
 
 Each endpoint numbers its chats itself, so one conversation's topic has another `id`
 on the coordinator than on a worker. A topic's `fleet_key` names its conversation alike
 on every endpoint of the fleet: the hash of its key, an endpoint's own key wrapped with
 its worker's id, or with an empty one while the worker has joined no coordinator. It then
 tells apart the worker's own agents, each sandbox's and each person's, but names no worker.
-Once a switched-to endpoint's snapshot is in, a client moves its open
-chat and its drafts to the topics with the same `fleet_key` through the kit's
-`carry` (`crates/kit/src/carry.rs`, cases in `fixtures/kit/carry.json`). A just-started
-endpoint may name a conversation only after its snapshot, in a later `topic`: the open chat
-and its draft wait for that up to 60 s, then a chat with no counterpart closes, never
-swapped for another. The kit holds such a chat's messages by `fleet_key` until a `topic` or
-snapshot names that key, since the hello's `known` kept them out of the snapshot.
+A just-started endpoint may name a conversation only after its snapshot, in a later `topic`:
+the kit holds such a chat's messages by `fleet_key` until a `topic` or snapshot names that key,
+since the hello's `known` kept them out of the snapshot. The owner's unconfirmed ones among them
+the iPhone app shows meanwhile, to put in another chat or discard.
 
 A worker's app takes everything for another worker's chat that the coordinator's app does: the
 worker passes it on through the coordinator to the one that runs the agent, which confirms it.
@@ -1566,7 +1560,9 @@ than the topic's now is not drawn, but an open card.
   A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
   `tool_detail` takes the `source`.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
-  log, as Claude Code's and omp's do: the row stands with `state` `waiting` until it is read. A row's `request`
+  log, as Claude Code's and omp's do: the row stands with `state` `waiting` until it is read. One typed to
+  Antigravity stands too, and is read once a record surely is it: of two equal ones that cannot be told apart both
+  stay, beside the record. A row's `request`
   is the `client_id` of what an app sent: the live message with it is that row's, whatever its `sources`
   say or lack, so the two never both show. Codex's own record of a message sent to its background server
   has the message's name: its row is there once the server has it. The row of any other, as of one typed
@@ -1611,7 +1607,7 @@ than the topic's now is not drawn, but an open card.
 - **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
   `{call?, allowed, by}`, `by` `owner`, `rule`, or a word to say nothing of. What the call was given is
   on its own row. Claude Code's and omp's have them; a call a rule allowed with no dialog has none. Of
-  Codex's only a refused one has: it does not record who allowed a call.
+  Codex's and Antigravity's only a refused one has: they do not record who allowed a call.
 - **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
   last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
   some rows off, no more.

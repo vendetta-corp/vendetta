@@ -2126,8 +2126,8 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let conversation: String?
 	/// The chat's conversation in its own place, which no copy of its session
 	/// elsewhere shares; every endpoint of a coordinator's fleet names it alike,
-	/// though each gives the chat its own `id`. A client that switches endpoints
-	/// finds its chats again by this, and what acts on one chat names it by
+	/// though each gives the chat its own `id`. A client finds a chat an alert names, or
+	/// one listed late, by this, and what acts on one chat names it by
 	/// this. It changes when the worker joins or leaves a coordinator. Absent
 	/// while none is bound.
 	public let fleet_key: String?
@@ -2686,7 +2686,7 @@ public struct WireWorkerAddress: Codable, Equatable, Sendable {
 	/// Set for a run's worker: its kind, whose name and mark its chats carry.
 	public let run: WireRunKind?
 	/// Its `wss://…/v1`, on the coordinator's app only; absent for a worker
-	/// with no app endpoint, which apps never fall back to.
+	/// with no app endpoint, which no app can choose.
 	public let url: String?
 	/// Whether the coordinator hears it now.
 	public let state: WireWorkerState
@@ -2812,13 +2812,13 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// waiting that is not here waits no longer. Always sent: without it a
 	/// client knows only of the messages the snapshot carries.
 	public let waiting: [WireMessageReceipt]?
-	/// Every worker of this server's coordinator, which a client connects to
-	/// directly, with the same token, while the coordinator does not answer.
+	/// Every worker of this server's coordinator, which the owner can choose
+	/// in a client to connect to instead, with the same token.
 	/// Empty from a worker with no coordinator.
 	public let workers: [WireWorkerAddress]?
 	/// The id of the worker this endpoint is, while it has a coordinator:
-	/// a client paired with it never falls back from it, and reads another
-	/// worker's chats read-only. Absent on the coordinator's app and on a
+	/// a client paired with it reads another worker's chats read-only while
+	/// the coordinator does not hear that worker. Absent on the coordinator's app and on a
 	/// worker with no coordinator.
 	public let self_worker: String?
 	/// The chat list in the order every client shows it (`list` event).

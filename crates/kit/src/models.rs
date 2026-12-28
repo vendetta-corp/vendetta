@@ -2,7 +2,7 @@
 //! `vendetta-app-wire` types as the iOS kit built them, with what both apps
 //! derive from them: previews, the lines a working agent shows, how a running
 //! turn is displayed, albums, folded responses, and origins.
-use crate::chat::{PAIRED, UNCONFIRMED};
+use crate::chat::PAIRED;
 use serde::{Deserialize, Serialize};
 use vendetta_app_wire as wire;
 use vendetta_app_wire::copies::Copies;
@@ -443,7 +443,8 @@ pub struct Message {
     pub cancellable: bool,
     pub error: Option<String>,
     /// The servers the owner's send was written to that have not answered it,
-    /// the last one last: a worker that served directly, or `chat::PAIRED`.
+    /// the last one last: `chat::PAIRED`, or a worker an earlier version of the app
+    /// moved to by itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub went_to: Vec<String>,
     /// Why the worker refused it, while `rejected`.
@@ -1080,21 +1081,22 @@ impl Message {
             && self.refusal.is_none()
     }
 
-    /// Whether Send again may run it twice: another server than `server` (the
-    /// worker serving directly now, none for the paired one) has it and never
-    /// confirmed it. Only a server it went to runs its ID once.
-    pub fn may_run_twice(&self, server: Option<&str>) -> bool {
-        let elsewhere = match self.went_to.as_slice() {
-            [] => self.error.as_deref() == Some(UNCONFIRMED) && server.is_some(),
-            _ => self.went_elsewhere(server),
-        };
-        self.delivery == Some(Delivery::Failed) && elsewhere
+    /// Whether it is the owner's and on no server as far as this device knows: on its way, or failed.
+    pub fn is_unconfirmed(&self) -> bool {
+        self.from == Sender::Owner
+            && matches!(self.delivery, Some(Delivery::Sending | Delivery::Failed))
     }
 
-    /// Whether another server than `server` was sent it, and may have it.
-    pub fn went_elsewhere(&self, server: Option<&str>) -> bool {
-        let server = server.unwrap_or(PAIRED);
-        self.went_to.iter().any(|to| to != server)
+    /// Whether Send again may run it twice: another server has it and never
+    /// confirmed it. Only a server it went to runs its ID once.
+    pub fn may_run_twice(&self) -> bool {
+        self.delivery == Some(Delivery::Failed) && self.went_elsewhere()
+    }
+
+    /// Whether another server than this chat's was sent it, and may have it: an
+    /// earlier version of the apps moved to a worker by itself.
+    pub fn went_elsewhere(&self) -> bool {
+        self.went_to.iter().any(|to| to != PAIRED)
     }
 
     /// What sending a dropped prompt again sends: its text, or a voice note's

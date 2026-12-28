@@ -44,7 +44,7 @@ struct RootView: View {
             .fullScreenCover(item: newAgentAsk) { ask in NewChatScreen(project: ask.project, draft: ask.draft).environment(model) }
             .onChange(of: model.sharesCame, initial: true) { model.openShared() }
             .onChange(of: model.coverAsked) { _, asked in if !asked { model.openSharedAfterLink() } }
-            .sheet(item: forwardAsk) { ask in ForwardSheet(draft: ask.draft).environment(model) }
+            .sheet(item: forwardAsk) { ask in ForwardSheet(draft: ask.draft, message: ask.message).environment(model) }
             .sheet(item: snoozeAsk) { SnoozeSheet(pick: $0).environment(model) }
             .fullScreenCover(item: pageViewAsk) { view in AppPageScreen(view: view).environment(model) }
             .fullScreenCover(isPresented: $previewGallery) { PreviewGallery().environment(model) }
@@ -465,17 +465,6 @@ struct ConnectionBanner: View {
         switch model.link {
         case .online:
             VStack(spacing: 0) {
-                // The coordinator is not answering: a worker serves directly, until it is back.
-                if let direct = model.direct {
-                    Button {
-                        model.toast = .init(
-                            text: "Your coordinator isn't answering, so this iPhone talks to \(direct.name) directly. "
-                                + "It moves back once the coordinator answers.", isWarning: true)
-                    } label: {
-                        banner("Direct to \(direct.name)", icon: "server.rack")
-                    }
-                    .buttonStyle(.plain)
-                }
                 // An install replaced the worker's binary while it ran: it asks for a restart.
                 if model.workerOutdated {
                     Button {

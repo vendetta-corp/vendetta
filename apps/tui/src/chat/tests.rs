@@ -528,12 +528,10 @@ fn the_link_says_hello_inflates_frames_and_carries_requests() {
     let session = Session::start(
         Settings {
             url: format!("ws://127.0.0.1:{port}/v1"),
-            local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
             device: String::new(),
             keep: false,
-            timers: Default::default(),
             live_diffs: true,
             host: None,
         },
@@ -619,11 +617,9 @@ fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
         let _ = finished.recv_timeout(std::time::Duration::from_secs(20));
         (pair, hello)
     });
-    let local = format!("ws://127.0.0.1:{port}/v1");
     let session = Session::start(
         Settings {
-            url: local.clone(),
-            local: Some(local),
+            url: format!("ws://127.0.0.1:{port}/v1"),
             own_worker: Some("w1".into()),
             credentials: Credentials::Pair {
                 code: "ABCDE".into(),
@@ -631,10 +627,6 @@ fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
             },
             device: String::new(),
             keep: false,
-            timers: vendetta_kit::connect::Timers {
-                fallback_ms: 10,
-                retry_ms: 10,
-            },
             live_diffs: true,
             host: None,
         },
@@ -660,7 +652,6 @@ fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
         .clone()
         .expect("the endpoints were reported");
     assert_eq!(endpoints.paired_worker(), Some("w1"));
-    assert!(model.direct().is_none());
     let mut topic = model.topic("t1").unwrap().clone();
     topic.worker = Some(vendetta_app_wire::TopicWorker {
         id: "w2".into(),
@@ -681,109 +672,67 @@ fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
     );
 }
 
+/// A coordinator that is down, with a worker the app could reach.
 #[test]
-fn a_coordinator_pairing_falls_back_to_a_worker_and_returns_once_it_answers() {
+fn a_server_out_of_reach_is_waited_for_and_no_other_is_tried() {
     let coordinator = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let worker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let coordinator_port = coordinator.local_addr().unwrap().port();
+    let port = coordinator.local_addr().unwrap().port();
     let worker_url = format!("ws://127.0.0.1:{}/v1", worker.local_addr().unwrap().port());
-    let (worker_served, served) = std::sync::mpsc::channel::<()>();
     let fleet = json!({"workers": [
         {"id": "w1", "name": "box", "os": "linux", "url": worker_url, "state": "linked"},
     ]});
-    let coordinator = std::thread::spawn(move || {
-        let (stream, _) = coordinator.accept().unwrap();
-        let mut socket = tungstenite::accept(stream).unwrap();
-        read_json(&mut socket);
-        socket
-            .send(tungstenite::Message::text(snapshot_with(fleet)))
-            .unwrap();
-        drop(socket);
-        // Down until the worker has served: each connection closes at once.
-        coordinator.set_nonblocking(true).unwrap();
-        loop {
-            if let Ok((stream, _)) = coordinator.accept() {
-                drop(stream);
-            }
-            if served.try_recv().is_ok() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        coordinator.set_nonblocking(false).unwrap();
-        // Back: the retry's trial, then the link itself, which reads it whole.
-        let mut hellos = Vec::new();
-        for _ in 0..2 {
-            let (stream, _) = coordinator.accept().unwrap();
-            stream.set_nonblocking(false).unwrap();
-            let mut socket = tungstenite::accept(stream).unwrap();
-            hellos.push(read_json(&mut socket));
+    let server = std::thread::spawn(move || {
+        let serve = |fleet: &Value| {
+            let mut socket = tungstenite::accept(coordinator.accept().unwrap().0).unwrap();
+            let hello = read_json(&mut socket);
             socket
-                .send(tungstenite::Message::text(snapshot_with(json!({}))))
+                .send(tungstenite::Message::text(snapshot_with(fleet.clone())))
                 .unwrap();
-            if hellos.len() == 2 {
-                let _ = socket.read();
-            }
+            (hello, socket)
+        };
+        drop(serve(&fleet));
+        // Down: each connection closes at once.
+        for _ in 0..3 {
+            drop(coordinator.accept().unwrap());
         }
-        hellos
-    });
-    let worker = std::thread::spawn(move || {
-        let (stream, _) = worker.accept().unwrap();
-        let mut socket = tungstenite::accept(stream).unwrap();
-        let hello = read_json(&mut socket);
-        socket
-            .send(tungstenite::Message::text(snapshot_with(
-                json!({"self_worker": "w1"}),
-            )))
-            .unwrap();
-        worker_served.send(()).unwrap();
-        // Held until the link leaves for the coordinator.
+        let (hello, mut socket) = serve(&fleet);
         let _ = socket.read();
         hello
     });
     let session = Session::start(
         Settings {
-            url: format!("ws://127.0.0.1:{coordinator_port}/v1"),
-            local: None,
+            url: format!("ws://127.0.0.1:{port}/v1"),
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
             device: String::new(),
             keep: false,
-            timers: vendetta_kit::connect::Timers {
-                fallback_ms: 100,
-                retry_ms: 300,
-            },
             live_diffs: true,
             host: None,
         },
         None,
     );
-    let mut directs = Vec::new();
+    session.resume.lock().unwrap().epoch = "a".into();
+    let mut waits = Vec::new();
     let mut snapshots = 0;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while snapshots < 3 && std::time::Instant::now() < deadline {
+    while snapshots < 2 {
         match session
             .incoming
-            .recv_timeout(std::time::Duration::from_millis(200))
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the server comes back")
         {
-            Ok(Incoming::Endpoint(reach)) => {
-                let direct = reach.0.direct().map(|w| w.id);
-                if directs.last() != Some(&direct) {
-                    directs.push(direct);
-                }
-            }
-            Ok(Incoming::Frame(frame)) if frame["type"] == "snapshot" => snapshots += 1,
+            Incoming::Link(Link::Waiting(seconds)) => waits.push(seconds),
+            Incoming::Frame(frame) if frame["type"] == "snapshot" => snapshots += 1,
             _ => {}
         }
     }
     drop(session);
-    assert_eq!(snapshots, 3, "coordinator, worker, coordinator again");
-    assert_eq!(directs, [None, Some("w1".to_owned()), None]);
-    assert_eq!(worker.join().unwrap()["token"], "secret");
-    let hellos = coordinator.join().unwrap();
-    assert_eq!(hellos.len(), 2);
-    // Back on the coordinator, it reads the whole state again.
-    assert_eq!(hellos[1]["cursor"], "0");
+    // Back, it reads on from where it was.
+    assert_eq!(server.join().unwrap()["epoch"], "a");
+    assert_eq!(waits.len(), 4);
+    assert!(waits.iter().all(|wait| *wait <= 2.0), "{waits:?}");
+    worker.set_nonblocking(true).unwrap();
+    assert!(worker.accept().is_err(), "it connected to the worker");
 }
 
 #[test]
@@ -2034,7 +1983,7 @@ fn own_messages_offer_send_now_cancel_send_again_and_discard() {
     assert_eq!(labels(&waiting, false), ["Cancel · it is never sent"]);
     let failed = own(Delivery::Failed, json!({}));
     assert_eq!(labels(&failed, false), ["Send again", "Discard"]);
-    // Unconfirmed by the worker that served then: this server may run it twice.
+    // Unconfirmed by another server, as a version that switched left it: this one may run it twice.
     let mut elsewhere = failed.clone();
     elsewhere.error = Some(vendetta_kit::chat::UNCONFIRMED.into());
     assert_eq!(labels(&elsewhere, false), ["Send again", "Discard"]);
@@ -2217,12 +2166,10 @@ fn a_chat_asked_for_while_the_link_is_planned_still_opens() {
     sender
         .send(Plan::Ready(Box::new(Settings {
             url: "ws://127.0.0.1:9/v1".into(),
-            local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
             device: String::new(),
             keep: false,
-            timers: Default::default(),
             live_diffs: true,
             host: None,
         })))
@@ -2333,12 +2280,10 @@ fn linked(view: &mut ChatView, until: impl Fn(&Value) -> bool) -> Vec<Value> {
     sender
         .send(Plan::Ready(Box::new(Settings {
             url,
-            local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
             device: String::new(),
             keep: false,
-            timers: Default::default(),
             live_diffs: true,
             host: view.host.clone(),
         })))
@@ -3342,8 +3287,7 @@ fn a_chat_of_a_worker_out_of_reach_is_read_only() {
                 "on": {"action": "pin"}},
         ]}),
     ));
-    let mut endpoints =
-        vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1", Default::default());
+    let mut endpoints = vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1");
     endpoints.serving(Some("w1"));
     let listed = |id: &str, name: &str, state| vendetta_kit::connect::Worker {
         id: id.into(),
@@ -3355,9 +3299,8 @@ fn a_chat_of_a_worker_out_of_reach_is_read_only() {
         listed("w1", "box", vendetta_app_wire::WorkerState::Linked),
         listed("w2", "pi", vendetta_app_wire::WorkerState::Unreachable),
     ]);
-    view.model.apply(Incoming::Endpoint(Box::new(session::Reach(
-        endpoints.clone(),
-    ))));
+    view.model
+        .apply(Incoming::Endpoint(Box::new(endpoints.clone())));
     view.model.chat.state.topics.get_mut("t1").unwrap().worker =
         Some(vendetta_app_wire::TopicWorker {
             id: "w2".into(),
@@ -4032,12 +3975,10 @@ fn show_live_diffs_false_hides_cards_and_tells_server_in_hello() {
     let session = Session::start(
         Settings {
             url: format!("ws://127.0.0.1:{port}/v1"),
-            local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
             device: String::new(),
             keep: false,
-            timers: Default::default(),
             live_diffs: false,
             host: None,
         },
