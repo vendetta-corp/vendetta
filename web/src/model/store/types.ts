@@ -11,7 +11,7 @@ import { uploads as uploaded } from "../upload";
 
 export const FETCH_PREFIX = "fetch:";
 /** What a request without a reply says, and how long a fetch waits (the kit's `requests`). */
-export const REQUESTS = JSON.parse(kit.requestWords()) as { offline: string; timedOut: string; dropped: string; againOnce: string; fetchTimeoutMs: number };
+export const REQUESTS = JSON.parse(kit.requestWords()) as { offline: string; timedOut: string; dropped: string; againOnce: string; againTwice: string; fetchTimeoutMs: number };
 
 /** How long, in seconds, what stops or starts an agent is waited for: past what the server gives
  *  it, as a sandbox that starts for one takes minutes. */
@@ -260,9 +260,6 @@ export const PAGE_SEND_DROPPED = "The connection dropped before Vendetta replied
 
 /** Why a failed send of a page's marks does not go again from its chat. */
 export const PAGE_MARKS_AGAIN = "Send the marks again from their page.";
-
-/** What Vendetta did with a send once it passed it on: what kept it to send again goes. */
-export const PASSED_ON = new Set(["delivered", "accepted", "rejected"]);
 
 export type Listener = () => void;
 

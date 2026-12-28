@@ -31,7 +31,7 @@ import { SharingSlice } from "./slices/sharing";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { Speaker, VoiceMode } from "./speech";
 import { type Place, here, placeHere, pushesOn, visiting } from "./servers";
-import { BlobCache, type FirstSent, credentials, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
+import { BlobCache, credentials, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { VideoUploads } from "./upload";
 import { type TransportModule, VoiceCall } from "./voice/call";

@@ -410,7 +410,11 @@ impl Chat {
     /// Notes that a send is written to the server, the only one that knows its
     /// ID. One that waited for its link may read as not confirmed by then.
     pub fn went_to(&mut self, client_id: &str, now_ms: i64) {
-        let device = self.state.device.clone();
+        self.went_from(client_id, now_ms, self.state.device.clone());
+    }
+
+    /// The same of one an earlier run wrote, as the `device` it was then.
+    pub fn went_from(&mut self, client_id: &str, now_ms: i64, device: Option<String>) {
         self.update_local(client_id, |m| {
             m.stop_waiting();
             m.due = false;

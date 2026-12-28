@@ -69,6 +69,9 @@ export function wentTo(state: ChatState, clientId: string): ChatState {
 /** Whether this browser keeps a message still, to send again at each connection: it is not seen to have arrived. */
 export const keeps = (state: ChatState, clientId: string): boolean => engineOf(state).keeps(clientId);
 
+/** Whether Send again may run a message twice. */
+export const mayRunTwice = (state: ChatState, clientId: string): boolean => engineOf(state).mayRunTwice(clientId);
+
 /** How long ago a message was first written, for its `send`'s `ago_ms`; undefined for one that goes for the first time. */
 export const ago = (state: ChatState, clientId: string): number | undefined => engineOf(state).ago(clientId, Date.now());
 

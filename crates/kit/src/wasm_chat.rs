@@ -668,6 +668,13 @@ impl WebChatEngine {
         self.chat.keeps(client_id)
     }
 
+    /// Whether Send again may run a message twice (`Message::may_run_twice`).
+    #[wasm_bindgen(js_name = mayRunTwice)]
+    pub fn may_run_twice(&self, client_id: &str) -> bool {
+        let message = self.chat.find_send(client_id);
+        message.is_some_and(|m| m.may_run_twice())
+    }
+
     /// How long ago a message was first written, for its `send` (`Chat::ago`).
     pub fn ago(&self, client_id: &str, now_ms: f64) -> Option<f64> {
         self.chat

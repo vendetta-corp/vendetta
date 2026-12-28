@@ -1127,24 +1127,16 @@ describe("the owner's sends", () => {
     await vi.waitFor(() => expect(sends(checked)).toHaveLength(1));
   });
 
-  it("read as not confirmed when the write failed", async () => {
-    const { store } = sending("unconfirmed");
-    const clientId = store.send("Hi", "t1")!;
-    await settled();
-    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
-    expect(UNCONFIRMED).toBe("Not confirmed");
-  });
-
-  it("go again under their own ID when sent again, so Vendetta runs one at most once", async () => {
+  it("wait for the next connection when the write failed, as the server may have them", async () => {
     const { store, checked } = sending("unconfirmed");
     const clientId = store.send("Hi", "t1")!;
     await settled();
-    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), "written") } });
-    await store.resend(mine(store, clientId));
+    expect(mine(store, clientId)).toMatchObject({ delivery: "sending" });
+    expect(mine(store, clientId).error).toBeUndefined();
+    back(store, checked);
     await settled();
-    expect(checked.map((frame) => frame.client_id)).toEqual([clientId, clientId]);
+    expect(sends(checked).map((frame) => frame.client_id)).toEqual([clientId, clientId]);
     expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toHaveLength(1);
-    expect(mine(store, clientId).delivery).toBe("sending");
   });
 
   const link = (store: AppStore, kind: "online" | "connecting") => (store as unknown as { linkChanged: (s: { kind: string }) => void }).linkChanged({ kind });
@@ -1157,58 +1149,81 @@ describe("the owner's sends", () => {
     receive(store, { type: "message", seq: 2, message: { id, topic: "t1", from: "owner", ts: 1, kind: blobs.length ? "image" : "text", text: "Hi", format: "plain", client_id: clientId, blobs } });
   };
 
-  it("go again once, under their own ID, when their connection drops unanswered, and read Not confirmed only when that goes unanswered too", async () => {
+  /** The server answers after a dropped connection, with what `checked` hears. */
+  const again = async (store: AppStore) => {
+    link(store, "connecting");
+    link(store, "online");
+    receive(store, { ...snapshot, seq: (store.state.seq ?? 1) + 1, features: { ...snapshot.features, send_age: true } });
+    await settled();
+    await settled();
+  };
+
+  it("go again at each connection, with their files and how long ago they went, until their outcome is known", async () => {
     const { store, checked } = sending("written");
     const clientId = store.send("Hi", "t1", undefined, [photo()])!;
     await settled();
-    link(store, "connecting");
-    // It waits as sending for the next connection.
-    expect(mine(store, clientId).delivery).toBe("sending");
-    link(store, "online");
-    await settled();
-    expect(sends(checked).map((frame) => frame.client_id)).toEqual([clientId, clientId]);
-    expect(sends(checked)[1].attachments).toEqual(sends(checked)[0].attachments);
-    link(store, "connecting");
-    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
-    link(store, "online");
-    await settled();
-    expect(sends(checked)).toHaveLength(2);
+    expect(sends(checked)[0].ago_ms).toBeUndefined();
+    for (const times of [2, 3]) {
+      await again(store);
+      expect(sends(checked)).toHaveLength(times);
+      expect(mine(store, clientId).delivery).toBe("sending");
+    }
+    expect(new Set(sends(checked).map((frame) => frame.client_id))).toEqual(new Set([clientId]));
+    expect(sends(checked)[2]).toMatchObject({ attachments: sends(checked)[0].attachments, ago_ms: expect.any(Number) });
+    // The server has it, and may lose it still.
+    took(store, clientId, "m1", [{ id: "b1", mime: "image/png", size: 1 }]);
+    await again(store);
+    expect(sends(checked)).toHaveLength(4);
+    expect(removedBlobs).not.toContain(`local-${clientId}-0`);
+    receive(store, { type: "sent", client_id: clientId, id: "m1", outcome: "accepted" });
+    expect(removedBlobs).toContain(`local-${clientId}-0`);
+    await again(store);
+    expect(sends(checked)).toHaveLength(4);
+    expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toHaveLength(1);
   });
 
-  it("stay not confirmed when sent again while offline, as the first may have run", async () => {
-    const { store } = sending("unconfirmed");
+  it("read as not confirmed when the server says they may have arrived, and go as new at the owner's word", async () => {
+    const { store, checked } = sending("written");
     const clientId = store.send("Hi", "t1")!;
     await settled();
-    Object.assign(store, { session: { send: () => false, sendChecked: async () => "notSent" } });
+    await again(store);
+    receive(store, { type: "send_failed", client_id: clientId, unsure: true, message: "It may have arrived." });
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    expect(UNCONFIRMED).toBe("Not confirmed");
+    await again(store);
+    expect(sends(checked)).toHaveLength(2);
     await store.resend(mine(store, clientId));
     await settled();
-    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    expect(sends(checked)).toHaveLength(3);
+    expect(sends(checked)[2]).toMatchObject({ client_id: clientId, text: "Hi" });
+    expect(sends(checked)[2].ago_ms).toBeUndefined();
   });
 
-  it("from a page are unknown to it when nothing confirmed them, and stay in the chat", async () => {
-    const { store } = sending("unconfirmed");
-    expect(await store.sendPageMarks("t1", "Fix these", [], [])).toMatchObject({ kind: "uncertain" });
-    expect(store.state.messages.t1.at(-1)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
-  });
-
-  it("go no more once Vendetta answered, sent or refused", async () => {
+  it("from a page are unknown to it when nothing confirmed them, and go on by themselves", async () => {
     const { store, checked } = sending("written");
-    const taken = store.send("Hi", "t1")!;
+    const heard = store.sendPageMarks("t1", "Fix these", [], []);
+    await settled();
+    link(store, "connecting");
+    expect(await heard).toMatchObject({ kind: "uncertain" });
+    await again(store);
+    expect(sends(checked)).toHaveLength(2);
+    expect(sends(checked)[1]).toMatchObject({ client_id: sends(checked)[0].client_id, page_marks: [] });
+  });
+
+  it("go no more once refused", async () => {
+    const { store, checked } = sending("written");
     const refused = store.send("Hello", "t1")!;
     await settled();
-    receive(store, { type: "sent", client_id: taken, id: "m1" });
     receive(store, { type: "send_failed", client_id: refused, message: "No" });
-    link(store, "connecting");
-    link(store, "online");
-    await settled();
-    expect(sends(checked)).toHaveLength(2);
+    await again(store);
+    expect(sends(checked)).toHaveLength(1);
   });
 
   it("send a failed one with attachments again under its own ID, with the same attachments", async () => {
-    const { store, checked } = sending("unconfirmed");
+    const { store, checked } = sending("written");
     const clientId = store.send("Hi", "t1", undefined, [photo()])!;
     await settled();
-    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), "written") } });
+    receive(store, { type: "send_failed", client_id: clientId, message: "Try again" });
     await store.resend(mine(store, clientId));
     await settled();
     expect(sends(checked).map((frame) => frame.client_id)).toEqual([clientId, clientId]);
@@ -1216,20 +1231,19 @@ describe("the owner's sends", () => {
     expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toHaveLength(1);
   });
 
-  /** The owner's Send again of a clip its server never confirmed, its upload ending as `uploaded` is called. */
+  /** The owner's Send again of a clip its server refused, its upload ending as `uploaded` is called. */
   async function clipAgain() {
-    const { store, checked } = sending("unconfirmed");
+    const { store, checked } = sending("written");
     let uploaded = () => {};
     const upload = vi.spyOn(store.videoUploads, "upload").mockResolvedValue();
     const clientId = store.send("Hi", "t1", undefined, [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }])!;
     await settled();
     await settled();
     expect(sends(checked)).toHaveLength(1);
-    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    receive(store, { type: "send_failed", client_id: clientId, message: "Try again" });
     upload.mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
-    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), "written") } });
     const again = async () => {
-      await store.resend(mine(store, clientId));
+      void store.resend(mine(store, clientId));
       await settled();
       expect(store.uploading.has(clientId)).toBe(true);
     };
@@ -1241,23 +1255,14 @@ describe("the owner's sends", () => {
     return { store, checked, clientId, again, ends };
   }
 
-  it("wait for the owner when a file sent again outlasts the day", async () => {
-    const { store, checked, clientId, again, ends } = await clipAgain();
-    await again();
-    store.firstSent.get(clientId)!.at! -= 24 * 60 * 60 * 1000;
-    await ends();
-    expect(sends(checked)).toHaveLength(1);
-    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
-  });
-
-  it("go no more once the chat shows them taken as their file goes up again, unless a restart lost them", async () => {
-    for (const lost of [false, true]) {
+  it("go no more once their outcome is known as their file goes up again", async () => {
+    for (const ended of [false, true]) {
       const { store, checked, clientId, again, ends } = await clipAgain();
       await again();
       took(store, clientId, "m1");
-      if (lost) receive(store, { type: "lost", seq: 3, sends: [{ client_id: clientId, id: "m1", topic: "t1" }] });
+      if (ended) receive(store, { type: "outcome", seq: 3, topic: "t1", id: "m1", outcome: "accepted" });
       await ends();
-      expect(sends(checked)).toHaveLength(lost ? 2 : 1);
+      expect(sends(checked)).toHaveLength(ended ? 1 : 2);
       expect(mine(store, clientId).delivery).not.toBe("failed");
     }
   });
@@ -1324,19 +1329,6 @@ describe("the owner's sends", () => {
     expect(sends(checked)).toMatchObject([{ topic: "t2", reply_to: "700", reply_entry: "5500" }]);
   });
 
-  it("taken as their file goes up again go no more, and offer no Send again, when their chat is set aside", async () => {
-    const { store, checked, clientId, again, ends } = await clipAgain();
-    const { leaves, back } = chatAway(store);
-    await again();
-    receive(store, { type: "sent", client_id: clientId, id: "m1" });
-    leaves();
-    await ends();
-    expect(sends(checked)).toHaveLength(1);
-    back();
-    expect(store.state.messages.t2).toMatchObject([{ id: "m1", clientId }]);
-    expect(["failed", "sending"]).not.toContain(store.state.messages.t2[0].delivery);
-  });
-
   it("upload under IDs made from their client ID, so sending again finds what Vendetta holds", async () => {
     const store = newStore();
     const upload = vi.spyOn(store.videoUploads, "upload").mockResolvedValue();
@@ -1347,78 +1339,44 @@ describe("the owner's sends", () => {
     expect(video).toMatchObject({ upload: "c1-1" });
   });
 
-  it("keep their attachments until Vendetta passes them on", async () => {
-    const { store } = sending("written");
-    const clientId = store.send("Hi", "t1", undefined, [photo()])!;
-    await settled();
-    took(store, clientId, "m1", [{ id: "b1", mime: "image/png", size: 1 }]);
-    expect(removedBlobs).not.toContain(`local-${clientId}-0`);
-    receive(store, { type: "delivered", seq: 3, id: "m1" });
-    expect(removedBlobs).toContain(`local-${clientId}-0`);
-  });
-
-  it("lost in a restart, go again once per lost frame, under their own ID and with their attachments", async () => {
+  it("lost in a restart, go again on the same connection with their attachments, and show once", async () => {
     const { store, checked } = sending("written");
     const clientId = store.send("Hi", "t1", undefined, [photo()])!;
     await settled();
     took(store, clientId, "m1", [{ id: "b1", mime: "image/png", size: 1 }]);
-    const lost = { type: "lost", sends: [{ client_id: clientId, id: "m1", topic: "t1" }, { client_id: clientId, id: "m1", topic: "t1" }] };
-    receive(store, lost);
+    receive(store, { type: "delivered", seq: 3, id: "m1" });
+    receive(store, { type: "lost", sends: [{ client_id: clientId, id: "m1", topic: "t1" }] });
+    await settled();
     await settled();
     expect(sends(checked).map((frame) => frame.client_id)).toEqual([clientId, clientId]);
     expect(sends(checked)[1].attachments).toEqual(sends(checked)[0].attachments);
-    // The stale copy went: the one going again stands in its place.
-    expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toMatchObject([{ delivery: "sending" }]);
-    // Said again before it arrived, it is already on its way.
-    receive(store, lost);
-    await settled();
-    expect(sends(checked)).toHaveLength(2);
-    took(store, clientId, "m2");
-    // On the next connection, still lost, it goes once more.
-    receive(store, { ...lost, sends: [{ client_id: clientId, id: "m2", topic: "t1" }] });
-    await settled();
-    expect(sends(checked)).toHaveLength(3);
+    receive(store, { type: "message", seq: 4, message: { id: "m2", topic: "t1", from: "owner", ts: 1, kind: "text", text: "Hi", format: "plain", client_id: clientId, outcome: "accepted" } });
+    expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toMatchObject([{ id: "m2" }]);
   });
 
-  it("lost in a restart with attachments no longer held, read as not sent, said once per page load", async () => {
+  it("lost in a restart with attachments no longer held, read as not sent", async () => {
     const { store, checked } = sending("written");
-    // Nor does the server give them back.
-    Object.assign(store, { link: { kind: "waiting" } });
-    const toasts: string[] = [];
-    store.showToast = (text: string) => void toasts.push(text);
     const clientId = store.send("Hi", "t1", undefined, [photo()])!;
     await settled();
     took(store, clientId, "m1", [{ id: "b1", mime: "image/png", size: 1 }]);
-    receive(store, { type: "delivered", seq: 3, id: "m1" });
-    const lost = { type: "lost", sends: [{ client_id: clientId, id: "m1", topic: "t1" }] };
-    receive(store, lost);
+    store.localUploads.clear();
+    vi.spyOn(store, "savedAttachments").mockResolvedValue(undefined);
+    receive(store, { type: "lost", sends: [{ client_id: clientId, id: "m1", topic: "t1" }] });
     await settled();
     await settled();
     expect(sends(checked)).toHaveLength(1);
-    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: "Not sent" });
-    expect(toasts).toEqual(["Vendetta restarted before your message reached its agent. Its attachments are no longer in this browser."]);
-    // Vendetta says it again on the next connection: nothing more is said or sent.
-    receive(store, lost);
-    await settled();
-    await settled();
-    expect(toasts).toHaveLength(1);
-    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId).delivery).toBe("failed");
   });
 
-  it("send a failed page-marks send again only from its page", async () => {
+  it("send a refused page-marks send again as it was", async () => {
     const { store, checked } = sending("written");
-    const toasts: string[] = [];
-    store.showToast = (text: string) => void toasts.push(text);
-    void store.sendPageMarks("t1", "Look", [], [{ number: 1, plugin: "diff", page: "p", item: "i", note: "Here" }]);
+    const marks = [{ number: 1, plugin: "diff", page: "p", item: "i", note: "Here" }];
+    void store.sendPageMarks("t1", "Look", [{ page: "p" } as never], marks);
     await settled();
-    // Unanswered twice, it reads Not confirmed.
-    for (const kind of ["connecting", "online", "connecting"] as const) link(store, kind);
-    await settled();
-    const failed = store.state.messages.t1.find((m) => m.pageMarks?.length)!;
-    expect(failed.delivery).toBe("failed");
-    await store.resend(failed);
-    expect(toasts).toEqual(["Send the marks again from their page."]);
-    expect(sends(checked)).toHaveLength(2);
+    const { client_id: id } = sends(checked)[0];
+    expect(store.state.messages.t1.find((m) => m.clientId === id)?.pageMarks).toHaveLength(1);
+    await again(store);
+    expect(sends(checked)[1].page_marks).toEqual([{ page: "p" }]);
   });
 
   it("wait without a session", async () => {

@@ -353,6 +353,37 @@ fn a_reply_finds_the_message_by_its_entry_when_another_server_numbered_it() {
     assert_eq!(next_of(&mut socket, "send_failed")["client_id"], "four");
 }
 
+/// A send that comes again is answered with what became of it, or, from before what the server
+/// knows, that it may have arrived; the owner's own word runs it.
+#[test]
+fn a_send_again_hears_its_outcome_or_that_it_may_have_arrived() {
+    let fixture = fixture();
+    let (mut socket, _, _) = pair(&fixture);
+    let send = |id: &str, ago: Value| json!({"type": "send", "client_id": id, "topic": null, "text": "Hi", "ago_ms": ago});
+    let first = sent_as(&mut socket, send("one", Value::Null));
+    fixture
+        .hub
+        .lock()
+        .send_ended(&first, wire::Outcome::Accepted);
+    write(&mut socket, send("one", json!(5)));
+    let again = next_of(&mut socket, "sent");
+    assert_eq!(
+        (&again["id"], &again["outcome"]),
+        (&json!(first), &json!("accepted"))
+    );
+    let waiting = fixture.hub.lock().incoming.len();
+    // Before this device was paired.
+    write(&mut socket, send("two", json!(60 * 60 * 1000)));
+    let unsure = next_of(&mut socket, "send_failed");
+    assert_eq!(
+        (&unsure["client_id"], &unsure["unsure"]),
+        (&json!("two"), &json!(true))
+    );
+    assert_eq!(fixture.hub.lock().incoming.len(), waiting, "it ran nothing");
+    sent_as(&mut socket, send("two", Value::Null));
+    assert_eq!(fixture.hub.lock().incoming.len(), waiting + 1);
+}
+
 /// What a send asks of the worker is asked on its device's connection, whose
 /// other frames, and watch, wait for it.
 #[test]

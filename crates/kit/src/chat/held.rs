@@ -59,6 +59,7 @@ impl Message {
     /// What this device keeps of `held` goes on in the server's copy of it.
     pub(super) fn keep_as(&mut self, held: &Message) {
         self.unsent.clone_from(&held.unsent);
+        self.device.clone_from(&held.device);
         (self.first_ms, self.due) = (held.first_ms, held.due);
         self.let_go();
     }
@@ -173,9 +174,12 @@ impl Chat {
     }
 
     /// The server can't be reached: the message waits. False for one not kept by [`Self::keep_send`],
-    /// or already written.
+    /// or already written, which goes again once it can.
     pub fn hold(&mut self, client_id: &str) -> bool {
         if !self.find_send(client_id).is_some_and(Message::is_unsent) {
+            if self.keeps(client_id) {
+                self.update_local(client_id, |m| m.due = true);
+            }
             return false;
         }
         self.update_local(client_id, |m| m.wait(AWAY));

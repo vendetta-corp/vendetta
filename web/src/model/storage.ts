@@ -2,8 +2,6 @@
 // and unsent things; and narrated audio, for all of them.
 import { type UseStore, clear, createStore, del, delMany, entries, get, keys, set, setMany, update } from "idb-keyval";
 import { type ChatState, STATE_VERSION, sameMeta, saveChat, saveMeta, tryRestoreState } from "../kit/chatState";
-import type { MentionRef } from "../kit/mentions";
-import type { Message } from "../kit/models";
 import type { KeptVoice } from "../kit/voice";
 import { keeping, refuse, unneeded } from "./local";
 import { openStore } from "./servers";

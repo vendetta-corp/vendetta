@@ -897,7 +897,10 @@ fn a_send_from_before_what_the_ledger_knows_may_have_arrived() {
         sent(&mut state, "first");
         let paired = now - 48 * hour;
         assert!(!state.may_have_arrived(paired, 30 * hour), "it forgot none");
-        assert!(state.may_have_arrived(now - hour, 2 * hour), "an earlier pairing's");
+        assert!(
+            state.may_have_arrived(now - hour, 2 * hour),
+            "an earlier pairing's"
+        );
         // Its outcome goes with every later answer.
         state.send_ended("first", wire::Outcome::Accepted);
         sent(&mut state, "second");
@@ -917,7 +920,10 @@ fn a_send_from_before_what_the_ledger_knows_may_have_arrived() {
     }
     drop(hub);
     let hub = Hub::open(directory.path().to_path_buf()).unwrap();
-    assert!(hub.lock().may_have_arrived(0, 25 * hour), "a restart knows it too");
+    assert!(
+        hub.lock().may_have_arrived(0, 25 * hour),
+        "a restart knows it too"
+    );
 }
 
 #[test]

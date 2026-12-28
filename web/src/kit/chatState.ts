@@ -36,6 +36,7 @@ export {
   failUnconfirmed,
   keeps,
   loadSend,
+  mayRunTwice,
   saveSend,
   find,
   findLocal,
