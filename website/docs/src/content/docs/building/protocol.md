@@ -2917,7 +2917,10 @@ A worker is told the records of the chats it has or had, before anything else on
 `store: "homes"`. What waits there for a chat that lives elsewhere is given to nobody; to write to it, or to resume it, is
 refused `chat_moved`, and its managers hear nothing of it from there. A worker just started or linked may not have heard yet:
 messages it took before then, and scheduled runs that go on with a conversation, wait for the coordinator's word, a minute at
-most (`coordinator_status`'s `awaits_homes_ms`). What a worker fetched is removed once the chat lives there, or moves there no
+most (`coordinator_status`'s `awaits_homes_ms`). A worker told of no record, or of a lower term, for a chat it knows to live
+elsewhere keeps what it knows: the coordinator lost its file or has an older one. Moving the chat again, and back, brings it
+home, once the term is past the one that worker knows. A worker that can't read its copy at a start gives and starts nothing
+until it is told. What a worker fetched is removed once the chat lives there, or moves there no
 more.
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
