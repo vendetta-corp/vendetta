@@ -573,8 +573,8 @@ impl Chat {
 
     /// Asks for the messages of a gap in chat `k` down to `boundary`.
     pub(super) fn fill_gap(&mut self, k: &str, boundary: u64) -> Vec<Effect> {
-        // What this app draws from the log lacks nothing.
-        if self.state.fetching.contains(k) || self.logged(Some(k)).is_some() {
+        // What is drawn from the log lacks nothing.
+        if self.state.fetching.contains(k) || !self.draws_messages(k) {
             return vec![];
         }
         let Some(before) = self.gap_end(k, boundary) else {
@@ -747,11 +747,14 @@ impl Chat {
                         .fleet_key
                         .as_deref()
                         .and_then(|fleet_key| self.claim(fleet_key));
-                    let is_logged = topic.log.is_some();
+                    let was_logged = !self.draws_messages(&k);
                     self.switches(&topic);
                     self.state.topics.insert(topic.id.clone(), topic);
                     // Drawn from its messages again: what was missing among them is wanted.
-                    let unlogged = !is_logged && self.logged.remove(&k).is_some();
+                    let unlogged = was_logged && self.draws_messages(&k);
+                    if unlogged {
+                        self.logged.remove(&k);
+                    }
                     if let Some((held, unnamed)) = held {
                         self.joins(&k, unnamed);
                         self.upsert_all(retopic(held, &k).collect());

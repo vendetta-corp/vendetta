@@ -4,7 +4,8 @@
 use super::plugin::*;
 use super::sandbox::harnesses;
 use super::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use vendetta_kit::log::LogBook;
 
 /// A chat of the stand-in's.
 #[derive(Clone)]
@@ -27,6 +28,13 @@ struct Turn {
     text: String,
     ts_ms: i64,
     key: u64,
+}
+
+impl Turn {
+    /// What the message log calls its row.
+    fn source(&self) -> String {
+        format!("s{}", self.key)
+    }
 }
 
 const WORKER: &str = "ffeeddccbbaa9988";
@@ -86,7 +94,7 @@ impl Chat {
             .map(|turn| {
                 json!({"id": format!("reply-{}", turn.key), "text": turn.text,
                        "schedule_run": null,
-                       "record": {"ts_ms": turn.ts_ms, "key": turn.key}})
+                       "record": {"ts_ms": turn.ts_ms, "key": turn.key, "source": turn.source()}})
             })
             .collect()
     }
@@ -100,6 +108,19 @@ impl Chat {
             ts_ms: crate::app_devices::now_ms().max(last + 1),
             key: self.turns.len() as u64,
         });
+    }
+
+    /// Its name in the message log.
+    fn log_chat(&self) -> String {
+        format!("log-{}", self.number)
+    }
+
+    /// The row of its `at`th message, the `rev`th the log took.
+    fn row(&self, at: usize, rev: usize) -> Value {
+        let turn = &self.turns[at];
+        json!({"chat": self.log_chat(), "key": at + 1, "n": at + 1, "rev": rev,
+               "kind": if turn.owner { "message" } else { "reply" }, "at_ms": turn.ts_ms,
+               "text": turn.text, "source": turn.source()})
     }
 
     fn fleet_key(&self) -> String {
@@ -156,6 +177,88 @@ struct Fleet {
     keeps_none: bool,
     /// `WORKER`'s link is down: no list has its chats.
     away: bool,
+    log: MessageLog,
+}
+
+/// The stand-in's message log.
+#[derive(Default)]
+struct MessageLog {
+    /// The chats it keeps; with none there is no log.
+    keeps: BTreeSet<usize>,
+    /// It can't be read.
+    fails: bool,
+    /// Its rows in the order it took them: the chat, and which of its messages.
+    rows: Vec<(usize, usize)>,
+    taken: BTreeMap<usize, usize>,
+}
+
+impl MessageLog {
+    fn answer(&mut self, chats: &[Chat], method: &str, params: &Value) -> Value {
+        for &number in &self.keeps {
+            let taken = self.taken.entry(number).or_default();
+            let new = *taken..chats[number].turns.len();
+            *taken = new.end;
+            self.rows.extend(new.map(|at| (number, at)));
+        }
+        let at =
+            json!({"epoch": "log", "rev": self.rows.len(), "seen": self.rows.len(), "before": []});
+        let listed = |number: &usize| {
+            let chat = &chats[*number];
+            let last = chat.turns.len().checked_sub(1)?;
+            let row = chat.row(last, 0);
+            Some(
+                json!({"id": chat.log_chat(), "harness": "claude", "created_ms": 1,
+                "conversation": chat.conversation(), "n": last + 1, "at_ms": row["at_ms"],
+                "read_n": 0, "said": row}),
+            )
+        };
+        let named = || {
+            let mut chats = chats.iter();
+            chats.find(|chat| params["chat"] == chat.log_chat().as_str())
+        };
+        match method {
+            "chat_log" => {
+                json!({"computers": [{"worker": "", "at": at, "failed": self.fails}]})
+            }
+            "chat_log_chats" => {
+                let chats: Vec<Value> = self.keeps.iter().filter_map(listed).collect();
+                json!({"chats": chats, "more": false})
+            }
+            "chat_log_changes" => {
+                let after = params["after"]["rev"].as_u64().unwrap() as usize;
+                let new = || self.rows.iter().enumerate().skip(after);
+                let open = params["open"].as_array().cloned().unwrap_or_default();
+                let rows = new().filter(|(_, (chat, _))| {
+                    let name = chats[*chat].log_chat();
+                    open.iter().any(|open| *open == *name)
+                });
+                let rows: Vec<Value> = rows
+                    .map(|(rev, (chat, at))| chats[*chat].row(*at, rev + 1))
+                    .collect();
+                let changed: BTreeSet<usize> = new().map(|(_, (chat, _))| *chat).collect();
+                let changed: Vec<Value> = changed.iter().filter_map(listed).collect();
+                json!({"rows": rows, "chats": changed, "gone": [], "at": at, "more": false})
+            }
+            "chat_log_page" => {
+                let chat = named().unwrap();
+                let end = params["before"]
+                    .as_u64()
+                    .map_or(usize::MAX, |n| n as usize - 1);
+                let end = end.min(chat.turns.len());
+                let from = end.saturating_sub(params["limit"].as_u64().unwrap_or(50) as usize);
+                let rows: Vec<Value> = (from..end).map(|at| chat.row(at, at + 1)).collect();
+                json!({"rows": rows, "more": from > 0, "at": at})
+            }
+            _ => {
+                let turns = &named().unwrap().turns;
+                let found = turns.iter().rposition(|turn| match params["key"].as_u64() {
+                    Some(key) => turn.key + 1 == key,
+                    None => Some(turn.ts_ms) <= params["until_ms"].as_i64(),
+                });
+                json!({"row": found.map(|at| named().unwrap().row(at, at + 1))})
+            }
+        }
+    }
 }
 
 impl Fleet {
@@ -168,6 +271,7 @@ impl Fleet {
             unlisted: false,
             keeps_none: false,
             away: false,
+            log: MessageLog::default(),
         }))
     }
 
@@ -245,8 +349,11 @@ impl Fleet {
                 let text = params["text"].as_str().unwrap_or_default();
                 let mut chats = held.chats.iter_mut();
                 let chat = chats.find(|chat| id == format!("agent-{}", chat.number));
-                chat.unwrap().say(true, text);
-                ok(json!({"id": id, "submitted": true, "completed": false}))
+                let chat = chat.unwrap();
+                chat.say(true, text);
+                let turn = chat.turns.last().unwrap();
+                ok(json!({"id": id, "submitted": true, "completed": false,
+                    "row": {"source": turn.source(), "ts_ms": turn.ts_ms}}))
             }
             "read_agent_progress" => ok(json!({"id": params["id"], "supported": false,
                 "cursor": "", "text": "", "turn_id": null, "reset": false})),
@@ -280,6 +387,13 @@ impl Fleet {
                 "ephemeral_after_ms": 1_800_000, "master_start": false,
                 "providers": [{"provider": "claude"}]})),
             "report_health" | "report_shown" | "set_actions" | "set_services" => ok(json!({})),
+            "chat_log" | "chat_log_chats" | "chat_log_changes" | "chat_log_page"
+            | "chat_log_row"
+                if !held.log.keeps.is_empty() =>
+            {
+                let Fleet { log, chats, .. } = &mut *held;
+                ok(log.answer(chats, method, params))
+            }
             "service_call" => Reply::Err("service_unknown: no service speech".into()),
             _ => Reply::Err(format!("Unknown method {method}")),
         }
@@ -447,6 +561,11 @@ impl Restarted {
         let process = self.fleet.lock().unwrap().chats[chat].process();
         let event = json!({"kind": "transcript", "process_key": process});
         self.worker.event(event);
+    }
+
+    /// The worker says that its message log has something new.
+    fn logged(&self) {
+        self.worker.event(json!({"kind": "chat_log", "worker": ""}));
     }
 
     /// The chats whose transcript the plugin read, in order.
@@ -1179,6 +1298,8 @@ fn an_app_far_behind_gets_every_message() {
 struct Phone {
     name: &'static str,
     chat: vendetta_kit::chat::Chat,
+    /// What it has of the message log.
+    book: LogBook,
     socket: Option<Client>,
     asked: usize,
     /// What it was told and asked, for a walk that fails.
@@ -1190,6 +1311,7 @@ impl Phone {
         Self {
             name,
             chat: vendetta_kit::chat::Chat::new(),
+            book: LogBook::default(),
             socket: None,
             asked: 0,
             trace: Vec::new(),
@@ -1209,6 +1331,7 @@ impl Phone {
         let first = next(&mut socket);
         assert!(["snapshot", "welcome"].contains(&first["type"].as_str().unwrap()));
         self.socket = Some(socket);
+        self.book.connected();
         for chat in app.topics.values() {
             self.trace.push(format!("{chat} connects"));
         }
@@ -1217,6 +1340,7 @@ impl Phone {
 
     fn leave(&mut self) {
         self.socket = None;
+        self.book.disconnected();
     }
 
     fn send(&mut self, frame: Value) {
@@ -1275,6 +1399,15 @@ impl Phone {
     fn take(&mut self, frame: &Value) {
         use vendetta_kit::chat::Effect;
         self.note(frame);
+        let request = frame["request"].as_str().unwrap_or_default();
+        match frame["type"].as_str() {
+            Some("log") => self.book.told(frame["worker"].as_str()),
+            Some("log_result") if frame["ok"] == true => {
+                self.book.answered(request, &frame["value"].to_string());
+            }
+            Some("log_result") => drop(self.book.failed(request, None)),
+            _ => {}
+        }
         for effect in self.chat.apply(frame) {
             match effect {
                 Effect::Older { topic, before } => self.older(topic, before),
@@ -1302,6 +1435,32 @@ impl Phone {
         for frame in settled(socket) {
             self.take(&frame);
         }
+        for ask in self.book.asks() {
+            self.send(
+                json!({"type": "log", "request": ask.id, "action": ask.action,
+                "args": ask.args}),
+            );
+        }
+    }
+
+    /// What a chat of the log draws of its conversation, up to its start; none while it is read.
+    fn draws(&mut self, topic: &str) -> Option<Vec<(bool, String)>> {
+        let log = self.chat.log_of(Some(topic))?.clone();
+        self.book.open(&log.worker, &log.chat);
+        let now = crate::app_devices::now_ms();
+        self.chat.draw_logged(topic, &mut self.book, now);
+        let stand = self.book.stand(&log.worker, &log.chat);
+        if stand.more {
+            self.book.older(&log.worker, &log.chat);
+        }
+        let drawn = self.chat.drawn(topic).iter();
+        let drawn = drawn.filter(|message| !message.is_status() && !refused(message));
+        (stand.read && !stand.more).then(|| {
+            drawn
+                .filter(|message| !message.text.starts_with("Agent resumed"))
+                .map(|message| (message.from == wire::Sender::Owner, message.text.clone()))
+                .collect()
+        })
     }
 
     fn open(&mut self, topic: &str) {
@@ -1374,7 +1533,8 @@ fn counted(mut texts: Vec<(bool, String)>) -> Vec<(bool, String)> {
     texts
 }
 
-/// One walk: `steps` random events, then calm, and every app has every message exactly once.
+/// One walk: `steps` random events, then calm, and every app has every message exactly once. In
+/// most, some chats are in the message log, which others join, and which can't be read at times.
 fn walk(seed: u64, steps: usize) {
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut log: Vec<String> = Vec::new();
@@ -1397,6 +1557,10 @@ fn walk(seed: u64, steps: usize) {
     let fleet = Fleet::new(all);
     fleet.lock().unwrap().bound = Duration::from_millis(200);
     let hung = fleet.lock().unwrap().hung.clone();
+    let has_log = !seed.is_multiple_of(3);
+    if has_log {
+        fleet.lock().unwrap().log.keeps = [0, 4].into();
+    }
     let now = crate::app_devices::now_ms();
     let recent = dice.roll(2) == 0;
     let mut app = restarted(&fleet, &[2], |chat| {
@@ -1412,7 +1576,7 @@ fn walk(seed: u64, steps: usize) {
     for step in 0..steps {
         let chat = dice.roll(count);
         let topic = app.topics[&chat].clone();
-        let event = dice.roll(15);
+        let event = dice.roll(if has_log { 18 } else { 15 });
         log.push(format!("{step}: event {event} chat {chat}"));
         match event {
             // A turn typed in the terminal, of an agent running or resumed and left.
@@ -1436,6 +1600,7 @@ fn walk(seed: u64, steps: usize) {
                 drop(fleet);
                 app.worker.emit("agents");
                 app.worker.emit("history");
+                app.logged();
                 app.wrote(chat);
             }
             // One written in an app.
@@ -1464,6 +1629,7 @@ fn walk(seed: u64, steps: usize) {
                     if taken {
                         fleet.lock().unwrap().chats[chat].say(false, "Done.");
                     }
+                    app.logged();
                     app.worker.emit("agents");
                     app.worker.emit("history");
                 }
@@ -1509,18 +1675,37 @@ fn walk(seed: u64, steps: usize) {
                 app.worker.emit("agents");
                 app.worker.emit("history");
             }
+            15 => {
+                let failed = &mut fleet.lock().unwrap().log.fails;
+                *failed = !*failed;
+                app.worker.emit("resync");
+            }
+            // The log has another chat; the other worker's are never in it.
+            16 if ![1, 5].contains(&chat) => {
+                fleet.lock().unwrap().log.keeps.insert(chat);
+                app.worker.emit("resync");
+            }
             // sleep-ok: a pause of the walk, after which nothing is expected
             _ => thread::sleep(Duration::from_millis(dice.roll(150) as u64)),
         }
         for phone in &mut phones {
             phone.settle();
+            // As an app that shows the chat draws it, each time something came.
+            if has_log {
+                phone.draws(&topic);
+            }
         }
     }
     // Calm: everything answers, and each app opens each chat, and scrolls to its start.
-    fleet.lock().unwrap().fails.clear();
+    {
+        let mut fleet = fleet.lock().unwrap();
+        fleet.fails.clear();
+        fleet.log.fails = false;
+    }
     hung.store(false, Ordering::Release);
     app.worker.emit("agents");
     app.worker.emit("history");
+    app.worker.emit("resync");
     let mut fresh = Phone::new("new");
     fresh.connect(&app);
     for phone in &mut phones {
@@ -1529,7 +1714,29 @@ fn walk(seed: u64, steps: usize) {
         }
     }
     let [kept, away] = phones;
-    for mut phone in [kept, away, fresh] {
+    let mut phones = [kept, away, fresh];
+    let keeps = fleet.lock().unwrap().log.keeps.clone();
+    for phone in &mut phones {
+        for &chat in &keeps {
+            draws_all(
+                &app,
+                phone,
+                chat,
+                &format!("seed {seed}\n{}", log.join("\n")),
+            );
+        }
+    }
+    // Each chat is drawn from its messages from now on.
+    if has_log {
+        fleet.lock().unwrap().log.fails = true;
+        app.worker.emit("resync");
+        wait_for("no chat names a log", || {
+            let snapshot = app.plugin.fixture.hub.lock().snapshot_json();
+            let mut topics = snapshot["topics"].as_array().unwrap().iter();
+            topics.all(|topic| topic.get("log").is_none()).then_some(())
+        });
+    }
+    for mut phone in phones {
         for chat in 0..count {
             let topic = app.topics[&chat].clone();
             let truth: Vec<(bool, String)> = {
@@ -1591,6 +1798,35 @@ fn walk(seed: u64, steps: usize) {
     }
 }
 
+/// Waits until `phone` draws every message of a chat of the log exactly once.
+fn draws_all(app: &Restarted, phone: &mut Phone, chat: usize, walked: &str) {
+    let topic = app.topics[&chat].clone();
+    let truth = app.fleet.lock().unwrap().chats[chat].turns.clone();
+    if truth.is_empty() {
+        return;
+    }
+    let truth: Vec<(bool, String)> = (truth.into_iter())
+        .map(|turn| (turn.owner, turn.text))
+        .collect();
+    phone.open(&topic);
+    let deadline = Instant::now() + Duration::from_secs(40);
+    loop {
+        phone.settle();
+        let draws = phone.draws(&topic);
+        if draws.as_ref() == Some(&truth) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the {} app draws of chat {chat}, log {:?}:\n{draws:?}\nof {truth:?}\nholds {:?}\n{walked}",
+            phone.name,
+            phone.chat.log_of(Some(&topic)),
+            phone.chat.list(&topic),
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Random orders of lost links, restarts, turns, opens, retries and failures: at the end every
 /// app, one that was there, one often away and a new one, has every message exactly once.
 /// `VENDETTA_WALKS` seeds from `VENDETTA_WALK` on.
@@ -1602,6 +1838,7 @@ fn every_app_has_every_message_once_whatever_happened() {
         std::env::set_var("VENDETTA_TEST_HISTORY_RETRY_MS", "20");
         std::env::set_var("VENDETTA_TEST_ROUTER_READ_MS", "100");
         std::env::set_var("VENDETTA_TEST_HISTORY_FOLLOWED_MS", "200");
+        std::env::set_var("VENDETTA_TEST_LIVE_LOG_AGAIN_MS", "50");
     }
     let number = |name: &str, or: u64| std::env::var(name).map_or(or, |text| text.parse().unwrap());
     let first = number("VENDETTA_WALK", 1);
@@ -1613,29 +1850,66 @@ fn every_app_has_every_message_once_whatever_happened() {
 /// The time to a usable list and to an open chat's newest message, the bytes sent and what
 /// the plugin, in a process of its own, took, for the owner's number of chats: of an app that is
 /// up to date, one a message behind in each chat, and a new one; and once the chats nobody opens
-/// are read as well, which takes the better part of an hour at their real pace.
+/// are read as well, which takes the better part of an hour at their real pace. With every chat in
+/// the message log, for an app that lists what it holds and one that lists none of it; also of a
+/// server that read every chat before the app came.
 /// `VENDETTA_MEASURE_S` seconds are watched.
 #[test]
 #[ignore = "a measurement"]
 fn measures_a_restart() {
     let window = std::env::var("VENDETTA_MEASURE_S").map_or(45, |text| text.parse().unwrap());
     type Known = fn(&Chat) -> Vec<String>;
-    let apps: [(&str, Known, u64); 4] = [
-        ("up to date", |chat| chat.listed(0), 2000),
-        ("one behind", |chat| chat.listed(1), 2000),
-        ("new", |_| Vec::new(), 2000),
-        ("up to date, the rest at once", |chat| chat.listed(0), 1),
+    let (all, none): (Known, Known) = (|chat| chat.listed(0), |_| Vec::new());
+    let apps: [(&str, Known, u64, bool, bool); 8] = [
+        ("up to date", all, 2000, false, false),
+        ("one behind", |chat| chat.listed(1), 2000, false, false),
+        ("new", none, 2000, false, false),
+        ("up to date, the rest at once", all, 1, false, false),
+        ("in the log, listed", all, 2000, true, false),
+        ("in the log, not listed", none, 2000, true, false),
+        ("in the log, listed, all read", all, 1, true, true),
+        ("in the log, not listed, all read", none, 1, true, true),
     ];
-    for (name, known, pace) in apps {
+    let only = std::env::var("VENDETTA_MEASURE").unwrap_or_default();
+    let apps = apps.into_iter().filter(|(name, ..)| name.contains(&only));
+    for (name, known, pace, in_log, all_read) in apps {
         let mut all = chats(1360, 40, 40);
         for chat in all.iter_mut().filter(|chat| chat.number % 200 == 199) {
             chat.turns = (0..400).map(|at| turn(chat.number, at)).collect();
         }
+        // Words that deflate about as prose does, 700 characters a message.
+        let mut dice = Dice(7);
+        for turn in all.iter_mut().flat_map(|chat| &mut chat.turns) {
+            let words = (0..120).map(|_| {
+                let word = dice.roll(60) * dice.roll(60);
+                format!(
+                    "{}{}",
+                    ["re", "in", "the", "o"][word % 4],
+                    word * 7919 % 9973
+                )
+            });
+            let begins = turn.text.split_once(':').unwrap().0;
+            turn.text = format!("{begins}: {}", words.collect::<Vec<_>>().join(" "));
+        }
         let fleet = Fleet::new(all.clone());
+        if in_log {
+            fleet.lock().unwrap().log.keeps = (0..all.len()).collect();
+        }
         let unread: Vec<usize> = (1330..1340).collect();
         let recent = active(&[1340, 1341, 1342, 1343, 1344]);
         let app = restarted_as(&fleet, &unread, recent, |folder| Alone::start(folder, pace));
         let (mut alone, worker) = (app.plugin, app.worker);
+        let reads = || {
+            let read = worker.called("read_agent_history");
+            read.iter().filter(|read| read["limit"].is_null()).count()
+        };
+        if all_read {
+            while reads() < all.len() {
+                thread::sleep(Duration::from_millis(200));
+            }
+            // sleep-ok: a measurement, once the last read is taken
+            thread::sleep(Duration::from_secs(2));
+        }
         let began = Instant::now();
         // As an app lists them: each chat's newest, then the rest, as many as a `hello` takes.
         let held: Vec<Vec<String>> = all.iter().rev().map(known).collect();
@@ -1643,6 +1917,8 @@ fn measures_a_restart() {
         let rest = held.iter().flat_map(|lines| lines.iter().skip(1));
         let known = newest.chain(rest).take(vendetta_kit::chat::KNOWN_KEYS);
         let known: Vec<String> = known.cloned().collect();
+        let hello = json!({"type": "hello", "token": app.token, "epoch": "before", "cursor": "1",
+            "known": known});
         let (ws, _) = tungstenite::connect(format!("ws://{}{PATH}", alone.address)).unwrap();
         if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
             let wait = Some(Duration::from_millis(200));
@@ -1650,11 +1926,8 @@ fn measures_a_restart() {
         }
         let pending = VecDeque::new();
         let mut socket = Client { ws, pending };
-        write(
-            &mut socket,
-            json!({"type": "hello", "token": app.token, "epoch": "before", "cursor": "1",
-                   "known": known}),
-        );
+        let sent = hello.to_string().len();
+        write(&mut socket, hello);
         let (mut first, mut newest, mut list) = (0, None, Duration::ZERO);
         let (mut frames, mut bytes, mut messages) = (0, 0, 0);
         let open = &all[1399];
@@ -1689,11 +1962,10 @@ fn measures_a_restart() {
                 }
             }
         }
-        let read = worker.called("read_agent_history");
+        let read = reads();
         let took = alone.took();
         println!(
-            "{name}: list {list:?}; newest message {newest:?}; snapshot {first} B; then {frames} frames, {bytes} B, {messages} messages; {} reads; {took}",
-            read.iter().filter(|read| read["limit"].is_null()).count(),
+            "{name}: hello {sent} B; list {list:?}; newest message {newest:?}; snapshot {first} B; then {frames} frames, {bytes} B, {messages} messages; {read} reads; {took}"
         );
     }
 }

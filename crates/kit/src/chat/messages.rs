@@ -172,13 +172,16 @@ impl Chat {
         entry.or_else(|| message.copies.ids().next())
     }
 
-    /// What is held, each with its chat's conversation (`app_wire::known_key`), the newest of each
+    /// What is held of the chats drawn from their messages, each with its chat's conversation (`app_wire::known_key`), the newest of each
     /// chat before the rest, newest first, at most `limit`: a `hello` lists it as `known`, so the server sends only the transcript
     /// history missing here. A transcript's entry goes by its ID, `#ID`, `#ID+` where a reply is
     /// known to show it and `#ID+LIVE` where the owner's message LIVE is; another live message by its content keys (`same`) and time,
-    /// `KEY@MS`, a running turn's with a `+`.
+    /// `KEY@MS`, a running turn's with a `+`. A chat drawn from the message log is left out: the
+    /// history the server then sends of it is never drawn, and joins what is held by itself.
     pub fn known_keys(&self, limit: usize) -> Vec<String> {
-        let mut all: Vec<&Message> = self.state.messages.values().flatten().collect();
+        let held = self.state.messages.iter();
+        let held = held.filter(|(k, _)| self.draws_messages(k));
+        let mut all: Vec<&Message> = held.flat_map(|(_, list)| list).collect();
         all.sort_by_key(|a| std::cmp::Reverse(a.ts));
         // One being sent is not the server's yet: it says itself which it is.
         all.retain(|m| m.delivery != Some(Delivery::Rejected) && !m.id.starts_with("local-"));
