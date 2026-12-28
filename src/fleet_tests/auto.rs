@@ -383,3 +383,35 @@ fn auto_is_refused_where_a_sandbox_has_the_name() {
         );
     }
 }
+
+/// The example program of docs/plugins.md, run by the coordinator, picks the
+/// computer with the fewest agents, whosever turn it is.
+#[test]
+fn the_owners_program_picks_the_computer() {
+    timers(&[("COORDINATOR_POLL", "200"), ("AGENT_SCAN", "250")]);
+    let docs = include_str!("../../docs/plugins.md");
+    let (_, section) = docs.split_once("### Pick the computer yourself").unwrap();
+    let (_, code) = section.split_once("```python\n").unwrap();
+    let (code, _) = code.split_once("```").unwrap();
+    let folder = vendetta_layers_testing::tempdir().unwrap();
+    let program = folder.path().join("fewest-agents.py");
+    std::fs::write(&program, code).unwrap();
+    let coordinator = Coordinator::start(&format!(
+        "[plugins.places]\ncommand = [\"python3\", {program:?}]\n"
+    ));
+    let [a, b] = ["a", "b"].map(|name| Worker::with_tmux(name, None, |_| String::new()));
+    for (worker, name) in [(&a, "a"), (&b, "b")] {
+        worker.join(&coordinator, name);
+        judged(worker);
+    }
+    let before = agents(&b);
+    for _ in 0..2 {
+        a.owner("create_agent", json!({"provider": "fixture"}));
+    }
+    // In turn it would be the other each time.
+    wait(
+        || "each pick is B's".into(),
+        || (0..3).all(|_| turn(&a) == "b").then_some(()),
+    );
+    assert_eq!(agents(&b), before);
+}

@@ -4,7 +4,7 @@
 //! the one picked checks again before it starts the agent. The owner's
 //! `[plugins.places]` may name another of them.
 
-use super::{joined::Joined, registry::Registry, serve::Coordinator};
+use super::{registry::Registry, route::Router, serve::Coordinator};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -118,7 +118,7 @@ impl Auto {
     fn pick(
         &self,
         registry: &Registry,
-        joined: &Joined,
+        router: &Router,
         record: Option<&ProjectRecord>,
         asked: &PickPlace,
     ) -> Result<PickedPlace> {
@@ -158,7 +158,8 @@ impl Auto {
                     checks: place == HOST && registry.speaks(&worker.id, HARNESSES_PROTOCOL),
                     place: vendetta_projects::places::join(&worker.name, &place),
                     told: PickCandidate {
-                        agents: joined.agents(&worker.id),
+                        agents: (router.last_agents(&worker.id))
+                            .map_or(0, |last| last.agents.len()),
                         has_project: of_project.is_none() || checkout(record, &worker.id).is_some(),
                         computer: worker.name,
                         os: worker.os,
@@ -248,7 +249,7 @@ pub(super) fn pick(coordinator: &Coordinator, asked: &PickPlace) -> Result<Picke
         .and_then(|id| coordinator.projects.record(id));
     coordinator.auto.pick(
         &coordinator.registry,
-        &coordinator.joined,
+        &coordinator.router,
         record.as_ref(),
         asked,
     )
