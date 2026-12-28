@@ -125,7 +125,7 @@ def main():
             printed = by_agent(EXITED)
             for part in ('submitted', 'waiting', 'ended', "don't send it again"):
                 assert part in printed, (part, printed)
-            waited = run('wait', key, '--state', 'idle', '--timeout', '60')
+            waited = run('wait', key, '--state', 'idle', '--timeout', '30')
             assert waited['agent']['process_key'] != chat['process_key'], waited
             wait(lambda: times(EXITED), 'The message never arrived', timeout=60)
             chat = idle(project)

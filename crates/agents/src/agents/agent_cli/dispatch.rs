@@ -298,17 +298,21 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
             agent,
             state,
             timeout,
-        } => (
-            "wait_for_agent",
-            object([
-                (
-                    "id",
-                    live_within(client, &agent, Duration::from_secs(timeout.unwrap_or(10)))?,
-                ),
-                ("state", json!(state)),
-                ("timeout_seconds", json!(timeout)),
-            ]),
-        ),
+        } => {
+            // One just started counts what its start took.
+            let asked = std::time::Instant::now();
+            let within = Duration::from_secs(timeout.unwrap_or(10));
+            let id = live_within(client, &agent, within)?;
+            let left = timeout.map(|seconds| seconds.saturating_sub(asked.elapsed().as_secs()));
+            (
+                "wait_for_agent",
+                object([
+                    ("id", id),
+                    ("state", json!(state)),
+                    ("timeout_seconds", json!(left)),
+                ]),
+            )
+        }
         Command::Create(args) if args.person.is_some() => {
             let CreateArgs {
                 provider,
