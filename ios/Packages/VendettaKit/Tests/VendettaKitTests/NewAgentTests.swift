@@ -307,6 +307,28 @@ final class NewAgentTests: XCTestCase {
         ProjectSession(name: project, cwd: "", places: [place], builtIn: chats).view(place)
     }
 
+    /// Auto first, and where an agent starts until the owner sets a computer;
+    /// the folder stays the checkout of the project's own default.
+    func testAutoIsTheDefaultUntilTheOwnerSetsAPlace() throws {
+        func project(pinned: Bool) throws -> ProjectSession {
+            let shop: JSON = [
+                "id": "git:https://forge.test/me/shop", "name": "shop", "color": 4, "default_place": "host", "pinned": .bool(pinned),
+                "auto": ["place": "auto", "kind": "host", "os": "", "tags": [], "clonable": true], "chats": false, "agents": 1,
+                "places": [["place": "host", "os": "linux", "tags": [], "checkout": "/home/me/work/shop", "clonable": false]], "checkouts": [],
+            ]
+            return try XCTUnwrap(ProjectSession.list(["projects": [shop]]).first)
+        }
+        let auto = try project(pinned: false), pinned = try project(pinned: true)
+        XCTAssertEqual(auto.defaultPlace, "auto")
+        XCTAssertEqual(auto.cwd, "/home/me/work/shop")
+        XCTAssertEqual(auto.placeViews.map(\.name), ["Auto", "This computer"])
+        XCTAssertEqual(auto.placeViews[0].status, "Your computers in turn")
+        XCTAssertEqual(ProjectPlace.symbol(auto.placeViews[0]), "arrow.triangle.2.circlepath")
+        XCTAssertTrue(auto.picksPlace)
+        XCTAssertEqual(pinned.defaultPlace, "host")
+        XCTAssertEqual(pinned.placeViews.map(\.name), ["Auto", "This computer"])
+    }
+
     /// Another worker of the fleet: with no checkout it clones there first;
     /// not linked now, it cannot start there and says so.
     func testAFleetWorkerIsAPlace() {

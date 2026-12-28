@@ -20335,7 +20335,7 @@ public struct PlaceView {
      */
     public var canBeDefault: Bool
     /**
-     * Its icon: `sandbox`, `laptop` (a Mac), or `desktop`.
+     * Its icon: `auto`, `sandbox`, `laptop` (a Mac), or `desktop`.
      */
     public var glyph: String
 
@@ -20374,7 +20374,7 @@ public struct PlaceView {
          * It can be its project's default: a new run is asked for each time.
          */canBeDefault: Bool, 
         /**
-         * Its icon: `sandbox`, `laptop` (a Mac), or `desktop`.
+         * Its icon: `auto`, `sandbox`, `laptop` (a Mac), or `desktop`.
          */glyph: String) {
         self.place = place
         self.title = title

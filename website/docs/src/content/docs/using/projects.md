@@ -61,13 +61,15 @@ its tags.
   the last of them: `github` is [a GitHub Actions runner](/running/hosts/#github-actions). `--place KIND` makes a new one, named after the agent's `--name`, else the project; `--place KIND-NAME`
   is the one of that name, made if there is none.
 
-Every project has a **default place**: this host, or a sandbox project's sandbox.
-Change it, the project's name, and its colour with **Y** in the chooser, or in the
+Every project has a **default place**: this host, or a sandbox project's sandbox. With several
+computers it is **Auto** in the apps and the chooser: the coordinator picks one of yours in turn,
+until you set a place. Change it, the project's name, and its colour with **Y** in the chooser, or in the
 project's settings in the apps.
 
 ## Starting an agent
 
-A new agent starts on the project's default place. To pick another, use **Place** in the
+A new agent starts on the project's default place; on Auto, its chat says which computer it got,
+and it runs on that computer's own login. To pick another, use **Place** in the
 chooser's new-agent dialog (**←** and **→**), or the host after the project in the apps'
 New agent. Each place says whether it has a checkout, would clone one, or cannot take the
 project, and why. From the command line, `vendetta agent create --place NAME`;

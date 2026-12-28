@@ -103,6 +103,17 @@ impl Auto {
     ) -> Result<PickedPlace> {
         let of_project = asked.project_id.as_deref().filter(|id| *id != CHATS_ID);
         let clones = of_project.is_none_or(|id| id.starts_with("git:"));
+        // A checkout is known here only once its computer told it, a moment after the
+        // lists show it: while none known can start it, each is asked, and says itself.
+        let known = clones
+            || registry.list().iter().any(|worker| {
+                registry.is_owner_worker(&worker.id)
+                    && !asked.refused.contains(&worker.name)
+                    && worker.state == WorkerState::Linked
+                    && checkout(record, &worker.id).is_some_and(|place| {
+                        place != HOST || self.refuses(&worker.id, &asked.harness).is_none()
+                    })
+            });
         let mut candidates = Vec::new();
         let mut why = BTreeMap::new();
         for worker in registry.list() {
@@ -115,6 +126,7 @@ impl Auto {
                 // With no remote to clone, where it is.
                 false => match checkout(record, &worker.id) {
                     Some(place) => place,
+                    None if !known => HOST.to_owned(),
                     None => {
                         let here = "it lacks the project, which has no remote to clone";
                         why.insert(worker.name, here.to_owned());

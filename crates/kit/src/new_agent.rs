@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use vendetta_app_wire::{AgentLogin, Harness, LaunchOptions, LaunchProvider, ProjectPlace};
+use vendetta_app_wire::{AUTO, AgentLogin, Harness, LaunchOptions, LaunchProvider, ProjectPlace};
 
 use crate::launch::{self, HOST, KitLaunchPick, LaunchProject, PlaceView, THIS_COMPUTER};
 use crate::logins::{self, KitLoginEntry};
@@ -418,7 +418,8 @@ pub fn new_agent(
         .and_then(|place| place.host.as_deref())
         .or(ask.own.as_deref());
     let mut entries = match (options, ruled) {
-        (Some(options), Some(place)) if !sandbox && !on_run => {
+        // The computer Auto picks takes its own.
+        (Some(options), Some(place)) if !sandbox && !on_run && place != AUTO => {
             logins::row(options, place, &runs, computer)
         }
         _ => Vec::new(),

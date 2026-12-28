@@ -224,6 +224,14 @@ pub fn run(
                 if dialog.manager() && !dialog.warned() {
                     app.notice = "The new manager has its brief.".into();
                 }
+                // Nothing here is selected for it.
+                if let Some(on) = dialog.started_on() {
+                    let started = format!("Started on {on}.");
+                    app.notice = match app.notice.is_empty() || !dialog.manager() {
+                        true => started,
+                        false => format!("{started} {}", app.notice),
+                    };
+                }
                 if dialog.manager() {
                     app.tags.clear();
                 }

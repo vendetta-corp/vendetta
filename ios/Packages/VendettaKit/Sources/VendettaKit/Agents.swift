@@ -190,7 +190,7 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     public var record: String? { didSet { look() } }
     /// The record's colour, 0 to 11.
     public var color: UInt32?
-    /// Where an agent of it starts unless another place is chosen.
+    /// Where an agent of it starts unless another place is chosen: `auto`, or the computer the owner set.
     public var defaultPlace: String
     /// Every place an agent of it could start on, the default first.
     public var places: [WireProjectPlace] { didSet { look() } }
@@ -263,11 +263,13 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         let home = choice.places.first { $0.place == choice.default_place }?.checkout
             ?? choice.checkouts.first { $0.place == choice.default_place && !$0.gone }?.path
             ?? choice.checkouts.first { !$0.gone }?.path ?? ""
+        // Chats offers only the places that take a chat.
+        let places = choice.chats ? choice.places.filter { $0.refused == nil } : choice.places
+        let auto = choice.pinned == true ? nil : choice.auto
         // Chats names no folder: each chat there gets its own.
         self.init(
-            name: choice.name, cwd: choice.chats ? "" : home, record: choice.id, color: choice.color, defaultPlace: choice.default_place,
-            // Chats offers only the places that take a chat.
-            places: choice.chats ? choice.places.filter { $0.refused == nil } : choice.places,
+            name: choice.name, cwd: choice.chats ? "" : home, record: choice.id, color: choice.color,
+            defaultPlace: auto?.place ?? choice.default_place, places: (choice.auto.map { [$0] } ?? []) + places,
             runs: runs, checkouts: choice.checkouts, builtIn: choice.chats)
     }
 
