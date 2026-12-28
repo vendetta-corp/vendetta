@@ -30,6 +30,11 @@ fn no_temp() -> &'static Path {
     Path::new("/no-temp")
 }
 
+/// The saved projects, a copy to change.
+fn on_disk(dir: &Path) -> Saved {
+    Arc::unwrap_or_clone(read(dir).unwrap())
+}
+
 #[test]
 fn a_gone_checkout_in_the_temporary_folder_goes_at_once_and_its_record_with_it() {
     let temp = tempfile::tempdir().unwrap();
@@ -93,7 +98,7 @@ fn worktrees_are_checkouts_of_one_record_and_namesakes_are_two() {
     // Seen again: nothing but a time changes.
     assert!(!observe_in(&state, repo.to_str().unwrap(), 3).unwrap().1);
     // The worktree is marked one, so starts take the main checkout.
-    let checkouts = &read(&state).unwrap().projects[0].checkouts;
+    let checkouts = &on_disk(&state).projects[0].checkouts;
     let worktrees: Vec<bool> = checkouts.iter().map(|c| c.worktree).collect();
     assert_eq!(worktrees, [false, true]);
     // Another repository of the same folder name is another project, named apart.
@@ -143,8 +148,7 @@ fn worktrees_are_checkouts_of_one_record_and_namesakes_are_two() {
     assert_eq!(observe_in(&state, &unknown, 8).unwrap().0, Located::chats());
     let parent = base.to_string_lossy().into_owned();
     assert!(
-        read(&state)
-            .unwrap()
+        on_disk(&state)
             .projects
             .iter()
             .all(|record| record.checkouts.iter().all(|c| c.path != parent))
@@ -257,6 +261,14 @@ fn a_sandbox_files_its_checkouts_on_its_place_and_nothing_else() {
             .all(|r| r.checkouts.iter().all(|c| c.place == HOST))
     );
     assert!(merge_in(&state, HOST, &reports, 11).is_err());
+    // Two records of one project there, as a clone whose id moved leaves them:
+    // reported again as they were, they are no change.
+    let twice = [
+        reported(&host.id, "api", vec![on("lab", "/s/lab/api")]),
+        reported(&host.id, "api", vec![on("lab", "/s/lab/moved")]),
+    ];
+    assert!(merge_in(&state, "lab", &twice, 13).unwrap());
+    assert!(!merge_in(&state, "lab", &twice, 14).unwrap());
 }
 
 /// `sandbox project add --existing` on a project's checkout moves the project into a
@@ -500,7 +512,7 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
     assert!(api.checkouts.contains(&theirs));
     // One worker runs its declared agents: the Master's when it has a
     // checkout, else the first by name.
-    let saved = read(&state).unwrap();
+    let saved = on_disk(&state);
     assert!(runs_declared_in(&saved, &here.id, None));
     assert!(!runs_declared_in(&saved, &here.id, Some("beta")));
     assert!(runs_declared_in(&saved, &here.id, Some("gamma")));
@@ -532,7 +544,7 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
     let records = records_in(&state, 4, Some(&[]), false, None, no_temp()).unwrap();
     let api = records.iter().find(|r| r.id == here.id).unwrap();
     assert!(api.checkouts.iter().all(|c| c.worker.is_empty()));
-    assert!(read(&state).unwrap().places.is_empty());
+    assert!(on_disk(&state).places.is_empty());
 }
 
 #[test]
@@ -640,7 +652,7 @@ fn a_gone_checkout_present_again_goes_at_once_and_its_emptied_record_with_it() {
         ],
     )];
     assert!(merge_in(&state, "lab", &reports, 7).unwrap());
-    let saved = read(&state).unwrap();
+    let saved = on_disk(&state);
     let lab = saved
         .projects
         .iter()
@@ -694,12 +706,7 @@ fn a_coordinated_cache_drops_a_record_the_coordinator_no_longer_holds() {
     };
     assert!(adopt_in(&state, reply).unwrap());
     // Its own, not yet filed, stays for the next sync to file.
-    let ids: Vec<String> = read(&state)
-        .unwrap()
-        .projects
-        .into_iter()
-        .map(|r| r.id)
-        .collect();
+    let ids: Vec<String> = on_disk(&state).projects.into_iter().map(|r| r.id).collect();
     assert_eq!(ids, ["local:host:mine"]);
 }
 

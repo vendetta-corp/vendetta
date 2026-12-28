@@ -6,6 +6,8 @@ use tui_term::{vt100, widget::Screen};
 
 pub(crate) struct Preview {
     parser: vt100::Parser,
+    /// The pane's screen it was made from: none for a worker's.
+    of: Option<vendetta_terminal::Screen>,
 }
 
 impl Preview {
@@ -30,7 +32,17 @@ impl Preview {
             )
             .as_bytes(),
         );
-        Self { parser }
+        Self { parser, of: None }
+    }
+
+    /// Whether it shows `screen` already: its title is not drawn.
+    pub fn shows(&self, screen: &vendetta_terminal::Screen) -> bool {
+        self.of.as_ref().is_some_and(|of| {
+            of.text == screen.text
+                && (of.width, of.height) == (screen.width, screen.height)
+                && (of.cursor_x, of.cursor_y, of.cursor_visible)
+                    == (screen.cursor_x, screen.cursor_y, screen.cursor_visible)
+        })
     }
 
     pub fn size(&self) -> (u16, u16) {
@@ -131,15 +143,21 @@ pub(crate) fn capture(
     terminals: &crate::terminal::Terminals,
     location: &crate::terminal::TerminalRef,
 ) -> anyhow::Result<Preview> {
-    let screen = terminals.screen_at(location)?;
-    Ok(Preview::new(
+    terminals.screen_at(location).map(shown)
+}
+
+/// `screen` as the preview draws it.
+pub(crate) fn shown(screen: vendetta_terminal::Screen) -> Preview {
+    let mut preview = Preview::new(
         &screen.text,
         screen.width,
         screen.height,
         screen.cursor_x,
         screen.cursor_y,
         screen.cursor_visible,
-    ))
+    );
+    preview.of = Some(screen);
+    preview
 }
 
 #[cfg(test)]

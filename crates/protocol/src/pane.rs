@@ -39,7 +39,7 @@ pub fn server_namespace(server: &str) -> &str {
 }
 
 /// One pane of a host's tree, with whatever its caller places in it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pane<A = ()> {
     pub server: String,
     pub session: String,

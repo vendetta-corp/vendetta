@@ -475,12 +475,15 @@ pub(super) fn merge_from(
     let reported = reported.as_slice();
     let mut changed = false;
     update_in(dir, |saved| {
+        // Compared whole: two reports of one project set its checkouts in turn
+        // and end as they were, which each worker would be told of every pass.
+        let before = saved.projects.clone();
         if let Some(repo) = repo
             && let Some(own) = reported
                 .iter()
                 .find(|record| vendetta_base::project_identity::sandbox_own(&record.id, place))
         {
-            changed |= take_over(saved, &own.id, repo, place, now);
+            take_over(saved, &own.id, repo, place, now);
         }
         for record in reported.iter().filter(|record| !record.chats) {
             let checkouts: Vec<Checkout> = record
@@ -508,7 +511,6 @@ pub(super) fn merge_from(
                     ..ProjectRecord::default()
                 });
                 make_room(saved);
-                changed = true;
             }
             let Some(known) = saved
                 .projects
@@ -517,9 +519,8 @@ pub(super) fn merge_from(
             else {
                 continue;
             };
-            if record.origin.is_some() && known.origin != record.origin {
+            if record.origin.is_some() {
                 known.origin.clone_from(&record.origin);
-                changed = true;
             }
             let mut mine: Vec<Checkout> = known
                 .checkouts
@@ -529,10 +530,7 @@ pub(super) fn merge_from(
                 .collect();
             mine.extend(checkouts);
             mine.truncate(MAX_CHECKOUTS);
-            if known.checkouts != mine {
-                known.checkouts = mine;
-                changed = true;
-            }
+            known.checkouts = mine;
         }
         // What it no longer reports, it no longer has.
         let ids: Vec<&str> = reported.iter().map(|record| record.id.as_str()).collect();
@@ -540,11 +538,9 @@ pub(super) fn merge_from(
             if ids.contains(&known.id.as_str()) {
                 continue;
             }
-            let before = known.checkouts.len();
             known
                 .checkouts
                 .retain(|checkout| checkout.place != place || !checkout.worker.is_empty());
-            changed |= known.checkouts.len() != before;
         }
         // A sandbox runs only its own project and what it holds: a default
         // on it of any other project runs here again.
@@ -557,9 +553,9 @@ pub(super) fn merge_from(
                     .any(|checkout| checkout.place == place && checkout.worker.is_empty())
             {
                 known.default_place = HOST.into();
-                changed = true;
             }
         }
+        changed = saved.projects != before;
         changed
     })?;
     Ok(changed)

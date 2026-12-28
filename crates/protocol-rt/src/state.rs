@@ -253,7 +253,7 @@ fn file_stamp(path: &Path) -> FileStamp {
 /// [`load_state`] of one file, parsed again only when [`FileStamp`] changes:
 /// for small files read many times a second, such as the projects and
 /// requested names. Only files saved with [`write_state`]; errors are not kept.
-pub struct StateCache<T>(std::sync::Mutex<Option<(PathBuf, FileStamp, T)>>);
+pub struct StateCache<T>(std::sync::Mutex<Option<(PathBuf, FileStamp, std::sync::Arc<T>)>>);
 
 impl<T: DeserializeOwned + Default + Clone> StateCache<T> {
     pub const fn new() -> Self {
@@ -269,6 +269,19 @@ impl<T: DeserializeOwned + Default + Clone> StateCache<T> {
         too_large: impl std::fmt::Display,
         invalid: impl std::fmt::Display,
     ) -> Result<T> {
+        self.shared(dir, name, max_bytes, too_large, invalid)
+            .map(std::sync::Arc::unwrap_or_clone)
+    }
+
+    /// [`Self::load`] without a copy: for a large file read many times a second.
+    pub fn shared(
+        &self,
+        dir: &Path,
+        name: &str,
+        max_bytes: u64,
+        too_large: impl std::fmt::Display,
+        invalid: impl std::fmt::Display,
+    ) -> Result<std::sync::Arc<T>> {
         let path = dir.join(name);
         let stamp = file_stamp(&path);
         if let Some((cached, known, value)) = self
@@ -281,7 +294,8 @@ impl<T: DeserializeOwned + Default + Clone> StateCache<T> {
         {
             return Ok(value.clone());
         }
-        let value: T = load_state(dir, name, max_bytes, too_large, invalid)?;
+        let value: std::sync::Arc<T> =
+            std::sync::Arc::new(load_state(dir, name, max_bytes, too_large, invalid)?);
         // Stamped before the read: a save during it leaves a newer stamp.
         *self
             .0

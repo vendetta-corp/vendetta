@@ -16,11 +16,65 @@ const FONT_RANGES: &str = "nerd_font_ranges";
 /// wake it sooner.
 const IDLE: Duration = Duration::from_millis(100);
 
+/// How long after a key each pass draws: what a key set off, a dialog's answer
+/// or a message that goes again, may come without waking the loop.
+const IN_USE: Duration = Duration::from_secs(10);
+
+/// How often a chooser with nothing new draws: ages and times pass.
+const STILL: Duration = Duration::from_secs(1);
+
+/// Which passes of the loop draw: none that would draw what is on the screen.
+pub(super) struct Frames {
+    used: Instant,
+    drawn: Option<Instant>,
+    new: bool,
+}
+
+impl Frames {
+    pub(super) fn new(now: Instant) -> Self {
+        Self {
+            used: now,
+            drawn: None,
+            new: true,
+        }
+    }
+
+    /// The owner did something.
+    pub(super) fn used(&mut self, now: Instant) {
+        self.used = now;
+    }
+
+    /// Something came that the next frame shows.
+    pub(super) fn new_to_show(&mut self) {
+        self.new = true;
+    }
+
+    /// Whether this pass draws.
+    pub(super) fn due(&mut self, now: Instant) -> bool {
+        let due = std::mem::take(&mut self.new)
+            || now.saturating_duration_since(self.used) < IN_USE
+            || (self.drawn).is_none_or(|at| now.saturating_duration_since(at) >= STILL);
+        if due {
+            self.drawn = Some(now);
+        }
+        due
+    }
+}
+
+/// What [`update_preview`] did.
+#[derive(Clone, Copy)]
+pub(super) struct Captured {
+    /// The preview captures a pane here, by `preview_interval`.
+    pub here: bool,
+    /// The capture differs from what the preview showed.
+    pub new: bool,
+}
+
 /// How long the loop may sleep after a frame: with a pane `captured` here,
 /// until its next capture is due. A screen the worker reads wakes the loop as
 /// it comes.
-pub(super) fn frame_wait(app: &App, captured: bool, preview_interval: Duration) -> Duration {
-    if captured {
+pub(super) fn frame_wait(app: &App, captured: Captured, preview_interval: Duration) -> Duration {
+    if captured.here {
         preview_interval
             .saturating_sub(app.preview_time.elapsed())
             .min(IDLE)
@@ -30,14 +84,13 @@ pub(super) fn frame_wait(app: &App, captured: bool, preview_interval: Duration) 
 }
 
 /// Updates the preview capture or sandbox screen for the current frame.
-/// Whether the preview captures a pane here, by `preview_interval`.
 pub(super) fn update_preview(
     app: &mut App,
     terminals: &Terminals,
     size: Size,
     preview_interval: Duration,
     screens_wake: &mpsc::SyncSender<()>,
-) -> bool {
+) -> Captured {
     let preview_shown = app.schedule_manager.is_none()
         && app.tasks_screen.is_none()
         && app.overview.is_none()
@@ -95,7 +148,10 @@ pub(super) fn update_preview(
         screens.want(None);
     }
     let target = target.filter(|_| sandbox_key.is_none());
-    let captured = target.is_some();
+    let mut captured = Captured {
+        here: target.is_some(),
+        new: false,
+    };
     if let Some(pane) = target
         && (Some(&pane) != app.preview_pane.as_ref()
             || app.preview_time.elapsed() >= preview_interval)
@@ -106,15 +162,21 @@ pub(super) fn update_preview(
         if Some(&pane) != app.preview_pane.as_ref() {
             app.preview_scroll = Scroll::default();
         }
-        match crate::preview::capture(terminals, &pane) {
-            Ok(preview) => {
-                fit_preview(app, terminals, &pane, preview.size());
-                app.preview = Some(preview);
+        captured.new = Some(&pane) != app.preview_pane.as_ref();
+        match terminals.screen_at(&pane) {
+            Ok(screen) => {
+                fit_preview(app, terminals, &pane, (screen.height, screen.width));
+                if !(app.preview.as_ref()).is_some_and(|preview| preview.shows(&screen)) {
+                    app.preview = Some(crate::preview::shown(screen));
+                    captured.new = true;
+                }
                 app.preview_error.clear();
             }
             Err(error) => {
                 app.preview = None;
-                app.preview_error = error.to_string();
+                let error = error.to_string();
+                captured.new |= app.preview_error != error;
+                app.preview_error = error;
             }
         }
         app.preview_pane = Some(pane);
@@ -335,6 +397,55 @@ mod tests {
             assert_eq!(app.preview_error.contains("is stopped"), refused);
             assert_eq!(wait(&mut app), IDLE);
         }
+    }
+
+    /// A chooser nobody touches draws what is new and once a second, not every
+    /// pass; for a while after a key, every pass.
+    #[test]
+    fn a_still_chooser_draws_only_what_is_new_and_once_a_second() {
+        let start = Instant::now();
+        let mut frames = Frames::new(start);
+        let drawn = |frames: &mut Frames, from: Duration| {
+            (0..100)
+                .filter(|pass| frames.due(start + from + *pass * IDLE))
+                .count()
+        };
+        assert_eq!(drawn(&mut frames, Duration::ZERO), 100);
+        assert_eq!(drawn(&mut frames, IN_USE), 10);
+        frames.new_to_show();
+        assert!(frames.due(start + IN_USE * 2));
+        assert!(!frames.due(start + IN_USE * 2 + IDLE));
+        frames.used(start + IN_USE * 3);
+        assert_eq!(drawn(&mut frames, IN_USE * 3), 100);
+    }
+
+    /// A pane captured as it was, or refused for the same reason, is nothing new.
+    #[test]
+    fn a_capture_like_the_last_is_nothing_new() {
+        let flow = Flow::new();
+        let mut app = sandbox_app(&flow, |_| Ok(json!({})));
+        app.selected = app.rows.iter().position(|row| row.pane.is_some()).unwrap();
+        let (wake, _woken) = mpsc::sync_channel(1);
+        let mut capture = || update_preview(&mut app, &flow.terminals, WIDE, Duration::ZERO, &wake);
+        let first = capture();
+        assert!(first.here && first.new);
+        let again = capture();
+        assert!(again.here && !again.new);
+        let screen = |text: &str| vendetta_terminal::Screen {
+            text: text.into(),
+            width: 6,
+            height: 1,
+            cursor_x: 0,
+            cursor_y: 0,
+            cursor_visible: true,
+            title: None,
+        };
+        let shown = crate::preview::shown(screen("one"));
+        let titled = vendetta_terminal::Screen {
+            title: Some("busy".into()),
+            ..screen("one")
+        };
+        assert!(shown.shows(&titled) && !shown.shows(&screen("two")));
     }
 
     #[test]
