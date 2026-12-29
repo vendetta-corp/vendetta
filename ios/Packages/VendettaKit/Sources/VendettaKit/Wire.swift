@@ -333,6 +333,19 @@ public struct WireAnswered: Codable, Equatable, Sendable {
 	}
 }
 
+/// What Always allow does on a permission dialog that offers it.
+public struct WireAlwaysAllow: Codable, Equatable, Sendable {
+	/// What is allowed from then on, and where that is saved: shown with it.
+	public let says: String
+	/// What its press sends.
+	public let data: String
+
+	public init(says: String, data: String) {
+		self.says = says
+		self.data = data
+	}
+}
+
 /// How the owner's answer to a permission dialog ended.
 public enum WireApprovalDecision: String, Codable, Equatable, Sendable {
 	/// Allowed once: the agent makes the call again, which then runs.
@@ -1084,6 +1097,10 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// while it is open. Once closed it goes with that row's `failed` or a `decision` row with this
 	/// `call`. Absent where the harness names no call.
 	public let call: String?
+	/// The approval's Always allow, beside its buttons.
+	public let always: WireAlwaysAllow?
+	/// The approval's Deny takes the owner's words as its press's `value`, as a plan's Reject does.
+	public let deny_words: Bool?
 	/// The agent waits for a typed reply to this message.
 	public let reply_prompt: Bool?
 	public let reply_to: String?
@@ -1154,7 +1171,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, log_chat: String?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, log_chat: String?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, always: WireAlwaysAllow?, deny_words: Bool?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -1179,6 +1196,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.approval = approval
 		self.secret = secret
 		self.call = call
+		self.always = always
+		self.deny_words = deny_words
 		self.reply_prompt = reply_prompt
 		self.reply_to = reply_to
 		self.blobs = blobs

@@ -59,6 +59,9 @@ pub struct Inspection {
     /// The bridge knows a message that comes again by its id, and never runs it twice.
     #[serde(default)]
     pub keeps_ids: bool,
+    /// Something its session started runs on or wakes it, though its turn ended.
+    #[serde(default)]
+    pub goes_on: bool,
     /// A bridge without a Mod takes a message's id and names the record it became: one that runs on
     /// from before takes none, and would refuse the message for it.
     #[serde(default)]
@@ -133,6 +136,8 @@ struct Response {
     can_submit: Option<bool>,
     #[serde(default)]
     keeps_ids: bool,
+    #[serde(default)]
+    goes_on: bool,
     #[serde(default)]
     takes_ids: bool,
     #[serde(default)]
@@ -257,6 +262,8 @@ enum Operation<'a> {
         allow: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         words: Option<&'a str>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        always: bool,
     },
     Choice {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -312,6 +319,19 @@ impl std::fmt::Display for AfterTurn {
 }
 
 impl std::error::Error for AfterTurn {}
+
+/// A Send now interrupt that ended the turn just after it took its prompt,
+/// which may have no answer.
+#[derive(Debug)]
+pub struct ReadAndStopped;
+
+impl std::fmt::Display for ReadAndStopped {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The turn was stopped just after it took the waiting prompt")
+    }
+}
+
+impl std::error::Error for ReadAndStopped {}
 
 /// A command its bridge refused unrun because it opens a panel only the
 /// agent's terminal shows, with the bridge's line saying so.
@@ -794,6 +814,7 @@ pub fn approve(
     approval_id: &str,
     allow: bool,
     words: Option<&str>,
+    always: bool,
 ) -> Result<()> {
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
@@ -808,13 +829,17 @@ pub fn approve(
             "Only the agent's terminal can answer that permission dialog",
         ));
     }
-    if words.is_some() && current.plan.is_none() {
-        return Err(rejection("Only a plan is rejected with words"));
+    if words.is_some() && current.plan.is_none() && !current.words {
+        return Err(rejection("That approval takes no words"));
+    }
+    if always && (!allow || current.always.is_none()) {
+        return Err(rejection("That approval offers no rule to save"));
     }
     let answer = Operation::Approve {
         approval_id,
         allow,
         words,
+        always,
     };
     let response = client.send_answer(answer, || {
         let approvals = read_approvals(agent, start)?;
@@ -997,6 +1022,7 @@ impl Client {
             images_supported: response.images_supported,
             can_submit: response.can_submit,
             keeps_ids: response.keeps_ids,
+            goes_on: response.goes_on,
             takes_ids: response.takes_ids,
             text_supported: response.text_supported,
             choice_supported: response.choice_supported,
@@ -1364,6 +1390,9 @@ impl Client {
             };
             if response.rejected == Some(true) && response.error.as_deref() == Some("taken") {
                 return Err(anyhow::Error::new(Taken));
+            }
+            if response.error.as_deref() == Some("read_and_stopped") {
+                return Err(anyhow::Error::new(ReadAndStopped));
             }
             if response.rejected == Some(true) && response.error.as_deref() == Some("after_turn") {
                 return Err(anyhow::Error::new(AfterTurn));

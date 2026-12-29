@@ -30,6 +30,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var holdsOlder = ProcessInfo.processInfo.environment["MUX_HOLD_OLDER"] == "1"
     nonisolated(unsafe) static var olderWaiting: [() -> Void] = []
     nonisolated(unsafe) static var presences: [JSON] = []
+    nonisolated(unsafe) static var liveTexts: [JSON] = []
     /// The newest connection, for tests that have the mock's agents act. Set as a connection
     /// opens, on its session's thread, and read on the main one: a weak reference loaded while
     /// it is stored frees its side table twice, so it is held behind a lock.

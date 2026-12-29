@@ -137,12 +137,11 @@ pub(super) fn restart_agent(
             let Some(id) = listed_id(&listed, &target) else {
                 return Ok(Restarted::Failed(format!("{name} is no longer running.")));
             };
-            let mut params = serde_json::json!({"id": id, "force": force});
-            if let Some(headless) = headless {
-                params["headless"] = serde_json::json!(headless);
-            }
-            let reply: vendetta_protocol::rpc::agents::Restarted =
-                serde_json::from_value(control.call("restart_agent", params)?)?;
+            let reply = control.request(&vendetta_protocol::rpc::agents::RestartAgent {
+                id,
+                force,
+                headless,
+            })?;
             Ok(restart_outcome(&reply, target, force, headless))
         })();
         result.unwrap_or_else(|error| {

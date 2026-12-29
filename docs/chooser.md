@@ -170,7 +170,8 @@ keys. The mouse wheel scrolls the list or preview, and a click selects. Every ke
 ## Chats
 
 **Ctrl+g** shows your agents' chats as the apps show them: the Master first, then each
-project's chats, with the open chat beside the list. Each row shows how long ago its chat
+project's chats, with the open chat beside the list (replies show as they are written, with Claude
+for now). Each row shows how long ago its chat
 moved and its last words. The first time, the chooser pairs with the app plugin as a
 device named "Terminal on HOSTNAME". If the app plugin is off or restarting, Chats says so
 and tries again; Ctrl+r tries at once.

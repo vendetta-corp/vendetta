@@ -563,7 +563,7 @@ extension MockSocket {
         snapshot["progress"] = Self.progressSnapshot()
         snapshot["harnesses"] = Self.harnesses
         snapshot["features"] = [
-            "send_age": true, "restart_headless": true, "personal_hub": true, "live_activities": .bool(MockSocket.showsLive), "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
+            "send_age": true, "live_text": true, "restart_headless": true, "personal_hub": true, "live_activities": .bool(MockSocket.showsLive), "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,
             // `-UITestVoiceLimit 8`: voice notes stop and send after 8 seconds.
             "voice_max_seconds": .number(Double(UITestScenario.argument("-UITestVoiceLimit").flatMap(Int.init) ?? 900)),

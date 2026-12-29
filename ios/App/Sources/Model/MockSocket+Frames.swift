@@ -927,6 +927,8 @@ extension MockSocket {
             push(["type": "pong"])
         case "presence":
             Self.presences.append(frame)
+        case "live_text":
+            Self.liveTexts.append(frame)
         case "read":
             Self.reads.append(frame)
             MockLog.shared.read(frame)

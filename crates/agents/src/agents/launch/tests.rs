@@ -823,6 +823,7 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
     let said = |choice: &[&str], others| ChatLaunch {
         choice: strings(choice),
         others,
+        headless: false,
     };
     came_with(&entry, &said(&["--model", "large", "--unsafe"], true)).unwrap();
     let there = of_ended(&entry).unwrap();
@@ -836,73 +837,75 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
     let saved = read_private_json::<SavedLaunch>(&path).unwrap().unwrap();
     assert_eq!(saved.own, Some(strings(&["--verbose", "--model", "small"])));
     assert!(of_ended(&entry).unwrap().others);
+    // Without a terminal there, it starts without one here, and says so when it goes on.
+    assert!(!is_headless(&entry));
+    let without = ChatLaunch {
+        headless: true,
+        ..said(&[], false)
+    };
+    came_with(&entry, &without).unwrap();
+    assert!(is_headless(&entry) && of_ended(&entry).unwrap().headless);
+    assert!(ran_headless("fixture", "one"));
+    set_headless(&entry, false).unwrap();
+    assert!(!is_headless(&entry) && !ran_headless("fixture", "one"));
 }
 
 #[test]
-fn ran_headless_recognizes_saved_launch_last_start_and_recorded_history() {
+fn the_newest_start_alone_says_whether_a_chat_has_a_terminal() {
+    vendetta_layers_testing::serve();
     let desk = vendetta_layers_testing::tempdir().unwrap();
-    let instance = vendetta_instance::Instance::new("ran-headless");
+    let instance = vendetta_instance::Instance::new("newest-start");
     instance.set_var("XDG_STATE_HOME", desk.path());
+    let program = desk.path().join("fixture");
+    std::fs::write(&program, "#!/bin/sh\n").unwrap();
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&program, runs).unwrap();
+    instance.set_var("PATH", desk.path());
     let _entered = instance.enter();
-    let headless_server = crate::terminals::headless::server();
-
-    // 1. Saved conversation launch (`SavedLaunch.headless`).
-    assert!(!ran_headless("claude", "via-saved"));
-    let saved_path = conversation_launch_path("claude", "via-saved").unwrap();
-    let saved = SavedLaunch {
-        provider: "claude".into(),
-        cwd: "/tmp".into(),
-        command: strings(&["claude"]),
-        own: None,
-        session: Some("via-saved".into()),
-        resumed: None,
-        launched_by: None,
-        scheduled_by: None,
-        logins: Vec::new(),
-        login: None,
-        headless: true,
+    let boot = vendetta_protocol_rt::process::boot_id();
+    let own = std::process::id();
+    let start = crate::agents::discovery::process_start(own);
+    let began = crate::agents::history::started_ms(boot, &start).unwrap();
+    let without = crate::terminals::headless::server();
+    let folder = crate::agents::history::directory();
+    std::fs::create_dir_all(&folder).unwrap();
+    let ran = |server: &str, pid: u32, updated_ms: i64| {
+        let entry = serde_json::json!({
+            "boot": boot, "server": server, "pane": "", "tmux_session": "x", "provider": "fixture",
+            "pid": pid, "process_start": "7", "session_id": "one", "cwd": desk.path(),
+            "state": "idle", "updated_ms": updated_ms, "title": "", "project": "x", "tab": "",
+        });
+        let file = folder.join(format!("observed-{pid}.json"));
+        std::fs::write(file, serde_json::json!([entry]).to_string()).unwrap();
+        serde_json::from_value::<crate::agents::history::Entry>(entry).unwrap()
     };
-    save_launch_value(&saved_path, &saved).unwrap();
-    assert!(ran_headless("claude", "via-saved"));
-
-    // 2. Last start (`ResumeGuard` / `ResumeIntent` with headless server).
-    assert!(!ran_headless("claude", "via-last-start"));
-    let intent_key = launch_key(&["claude", "via-last-start"]);
-    let intent_path = resume_store().unwrap().join(format!("{intent_key}.json"));
+    let headless = || ran_headless("fixture", "one");
+    assert!(!headless(), "it never ran");
+    let first = ran(&without, 1, began - 3000);
+    set_headless(&first, true).unwrap();
+    assert!(headless());
+    // By hand, in a terminal: no launch of it is saved.
+    ran("", 2, began - 2000);
+    assert!(!headless(), "it has a terminal since");
+    let third = ran(&without, 3, began - 1000);
+    assert!(headless());
+    set_headless(&third, false).unwrap();
+    assert!(!headless(), "it was told to change");
+    // Started a moment ago, and in no record yet.
+    let path = resume_store()
+        .unwrap()
+        .join(format!("{}.json", launch_key(&["fixture", "one"])));
+    let receipt = crate::agents::master_start::Receipt {
+        target: String::new(),
+        server: without,
+        pane_pid: own,
+        pane_start: start,
+    };
     let intent = ResumeIntent {
-        receipt: Some(crate::agents::master_start::Receipt {
-            target: String::new(),
-            server: headless_server.clone(),
-            pane_pid: 42,
-            pane_start: "100".into(),
-        }),
+        receipt: Some(receipt),
     };
-    save_launch_value(&intent_path, &intent).unwrap();
-    assert!(ran_headless("claude", "via-last-start"));
-
-    // 3. Newest recorded history entry alone (e.g. reusing schedule first run,
-    //    declared agent, or `create --headless` without a prompt that ended).
-    assert!(!ran_headless("claude", "via-history"));
-    std::fs::create_dir_all(crate::agents::history::directory()).unwrap();
-    let journal = crate::agents::history::directory().join("journal.json");
-    let now = chrono::Utc::now().timestamp_millis();
-    let entry = serde_json::json!([{
-        "boot": vendetta_ui_common::process::boot_id(),
-        "server": headless_server,
-        "pane": "",
-        "tmux_session": "work",
-        "provider": "claude",
-        "pid": 99,
-        "process_start": "200",
-        "session_id": "via-history",
-        "cwd": "/tmp",
-        "state": "idle",
-        "updated_ms": now,
-        "title": "",
-        "project": "work",
-        "tab": "",
-    }]);
-    vendetta_layers_testing::write_journal(&journal, &entry.to_string());
-    assert!(ran_headless("claude", "via-history"));
-    assert!(!ran_headless("claude", "unknown"));
+    save_launch_value(&path, &intent).unwrap();
+    assert!(headless());
+    ran("", 4, began + 60_000);
+    assert!(!headless(), "that start is older");
 }

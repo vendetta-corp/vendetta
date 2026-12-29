@@ -294,8 +294,8 @@ final class NewAgentFormTests: XCTestCase {
     }
 
     /// Regular or Headless follows the computer's default, always sends placement when shown,
-    /// resets when changing project or place, and is hidden before a project is chosen or for
-    /// managers, sandboxes, unsupported harnesses, and older computers.
+    /// resets when changing project or place, shows for managers too, and is hidden before a
+    /// project is chosen or for sandboxes, unsupported harnesses, and older computers.
     func testHeadlessChoiceFollowsDefaultAndExclusions() throws {
         let raw = """
         {"default_provider":"claude","ephemeral_after_ms":1800000,
@@ -341,7 +341,7 @@ final class NewAgentFormTests: XCTestCase {
         form.pick(headless: false)
         XCTAssertEqual(form.create["placement"], .string("tmux"))
 
-        // Older computer, sandbox, Codex, and manager omit the choice and placement.
+        // Older computer, sandbox, and Codex omit the choice and placement; managers keep it.
         form.pick(place: "old")
         XCTAssertNil(form.shown.headless)
         XCTAssertNil(form.create["placement"])
@@ -352,6 +352,9 @@ final class NewAgentFormTests: XCTestCase {
         XCTAssertNil(form.shown.headless)
         form.pick(provider: "claude")
         form.manager = true
-        XCTAssertNil(form.shown.headless)
+        XCTAssertEqual(form.shown.headless?.headless, false)
+        form.pick(headless: true)
+        XCTAssertEqual(form.create["placement"], .string("headless"))
+        XCTAssertNil(form.create["team"])
     }
 }

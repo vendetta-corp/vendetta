@@ -1948,3 +1948,122 @@ fn an_update_joins_the_one_that_waits_and_never_one_that_is_being_given() {
     assert!(inbox::join(&key, &four, &its).unwrap().is_none());
     drop(send);
 }
+
+#[test]
+fn a_chat_whose_agent_ended_in_its_turn_is_told_of_a_message_it_was_not_given() {
+    let desk = Desk::new("log-lost");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, _) = agent(true);
+    let key = session_key(&agent);
+    let lost = |pid| {
+        crate::terminals::headless::tell_lost(&vendetta_harness::native::Kept {
+            provider: key.0.clone(),
+            pid,
+            start: "1".into(),
+            session: key.1.clone(),
+            running: true,
+            unread: Vec::new(),
+            half: false,
+            parts: Value::Null,
+        });
+        let notes = crate::agents::annotations::notes().notes;
+        notes.last().unwrap().text.clone()
+    };
+    let ended = "Claude ended in the middle of its turn.";
+    assert_eq!(lost(11), ended);
+    inbox::accept(&key, "device-1", "words", &kept(false)).unwrap();
+    let waits = "What waited for it goes with your next message.";
+    assert_eq!(lost(12), format!("{ended} {waits}"));
+}
+
+/// A message given to an agent without a terminal, which ended before it read it, as its keeper
+/// noted: the file of that.
+fn left_unread(desk: &Desk, keeper: &mut Keeper) -> PathBuf {
+    let (agent, start) = agent(false);
+    let key = session_key(&agent);
+    let taken = inbox::accept(&key, "left", "words", &kept(false)).unwrap();
+    let id = Sending::kept(taken, false).give(&agent, &start, "");
+    keeper.take_given().unwrap();
+    assert_eq!(state("left").0, State::Given);
+    desk.read(keeper);
+    keeper.targets = desk.targets_of(false);
+    let folder = vendetta_harness::native::keep_directory();
+    fs::create_dir_all(&folder).unwrap();
+    let noted = folder.join("one.json");
+    let left = vendetta_harness::native::Kept {
+        provider: key.0,
+        pid: agent.pid,
+        start,
+        session: key.1,
+        running: true,
+        unread: vec![id.unwrap().unwrap()],
+        half: false,
+        parts: Value::Null,
+    };
+    fs::write(&noted, serde_json::to_vec(&left).unwrap()).unwrap();
+    noted
+}
+
+fn said_of_lost() -> Vec<String> {
+    let notes = crate::agents::annotations::notes().notes.into_iter();
+    notes.map(|note| note.text).collect()
+}
+
+const LOST: &str = "Claude ended in the middle of its turn. What waited for it goes with your next \
+                    message.";
+
+#[test]
+fn a_message_its_agent_left_unread_waits_again_when_the_log_looks_first() {
+    let desk = Desk::new("log-left-looks");
+    desk.instance
+        .set_var("XDG_RUNTIME_DIR", desk.folder.path().join("run"));
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let noted = left_unread(&desk, &mut keeper);
+    let look = |keeper: &mut Keeper| {
+        for _ in 0..3 {
+            desk.read(keeper);
+            keeper.follow_given().unwrap();
+        }
+    };
+    look(&mut keeper);
+    assert_eq!(state("left").0, State::Given, "its keeper's note is there");
+    crate::terminals::headless::tend();
+    assert!(!noted.exists());
+    assert_eq!(said_of_lost(), [LOST]);
+    look(&mut keeper);
+    assert_eq!(state("left").0, State::Given, "said, and not heard yet");
+    keeper.take_given().unwrap();
+    look(&mut keeper);
+    assert_eq!(state("left").0, State::Waiting);
+}
+
+#[test]
+fn a_message_its_agent_left_unread_waits_again_when_the_log_opens_last() {
+    let desk = Desk::new("log-left-opens");
+    desk.instance
+        .set_var("XDG_RUNTIME_DIR", desk.folder.path().join("run"));
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let noted = left_unread(&desk, &mut keeper);
+    // The worker starts again, and lists its agents before its log is open.
+    drop(keeper);
+    given::open(false);
+    inbox::expected();
+    crate::terminals::headless::tend();
+    assert!(noted.exists() && said_of_lost().is_empty());
+    let mut keeper = desk.giving();
+    keeper.targets = desk.targets_of(false);
+    for _ in 0..3 {
+        desk.read(&mut keeper);
+        keeper.follow_given().unwrap();
+    }
+    assert_eq!(state("left").0, State::Given);
+    crate::terminals::headless::tend();
+    assert!(!noted.exists());
+    assert_eq!(said_of_lost(), [LOST]);
+    keeper.take_given().unwrap();
+    keeper.follow_given().unwrap();
+    assert_eq!(state("left").0, State::Waiting);
+}

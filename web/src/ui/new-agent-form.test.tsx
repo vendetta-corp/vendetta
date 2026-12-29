@@ -355,7 +355,7 @@ test("Regular and Headless show for a supporting harness and computer, always se
   await user.click(button("Start the agent in shop"));
   await waitFor(() => expect(payload()).toMatchObject({ project_id: "shop", place: "lab", placement: "tmux" }));
 
-  // Hidden for Codex, sandbox, and manager.
+  // Hidden for Codex and sandbox; shown for managers too, sending placement alongside manager: true.
   await pickHost(user, "shop", /^vm/);
   expect(form().getByTestId("new-agent-headless")).toBeInTheDocument();
   await user.click(button(/^Harness: /));
@@ -370,5 +370,9 @@ test("Regular and Headless show for a supporting harness and computer, always se
   expect(form().getByTestId("new-agent-headless")).toBeInTheDocument();
   await user.click(button("Type: Agent"));
   await user.click(await screen.findByRole("menuitemradio", { name: /^Manager/ }));
-  expect(form().queryByTestId("new-agent-headless")).toBeNull();
+  expect(form().getByTestId("new-agent-headless")).toBeInTheDocument();
+  await user.click(control().getByRole("radio", { name: "Headless" }));
+  await user.click(button("Start the manager in shop"));
+  await waitFor(() => expect(payload()).toMatchObject({ project_id: "shop", place: "vm", manager: true, placement: "headless" }));
+  expect(payload()).not.toHaveProperty("team");
 });
