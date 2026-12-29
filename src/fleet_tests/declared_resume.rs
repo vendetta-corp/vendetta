@@ -114,10 +114,7 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
                 .cloned()
         },
     );
-    a.owner(
-        "trust_project",
-        json!({"folder": folder, "trusted": true, "hash": found["hash"]}),
-    );
+    a.trust_project(&folder, found["hash"].as_str().unwrap());
     let bound = wait(
         || format!("A binds it: {}", remote(&a, &folder)),
         || {

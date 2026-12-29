@@ -565,6 +565,8 @@ struct Pack {
         message.row = ostr()
         message.unlogged = bool()
         message.writing = bool()
+        message.writingSettled = u32()
+        message.writingDone = bool()
         return message
     }
 }

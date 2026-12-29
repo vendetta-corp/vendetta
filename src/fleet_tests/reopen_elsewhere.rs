@@ -121,10 +121,7 @@ pub(super) fn declared(worker: &Worker, checkout: &str) -> String {
                 .map(str::to_owned)
         },
     );
-    worker.owner(
-        "trust_project",
-        json!({"folder": checkout, "trusted": true, "hash": hash}),
-    );
+    worker.trust_project(checkout, &hash);
     wait(
         || "the declared agent's conversation is known".into(),
         || {

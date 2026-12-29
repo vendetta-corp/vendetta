@@ -40,7 +40,7 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 ## Behavior to preserve
 
 - "The move should be in the dropdown where the host is shown with a confirmation after a different host is selected. Showing other agents on that host is useless so just change this to changing hosts." (owner, 2026-12-29): on web and iOS, **Details → Host** is the single place to move a chat (checked current computer, greyed unavailable computers with reason under their name, plain text without an arrow where a chat cannot move, confirmation dialog on picking another host, target + status and `Stay on NAME` while waiting/moving); `"Move to another computer…"` stays only in the terminal app's chat menu.
-
+- A reply being written (`reply_text`) flows smoothly per frame via the kit's `pace` (web `PacedMarkdown` on `requestAnimationFrame`, iOS `WritingPacer` on a 60 Hz `CADisplayLink`), redrawing only the writing row, following the bottom smoothly unless scrolled up, draining quickly without jumping when `source` or its row arrives, showing mid-reply `reset` blocks and history immediately, and stopping timers in the background or under Reduce Motion.
 ## Validation
 
 - On a Mac, `cargo test` runs all tests in one process: a test's switch (stand-in converter, polled folder) belongs to its thread or fixture, never the process; a test waiting on frames runs under a whole-test limit (`page_state.rs`'s `limited`).

@@ -421,6 +421,10 @@ export interface Message {
   unlogged?: boolean;
   /** Its agent writes it now: nothing can be done with it yet. */
   writing?: boolean;
+  /** UTF-16 units of a `writing` message's text already present when the chat opened mid-reply (`reset`). */
+  writingSettled?: number;
+  /** A `writing` message whose `source` has arrived (whole, waiting for its row). */
+  writingDone?: boolean;
   /** Web links in the text. */
   links?: string[];
   /** The server's revision of the message, which `progress` events build on. */
