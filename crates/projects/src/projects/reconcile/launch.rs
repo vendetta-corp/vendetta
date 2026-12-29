@@ -336,15 +336,21 @@ impl Reconciler {
         let without = vendetta_agents::terminals::headless::Headless(&host);
         let terminal: &dyn vendetta_agents::terminals::terminal::Terminal =
             if headless { &without } else { &*host };
-        let receipt = vendetta_agents::agents::launch::declared(
-            terminal,
-            &spec.provider,
-            &declared.cwd,
-            project,
-            choice,
-            session,
-        )
-        .map_err(|error| {
+        let conversation = declared.conversation_key.clone().unwrap_or_else(|| {
+            vendetta_protocol::conversation_key("", spec.provider.as_str(), 0, "", session)
+        });
+        let (receipt, headless_digest) =
+            resume_headless_workflows(headless, spec, project, &conversation, || {
+                vendetta_agents::agents::launch::declared(
+                    terminal,
+                    &spec.provider,
+                    &declared.cwd,
+                    project,
+                    choice,
+                    session,
+                )
+            });
+        let receipt = receipt.map_err(|error| {
             if error.is::<vendetta_scheduler::DispatchUncertain>() {
                 Failed::Uncertain(error)
             } else {
@@ -362,6 +368,12 @@ impl Reconciler {
                 &root.start,
             )
         });
+        if let Some(digest) = headless_digest.as_deref() {
+            crate::workflows::launch::carried(&conversation, digest);
+            if let Some(key) = process_key.as_deref() {
+                crate::workflows::launch::carried(key, digest);
+            }
+        }
         let receipt = json!({
             "pane": pane,
             "server_key": receipt.server_key,
@@ -960,5 +972,92 @@ pub(super) fn await_listed(
             if ready { "take input" } else { "appear" }
         );
         thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Runs a declared agent's resume with its headless workflow instructions (using its
+/// declared manager/member/named role alongside any team memberships).
+fn resume_headless_workflows<T>(
+    headless: bool,
+    spec: &file::Agent,
+    project: &str,
+    conversation: &str,
+    start: impl FnOnce() -> T,
+) -> (T, Option<String>) {
+    use vendetta_protocol::rpc::workflows::Role;
+    let mut roles = crate::workflows::launch::roles_of(conversation);
+    if spec.manager && !roles.contains(&Role::Manager) {
+        roles.retain(|role| *role != Role::Agent);
+        roles.push(Role::Manager);
+    }
+    if spec.managed_by.is_some() && !roles.contains(&Role::Member) {
+        roles.retain(|role| *role != Role::Agent);
+        roles.push(Role::Member);
+    }
+    let named = spec
+        .role
+        .clone()
+        .or_else(|| crate::workflows::assigned::of(conversation, ""));
+    crate::workflows::launch::with_headless(headless, project, &roles, named.as_deref(), start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declared_headless_resume_passes_role_and_workflow_and_notes_carried_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("rules");
+        std::fs::create_dir_all(&wf).unwrap();
+        std::fs::write(
+            wf.join("vendetta-workflow.toml"),
+            "vendetta_workflow = 1\nname = \"rules\"\nversion = \"1.0.0\"\n\n[instructions]\nmanager = \"manager.md\"\nmember = \"member.md\"\n\n[roles.reviewer]\nbase = \"member\"\ninstructions = \"reviewer.md\"\n",
+        )
+        .unwrap();
+        std::fs::write(wf.join("manager.md"), "DECLARED MANAGER RULES\n").unwrap();
+        std::fs::write(wf.join("member.md"), "DECLARED MEMBER RULES\n").unwrap();
+        std::fs::write(wf.join("reviewer.md"), "DECLARED REVIEWER RULES\n").unwrap();
+
+        let instance = vendetta_instance::Instance::new("declared-headless-resume-wf");
+        instance.set_var("XDG_STATE_HOME", dir.path().join("state"));
+        let _entered = instance.enter();
+        let workflows: std::collections::BTreeMap<
+            String,
+            vendetta_base::settings::workflows::Configured,
+        > = toml::from_str(&format!("[rules]\npath = {wf:?}\n")).unwrap();
+        crate::workflows::configure(&workflows);
+
+        let spec = file::Agent {
+            id: "lead".into(),
+            name: Some("Lead".into()),
+            provider: vendetta_protocol::ProviderId::new("claude").unwrap(),
+            model: None,
+            effort: None,
+            headless: Some(true),
+            cwd: dir.path().to_string_lossy().into_owned(),
+            brief: None,
+            manager: true,
+            managed_by: None,
+            idle_stop: None,
+            role: Some("reviewer".into()),
+            on: None,
+        };
+        let conv = vendetta_protocol::conversation_key(
+            "",
+            "claude",
+            0,
+            "",
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        );
+        let (seen, digest) = resume_headless_workflows(true, &spec, "work", &conv, || {
+            vendetta_agents::terminals::headless::take_instructions()
+        });
+        let seen = seen.unwrap();
+        assert!(seen.contains("DECLARED MANAGER RULES"), "{seen}");
+        assert!(seen.contains("DECLARED REVIEWER RULES"), "{seen}");
+        let digest = digest.unwrap();
+        crate::workflows::launch::carried(&conv, &digest);
+        assert!(crate::workflows::launch::has(&[&conv], &digest));
     }
 }

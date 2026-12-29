@@ -712,21 +712,12 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let mut launching = chat
         .as_deref()
         .map(|chat| super::conversation::inbox::Launching::of(chat, now && saved.is_some()));
-    let (headless_workflows, headless_digest) = match headless
-        .then(|| {
-            vendetta_projects::workflows::launch::text(
-                &args.project,
-                &new_roles,
-                role.as_ref().map(|(name, _)| name.as_str()),
-            )
-        })
-        .flatten()
-    {
-        Some((text, digest)) => (Some(text), Some(digest)),
-        None => (None, None),
-    };
-    let receipt =
-        vendetta_agents::terminals::headless::with_instructions(headless_workflows, || {
+    let (receipt, headless_digest) = vendetta_projects::workflows::launch::with_headless(
+        headless,
+        &args.project,
+        &new_roles,
+        role.as_ref().map(|(name, _)| name.as_str()),
+        || {
             vendetta_agents::agents::logins::with(logins, || {
                 vendetta_agents::agents::session_profiles::for_chat(chat, || {
                     match &args.session_profile {
@@ -744,7 +735,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                     }
                 })
             })
-        })?;
+        },
+    );
+    let receipt = receipt?;
     // What launched it is not worth failing a launch.
     if let Some(launcher) = &launcher {
         let origin = vendetta_agents::agents::launch::Origin {

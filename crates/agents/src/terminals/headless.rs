@@ -37,6 +37,13 @@ thread_local! {
     static INSTRUCTIONS: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// Takes the workflow text queued for the headless launch in progress on this thread.
+pub fn take_instructions() -> Option<String> {
+    INSTRUCTIONS
+        .with(|slot| slot.borrow_mut().take())
+        .filter(|text| !text.is_empty())
+}
+
 /// Runs `launch` with `instructions` handed to any headless keeper it starts.
 pub fn with_instructions<T>(instructions: Option<String>, launch: impl FnOnce() -> T) -> T {
     struct Reset(Option<String>);
@@ -107,9 +114,7 @@ impl Terminal for Headless<'_> {
         _: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
-        let instructions = INSTRUCTIONS
-            .with(|slot| slot.borrow_mut().take())
-            .filter(|text| !text.is_empty());
+        let instructions = take_instructions();
         let keep = keeper(cwd, command, instructions.is_some())
             .map_err(|error| NothingStarted(format!("{error:#}")))?;
         Ok(LaunchReceipt {
