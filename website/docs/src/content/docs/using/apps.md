@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web app show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio files,…"
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -210,7 +210,7 @@ it waits, says so, and goes by itself when the server answers, however long that
 notes too, each chat's in the order written. If the app ends, the server restarts, or an answer is lost, it goes
 again and still runs only once. **Cancel** takes back one that waits; **Retry** is for one Vendetta refused. The app
 has to be open for it to go. A message reads "Not confirmed" only when Vendetta can no longer say whether it
-arrived, as after many days or a new pairing: check the chat, as Retry may then run it twice. Stop and Interrupt go
+arrived, as after many days, a new pairing, or when its agent ended just as it got the message: check the chat, as Retry may then run it twice. Stop and Interrupt go
 once more on reconnect. When a message's chat is no longer listed, the iPhone app says so over the list, where
 you put the message in another chat or discard it.
 

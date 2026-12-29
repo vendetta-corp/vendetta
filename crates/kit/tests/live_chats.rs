@@ -3,10 +3,11 @@
 mod common;
 
 use serde_json::{Value, json};
+use vendetta_app_wire as wire;
 use vendetta_kit::{
     chat::{Chat, Effect},
     log::LogBook,
-    models::AgentState,
+    models::{AgentState, Delivery},
 };
 
 const TOPIC: Option<&str> = Some("t1");
@@ -171,6 +172,114 @@ fn a_message_not_confirmed_has_arrived_once_its_row_is_read() {
     let message = chat.find_send("m").unwrap();
     assert!(message.error.is_none() && message.unsent.is_none());
     assert!(chat.is_settled("m") && !chat.is_settled("nowhere"));
+}
+
+/// What became of it is its row's to say, not that it has one.
+#[test]
+fn a_message_whose_row_is_read_shows_what_the_row_says_became_of_it() {
+    use wire::Receipt::{Cancelled, Dropped, Read, Waiting};
+    let accepted = Some(Delivery::Accepted);
+    let queued = Some(Delivery::Queued);
+    // As the server's row of each state comes, with its receipt.
+    for (state, said, delivery, receipt) in [
+        ("waiting", Some("waiting"), queued, Some(Waiting)),
+        ("given", Some("waiting"), queued, Some(Waiting)),
+        ("read", Some("read"), accepted, Some(Read)),
+        ("refused", Some("dropped"), accepted, Some(Dropped)),
+        ("cancelled", Some("cancelled"), accepted, Some(Cancelled)),
+        ("may_have_arrived", None, Some(Delivery::Failed), None),
+    ] {
+        for echoed in [false, true] {
+            let case = format!("{state}, echoed: {echoed}");
+            let mut chat = Chat::new();
+            let mut book = LogBook::default();
+            chat.apply(&snapshot(Some("c"), json!([]), json!([])));
+            chat.add_outgoing("m", &json!({"topic": "t1", "ts": 5, "text": "Mine"}));
+            let send = json!({"type": "send", "client_id": "m", "text": "Mine"});
+            chat.keep_send("m", &send);
+            chat.went_to("m", 5);
+            if echoed {
+                let own = json!({"id": "41", "topic": "t1", "from": "owner", "ts": 5, "kind": "text",
+                    "text": "Mine", "format": "plain", "client_id": "m", "log_chat": "c",
+                    "sources": ["u"], "said": [5]});
+                chat.apply(&event(2, "message", json!({"message": own})));
+            }
+            chat.fail_unconfirmed_except(&[]);
+            let mut row = row(2, "u", "Mine");
+            (row["request"], row["kind"], row["state"]) =
+                ("m".into(), "message".into(), state.into());
+            let mut own = json!({"id": "c.2", "topic": "c", "from": "owner", "ts": 2000,
+                "kind": "text", "text": "Mine", "format": "plain", "client_id": "m"});
+            if let Some(said) = said {
+                own["receipt"] = said.into();
+            }
+            row["message"] = own;
+            read(&mut book, &json!([row]));
+            chat.draw_logged("t1", &mut book, 6);
+            assert!(chat.held().is_empty(), "{case}: it goes again");
+            let shown = chat.drawn("t1")[0].clone();
+            let error = (state == "may_have_arrived").then_some("Not confirmed");
+            assert_eq!(chat.drawn("t1").len(), 1, "{case}");
+            assert_eq!(shown.receipt, receipt, "{case}");
+            assert_eq!(shown.error.as_deref(), error, "{case}");
+            assert_eq!(shown.offers_send_again(), error.is_some(), "{case}");
+            let kept = chat.find_send("m").unwrap();
+            assert_eq!(kept.delivery, delivery, "{case}");
+            assert_eq!(kept.unsent.is_some(), error.is_some(), "{case}");
+            chat.take_changes();
+            chat.draw_logged("t1", &mut book, 7);
+            assert!(chat.take_changes().messages.is_empty(), "{case}: said once");
+            if error.is_none() {
+                continue;
+            }
+            // Under its own ID it runs no more: it goes as a new one, after the warning.
+            assert!(shown.may_run_twice() && chat.goes_anew("m"), "{case}");
+            assert!(chat.again("m", "n", 8));
+            let held = chat.held();
+            assert_eq!(held.len(), 1, "{case}");
+            assert_eq!(held[0].frame["client_id"], "n", "{case}");
+            chat.draw_logged("t1", &mut book, 8);
+            let shown = chat.drawn("t1").iter();
+            let shown: Vec<_> = shown
+                .map(|m| (m.client_id.as_deref(), m.delivery))
+                .collect();
+            let sending = Some(Delivery::Sending);
+            assert_eq!(shown, [(Some("m"), None), (Some("n"), sending)], "{case}");
+            // Nor does the old one come back.
+            assert!(chat.save_send("m").is_none() && chat.find_send("m").is_none());
+        }
+    }
+}
+
+/// Set aside after its server had echoed it and named its row's chat, it is the new chat's alone.
+#[test]
+fn a_message_placed_in_another_chat_of_the_log_is_drawn_there() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    let mut first = snapshot(Some("old"), json!([]), json!([]));
+    first["features"] = json!({"send_age": true, "personal_hub": false, "narration": false,
+        "narration_rewrite": false, "voice_max_seconds": 300});
+    chat.apply(&first);
+    chat.add_outgoing("m", &json!({"topic": "t1", "ts": 5, "text": "Mine"}));
+    let send = json!({"type": "send", "client_id": "m", "text": "Mine"});
+    chat.keep_send("m", &send);
+    chat.went_to("m", 5);
+    let echo = json!({"id": "41", "topic": "t1", "from": "owner", "ts": 5, "kind": "text",
+        "text": "Mine", "format": "plain", "client_id": "m", "log_chat": "old",
+        "sources": ["u"], "said": [5]});
+    chat.apply(&event(2, "message", json!({"message": echo})));
+    chat.fail_unconfirmed_except(&[]);
+    let mut other = snapshot(Some("c"), json!([]), json!([]));
+    (other["epoch"], other["topics"][0]["id"]) = ("e2".into(), "t2".into());
+    chat.apply(&other);
+    assert_eq!(chat.unplaced().len(), 1);
+    chat.place("m", "t2", "n");
+    read(&mut book, &json!([row(1, "a/1", "Before")]));
+    chat.draw_logged("t2", &mut book, 6);
+    let shown: Vec<&str> = chat.drawn("t2").iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(shown, ["Before", "Mine"]);
+    assert!(chat.drawn("t2")[1].offers_send_again());
+    assert!(chat.again("n", "o", 7));
 }
 
 /// What was written while `/clear` began another conversation has its row there: it has arrived too,
