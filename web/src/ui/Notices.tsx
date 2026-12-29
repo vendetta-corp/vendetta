@@ -9,13 +9,14 @@ import type { Message } from "../kit/models";
 import { formatMoment, relative } from "../kit/time";
 import { store, useApp } from "../model/store";
 import { SecretCard } from "./SecretCard";
-import { Empty, cx } from "./common";
+import { TimerCard } from "./Timer";
+import { Button, Empty, cx } from "./common";
 import { useNow } from "./plugin/motion";
 
 function openTarget(target: NoticeTarget) {
   switch (target.kind) {
     case "resources":
-      store.show({ kind: "plugin", plugin: "resources", page: "resources" });
+      store.show({ kind: "plugin", plugin: "resources", page: "resources", ...(target.name ? { section: `host:${target.name}` } : {}) });
       return;
     case "project":
       if (target.name) store.show({ kind: "project", project: target.name });
@@ -52,6 +53,14 @@ function NoticeRow({ item, message, focused }: { item: NoticeItem; message?: Mes
     );
   }
 
+  if (message?.timer) {
+    return (
+      <div ref={ref} className={cx("notice-card", focused && "is-focused")} data-notice={item.id}>
+        <TimerCard message={message} timer={message.timer} highlighted={focused} />
+      </div>
+    );
+  }
+
   const time = relative(item.ts, now);
   const meta = [item.source, time].filter(Boolean).join(" · ");
   const content = (
@@ -59,7 +68,12 @@ function NoticeRow({ item, message, focused }: { item: NoticeItem; message?: Mes
       <NoticeIcon item={item} />
       <span className="notice-row__body">
         <span className="notice-row__text">
-          {item.unread && <span className="notice-row__unread" aria-label="Unread" />}
+          {item.unread && (
+            <>
+              <span className="notice-row__unread" aria-hidden="true" />
+              <span className="visually-hidden">Unread: </span>
+            </>
+          )}
           {item.text}
         </span>
         {meta && <span className="notice-row__meta">{meta}</span>}
@@ -99,6 +113,7 @@ function NoticeRow({ item, message, focused }: { item: NoticeItem; message?: Mes
 
 export function Notices({ focus }: { focus?: string }) {
   const state = useApp((s) => s.state);
+  const foreground = useApp((s) => s.foreground);
   const data = useMemo(() => chat.notices(state), [state]);
   const rootMessages = state.messages[""] ?? [];
   const byId = useMemo(() => new Map(rootMessages.map((m) => [m.id, m])), [rootMessages]);
@@ -109,11 +124,23 @@ export function Notices({ focus }: { focus?: string }) {
     }),
     [data.waiting, byId],
   );
+  const hasOlder = chat.hasOlder(state, undefined);
 
-  // Opening Notices marks root-chat alerts read.
+  // Opening Notices while in the foreground marks root-chat alerts read.
   useEffect(() => {
-    if (data.items.some((item) => item.unread)) store.markRead(undefined);
-  }, [data.items]);
+    if (foreground && store.isViewing(undefined) && data.items.some((item) => item.unread)) {
+      store.markRead(undefined);
+    }
+  }, [foreground, data.items]);
+
+  // A push for an older notice loads earlier pages until it arrives or none remain.
+  const askedOlderAt = useRef<number>(-1);
+  useEffect(() => {
+    if (!focus || byId.has(focus) || !hasOlder) return;
+    if (askedOlderAt.current === rootMessages.length) return;
+    askedOlderAt.current = rootMessages.length;
+    store.loadOlder(undefined);
+  }, [focus, byId, hasOlder, rootMessages.length]);
 
   const empty = waitingMessages.length === 0 && data.items.length === 0;
   const sub = waitingMessages.length > 0
@@ -154,6 +181,13 @@ export function Notices({ focus }: { focus?: string }) {
                       <NoticeRow key={item.id} item={item} message={byId.get(item.id)} focused={focus === item.id} />
                     ))}
                   </div>
+                  {hasOlder && (
+                    <div className="notices__earlier">
+                      <Button variant="ghost" size="sm" onClick={() => store.loadOlder(undefined)}>
+                        Show earlier
+                      </Button>
+                    </div>
+                  )}
                 </section>
               )}
             </>

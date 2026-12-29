@@ -365,6 +365,7 @@ export class NavigationSlice {
     if (this.focus && !(this.route.kind === "topic" && this.route.topic === this.focus.topic)) this.focus = undefined;
     this.sendPresence();
     if (this.route.kind === "topic") this.markRead(this.route.topic);
+    else if (this.route.kind === "notices" && this.foreground) this.markRead(undefined);
     this.noteVisit();
     this.changed();
   }
@@ -429,6 +430,7 @@ export class NavigationSlice {
 
   isViewing(this: AppStore, topic?: string): boolean {
     if (!this.foreground) return false;
+    if (this.route.kind === "notices") return topic === undefined;
     if (this.route.kind === "command") return !!topic && (topic === this.masterTopic || topic === this.command?.lookingAt);
     if (this.route.kind === "page_view") return !!topic && topic === this.pageViewChat;
     return this.route.kind === "topic" && this.route.topic === topic;

@@ -99,19 +99,22 @@ export class PresenceSlice {
     return this.markReadCovering(chat.readCovers(this.state, targets.chats, targets.projects));
   }
 
-  /** How many chats have anything unread: what Mark all as read would mark. */
+  /** How many chats (plus notices, if unread) have anything unread: what Mark all as read would mark. */
   unreadChats(this: AppStore): number {
     let count = unreadChatsOf.get(this.state);
-    if (count === undefined) unreadChatsOf.set(this.state, (count = chat.markable(this.state).length));
+    if (count === undefined) {
+      const rootUnread = chat.notices(this.state).items.some((item) => item.unread) ? 1 : 0;
+      unreadChatsOf.set(this.state, (count = chat.markable(this.state).length + rootUnread));
+    }
     return count;
   }
 
-  /** Mark all as read: every chat with anything unread, teams and shared chats included, in one `read`. */
+  /** Mark all as read: every chat with anything unread, teams, shared chats, and notices included. */
   markAllRead(this: AppStore): number {
-    return this.markReadCovering(chat.readAll(this.state));
+    return this.markReadCovering(chat.readAll(this.state), true);
   }
 
-  markReadCovering(this: AppStore, topics: string[]): number {
+  markReadCovering(this: AppStore, topics: string[], includeRoot = false): number {
     const reads: ({ topic: string } & chat.ReadMark)[] = [];
     let state = this.state;
     for (const topic of topics) {
@@ -119,15 +122,31 @@ export class PresenceSlice {
       state = next;
       if (mark) reads.push({ topic, ...mark });
     }
-    if (reads.length > 0) {
+    let rootMark: chat.ReadMark | undefined;
+    if (includeRoot) {
+      const [next, mark] = chat.markAllRead(state, undefined, true);
+      state = next;
+      rootMark = mark;
+    }
+    const marked = reads.length + (rootMark ? 1 : 0);
+    if (marked > 0) {
       this.state = state;
-      this.sendFrame({ type: "read", reads });
+      if (reads.length > 0) this.sendFrame({ type: "read", reads });
+      if (rootMark) this.sendFrame({ type: "read", topic: null, ...rootMark });
       this.updateBadge();
       this.scheduleSave();
       this.changed();
     }
-    this.showToast(reads.length === 0 ? "Nothing unread" : reads.length === 1 ? "Marked 1 chat as read" : `Marked ${reads.length} chats as read`);
-    return reads.length;
+    this.showToast(
+      marked === 0
+        ? "Nothing unread"
+        : reads.length === 0 && rootMark
+          ? "Marked notices as read"
+          : marked === 1
+            ? "Marked 1 chat as read"
+            : `Marked ${marked} chats as read`,
+    );
+    return marked;
   }
 
   computeForeground(this: AppStore): boolean {
@@ -261,7 +280,8 @@ export class PresenceSlice {
     const n = new Notification(title, { body: body || "New message", tag: `vendetta-${message.topic ?? "root"}` });
     n.onclick = () => {
       window.focus();
-      this.show({ kind: "topic", topic: message.topic });
+      if (message.topic) this.show({ kind: "topic", topic: message.topic });
+      else this.show({ kind: "notices", focus: message.id });
       n.close();
     };
   }

@@ -154,7 +154,7 @@ export function App() {
       screen = <PageScreen key={`${route.preview ? "preview" : "view"}/${route.page}`} name={route.page} preview={route.preview} chatHint={route.topic} narrow={narrow} />;
       break;
     case "plugin":
-      screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? "Page"} />;
+      screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} section={route.section} narrow={narrow} label={pageLabel ?? "Page"} />;
       break;
     case "log":
       screen = <LogChat key={logKey(route.worker, route.chat)} worker={route.worker} chat={route.chat} />;

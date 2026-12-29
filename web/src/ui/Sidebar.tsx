@@ -188,7 +188,7 @@ function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: 
         <>
           <div className="list__label">Messages</div>
           {hits.map((hit) => (
-            <a key={`${hit.topic}-${hit.message.id}`} className="hit" href={hit.topic ? `#/topic/${encodeURIComponent(hit.topic)}` : "#/notices"}>
+            <a key={`${hit.topic}-${hit.message.id}`} className="hit" href={hit.topic ? `#/topic/${encodeURIComponent(hit.topic)}` : `#/notices/${encodeURIComponent(hit.message.id)}`}>
               <span className="hit__top">
                 <span className="hit__name">{hit.topic && state.topics[hit.topic]?.master ? "Master" : chat.displayName(state, hit.topic)}</span>
                 <span className="hit__time num">{relative(hit.message.ts)}</span>

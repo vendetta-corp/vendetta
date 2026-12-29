@@ -532,7 +532,7 @@ add({ topic: "t7", from: "agent", ts: now - 20 * minute, text: "Rest is over: st
 add({ from: "agent", ts: now - 40 * minute, text: "P1P: the print finished.", format: "plain", alert: "bell", origin: { kind: "process", name: "bambu-watch-p1p" } });
 add({ from: "agent", ts: now - 30 * minute, text: "Deploy hook: the staging deploy failed.", format: "plain", alert: "alarm", origin: { kind: "plugin", name: "webhooks" } });
 add({ from: "agent", ts: now - 25 * minute, text: "Filament dryer", format: "plain", alert: "chime", timer: { id: "alert-dryer", ends_ms: now - 26 * minute, state: "done" }, origin: { kind: "process", name: "dryer-timer" } });
-add({ from: "agent", ts: now - 12 * minute, text: "mac has 4.2 GB of disk left. Chats are kept there until you delete them.", format: "plain", alert: "ping", origin: { kind: "process", name: "vendetta", computer: "mac", target: { kind: "resources" } } });
+add({ from: "agent", ts: now - 12 * minute, text: "mac has 4.2 GB of disk left. Chats are kept there until you delete them.", format: "plain", alert: "ping", origin: { kind: "process", name: "vendetta" }, notice: { computer: "mac", target: { kind: "resources" } } });
 // docs-site: its manager has one unread reply; its muted members' alerts count only on their own rows (a muted chat's plain replies never count).
 add({ topic: "t12", from: "agent", ts: now - 18 * 60 * minute, text: "Read the last 40 merged changes.", format: "plain", alert: "bell" });
 add({ topic: "t12", from: "agent", ts: now - 17 * 60 * minute, text: "Grouped them by area.", format: "plain", alert: "bell" });

@@ -30,7 +30,7 @@ export type Route =
   | { kind: "tasks"; project?: string; task?: string }
   | { kind: "schedules"; project?: string }
   | { kind: "schedule"; id: string; project?: string }
-  | { kind: "plugin"; plugin: string; page: string }
+  | { kind: "plugin"; plugin: string; page: string; section?: string }
   | { kind: "history" }
   /** A chat read from the message log: its computer's worker, empty for one with no coordinator, and its ID there. */
   | { kind: "log"; worker: string; chat: string }
@@ -68,7 +68,7 @@ export function routePath(route: Route): string {
     case "settings":
       return route.section ?? "settings";
     case "plugin":
-      return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
+      return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}${route.section ? `/${encodeURIComponent(route.section)}` : ""}`;
     case "log":
       return `log/${encodeURIComponent(route.worker)}/${encodeURIComponent(route.chat)}`;
     case "page_view":
@@ -117,8 +117,10 @@ export function parseRoute(hash: string): Route {
       // One task's editor over the whole list, as the overview opens it.
       return tail ? { kind: "tasks", task: tail } : { kind: "tasks" };
     case "p":
-      // A plugin's page: `p/<plugin>/<page>`.
-      return rest[0] && rest[1] ? { kind: "plugin", plugin: decodeURIComponent(rest[0]), page: decodeURIComponent(rest[1]) } : { kind: "home" };
+      // A plugin's page: `p/<plugin>/<page>[/<section>]`.
+      return rest[0] && rest[1]
+        ? { kind: "plugin", plugin: decodeURIComponent(rest[0]), page: decodeURIComponent(rest[1]), ...(rest[2] ? { section: decodeURIComponent(rest[2]) } : {}) }
+        : { kind: "home" };
     case "view":
     case "preview":
       // A pages-folder page in the viewer: `view/<page>`, or `preview/<page>` with sending and saving off.

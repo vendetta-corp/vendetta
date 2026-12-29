@@ -41,7 +41,10 @@
 .notice-row--static + .notice-row-wrap,
 .notice-row--static + .notice-row--static,
 .notice-card + .notice-row-wrap,
-.notice-row-wrap + .notice-card {
+.notice-row-wrap + .notice-card,
+.notice-card + .notice-card,
+.notice-card + .notice-row--static,
+.notice-row--static + .notice-card {
   border-top: 1px solid var(--line);
 }
 
@@ -136,6 +139,12 @@
 
 .notices__cards .notice-card {
   padding: 0;
+}
+
+.notices__earlier {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-xs);
 }
 
 .is-focused {

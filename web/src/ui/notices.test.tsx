@@ -31,16 +31,20 @@ test("bell opens Notices with no message box, shows waiting decisions on top and
   const waiting = within(notices()).getByRole("region", { name: "Waiting on you" });
   expect(within(waiting).getByTestId("secret-card")).toBeInTheDocument();
 
-  // Alerts stand below, newest first: low-disk alert (12m ago) before older alerts.
+  // Alerts stand below, newest first: low-disk alert (12m ago) before older alerts and timers.
   const alerts = within(notices()).getByRole("region", { name: "Alerts" });
+  expect(alerts.querySelectorAll("[data-notice]").length).toBeGreaterThanOrEqual(4);
   const rows = alerts.querySelectorAll(".notice-row");
-  expect(rows.length).toBeGreaterThanOrEqual(4);
+  expect(rows.length).toBeGreaterThanOrEqual(3);
   expect(rows[0]).toHaveTextContent("mac has 4.2 GB of disk left.");
   expect(rows[0].querySelector(".notice-row__meta")).toHaveTextContent(/^mac/);
+  // Root-chat timers keep their timer card inside Notices.
+  expect(within(alerts).getByText("Filament dryer").closest(".timer-line, .timer-card")).not.toBeNull();
 
-  // Tapping the low-disk alert opens Resources.
+  // Tapping the low-disk alert opens Resources at that computer.
   await user.click(rows[0] as HTMLElement);
   expect(await screen.findByRole("main", { name: "Resources" })).toBeInTheDocument();
+  expect(location.hash).toBe("#/p/resources/resources/host%3Amac");
 });
 
 test("confirming a waiting decision settles it and clears the bell mark once alerts are read", async () => {

@@ -491,7 +491,8 @@ test("a root-chat alert or timer names what sounded it in Notices, with no link;
   await waitFor(() => expect(rowOf("P1P: the print finished.").querySelector(".notice-row__meta")).toHaveTextContent(/^bambu-watch-p1p/));
   expect(within(rowOf("P1P: the print finished.") as HTMLElement).queryByRole("link")).toBeNull();
   expect(rowOf("Deploy hook: the staging deploy failed.").querySelector(".notice-row__meta")).toHaveTextContent(/^webhooks/);
-  expect(rowOf("Filament dryer").querySelector(".notice-row__meta")).toHaveTextContent(/^dryer-timer/);
+  const timerCard = within(notices()).getByText("Filament dryer").closest("[data-notice]")!;
+  expect(timerCard.querySelector(".alert-source")).toHaveTextContent(/^From dryer-timer$/);
   // A root-chat alert's banner and notification carry its source's name.
   go("#/topic/t4");
   await screen.findByRole("main", { name: "Checkout copy" });
