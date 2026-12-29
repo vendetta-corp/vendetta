@@ -457,6 +457,31 @@ impl Worker {
         self.0.as_agent(owner, method, params)
     }
 
+    /// Trusts `folder`'s `vendetta.toml` of `hash` as the owner, waiting while
+    /// another linked worker has not yet told the coordinator its project files.
+    pub(crate) fn trust_project(&self, folder: &str, hash: &str) -> Value {
+        let params = json!({"folder": folder, "trusted": true, "hash": hash});
+        let last = std::cell::RefCell::new(String::new());
+        wait(
+            || format!("trust_project in {folder}: {}", last.borrow()),
+            || match self.try_owner("trust_project", params.clone()) {
+                Ok(answer) => Some(answer),
+                Err(error) => {
+                    let said = format!("{error:#}");
+                    assert!(
+                        said.starts_with("worker_unreachable: ")
+                            && said.contains(&format!(
+                                "did not answer, and may run a vendetta.toml in {folder}"
+                            )),
+                        "trust_project: {said}"
+                    );
+                    *last.borrow_mut() = said;
+                    None
+                }
+            },
+        )
+    }
+
     /// Its state folder.
     pub(crate) fn state(&self) -> PathBuf {
         self.0.state()
