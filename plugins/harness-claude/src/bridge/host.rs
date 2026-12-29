@@ -597,17 +597,24 @@ impl Host {
             && self
                 .policy_wait
                 .is_some_and(|since| since.elapsed() < POLICY_WAIT_FOR);
-        let detail = native::detail(
-            ID,
-            match state {
-                State::Running => "running",
-                State::Idle => "idle",
-                State::Input => "input",
-                State::Approval => "approval",
-                State::Limited => "limited",
-                State::Unknown => "unknown",
-            },
-        );
+        let turn_error = self.snapshot.as_ref().is_some_and(|s| {
+            s.turn_error && self.fresh() && !question && matches!(state, State::Idle | State::Input)
+        });
+        let detail = if turn_error {
+            "Agent error".to_owned()
+        } else {
+            native::detail(
+                ID,
+                match state {
+                    State::Running => "running",
+                    State::Idle => "idle",
+                    State::Input => "input",
+                    State::Approval => "approval",
+                    State::Limited => "limited",
+                    State::Unknown => "unknown",
+                },
+            )
+        };
         let now = chrono::Utc::now().timestamp_millis();
         // Heartbeats prove liveness only; activity time moves on observed changes,
         // a dialog Claude opens in place of another one or an approval that opens

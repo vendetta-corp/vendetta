@@ -404,6 +404,8 @@ pub(super) struct Snapshot {
     pub(super) limit: Option<limit::Hit>,
     /// The main loop's last turn ended on Claude's login refused, until another starts.
     pub(super) auth_failed: bool,
+    /// The main loop's last turn ended on an unrecovered error, until another starts.
+    pub(super) turn_error: bool,
     /// Claude's permission mode, as its engine reports it.
     pub(super) permission_mode: Option<String>,
     /// The main loop's current turn, which changes as each turn starts.
@@ -450,6 +452,7 @@ impl Snapshot {
             background: part(wire.background).unwrap_or_default(),
             limit: part::<limit::Hit>(wire.limit).filter(limit::Hit::valid),
             auth_failed: part::<bool>(wire.auth_failed).unwrap_or(false),
+            turn_error: false,
             permission_mode: token(wire.permission_mode),
             turn: token(wire.turn),
             compacting: part::<bool>(wire.compacting).unwrap_or(false),

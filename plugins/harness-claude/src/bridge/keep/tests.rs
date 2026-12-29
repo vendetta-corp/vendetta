@@ -3693,6 +3693,147 @@ fn transient_api_errors_auto_continue_up_to_three_times_and_cancel_on_input() {
 }
 
 #[test]
+fn continuation_backoff_reads_running_stop_cancels_and_exhaustion_writes_agent_error() {
+    let (mut keeper, folder) = keeper();
+    let record = |keeper: &mut Keeper| -> vendetta_harness::status::HookRecord {
+        keeper.desk.host.healthy = Some(Instant::now());
+        keeper.desk.host.persist().unwrap();
+        let bytes = std::fs::read(folder.path().join("record.json")).unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    };
+
+    // During backoff, Claude is idle underneath, but the keeper reports Running so
+    // the chat stays Working, Stop is shown, and no "finished" alert fires.
+    runs(&mut keeper, "running");
+    keeper.heard(&json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "error": "overloaded",
+        "message": {"content": []}
+    }));
+    keeper.heard(&json!({"type": "result", "is_error": true}));
+    runs(&mut keeper, "idle");
+    assert!(!keeper.desk.running);
+    assert!(keeper.work.continue_due().is_some());
+    assert_eq!(state(&keeper), State::Running);
+    assert!(snapshot(&keeper).goes_on);
+    let during_backoff = record(&mut keeper);
+    assert_eq!(during_backoff.state, State::Running);
+    assert_eq!(during_backoff.detail, "claude-native-running");
+
+    // Clicking Stop while waiting cancels the retry and settles Accepted directly,
+    // without sending `interrupt` to an already-idle Claude.
+    keeper.desk.out.clear();
+    let worker = ask(&mut keeper, json!({"op": "interrupt"}));
+    let reply = answered(worker).expect("interrupt settled immediately");
+    assert!(reply.contains("\"ok\":true"), "unexpected reply: {reply}");
+    assert!(
+        keeper
+            .desk
+            .out
+            .iter()
+            .all(|m| m["request"]["subtype"] != "interrupt"),
+        "must not send interrupt to idle Claude"
+    );
+    assert!(keeper.work.continue_due().is_none());
+    assert!(!snapshot(&keeper).goes_on);
+    assert_eq!(state(&keeper), State::Idle);
+
+    // Exhausting all 3 retries emits Idle with "Agent error" so alerts report error, not finished.
+    for _ in 0..3 {
+        runs(&mut keeper, "running");
+        keeper.heard(&json!({"type": "result", "is_error": true, "api_error_status": 503}));
+        runs(&mut keeper, "idle");
+        let due = keeper.work.continue_due().expect("retry scheduled");
+        assert_eq!(state(&keeper), State::Running);
+        assert!(keeper.tick(due));
+    }
+    runs(&mut keeper, "running");
+    keeper.heard(&json!({"type": "result", "is_error": true, "api_error_status": 529}));
+    runs(&mut keeper, "idle");
+    assert!(keeper.work.continue_due().is_none());
+    assert!(!snapshot(&keeper).goes_on);
+    assert_eq!(state(&keeper), State::Idle);
+    let exhausted = record(&mut keeper);
+    assert_eq!(exhausted.state, State::Idle);
+    assert_eq!(exhausted.detail, "Agent error");
+
+    // The next running turn clears the error detail.
+    runs(&mut keeper, "running");
+    let resumed = record(&mut keeper);
+    assert_eq!(resumed.state, State::Running);
+    assert_eq!(resumed.detail, "claude-native-running");
+}
+
+#[test]
+fn continuation_skips_auth_limit_compaction_and_unacknowledged_prompts_and_settles_goes_on() {
+    let (mut keeper, _folder) = keeper();
+
+    // 1. A turn that saw a transient error before an auth failure or rate limit must not continue
+    // even when `result` carries no 401/429 api_error_status.
+    runs(&mut keeper, "running");
+    keeper.heard(&json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "error": "overloaded",
+        "message": {"content": []}
+    }));
+    keeper.heard(&json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "error": "authentication_failed",
+        "message": {"content": []}
+    }));
+    keeper.heard(&json!({"type": "result", "is_error": true}));
+    runs(&mut keeper, "idle");
+    assert!(keeper.work.continue_due().is_none());
+    assert!(!snapshot(&keeper).goes_on);
+
+    // Same for rate_limit_event rejected after an earlier transient error.
+    runs(&mut keeper, "running");
+    keeper.heard(&json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "error": "server_error",
+        "message": {"content": []}
+    }));
+    keeper.heard(&json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour"}
+    }));
+    keeper.heard(&json!({"type": "result", "is_error": true}));
+    runs(&mut keeper, "idle");
+    assert!(keeper.work.continue_due().is_none());
+    assert!(!snapshot(&keeper).goes_on);
+
+    // 2. Expiring during compaction sends no CONTINUE and settles goes_on back to false.
+    runs(&mut keeper, "running");
+    keeper.heard(&json!({"type": "result", "is_error": true, "api_error_status": 503}));
+    runs(&mut keeper, "idle");
+    let due = keeper.work.continue_due().expect("retry scheduled");
+    keeper.desk.snapshot().compacting = true;
+    keeper.desk.out.clear();
+    assert!(keeper.tick(due));
+    assert!(keeper.desk.out.iter().all(|m| m["type"] != "user"));
+    assert!(!snapshot(&keeper).goes_on);
+    assert_eq!(state(&keeper), State::Idle);
+    keeper.desk.snapshot().compacting = false;
+
+    // 3. Expiring beside an unacknowledged owner prompt (still in `unsure`) sends no CONTINUE
+    // and settles goes_on back to false.
+    runs(&mut keeper, "running");
+    let _worker = submit(&mut keeper, "owner follow-up");
+    keeper.heard(&json!({"type": "result", "is_error": true, "api_error_status": 503}));
+    runs(&mut keeper, "idle");
+    let due = keeper.work.continue_due().expect("retry scheduled");
+    keeper.desk.out.clear();
+    assert!(keeper.tick(due));
+    assert!(keeper.desk.out.iter().all(|m| m["type"] != "user"));
+    assert!(!snapshot(&keeper).goes_on);
+    assert_eq!(state(&keeper), State::Idle);
+}
+
+#[test]
 fn context_usage_falls_back_to_raw_max_tokens_when_max_tokens_is_zero() {
     let (mut keeper, _folder) = keeper();
     keeper.heard(&json!({"type": "result", "is_error": false}));

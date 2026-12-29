@@ -253,12 +253,16 @@ impl Keeper {
     fn asked(&mut self, command: &Value) {
         let desk = &mut self.desk;
         let op = command["op"].as_str().unwrap_or_default();
+        let waiting_retry = self.work.continue_due().is_some();
         if matches!(op, "submit" | "interrupt") {
             self.work.reset_continuation();
         }
         match op {
             "submit" if !self.turns.had(command) && self.asks.plans(desk, command) => {}
             "submit" => self.turns.submit(desk, command),
+            "interrupt" if !desk.running && waiting_retry && command["held"] != true => {
+                desk.host.finish(Settlement::Accepted, None, None);
+            }
             "interrupt" => self.turns.interrupt(desk, command),
             "approve" => self.asks.approve(desk, command),
             "withdraw" => self.turns.withdraw(desk, command),
@@ -274,7 +278,8 @@ impl Keeper {
             && self.opening.is_none()
             && !self.asks.questions()
             && self.desk.snapshot().approvals.is_empty()
-            && !self.turns.waits();
+            && !self.desk.snapshot().compacting
+            && self.turns.unread().is_empty();
         let changed = self.work.tick(&mut self.desk, now, ready);
         if changed {
             self.settle();
@@ -290,6 +295,7 @@ impl Keeper {
         let asks = self.asks.questions();
         // One it has and has not begun starts a turn at any moment.
         let goes_on = self.work.goes_on(desk) || self.turns.waits();
+        let waiting_retry = self.work.continue_due().is_some();
         let snapshot = desk.snapshot();
         snapshot.goes_on = goes_on;
         snapshot.state = if !snapshot.approvals.is_empty() {
@@ -298,7 +304,7 @@ impl Keeper {
             State::Input
         } else if open {
             State::Unknown
-        } else if running {
+        } else if running || waiting_retry {
             State::Running
         } else {
             State::Idle

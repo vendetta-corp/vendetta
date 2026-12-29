@@ -62,6 +62,8 @@ pub(super) struct Work {
     limit_note: Option<(String, Option<String>)>,
     /// Login failure the last turn ended on, until the next turn starts.
     auth_failed: bool,
+    /// Unrecovered error the last turn ended on, until the next turn starts.
+    turn_error: bool,
     /// Current turn saw a transient Anthropic server error (`server_error` / `overloaded`).
     transient_error: bool,
     /// Consecutive automatic continuations attempted for transient API errors.
@@ -100,6 +102,7 @@ impl Work {
             "tasks": tasks,
             "wakeups": self.wakeups,
             "auth_failed": self.auth_failed,
+            "turn_error": self.turn_error,
             "limit": limit,
         })
     }
@@ -131,6 +134,9 @@ impl Work {
         }
         if noted["auth_failed"] == true {
             self.set_auth_failed(desk);
+        }
+        if noted["turn_error"] == true {
+            self.set_turn_error(desk);
         }
         if let Some(kind) = valid_limit_kind(noted["limit"]["kind"].as_str()) {
             let resets_ms = noted["limit"]["resets_at"]
@@ -315,13 +321,14 @@ impl Work {
         self.continue_at = None;
     }
 
-    fn schedule_continuation(&mut self, now: Instant) {
+    fn schedule_continuation(&mut self, desk: &mut Desk, now: Instant) {
         if let Some(&delay) = CONTINUATION_DELAYS.get(self.continuations) {
             self.continuations += 1;
             self.continue_at = Some(now + delay);
         } else {
             self.continuations = 0;
             self.continue_at = None;
+            self.set_turn_error(desk);
         }
     }
 
@@ -335,10 +342,10 @@ impl Work {
                 "type": "user",
                 "message": {"role": "user", "content": vendetta_harness_claude::CONTINUE},
             }));
-            return true;
+        } else {
+            self.continuations = 0;
         }
-        self.continuations = 0;
-        false
+        true
     }
 
     pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) {
@@ -749,10 +756,13 @@ impl Work {
                 let message = clip(Some(text), 200).unwrap_or_else(|| "Rate limit reached".into());
                 self.set_limit_hit(desk, message, None, None);
                 self.reset_continuation();
+            } else if self.auth_failed || self.limit.is_some() {
+                self.reset_continuation();
             } else if transient || status.is_some_and(|s| (500..600).contains(&s)) {
-                self.schedule_continuation(Instant::now());
+                self.schedule_continuation(desk, Instant::now());
             } else {
                 self.reset_continuation();
+                self.set_turn_error(desk);
             }
         } else {
             // It was refused in between, and went through.
@@ -838,13 +848,20 @@ impl Work {
         }
     }
 
+    fn set_turn_error(&mut self, desk: &mut Desk) {
+        self.turn_error = true;
+        desk.snapshot().turn_error = true;
+    }
+
     fn clear_turn_errors(&mut self, desk: &mut Desk) {
         self.limit = None;
         self.limit_note = None;
         self.auth_failed = false;
+        self.turn_error = false;
         let snapshot = desk.snapshot();
         snapshot.limit = None;
         snapshot.auth_failed = false;
+        snapshot.turn_error = false;
     }
 }
 
