@@ -181,7 +181,7 @@ impl Control {
     }
 
     /// Whether the caller's own calls reach the other workers of the fleet.
-    pub(super) fn sees_fleet(&self) -> bool {
+    pub(crate) fn sees_fleet(&self) -> bool {
         !self.local_only && !self.coordinator_link && !self.whole_calls && !self.own_alone
     }
 

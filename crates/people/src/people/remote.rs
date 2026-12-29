@@ -301,6 +301,14 @@ pub fn run_time(method: &str, args: &Value) -> Duration {
     match method {
         // Asked by a router between its chats' messages, as what an agent does now is.
         "prompts" | "list_history" | "chat_people" | "person_notes" => Duration::from_secs(10),
+        "service_call" => {
+            let max = vendetta_protocol::services::MAX_DEADLINE;
+            let slack = Duration::from_secs(15);
+            match args["deadline_ms"].as_u64() {
+                Some(ms) => Duration::from_millis(ms).min(max) + slack,
+                None => max,
+            }
+        }
         _ if reach(method) == Some(Reach::At) && read_time(method).is_none() => {
             vendetta_protocol::deadline("FLEET_HOST", FLEET.long)
         }

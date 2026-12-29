@@ -167,12 +167,25 @@ pub(super) fn try_handle(
                 && let Some(workers) = crate::worker::fleet::plugin_offers()
             {
                 let mut merged = vendetta_base::link::offers::merge_contributions(&workers);
+                let remote: std::collections::HashSet<String> = merged
+                    .contributions
+                    .iter()
+                    .map(|c| c.plugin.clone())
+                    .collect();
                 let local = vendetta_plugins::ui::contributions();
                 for c in local.contributions {
-                    if !merged.contributions.iter().any(|m| m.plugin == c.plugin) {
+                    if !remote.contains(&c.plugin) {
                         merged.contributions.push(c);
                     }
                 }
+                merged.contributions.sort_by(|a, b| {
+                    a.contribution
+                        .slot
+                        .cmp(&b.contribution.slot)
+                        .then(a.contribution.order.cmp(&b.contribution.order))
+                        .then(a.plugin.cmp(&b.plugin))
+                        .then(a.contribution.id.cmp(&b.contribution.id))
+                });
                 merged
             } else {
                 vendetta_plugins::ui::contributions()
@@ -1283,8 +1296,7 @@ fn replied(result: Option<Value>, error: Option<String>) -> std::result::Result<
 
 /// Whether this connection routes plugin UI and services across the fleet.
 fn use_fleet(control: &Control) -> bool {
-    !control.is_coordinator_link()
-        && !control.own_alone()
+    control.sees_fleet()
         && !vendetta_projects::projects::registry::contained()
         && vendetta_base::link::linked()
 }

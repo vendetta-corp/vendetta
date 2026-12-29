@@ -678,7 +678,14 @@ pub(super) fn handle_transcribe(
     let result = move |heard: Result<String>| {
         let (text, message) = match heard {
             Ok(text) => (Some(text), None),
-            Err(error) => (None, Some(format!("{error:#}"))),
+            Err(error) => {
+                let raw = format!("{error:#}");
+                let clean = raw
+                    .strip_prefix("worker_unreachable: ")
+                    .unwrap_or(&raw)
+                    .to_owned();
+                (None, Some(clean))
+            }
         };
         wire::tagged(
             "transcribe_result",
