@@ -40,9 +40,13 @@ coordinator's service there (a systemd user unit, or the launchd agent
 
   `setup` writes `~/.config/vendetta/coordinator.toml` with `listen` (`--listen`,
   default `127.0.0.1:8760`), `public_url`, and `master_worker` (`--master-worker NAME`)
-  when given, then enables and starts the service. It refuses to replace an existing
-  `coordinator.toml` without `--force`. Without a user service manager it starts
-  nothing; run `vendetta coordinator run` yourself.
+  when given, enables and starts the coordinator's service, and sets up, joins over
+  loopback, and starts this computer's worker with no invite code to type (`--no-worker`
+  leaves the worker out). It refuses to replace an existing `coordinator.toml` without
+  `--force`. Without a user service manager it starts nothing; run `vendetta coordinator run`
+  yourself, then `vendetta coordinator worker` to join this computer's worker. For an
+  existing coordinator without a worker, run `vendetta coordinator worker` (safe to run
+  twice; leaves a worker already joined elsewhere or here as it is).
 - **Expose it** over the tailnet. On the same host's worker, with the
   [Tailscale plugin](plugins.md#tailscale):
 
@@ -512,10 +516,13 @@ own Master again.
 ## Jobs that run once
 
 Telegram, Telegram group, Discord, forges, and the Personal Hub run on one worker at a time, the one
-holding the job's lease ([Plugins](plugins.md#leases)). The Master's worker
-(`master_worker`, else the first enrolled) gets each job first; on the others the plugin
-reads `standby`. `vendetta coordinator workers --json` and `coordinator_status` show who
-holds what. A worker a [host](hosts.md) runs never holds one.
+holding the job's lease ([Plugins](plugins.md#leases)). A leased plugin whose table is in
+`coordinator.toml` runs on the coordinator's own computer's worker whenever that worker is linked
+and wants it: another worker holding the job lets go at its next renewal (stopping its plugin
+first before releasing, so two never run at once), and takes it back only while the coordinator's
+worker is away. Otherwise the Master's worker (`master_worker`, else the first enrolled) gets each
+job first; on the others the plugin reads `standby`. `vendetta coordinator workers --json` and
+`coordinator_status` show who holds what. A worker a [host](hosts.md) runs never holds one.
 
 - A worker that stops answering keeps its jobs for a minute; then another worker that
   runs the plugin takes them.
@@ -739,15 +746,20 @@ hosts, put TLS in front of it, with the Tailscale plugin's `coordinator` target
 ([above](#set-up-a-coordinator)), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
 Workers then join with the `https://` URL.
 
-`coordinator.toml` takes these, and refuses any other section
-([Webhooks](webhooks.md#on-a-coordinator) on a coordinator):
+`coordinator.toml` takes these, and refuses any other top-level section
+([Webhooks](webhooks.md#on-a-coordinator) on a coordinator). The eight plugins
+`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`,
+and `places` run in the coordinator's own process; every other `[plugins.NAME]`
+table runs on the worker of the coordinator's computer (`config.toml` wins over
+`coordinator.toml`, which wins over `shared.toml` and defaults, applied live
+without a restart):
 
 <!-- generated: config-tables coordinator.toml -->
 | Key or table | What it sets | Guide |
 | --- | --- | --- |
 | `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](coordinator.md#the-coordinators-config) |
 | `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](coordinator.md#placement-rules) |
-| `[plugins.NAME]` | The plugins the coordinator runs, each `enabled` and its own keys. NAME is one of `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. | [Plugins](plugins.md) |
+| `[plugins.NAME]` | Plugins on the coordinator's computer: the eight the coordinator's process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other plugin, which runs on the worker of the coordinator's computer. | [Plugins](plugins.md) |
 | `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](coordinator.md#shared-settings) |
 <!-- /generated -->
 
