@@ -794,11 +794,15 @@ pub fn validate_idle_restore(
 /// Whether the conversation `session` ran without a terminal when it was started last.
 pub fn ran_headless(provider: &str, session: &str) -> bool {
     use crate::terminals::headless::KIND;
+    let key = vendetta_protocol::conversation_key("", provider, 0, "", session);
     conversation_launch_path(provider, session)
         .and_then(|path| read_private_json::<SavedLaunch>(&path))
         .is_ok_and(|saved| saved.is_some_and(|saved| saved.headless))
         || last_start(provider, session)
             .is_some_and(|last| vendetta_terminal::server_kind(&last.server) == Some(KIND))
+        || crate::agents::history::recorded(&key)
+            .first()
+            .is_some_and(|entry| vendetta_terminal::server_kind(&entry.server) == Some(KIND))
 }
 
 /// The logins a resume of `entry` starts on: those its launch kept, else

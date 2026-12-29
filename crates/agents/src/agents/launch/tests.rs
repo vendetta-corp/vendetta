@@ -837,3 +837,72 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
     assert_eq!(saved.own, Some(strings(&["--verbose", "--model", "small"])));
     assert!(of_ended(&entry).unwrap().others);
 }
+
+#[test]
+fn ran_headless_recognizes_saved_launch_last_start_and_recorded_history() {
+    let desk = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("ran-headless");
+    instance.set_var("XDG_STATE_HOME", desk.path());
+    let _entered = instance.enter();
+    let headless_server = crate::terminals::headless::server();
+
+    // 1. Saved conversation launch (`SavedLaunch.headless`).
+    assert!(!ran_headless("claude", "via-saved"));
+    let saved_path = conversation_launch_path("claude", "via-saved").unwrap();
+    let saved = SavedLaunch {
+        provider: "claude".into(),
+        cwd: "/tmp".into(),
+        command: strings(&["claude"]),
+        own: None,
+        session: Some("via-saved".into()),
+        resumed: None,
+        launched_by: None,
+        scheduled_by: None,
+        logins: Vec::new(),
+        login: None,
+        headless: true,
+    };
+    save_launch_value(&saved_path, &saved).unwrap();
+    assert!(ran_headless("claude", "via-saved"));
+
+    // 2. Last start (`ResumeGuard` / `ResumeIntent` with headless server).
+    assert!(!ran_headless("claude", "via-last-start"));
+    let intent_key = launch_key(&["claude", "via-last-start"]);
+    let intent_path = resume_store().unwrap().join(format!("{intent_key}.json"));
+    let intent = ResumeIntent {
+        receipt: Some(crate::agents::master_start::Receipt {
+            target: String::new(),
+            server: headless_server.clone(),
+            pane_pid: 42,
+            pane_start: "100".into(),
+        }),
+    };
+    save_launch_value(&intent_path, &intent).unwrap();
+    assert!(ran_headless("claude", "via-last-start"));
+
+    // 3. Newest recorded history entry alone (e.g. reusing schedule first run,
+    //    declared agent, or `create --headless` without a prompt that ended).
+    assert!(!ran_headless("claude", "via-history"));
+    std::fs::create_dir_all(crate::agents::history::directory()).unwrap();
+    let journal = crate::agents::history::directory().join("journal.json");
+    let now = chrono::Utc::now().timestamp_millis();
+    let entry = serde_json::json!([{
+        "boot": vendetta_ui_common::process::boot_id(),
+        "server": headless_server,
+        "pane": "",
+        "tmux_session": "work",
+        "provider": "claude",
+        "pid": 99,
+        "process_start": "200",
+        "session_id": "via-history",
+        "cwd": "/tmp",
+        "state": "idle",
+        "updated_ms": now,
+        "title": "",
+        "project": "work",
+        "tab": "",
+    }]);
+    vendetta_layers_testing::write_journal(&journal, &entry.to_string());
+    assert!(ran_headless("claude", "via-history"));
+    assert!(!ran_headless("claude", "unknown"));
+}

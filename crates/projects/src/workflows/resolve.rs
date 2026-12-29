@@ -204,8 +204,6 @@ struct State {
     loaded: Arc<Vec<Loaded>>,
     /// The workflows each trusted project file names, by project.
     files: HashMap<String, Vec<String>>,
-    /// `[team] headless` from each trusted project file, by project.
-    team_headless: HashMap<String, bool>,
 }
 
 vendetta_instance::instance_local! {
@@ -261,20 +259,6 @@ pub(crate) fn set_project_files(files: HashMap<String, Vec<String>>) {
             state.files = files;
         }
     });
-}
-
-/// Takes `[team] headless` from each trusted project file, by project.
-pub(crate) fn set_project_team_headless(team_headless: HashMap<String, bool>) {
-    with(|state| {
-        if state.team_headless != team_headless {
-            state.team_headless = team_headless;
-        }
-    });
-}
-
-/// `[team] headless` from `project`'s trusted `vendetta.toml`, if set.
-fn project_team_headless(project: &str) -> Option<bool> {
-    with(|state| state.team_headless.get(project).copied())
 }
 
 /// The workflows `project`'s file names.
@@ -423,32 +407,10 @@ fn section_text(loaded: &Loaded, roles: &[Role], named: &[String]) -> String {
 }
 
 /// The team settings `applied` set, later ones over earlier, each workflow's
-/// own under the owner's for it; `project_headless` is `vendetta.toml`'s
-/// `[team] headless`, applied after global and file workflows and before
-/// workflows scoped to the project.
-fn settings(applied: &[&Loaded], project: &str, project_headless: Option<bool>) -> Settings {
+/// own under the owner's for it.
+fn settings(applied: &[&Loaded]) -> Settings {
     let mut settings = Settings::default();
-    let mut applied_file = false;
-    let apply_file = |settings: &mut Settings, applied_file: &mut bool| {
-        if !*applied_file {
-            *applied_file = true;
-            if let Some(headless) = project_headless {
-                settings.headless = Some(Origin {
-                    value: headless,
-                    from: "vendetta.toml".to_owned(),
-                });
-            }
-        }
-    };
     for loaded in applied {
-        let project_scoped = loaded
-            .configured
-            .projects
-            .as_ref()
-            .is_some_and(|projects| projects.iter().any(|name| name == project));
-        if project_scoped {
-            apply_file(&mut settings, &mut applied_file);
-        }
         let Ok(workflow) = &loaded.workflow else {
             continue;
         };
@@ -461,7 +423,6 @@ fn settings(applied: &[&Loaded], project: &str, project_headless: Option<bool>) 
             apply_manager(&mut settings, manager, &from());
         }
     }
-    apply_file(&mut settings, &mut applied_file);
     settings
 }
 
@@ -548,7 +509,7 @@ pub fn effective(project: &str, roles: &[Role], named: &[String]) -> Effective {
         sections,
         text,
         digest,
-        settings: settings(&applied, project, project_team_headless(project)),
+        settings: settings(&applied),
     }
 }
 
@@ -593,11 +554,7 @@ pub fn team_settings(project: &str) -> Settings {
         return super::host::team_settings();
     }
     let loaded = loaded();
-    settings(
-        &applied(&loaded, project, &named_in(project)),
-        project,
-        project_team_headless(project),
-    )
+    settings(&applied(&loaded, project, &named_in(project)))
 }
 
 /// The named role `name` as the first workflow applying in `project` that
@@ -760,7 +717,7 @@ mod tests {
         );
         assert_eq!(section_text(applied[0], &[Role::Agent], &[]), "Everyone B.");
         assert_eq!(section_text(applied[2], &[Role::Agent], &[]), "");
-        let settings = settings(&applied, "shop", None);
+        let settings = settings(&applied);
         assert_eq!(settings.harness.as_ref().unwrap().value, "codex");
         assert_eq!(settings.efforts["claude"].value, "high");
         assert_eq!(settings.efforts["claude"].from, "shop-rules");
@@ -929,9 +886,9 @@ mod tests {
     }
 
     #[test]
-    fn team_headless_stacks_global_then_project_file_then_project_workflow() {
+    fn team_headless_stacks_global_then_project_workflow() {
         let global_team = Team {
-            headless: Some(false),
+            headless: Some(true),
             ..Team::default()
         };
         let project_team = Team {
@@ -950,19 +907,19 @@ mod tests {
                 project_team,
             ),
         ];
-        // Project file [team] headless = true overrides global workflow headless = false.
+        // Global workflow [team] headless = true applies when no project workflow overrides it.
         let global_only = applied(&set[..1], "shop", &[]);
-        let s = settings(&global_only, "shop", Some(true));
+        let s = settings(&global_only);
         assert_eq!(
             s.headless,
             Some(Origin {
                 value: true,
-                from: "vendetta.toml".into()
+                from: "global".into()
             })
         );
-        // Project-scoped workflow overrides vendetta.toml [team] headless = true.
+        // Project-scoped workflow overrides global workflow [team] headless.
         let with_project_wf = applied(&set, "shop", &[]);
-        let s = settings(&with_project_wf, "shop", Some(true));
+        let s = settings(&with_project_wf);
         assert_eq!(
             s.headless,
             Some(Origin {

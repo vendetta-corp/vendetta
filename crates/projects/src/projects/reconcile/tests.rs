@@ -498,7 +498,6 @@ fn checked_one(folder: &str, id: &str, provider: &str) -> Checked {
         folder: folder.into(),
         project: "shop".into(),
         note: None,
-        team_headless: None,
         agents: vec![file::Agent {
             id: id.into(),
             name: None,
