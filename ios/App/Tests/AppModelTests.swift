@@ -3453,9 +3453,9 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(gone)
     }
 
-    /// Move to another computer appears in the bar menu only when eligible, disables mid-turn,
-    /// and shows the kit's stop confirmation, refusal decisions, and moving banner.
-    func testMoveMenuEligibilityAndBanner() {
+    /// Move to another computer is in the bar menu of a chat that can move, with the kit's
+    /// stop confirmation, refusal decisions, and moving banner.
+    func testMoveMenuEligibilityAndBanner() async throws {
         let workers = [
             WireWorkerAddress(id: "w1", name: "desk", os: "linux", icon: nil, run: nil, url: nil, state: .linked, needs_update: false),
             WireWorkerAddress(id: "w2", name: "mini", os: "macos", icon: nil, run: nil, url: nil, state: .linked, needs_update: false),
@@ -3470,30 +3470,15 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(ChatMove.harnessMoves(provider: "claude", harnesses: harnesses))
         XCTAssertFalse(ChatMove.harnessMoves(provider: "plain", harnesses: harnesses))
 
-        var idle = Topic(id: "t1", title: "Work", state: .idle)
-        idle.menu = KitMenuChat(
-            master: false, manager: false, teamUpdates: false, managers: [], muted: false, kept: false, ephemeral: false,
-            snoozed: false, settled: false, declared: false, startable: false, starting: false, retry: false, running: false,
-            exited: false, over: false, shared: nil, stopping: false, update: false, deleteWaits: false, deleteSent: false,
-            sandbox: false, inTurn: false)
-        let bar = ChatAction.items(.bar, for: idle, canMove: true).joined()
-        let moveItem = bar.first { $0.action == .move }
-        XCTAssertEqual(moveItem?.title, "Move to another computer…")
-        XCTAssertEqual(moveItem?.enabled, true)
-
-        var running = idle
-        running.menu.running = true
-        running.menu.inTurn = true
-        let runningBar = ChatAction.items(.bar, for: running, canMove: true).joined()
-        let midTurn = runningBar.first { $0.action == .move }
-        XCTAssertEqual(midTurn?.title, "Move once the turn has ended")
-        XCTAssertEqual(midTurn?.enabled, false)
-
-        // Hidden without canMove, or in a sandbox.
-        XCTAssertNil(ChatAction.items(.bar, for: idle, canMove: false).joined().first { $0.action == .move })
-        var sandboxed = idle
-        sandboxed.menu.sandbox = true
-        XCTAssertNil(ChatAction.items(.bar, for: sandboxed, canMove: true).joined().first { $0.action == .move })
+        // The rule itself is the kit's; here, that the menu passes on whether the chat can move.
+        let model = model()
+        model.start()
+        let listed = await wait { model.state.topics["t-checklist"] != nil }
+        XCTAssertTrue(listed)
+        let chat = try XCTUnwrap(model.state.topics["t-checklist"])
+        let offered = ChatAction.items(.bar, for: chat, canMove: true).joined().first { $0.action == .move }
+        XCTAssertNotNil(offered)
+        XCTAssertNil(ChatAction.items(.bar, for: chat, canMove: false).joined().first { $0.action == .move })
 
         // Banner and refusal decisions.
         XCTAssertEqual(ChatMove.stopSentence(to: "mini"), "The agent ends here and goes on at mini.")

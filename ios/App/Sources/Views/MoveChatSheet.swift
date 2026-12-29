@@ -19,14 +19,19 @@ struct MoveChatSheet: View {
     }
 
     @State private var step: Step = .pick
+    @State private var moveTask: Task<Void, Never>?
+
+    private var hostAway: Bool {
+        model.unreachableWorker(info) != nil
+    }
 
     private var targets: [KitMoveTarget] {
-        ChatMove.targets(workers: model.workers, topicWorkerId: info.worker?.id, selfWorker: model.selfWorker)
+        ChatMove.targets(workers: model.workers, topicWorkerId: info.worker?.id, selfWorker: model.pairedWorker)
     }
 
     private var fromComputer: String? {
         ChatMove.currentComputer(
-            workers: model.workers, topicWorkerId: info.worker?.id, topicWorkerName: info.worker?.name, selfWorker: model.selfWorker)
+            workers: model.workers, topicWorkerId: info.worker?.id, topicWorkerName: info.worker?.name, selfWorker: model.pairedWorker)
     }
 
     var body: some View {
@@ -41,6 +46,7 @@ struct MoveChatSheet: View {
                 }
         }
         .presentationDetents([.medium, .large])
+        .onDisappear { moveTask?.cancel() }
     }
 
     @ViewBuilder private var content: some View {
@@ -59,7 +65,7 @@ struct MoveChatSheet: View {
                 HStack(spacing: 12) {
                     Button("Cancel") { dismiss() }
                         .buttonStyle(.bordered)
-                    Button("Yes") { Task { await stopAndMove(target) } }
+                    Button("Yes") { startStopAndMove(target) }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("move-confirm-stop")
                 }
@@ -79,7 +85,7 @@ struct MoveChatSheet: View {
                     Button("Cancel") { dismiss() }
                         .buttonStyle(.bordered)
                     Button("Move anyway") {
-                        Task { await attempt(target, knowing: knowing, project: project) }
+                        startMove(target, knowing: knowing, project: project)
                     }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("move-anyway")
@@ -95,7 +101,7 @@ struct MoveChatSheet: View {
                         return (id, p.name)
                     }, id: \.0) { id, name in
                         Button(name) {
-                            Task { await attempt(target, knowing: knowing, project: id) }
+                            startMove(target, knowing: knowing, project: id)
                         }
                     }
                 }
@@ -112,16 +118,35 @@ struct MoveChatSheet: View {
     }
 
     private func choose(_ target: KitMoveTarget) {
-        if info.state != .exited {
+        if case .working = step { return }
+        if info.state != .exited && !hostAway {
             step = .confirmStop(target)
         } else {
-            Task { await attempt(target) }
+            startMove(target)
         }
     }
 
-    private func stopAndMove(_ target: KitMoveTarget) async {
+    private func startStopAndMove(_ target: KitMoveTarget) {
+        if case .working = step { return }
         step = .working(target, "Stopping agent…")
-        await model.stop(topic: topic)
+        moveTask?.cancel()
+        moveTask = Task { await stopAndMove(target) }
+    }
+
+    private func startMove(_ target: KitMoveTarget, knowing: String? = nil, project: String? = nil) {
+        if case .working = step { return }
+        step = .working(target, "Moving to \(target.name)…")
+        moveTask?.cancel()
+        moveTask = Task { await attempt(target, knowing: knowing, project: project) }
+    }
+
+    private func stopAndMove(_ target: KitMoveTarget) async {
+        if let error = await model.stop(topic: topic) {
+            guard !Task.isCancelled else { return }
+            step = .failed(error)
+            return
+        }
+        guard !Task.isCancelled else { return }
         await attempt(target, stoppedJustNow: true, startedAt: Date())
     }
 

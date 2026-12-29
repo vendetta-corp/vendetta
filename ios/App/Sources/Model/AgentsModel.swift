@@ -505,9 +505,10 @@ extension AppModel {
 
     /// Ends a chat's agent process with the provider's signal; nothing is typed
     /// to the agent or added to the chat. Its conversation stays and resumes
-    /// with the next prompt.
-    func stop(topic: String) async {
-        stopping.insert(topic)
+    /// with the next prompt. Returns an error message if stopping failed.
+    @discardableResult
+    func stop(topic: String) async -> String? {
+        guard stopping.insert(topic).inserted else { return nil }
         defer { stopping.remove(topic) }
         switch await request("agents", "stop", ["topic": .string(topic)], timeout: Self.runTimeout) {
         case .done(let value):
@@ -515,9 +516,11 @@ extension AppModel {
             if value["stopping"].bool != true { Haptics.success() }
             // Why what it was doing goes on without it.
             if let why = value["continues"].string { toast = Toast(text: why, isWarning: true) }
+            return nil
         case .failed(let message), .uncertain(let message):
             Haptics.error()
             toast = Toast(text: message, isError: true)
+            return message
         }
     }
 
@@ -1048,7 +1051,9 @@ extension AppModel {
             }
             return (true, nil, "")
         case .failed(let message), .uncertain(let message):
-            if to == nil, movingChats[topic] != nil {
+            if message == "Unsupported agent action" {
+                moveUnsupported = true
+            } else if to == nil, movingChats[topic] != nil {
                 schedulePoll()
             }
             return (false, refusal, message)

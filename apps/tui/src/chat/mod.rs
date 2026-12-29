@@ -610,7 +610,7 @@ impl ChatView {
         if changed.any() {
             self.refresh_menu();
         }
-        // Replies for an open Move dialog.
+        // Replies for an open Move dialog (or a failed "Stay on NAME" from the menu).
         for reply in std::mem::take(&mut self.model.move_replies) {
             if let Some(Dialog::Move(dialog)) = &mut self.dialog {
                 let (close, need_projects, follow_up) = dialog.on_reply(reply, now_ms());
@@ -623,6 +623,11 @@ impl ChatView {
                 if let Some(action) = follow_up {
                     self.run_move_action(action);
                 }
+            } else if let chat_move::MoveReply::Moved {
+                ok: false, message, ..
+            } = reply
+            {
+                self.model.toast = Some((message, true));
             }
         }
         // A restart refused as busy asks before forcing it, as Ctrl+r does.

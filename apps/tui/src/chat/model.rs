@@ -165,6 +165,8 @@ pub(crate) struct Model {
     pub moving: HashMap<String, super::chat_move::MovingChat>,
     /// Chats whose move status was already checked on open.
     move_checked: HashSet<String>,
+    /// True once this connection's server refused `agents move` as unsupported.
+    pub move_unsupported: bool,
     /// Replies queued for an open `MoveDialog`.
     pub move_replies: Vec<super::chat_move::MoveReply>,
     /// The chat shown, by topic.
@@ -258,6 +260,7 @@ impl Model {
             self_worker: None,
             moving: HashMap::new(),
             move_checked: HashSet::new(),
+            move_unsupported: false,
             move_replies: Vec::new(),
             open: None,
             chats: HashMap::new(),
@@ -589,6 +592,7 @@ impl Model {
         for event in &events {
             if matches!(event["type"].as_str(), Some("snapshot" | "welcome")) {
                 self.self_worker = event["self_worker"].as_str().map(str::to_owned);
+                self.move_unsupported = false;
             }
             if matches!(
                 event["type"].as_str(),
@@ -988,6 +992,9 @@ impl Model {
                 });
             }
             (Pending::Move { topic, to, .. }, Err((message, _, reason))) => {
+                if message == "Unsupported agent action" {
+                    self.move_unsupported = true;
+                }
                 if to.is_some() {
                     self.move_replies.push(super::chat_move::MoveReply::Moved {
                         topic: topic.clone(),
@@ -995,7 +1002,9 @@ impl Model {
                         reason,
                         message: message.clone(),
                     });
-                } else if let Some(moving) = self.moving.get_mut(topic) {
+                } else if !self.move_unsupported
+                    && let Some(moving) = self.moving.get_mut(topic)
+                {
                     moving.next_poll_ms =
                         super::now_ms() + vendetta_kit::chat_move::MOVE_POLL_MS as i64;
                 }
@@ -1373,6 +1382,11 @@ impl Model {
                 Pending::Delete(t) if t == topic => "delete",
                 Pending::Stop(t) | Pending::ForceStop(t) if t == topic => "stop",
                 Pending::Interrupt(t) if t == topic => "interrupt",
+                Pending::Move {
+                    topic: t,
+                    to: Some(_),
+                    ..
+                } if t == topic && self.moving.contains_key(topic) => "giveUpMove",
                 Pending::Agent(t, action, _) if t == topic => match action.as_str() {
                     "start_declared" => "start",
                     "set_team_updates" => "teamUpdates",
@@ -1508,9 +1522,10 @@ impl Model {
         self.check_moving_once(topic);
     }
 
-    /// Asks once when an exited, movable chat opens whether a move is already under way.
+    /// Asks once when an exited (or offline-host), movable chat opens whether a move is already under way.
     fn check_moving_once(&mut self, topic_id: &str) {
         if !self.online()
+            || self.move_unsupported
             || self.moving.contains_key(topic_id)
             || self.move_checked.contains(topic_id)
         {
@@ -1519,14 +1534,14 @@ impl Model {
         let Some(topic) = self.topic(topic_id).cloned() else {
             return;
         };
-        if topic.state != AgentState::Exited
+        let host_away = self.unreachable(&topic).is_some();
+        if (topic.state != AgentState::Exited && !host_away)
             || topic.master
             || topic.declared.is_some()
             || topic.sandbox.is_some()
             || topic.shared.is_some()
             || topic.start.is_some()
             || topic.ended.is_some()
-            || self.unreachable(&topic).is_some()
         {
             return;
         }

@@ -305,14 +305,16 @@ struct ChatView: View {
             if let topic, let info { MoveChatSheet(topic: topic, info: info).environment(model) }
         }
         .task(id: topic) {
-            guard let topic, let info, info.state == .exited,
+            guard let topic, let info, !model.moveUnsupported else { return }
+            let hostAway = model.unreachableWorker(info) != nil
+            guard (info.state == .exited || hostAway),
                 !info.master, info.declared == nil, info.sandbox == nil, info.shared == nil, info.start == nil, info.ended == nil,
-                model.outOfReach(info) == nil,
+                (model.outOfReach(info) == nil || hostAway),
                 ChatMove.harnessMoves(provider: info.provider, harnesses: model.harnesses),
-                !ChatMove.targets(workers: model.workers, topicWorkerId: info.worker?.id, selfWorker: model.selfWorker).isEmpty
+                !ChatMove.targets(workers: model.workers, topicWorkerId: info.worker?.id, selfWorker: model.pairedWorker).isEmpty
             else { return }
             let from = ChatMove.currentComputer(
-                workers: model.workers, topicWorkerId: info.worker?.id, topicWorkerName: info.worker?.name, selfWorker: model.selfWorker)
+                workers: model.workers, topicWorkerId: info.worker?.id, topicWorkerName: info.worker?.name, selfWorker: model.pairedWorker)
             _ = await model.moveAgent(topic: topic, from: from)
         }
         .environment(\.chatMedia, chatMedia)

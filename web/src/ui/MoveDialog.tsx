@@ -2,7 +2,7 @@
 // idle stop confirmation, 20 s copy_lacks retry, Move anyway, and project picker.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { COPY_LACKS_POLL_MS, type MoveTarget, currentComputer, decideMoveRefusal, moveStopSentence, moveTargets } from "../kit/chatMove";
-import type { Topic } from "../kit/models";
+import { type Topic, unreachableWorker } from "../kit/models";
 import { workerIcon } from "../kit/workers";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner, WorkerGlyph } from "./common";
@@ -18,12 +18,14 @@ type Step =
 export function MoveDialog({ topic, info, onClose }: { topic: string; info: Topic; onClose: () => void }) {
   const workers = useApp((s) => s.workerList);
   const pairedWorker = useApp((s) => s.pairedWorker);
+  const hostAway = useApp((s) => !!unreachableWorker(info, s.endpoints));
   const projects = useApp((s) => s.projects);
   const projectsLoading = useApp((s) => s.projectsLoading);
   const targets = useMemo(() => moveTargets(workers, info.worker?.id, pairedWorker), [workers, info.worker?.id, pairedWorker]);
   const from = useMemo(() => currentComputer(workers, info.worker?.id, info.worker?.name, pairedWorker), [workers, info.worker?.id, info.worker?.name, pairedWorker]);
   const [step, setStep] = useState<Step>({ kind: "pick" });
   const alive = useRef(true);
+  const busy = useRef(false);
   useEffect(() => {
     return () => {
       alive.current = false;
@@ -32,13 +34,18 @@ export function MoveDialog({ topic, info, onClose }: { topic: string; info: Topi
 
   const attempt = async (
     target: MoveTarget,
-    opts: { knowing?: "copy_lacks" | "copy_unclear"; project?: string; stoppedJustNow?: boolean; startedAt?: number } = {},
+    opts: { knowing?: "copy_lacks" | "copy_unclear"; project?: string; stoppedJustNow?: boolean; startedAt?: number; retrying?: boolean } = {},
   ) => {
+    if (!opts.retrying) {
+      if (busy.current) return;
+      busy.current = true;
+    }
     const startedAt = opts.startedAt ?? Date.now();
     setStep({ kind: "working", target, label: `Moving to ${target.name}…` });
     const outcome = await store.moveAgent(topic, { to: target.name, knowing: opts.knowing, project: opts.project, from });
     if (!alive.current) return;
     if (outcome.kind === "done") {
+      busy.current = false;
       onClose();
       return;
     }
@@ -48,19 +55,23 @@ export function MoveDialog({ topic, info, onClose }: { topic: string; info: Topi
     if (decision.kind === "retry") {
       await new Promise((resolve) => setTimeout(resolve, COPY_LACKS_POLL_MS));
       if (!alive.current) return;
-      await attempt(target, { ...opts, startedAt });
+      await attempt(target, { ...opts, startedAt, retrying: true });
     } else if (decision.kind === "confirmCopy") {
+      busy.current = false;
       setStep({ kind: "confirmCopy", target, knowing: decision.knowing, message: decision.message, project: opts.project });
     } else if (decision.kind === "pickProject") {
+      busy.current = false;
       if (!projects) void store.refreshProjects();
       setStep({ kind: "pickProject", target, message: decision.message, knowing: opts.knowing });
     } else {
+      busy.current = false;
       setStep({ kind: "failed", message: decision.message });
     }
   };
 
   const choose = (target: MoveTarget) => {
-    if (info.state !== "exited") {
+    if (busy.current) return;
+    if (info.state !== "exited" && !hostAway) {
       setStep({ kind: "confirmStop", target });
     } else {
       void attempt(target);
@@ -68,14 +79,17 @@ export function MoveDialog({ topic, info, onClose }: { topic: string; info: Topi
   };
 
   const stopAndMove = async (target: MoveTarget) => {
+    if (busy.current) return;
+    busy.current = true;
     setStep({ kind: "working", target, label: "Stopping agent…" });
     const stopped = await store.stopAgent(topic);
     if (!alive.current) return;
     if (stopped.kind !== "done") {
+      busy.current = false;
       setStep({ kind: "failed", message: stopped.message });
       return;
     }
-    await attempt(target, { stoppedJustNow: true, startedAt: Date.now() });
+    await attempt(target, { stoppedJustNow: true, startedAt: Date.now(), retrying: true });
   };
 
   const ownerProjects = useMemo(() => (projects ?? []).filter((p) => !!p.id), [projects]);

@@ -415,7 +415,10 @@ export class ConnectionSlice {
         if (this.launchOptions) this.launchOptions = withHarnesses(this.launchOptions, this.harnesses);
       }
       if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);
-      if (event.type === "snapshot" || event.type === "welcome") this.voiceConversation = (event.features as Wire.Features | undefined)?.voice_conversation === true;
+      if (event.type === "snapshot" || event.type === "welcome") {
+        this.voiceConversation = (event.features as Wire.Features | undefined)?.voice_conversation === true;
+        this.moveUnsupported = false;
+      }
       if (event.type === "snapshot" || event.type === "welcome" || event.type === "features") this.workerOutdated = (event.features as Wire.Features | undefined)?.worker_outdated === true;
       if (event.type === "voice_started") {
         const started = event as unknown as Wire.VoiceCallStarted;

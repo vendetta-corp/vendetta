@@ -120,9 +120,10 @@ export function useChatBarMenu({
   const pairedWorker = useApp((s) => s.pairedWorker);
   const harnesses = useApp((s) => s.harnesses);
   const movingThis = useApp((s) => !!topic && s.movingChats.has(topic));
+  const moveUnsupported = useApp((s) => s.moveUnsupported);
   const canMove = useMemo(
-    () => !movingThis && harnessMoves(info?.provider, harnesses) && moveTargets(workers, info?.worker?.id, pairedWorker).length > 0,
-    [movingThis, info?.provider, info?.worker?.id, harnesses, workers, pairedWorker],
+    () => !movingThis && !moveUnsupported && harnessMoves(info?.provider, harnesses) && moveTargets(workers, info?.worker?.id, pairedWorker).length > 0,
+    [movingThis, moveUnsupported, info?.provider, info?.worker?.id, harnesses, workers, pairedWorker],
   );
   const updateLabel = useUpdateLabel(info);
   const pluginItems = useChatMenuItems(topic, info ? info.state !== "exited" : true);

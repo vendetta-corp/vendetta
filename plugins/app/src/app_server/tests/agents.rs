@@ -1718,7 +1718,11 @@ fn move_agent_forwards_moves_and_every_refusal() {
         .unwrap()
         .thread
         .unwrap();
-    let shared_key = vendetta_protocol::peer_key("ana", "claude:s2").unwrap();
+    let shared_key = vendetta_protocol::peer_key(
+        "ana",
+        &vendetta_protocol::serialized_key("conversation", &["claude", "s2"]),
+    )
+    .unwrap();
     std::fs::write(
         fixture.directory.join("messaging-app-native-owner.json"),
         json!({"topics":[

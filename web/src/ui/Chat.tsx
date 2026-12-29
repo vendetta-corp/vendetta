@@ -134,6 +134,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const [addingToTeam, setAddingToTeam] = useState(false);
   const [movingDialog, setMovingDialog] = useState(false);
   const movingHere = useApp((s) => (topic ? s.movingChats.get(topic) : undefined));
+  const moveUnsupported = useApp((s) => s.moveUnsupported);
   const moveWorkers = useApp((s) => s.workerList);
   const movePairedWorker = useApp((s) => s.pairedWorker);
   const moveHarnesses = useApp((s) => s.harnesses);
@@ -141,14 +142,15 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const canCheckMove =
     !!topic &&
     !!info &&
-    info.state === "exited" &&
+    (info.state === "exited" || !!away) &&
     !info.master &&
     !info.declared &&
     !info.sandbox &&
     !info.shared &&
     !info.start &&
     !info.ended &&
-    !unheard &&
+    (!unheard || !!away) &&
+    !moveUnsupported &&
     harnessMoves(info.provider, moveHarnesses) &&
     moveTargets(moveWorkers, info.worker?.id, movePairedWorker).length > 0;
   useEffect(() => {

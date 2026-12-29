@@ -90,7 +90,7 @@ pub(crate) enum Action {
 pub(crate) struct MoveDialog {
     pub topic: String,
     pub from: Option<String>,
-    pub exited: bool,
+    pub skip_stop: bool,
     pub step: Step,
 }
 
@@ -107,10 +107,11 @@ impl MoveDialog {
             topic.worker.as_ref().map(|w| w.name.as_str()),
             model.self_worker.as_deref(),
         );
+        let host_away = model.unreachable(topic).is_some();
         Self {
             topic: topic.id.clone(),
             from,
-            exited: topic.state == AgentState::Exited,
+            skip_stop: topic.state == AgentState::Exited || host_away,
             step: Step::Pick { targets, at: 0 },
         }
     }
@@ -140,7 +141,7 @@ impl MoveDialog {
                     _ => None,
                 };
                 if let Some(target) = picked {
-                    if self.exited {
+                    if self.skip_stop {
                         let to = target.name.clone();
                         self.step = Step::Working {
                             label: format!("Moving to {to}…"),

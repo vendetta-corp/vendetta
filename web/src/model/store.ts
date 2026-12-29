@@ -224,6 +224,8 @@ export class AppStore {
   /** Chats currently moving to another computer, with their trouble and original computer. */
   movingChats: ReadonlyMap<string, { to: string; from?: string; trouble?: string; busy?: boolean }> = new Map();
   movePollers: Map<string, ReturnType<typeof setTimeout>> = new Map();
+  /** True once this connection's server refused `agents move` as unsupported. */
+  moveUnsupported = false;
   pairingError?: string;
   inspection?: Inspection;
   /** The inspector beside a chat, where there is room for it: shown unless the owner hid it, remembered. */

@@ -2,7 +2,6 @@
 // computer picker, idle stop confirmation, copy_lacks/copy_unclear/project_unknown refusals,
 // and the moving banner with trouble and "Stay on NAME".
 import { afterEach, expect, test, vi } from "vitest";
-import { store } from "../model/store";
 import { chatTitle, mock, openApp, screen, waitFor, within } from "../test/app";
 
 afterEach(() => {
@@ -16,10 +15,10 @@ async function openFleet(topic: string) {
       await mock("/on-workers");
     },
   });
-  await waitFor(() => expect(store.workerList.length).toBeGreaterThan(1));
+  await waitFor(() => expect(ctx.store.workerList.length).toBeGreaterThan(1));
   // Ensure the chat's harness declares transcript_cwd so it can move.
-  store.harnesses = store.harnesses.map((h) => (h.capabilities.includes("transcript_cwd") ? h : { ...h, capabilities: [...h.capabilities, "transcript_cwd"] }));
-  store.changed();
+  ctx.store.harnesses = ctx.store.harnesses.map((h) => (h.capabilities.includes("transcript_cwd") ? h : { ...h, capabilities: [...h.capabilities, "transcript_cwd"] }));
+  ctx.store.changed();
   return ctx;
 }
 
@@ -39,7 +38,7 @@ test("the title menu disables Move mid-turn and offers it when idle", async () =
 });
 
 test("an idle chat confirms stopping, handles copy_lacks/project_unknown, and shows the moving banner with Stay on", async () => {
-  const { user } = await openFleet("t4");
+  const { user, store } = await openFleet("t4");
   const calls: { action: string; args: Record<string, unknown> }[] = [];
   const origCall = store.call.bind(store);
   vi.spyOn(store, "call").mockImplementation(async (kind, action, args, wait) => {

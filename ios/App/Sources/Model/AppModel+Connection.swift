@@ -635,6 +635,9 @@ extension AppModel {
         // A chat back in the list, or whose agent is ready now, brings its messages that waited for it.
         if changes.unplaced || starting.contains(where: { chat.topics[$0]?.start == nil }) { sendWaiting() }
         // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
+        if events.contains(where: { $0["type"] == "snapshot" || $0["type"] == "welcome" }) {
+            moveUnsupported = false
+        }
         if events.contains(where: { $0["type"] == "welcome" }) {
             offerFetchesAgain()
         }

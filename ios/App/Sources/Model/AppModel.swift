@@ -527,6 +527,8 @@ final class AppModel {
     /// Chats currently moving to another computer, by topic ID.
     var movingChats: [String: MovingChat] = [:]
     @ObservationIgnored var movePolls: [String: Task<Void, Never>] = [:]
+    /// True once this connection's server refused `agents move` as unsupported.
+    var moveUnsupported = false
     /// Chats of just-resumed conversations, empty until their history arrives.
     var awaitingHistory: Set<String> = []
     /// Conversations resumed from this device, by conversation key and chat,

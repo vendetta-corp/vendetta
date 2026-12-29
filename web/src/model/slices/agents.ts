@@ -764,6 +764,9 @@ export class AgentsSlice {
         this.movingChats = next;
       }
       this.changed();
+    } else if (outcome.kind === "failed" && outcome.message === "Unsupported agent action") {
+      this.moveUnsupported = true;
+      this.changed();
     } else if (!opts.to && this.movingChats.has(topic)) {
       // A momentary disconnect during status polling must not freeze the banner.
       schedule();

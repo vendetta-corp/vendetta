@@ -175,7 +175,7 @@ pub(crate) fn entries(
         out.push(Entry {
             label: format!("Stay on {from}"),
             act: Act::GiveUpMove { from },
-            enabled: true,
+            enabled: !(context.pending.iter()).any(|pending| pending == "giveUpMove"),
         });
     }
     // The plugins' items, for a live agent, an ended one, or both.
@@ -241,6 +241,7 @@ impl ChatView {
 
     fn menu_of(&mut self, topic: Topic, unopened: bool) {
         let can_move = !self.model.moving.contains_key(&topic.id)
+            && !self.model.move_unsupported
             && topic.provider.as_deref().is_some_and(|p| {
                 crate::harnesses::has(p, vendetta_protocol::Capability::TranscriptCwd)
             })

@@ -279,7 +279,7 @@ struct ChatActions: ViewModifier {
         case .delete: modals?.dialog = .delete(topic: topic.id, title: title)
         case .takeBack: Task { await model.takeBackDeletion(topic: topic.id) }
         // Only in the open chat's bar.
-        case .photos, .refresh, .search, .agents, .newInTeam, .plugins: break
+        case .photos, .refresh, .search, .agents, .newInTeam, .plugins, .move: break
         }
     }
 }
