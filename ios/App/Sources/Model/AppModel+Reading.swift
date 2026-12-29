@@ -272,7 +272,7 @@ extension AppModel {
 
     private func markRead(covering topics: [String], includeRoot: Bool = false) -> Int {
         var reads: [JSON] = []
-        var rootRead: JSON?
+        var markedRoot = false
         let marked = topics.filter(state.isMarkable)
         let markRoot = includeRoot && state.isMarkable(nil)
         if !marked.isEmpty || markRoot {
@@ -286,28 +286,29 @@ extension AppModel {
                 if markRoot {
                     let read = state.markAllRead(nil, all: true)
                     changes.formUnion(read.changes)
-                    if let mark = read.mark { rootRead = .object(mark.fields.merging(["type": "read", "topic": .null]) { $1 }) }
+                    if let mark = read.mark {
+                        markedRoot = true
+                        reads.append(.object(mark.fields.merging(["topic": .null]) { $1 }))
+                    }
                 }
                 return changes
             }
         }
-        let total = reads.count + (rootRead != nil ? 1 : 0)
-        if total > 0 {
-            if !reads.isEmpty { send(["type": "read", "reads": .array(reads)]) }
-            if let rootRead { send(rootRead) }
+        if !reads.isEmpty {
+            send(["type": "read", "reads": .array(reads)])
             updateBadge()
             scheduleSave()
         }
         Haptics.select()
         toast = Toast(
-            text: total == 0
+            text: reads.isEmpty
                 ? "Nothing unread"
-                : reads.isEmpty && rootRead != nil
+                : reads.count == 1 && markedRoot
                     ? "Marked notices as read"
-                    : total == 1
+                    : reads.count == 1
                         ? "Marked 1 chat as read"
-                        : "Marked \(total) chats as read")
-        return total
+                        : "Marked \(reads.count) chats as read")
+        return reads.count
     }
 
     /// How new a link may be, in seconds, to be checked rather than replaced as the app comes back.

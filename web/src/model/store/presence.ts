@@ -115,38 +115,39 @@ export class PresenceSlice {
   }
 
   markReadCovering(this: AppStore, topics: string[], includeRoot = false): number {
-    const reads: ({ topic: string } & chat.ReadMark)[] = [];
+    const reads: ({ topic: string | null } & chat.ReadMark)[] = [];
+    let markedRoot = false;
     let state = this.state;
     for (const topic of topics) {
       const [next, mark] = chat.markAllRead(state, topic, true);
       state = next;
       if (mark) reads.push({ topic, ...mark });
     }
-    let rootMark: chat.ReadMark | undefined;
     if (includeRoot) {
       const [next, mark] = chat.markAllRead(state, undefined, true);
       state = next;
-      rootMark = mark;
+      if (mark) {
+        markedRoot = true;
+        reads.push({ topic: null, ...mark });
+      }
     }
-    const marked = reads.length + (rootMark ? 1 : 0);
-    if (marked > 0) {
+    if (reads.length > 0) {
       this.state = state;
-      if (reads.length > 0) this.sendFrame({ type: "read", reads });
-      if (rootMark) this.sendFrame({ type: "read", topic: null, ...rootMark });
+      this.sendFrame({ type: "read", reads });
       this.updateBadge();
       this.scheduleSave();
       this.changed();
     }
     this.showToast(
-      marked === 0
+      reads.length === 0
         ? "Nothing unread"
-        : reads.length === 0 && rootMark
+        : reads.length === 1 && markedRoot
           ? "Marked notices as read"
-          : marked === 1
+          : reads.length === 1
             ? "Marked 1 chat as read"
-            : `Marked ${marked} chats as read`,
+            : `Marked ${reads.length} chats as read`,
     );
-    return marked;
+    return reads.length;
   }
 
   computeForeground(this: AppStore): boolean {
