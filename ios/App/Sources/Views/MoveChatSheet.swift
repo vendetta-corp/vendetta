@@ -1,13 +1,14 @@
 import SwiftUI
 import VendettaKit
 
+private let uncertainHint = "It may have happened; check the chat before trying again."
+
 /// Moves a chat to another of the owner's linked computers: computer picker,
-/// idle stop confirmation, 20 s `copy_lacks` retry, Move anyway, and project picker.
+/// server-driven stop confirmation on `chat_runs`, 20 s retry, Move anyway, and project picker.
 struct MoveChatSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let topic: String
-    let info: Topic
 
     private enum Step {
         case pick
@@ -21,17 +22,17 @@ struct MoveChatSheet: View {
     @State private var step: Step = .pick
     @State private var moveTask: Task<Void, Never>?
 
-    private var hostAway: Bool {
-        model.unreachableWorker(info) != nil
+    private var info: Topic? {
+        model.state.topics[topic]
     }
 
     private var targets: [KitMoveTarget] {
-        ChatMove.targets(workers: model.workers, topicWorkerId: info.worker?.id, selfWorker: model.pairedWorker)
+        ChatMove.targets(workers: model.workers, topicWorkerId: info?.worker?.id, selfWorker: model.pairedWorker)
     }
 
     private var fromComputer: String? {
         ChatMove.currentComputer(
-            workers: model.workers, topicWorkerId: info.worker?.id, topicWorkerName: info.worker?.name, selfWorker: model.pairedWorker)
+            workers: model.workers, topicWorkerId: info?.worker?.id, topicWorkerName: info?.worker?.name, selfWorker: model.pairedWorker)
     }
 
     var body: some View {
@@ -46,6 +47,9 @@ struct MoveChatSheet: View {
                 }
         }
         .presentationDetents([.medium, .large])
+        .onChange(of: info == nil, initial: true) { _, gone in
+            if gone { dismiss() }
+        }
         .onDisappear { moveTask?.cancel() }
     }
 
@@ -119,15 +123,22 @@ struct MoveChatSheet: View {
 
     private func choose(_ target: KitMoveTarget) {
         if case .working = step { return }
-        if info.state != .exited && !hostAway {
-            step = .confirmStop(target)
-        } else {
-            startMove(target)
-        }
+        startMove(target)
     }
 
     private func startStopAndMove(_ target: KitMoveTarget) {
         if case .working = step { return }
+        guard let live = info else {
+            dismiss()
+            return
+        }
+        switch live.state {
+        case .running, .question, .approval, .starting:
+            step = .failed("Move once the turn has ended")
+            return
+        default:
+            break
+        }
         step = .working(target, "Stopping agent…")
         moveTask?.cancel()
         moveTask = Task { await stopAndMove(target) }
@@ -141,13 +152,18 @@ struct MoveChatSheet: View {
     }
 
     private func stopAndMove(_ target: KitMoveTarget) async {
-        if let error = await model.stop(topic: topic) {
+        switch await model.stop(topic: topic) {
+        case .done, .alreadyStopping:
             guard !Task.isCancelled else { return }
-            step = .failed(error)
-            return
+            await attempt(target, stoppedJustNow: true, startedAt: Date())
+        case .failed(let message):
+            guard !Task.isCancelled else { return }
+            step = .failed(message)
+        case .uncertain(let message):
+            guard !Task.isCancelled else { return }
+            step = .failed("\(message) \(uncertainHint)")
+            _ = await model.moveAgent(topic: topic, from: fromComputer)
         }
-        guard !Task.isCancelled else { return }
-        await attempt(target, stoppedJustNow: true, startedAt: Date())
     }
 
     private func attempt(
@@ -155,28 +171,36 @@ struct MoveChatSheet: View {
         stoppedJustNow: Bool = false, startedAt: Date = Date()
     ) async {
         step = .working(target, "Moving to \(target.name)…")
-        let (ok, reason, message) = await model.moveAgent(
+        switch await model.moveAgent(
             topic: topic, to: target.name, from: fromComputer, knowing: knowing, project: project)
-        if ok {
+        {
+        case .done:
             dismiss()
-            return
-        }
-        let elapsed = UInt32(max(0, Date().timeIntervalSince(startedAt) * 1000))
-        let decision = ChatMove.decide(
-            reason: reason, message: message, stoppedJustNow: stoppedJustNow, elapsedMs: elapsed)
-        switch decision.kind {
-        case "retry":
-            try? await Task.sleep(nanoseconds: ChatMove.copyLacksPollNs)
+        case .uncertain(let message):
             guard !Task.isCancelled else { return }
-            await attempt(
-                target, knowing: knowing, project: project, stoppedJustNow: stoppedJustNow, startedAt: startedAt)
-        case "confirmCopy":
-            step = .confirmCopy(target, knowing: decision.knowing ?? "copy_lacks", message: decision.message, project: project)
-        case "pickProject":
-            if model.projects.isEmpty { _ = await model.refreshProjects() }
-            step = .pickProject(target, message: decision.message, knowing: knowing)
-        default:
-            step = .failed(decision.message)
+            step = .failed("\(message) \(uncertainHint)")
+            _ = await model.moveAgent(topic: topic, from: fromComputer)
+        case .failed(let reason, let message):
+            guard !Task.isCancelled else { return }
+            let elapsed = UInt32(max(0, Date().timeIntervalSince(startedAt) * 1000))
+            let decision = ChatMove.decide(
+                reason: reason, message: message, stoppedJustNow: stoppedJustNow, elapsedMs: elapsed)
+            switch decision.kind {
+            case "confirmStop":
+                step = .confirmStop(target)
+            case "retry":
+                try? await Task.sleep(nanoseconds: ChatMove.copyLacksPollNs)
+                guard !Task.isCancelled else { return }
+                await attempt(
+                    target, knowing: knowing, project: project, stoppedJustNow: stoppedJustNow, startedAt: startedAt)
+            case "confirmCopy":
+                step = .confirmCopy(target, knowing: decision.knowing ?? "copy_lacks", message: decision.message, project: project)
+            case "pickProject":
+                if model.projects.isEmpty { _ = await model.refreshProjects() }
+                step = .pickProject(target, message: decision.message, knowing: knowing)
+            default:
+                step = .failed(decision.message)
+            }
         }
     }
 }

@@ -573,7 +573,7 @@ impl ChatView {
             }
             Act::GiveUpMove { from } => {
                 self.model
-                    .move_agent(topic, Some(from), None, None, None, false, super::now_ms());
+                    .move_agent(topic, 0, Some(from), None, None, None, true);
             }
             Act::Stop => {
                 self.dialog = Some(Dialog::Stop {

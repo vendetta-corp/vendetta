@@ -343,6 +343,9 @@ pub(super) fn move_args(shared: &Shared, args: &Value) -> Result<Value> {
             asked[field] = json!(value);
         }
     }
+    if args["only_moving"] == true {
+        asked["only_moving"] = json!(true);
+    }
     Ok(asked)
 }
 

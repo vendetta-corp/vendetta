@@ -3486,6 +3486,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(banner.title, "Moving to mini…")
         XCTAssertEqual(banner.trouble, "mini is away")
         XCTAssertEqual(banner.cancel, "Stay on desk")
+        XCTAssertEqual(ChatMove.decide(reason: "chat_runs", message: "runs", stoppedJustNow: false, elapsedMs: 0).kind, "confirmStop")
         XCTAssertEqual(ChatMove.decide(reason: "copy_lacks", message: "lacks 1 file", stoppedJustNow: true, elapsedMs: 5_000).kind, "retry")
         XCTAssertEqual(ChatMove.decide(reason: "copy_lacks", message: "lacks 1 file", stoppedJustNow: true, elapsedMs: 20_000).kind, "confirmCopy")
         XCTAssertEqual(ChatMove.decide(reason: "project_unknown", message: "name it", stoppedJustNow: false, elapsedMs: 0).kind, "pickProject")

@@ -135,11 +135,16 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const [movingDialog, setMovingDialog] = useState(false);
   const movingHere = useApp((s) => (topic ? s.movingChats.get(topic) : undefined));
   const moveUnsupported = useApp((s) => s.moveUnsupported);
+  const linkOnline = useApp((s) => s.link.kind === "online");
   const moveWorkers = useApp((s) => s.workerList);
   const movePairedWorker = useApp((s) => s.pairedWorker);
   const moveHarnesses = useApp((s) => s.harnesses);
   const moveChecked = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!linkOnline) moveChecked.current = undefined;
+  }, [linkOnline]);
   const canCheckMove =
+    linkOnline &&
     !!topic &&
     !!info &&
     (info.state === "exited" || !!away) &&

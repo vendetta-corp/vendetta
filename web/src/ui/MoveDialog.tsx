@@ -2,10 +2,13 @@
 // idle stop confirmation, 20 s copy_lacks retry, Move anyway, and project picker.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { COPY_LACKS_POLL_MS, type MoveTarget, currentComputer, decideMoveRefusal, moveStopSentence, moveTargets } from "../kit/chatMove";
-import { type Topic, unreachableWorker } from "../kit/models";
+import type { Topic } from "../kit/models";
 import { workerIcon } from "../kit/workers";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner, WorkerGlyph } from "./common";
+
+const UNCERTAIN_HINT = "It may have happened; check the chat before trying again.";
+const IN_TURN = new Set(["running", "question", "approval", "starting"]);
 
 type Step =
   | { kind: "pick" }
@@ -18,7 +21,6 @@ type Step =
 export function MoveDialog({ topic, info, onClose }: { topic: string; info: Topic; onClose: () => void }) {
   const workers = useApp((s) => s.workerList);
   const pairedWorker = useApp((s) => s.pairedWorker);
-  const hostAway = useApp((s) => !!unreachableWorker(info, s.endpoints));
   const projects = useApp((s) => s.projects);
   const projectsLoading = useApp((s) => s.projectsLoading);
   const targets = useMemo(() => moveTargets(workers, info.worker?.id, pairedWorker), [workers, info.worker?.id, pairedWorker]);
@@ -49,10 +51,19 @@ export function MoveDialog({ topic, info, onClose }: { topic: string; info: Topi
       onClose();
       return;
     }
+    if (outcome.kind === "uncertain") {
+      busy.current = false;
+      setStep({ kind: "failed", message: `${outcome.message} ${UNCERTAIN_HINT}` });
+      void store.moveAgent(topic, { from });
+      return;
+    }
     const elapsed = Date.now() - startedAt;
     const reason = outcome.kind === "failed" ? outcome.reason : undefined;
     const decision = decideMoveRefusal(reason, outcome.message, !!opts.stoppedJustNow, elapsed);
-    if (decision.kind === "retry") {
+    if (decision.kind === "confirmStop") {
+      busy.current = false;
+      setStep({ kind: "confirmStop", target });
+    } else if (decision.kind === "retry") {
       await new Promise((resolve) => setTimeout(resolve, COPY_LACKS_POLL_MS));
       if (!alive.current) return;
       await attempt(target, { ...opts, startedAt, retrying: true });
@@ -71,22 +82,25 @@ export function MoveDialog({ topic, info, onClose }: { topic: string; info: Topi
 
   const choose = (target: MoveTarget) => {
     if (busy.current) return;
-    if (info.state !== "exited" && !hostAway) {
-      setStep({ kind: "confirmStop", target });
-    } else {
-      void attempt(target);
-    }
+    void attempt(target);
   };
 
   const stopAndMove = async (target: MoveTarget) => {
     if (busy.current) return;
+    const live = store.state.topics[topic]?.state;
+    if (live && IN_TURN.has(live)) {
+      setStep({ kind: "failed", message: "Move once the turn has ended" });
+      return;
+    }
     busy.current = true;
     setStep({ kind: "working", target, label: "Stopping agent…" });
     const stopped = await store.stopAgent(topic);
     if (!alive.current) return;
     if (stopped.kind !== "done") {
       busy.current = false;
-      setStep({ kind: "failed", message: stopped.message });
+      const message = stopped.kind === "uncertain" ? `${stopped.message} ${UNCERTAIN_HINT}` : stopped.message;
+      setStep({ kind: "failed", message });
+      if (stopped.kind === "uncertain") void store.moveAgent(topic, { from });
       return;
     }
     await attempt(target, { stoppedJustNow: true, startedAt: Date.now(), retrying: true });

@@ -69,6 +69,7 @@ extension AppModel {
             try? queue.saveTargets(ShareTargets(master: nil, recent: [], projects: []))
         }
         linkChanged(.idle)
+        clearMoving()
         for id in Array(requests.keys) { settle(id, .uncertain(Self.droppedReply)) }
         sendsOut.keys.forEach(letSleep)
         session.map { session in Task { await session.stop() } }
@@ -223,6 +224,8 @@ extension AppModel {
         session.map { session in Task { await session.stop() } }
         session = nil
         dropUnanswered()
+        clearMoving()
+        moveUnsupported = false
         keychain.clear()
         persistence.clear()
         log.clear()
@@ -587,6 +590,7 @@ extension AppModel {
         if reworded { change { $0.rewordSecrets() } }
         if events.contains(where: { $0["type"] == "snapshot" }) || !changes.topics.isEmpty { openPendingPush() }
         let deleted = Set(events.compactMap { $0["type"] == "topic_deleted" ? $0["topic"].string : nil })
+        for id in deleted { clearMoving(topic: id) }
         if !deleted.isEmpty { pruneMarkDrafts(deleted: deleted) }
         // Read here or anywhere, or answered: those notifications are done.
         cleared.note(events)

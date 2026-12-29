@@ -220,7 +220,7 @@ pub struct KitMoveBanner {
 /// How to handle a refusal from `agents move` (`chat_move::Decision`).
 #[derive(uniffi::Record)]
 pub struct KitMoveDecision {
-    /// `retry`, `confirmCopy`, `pickProject`, or `failed`.
+    /// `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
     pub kind: String,
     pub knowing: Option<String>,
     pub message: String,
@@ -301,6 +301,11 @@ pub fn chat_move_decide(
     elapsed_ms: u32,
 ) -> KitMoveDecision {
     match crate::chat_move::decide(reason.as_deref(), &message, stopped_just_now, elapsed_ms) {
+        crate::chat_move::Decision::ConfirmStop => KitMoveDecision {
+            kind: "confirmStop".into(),
+            knowing: None,
+            message: String::new(),
+        },
         crate::chat_move::Decision::Retry => KitMoveDecision {
             kind: "retry".into(),
             knowing: None,

@@ -188,6 +188,8 @@ export class ConnectionSlice {
     this.uiPages = new Map();
     this.projectFiles = undefined;
     this.projects = undefined;
+    this.clearMoving();
+    this.moveUnsupported = false;
     this.launchOptions = undefined;
     this.dropCommands();
     this.resuming = new Map();
@@ -350,6 +352,7 @@ export class ConnectionSlice {
   startOver(this: AppStore, error: unknown) {
     console.warn("Vendetta: starting over from the server's state", error);
     this.cancelSave();
+    this.clearMoving();
     void persistence.clear();
     this.state = chat.emptyState();
     this.changed();
@@ -460,6 +463,7 @@ export class ConnectionSlice {
     if (frame.type === "welcome" || frame.type === "snapshot" || named || ready || lost) this.sendAllWaiting();
     this.settleHeld();
     const deleted = new Set(events.flatMap((event) => (event.type === "topic_deleted" ? [String(event.topic)] : [])));
+    for (const id of deleted) this.clearMoving(id);
     if (deleted.size || frame.type === "snapshot") this.forgetGone(stateBefore, deleted);
     this.reconcileKept();
     this.marks.settle();

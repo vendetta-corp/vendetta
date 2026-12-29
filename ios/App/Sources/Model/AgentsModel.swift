@@ -503,12 +503,20 @@ extension AppModel {
         }
     }
 
+    /// Outcome of stopping an agent, distinguishing an already-in-flight stop and an uncertain reply.
+    enum StopOutcome: Equatable {
+        case done
+        case alreadyStopping
+        case failed(String)
+        case uncertain(String)
+    }
+
     /// Ends a chat's agent process with the provider's signal; nothing is typed
     /// to the agent or added to the chat. Its conversation stays and resumes
-    /// with the next prompt. Returns an error message if stopping failed.
+    /// with the next prompt.
     @discardableResult
-    func stop(topic: String) async -> String? {
-        guard stopping.insert(topic).inserted else { return nil }
+    func stop(topic: String) async -> StopOutcome {
+        guard stopping.insert(topic).inserted else { return .alreadyStopping }
         defer { stopping.remove(topic) }
         switch await request("agents", "stop", ["topic": .string(topic)], timeout: Self.runTimeout) {
         case .done(let value):
@@ -516,11 +524,15 @@ extension AppModel {
             if value["stopping"].bool != true { Haptics.success() }
             // Why what it was doing goes on without it.
             if let why = value["continues"].string { toast = Toast(text: why, isWarning: true) }
-            return nil
-        case .failed(let message), .uncertain(let message):
+            return .done
+        case .failed(let message):
             Haptics.error()
             toast = Toast(text: message, isError: true)
-            return message
+            return .failed(message)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            return .uncertain(message)
         }
     }
 
@@ -1019,17 +1031,39 @@ extension AppModel {
         say("take_back_deletion", outcome, subject: .about(state.displayName(topic), on: refused))
     }
 
+    /// Outcome of `agents move`.
+    enum MoveOutcome: Equatable {
+        case done
+        case failed(reason: String?, message: String)
+        case uncertain(message: String)
+    }
+
+    /// Cancels move status polls and drops moving state for one chat, or all chats when `topic` is nil.
+    func clearMoving(topic: String? = nil) {
+        if let topic {
+            movePolls.removeValue(forKey: topic)?.cancel()
+            movingChats.removeValue(forKey: topic)
+            return
+        }
+        for task in movePolls.values { task.cancel() }
+        movePolls.removeAll()
+        movingChats.removeAll()
+    }
+
     /// Moves a chat to another linked computer, or checks how a move stands when `to` is nil.
-    /// Returns `(ok, refusalReason, message)`.
     func moveAgent(
-        topic: String, to: String? = nil, from: String? = nil, knowing: String? = nil, project: String? = nil
-    ) async -> (Bool, String?, String) {
+        topic: String, to: String? = nil, from: String? = nil, knowing: String? = nil,
+        project: String? = nil, onlyMoving: Bool = false
+    ) async -> MoveOutcome {
         var args: [String: JSON] = ["topic": .string(topic)]
         if let to { args["to"] = .string(to) }
         if let knowing { args["knowing"] = .string(knowing) }
         if let project { args["project"] = .string(project) }
+        if onlyMoving { args["only_moving"] = .bool(true) }
         let id = UUID().uuidString
-        let outcome = await request(["type": "agents", "action": "move", "args": .object(args)], id: id, timeout: 35)
+        let outcome = await request(
+            ["type": "agents", "action": "move", "args": .object(args)],
+            id: id, timeout: to != nil ? 100 : 35)
         let refusal = refusals.removeValue(forKey: id)?.rawValue
         let schedulePoll = {
             self.movePolls.removeValue(forKey: topic)?.cancel()
@@ -1047,19 +1081,26 @@ extension AppModel {
             let prevFrom = movingChats[topic]?.from
             movePolls.removeValue(forKey: topic)?.cancel()
             if state == "moving" {
-                movingChats[topic] = MovingChat(to: computer, from: from ?? prevFrom, trouble: trouble)
+                let rawFrom = from ?? prevFrom
+                let cleanFrom = (rawFrom != nil && rawFrom != computer) ? rawFrom : nil
+                movingChats[topic] = MovingChat(to: computer, from: cleanFrom, trouble: trouble)
                 schedulePoll()
             } else {
                 movingChats.removeValue(forKey: topic)
             }
-            return (true, nil, "")
-        case .failed(let message), .uncertain(let message):
+            return .done
+        case .failed(let message):
             if message == "Unsupported agent action" {
                 moveUnsupported = true
-            } else if to == nil, movingChats[topic] != nil {
+            } else if movingChats[topic] != nil && !moveUnsupported {
                 schedulePoll()
             }
-            return (false, refusal, message)
+            return .failed(reason: refusal, message: message)
+        case .uncertain(let message):
+            if movingChats[topic] != nil && !moveUnsupported {
+                schedulePoll()
+            }
+            return .uncertain(message: message)
         }
     }
 
@@ -1068,16 +1109,27 @@ extension AppModel {
         guard var current = movingChats[topic], let from = current.from, !current.busy else { return }
         current.busy = true
         movingChats[topic] = current
-        let (ok, _, message) = await moveAgent(topic: topic, to: from)
-        if !ok {
+        let outcome = await moveAgent(topic: topic, to: from, onlyMoving: true)
+        switch outcome {
+        case .done:
+            Haptics.success()
+        case .failed(_, let message):
             if var latest = movingChats[topic] {
                 latest.busy = false
                 movingChats[topic] = latest
             }
             Haptics.error()
             toast = Toast(text: message, isError: true)
-        } else {
-            Haptics.success()
+        case .uncertain(let message):
+            if var latest = movingChats[topic] {
+                latest.busy = false
+                movingChats[topic] = latest
+            }
+            Haptics.error()
+            toast = Toast(
+                text: "\(message) It may have happened; check the chat before trying again.",
+                isError: true)
+            _ = await moveAgent(topic: topic)
         }
     }
 

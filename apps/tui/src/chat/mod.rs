@@ -627,21 +627,35 @@ impl ChatView {
         // Replies for an open Move dialog (or a failed "Stay on NAME" from the menu).
         for reply in std::mem::take(&mut self.model.move_replies) {
             if let Some(Dialog::Move(dialog)) = &mut self.dialog {
+                let topic = dialog.topic.clone();
                 let (close, need_projects, follow_up) = dialog.on_reply(reply, now_ms());
                 if close {
                     self.dialog = None;
                 }
-                if need_projects {
-                    self.model.load_move_projects();
+                if let Some(attempt) = need_projects {
+                    self.model.load_move_projects(&topic, attempt);
                 }
                 if let Some(action) = follow_up {
                     self.run_move_action(action);
                 }
             } else if let chat_move::MoveReply::Moved {
-                ok: false, message, ..
+                topic,
+                ok: false,
+                uncertain,
+                message,
+                ..
             } = reply
             {
-                self.model.toast = Some((message, true));
+                let text = if uncertain {
+                    format!("{message} {}", chat_move::UNCERTAIN_HINT)
+                } else {
+                    message
+                };
+                self.model.toast = Some((text, true));
+                if uncertain {
+                    self.model
+                        .move_agent(&topic, 0, None, None, None, None, false);
+                }
             }
         }
         // A restart refused as busy asks before forcing it, as Ctrl+r does.
@@ -734,27 +748,39 @@ impl ChatView {
         match action {
             chat_move::Action::Stay => {}
             chat_move::Action::Close => self.dialog = None,
-            chat_move::Action::StopThenMove { topic, .. } => {
-                self.model.stop_for_move(&topic);
+            chat_move::Action::StopThenMove { topic, attempt } => {
+                let in_turn = self.model.topic(&topic).is_some_and(|t| {
+                    matches!(
+                        t.state,
+                        vendetta_kit::models::AgentState::Running
+                            | vendetta_kit::models::AgentState::Question
+                            | vendetta_kit::models::AgentState::Approval
+                            | vendetta_kit::models::AgentState::Starting
+                    )
+                });
+                if in_turn {
+                    if let Some(Dialog::Move(dialog)) = &mut self.dialog {
+                        dialog.fail("Move once the turn has ended");
+                    }
+                    return;
+                }
+                self.model.stop_for_move(&topic, attempt);
             }
             chat_move::Action::Move {
                 topic,
+                attempt,
                 to,
                 from,
                 knowing,
                 project,
-                stopped_just_now,
-                started_ms,
+                ..
             } => {
-                self.model.move_agent(
-                    &topic,
-                    Some(to),
-                    from,
-                    knowing,
-                    project,
-                    stopped_just_now,
-                    started_ms,
-                );
+                self.model
+                    .move_agent(&topic, attempt, Some(to), from, knowing, project, false);
+            }
+            chat_move::Action::CheckStatus { topic, from } => {
+                self.model
+                    .move_agent(&topic, 0, None, from, None, None, false);
             }
         }
     }

@@ -728,17 +728,38 @@ export class AgentsSlice {
     this.changed();
   }
 
+  /** Cancels move status polls and drops moving state for one chat, or all chats when omitted. */
+  clearMoving(this: AppStore, topic?: string) {
+    if (topic !== undefined) {
+      const clear = this.movePollers.get(topic);
+      if (clear) {
+        clearTimeout(clear);
+        this.movePollers.delete(topic);
+      }
+      if (this.movingChats.has(topic)) {
+        const next = new Map(this.movingChats);
+        next.delete(topic);
+        this.movingChats = next;
+      }
+      return;
+    }
+    for (const timer of this.movePollers.values()) clearTimeout(timer);
+    this.movePollers.clear();
+    if (this.movingChats.size) this.movingChats = new Map();
+  }
+
   /** Moves a chat to another linked computer, or checks how a move stands when `to` is omitted. */
   async moveAgent(
     this: AppStore,
     topic: string,
-    opts: { to?: string; knowing?: "copy_lacks" | "copy_unclear"; project?: string; from?: string } = {},
+    opts: { to?: string; knowing?: "copy_lacks" | "copy_unclear"; project?: string; from?: string; onlyMoving?: boolean } = {},
   ): Promise<RequestOutcome> {
     const args: Record<string, unknown> = { topic };
     if (opts.to) args.to = opts.to;
     if (opts.knowing) args.knowing = opts.knowing;
     if (opts.project) args.project = opts.project;
-    const outcome = await this.call("agents", "move", args, 35);
+    if (opts.onlyMoving) args.only_moving = true;
+    const outcome = await this.call("agents", "move", args, opts.to ? 100 : 35);
     const clear = this.movePollers.get(topic);
     if (clear) {
       clearTimeout(clear);
@@ -760,8 +781,10 @@ export class AgentsSlice {
       const trouble = str(value.trouble);
       const prev = this.movingChats.get(topic);
       if (state === "moving") {
+        const rawFrom = opts.from ?? prev?.from;
+        const from = rawFrom && rawFrom !== computer ? rawFrom : undefined;
         const next = new Map(this.movingChats);
-        next.set(topic, { to: computer, from: opts.from ?? prev?.from, trouble });
+        next.set(topic, { to: computer, from, trouble });
         this.movingChats = next;
         schedule();
       } else if (this.movingChats.has(topic)) {
@@ -773,8 +796,8 @@ export class AgentsSlice {
     } else if (outcome.kind === "failed" && outcome.message === "Unsupported agent action") {
       this.moveUnsupported = true;
       this.changed();
-    } else if (!opts.to && this.movingChats.has(topic)) {
-      // A momentary disconnect during status polling must not freeze the banner.
+    } else if (this.movingChats.has(topic) && !this.moveUnsupported) {
+      // A momentary disconnect or failed give-up must not freeze the moving banner.
       schedule();
     }
     return outcome;
@@ -788,7 +811,7 @@ export class AgentsSlice {
     next.set(topic, { ...cur, busy: true });
     this.movingChats = next;
     this.changed();
-    const outcome = await this.moveAgent(topic, { to: cur.from });
+    const outcome = await this.moveAgent(topic, { to: cur.from, onlyMoving: true });
     if (outcome.kind !== "done") {
       const latest = this.movingChats.get(topic);
       if (latest) {
@@ -796,8 +819,13 @@ export class AgentsSlice {
         updated.set(topic, { ...latest, busy: false });
         this.movingChats = updated;
       }
-      this.showToast(outcome.message, true);
+      const message =
+        outcome.kind === "uncertain"
+          ? `${outcome.message} It may have happened; check the chat before trying again.`
+          : outcome.message;
+      this.showToast(message, true);
       this.changed();
+      if (outcome.kind === "uncertain") void this.moveAgent(topic);
     }
   }
 }

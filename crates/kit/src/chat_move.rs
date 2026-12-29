@@ -36,6 +36,8 @@ pub struct Banner {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Decision {
+    /// Its agent still runs and no stop was done yet: ask to stop it first.
+    ConfirmStop,
     /// Right after stopping a live agent, ask again shortly for up to 20 s.
     Retry,
     /// Show the server's sentence with "Move anyway" (sending `knowing`) and "Cancel".
@@ -121,6 +123,7 @@ pub fn decide(
     elapsed_ms: u32,
 ) -> Decision {
     match reason {
+        Some("chat_runs") if !stopped_just_now => Decision::ConfirmStop,
         Some("copy_lacks" | "chat_runs")
             if stopped_just_now && elapsed_ms < COPY_LACKS_RETRY_MS =>
         {
@@ -206,7 +209,11 @@ mod tests {
     }
 
     #[test]
-    fn decide_retries_copy_lacks_for_20s_after_stop_and_classifies_refusals() {
+    fn decide_asks_stop_on_chat_runs_before_stop_retries_after_and_classifies_refusals() {
+        assert_eq!(
+            decide(Some("chat_runs"), "runs on desk", false, 0),
+            Decision::ConfirmStop
+        );
         assert_eq!(
             decide(Some("copy_lacks"), "lacks 1 file", true, 5_000),
             Decision::Retry
@@ -252,6 +259,12 @@ mod tests {
             decide(Some("worker_unreachable"), "away", false, 0),
             Decision::Failed {
                 message: "away".into(),
+            }
+        );
+        assert_eq!(
+            decide(None, "Unsupported agent action", false, 0),
+            Decision::Failed {
+                message: "Unsupported agent action".into(),
             }
         );
     }

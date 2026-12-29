@@ -302,10 +302,10 @@ struct ChatView: View {
         .onChange(of: finds) { finding = finding ?? "" }
         .sheet(isPresented: $photos) { ChatPhotos(items: chatMedia.filter(\.blob.isMedia)) }
         .sheet(isPresented: $moving) {
-            if let topic, let info { MoveChatSheet(topic: topic, info: info).environment(model) }
+            if let topic { MoveChatSheet(topic: topic).environment(model) }
         }
-        .task(id: topic) {
-            guard let topic, let info, !model.moveUnsupported else { return }
+        .task(id: "\(topic ?? ""):\(model.isOnline):\(model.state.epoch ?? "")") {
+            guard model.isOnline, let topic, let info, !model.moveUnsupported else { return }
             let hostAway = model.unreachableWorker(info) != nil
             guard (info.state == .exited || hostAway),
                 !info.master, info.declared == nil, info.sandbox == nil, info.shared == nil, info.start == nil, info.ended == nil,

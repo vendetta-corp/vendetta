@@ -272,6 +272,9 @@ pub enum Refusal {
     /// Which project a moving chat belongs to can't be told.
     #[serde(rename = "project_unknown")]
     ProjectUnknown,
+    /// The project has no checkout there and cannot be cloned.
+    #[serde(rename = "project_no_checkout")]
+    ProjectNoCheckout,
     /// The chat already lives on, or is moving to, another computer.
     #[serde(rename = "chat_moved")]
     ChatMoved,
@@ -317,6 +320,7 @@ impl Refusal {
             "copy_lacks" => Self::CopyLacks,
             "copy_unclear" => Self::CopyUnclear,
             "project_unknown" => Self::ProjectUnknown,
+            "project_no_checkout" => Self::ProjectNoCheckout,
             "chat_moved" => Self::ChatMoved,
             "declared" => Self::Declared,
             "unsupported" => Self::ActionUnsupported,
@@ -370,6 +374,7 @@ impl Refusal {
                 "Whether the coordinator's copy of this chat is whole can't be told."
             }
             Self::ProjectUnknown => "Which project this chat is of can't be told.",
+            Self::ProjectNoCheckout => "This project has no checkout there and cannot be cloned.",
             Self::ChatMoved => "This chat has moved to another computer.",
             Self::Declared => "Its project's vendetta.toml says where it runs.",
             Self::ActionUnsupported => "This chat can't do that.",

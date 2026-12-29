@@ -1863,6 +1863,9 @@ fn move_agent_forwards_moves_and_every_refusal() {
             Some("project") => Some(Err(
                 "project_unknown: Which project this chat is of can't be told: name it".into(),
             )),
+            Some("nocheckout") => Some(Err(
+                "project_no_checkout: shop has no checkout to run in".into()
+            )),
             Some("moved") => Some(Err(
                 "chat_moved: The chat is not moving to this computer".into()
             )),
@@ -1935,6 +1938,11 @@ fn move_agent_forwards_moves_and_every_refusal() {
             "Which project this chat is of can't be told: name it",
         ),
         (
+            "nocheckout",
+            "project_no_checkout",
+            "shop has no checkout to run in",
+        ),
+        (
             "moved",
             "chat_moved",
             "The chat is not moving to this computer",
@@ -1995,7 +2003,7 @@ fn move_agent_forwards_moves_and_every_refusal() {
 
     write(
         &mut socket,
-        json!({"type":"agents","request":"stay","action":"move","args":{"topic":thread,"to":"desk"}}),
+        json!({"type":"agents","request":"stay","action":"move","args":{"topic":thread,"to":"desk","only_moving":true}}),
     );
     let reply = next_of(&mut socket, "agents_result");
     assert_eq!(reply["ok"], true, "{reply}");
@@ -2009,6 +2017,14 @@ fn move_agent_forwards_moves_and_every_refusal() {
     assert_eq!(
         go.1,
         json!({"agent":"worker:w1:claude:s1","to":"mini","knowing":"copy_lacks","project":"p1"})
+    );
+    let stay = recorded
+        .iter()
+        .find(|(m, p)| m == "move_agent" && p["to"] == "desk")
+        .unwrap();
+    assert_eq!(
+        stay.1,
+        json!({"agent":"worker:w1:claude:s1","to":"desk","only_moving":true})
     );
 }
 

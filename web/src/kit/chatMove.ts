@@ -19,6 +19,7 @@ export interface MoveBanner {
 }
 
 export type MoveDecision =
+  | { kind: "confirmStop" }
   | { kind: "retry" }
   | { kind: "confirmCopy"; knowing: "copy_lacks" | "copy_unclear"; message: string }
   | { kind: "pickProject"; message: string }

@@ -3839,6 +3839,8 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case copyUnclear = "copy_unclear"
 	/// Which project a moving chat belongs to can't be told.
 	case projectUnknown = "project_unknown"
+	/// The project has no checkout there and cannot be cloned.
+	case projectNoCheckout = "project_no_checkout"
 	/// The chat already lives on, or is moving to, another computer.
 	case chatMoved = "chat_moved"
 	/// The chat's project file declares where it runs.

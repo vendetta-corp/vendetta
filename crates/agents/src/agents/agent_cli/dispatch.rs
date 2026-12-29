@@ -629,6 +629,7 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
                 .transpose()
                 .context("--knowing is copy_lacks or copy_unclear")?,
             project,
+            only_moving: false,
         })?,
         Command::Options => typed(LaunchOptions {})?,
         Command::Resume { conversation, cwd } => typed(ResumeAgent {

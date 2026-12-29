@@ -37,20 +37,27 @@ test("the title menu disables Move mid-turn and offers it when idle", async () =
   expect(midTurn).toBeDisabled();
 });
 
-test("an idle chat confirms stopping, handles copy_lacks/project_unknown, and shows the moving banner with Stay on", async () => {
+test("picking a computer asks the server first, stops only on chat_runs, handles copy_unclear/project_unknown, and shows the moving banner with Stay on", async () => {
   const { user, store } = await openFleet("t4");
   const calls: { action: string; args: Record<string, unknown> }[] = [];
   const origCall = store.call.bind(store);
+  let stopped = false;
   vi.spyOn(store, "call").mockImplementation(async (kind, action, args, wait) => {
     if (kind === "agents" && (action === "stop" || action === "move")) {
       const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
       calls.push({ action, args: a });
-      if (action === "stop") return { kind: "done", value: {} };
+      if (action === "stop") {
+        stopped = true;
+        return { kind: "done", value: {} };
+      }
       if (!a.to) {
         return { kind: "done", value: { agent: "a", computer: "desk", state: "moving", trouble: "desk is away" } };
       }
       if (a.to === "vm") {
         return { kind: "done", value: { agent: "a", computer: "vm", state: "settled" } };
+      }
+      if (!stopped) {
+        return { kind: "failed", reason: "chat_runs", message: "Its agent runs on vm: close it there first" };
       }
       if (!a.knowing) {
         return { kind: "failed", reason: "copy_unclear", message: "Whether the copy of this chat is whole can't be told" };
@@ -74,8 +81,8 @@ test("an idle chat confirms stopping, handles copy_lacks/project_unknown, and sh
   expect(within(dialog).queryByRole("button", { name: "vm" })).toBeNull();
   await user.click(within(dialog).getByRole("button", { name: "desk" }));
 
-  // Idle agent asks in one sentence before stopping.
-  expect(dialog).toHaveTextContent("The agent ends here and goes on at desk.");
+  // Server refused with chat_runs -> asks in one sentence before stopping.
+  await waitFor(() => expect(dialog).toHaveTextContent("The agent ends here and goes on at desk."));
   await user.click(within(dialog).getByRole("button", { name: "Yes" }));
 
   // copy_unclear shows server sentence with Move anyway and Cancel.
@@ -93,10 +100,11 @@ test("an idle chat confirms stopping, handles copy_lacks/project_unknown, and sh
   expect(status).toHaveTextContent("desk is away");
   await user.click(within(status).getByRole("button", { name: "Stay on vm" }));
 
-  // Giving up moves back to vm and clears the banner once settled.
+  // Giving up moves back to vm with only_moving: true and clears the banner once settled.
   await waitFor(() => expect(screen.queryByText("Moving to desk…")).toBeNull());
-  expect(calls.map((c) => c.action)).toEqual(["stop", "move", "move", "move", "move"]);
-  expect(calls[2].args).toMatchObject({ to: "desk", knowing: "copy_unclear" });
-  expect(calls[3].args).toMatchObject({ to: "desk", knowing: "copy_unclear", project: "p-vendetta" });
-  expect(calls[4].args).toMatchObject({ to: "vm" });
+  expect(calls.map((c) => c.action)).toEqual(["move", "stop", "move", "move", "move", "move"]);
+  expect(calls[0].args).toMatchObject({ to: "desk" });
+  expect(calls[3].args).toMatchObject({ to: "desk", knowing: "copy_unclear" });
+  expect(calls[4].args).toMatchObject({ to: "desk", knowing: "copy_unclear", project: "p-vendetta" });
+  expect(calls[5].args).toMatchObject({ to: "vm", only_moving: true });
 });
