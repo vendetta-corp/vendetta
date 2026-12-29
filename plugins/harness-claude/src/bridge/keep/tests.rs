@@ -2385,7 +2385,10 @@ fn user_prompt_submit_updates_workflows_once_clears_and_reapplies_after_compacti
         drain_hooks(keeper);
         let mut out = vec![None; 8];
         for msg in keeper.desk.out.drain(..) {
-            let req_id = msg["response"]["request_id"].as_str().unwrap();
+            // What the keeper itself asks, as the context's use after a compaction, is no answer.
+            let Some(req_id) = msg["response"]["request_id"].as_str() else {
+                continue;
+            };
             let slot: usize = req_id.rsplit_once("-u").unwrap().1.parse().unwrap();
             out[slot] = msg["response"]["response"]["hookSpecificOutput"]["additionalContext"]
                 .as_str()
