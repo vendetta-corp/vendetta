@@ -1222,3 +1222,91 @@ fn twenty_page_updates_write_no_offers_file_and_publish_no_services() {
         "page content updates must not rewrite plugin-offers.json"
     );
 }
+
+/// When a worker begins to stop, its plugins end before its coordinator link does: it must not
+/// overwrite the coordinator's last known `plugin_offers` with an empty list, so the coordinator
+/// still names the worker as away once it disconnects.
+#[test]
+fn stopping_worker_keeps_last_plugin_offers_as_away() {
+    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, app_socket) = coordinator_with_app(scratch.path(), "");
+    let (b_toml, b_speech) = {
+        let dir = scratch.path().join("b");
+        std::fs::create_dir_all(&dir).unwrap();
+        plugin_bridge(&dir, "speech")
+    };
+    let b = Worker::start("b", &b_toml);
+    b.join(&coordinator, "b");
+    let app = connect_plugin(&app_socket, "app");
+
+    let stop_b = serve_service(
+        &b_speech,
+        "speech",
+        ServiceDeclaration {
+            name: "speech".into(),
+            methods: vec![speech_method("narrate_piece", false, None, false)],
+            events: Vec::new(),
+        },
+        |_method, _args| Ok(json!({"from": "b"})),
+    );
+
+    wait(
+        || "speech routes to b".into(),
+        || {
+            let res = app
+                .call(
+                    "service_call",
+                    json!({"service": "speech", "method": "narrate_piece", "args": {}}),
+                )
+                .ok()?;
+            (res["from"] == "b").then_some(())
+        },
+    );
+
+    // Worker begins stopping, then its plugin withdraws its service while the link is still up.
+    b.0.run(crate::control::server::begin_stop);
+    let speech_ctl = connect_plugin(&b_speech, "speech");
+    speech_ctl
+        .call("set_services", json!({"services": []}))
+        .unwrap();
+    stop_b.store(true, std::sync::atomic::Ordering::Release);
+    wait(
+        || "b's local plugin_offers is now empty".into(),
+        || {
+            let offers = b.call("plugin_offers", json!({}));
+            offers
+                .get("services")
+                .and_then(Value::as_array)
+                .is_none_or(Vec::is_empty)
+                .then_some(())
+        },
+    );
+    // Give `tell_lists` a chance to react to the `Event::Services` change while still linked,
+    // then disconnect `b` as on shutdown.
+    let _ = app.next_event(Duration::from_millis(300));
+    coordinator.cut();
+    wait(
+        || "coordinator sees b offline".into(),
+        || {
+            let list = app.call("list_workers", json!({})).ok()?;
+            let row = list["workers"]
+                .as_array()?
+                .iter()
+                .find(|w| w["name"] == "b")?;
+            (row["state"] != "linked").then_some(())
+        },
+    );
+
+    let err = app
+        .call(
+            "service_call",
+            json!({"service": "speech", "method": "narrate_piece", "args": {}}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Voice runs on b, which is off"),
+        "expected away message for b, got: {err}"
+    );
+}

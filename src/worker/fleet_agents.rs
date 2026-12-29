@@ -404,6 +404,12 @@ pub(crate) fn tell_lists(
         .collect();
     while let Some((at, whole)) = looks.next() {
         let (list, (teller, summed, failing)) = (&LISTS[at], &mut tellers[at]);
+        // Once the worker begins stopping, its plugins end before its link does: never overwrite
+        // the coordinator's last known `plugin_offers` with an empty list.
+        if list.method == "plugin_offers" && crate::control::server::stopping() {
+            looks.looked(at, Duration::ZERO, false);
+            continue;
+        }
         if whole {
             teller.again();
         }
@@ -430,6 +436,9 @@ pub(crate) fn tell_lists(
         if sum {
             // Before the look: the next, a sum's time after it, tells one again.
             *summed = began;
+        }
+        if list.method == "plugin_offers" && crate::control::server::stopping() {
+            continue;
         }
         let own = |told| Own::List {
             list: list.method.to_owned(),
