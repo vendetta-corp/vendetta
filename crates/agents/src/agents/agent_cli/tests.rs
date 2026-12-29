@@ -514,5 +514,11 @@ fn create_parses_headless_and_regular_and_rejects_conflicts() {
     assert!(args.regular && !args.headless);
     assert!(parse(&["create", "--headless", "--regular"]).is_err());
     assert!(parse(&["create", "--regular", "--placement", "tmux"]).is_err());
-    assert!(parse(&["create", "--headless", "--manager"]).is_err());
+    let Command::Create(args) = parse(&["create", "--headless", "--manager"])
+        .unwrap()
+        .command
+    else {
+        unreachable!()
+    };
+    assert!(args.headless && args.manager);
 }
