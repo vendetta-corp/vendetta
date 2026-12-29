@@ -8,7 +8,6 @@ use super::state::{
 use crate::models::{AgentState, Delivery, Message, Sender, Topic};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use vendetta_app_wire as wire;
 use vendetta_app_wire::copies::{Copies, EARLY_MS, Shown, pair};
 
 /// Whether a message adds to a chat's unread count; a muted chat's own replies
@@ -164,70 +163,19 @@ impl Chat {
         self.upsert_all(retopic(placed, topic).collect());
     }
 
+    /// What a reply to message `id` of a chat names: the log's row it is drawn from by now, which
+    /// every server knows, as a live message's ID is its own server's.
+    pub fn replied(&self, topic: Option<&str>, id: &str) -> String {
+        let drawn = self.logged(topic).map(|drawn| drawn.messages.iter());
+        let mut drawn = drawn.into_iter().flatten().filter(|m| m.id == id);
+        let row = drawn.find_map(|message| message.row.clone());
+        row.unwrap_or_else(|| id.to_owned())
+    }
+
     /// [`Self::find_local`], or [`Self::find_aside`].
     pub fn find_send(&self, client_id: &str) -> Option<&Message> {
         self.find_local(client_id)
             .or_else(|| self.find_aside(client_id))
-    }
-
-    /// The transcript entry message `id` of a chat stands for, which every server names alike: a
-    /// reply names it too (`reply_entry`), as a live message's ID is its own server's. Only for an
-    /// agent's final reply: a notice sent with it has the same entry.
-    pub fn reply_entry(&self, topic: Option<&str>, id: &str) -> Option<&str> {
-        let message = self.find(topic, id)?;
-        if message.history || message.from != Sender::Agent || message.anchor.is_none() {
-            return None;
-        }
-        let entry = message.copy_of.as_deref();
-        entry.or_else(|| message.copies.ids().next())
-    }
-
-    /// What is held, each with its chat's conversation (`app_wire::known_key`), the newest of each
-    /// chat before the rest, newest first, at most `limit`: a `hello` lists it as `known`, so the server sends only the transcript
-    /// history missing here. A transcript's entry goes by its ID, `#ID`, `#ID+` where a reply is
-    /// known to show it and `#ID+LIVE` where the owner's message LIVE is; another live message by its content keys (`same`) and time,
-    /// `KEY@MS`, a running turn's with a `+`.
-    pub fn known_keys(&self, limit: usize) -> Vec<String> {
-        let mut all: Vec<&Message> = self.state.messages.values().flatten().collect();
-        all.sort_by_key(|a| std::cmp::Reverse(a.ts));
-        // One being sent is not the server's yet: it says itself which it is.
-        all.retain(|m| m.delivery != Some(Delivery::Rejected) && !m.id.starts_with("local-"));
-        let mut chats = HashSet::new();
-        let (newest, rest): (Vec<&Message>, Vec<&Message>) =
-            all.into_iter().partition(|m| chats.insert(&m.topic));
-        newest
-            .into_iter()
-            .chain(rest)
-            .flat_map(|m| {
-                let conversation = m.topic.as_deref().map_or("", |topic| {
-                    self.state
-                        .topics
-                        .get(topic)
-                        .and_then(|t| t.fleet_key.as_deref())
-                        .unwrap_or(topic)
-                });
-                let turn = m.format == wire::TextFormat::Progress;
-                let entries = m.history.then_some(m.id.as_str());
-                let entries: Vec<&str> = entries.into_iter().chain(m.copies.ids()).collect();
-                let live = entries.is_empty() || turn && !m.history;
-                // One a reply shows says nothing of the prompt before it; which prompt shows one
-                // is named, as the server may know better by now.
-                let shown = match (m.history, m.from) {
-                    (true, _) => String::new(),
-                    (false, Sender::Agent) => "+".to_owned(),
-                    (false, Sender::Owner) => format!("+{}", m.id),
-                };
-                let entries = entries.into_iter().map(|id| format!("#{id}{shown}"));
-                let mark = if turn { "+" } else { "" };
-                let same = m.same.iter().flatten().filter(|_| live);
-                let same = same.map(|key| format!("{key}@{}{mark}", m.ts));
-                entries
-                    .chain(same)
-                    .map(|key| vendetta_app_wire::known_key(conversation, &key))
-                    .collect::<Vec<_>>()
-            })
-            .take(limit)
-            .collect()
     }
 
     /// When a chat was last active, as every screen says it: by its messages (`last_active`),

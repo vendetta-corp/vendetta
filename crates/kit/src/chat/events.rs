@@ -96,8 +96,7 @@ impl Chat {
             .extend(self.state.topics.keys().cloned());
         self.changes.topics.extend(topics.keys().cloned());
         // Topics missing from a snapshot were deleted on the server, but for one
-        // it names by another id (`fleet_key`): its messages move to that chat, since
-        // the `known` the hello listed kept them out of this snapshot. One it names by
+        // it names by another id (`fleet_key`): its messages move to that chat. One it names by
         // no key yet (a just-started coordinator learns a chat's key after its
         // snapshot) keeps them until a `topic` names that key.
         let by_fleet_key: HashMap<&str, &str> = topics
@@ -165,13 +164,9 @@ impl Chat {
         // A chat whose snapshot starts after the newest message held here has
         // a gap the server can fill: what came between.
         let older: BTreeSet<String> = each::<String>(frame.get("older")).into_iter().collect();
-        // Where what is held here reaches into what the server holds, nothing is missing.
-        let mut joined: BTreeSet<String> =
-            each::<String>(frame.get("joined")).into_iter().collect();
         let topics = &self.state.topics;
         let early = self.state.early.keys();
         let early: Vec<String> = early.filter(|k| !unread(topics, k)).cloned().collect();
-        joined.retain(|k| !early.contains(k));
         let mut oldest: BTreeMap<&str, (u64, &str)> = BTreeMap::new();
         for m in messages.iter().filter(|m| sent(m)) {
             let k = m.topic.as_deref().unwrap_or(ROOT);
@@ -186,7 +181,7 @@ impl Chat {
             .filter(|(k, _)| older.contains(*k))
             .map(|(k, (at, id))| (k.to_owned(), at, id.to_owned()))
             .collect();
-        // Nor where one it carries is held here already.
+        // Where one it carries is held here already, nothing is missing.
         let mut held = self.settled_in(&messages);
         held.retain(|k| !early.contains(k));
         // Chats the server holds nothing more of have no gap left to fill; of one whose
@@ -255,7 +250,7 @@ impl Chat {
         let mut noted = BTreeSet::new();
         for (k, at, id) in oldest {
             self.reach(&k, at, id.clone());
-            if !joined.contains(&k) && !held.contains(&k) {
+            if !held.contains(&k) {
                 self.note_gap(&k, at, id);
                 noted.insert(k);
             }
@@ -527,7 +522,7 @@ impl Chat {
         self.reach(&k, at, id.clone());
         if is("older") {
             self.state.older.insert(k.clone());
-            if doubted || !is("joined") && !held {
+            if doubted || !held {
                 self.note_gap(&k, at, id);
             }
             if doubted {
@@ -618,11 +613,7 @@ impl Chat {
         // One asked for before the gap was there says nothing of it.
         let end = self.state.gap_ends.get(&k);
         if end.is_none_or(|(_, end)| *end == result.before) {
-            // The server says where it meets what is held whole, as far as it can tell.
-            let joined = frame.get("joined") == Some(&Value::Bool(true));
-            let doubted = self.state.early.contains_key(&k) || self.state.unsure.contains(&k);
-            let met = joined && !doubted;
-            if !result.more || met || oldest.is_none_or(|oldest| oldest <= boundary) {
+            if !result.more || oldest.is_none_or(|oldest| oldest <= boundary) {
                 self.close_gap(&k);
                 return vec![];
             }
@@ -726,7 +717,7 @@ impl Chat {
                     self.carry(&mut topic);
                     self.changes.topics.insert(topic.id.clone());
                     let k = topic.id.clone();
-                    let waited = |topic: &Topic| topic.history.is_some();
+                    let waited = |topic: &Topic| topic.lacks.is_some();
                     let read = !waited(&topic) && self.state.topics.get(&k).is_some_and(waited);
                     let held = topic
                         .fleet_key
@@ -1016,7 +1007,7 @@ impl Chat {
 
 /// Whether the server has yet to read chat `k`'s history.
 fn unread(topics: &BTreeMap<String, Topic>, k: &str) -> bool {
-    topics.get(k).is_some_and(|topic| topic.history.is_some())
+    topics.get(k).is_some_and(|topic| topic.lacks.is_some())
 }
 
 /// What an `outcome` on the wire says.

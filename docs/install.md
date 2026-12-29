@@ -151,7 +151,7 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
 | --- | --- | --- |
 | Codex | `vendetta install codex` | Trust the hooks under `/hooks` in Codex. |
 | omp | `vendetta install omp` | Restart omp and resume; `/reload` does not reload extensions. After an update the worker restarts idle omp sessions itself. |
-| Claude Code 2.1.333+ | `vendetta install claude` | Restart Claude and resume; an idle session also reloads it by itself. |
+| Claude Code 2.1.336+ | `vendetta install claude` | Restart Claude and resume; an idle session also reloads it by itself. |
 | OpenCode 2 | `vendetta install opencode` | Open terminals load it; restart one that still shows no state. |
 | Antigravity CLI | `vendetta install agy` | Restart agy. |
 

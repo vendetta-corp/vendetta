@@ -790,18 +790,12 @@ fn chords_act_from_the_message_box_and_plain_keys_type() {
     ));
 }
 
-/// The sync fixture's snapshot with t1's history `failed`; `messages` false
-/// drops t1's messages, as a chat whose read failed before any arrived.
-fn failed_history(messages: bool) -> ChatView {
-    with_history("failed", messages)
-}
-
-/// The sync fixture's snapshot with t1's `history`, as [`failed_history`] has it.
-fn with_history(history: &str, messages: bool) -> ChatView {
+/// The sync fixture's snapshot with t1's `lacks`, with its `messages` or none.
+fn with_lacks(lacks: &str, messages: bool) -> ChatView {
     let mut snapshot = fixture("sync.json")[0].clone();
     for topic in snapshot["topics"].as_array_mut().unwrap() {
         if topic["id"] == "t1" {
-            topic["history"] = json!(history);
+            topic["lacks"] = json!(lacks);
         }
     }
     if !messages {
@@ -818,35 +812,27 @@ fn with_history(history: &str, messages: bool) -> ChatView {
 }
 
 #[test]
-fn a_chat_whose_history_failed_says_so_with_retry_never_empty() {
-    let mut view = failed_history(false);
-    let screen = drawn(&mut view, 120, 30).join("\n");
-    assert!(
-        screen.contains("Couldn't load this chat's history  Ctrl+R Retry"),
-        "{screen}"
-    );
-    assert!(!screen.contains("No messages"), "{screen}");
-    // Above the messages it has.
-    let mut view = failed_history(true);
-    let lines = drawn(&mut view, 120, 30);
-    let note = lines
-        .iter()
-        .position(|l| l.contains("Couldn't load this chat's history"))
-        .expect("the note");
-    let message = lines
-        .iter()
-        .position(|l| l.contains("Looking"))
-        .expect("a message");
-    assert!(note < message, "{lines:#?}");
+fn what_a_chat_lacks_is_said_above_the_messages_it_has() {
+    let lines = drawn(&mut with_lacks("unsaved", true), 120, 30);
+    let at = |words: &str| lines.iter().position(|line| line.contains(words));
+    let note = at("isn't saved yet").expect("the note");
+    assert!(note < at("Looking").expect("a message"), "{lines:#?}");
 }
 
 #[test]
 fn a_chat_without_its_agent_or_history_says_which_never_empty() {
-    for (history, words) in [
+    for (lacks, words) in [
+        ("loading", "Loading history"),
+        ("unsaved", "This chat's history isn't saved yet"),
+        (
+            "away",
+            "This chat's history can't be known while its computer is away",
+        ),
         ("missing", "History not found"),
+        ("unreadable", "This chat's history can't be read"),
         ("unconnected", "Not connected to its agent"),
     ] {
-        let screen = drawn(&mut with_history(history, false), 120, 30).join("\n");
+        let screen = drawn(&mut with_lacks(lacks, false), 120, 30).join("\n");
         assert!(screen.contains(words), "{screen}");
         assert!(!screen.contains("No messages"), "{screen}");
         assert!(!screen.contains("Retry"), "{screen}");
@@ -921,29 +907,6 @@ fn a_chat_holding_none_of_its_messages_asks_for_them_as_it_opens() {
     assert_eq!(asked(&view), [] as [Value; 0]);
     let screen = drawn(&mut view, 120, 30).join("\n");
     assert!(screen.contains("No messages yet"), "{screen}");
-}
-
-#[test]
-fn retry_sends_retry_history_and_retrying_reads_loading_history() {
-    let mut view = failed_history(false);
-    view.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
-    assert_eq!(
-        view.model.outbox,
-        [json!({"type": "retry_history", "topic": "t1"})]
-    );
-    view.model.apply(Incoming::Frame(json!({
-        "type": "topic", "seq": 11,
-        "topic": {"created_ms": 1700000000000u64, "ephemeral": false, "group": "g1", "id": "t1",
-            "kept": false, "manager": false, "master": false, "muted": false, "read": "0",
-            "reload_pending": false, "state": "running", "title": "Fix it", "history": "retrying"},
-    })));
-    let screen = drawn(&mut view, 120, 30).join("\n");
-    assert!(screen.contains("Loading history"), "{screen}");
-    assert!(!screen.contains("Couldn't load"), "{screen}");
-    // Only a failed chat retries.
-    view.model.outbox.clear();
-    view.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
-    assert!(view.model.outbox.is_empty());
 }
 
 /// The fixture's first question page, made a multi-select.

@@ -264,9 +264,9 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
 
-    /// What is held, as a hello's `known` says it: the server sends only the transcript
-    /// history missing here.
-    public func knownKeys() -> [String] { engine.engine.knownKeys() }
+    /// What a reply to a message names: the row of the message log it became, else its ID, which is
+    /// only its own server's.
+    public func replied(_ topic: String?, _ id: String) -> String { engine.engine.replied(topic: topic, id: id) }
 
     /// Decodes each element on its own, so one the app cannot read leaves the rest.
     static func each<T: Decodable>(_ json: JSON, _ type: T.Type) -> [T] {

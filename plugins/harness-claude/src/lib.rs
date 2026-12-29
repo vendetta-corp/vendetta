@@ -191,6 +191,7 @@ impl Plugin for Claude {
                     },
                 ],
                 python_modules: Vec::new(),
+                folders: Default::default(),
                 shared_server: None,
                 services: None,
             },

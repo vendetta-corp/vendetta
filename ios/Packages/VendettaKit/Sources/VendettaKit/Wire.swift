@@ -1264,16 +1264,6 @@ public struct WireProgressDelta: Codable, Equatable, Sendable {
 	}
 }
 
-/// The owner's Retry on a chat whose `history` is `failed`: the server reads
-/// its history again at once. No reply; the topic's `history` says how it went.
-public struct WireRetryHistory: Codable, Equatable, Sendable {
-	public let topic: String
-
-	public init(topic: String) {
-		self.topic = topic
-	}
-}
-
 /// A client's request for a message's current copy, when a `progress` event
 /// does not apply to the copy it holds.
 public struct WireGetMessage: Codable, Equatable, Sendable {
@@ -1840,14 +1830,20 @@ public struct WireChatInLog: Codable, Equatable, Sendable {
 	}
 }
 
-/// Why a chat may lack messages (`Topic::history`).
-public enum WireTopicHistory: String, Codable, Equatable, Sendable {
-	/// The read failed; the server reads it again later, or now at `retry_history`.
-	case failed
-	/// Not read yet, or being read again; it ends read (absent) or `failed`.
-	case retrying
-	/// The chat had messages, and no worker has its conversation any more.
+/// Why a chat may lack messages (`Topic::lacks`): one from before the server started, which the
+/// message log has nothing of.
+public enum WireTopicLacks: String, Codable, Equatable, Sendable {
+	/// The server does not know yet whether the log has it.
+	case loading
+	/// The log does not have it yet; its conversation may still be read.
+	case unsaved
+	/// The log has nothing of it, and its computer (`Topic::worker`) is away: whether it has the
+	/// conversation can't be known until it is back.
+	case away
+	/// No worker has its conversation any more.
 	case missing
+	/// The log of its computer can't be read, so whether it has the chat is not known.
+	case unreadable
 	/// The chat has no agent: the one started for it is gone, or was never joined to it.
 	case unconnected
 }
@@ -2085,17 +2081,15 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// live state, never history.
 	public let deletion: WireTopicDeletion?
 	/// The chat is kept in the message log: an app draws it from there, and of what comes live only
-	/// what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness
-	/// keeps no log, or the server took this back, which it may do at any time.
+	/// what is not a row yet. Absent, it is drawn from its messages, which are those since the
+	/// server started: the log has nothing of it yet, or no more.
 	public let log: WireChatInLog?
 	/// The same of a chat someone shares, in their log: of its rows an app keeps nothing on the device.
 	public let shared_log: WireChatInLog?
-	/// Its conversation's history could not be read from its transcript
-	/// (`failed`), or is not read yet, as after a restart or `retry_history`
-	/// (`retrying`); absent once read. Clients show "Couldn't load this chat's
-	/// history" with Retry, or "Loading history", never an empty chat; live
-	/// state, never history.
-	public let history: WireTopicHistory?
+	/// Why its messages from before the server started are not there, while the message log has
+	/// nothing of it. Clients say so, never show an empty chat; live state, never history. A reason
+	/// a reader does not know is none.
+	public let lacks: WireTopicLacks?
 	/// Its agent exited and its conversation can't continue (its saved
 	/// conversation or project is gone): why, as a sentence. Clients show it
 	/// with Delete in place of the composer; live state, never history.
@@ -2145,7 +2139,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, lacks: WireTopicLacks?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2176,7 +2170,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.deletion = deletion
 		self.log = log
 		self.shared_log = shared_log
-		self.history = history
+		self.lacks = lacks
 		self.ended = ended
 		self.deletes_ms = deletes_ms
 		self.sandbox = sandbox
@@ -2814,9 +2808,6 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
 	/// request reads them.
 	public let older: [String]?
-	/// Of those, the chats where what the client holds (`known`) reaches into what the snapshot
-	/// carries or left out as held: nothing between is missing.
-	public let joined: [String]?
 	/// Every owner message that waits for its agent, also one past the
 	/// snapshot's messages or from before a restart. One a client holds as
 	/// waiting that is not here waits no longer. Always sent: without it a
@@ -2839,7 +2830,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// The owner's pins (`pinned` event).
 	public let pinned: WirePinned?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, lines: [WireChatLine]?, older: [String]?, joined: [String]?, waiting: [WireMessageReceipt]?, workers: [WireWorkerAddress]?, self_worker: String?, coordinator_web: String?, list: WireChatList?, pinned: WirePinned?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, lines: [WireChatLine]?, older: [String]?, waiting: [WireMessageReceipt]?, workers: [WireWorkerAddress]?, self_worker: String?, coordinator_web: String?, list: WireChatList?, pinned: WirePinned?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -2853,7 +2844,6 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.progress = progress
 		self.lines = lines
 		self.older = older
-		self.joined = joined
 		self.waiting = waiting
 		self.workers = workers
 		self.self_worker = self_worker

@@ -1,6 +1,6 @@
 //! The chat view's link to the app plugin (docs/app-protocol.md), as the web
 //! and iOS apps keep theirs: a paired device's WebSocket on a thread of its
-//! own, `hello` with the last epoch, sequence, and known keys (or `pair` the
+//! own, `hello` with the last epoch and sequence (or `pair` the
 //! first time), deflated frames inflated, pings, reconnects with the kit's
 //! backoff, and the coordinator's workers through the kit's `Endpoints`. The
 //! chat state is the model's, on the UI thread; this only carries frames.
@@ -343,8 +343,6 @@ pub(crate) enum Incoming {
 pub(crate) struct Resume {
     pub epoch: String,
     pub seq: u64,
-    /// Content keys of the messages held, newest first.
-    pub known: Vec<String>,
 }
 
 enum Command {
@@ -453,9 +451,6 @@ pub(crate) fn first_frame(credentials: &Credentials, resume: &Resume, live_diffs
         Credentials::Token(token) => {
             let mut hello = json!({"type": "hello", "token": token, "epoch": resume.epoch,
                 "cursor": resume.seq.to_string()});
-            if !resume.known.is_empty() {
-                hello["known"] = json!(resume.known);
-            }
             if !live_diffs {
                 hello["live_diffs"] = json!(false);
             }
@@ -1083,21 +1078,20 @@ mod tests {
     }
 
     #[test]
-    fn a_hello_resumes_where_the_model_is_and_lists_what_it_knows() {
+    fn a_hello_resumes_where_the_model_is() {
         let resume = Resume {
             epoch: "e1".into(),
             seq: 42,
-            known: vec!["k2".into(), "k1".into()],
         };
         let token = Credentials::Token("t".into());
         assert_eq!(
             first_frame(&token, &resume, true),
-            json!({"type": "hello", "token": "t", "epoch": "e1", "cursor": "42", "known": ["k2", "k1"]})
+            json!({"type": "hello", "token": "t", "epoch": "e1", "cursor": "42"})
         );
         // Off asks the server for no live edits.
         assert_eq!(
             first_frame(&token, &resume, false),
-            json!({"type": "hello", "token": "t", "epoch": "e1", "cursor": "42", "known": ["k2", "k1"], "live_diffs": false})
+            json!({"type": "hello", "token": "t", "epoch": "e1", "cursor": "42", "live_diffs": false})
         );
         let pair = Credentials::Pair {
             code: "123456".into(),
@@ -1106,11 +1100,6 @@ mod tests {
         assert_eq!(
             first_frame(&pair, &resume, false),
             json!({"type": "pair", "code": "123456", "device_name": "Terminal on box"})
-        );
-        assert!(
-            first_frame(&token, &Resume::default(), true)
-                .get("known")
-                .is_none()
         );
     }
 

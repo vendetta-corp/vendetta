@@ -15,8 +15,8 @@ pub use held::{Held, STARTING};
 pub use messages::{Asking, last_active, named};
 pub(crate) use state::strip_nulls;
 pub use state::{
-    Changes, ChatChange, ChatReport, Effect, FORMAT, Features, KNOWN_KEYS, MAX_MESSAGES, PAIRED,
-    Pinned, ROOT, RequestResult, State, UNCONFIRMED, Unplaced, key, read_list,
+    Changes, ChatChange, ChatReport, Effect, FORMAT, Features, MAX_MESSAGES, PAIRED, Pinned, ROOT,
+    RequestResult, State, UNCONFIRMED, Unplaced, key, read_list,
 };
 
 use crate::models::Delivery;

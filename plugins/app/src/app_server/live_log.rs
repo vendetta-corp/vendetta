@@ -1,13 +1,13 @@
 //! Follows which chats the message log keeps, and what is newest in each, for the chats the apps
 //! draw from it (`app/live_log.rs`); and reads a row a device names.
 
-use super::{Shared, log};
+use super::{Shared, log, unsaved::Unsaved};
 use crate::app::live_log::{KeptChat, RowRead, in_a_line};
 use crate::app::log_is_shared as is_shared;
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{Arc, atomic::Ordering},
     thread,
     time::{Duration, Instant},
@@ -47,6 +47,11 @@ struct Follower {
     again: Option<Instant>,
     /// The chats there whose read row is asked for again then.
     later: Vec<(String, wire::ChatInLog)>,
+    /// The computers whose log could not be read; and whether none could, as which there are is
+    /// not known.
+    failing: HashSet<String>,
+    none: bool,
+    unsaved: Unsaved,
 }
 
 pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
@@ -72,7 +77,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
 }
 
 impl Follower {
-    fn step(&mut self, shared: &Shared) -> Result<()> {
+    fn step(&mut self, shared: &Arc<Shared>) -> Result<()> {
         if self.events.as_ref().is_none_or(Client::closed) {
             let client = log::connect(shared, self.people)?;
             client.subscribe(&[Topic::ChatLog])?;
@@ -90,16 +95,24 @@ impl Follower {
             for (topic, log) in self.later.drain(..) {
                 shared.hub.lock().still_unplaced(topic, &log);
             }
-            self.computers(shared)?;
+            let listed = self.computers(shared);
+            self.none = listed.is_err();
+            if let Err(error) = listed {
+                self.passed_over("", error)?;
+            }
             self.all = false;
         }
         while let Some(worker) = self.news.pop_first() {
             if let Err(error) = self.changes(shared, &worker) {
-                self.passed_over(error)?;
+                self.passed_over(&worker, error)?;
                 self.stands.remove(&worker);
             }
         }
         self.place_reads(shared)?;
+        if !self.people {
+            let failing = |worker: &str| self.none || self.failing.contains(worker);
+            self.unsaved.look(shared, failing)?;
+        }
         let mut wait = Duration::from_secs(1);
         while let Some(event) = self
             .events
@@ -128,11 +141,19 @@ impl Follower {
     fn computers(&mut self, shared: &Shared) -> Result<()> {
         let listed = log::listed(shared, self.people)?;
         let mut there = BTreeSet::new();
+        self.failing.clear();
         for computer in listed {
             let Some(at) = computer.at.filter(|_| !computer.failed) else {
-                // A person who is away is told of as they come back; one who did not answer is not.
+                // A person who is away is told of as they come back; one who did not answer is not,
+                // nor a log that can be read again.
                 if self.people && computer.as_of_ms.is_none() {
                     self.again = Some(Instant::now() + PERSON_AGAIN);
+                }
+                if computer.failed {
+                    if !self.people {
+                        self.again = Some(Instant::now() + again());
+                    }
+                    self.failing.insert(computer.worker);
                 }
                 continue;
             };
@@ -144,7 +165,7 @@ impl Follower {
                 }
                 _ => match list(shared, &computer.worker) {
                     Ok(()) => drop(self.stands.insert(computer.worker, (at, earlier))),
-                    Err(error) => self.passed_over(error)?,
+                    Err(error) => self.passed_over(&computer.worker, error)?,
                 },
             }
         }
@@ -159,11 +180,12 @@ impl Follower {
 
     /// One computer's log that cannot be read holds up no other's: it is listed anew later. No
     /// answer at all ends the step.
-    fn passed_over(&mut self, error: anyhow::Error) -> Result<()> {
+    fn passed_over(&mut self, worker: &str, error: anyhow::Error) -> Result<()> {
         if !error.is::<Answered>() {
             return Err(error);
         }
         self.again = Some(Instant::now() + again());
+        self.failing.insert(worker.to_owned());
         Ok(())
     }
 
@@ -223,7 +245,7 @@ impl Follower {
             let found: rpc::OneLogRow = match log::call(shared, self.people, &asked) {
                 Ok(found) => found,
                 Err(error) if error.is::<Answered>() => {
-                    self.passed_over(error)?;
+                    self.passed_over(&log.worker, error)?;
                     self.later.push((topic, log));
                     continue;
                 }

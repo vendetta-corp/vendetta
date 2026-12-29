@@ -922,26 +922,6 @@ extension MockSocket {
                 ])
             }
             if Self.holdsOlder { Self.olderWaiting.append(answer) } else { answer() }
-        case "retry_history":
-            // As the server: `retrying` at once, then the messages and no `history`, or `failed` again.
-            let topic = frame["topic"].string ?? ""
-            Self.historyRetries.append(topic)
-            guard Self.historyFailed[topic] == "failed" else { break }
-            Self.historyFailed[topic] = "retrying"
-            if let changed = topicJSON(topic) { event(["type": "topic", "topic": changed]) }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: Self.historyRetryTakes)
-                guard Self.historyFailed[topic] == "retrying" else { return }
-                if Self.historyRetryFails {
-                    Self.historyFailed[topic] = "failed"
-                } else {
-                    Self.historyFailed[topic] = nil
-                    for message in self.snapshot()["messages"].array ?? [] where message["topic"].string == topic {
-                        self.event(["type": "message", "message": message])
-                    }
-                }
-                if let changed = self.topicJSON(topic) { self.event(["type": "topic", "topic": changed]) }
-            }
         case "ping":
             push(["type": "pong"])
         case "presence":

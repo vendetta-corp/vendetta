@@ -90,18 +90,12 @@ fn app_chats_show_muted_and_stay_quiet_but_for_alerts() {
 }
 
 #[test]
-fn app_final_replies_carry_their_anchor_live_and_in_history() {
+fn app_final_replies_carry_their_anchor() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let long = format!(
         "{}\n\nThe end.",
         "A paragraph of the reply.\n\n".repeat(1600)
     );
-    harness.lock().transcript_history = vec![
-        // The core cuts long history short; its anchor is over the whole reply.
-        json!({"owner":false,"text":"Earlier answer, cut short…","ts_ms":1_700_000_000_000_i64,"key":1,
-            "anchor":vendetta_protocol::reference::reply_anchor("Earlier answer.")}),
-        json!({"owner":true,"text":"Earlier question?","ts_ms":1_700_000_000_001_i64,"key":2}),
-    ];
     router.tick().unwrap();
     harness.lock().batches.insert(
         Some("baseline".into()),
@@ -111,26 +105,9 @@ fn app_final_replies_carry_their_anchor_live_and_in_history() {
         router.tick().unwrap();
     }
     let messages = app_messages(&hub);
-    let earlier = messages
-        .iter()
-        .find(|message| message["text"] == "Earlier answer, cut short…")
-        .unwrap();
-    assert_eq!(earlier["history"], true);
-    assert_eq!(
-        earlier["anchor"],
-        vendetta_protocol::reference::reply_anchor("Earlier answer.")
-    );
-    assert!(
-        messages
-            .iter()
-            .find(|message| message["text"] == "Earlier question?")
-            .unwrap()
-            .get("anchor")
-            .is_none()
-    );
     let live: Vec<&Value> = messages
         .iter()
-        .filter(|message| message["format"] == "markdown" && message.get("history").is_none())
+        .filter(|message| message["format"] == "markdown")
         .collect();
     assert!(live.len() > 1, "a long reply comes in parts");
     assert_eq!(

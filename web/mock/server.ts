@@ -29,7 +29,7 @@ import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { choiceChanged, handleAgents } from "./agents";
 import { clearColors } from "./colors";
-import { handleFetch, handleGetMessage, handleNarrate, handleOlder, handleRetryHistory, historyRetry, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, releaseTurns, resetTurns, turnHold } from "./chat";
+import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, releaseTurns, resetTurns, turnHold } from "./chat";
 import { handlePage, handleTimer, pageStateRoute, watches } from "./pages";
 import { handlePins, pinnedField, resetPins, setPins } from "./pins";
 import { computeList, listField, resetList, setList } from "./list";
@@ -66,7 +66,6 @@ function reset() {
   Object.assign(windowing, { size: 0, unsent: "" });
   Object.assign(olderDelay, { ms: 0, hold: false, held: [] });
   olderRequests.length = 0;
-  Object.assign(historyRetry, { ms: 600, fails: false });
   setEmpty(false);
   resetProgress();
   resetLiveEdits();
@@ -155,8 +154,6 @@ function handle(ws: any, frame: J) {
       return handleGetMessage(ws, frame);
     case "older":
       return handleOlder(ws, frame);
-    case "retry_history":
-      return handleRetryHistory(frame);
     case "upload_start":
       return handleUploadStart(ws, frame);
     case "upload_chunk":
@@ -679,17 +676,15 @@ const served = Bun.serve<J>({
     }
     if (url.pathname === "/older") return new Response(JSON.stringify(olderRequests));
     if (url.pathname === "/history") {
-      // A chat's history read fails (`state=failed`) or is read (`state` left out); the next Retry
-      // reads it after `ms`, or `fails` again.
+      // What a chat says of its history (`state=unsaved`), or nothing.
       const topic = url.searchParams.get("topic");
       if (topic) {
         if (!topics[topic]) return new Response("no such topic", { status: 404 });
-        const { history: _, ...rest } = topics[topic];
+        const { lacks: _, ...rest } = topics[topic];
         const state = url.searchParams.get("state");
-        topics[topic] = state ? { ...rest, history: state } : rest;
+        topics[topic] = state ? { ...rest, lacks: state } : rest;
         emit({ type: "topic", topic: topics[topic] });
       }
-      Object.assign(historyRetry, { ms: Number(url.searchParams.get("ms") ?? 600), fails: url.searchParams.has("fails") });
       return new Response("set");
     }
     if (url.pathname === "/restart") {
@@ -915,7 +910,7 @@ const served = Bun.serve<J>({
             tellLost(ws, out);
             return sendUi(ws);
           }
-          out(ws, JSON.stringify(renumbered(ws, { ...snapshot(new Set(Array.isArray(frame.known) ? frame.known : [])), ...fleetFields(ws) })));
+          out(ws, JSON.stringify(renumbered(ws, { ...snapshot(), ...fleetFields(ws) })));
           tellLost(ws, out);
           return sendUi(ws);
         }

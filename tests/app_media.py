@@ -632,13 +632,7 @@ def main():
                     client, snapshot = connect()
                 except (OSError, EOFError, AssertionError):
                     return None
-                held = [m for m in snapshot['messages'] + client.older(snapshot, chat)
-                        if m.get('topic') == chat and m.get('history')]
-                try:
-                    frame = client.until(lambda f: f['type'] == 'messages', 'history', timeout=15)
-                    held += frame.get('messages', [])
-                except AssertionError:
-                    pass
+                held = client.rows(next(t for t in snapshot['topics'] if t['id'] == chat))
                 copy = next((m for m in held if m['text'] == media_reply), None)
                 marked = next((m for m in held if m.get('marks') and m['text'] == 'Fix these.'), None)
                 audio_copy = next((m for m in held if m['text'] == audio_reply), None)

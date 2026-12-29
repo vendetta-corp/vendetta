@@ -18,8 +18,6 @@ pub const PAIRED: &str = "";
 pub const PLACED: &str = "placed";
 /// The saved state's format; a state saved in another one starts over from the server.
 pub const FORMAT: u32 = 4;
-/// The most content keys a `hello` lists as `known`.
-pub const KNOWN_KEYS: usize = 8000;
 
 pub fn key(topic: Option<&str>) -> String {
     topic.unwrap_or(ROOT).to_owned()

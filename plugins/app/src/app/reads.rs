@@ -50,10 +50,10 @@ impl State {
 
     /// Unread across the chats that notify, for the app icon badge, by the
     /// apps' own rule (the kit's `unread`, over `ChatState.totalUnread`): an
-    /// agent's messages past the chat's read marker, not history copies, in
+    /// agent's messages past the chat's read marker, in
     /// agent chats that are not muted. The root chat is not one: the apps show
     /// no unread for it. Counted from each chat's saved `unread`, so a restart,
-    /// which leaves earlier messages only as history copies, changes nothing.
+    /// which leaves earlier messages to the message log alone, changes nothing.
     pub(crate) fn unread(&self) -> usize {
         self.persisted
             .topics

@@ -59,20 +59,6 @@ pub(super) fn handle_tool_detail(
     Ok(None)
 }
 
-pub(super) fn handle_retry_history(shared: &Shared, value: &Value) -> Result<Option<Value>> {
-    let request: wire::RetryHistory = read_frame(value, "Invalid history retry")?;
-    ensure!(
-        !request.topic.is_empty() && request.topic.len() <= 64,
-        "Missing topic"
-    );
-    let mut hub = shared.hub.lock();
-    if hub.retry_history(&request.topic) {
-        drop(hub);
-        shared.hub.changed.notify_all();
-    }
-    Ok(None)
-}
-
 pub(super) fn handle_send(
     shared: &Arc<Shared>,
     connection: u64,
@@ -172,7 +158,7 @@ pub(super) fn handle_send(
             Some(_) => send.reply_to,
             None => send.reply_to.map(|id| {
                 let state = shared.hub.lock();
-                state.reply_target(&topic, id, send.reply_entry.as_deref())
+                state.reply_target(&topic, id)
             }),
         };
         let input = OwnerInput {
@@ -293,11 +279,7 @@ pub(super) fn handle_press(
     Ok(None)
 }
 
-pub(super) fn handle_read(
-    shared: &Arc<Shared>,
-    connection: u64,
-    value: &Value,
-) -> Result<Option<Value>> {
+pub(super) fn handle_read(shared: &Shared, value: &Value) -> Result<Option<Value>> {
     let read: wire::ReadRequest = read_frame(value, "Invalid read marker")?;
     let marker = |mark: &wire::ReadMark| {
         let row = live_log::row_read(shared, mark);
@@ -330,11 +312,6 @@ pub(super) fn handle_read(
     };
     shared.hub.lock().read_to(&reads)?;
     shared.hub.changed.notify_all();
-    log::compare(
-        shared,
-        connection,
-        reads.into_iter().filter_map(|read| read.topic),
-    );
     Ok(None)
 }
 

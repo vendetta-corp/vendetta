@@ -302,9 +302,8 @@ impl Link {
     }
 
     /// A connection opened: its first frame, as JSON. A hello resumes from
-    /// `epoch` and `seq` and names the messages held (`known`); `stream` asks
-    /// for the deflate stream.
-    pub fn opened(&mut self, epoch: &str, seq: u64, known: &[String], stream: bool) -> String {
+    /// `epoch` and `seq`; `stream` asks for the deflate stream.
+    pub fn opened(&mut self, epoch: &str, seq: u64, stream: bool) -> String {
         self.welcomed = false;
         let Some(token) = &self.token else {
             return json!({"type": "pair", "code": self.code, "device_name": self.device})
@@ -317,9 +316,6 @@ impl Link {
         };
         let mut hello =
             json!({"type": "hello", "token": token, "epoch": epoch, "cursor": seq.to_string()});
-        if !known.is_empty() {
-            hello["known"] = json!(known);
-        }
         if stream {
             hello["deflate"] = json!("stream");
         }
@@ -468,33 +464,28 @@ mod tests {
     #[test]
     fn a_hello_resumes_unless_a_resync_asked_for_everything() {
         let mut link = Link::with_token("t");
-        let hello: Value =
-            serde_json::from_str(&link.opened("e1", 7, &["k".into()], true)).unwrap();
+        let hello: Value = serde_json::from_str(&link.opened("e1", 7, true)).unwrap();
         assert_eq!(
             hello,
-            json!({"type": "hello", "token": "t", "epoch": "e1", "cursor": "7", "known": ["k"], "deflate": "stream"})
+            json!({"type": "hello", "token": "t", "epoch": "e1", "cursor": "7", "deflate": "stream"})
         );
         link.resync();
-        let hello: Value = serde_json::from_str(&link.opened("e1", 7, &[], false)).unwrap();
+        let hello: Value = serde_json::from_str(&link.opened("e1", 7, false)).unwrap();
         assert_eq!(
             hello,
             json!({"type": "hello", "token": "t", "epoch": "", "cursor": "0"})
         );
         let mut pairing = Link::pairing("CODE", "Phone");
-        let first: Value = serde_json::from_str(&pairing.opened("", 0, &[], true)).unwrap();
+        let first: Value = serde_json::from_str(&pairing.opened("", 0, true)).unwrap();
         assert_eq!(
             first,
             json!({"type": "pair", "code": "CODE", "device_name": "Phone"})
         );
         pairing.heard(&heard_frame(&json!({"type": "paired", "token": "new"})));
         assert_eq!(pairing.token(), Some("new"));
-        assert!(
-            pairing
-                .opened("", 0, &[], false)
-                .contains(r#""token":"new""#)
-        );
+        assert!(pairing.opened("", 0, false).contains(r#""token":"new""#));
         link.set_live_diffs(false);
-        let off: Value = serde_json::from_str(&link.opened("e1", 7, &[], false)).unwrap();
+        let off: Value = serde_json::from_str(&link.opened("e1", 7, false)).unwrap();
         assert_eq!(off["live_diffs"], false);
         assert_eq!(
             serde_json::from_str::<Value>(&Link::live_diffs_frame(true)).unwrap(),
@@ -507,7 +498,7 @@ mod tests {
     fn frames_say_refused_busy_or_welcomed_once() {
         let mut link = Link::with_token("t");
         link.connecting();
-        link.opened("", 0, &[], false);
+        link.opened("", 0, false);
         let refused = link.heard(&heard_frame(
             &json!({"type": "error", "code": "unauthorized", "message": "Gone"}),
         ));

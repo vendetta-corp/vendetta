@@ -27,9 +27,7 @@ export class SendingSlice {
     if (trimmed) frame.text = trimmed;
     if (mentions.length) frame.mentions = mentions;
     if (typeof replyTo === "string") {
-      frame.reply_to = replyTo;
-      const entry = chat.replyEntry(this.state, topic, replyTo);
-      if (entry) frame.reply_entry = entry;
+      frame.reply_to = chat.replied(this.state, topic, replyTo);
     } else if (replyTo) frame.progress_item = { plan: replyTo.plan, item: replyTo.item };
     // A page hears at once when it was not sent, and asks again itself.
     if (page) frame.page = page.blob;
@@ -90,10 +88,7 @@ export class SendingSlice {
       if (shown) frame.topic = shown.topic ?? null;
       // Set aside with its chat, it goes once that is back.
       else if (chat.asideSending(this.state, clientId) !== undefined) return this.holdOr(clientId, CHAT_AWAY);
-      if (typeof frame.reply_to === "string") {
-        const entry = chat.replyEntry(this.state, (frame.topic as string | null) ?? undefined, frame.reply_to);
-        if (entry) frame.reply_entry = entry;
-      }
+      if (typeof frame.reply_to === "string") frame.reply_to = chat.replied(this.state, (frame.topic as string | null) ?? undefined, frame.reply_to);
     }
     await this.sendOwned(frame, clientId);
   }

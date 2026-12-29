@@ -282,11 +282,8 @@ impl Chat {
             let client_id = m.client_id.clone()?;
             let mut frame: Value = serde_json::from_str(m.unsent.as_deref()?).ok()?;
             frame["topic"] = json!(m.topic);
-            // Its server knows a reply by the chat it is in.
-            if let Some(reply) = frame["reply_to"].as_str()
-                && let Some(entry) = self.reply_entry(m.topic.as_deref(), reply)
-            {
-                frame["reply_entry"] = json!(entry);
+            if let Some(reply) = frame["reply_to"].as_str() {
+                frame["reply_to"] = json!(self.replied(m.topic.as_deref(), reply));
             }
             Some(Held {
                 client_id,

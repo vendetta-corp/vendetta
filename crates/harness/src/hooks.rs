@@ -142,7 +142,8 @@ pub fn holder(
         let (parent, name) = tree.get(&pid)?;
         let needs_command_line = Runtime::of(name).is_some()
             || detect::versioned(name)
-            || (detect.services.is_some() && detect.names.iter().any(|own| own == name));
+            || ((detect.services.is_some() || detect.folders.contains_key(name))
+                && detect.names.iter().any(|own| own == name));
         let command_line = if needs_command_line {
             vendetta_protocol_rt::process::command_line(pid).unwrap_or_default()
         } else {

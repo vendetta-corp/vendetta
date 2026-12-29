@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use vendetta_app_wire::{ToolDetailResult, ToolStatus};
 use vendetta_kit::agent_toasts::ToastSubject;
-use vendetta_kit::chat::{Chat, Effect, KNOWN_KEYS, RequestResult};
+use vendetta_kit::chat::{Chat, Effect, RequestResult};
 use vendetta_kit::chat_row::Busy;
 use vendetta_kit::connect::Endpoints;
 use vendetta_kit::models::{AgentState, Topic};
@@ -441,7 +441,6 @@ impl Model {
                     }
                 }
             }
-            self.keep_resume(true);
         }
         if link == Link::Online && self.link != Link::Online {
             self.link = link;
@@ -495,8 +494,8 @@ impl Model {
         }
     }
 
-    /// Where the next `hello` resumes; known keys only when asked, as they cost a pass.
-    fn keep_resume(&self, known: bool) {
+    /// Where the next `hello` resumes.
+    fn keep_resume(&self) {
         let Some(resume) = &self.resume else {
             return;
         };
@@ -505,9 +504,6 @@ impl Model {
         };
         resume.epoch.clone_from(&self.chat.state.epoch);
         resume.seq = self.chat.state.seq;
-        if known {
-            resume.known = self.chat.known_keys(KNOWN_KEYS);
-        }
     }
 
     fn frame(&mut self, frame: &Value) -> Changed {
@@ -587,7 +583,7 @@ impl Model {
             }
         }
         self.ask_newest();
-        self.keep_resume(false);
+        self.keep_resume();
         changed
     }
 
@@ -1532,21 +1528,6 @@ impl Model {
             );
         }
         true
-    }
-
-    /// Retry on a chat whose history read failed: the server reads it again,
-    /// and the topic's `history` says how it went. No reply.
-    pub(crate) fn retry_history(&mut self, topic: &str) {
-        if !self.online() {
-            self.toast = Some(("Offline. Nothing was sent.".into(), true));
-            return;
-        }
-        let frame = vendetta_app_wire::RetryHistory {
-            topic: topic.to_owned(),
-        };
-        let mut frame = serde_json::to_value(frame).unwrap_or_default();
-        frame["type"] = json!("retry_history");
-        self.outbox.push(frame);
     }
 
     /// Opens an agent's chat once the app lists it.

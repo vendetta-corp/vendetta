@@ -173,6 +173,35 @@ fn a_message_not_confirmed_has_arrived_once_its_row_is_read() {
     assert!(chat.is_settled("m") && !chat.is_settled("nowhere"));
 }
 
+/// What was written while `/clear` began another conversation has its row there: it has arrived too,
+/// also where the server said of which one it is. Kept on, it would go again at each connection.
+#[test]
+fn a_message_has_arrived_once_the_conversation_begun_has_its_row() {
+    for said in [None, Some("d")] {
+        let mut chat = Chat::new();
+        let mut book = LogBook::default();
+        chat.apply(&snapshot(Some("c"), json!([]), json!([])));
+        chat.add_outgoing("m", &json!({"topic": "t1", "ts": 5, "text": "Mine"}));
+        chat.keep_send(
+            "m",
+            &json!({"type": "send", "client_id": "m", "text": "Mine"}),
+        );
+        chat.went_to("m", 5);
+        let list = chat.state.messages.get_mut("t1").unwrap();
+        list[0].log_chat = said.map(str::to_owned);
+        chat.fail_unconfirmed_except(&[]);
+        assert_eq!(chat.held().len(), 1, "it goes at the next connection");
+        let mut arrived = row(1, "u", "Mine");
+        arrived["request"] = json!("m");
+        arrived["chat"] = json!("d");
+        let here = json!([row(1, "a/1", "Before")]);
+        read_both(&mut book, [&here, &json!([arrived])]);
+        chat.draw_logged("t1", &mut book, 6);
+        assert_eq!(drawn(&chat), ["Before"], "{said:?}");
+        assert!(chat.is_settled("m") && chat.held().is_empty(), "{said:?}");
+    }
+}
+
 #[test]
 fn a_chat_that_gets_its_log_draws_its_messages_until_its_rows_are_read() {
     let mut chat = Chat::new();
@@ -839,4 +868,134 @@ fn a_chat_is_read_only_once_its_rows_show() {
     chat.apply(&snapshot(Some("c"), json!([line(3, 1)]), live));
     let marked = chat.mark_shown_read(TOPIC, true);
     assert_eq!(marked, (Some(41), Some((7, "c".into()))));
+}
+
+/// Answers all `book` asks, of a log with the chats `c` and `d`.
+fn read_both(book: &mut LogBook, rows: [&Value; 2]) {
+    book.connected();
+    for (chat, rows) in ["c", "d"].into_iter().zip(rows) {
+        book.open("w", chat);
+        answer(book, rows);
+        assert!(book.stand("w", chat).read);
+    }
+}
+
+/// `/clear` began another conversation as the owner wrote, and the server started anew since.
+#[test]
+fn a_message_goes_from_a_chat_once_another_is_seen_to_have_its_row() {
+    let request = "c0000000000000000000000000000000000000005";
+    let sent = json!({"id": "50", "topic": "t1", "from": "owner", "ts": 9000, "kind": "text",
+        "text": "Next", "format": "plain", "client_id": request, "outcome": "accepted",
+        "log_chat": "c"});
+    let mut said = turn(json!(["d/2"]), json!([9500]));
+    (said["log_chat"], said["responses"], said["same"]) =
+        (Value::Null, json!(["Here"]), json!(["z"]));
+    let mut chat = Chat::new();
+    chat.apply(&snapshot(Some("c"), json!([]), json!([said, sent])));
+    let mut asked = row(1, "d/1", "Next");
+    (asked["request"], asked["kind"]) = (request.into(), "message".into());
+    let mut answered = row(2, "d/2", "Here");
+    (asked["chat"], answered["chat"]) = ("d".into(), "d".into());
+    let here = json!([row(1, "a/1", "Before")]);
+
+    let mut book = LogBook::default();
+    read(&mut book, &here);
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(
+        drawn(&chat).len(),
+        3,
+        "where it was written, until its row is known"
+    );
+    read_both(&mut book, [&here, &json!([asked, answered])]);
+    chat.draw_logged("t1", &mut book, 2);
+    assert_eq!(drawn(&chat), ["Before"]);
+    // Also once the other chat's rows are let go.
+    let mut later = LogBook::default();
+    read(&mut later, &here);
+    chat.draw_logged("t1", &mut later, 3);
+    assert_eq!(drawn(&chat), ["Before"]);
+}
+
+/// The copy of a conversation has the same records: what its server said is of this chat stays.
+#[test]
+fn a_reply_stays_in_the_chat_it_is_said_to_be_of_though_a_copy_has_its_row() {
+    let mut chat = Chat::new();
+    let messages = json!([turn(json!(["a/1", "a/2"]), json!([6000, 6500]))]);
+    chat.apply(&snapshot(Some("c"), json!([]), messages));
+    let before = row(1, "a/0", "Before");
+    let mut copies = [before.clone(), row(2, "a/1", "One")];
+    for copy in &mut copies {
+        copy["chat"] = "d".into();
+    }
+    let mut book = LogBook::default();
+    read_both(&mut book, [&json!([before]), &json!(copies)]);
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(drawn(&chat), ["Before", "One", "Two"]);
+}
+
+/// A reply may land while its server knows nothing yet of the `/clear` before it, and is said to be
+/// of the chat that was left. The conversation begun has none of that one's records.
+#[test]
+fn a_reply_goes_from_the_chat_left_once_the_one_begun_has_its_row() {
+    let mut chat = Chat::new();
+    let messages = json!([turn(json!(["d/1", "d/2"]), json!([6000, 6500]))]);
+    chat.apply(&snapshot(Some("c"), json!([]), messages));
+    let here = json!([row(1, "a/1", "Before")]);
+    let mut begun = [row(1, "d/1", "One"), row(2, "d/2", "Two")];
+    for row in &mut begun {
+        row["chat"] = "d".into();
+    }
+    let mut book = LogBook::default();
+    read(&mut book, &here);
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(drawn(&chat), ["Before", "One", "Two"]);
+    read_both(&mut book, [&here, &json!(begun)]);
+    chat.draw_logged("t1", &mut book, 2);
+    assert_eq!(drawn(&chat), ["Before"]);
+}
+
+/// Every server knows the row, as it does not another's ID of a live message.
+#[test]
+fn a_reply_names_the_row_its_message_became() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    let messages = json!([turn(json!(["a/0"]), json!([6000]))]);
+    chat.apply(&snapshot(Some("c"), json!([]), messages));
+    assert_eq!(chat.replied(TOPIC, "40"), "40");
+    read(&mut book, &json!([row(3, "a/0", "One")]));
+    chat.draw_logged("t1", &mut book, 1);
+    let id = chat.drawn("t1")[0].id.clone();
+    assert_eq!(chat.replied(TOPIC, &id), "c.3");
+}
+
+/// An app and a server of other versions word why a chat lacks messages otherwise: the chat stays,
+/// on the wire and in what the app saved. `history`, the installed versions' field, is never sent.
+#[test]
+fn a_chat_stays_whatever_another_version_says_it_lacks() {
+    let said = |field: &str, word: &str| {
+        let mut frame = snapshot(None, json!([]), json!([]));
+        frame["topics"][0][field] = json!(word);
+        let mut chat = Chat::new();
+        chat.apply(&frame);
+        let topic = chat.state.topics.get("t1").expect("the chat is listed");
+        let saved = serde_json::to_value(topic).unwrap();
+        assert!(saved.get("history").is_none(), "{saved}");
+        (topic.lacks.is_some(), saved)
+    };
+    let (known, saved) = said("lacks", "missing");
+    assert!(known);
+    assert!(!said("lacks", "a later version's").0);
+    for word in ["failed", "retrying", "missing"] {
+        assert!(!said("history", word).0, "{word}");
+    }
+    for (field, word, known) in [
+        ("lacks", "missing", true),
+        ("lacks", "a later version's", false),
+        ("history", "retrying", true),
+    ] {
+        let mut saved = saved.clone();
+        saved[field] = json!(word);
+        let topic: vendetta_kit::models::Topic = serde_json::from_value(saved).unwrap();
+        assert_eq!(topic.lacks.is_some(), known, "{field} {word}");
+    }
 }

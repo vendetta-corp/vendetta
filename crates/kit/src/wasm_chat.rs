@@ -328,7 +328,7 @@ fn topic(t: &Topic) -> Value {
     set("stoppingMs", json!(t.stopping_ms));
     set("staleBuild", json!(t.stale_build));
     set("deletion", json!(t.deletion_note()));
-    set("history", json!(t.history));
+    set("lacks", json!(t.lacks));
     set("ended", json!(t.ended));
     set("sandbox", json!(t.sandbox));
     set("worker", json!(t.worker));
@@ -718,11 +718,9 @@ impl WebChatEngine {
         report(&mut self.chat, vec![], false, Map::new())
     }
 
-    /// The transcript entry a reply to a message names beside its ID.
-    #[wasm_bindgen(js_name = replyEntry)]
-    pub fn reply_entry(&self, topic: Option<String>, id: &str) -> Option<String> {
-        let entry = self.chat.reply_entry(topic.as_deref(), id)?;
-        Some(entry.to_owned())
+    /// What a reply to a message names (`Chat::replied`).
+    pub fn replied(&self, topic: Option<String>, id: &str) -> String {
+        self.chat.replied(topic.as_deref(), id)
     }
 
     /// Whether a send in a chat set aside still waits for Vendetta; none when it is in none.
@@ -781,12 +779,6 @@ impl WebChatEngine {
     #[wasm_bindgen(js_name = loadingOlder)]
     pub fn loading_older(&self, topic: Option<String>) -> bool {
         self.chat.loading_older(topic.as_deref())
-    }
-
-    /// What is held, for a hello's `known` (`Chat::known_keys`).
-    #[wasm_bindgen(js_name = knownKeys)]
-    pub fn known_keys(&self) -> Vec<String> {
-        self.chat.known_keys(chat::KNOWN_KEYS)
     }
 
     #[wasm_bindgen(js_name = markRead)]

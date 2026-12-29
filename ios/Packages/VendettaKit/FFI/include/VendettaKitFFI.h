@@ -402,11 +402,6 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_keep_send(void*_Nonnull ptr,
 int8_t uniffi_vendetta_kit_fn_method_chatengine_keeps(void*_Nonnull ptr, RustBuffer client_id, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_KNOWN_KEYS
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_KNOWN_KEYS
-RustBuffer uniffi_vendetta_kit_fn_method_chatengine_known_keys(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_CHAT
 int8_t uniffi_vendetta_kit_fn_method_chatengine_load_chat(void*_Nonnull ptr, RustBuffer key, RustBuffer json, RustCallStatus *_Nonnull out_status
@@ -500,6 +495,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_reference_reply(void*_Nonnul
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_REFERENCE_TOPIC
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_REFERENCE_TOPIC
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_reference_topic(void*_Nonnull ptr, RustBuffer hash, RustBuffer linked, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_REPLIED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_REPLIED
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_replied(void*_Nonnull ptr, RustBuffer topic, RustBuffer id, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_ROW_COUNT
@@ -860,7 +860,7 @@ void uniffi_vendetta_kit_fn_method_kitlink_nudged(void*_Nonnull ptr, RustCallSta
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLINK_OPENED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLINK_OPENED
-RustBuffer uniffi_vendetta_kit_fn_method_kitlink_opened(void*_Nonnull ptr, RustBuffer epoch, uint64_t seq, RustBuffer known, int8_t stream, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_method_kitlink_opened(void*_Nonnull ptr, RustBuffer epoch, uint64_t seq, int8_t stream, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLINK_RESYNC
@@ -5232,12 +5232,6 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_keeps(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_KNOWN_KEYS
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_KNOWN_KEYS
-uint16_t uniffi_vendetta_kit_checksum_method_chatengine_known_keys(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_CHAT
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_load_chat(void
@@ -5349,6 +5343,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_reference_reply(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_REFERENCE_TOPIC
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_REFERENCE_TOPIC
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_reference_topic(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_REPLIED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_REPLIED
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_replied(void
     
 );
 #endif

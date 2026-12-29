@@ -5,7 +5,7 @@ use super::Chat;
 use crate::live_log::Composed;
 use crate::log::LogBook;
 use crate::models::{AgentState, Delivery, Format, Message, Sender, Topic};
-use vendetta_app_wire::{self as wire, LogRow};
+use vendetta_app_wire as wire;
 
 /// A chat of the log as it is drawn.
 #[derive(Clone, Default)]
@@ -15,6 +15,9 @@ pub(super) struct Logged {
     newest: Option<(u64, String)>,
     /// Its newest rows were here.
     read: bool,
+    /// What it was last looked for messages of other chats at (`leaves`): the book's stamp, and how
+    /// many it holds that may be one.
+    looked: Option<(u64, usize)>,
 }
 
 /// Of the messages of a chat that goes, for the one they move to: its `Topic::unnamed`, and their
@@ -59,7 +62,7 @@ impl Chat {
             self.logged.remove(topic);
             return None;
         };
-        self.see_rows(topic, &book.rows(&log.worker, &log.chat));
+        self.see_rows(topic, &log.worker, book);
         let read = book.stand(&log.worker, &log.chat).read;
         if self.state.unswitched.contains(topic) && !read {
             return None;
@@ -67,7 +70,10 @@ impl Chat {
         self.state.unswitched.remove(topic);
         let unnamed = self.state.topics[topic].unnamed.unwrap_or(0);
         let running = self.state.topics[topic].state == AgentState::Running;
-        let mut drawn = self.logged.remove(topic).unwrap_or_default().drawn;
+        let Logged {
+            mut drawn, looked, ..
+        } = self.logged.remove(topic).unwrap_or_default();
+        let looked = self.leaves(topic, &log, book, looked);
         let live = (self.list(topic), unnamed);
         book.live(&log, topic, live, running, now_ms, &mut drawn);
         let again_ms = drawn.again_ms;
@@ -76,31 +82,68 @@ impl Chat {
             drawn,
             newest,
             read,
+            looked: Some(looked),
         };
         self.logged.insert(topic.to_owned(), logged);
         again_ms
     }
 
-    /// Lets go of the messages kept here, or not confirmed, whose row is among `rows`: they have arrived.
-    fn see_rows(&mut self, topic: &str, rows: &[&LogRow]) {
+    /// Lets go of the messages kept here, or not confirmed, whose row the log has: they have arrived,
+    /// be it in another of its computer's chats, as the one begun by a `/clear` they came after.
+    fn see_rows(&mut self, topic: &str, worker: &str, book: &LogBook) {
         let unconfirmed = |m: &Message| {
             m.from == Sender::Owner
                 && m.delivery == Some(Delivery::Failed)
                 && m.error.as_deref() == Some(super::UNCONFIRMED)
         };
         let kept = (self.list(topic).iter()).filter(|m| m.keeps() || unconfirmed(m));
-        let kept: Vec<String> = kept.filter_map(|m| m.client_id.clone()).collect();
-        for id in kept {
-            if rows.iter().any(|row| row.request.as_ref() == Some(&id)) {
-                self.update_local(&id, |m| {
-                    m.stop_waiting();
-                    m.delivery = Some(Delivery::Accepted);
-                    m.error = None;
-                    m.went_to.clear();
-                    m.let_go();
-                });
+        let mut arrived: Vec<String> = kept.filter_map(|m| m.client_id.clone()).collect();
+        arrived.retain(|id| book.has_sent(worker, id));
+        for id in arrived {
+            self.update_local(&id, |m| {
+                m.stop_waiting();
+                m.delivery = Some(Delivery::Accepted);
+                m.error = None;
+                m.went_to.clear();
+                m.let_go();
+            });
+        }
+    }
+
+    /// Marks what a chat holds and another chat of the log has the row of, as what was written while
+    /// `/clear` began another conversation: it is that one's, for good, and drawn here no more. A
+    /// server that started since knows nothing of it. Looked for when the book has other rows than at
+    /// `looked`, or this chat other messages.
+    fn leaves(
+        &mut self,
+        topic: &str,
+        log: &wire::ChatInLog,
+        book: &LogBook,
+        looked: Option<(u64, usize)>,
+    ) -> (u64, usize) {
+        let may = |message: &&Message| {
+            let own = message
+                .log_chat
+                .as_ref()
+                .is_none_or(|chat| *chat == log.chat);
+            own && !message.history && (message.client_id.is_some() || message.names_row())
+        };
+        let stamp = book.stamp();
+        let messages = self.list(topic).iter().filter(may);
+        if looked == Some((stamp, messages.clone().count())) {
+            return (stamp, messages.count());
+        }
+        let left = book.elsewhere(log, &messages.collect::<Vec<_>>());
+        let list = self.state.messages.get_mut(topic);
+        for message in list.into_iter().flatten().filter(|_| !left.is_empty()) {
+            if let Some(chat) = left.get(&message.id) {
+                message.log_chat = Some(chat.clone());
             }
         }
+        if !left.is_empty() {
+            self.changes.chat(topic).reordered = true;
+        }
+        (stamp, self.list(topic).iter().filter(may).count())
     }
 
     /// Whether a chat is drawn from its messages: one with no `log`, or that showed them as it got it

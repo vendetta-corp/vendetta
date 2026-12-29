@@ -471,6 +471,13 @@ fn command_words(arguments: impl IntoIterator<Item = String>) -> (Option<PathBuf
     (config, words)
 }
 
+/// The socket of `vendetta mcp-bridge SOCKET`, as harnesses start it; any other form is clap's.
+fn bridge_socket(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> Option<PathBuf> {
+    let socket = (arguments.next()? == "mcp-bridge").then(|| arguments.next())??;
+    let plain = !socket.is_empty() && !socket.as_encoded_bytes().starts_with(b"-");
+    (plain && arguments.next().is_none()).then(|| socket.into())
+}
+
 /// The `--config` among a plugin command's own arguments.
 fn own_config(arguments: &[String]) -> Option<PathBuf> {
     let mut arguments = arguments.iter();
@@ -560,6 +567,10 @@ fn run() -> Result<()> {
             "schedule" => vendetta_protocol_rt::state_directory().join("schedules/scheduler.log"),
             _ => vendetta_coordinator::coordinator::state_directory().join("coordinator.log"),
         });
+    }
+    // Every agent keeps one: started before the command line is built, which leaves 2.4 MB behind.
+    if let Some(socket) = bridge_socket(std::env::args_os().skip(1)) {
+        return vendetta_library::mcp_bridge::run(&socket);
     }
     control::methods::install_handles();
     vendetta_projects::above::install();
@@ -929,6 +940,22 @@ mod cli_tests {
             words("notify run --config /c.toml -- --config /no.toml"),
             (Some("/c.toml".into()), vec!["notify".into(), "run".into()])
         );
+    }
+
+    /// A harness's bridge runs without the command line's parser; help and mistakes are its.
+    #[test]
+    fn a_harness_bridge_is_told_before_clap() {
+        let socket = |line: &str| super::bridge_socket(line.split(' ').map(Into::into));
+        assert_eq!(socket("mcp-bridge /run/s.sock"), Some("/run/s.sock".into()));
+        for other in [
+            "mcp-bridge",
+            "mcp-bridge --help",
+            "mcp-bridge /s more",
+            "help mcp-bridge",
+            "mcp-bridge ",
+        ] {
+            assert_eq!(socket(other), None, "{other}");
+        }
     }
 
     #[test]

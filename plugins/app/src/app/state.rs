@@ -1,9 +1,6 @@
 //! The hub's state: its bounded, resumable event log, messages, blobs, and
 //! snapshots, and the deltas a message's edits send.
-use super::histories::note_copies;
-use super::known::Known;
 use super::*;
-use std::borrow::Cow;
 
 /// A replayable event's text, deflated once it is no longer among the newest.
 pub(super) enum Event {
@@ -373,17 +370,10 @@ impl State {
             .collect()
     }
 
-    /// The full state for a device, without transcript history whose content
-    /// it already `known`s by content key: it keeps its own copy. Devices get
-    /// it as [`Self::snapshot_text`].
+    /// The full state for a device, which gets it as [`Self::snapshot_text`].
     #[cfg(test)]
-    pub(crate) fn snapshot(
-        &self,
-        device: &str,
-        features: wire::Features,
-        known: &Known,
-    ) -> wire::Snapshot {
-        let (messages, joined) = self.snapshot_messages(known);
+    pub(crate) fn snapshot(&self, device: &str, features: wire::Features) -> wire::Snapshot {
+        let messages = self.snapshot_messages();
         wire::Snapshot {
             lines: self.chat_lines(),
             epoch: self.epoch.clone(),
@@ -399,12 +389,11 @@ impl State {
                 .filter(|topic| !topic.deleted && !self.hidden(&topic.id))
                 .map(|topic| self.wire_topic(topic))
                 .collect(),
-            messages: messages.into_iter().map(Cow::into_owned).collect(),
+            messages: messages.into_iter().cloned().collect(),
             root_read: self.persisted.root_read.to_string(),
             queues: self.queues(),
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
-            joined,
             waiting: self.snapshot_waiting(),
             workers: self.workers.clone(),
             self_worker: self.worker_id.clone(),
@@ -416,13 +405,8 @@ impl State {
 
     /// [`Self::snapshot`] as its frame's JSON text, written from the
     /// messages in place: no copy of them, and no JSON tree, under the lock.
-    pub(crate) fn snapshot_text(
-        &self,
-        device: &str,
-        features: wire::Features,
-        known: &Known,
-    ) -> String {
-        let (messages, joined) = self.snapshot_messages(known);
+    pub(crate) fn snapshot_text(&self, device: &str, features: wire::Features) -> String {
+        let messages = self.snapshot_messages();
         #[derive(Serialize)]
         struct Frame<'a> {
             #[serde(rename = "type")]
@@ -434,7 +418,7 @@ impl State {
             harnesses: &'a [wire::Harness],
             groups: Vec<wire::Group>,
             topics: Vec<wire::Topic>,
-            messages: Vec<Cow<'a, wire::Message>>,
+            messages: Vec<&'a wire::Message>,
             root_read: String,
             queues: Vec<wire::Queue>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -443,8 +427,6 @@ impl State {
             lines: Vec<wire::ChatLine>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             older: Vec<String>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            joined: Vec<String>,
             waiting: Vec<wire::MessageReceipt>,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
             workers: &'a [wire::WorkerAddress],
@@ -478,7 +460,6 @@ impl State {
             progress: self.snapshot_progress(),
             lines: self.chat_lines(),
             older: self.snapshot_older(),
-            joined,
             waiting: self.snapshot_waiting(),
             workers: &self.workers,
             self_worker: self.worker_id.as_deref(),
@@ -489,60 +470,13 @@ impl State {
         serde_json::to_string(&frame).expect("wire types serialize")
     }
 
-    /// The messages a snapshot carries, without the transcript history the device holds but with
-    /// every card that waits, since a device ends one it lacks, and the chats that go on before
-    /// them where nothing between is missing on the device.
-    fn snapshot_messages(&self, known: &Known) -> (Vec<Cow<'_, wire::Message>>, Vec<String>) {
-        let mut sent = Vec::new();
-        let mut joined = Vec::new();
+    /// The newest messages of each chat.
+    fn snapshot_messages(&self) -> Vec<&wire::Message> {
         let shown = |topic: &Option<String>| !topic.as_ref().is_some_and(|it| self.hidden(it));
-        for (topic, messages) in self.messages.iter().filter(|(topic, _)| shown(topic)) {
-            let skipped = snapshot_from(messages);
-            let all = messages.iter();
-            let messages = messages.iter().skip(skipped);
-            // None of the live ones is an entry that shows beside them.
-            let live = messages.clone().filter(|message| !message.history);
-            let live: HashSet<&String> = live.flat_map(|message| &message.same).collect();
-            let apart = |message: &wire::Message| {
-                message.history && message.same.iter().any(|key| live.contains(key))
-            };
-            let goes_on = skipped > 0 || topic.as_deref().is_some_and(|topic| self.goes_on(topic));
-            let conversation = self.known_conversation(topic.as_deref());
-            // What it said more than once, it may have said before those sent.
-            let overlap = match known.texts(&conversation).exact {
-                true => known.overlap(&conversation, all, goes_on),
-                false => known.overlap(&conversation, messages.clone(), goes_on),
-            };
-            let joined_here = match overlap.exact {
-                true => overlap.settles(messages.clone()),
-                false => overlap.joined,
-            };
-            if joined_here && goes_on {
-                joined.push(topic.clone().unwrap_or_default());
-            }
-            let lacking = messages.filter(|message| undecided(message) || !overlap.holds(message));
-            sent.extend(lacking.map(|message| {
-                let new = !overlap.any() && apart(message);
-                let trusted = overlap.joined || overlap.exact;
-                if !(new || overlap.again(message) || trusted && apart(message)) {
-                    return Cow::Borrowed(message);
-                }
-                let mut message = message.clone();
-                message.same.clear();
-                Cow::Owned(message)
-            }));
-        }
-        joined.sort();
-        (sent, joined)
-    }
-
-    /// The conversation a `hello`'s `known` keys of a chat's messages name:
-    /// its `fleet_key`, the same on every endpoint, else its id.
-    pub(super) fn known_conversation(&self, topic: Option<&str>) -> String {
-        topic.map_or_else(String::new, |topic| {
-            self.topic_fleet_key(topic)
-                .unwrap_or_else(|| topic.to_owned())
-        })
+        let chats = self.messages.iter().filter(|(topic, _)| shown(topic));
+        chats
+            .flat_map(|(_, messages)| messages.iter().skip(snapshot_from(messages)))
+            .collect()
     }
 
     /// Every owner message that waits for its agent: those held here, and those only
@@ -576,15 +510,13 @@ impl State {
         }
     }
 
-    /// The chats a snapshot lists that have more messages than it carries, here or in their
-    /// transcripts.
+    /// The chats a snapshot lists that have more messages here than it carries.
     fn snapshot_older(&self) -> Vec<String> {
         let mut older: Vec<String> = self
             .messages
             .iter()
             .filter(|(topic, messages)| {
-                (snapshot_from(messages) > 0
-                    || topic.as_deref().is_some_and(|topic| self.goes_on(topic)))
+                snapshot_from(messages) > 0
                     && topic.as_ref().is_none_or(|topic| {
                         self.persisted
                             .topics
@@ -599,9 +531,8 @@ impl State {
     }
 
     /// The reply to `older`: up to `limit` of a chat's messages ordered
-    /// before `before`, oldest first, as clients order them. None while its transcript is read
-    /// for them, as nothing held here is that old.
-    pub(crate) fn older(&mut self, connection: u64, request: wire::Older) -> Option<Value> {
+    /// before `before`, oldest first, as clients order them.
+    pub(crate) fn older(&self, request: wire::Older) -> Value {
         let limit = older_limit(&request);
         // An empty `before` is from a device holding none of the chat: the newest.
         let before = if request.before.is_empty() {
@@ -617,11 +548,7 @@ impl State {
             .filter(|message| order_key(message) < before)
             .collect();
         found.sort_by_key(|message| order_key(message));
-        // What is not read of its transcript yet may be older still.
-        let on = request.topic.as_deref().is_some_and(|topic| {
-            self.goes_on(topic) || !found.is_empty() && self.histories.state(topic).is_some()
-        });
-        let more = found.len() > limit || on;
+        let more = found.len() > limit;
         let messages: Vec<_> = found[found.len().saturating_sub(limit)..]
             .iter()
             .map(|message| {
@@ -630,13 +557,7 @@ impl State {
                 message
             })
             .collect();
-        if messages.is_empty() && self.want_page(connection, &request) {
-            return None;
-        }
-        let copies = self.copies_beside(&request.topic, &messages);
-        let mut result = older_result(request, messages, more);
-        note_copies(&mut result, copies);
-        Some(result)
+        older_result(request, messages, more)
     }
 
     /// The Progress of each chat a snapshot lists.
@@ -661,9 +582,9 @@ impl State {
     pub(crate) fn snapshot_json(&self) -> Value {
         let frame = wire::frame(
             "snapshot",
-            &self.snapshot("device", wire::Features::default(), &Known::default()),
+            &self.snapshot("device", wire::Features::default()),
         );
-        let text = self.snapshot_text("device", wire::Features::default(), &Known::default());
+        let text = self.snapshot_text("device", wire::Features::default());
         assert_eq!(
             serde_json::from_str::<Value>(&text).unwrap(),
             frame,
@@ -694,28 +615,13 @@ impl State {
         self.went_again.insert(lost, id.to_owned());
     }
 
-    /// The ID here of the message a reply names as `id`: as sent when it is held, else that of
-    /// its last try, or of the one that stands for transcript entry `entry`, which other servers
-    /// numbered otherwise.
-    pub(crate) fn reply_target(
-        &self,
-        topic: &Option<String>,
-        id: String,
-        entry: Option<&str>,
-    ) -> String {
-        if self.message(topic, &id).is_some() {
-            return id;
+    /// The ID here of the message a reply names as `id`: as sent when it is held, else that of its
+    /// last try.
+    pub(crate) fn reply_target(&self, topic: &Option<String>, id: String) -> String {
+        match self.went_again.get(&id) {
+            Some(last) if self.message(topic, &id).is_none() => last.clone(),
+            _ => id,
         }
-        if let Some(last) = self.went_again.get(&id) {
-            return last.clone();
-        }
-        let mut messages = self.messages.get(topic).into_iter().flatten();
-        // The first of several is the reply's own words; a notice sent with it comes after.
-        entry
-            .and_then(|entry| {
-                messages.find(|m| m.id == entry || m.copy_of.as_deref() == Some(entry))
-            })
-            .map_or(id, |message| message.id.clone())
     }
 
     pub(super) fn message_mut(
@@ -763,7 +669,7 @@ impl State {
             gone.extend(oldest);
         }
         for message in gone {
-            self.let_go(&message);
+            self.went_again.retain(|_, last| *last != message.id);
         }
     }
 
@@ -788,7 +694,6 @@ impl State {
         self.link_refs(&mut message);
         self.name_log(&mut message);
         self.push_quiet(message.clone());
-        self.stand_for(&message.topic, &message.id);
         self.emit(json!({"type": "message", "message": message}));
         self.said_in_list(&message);
     }
@@ -841,7 +746,6 @@ impl State {
         if let Some(stored) = self.message_mut(topic, id) {
             stored.refs = message.refs.clone();
         }
-        self.stand_for(topic, id);
         match before.and_then(|before| progress_delta(&before, &message)) {
             Some(delta) => self.emit(wire::frame("progress", &delta)),
             None => self.emit(json!({"type": "edit", "message": message})),
