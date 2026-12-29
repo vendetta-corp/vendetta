@@ -331,6 +331,7 @@ impl Host {
                     Settlement::Stopped => "stopped",
                     Settlement::Busy => "typing",
                     Settlement::Taken => "taken",
+                    Settlement::ReadAndStopped => "read_and_stopped",
                     Settlement::AfterTurn => "after_turn",
                     _ => "uncertain",
                 });
@@ -429,7 +430,7 @@ impl Host {
         servers
     }
     /// Notes a model or effort the header newly names.
-    fn note_header(&mut self) {
+    pub(super) fn note_header(&mut self) {
         let Some(now) = self.snapshot.as_ref().and_then(|s| s.effort.clone()) else {
             return;
         };
@@ -454,7 +455,7 @@ impl Host {
         };
     }
     /// Notes that the compaction last told of is over, as this state says.
-    fn note_compacted(&mut self) {
+    pub(super) fn note_compacted(&mut self) {
         let session = &self.identity.session_id;
         let was = self.observed.as_ref().filter(|was| was.session == *session);
         let compacts = self.snapshot.as_ref().is_some_and(|s| s.compacting);
