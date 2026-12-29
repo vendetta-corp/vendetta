@@ -98,16 +98,6 @@ fn history(mut message: Message) -> Message {
     message
 }
 
-/// Transcript text between steps, as the server sends it back.
-#[cfg_attr(not(test), allow(dead_code))]
-fn response(id: &str, topic: Option<&str>, text: &str) -> Message {
-    let mut message = message(id, topic, Sender::Agent, "");
-    message.format = TextFormat::Progress;
-    message.responses = vec![text.into()];
-    crate::app_wire::derive(&mut message);
-    history(message)
-}
-
 fn groups() -> Vec<Group> {
     vec![Group {
         id: "g1".into(),
@@ -357,101 +347,6 @@ fn receipts_restart() -> Value {
     })
 }
 
-fn history_matching() -> Value {
-    let chat = topic("t1", "✓ vendetta / Fix it", Some("g1"), 0);
-    let mut voice = message("201", Some("t1"), Sender::Owner, "");
-    voice.kind = Kind::Voice;
-    voice.transcript = Some("check the logs".into());
-    voice.outcome = Some(wire::Outcome::Accepted);
-    crate::app_wire::derive(&mut voice);
-    let mut progress = message("202", Some("t1"), Sender::Agent, "");
-    progress.format = TextFormat::Progress;
-    progress.responses = vec!["First look".into(), "Then a fix".into()];
-    crate::app_wire::derive(&mut progress);
-    let frames = vec![
-        snapshot(
-            "a",
-            3,
-            vec![chat.clone()],
-            vec![
-                voice,
-                progress,
-                message("203", Some("t1"), Sender::Agent, "Done"),
-            ],
-        ),
-        // The plugin restarted: transcript history repeats what the chat already has.
-        snapshot(
-            "b",
-            5,
-            vec![chat],
-            vec![
-                history(message("150", Some("t1"), Sender::Agent, "Earlier answer")),
-                history(message("151", Some("t1"), Sender::Owner, "check the logs")),
-                response("152", Some("t1"), "First look"),
-                response("153", Some("t1"), "Then a fix"),
-                history(message("154", Some("t1"), Sender::Agent, "Done")),
-            ],
-        ),
-        // A live copy of a history message replaces it.
-        event(
-            6,
-            json!({"type": "message", "message": message("204", Some("t1"), Sender::Agent, "Earlier answer")}),
-        ),
-    ];
-    json!({
-        "description": "After a restart, transcript history that repeats live messages (a voice note's transcript, each response of a running turn, a final reply) is dropped, and a later live copy replaces a history message.",
-        "frames": frames,
-        "expect": {
-            "topics": [{"id": "t1", "title": "Fix it", "state": "idle", "read": 0}],
-            "messages": {
-                "t1": [
-                    {"id": "201", "from": "owner", "text": "", "history": false, "delivery": "accepted"},
-                    {"id": "202", "from": "agent", "text": "", "history": false},
-                    {"id": "203", "from": "agent", "text": "Done", "history": false},
-                    {"id": "204", "from": "agent", "text": "Earlier answer", "history": false},
-                ],
-            },
-            "queues": {},
-            "unread": {"t1": 2},
-        },
-    })
-}
-
-fn backfill() -> Value {
-    let chat = topic("t1", "▶ vendetta / Fix it", Some("g1"), 0);
-    let frames = vec![
-        snapshot("a", 1, vec![chat], vec![]),
-        // A revived conversation's transcript arrives as one batch.
-        event(
-            2,
-            json!({"type": "messages", "messages": [
-                history(message("301", Some("t1"), Sender::Owner, "Fix it")),
-                history(message("302", Some("t1"), Sender::Agent, "Fixed")),
-            ]}),
-        ),
-        event(
-            3,
-            json!({"type": "message", "message": message("303", Some("t1"), Sender::Agent, "Back again")}),
-        ),
-    ];
-    json!({
-        "description": "A revived chat's history arrives as one `messages` batch, in order before later live messages, and never counts as unread.",
-        "frames": frames,
-        "expect": {
-            "topics": [{"id": "t1", "title": "Fix it", "state": "running", "read": 0}],
-            "messages": {
-                "t1": [
-                    {"id": "301", "from": "owner", "text": "Fix it", "history": true},
-                    {"id": "302", "from": "agent", "text": "Fixed", "history": true},
-                    {"id": "303", "from": "agent", "text": "Back again", "history": false},
-                ],
-            },
-            "queues": {},
-            "unread": {"t1": 1},
-        },
-    })
-}
-
 fn timers() -> Value {
     let chat = topic("t1", "✓ vendetta / Coach", Some("g1"), 0);
     let timer = |state| {
@@ -646,8 +541,6 @@ fn client_fixtures_are_current() {
     let update = std::env::var_os("UPDATE_WIRE").is_some();
     for (name, fixture) in [
         ("sync", sync()),
-        ("history", history_matching()),
-        ("backfill", backfill()),
         ("timers", timers()),
         ("timers-running", timers_running()),
         ("muted", muted()),

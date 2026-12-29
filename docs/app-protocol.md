@@ -293,8 +293,8 @@ spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a 
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `interrupted` (the owner interrupted the turn from an app after this message; see `interrupt`),
 `quiet` (a worker's note in an agent's chat, such as a reload for new tools, or what a muted agent's chat gets but an approval: shown, never pushed or counted unread),
-`routine` (with `quiet`, a manager's reply to a team update it did not flag while its updates are quiet; clients fold each run of them with the team updates that started them), `links` (web links in the text), `same`, content keys: a history copy
-sharing one with a live message is the same message, `alert`, `page`,
+`routine` (with `quiet`, a manager's reply to a team update it did not flag while its updates are quiet; clients fold each run of them with the team updates that started them), `links` (web links in the text), `same`, content keys, by
+which the server and the kit know a message and its row for one, `alert`, `page`,
 `timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), `progress`, `progress_update`, and
 `progress_item` (see [Progress](#progress)), `secret` (see [Secret requests](#secret-requests)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
@@ -1134,14 +1134,12 @@ voice notes, never an agent's audio file. A removed copy is gone, never replaced
 by another. `fetch` serves `m-` images and `v-` recordings whole; videos and audio
 are streamed.
 
-A history copy of a final reply carries its photos, videos, audio, and documents as `blobs` on that
+A final reply's row in the message log carries its photos, videos, audio, and documents as `blobs` on that
 Markdown message: the copies its live delivery kept, or, for a reply never
 delivered live, its files as they are when first seen. A removed copy is listed
 with `size: 0`; clients show it unavailable. Each live `image`, `video`,
 `audio`, and `document` message of a reply has one content key in `same`, `r` and 16 hex digits, which
-its reply's history copy also carries: a client holding the reply's live
-messages drops the history copy, as with any shared key, so no photo or video
-shows twice or goes missing.
+its reply's row also carries, so no photo or video shows twice or goes missing.
 
 `media {request, blob}` takes an `m-` blob and replies `media_result` with
 `ok: true`, `url`, a path to resolve against the endpoint's origin (`wss://` as
@@ -1273,10 +1271,10 @@ block's first line says what a change means for each role it touches:
   Current:   "Scroll the comments on any Tesla post."
 ```
 
-A history copy of the prompt is read back from that block: its `text` is what
+The prompt's row is read back from that block: its `text` is what
 precedes it, and it carries the same `marks` and `marked` (a copy no longer kept
 with `size: 0`). A block that does not read back whole stays plain text. The live
-message and its history copy share a content key over the block.
+message and its row share a content key over the block.
 
 #### Voice in marks
 
@@ -1323,7 +1321,7 @@ words.` A spoken mark's line ends with its typed note, if any, then `Spoken note
 - Mark 3 highlight over …; image 2. Note: "Label overlaps". Spoken note: "and move it left"
 ```
 
-A history copy reads `spoken` back from the block, transcripts without `blob`; a
+Its row reads `spoken` back from the block, transcripts without `blob`; a
 spoken reply's copy has empty `text` and its transcript in `spoken`.
 
 ### Page marks
@@ -1475,7 +1473,9 @@ A note is a `message` `from` `owner` with `note` `{by, mentions}`, each
 `{name, display_name, me?}`, `me` on this person. It has no delivery, receipt, or
 Resend, and is not among the owner's own messages; clients draw it as a card between
 people, headed by the kit's `note_heading` ("Ana to you"). Notes written before the plugin
-started come as `history`, and a note keeps one content key (`note:ID`). A note that
+started come as `history`. A note keeps one content key (`note:ID`): a restarted server
+gives it another ID, and a client that holds it keeps its own, taking only the words and
+names. A note that
 mentions this person, by someone else, pushes to their devices with the chat's title and
 "NAME: text" ("NAME mentioned you" without previews), as their own chats do: never while a
 device shows the chat, never in a muted chat. Telegram and Discord post a note written
@@ -1964,8 +1964,8 @@ render `start` only as the kit's `start_view` words it, and show nothing else of
 
 Its first message shows in the chat at once as the owner's (the caption, its photos and
 files, or the voice note with its `transcript`) with `receipt: waiting`; once the agent
-takes it, its `outcome` is `accepted` and its receipts follow as any send's. The
-transcript's copy shares its `same` key, so it shows once. If the agent starts and does
+takes it, its `outcome` is `accepted` and its receipts follow as any send's. Its row
+in the [log](#a-live-chat-from-the-log) takes its place. If the agent starts and does
 not take it, the chat is ready and the message `dropped`, with Resend. Nothing is ever
 sent twice: a send whose outcome is unknown is `dropped` too. After a restart of the server a start whose
 first message was not saved is `failed`, and Retry starts the agent without it.

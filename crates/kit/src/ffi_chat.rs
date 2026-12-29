@@ -1743,9 +1743,6 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         is_thinking: false,
         links: m.links,
         same: m.same,
-        copy_of: None,
-        copies: Default::default(),
-        entry: None,
         step: false,
         sources: Vec::new(),
         said_ms: Vec::new(),
@@ -1766,13 +1763,9 @@ impl ChatEngine {
     pub fn upsert(&self, messages: Vec<KitMessage>) -> KitReport {
         let mut messages: Vec<Message> = messages.into_iter().filter_map(from_kit).collect();
         self.with(|chat| {
-            // One held already goes on standing for the entries it stood for: they would show
-            // beside it.
+            // What the app is not told of one held already stays with it.
             for message in &mut messages {
                 if let Some(held) = chat.find(message.topic.as_deref(), &message.id) {
-                    message.copy_of = held.copy_of.clone();
-                    message.copies = held.copies.clone();
-                    message.entry = held.entry.clone();
                     message.sources = held.sources.clone();
                     message.said_ms = held.said_ms.clone();
                     message.log_chat = held.log_chat.clone();
@@ -1789,17 +1782,12 @@ impl ChatEngine {
 mod tests {
     use super::*;
 
-    /// An owner's message the app hands back still stands for its transcript entry, whose words
-    /// may differ: the chat shows the two once.
+    /// A message the app hands back still names the row it becomes.
     #[test]
-    fn a_message_handed_back_stands_for_the_same_entry() {
+    fn a_message_handed_back_names_the_same_row() {
         let engine = ChatEngine::new();
-        let message = |id: &str, history: bool| {
-            serde_json::json!({"id": id, "topic": "42", "from": "owner", "ts": 1000, "kind": "text",
-                "format": "plain", "text": id, "same": [id], "history": history})
-        };
-        let mut own = message("1000000", false);
-        own["copy_of"] = "1000500".into();
+        let own = serde_json::json!({"id": "1000000", "topic": "42", "from": "owner", "ts": 1000,
+            "kind": "text", "format": "plain", "text": "Mine", "sources": ["a/1"]});
         engine.apply(json(
             &serde_json::json!({"type": "message", "seq": 1, "message": own}),
         ));
@@ -1856,12 +1844,8 @@ mod tests {
         }]);
         engine.with(|chat| {
             let own = chat.find(Some("42"), "1000000").unwrap();
-            assert_eq!(own.copy_of.as_deref(), Some("1000500"));
-            assert!(own.copies.has("1000500"));
+            assert_eq!(own.sources, ["a/1"]);
         });
-        engine.apply(json(&serde_json::json!({"type": "messages", "seq": 2,
-            "messages": [message("1000500", true)]})));
-        engine.with(|chat| assert_eq!(chat.list("42").len(), 1));
     }
 
     /// A message's page marks reach the app in the pack, as their JSON, after `spoken`.
