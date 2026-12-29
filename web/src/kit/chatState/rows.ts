@@ -4,7 +4,7 @@ import { type AgentState, type ChatRow, type Message, type Resolution, type Topi
 import { kept } from "../kept";
 import type * as Wire from "../wire";
 import type { LogLine } from "../log";
-import { type ChatState, engineReading } from "./engine";
+import { type ChatState, ROOT_KEY, engineReading } from "./engine";
 import { drawnSpan } from "./logged";
 import { find } from "./messages";
 
@@ -167,10 +167,20 @@ export interface NoticesData {
 
 const EMPTY_NOTICES: NoticesData = { waiting: [], items: [], unread: 0, has_mark: false };
 
+/** Notices memoized by the root chat's messages and read mark: shared across callers, and an update in another chat asks nothing anew. */
+const noticesByRoot = new WeakMap<Message[], { rootRead: number; data: NoticesData }>();
+
 /** The Notices screen's waiting decisions, alerts, and bell mark (`crates/kit/src/notices.rs`). */
 export function notices(state: ChatState): NoticesData {
+  const root = state.messages[ROOT_KEY];
+  if (!root?.length) return EMPTY_NOTICES;
+  const cached = noticesByRoot.get(root);
+  if (cached && cached.rootRead === state.rootRead) return cached.data;
   const json = engineReading(state)?.notices();
-  return json ? (JSON.parse(json) as NoticesData) : EMPTY_NOTICES;
+  if (!json) return EMPTY_NOTICES;
+  const data = JSON.parse(json) as NoticesData;
+  noticesByRoot.set(root, { rootRead: state.rootRead, data });
+  return data;
 }
 
 /** What the server's voice reads of a message: a turn's responses without its thinking, else its text. */

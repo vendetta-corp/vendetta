@@ -704,8 +704,7 @@ test("a sandbox refusal shows the worker's sentence where it was asked, never as
 });
 
 test("Team model & effort says so when Vendetta lists no providers, and Try again reads them", async () => {
-  const { user } = await openApp();
-  await mock("/fail?request=agents.options&message=Busy");
+  const { user } = await openApp("#/", { before: () => mock("/fail?request=agents.options&message=Busy") });
   await openTitled(user, "Fix the HUD resize");
   await user.click(await waitFor(() => chatTitle("Fix the HUD resize")));
   await user.click(await screen.findByRole("menuitem", { name: "Team model & effort…" }));
