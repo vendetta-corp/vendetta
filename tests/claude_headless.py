@@ -440,6 +440,8 @@ def main():
             wait(lambda: agent('idle'), now)
             wait(lambda: 'goes on' in idle_status()['reason'], idle_status)
             assert idle_status()['eligible'] is False, idle_status()
+            stays = rpc.call('restart_agent', {'id': agent()['id']}, timeout=90)
+            assert stays.get('rejected') is True and 'background' in stays['reason'], stays
             (project / 'owned-go').touch()
             wait(lambda: idle_status()['eligible'], lambda: f'{idle_status()}\n{now()}')
             ended = rpc.call('close_idle_agent', {'id': agent()['id'], 'activity_key': idle_status()['activity_key']})
