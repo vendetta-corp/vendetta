@@ -668,6 +668,8 @@ mod tests {
             agent: Some("Review the diff".into()),
             terminal: true,
             call: None,
+            always: None,
+            words: false,
         };
         assert!(approval().validate().is_ok());
         for agent in ["", "two\nlines"] {
