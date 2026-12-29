@@ -154,4 +154,84 @@ final class WritingPacerTests: XCTestCase {
         print("IOS_MARKDOWN_20K_MS", String(format: "%.2f", median), "all:", times.map { String(format: "%.2f", $0) })
         XCTAssertLessThan(median, 16.0, "20,000-char rich Markdown streaming update must fit within a 60 Hz frame")
     }
+
+    /// Flattens a `ChatBubble.Part` into a comparable structural summary (kind, text, nesting).
+    private func describePart(_ part: ChatBubble.Part) -> String {
+        switch part {
+        case .kicker(let s, _): return "kicker:\(s.string)"
+        case .text(let s, _): return "text:\(s.string)"
+        case .lines(let s, let n): return "lines(\(n)):\(s.string)"
+        case .tools(let list): return "tools:\(list.map(\.string))"
+        case .code(let lang, _, let raw): return "code(\(lang.string)):\(raw)"
+        case .table(let rows): return "table:\(rows.map { $0.map(\.string) })"
+        case .changes(let c): return "changes:\(c.map { $0.text.string })"
+        case .plan(let p): return "plan:\(p.count)"
+        case .rule: return "rule"
+        case .more(let t, let e): return "more(\(e)):\(t)"
+        case .nested(let inner, let nest):
+            return "nested(left=\(Int(nest.left)),markers=\(nest.markers.map(\.text.string)),bars=\(nest.bars.count)):\(describePart(inner))"
+        }
+    }
+
+    func testSplitStreamingMatchesWholeMarkdownForEveryCut() throws {
+        // Rich text with a >1 KB intro so splitStreaming activates, followed by a loose list with
+        // multi-paragraph items and nested items, a multi-paragraph quote, a fenced code block,
+        // a table, and a reference link definition at the end.
+        let intro = String(repeating: "Intro paragraph with **bold** and `code` to exceed the split threshold. ", count: 16)
+        let rich = """
+        \(intro)
+
+        ## Loose list with nested paragraphs
+
+        1. First item paragraph one.
+
+           Indented continuation paragraph of item one.
+
+           - Nested bullet inside item one.
+
+        2. Second item after a blank line.
+
+        > First paragraph of a quote.
+        >
+        > Second paragraph of the same quote.
+
+        ```swift
+        let x = 1
+
+        let y = 2
+        ```
+
+        | Name | Note |
+        | --- | --- |
+        | **a** | `b` |
+
+        See [the reference][ref] below.
+
+        [ref]: https://example.com/ref
+        """
+
+        let bytes = Array(rich.utf8)
+        // Test cuts every 17 bytes across the whole document, plus the full document.
+        var cuts = Array(stride(from: 1050, to: bytes.count, by: 17))
+        cuts.append(bytes.count)
+
+        var splitCount = 0
+        for cut in cuts {
+            var end = cut
+            while end < bytes.count && (bytes[end] & 0xC0) == 0x80 { end += 1 }
+            let slice = String(decoding: bytes[..<end], as: UTF8.self)
+            if ChatBubble.splitStreaming(slice) != nil { splitCount += 1 }
+            let row = try bubbleRow(id: "written~eq", text: slice, writing: true, settled: 0)
+            let whole = ChatBubble.content(row, caching: true).parts.filter {
+                if case .more = $0 { return false }
+                return true
+            }.map(describePart)
+            let streamed = ChatBubble.content(row, caching: false).parts.filter {
+                if case .more = $0 { return false }
+                return true
+            }.map(describePart)
+            XCTAssertEqual(streamed, whole, "splitStreaming diverged from whole Markdown at byte \(end)")
+        }
+        XCTAssertGreaterThan(splitCount, 10, "expected splitStreaming to exercise the incremental split path")
+    }
 }

@@ -978,11 +978,25 @@ pub fn list_read_all(json: &str) -> Vec<String> {
     crate::chat_list::read_all(&input.list, &everyone)
 }
 
+/// Open code-fence state at the end of `prefix` (`0` = outside fence).
+#[wasm_bindgen(js_name = paceFenceState)]
+pub fn pace_fence_state(prefix: &str) -> u8 {
+    crate::pace::fence_state(prefix)
+}
+
 /// How many UTF-16 code units of the unshown `tail` of a reply being written
-/// to reveal now, given `dt_ms` since the last advance and whether the reply
-/// is `finishing` (`pace::advance_tail`). Always on a grapheme boundary.
+/// to reveal now, given the current line's shown `line_prefix`, open `fence`
+/// state, `dt_ms` since the last advance, and whether the reply is `finishing`.
+/// Returns `[deltaUtf16, nextFence]`.
 #[wasm_bindgen(js_name = paceAdvance)]
-pub fn pace_advance(tail: &str, dt_ms: f64, finishing: bool) -> u32 {
-    let bytes = crate::pace::advance_tail(tail, dt_ms, finishing);
-    tail[..bytes].encode_utf16().count() as u32
+pub fn pace_advance(
+    line_prefix: &str,
+    tail: &str,
+    fence: u8,
+    dt_ms: f64,
+    finishing: bool,
+) -> Vec<u32> {
+    let step = crate::pace::advance_with_context(line_prefix, tail, fence, dt_ms, finishing);
+    let utf16 = tail[..step.delta].encode_utf16().count() as u32;
+    vec![utf16, step.fence as u32]
 }

@@ -105,7 +105,9 @@ test("replays the written fixture: grows, becomes its row, taken back, inert whi
       await waitFor(() => {
         const el = main().querySelector(`[data-message="${d.id}"]`) as HTMLElement;
         expect(el).toBeTruthy();
-        expect(el.textContent).toContain(d.text);
+        // Short unclosed `**it` at the end is held back by the kit's pace so raw `**` never flickers.
+        const shownText = d.text === "Fixed: **it" ? "Fixed:" : d.text;
+        expect(el.textContent).toContain(shownText);
         if (d.writing) {
           expect(el.querySelector(".message__actions")).toBeNull();
         } else {
@@ -120,10 +122,11 @@ test("replays the written fixture: grows, becomes its row, taken back, inert whi
       }
     }
 
-    // Half-typed unclosed bold (`Fixed: **it`) stays literal text until closed (half_typed.rs).
+    // Half-typed unclosed bold (`Fixed: **it`) never flashes `<strong>` or raw `**`.
     if (step.draws.some((d) => d.text === "Fixed: **it")) {
       const el = main().querySelector(`[data-message="written~k.2"]`)!;
       expect(el.querySelector("strong")).toBeNull();
+      expect(el.textContent).not.toContain("**");
     }
 
     // Earlier rows before the last are never rendered again as the writing block grows.

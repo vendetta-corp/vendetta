@@ -2259,7 +2259,12 @@ RustBuffer uniffi_vendetta_kit_fn_func_overview_when(int64_t ms, int64_t now_ms,
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PACE_ADVANCE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PACE_ADVANCE
-uint32_t uniffi_vendetta_kit_fn_func_pace_advance(RustBuffer tail, double dt_ms, int8_t finishing, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_pace_advance(RustBuffer line_prefix, RustBuffer tail, uint8_t fence, double dt_ms, int8_t finishing, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PACE_FENCE_STATE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PACE_FENCE_STATE
+uint8_t uniffi_vendetta_kit_fn_func_pace_fence_state(RustBuffer prefix, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PAGE_LINK_NAME
@@ -4191,6 +4196,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_overview_when(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PACE_ADVANCE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PACE_ADVANCE
 uint16_t uniffi_vendetta_kit_checksum_func_pace_advance(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PACE_FENCE_STATE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PACE_FENCE_STATE
+uint16_t uniffi_vendetta_kit_checksum_func_pace_fence_state(void
     
 );
 #endif

@@ -741,10 +741,33 @@ pub fn placement_of_chat(places: String, chat: crate::placement::KitChatPlace) -
     crate::placement::place_of_chat(&places, &chat)
 }
 
-/// How many UTF-8 bytes of the unshown `tail` of a reply being written to
-/// reveal now, given `dt_ms` since the last advance and whether the reply is
-/// `finishing` (`pace::advance_tail`). Always on a grapheme boundary.
+/// Result of one streaming pace step (`pace::advance_with_context`).
+#[derive(uniffi::Record)]
+pub struct KitPaceStep {
+    pub delta: u32,
+    pub fence: u8,
+}
+
+/// Open code-fence state at the end of `prefix` (`0` = outside fence).
 #[uniffi::export]
-pub fn pace_advance(tail: String, dt_ms: f64, finishing: bool) -> u32 {
-    crate::pace::advance_tail(&tail, dt_ms, finishing) as u32
+pub fn pace_fence_state(prefix: String) -> u8 {
+    crate::pace::fence_state(&prefix)
+}
+
+/// How many UTF-8 bytes of the unshown `tail` of a reply being written to
+/// reveal now, given the current line's shown `line_prefix`, open `fence`
+/// state, `dt_ms` since the last advance, and whether the reply is `finishing`.
+#[uniffi::export]
+pub fn pace_advance(
+    line_prefix: String,
+    tail: String,
+    fence: u8,
+    dt_ms: f64,
+    finishing: bool,
+) -> KitPaceStep {
+    let step = crate::pace::advance_with_context(&line_prefix, &tail, fence, dt_ms, finishing);
+    KitPaceStep {
+        delta: step.delta as u32,
+        fence: step.fence,
+    }
 }

@@ -11,12 +11,13 @@ final class WritingPacer {
     struct Track {
         var held: String
         var shownBytes: Int
+        var fence: UInt8
         var finishing: Bool
         var lastAdvance: CFTimeInterval
     }
 
-    /// Clamp a single hitched frame's dt (~2 frames at 60 Hz) so it never dumps a burst at once.
-    private static let maxFrameMs: Double = 34.0
+    /// Clamp a single hitched frame's dt (~1 frame at 60 Hz) so it never dumps a large jump at once.
+    private static let maxFrameMs: Double = 20.0
 
     var onTick: (([String]) -> Void)?
     var reduceMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
@@ -60,7 +61,7 @@ final class WritingPacer {
 
         if row.message.writing {
             if instant {
-                tracks[id] = Track(held: full, shownBytes: fullCount, finishing: row.message.writingDone, lastAdvance: 0)
+                tracks[id] = Track(held: full, shownBytes: fullCount, fence: 0, finishing: row.message.writingDone, lastAdvance: 0)
                 stopIfIdle()
                 return (row, true)
             }
@@ -68,6 +69,7 @@ final class WritingPacer {
                 if track.held != full {
                     if track.shownBytes > fullCount || !full.utf8.starts(with: track.held.utf8.prefix(track.shownBytes)) {
                         track.shownBytes = Self.commonPrefixBytes(track.held, full, limit: track.shownBytes)
+                        track.fence = Self.fenceBeforeLine(of: full, bytes: track.shownBytes)
                     }
                     track.held = full
                 }
@@ -75,7 +77,8 @@ final class WritingPacer {
                 tracks[id] = track
             } else {
                 let settled = min(Int(row.message.writingSettled), fullCount)
-                tracks[id] = Track(held: full, shownBytes: settled, finishing: row.message.writingDone, lastAdvance: 0)
+                let fence = Self.fenceBeforeLine(of: full, bytes: settled)
+                tracks[id] = Track(held: full, shownBytes: settled, fence: fence, finishing: row.message.writingDone, lastAdvance: 0)
             }
             ensureRunning()
             return (pacedRow(row, id: id), true)
@@ -87,6 +90,7 @@ final class WritingPacer {
             if track.held != full {
                 if track.shownBytes > fullCount || !full.utf8.starts(with: track.held.utf8.prefix(track.shownBytes)) {
                     track.shownBytes = Self.commonPrefixBytes(track.held, full, limit: track.shownBytes)
+                    track.fence = Self.fenceBeforeLine(of: full, bytes: track.shownBytes)
                 }
                 track.held = full
             }
@@ -142,10 +146,13 @@ final class WritingPacer {
                 continue
             }
             let dtMs = track.lastAdvance > 0 ? min((timestamp - track.lastAdvance) * 1000.0, Self.maxFrameMs) : 16.67
-            let tail = String(decoding: track.held.utf8.dropFirst(track.shownBytes), as: UTF8.self)
-            let delta = Int(VendettaKit.paceAdvance(tail: tail, dtMs: dtMs, finishing: track.finishing))
+            let (linePrefix, tail) = Self.linePrefixAndTail(of: track.held, atBytes: track.shownBytes)
+            let step = VendettaKit.paceAdvance(
+                linePrefix: linePrefix, tail: tail, fence: track.fence, dtMs: dtMs, finishing: track.finishing)
+            let delta = Int(step.delta)
             if delta > 0 {
                 track.shownBytes = min(fullCount, track.shownBytes + delta)
+                track.fence = step.fence
                 track.lastAdvance = timestamp
                 advanced.append(id)
             }
@@ -213,6 +220,39 @@ final class WritingPacer {
 
     private func stopIfIdle() {
         if !hasBehind() { stop() }
+    }
+
+    private static func lineStartOffset(in text: String, bytes: Int) -> Int {
+        guard bytes > 0 else { return 0 }
+        let utf8 = text.utf8
+        let end = utf8.index(utf8.startIndex, offsetBy: min(bytes, utf8.count))
+        var idx = end
+        while idx > utf8.startIndex {
+            let prev = utf8.index(before: idx)
+            if utf8[prev] == 10 { // '\n'
+                return utf8.distance(from: utf8.startIndex, to: idx)
+            }
+            idx = prev
+        }
+        return 0
+    }
+
+    private static func fenceBeforeLine(of text: String, bytes: Int) -> UInt8 {
+        let start = lineStartOffset(in: text, bytes: bytes)
+        guard start > 0 else { return 0 }
+        let before = String(decoding: text.utf8.prefix(start), as: UTF8.self)
+        return VendettaKit.paceFenceState(prefix: before)
+    }
+
+    private static func linePrefixAndTail(of text: String, atBytes bytes: Int) -> (String, String) {
+        let utf8 = text.utf8
+        let clamped = min(bytes, utf8.count)
+        let lineStart = lineStartOffset(in: text, bytes: clamped)
+        let startIdx = utf8.index(utf8.startIndex, offsetBy: lineStart)
+        let curIdx = utf8.index(utf8.startIndex, offsetBy: clamped)
+        let linePrefix = String(decoding: utf8[startIdx..<curIdx], as: UTF8.self)
+        let tail = String(decoding: utf8[curIdx...], as: UTF8.self)
+        return (linePrefix, tail)
     }
 
     private static func commonPrefixBytes(_ a: String, _ b: String, limit: Int) -> Int {

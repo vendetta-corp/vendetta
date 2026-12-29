@@ -238,10 +238,43 @@ enum ChatBubble {
     }
     private static var lastStreaming: StreamingPrefix?
 
-    /// Splits `text` at the last blank-line boundary (`\n\n`) outside any open code fence.
-    /// Returns nil when `text` is short or has no safe top-level split point.
-    private static func splitStreaming(_ text: String) -> (prefix: String, tail: String)? {
-        guard text.utf8.count > 1024 else { return nil }
+    /// True if `line` (at column 0, without trailing `\n`) starts a list item, quote, or link definition.
+    private static func continuesBlockOrDefinesLink(_ line: Substring) -> Bool {
+        let utf8 = line.utf8
+        guard let first = utf8.first else { return false }
+        // Indented line (continuation paragraph, nested list, indented code).
+        if first == 32 || first == 9 { return true }
+        // Quote (`>`).
+        if first == 62 { return true }
+        // Unordered list (`- `, `* `, `+ ` or bare marker at end).
+        if first == 45 || first == 42 || first == 43 {
+            let next = utf8.dropFirst().first
+            if next == nil || next == 32 || next == 9 || next == 13 { return true }
+        }
+        // Ordered list (`\d+[.)] `).
+        if first >= 48 && first <= 57 {
+            let afterDigits = utf8.drop { $0 >= 48 && $0 <= 57 }
+            if let punct = afterDigits.first, punct == 46 || punct == 41 {
+                let next = afterDigits.dropFirst().first
+                if next == nil || next == 32 || next == 9 || next == 13 { return true }
+            }
+        }
+        // Link reference definition (`[label]: ...`).
+        if isLinkDefinition(line) { return true }
+        return false
+    }
+
+    private static func isLinkDefinition(_ line: Substring) -> Bool {
+        let trimmed = line.drop { $0 == " " || $0 == "\t" }
+        guard trimmed.first == "[" else { return false }
+        return trimmed.contains("]:")
+    }
+
+    /// Splits `text` at the last safe blank-line boundary (`\n\n`) outside any open code fence,
+    /// where the next line starts at column 0 and is neither a list item, a quote, nor a link
+    /// definition (and no link definition appears after the split).
+    static func splitStreaming(_ text: String, minBytes: Int = 1024) -> (prefix: String, tail: String)? {
+        guard text.utf8.count > minBytes else { return nil }
         var fence: (char: UInt8, count: Int)?
         var splitIndex: String.Index?
         var idx = text.startIndex
@@ -263,14 +296,24 @@ enum ChatBubble {
             } else {
                 if firstByte == 96 || firstByte == 126 { // ` or ~
                     let run = trimmed.utf8.prefix(while: { $0 == firstByte }).count
-                    if run >= 3 { fence = (firstByte!, run) }
+                    if run >= 3 {
+                        if prevBlank && raw.utf8.first != 32 && raw.utf8.first != 9 {
+                            splitIndex = idx
+                        }
+                        fence = (firstByte!, run)
+                    }
                     prevBlank = false
                 } else {
                     let isBlank = trimmed.utf8.allSatisfy { $0 == 13 }
                     if isBlank {
                         prevBlank = true
                     } else {
-                        if prevBlank { splitIndex = idx }
+                        if isLinkDefinition(raw) {
+                            // A link definition can resolve references in earlier blocks: never split before it.
+                            splitIndex = nil
+                        } else if prevBlank && !continuesBlockOrDefinesLink(raw) {
+                            splitIndex = idx
+                        }
                         prevBlank = false
                     }
                 }

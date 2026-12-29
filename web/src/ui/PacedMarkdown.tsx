@@ -3,13 +3,13 @@
 // animation frame — never the store, the chat list, or earlier rows.
 import { useEffect, useRef, useState } from "react";
 import type { Message } from "../kit/models";
-import { paceAdvance } from "../kit/rust";
+import { paceAdvance, paceFenceState } from "../kit/rust";
 import { type LinkHandler, Markdown } from "./Markdown";
 
 /** Cap rAF steps near 60 Hz so 120 Hz screens don't double-parse Markdown. */
 const MIN_FRAME_MS = 14;
-/** Clamp a single hitched/throttled frame's dt (~2 frames at 60 Hz) so it never dumps a whole burst at once. */
-const MAX_FRAME_MS = 34;
+/** Clamp a single hitched/throttled frame's dt (~1 frame at 60 Hz) so it never dumps a large jump at once. */
+const MAX_FRAME_MS = 20;
 
 function reducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -54,6 +54,7 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
   const shownRef = useRef(shown);
   const heldRef = useRef(full);
   const finishingRef = useRef(finishing);
+  const fenceRef = useRef<number>(shown > 0 ? paceFenceState(full.slice(0, full.lastIndexOf("\n", shown - 1) + 1)) : 0);
   const lastAdvanceRef = useRef(0);
 
   // Clamp synchronously during render if the held text was shortened or rewritten before `shown`,
@@ -65,6 +66,8 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
     const prev = prevFullRef.current;
     if (effectiveShown > full.length || !full.startsWith(prev.slice(0, effectiveShown))) {
       effectiveShown = commonPrefix(prev, full, effectiveShown);
+      const lineStart = effectiveShown > 0 ? full.lastIndexOf("\n", effectiveShown - 1) + 1 : 0;
+      fenceRef.current = lineStart > 0 ? paceFenceState(full.slice(0, lineStart)) : 0;
     }
     if (isHidden()) effectiveShown = full.length;
   }
@@ -131,10 +134,18 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
         raf = requestAnimationFrame(tick);
         return;
       }
-      const delta = paceAdvance(held.slice(cur), Math.min(dt, MAX_FRAME_MS), finishingRef.current);
+      const lineStart = cur > 0 ? held.lastIndexOf("\n", cur - 1) + 1 : 0;
+      const [delta, nextFence] = paceAdvance(
+        held.slice(lineStart, cur),
+        held.slice(cur),
+        fenceRef.current,
+        Math.min(dt, MAX_FRAME_MS),
+        finishingRef.current,
+      );
       if (delta > 0) {
         const next = Math.min(held.length, cur + delta);
         shownRef.current = next;
+        fenceRef.current = nextFence;
         lastAdvanceRef.current = now;
         setShown(next);
         if (next < held.length) raf = requestAnimationFrame(tick);
