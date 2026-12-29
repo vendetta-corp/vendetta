@@ -3,6 +3,13 @@
 //! told from the lines Claude writes. Claude itself holds both pipes open too, so it outlives its
 //! keeper. Each line from Claude goes through [`Keeper::heard`] to every part, and each command of
 //! the worker's through [`Keeper::asked`] to the one that carries it out.
+//!
+//! A keeper may end at any moment, and another takes over its Claude ([`Keeper::over`]). Each part
+//! has three functions for that: `noted` gives what Claude would not say again, kept in a file
+//! before anything goes to Claude (ids and states, never anyone's words); `restore` takes it back
+//! before the first line is heard; `rejoined` gets Claude's answer to the first request, which
+//! names its state, its commands and its work. What Claude still waits on is asked again after
+//! that, through [`Keeper::requested`], as if it had just come.
 
 mod adopt;
 mod asks;
@@ -86,6 +93,8 @@ struct Keeper {
     desk: Desk,
     /// The first request, until Claude answers it.
     opening: Option<String>,
+    /// Claude ran before this keeper, which has not heard from it yet.
+    joining: bool,
     /// Why this Claude cannot be kept, once known.
     unfit: Option<String>,
     asks: asks::Asks,
@@ -109,6 +118,7 @@ impl Keeper {
         Ok(Self {
             desk,
             opening,
+            joining: false,
             unfit: None,
             asks: Default::default(),
             turns: turns::Turns::new(before),
@@ -116,6 +126,50 @@ impl Keeper {
             hooks: Default::default(),
             live: Default::default(),
         })
+    }
+
+    /// The next keeper of a Claude that runs, by what the one before it `noted`.
+    fn over(host: Host, before: HashSet<u128>, noted: &Value) -> Result<Self> {
+        let mut keeper = Self::new(host, before)?;
+        keeper.joining = true;
+        let desk = &mut keeper.desk;
+        keeper.asks.restore(desk, &noted["asks"]);
+        keeper.turns.restore(desk, &noted["turns"]);
+        keeper.work.restore(desk, &noted["work"]);
+        keeper.hooks.restore(desk, &noted["hooks"]);
+        keeper.live.restore(desk, &noted["live"]);
+        Ok(keeper)
+    }
+
+    /// What the next keeper gets.
+    fn noted(&self) -> Value {
+        json!({
+            "asks": self.asks.noted(),
+            "turns": self.turns.noted(),
+            "work": self.work.noted(),
+            "hooks": self.hooks.noted(),
+            "live": self.live.noted(),
+        })
+    }
+
+    /// Claude answered this keeper, its second or a later one, with `line`.
+    fn rejoin(&mut self, line: &Value) {
+        let (desk, claude) = (&mut self.desk, &line["response"]["response"]);
+        desk.running = claude["session_state"] != "idle";
+        if desk.running {
+            let turn = desk.host.observed.as_ref().and_then(|was| was.turn.clone());
+            let snapshot = desk.snapshot();
+            snapshot.turn = snapshot.turn.take().or(turn);
+        }
+        self.asks.rejoined(desk, claude);
+        self.turns.rejoined(desk, claude);
+        self.work.rejoined(desk, claude);
+        self.hooks.rejoined(desk, claude);
+        self.live.rejoined(desk, claude);
+        let open = line["response"]["pending_permission_requests"].as_array();
+        for request in open.into_iter().flatten() {
+            self.requested(request);
+        }
     }
 
     /// A line from Claude. One nobody here knows is passed over.
@@ -132,10 +186,14 @@ impl Keeper {
                     snapshot.keeps_ids = true;
                     snapshot.can_submit = true;
                     self.turns.opened(response);
+                    if std::mem::take(&mut self.joining) {
+                        self.rejoin(line);
+                    }
                 }
                 Err(why) => self.unfit = Some(why),
             }
         }
+        let desk = &mut self.desk;
         self.asks.heard(desk, line);
         self.turns.heard(desk, line);
         self.work.heard(desk, line);

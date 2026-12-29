@@ -439,3 +439,97 @@ fn a_message_of_an_earlier_process_is_not_given_again() {
     assert!(keeper.desk.out.is_empty());
     assert!(answered(worker).unwrap().contains("\"read\""));
 }
+
+/// The keeper after `was`, which ended with nothing said: Claude answered it with `state` and `open`.
+fn next(
+    was: &Keeper,
+    before: HashSet<u128>,
+    state: &str,
+    open: Value,
+) -> (Keeper, tempfile::TempDir) {
+    let folder = tempfile::tempdir().unwrap();
+    let was_of = &was.desk.host.identity;
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: was_of.pid,
+        process_start: was_of.process_start.clone(),
+        session_id: was_of.session_id.clone(),
+    };
+    let host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    let mut keeper = Keeper::over(host, before, &was.noted()).unwrap();
+    let id = keeper.desk.out[0]["request_id"].clone();
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": id, "pending_permission_requests": open,
+        "response": {"claude_code_version": "2.1.358", "commands": [], "session_state": state}}}),
+    );
+    keeper.desk.out.clear();
+    (keeper, folder)
+}
+
+#[test]
+fn the_next_keeper_shows_an_open_prompt_again_and_answers_it() {
+    let (mut was, _folder) = keeper();
+    runs(&mut was, "running");
+    hears(&mut was, ASKS);
+    let asks: Value = serde_json::from_str(ASKS).unwrap();
+    let (mut keeper, _folder) = next(&was, Default::default(), "requires_action", json!([asks]));
+    assert_eq!(state(&keeper), State::Approval);
+    let approval = |keeper: &Keeper| {
+        let snapshot = keeper.desk.host.snapshot.as_ref().unwrap();
+        let [open] = &snapshot.approvals[..] else {
+            panic!("one prompt")
+        };
+        open.id.clone()
+    };
+    assert_eq!(approval(&keeper), approval(&was));
+    // Said twice, it is one.
+    keeper.heard(&asks);
+    let id = approval(&keeper);
+    let _worker = ask(
+        &mut keeper,
+        json!({"op": "approve", "approval_id": id, "allow": true}),
+    );
+    let [answer] = &keeper.desk.out[..] else {
+        panic!("one answer")
+    };
+    assert_eq!(answer["response"]["request_id"], asks["request_id"]);
+    assert_eq!(state(&keeper), State::Running);
+}
+
+#[test]
+fn the_next_keeper_knows_what_became_of_a_message() {
+    let fate = |keeper: &mut Keeper| {
+        let again = submit(keeper, "hello");
+        (answered(again), keeper.desk.out.len())
+    };
+    let given = |sure: bool| {
+        let (mut was, folder) = keeper();
+        runs(&mut was, "running");
+        let worker = submit(&mut was, "hello");
+        if sure {
+            lifecycle(&mut was, "queued");
+        }
+        drop((worker, folder));
+        was
+    };
+    // It has it, and has not read it.
+    let (mut keeper, _folder) = next(&given(true), Default::default(), "running", json!([]));
+    let (said, sent) = fate(&mut keeper);
+    assert!(said.unwrap().contains("waiting") && sent == 0);
+    lifecycle(&mut keeper, "started");
+    assert!(fate(&mut keeper).0.unwrap().contains("read"));
+    // At rest, it read it.
+    let (mut keeper, _folder) = next(&given(true), Default::default(), "idle", json!([]));
+    assert!(fate(&mut keeper).0.unwrap().contains("read"));
+    // Claude never said it has it: given again, under the same id.
+    let (mut keeper, _folder) = next(&given(false), Default::default(), "running", json!([]));
+    let (said, sent) = fate(&mut keeper);
+    assert!(said.is_none() && sent == 1);
+    assert_eq!(keeper.desk.out[0]["uuid"], UUID);
+    // Unless its transcript has it.
+    let before = HashSet::from([u128::from_str_radix(MESSAGE, 16).unwrap()]);
+    let (mut keeper, _folder) = next(&given(false), before, "running", json!([]));
+    let (said, sent) = fate(&mut keeper);
+    assert!(said.unwrap().contains("read") && sent == 0);
+}
