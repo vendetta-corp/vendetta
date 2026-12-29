@@ -1,7 +1,7 @@
 ---
 title: "Workflows"
 description: "A workflow is a folder in a git repository holding instructions for your agents by role, and settings for teams."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -47,10 +47,12 @@ description = "Reviews each change on its own"
 base = "member"           # also reads the member text
 instructions = "reviewer.md"
 harness = "codex"         # what an agent in this role runs on
+# headless = true         # start headless (without a terminal) or false for regular (in a terminal)
 codex = { effort = "high" }
 
 [team]                    # what a manager's new agents run on, unless it names them
 harness = "claude"
+# headless = true         # start team agents headless (without a terminal) by default
 claude = { model = "opus", effort = "medium" }
 
 [manager]
@@ -61,7 +63,7 @@ sub_managers = true       # whether a manager may start sub-managers
 
 An agent takes a named role at its create: `vendetta agent create --role reviewer`, or
 `role` in `create_agent`. It reads the role's text after its base role's, and starts on the
-role's harness, model, and effort unless the create names them. Each file is plain text, at most 16 KiB; a workflow at most 64 KiB. `vendetta workflow new
+role's harness, model, effort, and `headless` setting unless the create names them. Each file is plain text, at most 16 KiB; a workflow at most 64 KiB. `vendetta workflow new
 DIR NAME` starts one; `vendetta workflow check DIR` checks it.
 
 ## Agents and schedules
@@ -110,8 +112,10 @@ body = true
 
 ## How agents get it
 
-Claude, omp, and OpenCode sessions read their workflows in their system prompt, read again
-at most every 30 seconds, so a change or a new role applies to the next turn. A Codex agent
+Claude (in a terminal), omp, and OpenCode sessions read their workflows in their system
+prompt, read again at most every 30 seconds, so a change or a new role applies to the next
+turn. A headless Claude gets them at start in its system prompt; when they or its role change,
+they go once ahead of its next prompt. A Codex agent
 Vendetta starts or resumes gets them as its developer instructions, which outlast
 compaction; past 8 KiB, or when its role changes, they go once ahead of its next prompt or
 brief. Other harnesses get them once, ahead of the first prompt Vendetta sends. A harness's

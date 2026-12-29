@@ -406,7 +406,7 @@ impl Model {
         };
         if (link == Link::Online) != self.online() {
             changed.log = self.log_link(link == Link::Online);
-            changed.merge(self.live_link());
+            changed.merge(self.live_link(link == Link::Online));
         }
         if link != Link::Online && self.link == Link::Online {
             // Sends the old connection carried hear nothing more: each goes again on the next.
@@ -507,6 +507,18 @@ impl Model {
     }
 
     fn frame(&mut self, frame: &Value) -> Changed {
+        if frame["type"] == "reply_text" {
+            self.chat.apply(frame);
+            let changes = self.chat.take_changes();
+            let open = self
+                .open
+                .as_deref()
+                .is_some_and(|open| changes.messages.contains_key(open));
+            return Changed {
+                open,
+                ..Changed::default()
+            };
+        }
         // The plugins' contributions and their actions' replies are the
         // app's, not the chat engine's.
         if matches!(frame["type"].as_str(), Some("ui" | "ui_action_result")) {

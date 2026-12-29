@@ -175,6 +175,8 @@ function handle(ws: any, frame: J) {
     case "live_diffs":
       ws.data.liveDiffs = frame.on !== false;
       return;
+    case "live_text":
+      return;
     case "tool_detail":
       return handleToolDetail(ws, frame);
     case "tasks":

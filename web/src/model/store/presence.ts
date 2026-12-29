@@ -187,6 +187,26 @@ export class PresenceSlice {
     this.sendFrame(frame);
   }
 
+  /** Asks for a logged chat's reply as it is written while it is shown and this tab is visible. */
+  showLiveText(this: AppStore, topic: string): () => void {
+    this.liveTextTopic = topic;
+    this.syncLiveText();
+    return () => {
+      if (this.liveTextTopic !== topic) return;
+      this.liveTextTopic = undefined;
+      this.syncLiveText();
+    };
+  }
+
+  /** Sends `live_text` when which logged chat this visible tab shows changed on this connection. */
+  syncLiveText(this: AppStore) {
+    const topic = this.isOnline && document.visibilityState !== "hidden" && this.liveTextTopic && this.logOf(this.liveTextTopic) ? this.liveTextTopic : undefined;
+    if (topic === this.liveTextSent) return;
+    const frame = chat.liveTextFrame(this.state, topic);
+    if (!frame) return;
+    if (this.sendFrame(frame)) this.liveTextSent = topic;
+  }
+
   /** The chat presence names; null, the root chat, and none, a screen of chats, hold back every push. */
   presenceTopic(this: AppStore): string | null | undefined {
     if (this.route.kind === "topic") return this.route.topic ?? null;

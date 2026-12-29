@@ -1082,7 +1082,13 @@ impl Router {
     /// Tells the chat of an approval only the agent's terminal answers.
     pub(super) fn tell_approval(&mut self, agent: &Agent, destination: &Destination) -> Result<()> {
         let again = self.asking(Ask::Approval, destination, "")?;
-        let text = marked(status(AgentState::Approval), again);
+        let text = match agent.headless {
+            true => {
+                "Agent needs approval. Answer it in the Vendetta app; messaging cannot approve or bypass it."
+            }
+            false => status(AgentState::Approval),
+        };
+        let text = marked(text, again);
         if self.approval_send(agent, |router| router.tell(destination, &text))? {
             self.seen(Ask::Approval, destination, "")?;
         }
@@ -1105,7 +1111,11 @@ impl Router {
         let last = parts.last_mut().context("Approval has no visible text")?;
         last.payload["approval"] = serde_json::to_value(open.card())?;
         last.payload["call"] = json!(open.call);
+        last.payload["deny_words"] = json!(open.words && !open.terminal);
         if !open.terminal {
+            if let Some(says) = &open.always {
+                last.payload["always"] = json!({"says": says, "data": format!("a:{token}:always")});
+            }
             // A plan's own names: what presses Allow beside a line of a call
             // never approves a plan that isn't shown there.
             let [(allow, allows), (deny, denies)] = match open.plan {
@@ -1296,8 +1306,9 @@ impl Router {
     pub(super) fn approval_callback(&mut self, update: &Incoming) -> Result<()> {
         let callback = update.callback.as_ref().context("Missing approval press")?;
         let fields: Vec<&str> = callback.data.split(':').collect();
+        let always = fields.last() == Some(&"always");
         let (allow, plan) = match fields.as_slice() {
-            ["a", _, "allow"] => (true, false),
+            ["a", _, "allow" | "always"] => (true, false),
             ["a", _, "deny"] => (false, false),
             ["a", _, "approve"] => (true, true),
             ["a", _, "reject"] => (false, true),
@@ -1307,8 +1318,8 @@ impl Router {
             }
         };
         let words = update.secret_value.as_ref().map(|words| words.expose());
-        if words.is_some() && (allow || !plan) {
-            self.callback_refusal(update, "Words go only with Reject. Nothing was sent.");
+        if words.is_some() && allow {
+            self.callback_refusal(update, "Words go only with a refusal. Nothing was sent.");
             return Ok(());
         }
         let token = fields[1];
@@ -1370,6 +1381,9 @@ impl Router {
         if let Some(words) = words {
             asked["words"] = json!(words);
         }
+        if always {
+            asked["always"] = json!(true);
+        }
         let answer = self.call("answer_agent_approval", asked);
         // Refused before it reached the agent: the card is as open as it was.
         if let Err(error) = &answer
@@ -1414,6 +1428,7 @@ impl Router {
                     match (plan, allow) {
                         (true, true) => "Approved",
                         (true, false) => "Rejected",
+                        (false, true) if always => "Always allowed",
                         (false, true) => "Allowed",
                         (false, false) => "Denied",
                     },

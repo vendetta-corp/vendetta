@@ -160,6 +160,16 @@ pub enum ApprovalDecision {
     Closed,
 }
 
+/// What Always allow does on a permission dialog that offers it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AlwaysAllow {
+    /// What is allowed from then on, and where that is saved: shown with it.
+    pub says: String,
+    /// What its press sends.
+    pub data: String,
+}
+
 /// A provider's permission dialog, on the message holding its Allow and
 /// Deny buttons: the call it asks about, and how it ended.
 #[typeshare]

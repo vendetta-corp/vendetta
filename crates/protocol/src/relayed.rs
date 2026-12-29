@@ -116,6 +116,13 @@ pub struct Approval {
     /// Only the agent's terminal can answer it: `answer_agent_approval` refuses.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal: bool,
+    /// The rules its harness offers to save with an Allow, in words: what they allow from then on,
+    /// and where they are kept. Absent where it offers none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<String>,
+    /// Its Deny takes the owner's words, as a plan's does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words: bool,
     /// The key of the call that asks, as its tool line has it: a subagent's too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<String>,
@@ -129,6 +136,8 @@ pub const MAX_APPROVAL_ARGUMENTS: usize = 32;
 pub const MAX_APPROVAL_BYTES: usize = DETAIL_INPUT_BYTES;
 /// Bytes a [plan](Approval::plan) takes at most.
 pub const MAX_PLAN_BYTES: usize = 48 * 1024;
+/// Characters of [`Approval::always`], at most.
+pub const MAX_ALWAYS: usize = 600;
 /// Characters of the owner's words for why they reject one, at most.
 pub const MAX_PLAN_WORDS: usize = 4000;
 
@@ -189,6 +198,12 @@ impl Approval {
                 .as_deref()
                 .is_none_or(|reason| line(reason, 300)),
             "Invalid approval reason"
+        );
+        ensure!(
+            self.always
+                .as_deref()
+                .is_none_or(|always| !always.is_empty() && line(always, MAX_ALWAYS)),
+            "Invalid approval rule"
         );
         ensure!(
             self.agent

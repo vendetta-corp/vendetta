@@ -13,6 +13,7 @@
 
 mod adopt;
 mod asks;
+mod forms;
 mod hooks;
 mod live;
 mod pipes;
@@ -101,7 +102,7 @@ struct Keeper {
     joining: bool,
     /// Why this Claude cannot be kept, once known.
     unfit: Option<String>,
-    asks: asks::Asks,
+    asks: asks::Asked,
     turns: turns::Turns,
     work: work::Work,
     hooks: hooks::Hooks,
@@ -110,15 +111,16 @@ struct Keeper {
 
 impl Keeper {
     /// `before`: the ids the conversation has from before this process.
-    fn new(host: Host, before: HashSet<u128>) -> Result<Self> {
+    /// `workflows`: the workflows text for this session at start (`None` on rejoin).
+    fn new(host: Host, before: HashSet<u128>, workflows: Option<&str>) -> Result<Self> {
         let mut desk = Desk {
             host,
             out: Vec::new(),
             running: false,
         };
         // One with nothing in it yet, so that nothing is supposed of it.
-        desk.snapshot();
-        let opening = Some(desk.ask(json!({"subtype": "initialize"}))?);
+        desk.snapshot().live = true;
+        let opening = Some(desk.ask(hooks::initialize(workflows))?);
         Ok(Self {
             desk,
             opening,
@@ -134,7 +136,7 @@ impl Keeper {
 
     /// The next keeper of a Claude that runs, by what the one before it `noted`.
     fn over(host: Host, before: HashSet<u128>, noted: &Value) -> Result<Self> {
-        let mut keeper = Self::new(host, before)?;
+        let mut keeper = Self::new(host, before, None)?;
         keeper.joining = true;
         let desk = &mut keeper.desk;
         keeper.asks.restore(desk, &noted["asks"]);
@@ -176,8 +178,13 @@ impl Keeper {
         }
     }
 
-    /// A line from Claude. One nobody here knows is passed over.
-    fn heard(&mut self, line: &Value) {
+    /// A line from Claude. One nobody here knows is passed over. Returns whether the keeper's
+    /// state or note may have changed (`stream_event` is live text in memory alone).
+    fn heard(&mut self, line: &Value) -> bool {
+        if line["type"] == "stream_event" {
+            self.live.heard(&mut self.desk, line);
+            return false;
+        }
         let desk = &mut self.desk;
         if let Some(opened) = answer(line, self.opening.as_deref()) {
             self.opening = None;
@@ -189,7 +196,7 @@ impl Keeper {
                     let snapshot = desk.snapshot();
                     snapshot.keeps_ids = true;
                     snapshot.can_submit = true;
-                    self.turns.opened(response);
+                    self.turns.opened(desk, response);
                     if std::mem::take(&mut self.joining) {
                         self.rejoin(line);
                     } else {
@@ -200,7 +207,9 @@ impl Keeper {
             }
         }
         let desk = &mut self.desk;
-        self.asks.heard(desk, line);
+        if let Some(command) = self.asks.heard(desk, line) {
+            self.turns.planned(desk, &command);
+        }
         self.turns.heard(desk, line);
         self.work.heard(desk, line);
         self.hooks.heard(desk, line);
@@ -209,6 +218,7 @@ impl Keeper {
             self.requested(line);
         }
         self.settle();
+        true
     }
 
     /// Something Claude asks its host, which waits for the answer.
@@ -217,7 +227,12 @@ impl Keeper {
         let Some(id) = id.as_str() else { return };
         match request["subtype"].as_str().unwrap_or_default() {
             "can_use_tool" => self.asks.tool(&mut self.desk, id, request),
-            "elicitation" => self.asks.form(&mut self.desk, id),
+            "elicitation" => self.asks.form(&mut self.desk, id, request),
+            "hook_callback" => {
+                if self.hooks.callback(&mut self.desk, id, request) {
+                    self.live.sent_back(&mut self.desk);
+                }
+            }
             other => self
                 .desk
                 .out
@@ -231,14 +246,12 @@ impl Keeper {
     fn asked(&mut self, command: &Value) {
         let desk = &mut self.desk;
         match command["op"].as_str().unwrap_or_default() {
+            "submit" if !self.turns.had(command) && self.asks.plans(desk, command) => {}
             "submit" => self.turns.submit(desk, command),
-            "interrupt" if command["held"] != true => self.turns.interrupt(desk),
-            "interrupt" => desk.refuse(
-                "An agent without a terminal has no Send now yet. The message goes with its turn.",
-            ),
+            "interrupt" => self.turns.interrupt(desk, command),
             "approve" => self.asks.approve(desk, command),
-            // The worker says it is already with the agent, as it is.
-            "withdraw" => desk.host.finish(Settlement::Rejected, None, None),
+            "withdraw" => self.turns.withdraw(desk, command),
+            "answer" => self.asks.answer(desk, command),
             _ => desk.refuse("An agent without a terminal can't do this yet."),
         }
         self.settle();
@@ -249,12 +262,15 @@ impl Keeper {
         let desk = &mut self.desk;
         self.work.settle(desk);
         let (running, open) = (desk.running, self.opening.is_some());
+        let asks = self.asks.questions();
         // One it has and has not begun starts a turn at any moment.
         let goes_on = self.work.goes_on(desk) || self.turns.waits();
         let snapshot = desk.snapshot();
         snapshot.goes_on = goes_on;
         snapshot.state = if !snapshot.approvals.is_empty() {
             State::Approval
+        } else if asks {
+            State::Input
         } else if open {
             State::Unknown
         } else if running {
@@ -264,14 +280,17 @@ impl Keeper {
         };
     }
 
-    /// Hands on what the worker's socket took, and gives up what waited too long.
-    fn serve(&mut self, socket: &Socket) -> Result<()> {
+    /// Hands on what the worker's socket took, and gives up what waited too long. Returns whether
+    /// a command changed the keeper's state.
+    fn serve(&mut self, socket: &Socket) -> Result<bool> {
+        let mut changed = false;
         loop {
             if let Some(command) = self.desk.host.pending.as_mut().and_then(|pending| {
                 pending.dispatched |= pending.command.is_some();
                 pending.command.take()
             }) {
                 self.asked(&command);
+                changed = true;
             }
             match socket.listener.accept() {
                 Ok((stream, _)) => {
@@ -283,9 +302,13 @@ impl Keeper {
         }
         let waited = |pending: &super::wire::Pending| Instant::now() >= pending.deadline;
         if self.desk.host.pending.as_ref().is_some_and(waited) {
-            self.desk.host.expire();
+            if !self.turns.overdue(&mut self.desk) {
+                self.desk.host.expire();
+            }
+            changed = true;
         }
-        Ok(())
+        self.desk.host.settle_switch()?;
+        Ok(changed)
     }
 }
 
@@ -297,9 +320,13 @@ fn adopt(pid: u32) -> Result<()> {
         &noted.session.clone(),
         before,
         Some(&noted.parts),
+        None,
         &mut held,
     )
 }
+
+/// The most workflow text accepted on stdin at launch (1 MiB, matching the Mod).
+const MAX_INSTRUCTIONS: u64 = 1024 * 1024;
 
 /// Runs as the keeper of a new Claude: one line on stdout says it runs, `{pid, start}`; an error
 /// before that says why none does, and none runs then.
@@ -324,6 +351,17 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
     {
         return start::Launch::read(command)?.check();
     }
+    let (workflows, arguments) = match arguments {
+        [flag, rest @ ..] if flag == "--instructions-stdin" => {
+            use std::io::Read;
+            let mut text = String::new();
+            std::io::stdin()
+                .take(MAX_INSTRUCTIONS)
+                .read_to_string(&mut text)?;
+            (text, rest)
+        }
+        rest => (String::new(), rest),
+    };
     let launch = start::Launch::read(arguments)?;
     adopt::alone(&launch.session)?;
     let before = match launch.resumed {
@@ -339,7 +377,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
         }
     };
     let mut held = Held::started(claude, pipes);
-    let kept = keep(&launch.session, before, None, &mut held);
+    let kept = keep(&launch.session, before, None, Some(&workflows), &mut held);
     let ended = !held.told && !held.runs();
     // Before the error is told: with it, nothing runs.
     drop(held);
@@ -414,6 +452,7 @@ fn keep(
     session: &str,
     before: HashSet<u128>,
     noted: Option<&Value>,
+    workflows: Option<&str>,
     held: &mut Held,
 ) -> Result<()> {
     let (root, start) = (held.pid, held.start.clone());
@@ -454,15 +493,16 @@ fn keep(
     host.headless = true;
     let mut keeper = match noted {
         Some(noted) => Keeper::over(host, before, noted)?,
-        None => Keeper::new(host, before)?,
+        None => Keeper::new(host, before, workflows)?,
     };
     let mut prior = Some(prior);
     let first_answer = Instant::now() + FIRST_ANSWER;
     let mut tick = Instant::now();
     loop {
         let ended = !held.runs();
+        let mut changed = false;
         for line in held.pipes.read()? {
-            keeper.heard(&line);
+            changed |= keeper.heard(&line);
         }
         if ended {
             held.note(&keeper)?;
@@ -475,13 +515,17 @@ fn keep(
         if let Some(why) = keeper.unfit.take().filter(|_| !held.told) {
             bail!(why);
         }
-        keeper.serve(&socket)?;
-        if Instant::now() >= tick {
-            tick = Instant::now() + TICK;
+        changed |= keeper.serve(&socket)?;
+        let now = Instant::now();
+        keeper.desk.host.serve_reads(now);
+        let mut beat = false;
+        if now >= tick {
+            tick = now + TICK;
+            beat = true;
             if !vendetta_protocol_rt::process::suspended(root) {
-                keeper.desk.host.healthy = Some(Instant::now());
+                keeper.desk.host.healthy = Some(now);
             }
-            if keeper.desk.host.judge_servers(Instant::now()) {
+            if keeper.desk.host.judge_servers(now) {
                 keeper.settle();
             }
             let rests = held.pipes.rests() && keeper.desk.rests() && keeper.opening.is_none();
@@ -492,28 +536,38 @@ fn keep(
             }
         }
         // What the keeper before told stands until Claude answered this one.
-        if !keeper.joining || Instant::now() >= first_answer {
+        if (changed || beat || keeper.desk.host.written.is_none())
+            && (!keeper.joining || now >= first_answer)
+        {
             keeper.desk.host.persist()?;
             if let Some(prior) = prior.take() {
                 prune(&prior);
             }
         }
+        let outgoing = !keeper.desk.out.is_empty();
         for line in keeper.desk.out.drain(..) {
             held.pipes.say(&line)?;
         }
-        // Noted before Claude gets it. One it answered had no half line.
-        held.half = held.pipes.may_break() || held.half && keeper.opening.is_some();
-        held.note(&keeper)?;
+        if changed || outgoing || held.half || held.noted.is_empty() {
+            // Noted before Claude gets it. One it answered had no half line.
+            held.half = held.pipes.may_break() || held.half && keeper.opening.is_some();
+            held.note(&keeper)?;
+        }
         held.pipes.flush()?;
-        if !held.told && (keeper.opening.is_none() || Instant::now() >= first_answer) {
+        if !held.told && (keeper.opening.is_none() || now >= first_answer) {
             let mut starter = std::io::stdout();
             writeln!(starter, "{}", json!({"pid": root, "start": start}))?;
             starter.flush()?;
             held.told = true;
             start::let_go()?;
         }
-        let deadline = keeper.desk.host.pending.as_ref().map(|p| p.deadline);
-        held.pipes
-            .wait(&socket.listener, deadline.map_or(tick, |at| at.min(tick)))?;
+        let mut deadline = tick;
+        if let Some(pending) = &keeper.desk.host.pending {
+            deadline = deadline.min(pending.deadline);
+        }
+        if let Some(due) = keeper.desk.host.reads.due() {
+            deadline = deadline.min(due);
+        }
+        held.pipes.wait(&socket.listener, deadline)?;
     }
 }

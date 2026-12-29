@@ -562,6 +562,7 @@ impl App {
             guard: None,
             source: None,
             plugin: None,
+            headless: None,
             placement: None,
             id: String::new(),
             cron: Some("0 9 * * *".into()),

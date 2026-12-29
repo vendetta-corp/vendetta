@@ -190,6 +190,14 @@ export interface Answered {
 	items: AnsweredItem[];
 }
 
+/** What Always allow does on a permission dialog that offers it. */
+export interface AlwaysAllow {
+	/** What is allowed from then on, and where that is saved: shown with it. */
+	says: string;
+	/** What its press sends. */
+	data: string;
+}
+
 /** How the owner's answer to a permission dialog ended. */
 export type ApprovalDecision = "allowed" | "denied" | "closed";
 
@@ -653,6 +661,10 @@ export interface Message {
 	 * `call`. Absent where the harness names no call.
 	 */
 	call?: string;
+	/** The approval's Always allow, beside its buttons. */
+	always?: AlwaysAllow;
+	/** The approval's Deny takes the owner's words as its press's `value`, as a plan's Reject does. */
+	deny_words?: boolean;
 	/** The agent waits for a typed reply to this message. */
 	reply_prompt?: boolean;
 	reply_to?: string;
@@ -676,7 +688,7 @@ export interface Message {
 	transcript?: string;
 	/** The owner interrupted the agent's turn from the app after this message, the chat's newest then. */
 	interrupted?: boolean;
-	/** Read back from the agent's transcript: never unread, and a live copy wins. */
+	/** Read back from the agent's transcript: never unread. */
 	history?: boolean;
 	/**
 	 * A worker's note, such as an agent reloaded for new tools, or anything
@@ -693,15 +705,10 @@ export interface Message {
 	/** Web links in the text, in order and without repeats. */
 	links?: string[];
 	/**
-	 * Content keys: a history message sharing one with a live message is
-	 * the same message.
+	 * Content keys: what a message says and which files it brings, by which its row in the message
+	 * log is known.
 	 */
 	same?: string[];
-	/**
-	 * On a live message, the ID its transcript entry has as a history message, once the server
-	 * knows it: that entry's only live copy, whatever else shares its content keys.
-	 */
-	copy_of?: string;
 	/**
 	 * An agent's alert: clients play this sound when the message arrives
 	 * live, even with notifications muted.

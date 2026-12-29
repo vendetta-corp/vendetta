@@ -627,6 +627,22 @@ pub fn directory() -> Result<PathBuf> {
     Ok(state.join("vendetta/interactive"))
 }
 
+/// The `vendetta` skill line added to every root session's system prompt.
+/// Keep in step with `plugins/harness-claude/integrations/hooks/register.js`
+/// and `plugins/harness-omp/integrations/omp.ts`.
+pub const OWNER_NOTE: &str = "The owner may follow and answer this session away from this terminal, from their phone or another host, through Vendetta (its app, web client, Telegram, or Discord). Read the `vendetta` skill before sending them an image, asking them a question, building a page, setting an alert or timer, or scheduling a follow-up.";
+
+/// What a root session's system prompt gets from Vendetta: [`OWNER_NOTE`],
+/// followed by the workflows that apply to it, when any do.
+pub fn system_prompt(workflows: &str) -> String {
+    let workflows = workflows.trim();
+    if workflows.is_empty() {
+        OWNER_NOTE.to_owned()
+    } else {
+        format!("{OWNER_NOTE}\n\n{workflows}")
+    }
+}
+
 /// What a harness's integration tells an agent of the broken links in its
 /// final reply, as it begins; the integrations' own copies match it
 /// (plugins/harness-claude/integrations/hooks/bridge.js, plugins/harness-omp/integrations/omp.ts).
@@ -641,11 +657,51 @@ pub fn sends_back(text: &str) -> bool {
     text.contains(LINKS_NOTICE) || text.contains(COMMIT_NOTICE)
 }
 
-/// `check-project PATH`, run by a harness's integration after its agent
-/// writes a `vendetta.toml`: the worker's `check_project_file` answer on
-/// stdout, `{path, error}`. Without a worker, nothing is said.
-pub fn check_project(path: &str) -> anyhow::Result<()> {
-    let answer = vendetta_protocol_rt::socket_path()
+/// What the agent is told of the broken `vendetta://` links in its reply, to
+/// fix before its turn ends.
+pub fn links_notice(unresolved: &[(String, String)]) -> String {
+    let mut text = format!("{LINKS_NOTICE}\n");
+    for (link, reason) in unresolved {
+        text.push_str(&format!("- {link}: {reason}\n"));
+    }
+    text.push_str(
+        "Copy the right ones from what `vendetta agent list`, `messages`, `team`, or `vendetta diff list` print, \
+         or drop them, then end your turn with your whole reply again: only your last message reaches the owner.",
+    );
+    text
+}
+
+/// What the agent is told when a `vendetta.toml` it wrote does not check.
+pub fn project_file_notice(path: &str, error: &str) -> String {
+    format!(
+        "Vendetta: {path} does not check: {error}\n\
+         Fix it before you commit and push it: Vendetta reads it from the default branch, and an invalid one changes nothing."
+    )
+}
+
+/// Calls the worker's `check_links` on `text` (bounded at 256 KiB and 3 s).
+/// Any failure returns an empty `unresolved` list so the reply passes through.
+fn call_check_links(text: &str) -> serde_json::Value {
+    let mut end = text.len().min(256 * 1024);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    vendetta_protocol_rt::socket_path()
+        .and_then(|socket| vendetta_protocol_rt::Client::connect(&socket, "check-links"))
+        .and_then(|client| {
+            client.call_timeout(
+                "check_links",
+                serde_json::json!({ "text": &text[..end] }),
+                std::time::Duration::from_secs(3),
+            )
+        })
+        .unwrap_or_else(|_| serde_json::json!({ "unresolved": [] }))
+}
+
+/// Calls the worker's `check_project_file` on `path` (bounded at 3 s).
+/// Any failure returns a null `error` so the check stays silent.
+fn call_check_project(path: &str) -> serde_json::Value {
+    vendetta_protocol_rt::socket_path()
         .and_then(|socket| vendetta_protocol_rt::Client::connect(&socket, "check-project"))
         .and_then(|client| {
             client.call_timeout(
@@ -654,8 +710,42 @@ pub fn check_project(path: &str) -> anyhow::Result<()> {
                 std::time::Duration::from_secs(3),
             )
         })
-        .unwrap_or_else(|_| serde_json::json!({ "path": path, "error": null }));
-    println!("{answer}");
+        .unwrap_or_else(|_| serde_json::json!({ "path": path, "error": null }))
+}
+
+/// The `vendetta://` links in `reply` that open nothing, as the worker finds
+/// them; bounded at 3 s, and any failure passes the reply through.
+pub fn broken_links(reply: &str) -> Vec<(String, String)> {
+    if !reply.to_ascii_lowercase().contains("vendetta://") {
+        return Vec::new();
+    }
+    call_check_links(reply)["unresolved"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some((
+                item["link"].as_str()?.to_owned(),
+                item["reason"].as_str()?.to_owned(),
+            ))
+        })
+        .take(32)
+        .collect()
+}
+
+/// Why the `vendetta.toml` at `path` does not check, as the worker checks one;
+/// bounded at 3 s, and any failure stays silent.
+pub fn project_file_error(path: &str) -> Option<String> {
+    let answer = call_check_project(path);
+    let error = answer["error"].as_str().filter(|error| !error.is_empty())?;
+    Some(error.chars().take(4000).collect())
+}
+
+/// `check-project PATH`, run by a harness's integration after its agent
+/// writes a `vendetta.toml`: the worker's `check_project_file` answer on
+/// stdout, `{path, error}`. Without a worker, nothing is said.
+pub fn check_project(path: &str) -> anyhow::Result<()> {
+    println!("{}", call_check_project(path));
     Ok(())
 }
 
@@ -686,17 +776,7 @@ pub fn check_links() -> anyhow::Result<()> {
     std::io::stdin()
         .take(256 * 1024)
         .read_to_string(&mut text)?;
-    let answer = vendetta_protocol_rt::socket_path()
-        .and_then(|socket| vendetta_protocol_rt::Client::connect(&socket, "check-links"))
-        .and_then(|client| {
-            client.call_timeout(
-                "check_links",
-                serde_json::json!({ "text": text }),
-                std::time::Duration::from_secs(3),
-            )
-        })
-        .unwrap_or_else(|_| serde_json::json!({ "unresolved": [] }));
-    println!("{answer}");
+    println!("{}", call_check_links(&text));
     Ok(())
 }
 
@@ -790,6 +870,8 @@ mod tests {
             agent: Some("Review the diff".into()),
             terminal: true,
             call: None,
+            always: None,
+            words: false,
         };
         assert!(approval().validate().is_ok());
         for agent in ["", "two\nlines"] {

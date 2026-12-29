@@ -15,9 +15,8 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 - iOS: `ChatState` is a copy of the one `ChatEngine` the app owns and takes each report in place; a copy that changes on its own copies the engine first. `AppModel` changes its state only in place.
 - Web (`src/kit/chatState.ts`): each change returns a new state replacing only what the report names; an engine changes only from the newest state it made.
 - After changing the kit's exported API, doc comments too, run `ios/scripts/kit.sh bindings` and commit what it writes (the gate's `kit.sh check`). `crates/kit/src/ffi_c.rs` is declared by hand in `VendettaKitC.h`: change both together.
-- The link (`link.rs`) and request retries (`requests.rs`) hold no socket or timer: each app owns those and asks the kit what to send, wait and keep. Web takes plain `ws://` to loopback always; iOS only when a DEBUG build allows it.
-- A chat's rows come with each shown message's look (`row_look.rs`: card, run, day, quote, cut, footer), worked out when its messages change; the apps draw it and never decide it per row. Its days follow the day starts each app's calendar works out for the chat's messages (`row_look::day_of`).
-- What a chat shows of the agent's work (view modes, folded tool runs) is `transcript.rs`; the pinned plan, queued cards, answer receipts and numbered question keys are `plan_bar.rs`, `queued.rs`, `question.rs`. Apps draw them and never decide.
+- Web takes plain `ws://` to loopback always; iOS only when a DEBUG build allows it.
+- Message row looks (`row_look.rs`, using each app's calendar day starts via `row_look::day_of`), work views (`transcript.rs`), and chat bars (`plan_bar.rs`, `queued.rs`, `question.rs`) are decided in the kit; apps draw them and never decide per row.
 - `fixtures/kit/*.json` are the kit's cases (`cargo test -p vendetta-kit`). Engine timing: `cargo run --release -p vendetta-kit --example chat_bench -- SNAPSHOT.json`, VendettaKit's `EngineBenchmarkTests`. Markdown timing: `--example markdown_bench`, `web/e2e/markdown-perf.spec.ts`, `MarkdownRowTests`.
 
 ### Server
@@ -31,7 +30,7 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 
 ### Clients
 
-- Voice decisions live in the kit's `voice/` (voice mode's turns, read-aloud timeline, call session, nudges, level gate, voice-note limits); each app keeps only audio, turn detection, voice choice and sounds, running the actions the kit returns in order. Voice mode reads the chat after every frame, never relying on frame order.
+- Voice decisions live in the kit's `voice/`; each app keeps only audio and runs the kit's actions in order. Voice mode reads the chat after every frame, never relying on frame order.
 - iOS chats are a `UICollectionView` (`Views/ChatList.swift`) that measures its own rows and redraws a row only when its `ChatView.RowLook` changes; `ChatScrollTests` hold its scrolling.
 - Common chat rows (text, Markdown, owner prompts, working lines, cards, Progress) are drawn by UIKit in `Views/ChatBubble.swift`, laid out once for measuring and drawing; the rest stay SwiftUI (`MessageRow`). A look change to a row both draw goes in both, checked side by side in light and dark.
 - While a chat covers the home list (`AppModel.homeCovered`) the list holds still; home views never read `model.state`.

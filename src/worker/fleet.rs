@@ -1833,15 +1833,48 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             effort: forwarded["effort"].as_str().map(str::to_owned),
         };
         let teams = vendetta_agents::agents::teams::current();
+        let project = forwarded["project"]
+            .as_str()
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned);
         let choice = vendetta_agents::agents::harnesses::team_choice(
             &provider,
             chosen,
             teams.choice(manager, &provider),
-            forwarded["project"].as_str().filter(|p| !p.is_empty()),
+            project.as_deref(),
         );
         forwarded["provider"] = json!(provider);
         forwarded["model"] = json!(choice.model);
         forwarded["effort"] = json!(choice.effort);
+        // Send the role's or team's headless choice to another computer (never a
+        // sandbox), only when the call named no placement and the harness can run
+        // headless. With nothing chosen, omit placement so that computer's default counts.
+        if forwarded.get("placement").is_none_or(Value::is_null)
+            && forwarded.get("terminal").is_none_or(Value::is_null)
+            && forwarded["manager"] != true
+            && rest == vendetta_protocol::rpc::projects::HOST
+            && vendetta_agents::agents::harness::capabilities(&provider).headless
+        {
+            let workflow_project = control
+                .calling_agent()
+                .and_then(|entry| entry["project"].as_str().map(str::to_owned))
+                .or(project)
+                .unwrap_or_default();
+            let role_headless = forwarded["role"]
+                .as_str()
+                .map(str::trim)
+                .and_then(|name| {
+                    vendetta_projects::workflows::resolve::named_role(&workflow_project, name)
+                })
+                .and_then(|(_, role)| role.team.headless);
+            let team_headless =
+                vendetta_projects::workflows::resolve::team_settings(&workflow_project)
+                    .headless
+                    .map(|origin| origin.value);
+            if let Some(headless) = role_headless.or(team_headless) {
+                forwarded["placement"] = json!(if headless { "headless" } else { "tmux" });
+            }
+        }
     }
     forwarded["place"] = json!(rest);
     // That worker puts it in the team as it starts it, so no listing there
@@ -1946,7 +1979,13 @@ fn by_id(
         ..on_agent(&target.key, name, args.clone())
     };
     let claimed = args.get("origin").cloned();
-    let mut result = send(link, signed(control, claimed, call)?)?;
+    // Some questions are the owner's alone, which the worker of the agent knows.
+    let others = name == "answer_agent_question" && control.require_owner_decision(name).is_err();
+    let call = signed(control, claimed, call)?;
+    let mut result = match others {
+        true => one_call::send_for_agent(link, call)?,
+        false => send(link, call)?,
+    };
     restore_id(&mut result, host_id);
     Ok(Some(result))
 }

@@ -366,6 +366,9 @@ pub enum InputBlockReason {
     /// Send now found the message already taken into the running turn, which
     /// goes on with it; nothing was interrupted.
     Taken,
+    /// Send now stopped the turn just after it took the message, which may
+    /// have no answer.
+    ReadAndStopped,
     /// Send now found the message still waiting, but the running turn already
     /// took an earlier one: it goes when that turn ends; nothing was
     /// interrupted.
@@ -436,6 +439,9 @@ impl InputBlockReason {
             }
             Self::Taken => {
                 "The agent already took this message into its turn, which goes on with it."
+            }
+            Self::ReadAndStopped => {
+                "The agent had just read this message when its turn was stopped, so it may go unanswered. Send it again if you still need an answer."
             }
             Self::AfterTurn => {
                 "This turn already took an earlier message; this one goes when it ends."

@@ -780,7 +780,8 @@ extension ChatView {
         // In the background, newest first: what shows first. Never on the main thread
         // while the chat draws, as a page of older rows arrives mid-scroll.
         Prerender.soon(pending.reversed())
-        feed.prerendered.formUnion(pending.map(\.id))
+        // A reply being written grows: keep it out of `prerendered` so only it renders again.
+        feed.prerendered.formUnion(pending.filter { !$0.writing }.map(\.id))
     }
 
     /// The messages of entries about to show, rendered in the background.
@@ -797,7 +798,7 @@ extension ChatView {
         // A folded run's messages are searched in its place, in chat order.
         var ids: [String] = []
         for shown in messages {
-            for message in runs[shown.id]?.messages ?? [shown] {
+            for message in runs[shown.id]?.messages ?? [shown] where !message.writing {
                 let text: String = message.text + "\n" + (message.transcript ?? "")
                 if text.range(of: finding, options: [.caseInsensitive, .diacriticInsensitive]) != nil { ids.append(message.id) }
             }

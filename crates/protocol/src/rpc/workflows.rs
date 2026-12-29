@@ -117,20 +117,27 @@ impl Part {
 }
 
 /// What a manager's new agents run on, unless its create or its team's own
-/// choices name it: a default harness, and a model and effort per harness.
+/// choices name it: a default harness, whether they start headless (without a
+/// terminal), and a model and effort per harness.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Team {
     /// The harness a manager's new agents run on, by id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
+    /// Whether a manager's new agents start headless (without a terminal) or
+    /// regular (in a terminal) by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
     #[serde(flatten)]
     pub providers: BTreeMap<String, Choice>,
 }
 
 impl Team {
     pub fn is_empty(&self) -> bool {
-        self.harness.is_none() && self.providers.values().all(Choice::is_empty)
+        self.harness.is_none()
+            && self.headless.is_none()
+            && self.providers.values().all(Choice::is_empty)
     }
 }
 
@@ -411,6 +418,9 @@ pub struct Origin<T> {
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<Origin<String>>,
+    /// Whether a manager's new agents start headless (without a terminal) by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headless: Option<Origin<bool>>,
     /// By provider, each of model and effort with its origin.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, Origin<String>>,

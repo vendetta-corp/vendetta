@@ -4236,6 +4236,7 @@ fn finished_one_time_schedules_fold_under_a_browsable_group() {
                 guard: None,
                 source: None,
                 plugin: None,
+                headless: None,
                 placement: None,
             },
             created_minute: 0,
@@ -6596,4 +6597,78 @@ fn the_selection_follows_a_member_whose_team_is_dissolved_and_back() {
         "{}",
         app.rows[app.selected].label
     );
+}
+
+#[test]
+fn app_draw_sends_live_text_once_across_frames_and_tracks_chat_and_focus() {
+    let mut frame = crate::chat::tests::fixture("sync.json")[0].clone();
+    frame["features"]["live_text"] = serde_json::json!(true);
+    for (i, topic) in frame["topics"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        topic["log"] = serde_json::json!({"worker": "w1", "chat": format!("c{i}")});
+    }
+    let mut view = crate::chat::tests::view(&[frame]);
+    view.open_chat("t1");
+    let mut app = App::new(Config::default());
+    app.chats = Some(view);
+    app.chats_shown = true;
+
+    let live_texts = |app: &App| -> Vec<serde_json::Value> {
+        app.chats
+            .as_ref()
+            .unwrap()
+            .model
+            .outbox
+            .iter()
+            .filter(|f| f["type"] == "live_text")
+            .cloned()
+            .collect()
+    };
+
+    // Ten frames showing the same chat send one live_text.
+    for _ in 0..10 {
+        let _ = crate::test_support::screen(140, 30, |f| app.draw(f));
+    }
+    assert_eq!(
+        live_texts(&app),
+        [serde_json::json!({"type": "live_text", "topic": "t1"})]
+    );
+
+    // Switching to another logged chat sends one live_text for it.
+    app.chats.as_mut().unwrap().open_chat("t2");
+    let _ = crate::test_support::screen(140, 30, |f| app.draw(f));
+    assert_eq!(
+        live_texts(&app),
+        [
+            serde_json::json!({"type": "live_text", "topic": "t1"}),
+            serde_json::json!({"type": "live_text", "topic": "t2"}),
+        ]
+    );
+
+    // Terminal behind another window sends one empty live_text; coming back sends t2 again.
+    app.chats.as_mut().unwrap().set_in_front(false);
+    let _ = crate::test_support::screen(140, 30, |f| app.draw(f));
+    assert_eq!(
+        live_texts(&app).last(),
+        Some(&serde_json::json!({"type": "live_text"}))
+    );
+    app.chats.as_mut().unwrap().set_in_front(true);
+    let _ = crate::test_support::screen(140, 30, |f| app.draw(f));
+    assert_eq!(
+        live_texts(&app).last(),
+        Some(&serde_json::json!({"type": "live_text", "topic": "t2"}))
+    );
+
+    // Closing Chats sends one empty live_text.
+    app.chats_shown = false;
+    let _ = crate::test_support::screen(140, 30, |f| app.draw(f));
+    assert_eq!(
+        live_texts(&app).last(),
+        Some(&serde_json::json!({"type": "live_text"}))
+    );
+    assert_eq!(live_texts(&app).len(), 5);
 }

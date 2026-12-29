@@ -20,6 +20,15 @@ pub trait Above: Send + Sync {
         project: &str,
         conversation: &str,
     ) -> Option<(Vec<String>, String)>;
+    /// The composed workflow text and digest for a headless launch of
+    /// `conversation` in `project`, passed to its keeper at start or resume.
+    fn headless_instructions(
+        &self,
+        _project: &str,
+        _conversation: &str,
+    ) -> Option<(String, String)> {
+        None
+    }
     /// `conversation` launched carrying the instructions `digest` names.
     fn carried(&self, conversation: &str, digest: &str);
     /// The team settings that apply in `project`.

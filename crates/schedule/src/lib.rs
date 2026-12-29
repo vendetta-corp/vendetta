@@ -48,6 +48,10 @@ pub struct Schedule {
     /// with the plugin's name and `-`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<String>,
+    /// Start a new agent headless (without a terminal) when true, or regular (in a terminal) when
+    /// false; absent takes the computer's default. Only for a schedule that starts a new agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
     /// A project record its runs start in, on a place, instead of `cwd`
     /// and `tmux_session`, which it leaves empty.
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]

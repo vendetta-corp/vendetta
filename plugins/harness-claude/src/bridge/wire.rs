@@ -116,6 +116,22 @@ impl HeaderEffort {
         };
         effort.valid().then_some(effort)
     }
+    /// Of a Claude without a terminal, by the name it shows for the model.
+    pub(super) fn named(model: String, level: Option<String>) -> Self {
+        Self {
+            model,
+            unknown: level.is_none(),
+            level,
+            wanted: None,
+            cap: None,
+        }
+    }
+    pub(super) fn is_of(&self, model: &str) -> bool {
+        self.model == model
+    }
+    pub(super) fn at(&self, level: Option<String>) -> Self {
+        Self::named(self.model.clone(), level)
+    }
     fn valid(&self) -> bool {
         !self.model.is_empty()
             && self.model.len() <= 128
@@ -447,16 +463,16 @@ impl Snapshot {
 /// The dialogs that can be shown, as far as an inspection's answer holds them:
 /// any other is answered in the terminal, and the state still counts.
 fn approvals(sent: Vec<Value>) -> Vec<Approval> {
-    fitting(sent.into_iter().filter_map(|value| {
+    let open = sent.into_iter().filter_map(|value| {
         let mut approval: Approval = serde_json::from_value(value).ok()?;
         approval.call = approval.call.map(|id| key_of(&id));
         approval.validate().ok()?;
         Some(approval)
-    }))
+    });
+    fitting(open, MAX_APPROVALS_BYTES)
 }
-/// As many of `open` as an inspection's answer holds.
-pub(super) fn fitting(open: impl Iterator<Item = Approval>) -> Vec<Approval> {
-    let mut left = MAX_APPROVALS_BYTES;
+/// As many of `open` as an inspection's answer holds in `left` bytes.
+pub(super) fn fitting(open: impl Iterator<Item = Approval>, mut left: usize) -> Vec<Approval> {
     open.filter(|approval| {
         // With the comma or bracket after it.
         let bytes = serde_json::to_vec(approval).map_or(usize::MAX, |said| said.len() + 1);
@@ -586,6 +602,8 @@ pub(super) enum Settlement {
     /// A Send now interrupt left unsent: the prompts it was for already
     /// joined the running turn, which goes on with them.
     Taken,
+    /// A Send now interrupt that ended the turn just after it took its prompt.
+    ReadAndStopped,
     /// A Send now interrupt left unsent: its prompt still waits, but the
     /// running turn took an earlier one, so it goes when that turn ends.
     AfterTurn,
@@ -706,6 +724,9 @@ pub(super) enum Operation {
         allow: bool,
         #[serde(default)]
         words: Option<String>,
+        /// Saves the rules it offers too.
+        #[serde(default)]
+        always: bool,
     },
     Withdraw {
         prompt: String,

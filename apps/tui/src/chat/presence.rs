@@ -69,6 +69,13 @@ impl ChatView {
         self.model.log.seen = false;
     }
 
+    /// Asks for or stops `live_text` once a whole frame has drawn or focus changed.
+    pub(crate) fn sync_live_text(&mut self) {
+        let on_screen = self.in_front && !self.model.log.shown && !self.transcript_area.is_empty();
+        self.model.sync_live_text(on_screen);
+        self.flush();
+    }
+
     /// Whether the owner sees the open chat: drawn in the last frame, and
     /// they are there.
     pub(super) fn looking(&self) -> bool {
