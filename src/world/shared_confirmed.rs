@@ -285,8 +285,6 @@ fn confirmed_path_address_and_plugin_program_wait_for_owner_and_ask_anew() {
 
 #[test]
 fn leave_copies_in_force_shared_settings_into_config_and_leaves_nothing_half_done_on_error() {
-    use std::os::unix::fs::PermissionsExt;
-
     let coordinator = Coordinator::start_with(
         "coordinator-leave",
         "[[placement]]\ndeny = 'omp'\n\
@@ -353,11 +351,12 @@ fn leave_copies_in_force_shared_settings_into_config_and_leaves_nothing_half_don
     let config_dir = config_path.parent().unwrap().to_owned();
     assert!(shared_path.exists());
 
-    // Failure case: unwritable config directory leaves shared.toml and [coordinator] in place.
-    let orig_mode = std::fs::metadata(&config_dir).unwrap().permissions().mode();
-    std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    // Failure case: unwritable staging path leaves shared.toml and [coordinator] in place
+    // (using a directory at the staging path so this fails even when tests run as root).
+    let blocker = config_dir.join(format!(".config.toml.plugin-{}", std::process::id()));
+    std::fs::create_dir(&blocker).unwrap();
     let failed = worker.run(|| crate::worker::coordinator::leave(Some(config_path.clone()), true));
-    std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(orig_mode)).unwrap();
+    std::fs::remove_dir(&blocker).unwrap();
     assert!(
         failed.is_err(),
         "leave --keep-settings should fail when config.toml cannot be written"

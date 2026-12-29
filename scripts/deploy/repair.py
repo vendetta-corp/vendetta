@@ -442,7 +442,9 @@ def _old_coordinator_accepts(parts):
 def _leaves(table, prefix=()):
     for key, value in table.items():
         path = (*prefix, key)
-        if isinstance(value, dict) and value:
+        if len(path) == 3 and path[0] == "harnesses" and path[2] == "env":
+            yield path
+        elif isinstance(value, dict) and value:
             yield from _leaves(value, path)
         else:
             yield path
