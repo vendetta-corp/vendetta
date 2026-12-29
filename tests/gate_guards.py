@@ -1111,6 +1111,20 @@ def ci_split_cases():
     check('deploy.py looks for builds in build.yml and prints the dispatch command when missing',
           'workflows/build.yml/runs' in deploy_py and 'gh workflow run build.yml --ref main -f commit=' in deploy_py)
 
+    # Non-Rust doc/schema/workflow paths paired with an unrelated Rust package still select their Rust checks.
+    def gate_runs(*paths):
+        done = subprocess.run([sys.executable, str(ROOT / 'tests/run.py'), '--hosted', *paths],
+                              cwd=ROOT, capture_output=True, text=True, timeout=60)
+        return done.stdout
+    check('docs/configuration.md + plugins/app/src/main.rs selects config_keys',
+          'config_keys::' in gate_runs('docs/configuration.md', 'plugins/app/src/main.rs'))
+    check('docs/schema/control.schema.json + plugins/telegram/src/main.rs selects schema tests',
+          'schema_tests' in gate_runs('docs/schema/control.schema.json', 'plugins/telegram/src/main.rs'))
+    check('workflows/ + plugins/telegram/src/main.rs selects shipped_ tests',
+          'shipped_' in gate_runs('workflows/vendetta/vendetta-workflow.toml', 'plugins/telegram/src/main.rs'))
+    check('docs/plugin-authoring.md + plugins/telegram/src/main.rs selects plugin_install tests',
+          '--test plugin_install' in gate_runs('docs/plugin-authoring.md', 'plugins/telegram/src/main.rs'))
+
 
 # Their time is timers waited out and programs started: each runs beside the rest, in a process of its own.
 BESIDE = (retry_cases, packages_cases, programs_cases)

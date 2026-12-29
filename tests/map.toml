@@ -229,7 +229,6 @@ note = "An old-wire reporter (stand-in: link protocol 2, or pipes in the host's 
 [[test]]
 run = "cargo nextest run -p vendetta-protocol -p vendetta-app-wire schema && cargo nextest run -p vendetta --bin vendetta schema_tests && cargo nextest run -p vendetta-app schema_tests"
 paths = ["docs/protocol.md", "docs/app-protocol.md", "docs/schema/**", "src/control/server.rs", "src/control/methods/**", "crates/people/src/people/peers/route.rs", "crates/people/src/people/sandboxes/route.rs", "src/worker/fleet.rs", "crates/people/src/people/admin/mod.rs", "crates/people/src/people/sharing/mod.rs", "plugins/app/src/app_server/handle.rs", "crates/base/src/peer.rs", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs"]
-within = "tests/rust-tests"
 note = "The control socket's and app protocol's schemas: every method the worker serves listed, none it doesn't, each named in its page, docs/schema/*.json current (`UPDATE_SCHEMA=1 cargo test -p vendetta-protocol -p vendetta-app-wire schema` rewrites them)."
 
 [[test]]
@@ -1920,7 +1919,6 @@ before = ["itest", "harness-echo"]
 
 [[test]]
 run = "cargo nextest run --locked -p vendetta --test plugin_install"
-within = "tests/rust-tests"
 paths = ["examples/plugins/**", "docs/plugin-authoring.md"]
 note = "vendetta plugin install, search, own groups, and remove against the debug binary; the docs' example is the published one."
 
@@ -1948,7 +1946,6 @@ before = ["itest"]
 [[test]]
 run = "cargo nextest run -p vendetta --bin vendetta shipped_"
 paths = ["workflows/**"]
-within = "tests/rust-tests"
 note = "Every shipped workflow reads under its folder's name and names only its own params; the vendetta one has its three roles, its agent and schedule."
 
 [[test]]
@@ -2356,7 +2353,6 @@ note = "Fails when a generated reference or a skill's generated block is stale, 
 
 [[test]]
 run = "cargo test --locked -p vendetta --bin vendetta config_keys::"
-within = "tests/rust-tests"
 paths = ["crates/base/src/config.rs", "crates/base/src/settings/**", "src/config_keys.rs", "src/**/*.rs", "crates/{base,agents,people,projects,coordinator}/src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/plugins/src/**/*.rs", "crates/provision/src/vm_settings.rs", "docs/schema/config.schema.json", "docs/schema/coordinator.schema.json", "docs/schema/plugins/*.schema.json", "docs/*.md", "config.example.toml", "website/docs/src/content/docs/**"]
 note = "Fails when docs/schema/{config,coordinator}.schema.json differ from the config types, or a config example in docs/, the docs site, or config.example.toml is not read as the worker or coordinator reads it: python3 tests/config_docs.py --write, then fix the example."
 

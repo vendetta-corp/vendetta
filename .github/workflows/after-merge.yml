@@ -1,8 +1,7 @@
-# The checks of what was merged: the gate (ci.yml, when the pull request did not already pass this tree),
-# those only a Mac can do, and the nightly checks the map picks (nightly.yml), for every merge since the
-# last green run here. One run at a time on main: merges that come while it runs share the next, on the
-# newest of them. A red run names its merges. A commit is ready to deploy when its run here is green and
-# build.yml has built it. By hand on a branch: what the branch changes.
+# The checks of what was merged: the gate (ci.yml), those only a Mac can do, and the nightly checks the map
+# picks (nightly.yml), for every merge since the last green run here. One run at a time on main: merges that
+# come while it runs share the next, on the newest of them. A red run names its merges. A commit is ready to
+# deploy when its run here is green and build.yml has built it. By hand on a branch: what the branch changes.
 # Never on a pull request: GitHub is short of Macs, and one that is merged would still hold them.
 name: after-merge
 on:
@@ -25,7 +24,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       base: ${{ steps.plan.outputs.base }}
-      gate: ${{ steps.plan.outputs.gate }}
       macos: ${{ steps.plan.outputs.macos }}
       dictation: ${{ steps.plan.outputs.dictation }}
       merges: ${{ steps.plan.outputs.merges }}
@@ -113,8 +111,6 @@ jobs:
       since: ${{ needs.plan.outputs.base }}
 
   gate:
-    needs: plan
-    if: needs.plan.outputs.gate == 'true'
     uses: ./.github/workflows/ci.yml
 
   # Names the merges since the last green run when this one is red: fix or revert before the next deploy.
