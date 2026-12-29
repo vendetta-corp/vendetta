@@ -1,4 +1,4 @@
-// Question-card answer and cancel presses; kept apart from chat-flow.spec.ts while quarantined (#1551) for a lost first press on CI.
+// Question-card answer and cancel presses.
 import { expect } from "@playwright/test";
 import { open, test } from "./helpers";
 
