@@ -71,7 +71,9 @@ pub(super) fn is_its_turn(control: &mut Control, conversation: &str, id: &str) -
 
 fn is_over(conversation: &str, agent: &Value) -> bool {
     let is = |state: &str| agent["state"] == state;
-    let idle = (is("idle") || is("input")) && agent["question_pending"] != true;
+    let idle = (is("idle") || is("input"))
+        && agent["question_pending"] != true
+        && agent["compacting_ms"].is_null();
     let mut all = TURNS.lock().unwrap();
     let turns = all
         .entry(conversation.to_owned())
@@ -291,6 +293,8 @@ mod tests {
         assert!(!next("idle"), "its turn was not seen yet");
         assert!(!next("running"));
         assert!(!next("approval"));
+        let compacts = json!({"state": "idle", "compacting_ms": 1});
+        assert!(!is_over("chat", &compacts), "it compacts after its turn");
         assert!(next("input"));
         goes("chat");
         desk.instance.set_var("VENDETTA_TEST_QUEUE_UNSEEN_MS", "0");

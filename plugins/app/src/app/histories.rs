@@ -142,6 +142,7 @@ impl State {
             self.went_again.retain(|_, last| *last != message.id);
         }
         self.histories.says.remove(topic);
+        self.logs.queues.remove(topic);
     }
 
     /// Whether the chat has something unread, or words of the owner that wait here: queued for

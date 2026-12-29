@@ -614,9 +614,7 @@ impl Model {
         match effect {
             // Kept until it is seen to have arrived ([`Self::let_go_arrived`]).
             Effect::Sent { .. } => {}
-            Effect::SendFailed {
-                client_id, message, ..
-            } => {
+            Effect::SendFailed { client_id, message } => {
                 if self.chat.find_send(&client_id).is_none() {
                     // Forgotten with its chat, and said then with its words.
                     return Changed::default();

@@ -193,12 +193,7 @@ impl Chat {
                         m.went_to.pop();
                     }
                 });
-                let reason = text(frame, "reason").filter(|reason| !reason.is_empty());
-                vec![Effect::SendFailed {
-                    client_id,
-                    message,
-                    reason,
-                }]
+                vec![Effect::SendFailed { client_id, message }]
             }
             "lost" => {
                 let sends = frame.get("sends").and_then(Value::as_array);

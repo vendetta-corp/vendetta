@@ -738,20 +738,27 @@ fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
     assert!(inbox::unsettled().unwrap().is_empty());
 }
 
-/// The queue of a chat as its readers get it: each message's request, state, and whether it stands.
+/// The queue of a chat as its readers get it, where that is all there is: each message's request,
+/// state, and whether it stands.
 fn queue(keeper: &Keeper) -> Vec<(String, String, bool)> {
+    let (chat, queue) = queue_in(keeper);
+    assert!(chat["said"].is_null(), "shown in the chat: {chat}");
+    assert_eq!(chat["queue_only"], true);
+    queue
+}
+
+/// The chat, and its queue.
+fn queue_in(keeper: &Keeper) -> (Value, Vec<(String, String, bool)>) {
     let log = keeper.log();
     let source = super::super::reading::Source::Own(&log);
     let listed = super::super::reading::answer(&source, "chat_log_chats", json!({})).unwrap();
-    let chat = &listed["chats"][0];
-    assert!(chat["said"].is_null(), "shown in the chat: {chat}");
-    assert_eq!(chat["queue_only"], true);
+    let chat = listed["chats"][0].clone();
     let queue = chat["queue"].as_array().cloned().unwrap_or_default();
     let shown = |row: Value| {
         let text = |name: &str| row[name].as_str().unwrap().to_owned();
         (text("prompt"), text("state"), row["paused"] == true)
     };
-    queue.into_iter().map(shown).collect()
+    (chat, queue.into_iter().map(shown).collect())
 }
 
 #[test]
@@ -799,6 +806,79 @@ fn a_queue_keeps_its_order_over_restarts_and_what_was_being_handed_on_is_not_giv
     assert!(inbox::is_over("three-again").unwrap());
     let left = keeper.log().sent("three-again").unwrap().unwrap();
     assert_eq!((left.text.as_str(), left.data), ("", None));
+}
+
+#[test]
+fn a_queue_that_stands_goes_on_by_its_owner_alone() {
+    let desk = Desk::new("log-queue-stands");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, _) = agent(true);
+    let key = session_key(&agent);
+    let queued = inbox::Kept {
+        after_turn: Some(inbox::AfterTurn::default()),
+        ..kept(false)
+    };
+    let add = |request: &str| inbox::accept(&key, request, request, &queued).unwrap();
+    let find = |request: &str| inbox::find(request).unwrap().unwrap();
+    let row = |request: &str, state: &str, paused| (request.to_owned(), state.to_owned(), paused);
+    add("lost");
+    assert!(find("lost").hands_on().unwrap());
+    drop(keeper);
+    keeper = desk.giving();
+    // Nobody can say whether that arrived: what comes behind it stands too.
+    for request in ["one", "two", "three"] {
+        add(request);
+    }
+    let lost = row("lost", "may_have_arrived", false);
+    let stands = |requests: [&str; 3]| requests.map(|request| row(request, "waiting", true));
+    let [one, two, three] = stands(["one", "two", "three"]);
+    let all = [lost.clone(), one.clone(), two.clone(), three.clone()];
+    assert_eq!(queue(&keeper), all);
+    // It has no place to be moved to, and moving another starts nothing.
+    assert!(find("lost").move_to(2).is_err());
+    assert_eq!(queue(&keeper), all);
+    find("three").move_to(1).unwrap();
+    assert_eq!(queue(&keeper), [lost, three, one, two]);
+
+    // Sent again it takes its own place, whatever came since, and once: also when that has gone.
+    let lost = find("lost");
+    lost.send_again().unwrap();
+    let goes = |requests: &[&str]| -> Vec<_> {
+        let goes = requests
+            .iter()
+            .map(|request| row(request, "waiting", false));
+        goes.collect()
+    };
+    assert_eq!(queue(&keeper), goes(&["lost-again", "three", "one", "two"]));
+    assert!(find("lost-again").leaves_queue().unwrap());
+    lost.send_again().unwrap();
+    assert_eq!(queue(&keeper), goes(&["three", "one", "two"]));
+
+    // Paused once it was read to be given, it is not.
+    let read = find("three");
+    super::super::noted().given = false;
+    read.pause_queue(true).unwrap();
+    assert!(super::super::noted().given, "the keeper tells of it");
+    assert!(inbox::give(&read, (7, "start"), "first").is_err());
+    assert_eq!(queue(&keeper), stands(["three", "one", "two"]));
+    read.pause_queue(false).unwrap();
+    // Given back at once it waits in the queue as before, with nothing between.
+    let read = find("three");
+    inbox::give(&read, (7, "start"), "first").unwrap();
+    assert_eq!(queue_in(&keeper).1, goes(&["one", "two"]));
+    find("three")
+        .is_queued_again(read.kept.after_turn.as_ref().unwrap())
+        .unwrap();
+    drop(keeper);
+    let keeper = desk.giving();
+    assert_eq!(queue(&keeper), goes(&["three", "one", "two"]));
+    // One on its way has no place among those shown.
+    assert!(find("three").hands_on().unwrap());
+    find("two").move_to(0).unwrap();
+    let mut left = queue(&keeper);
+    assert_eq!(left.remove(0), row("three", "given", false));
+    assert_eq!(left, goes(&["two", "one"]));
 }
 
 #[test]

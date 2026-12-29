@@ -680,7 +680,7 @@ extension AppModel {
                 if code != "unauthorized" && code != "pairing" { toast = Toast(text: message, isError: true) }
             case .toast(let text, let warning):
                 toast = Toast(text: text, isWarning: warning)
-            case .sendFailed(let client, let message, _):
+            case .sendFailed(let client, let message):
                 keep(client)
                 toast = Toast(text: message, isError: true)
                 Haptics.error()

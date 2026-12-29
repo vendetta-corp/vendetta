@@ -141,16 +141,5 @@ fn a_message_to_a_starting_chat_waits_here_until_its_agent_is_ready() {
     assert_eq!(chat.ago("c1", 30), None, "as if never written");
     // Refused though nothing says it starts: the owner's to send again, never in a circle.
     let effects = chat.apply(&refused);
-    assert!(
-        matches!(&effects[..], [Effect::SendFailed { reason: Some(r), .. }] if r == "starting")
-    );
-    // Without a reason, none.
-    let effects = chat.apply(&json!({"type": "send_failed", "client_id": "c2", "message": "No"}));
-    assert!(
-        matches!(
-            effects.as_slice(),
-            [Effect::SendFailed { reason: None, .. }]
-        ),
-        "{effects:?}"
-    );
+    assert!(matches!(&effects[..], [Effect::SendFailed { .. }]));
 }

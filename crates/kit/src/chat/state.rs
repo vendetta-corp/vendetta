@@ -290,8 +290,6 @@ pub enum Effect {
     SendFailed {
         client_id: String,
         message: String,
-        /// The refusal's code, as the frame named it.
-        reason: Option<String>,
     },
     /// A new agent message, live.
     Incoming {

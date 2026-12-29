@@ -145,9 +145,15 @@ pub fn never_opens() -> bool {
     }
 }
 
-/// A message changed, or may go now.
+/// A message changed, which the keeper tells the worker's clients.
 pub fn changed() {
+    super::wake();
     copier::changed(true);
+    look();
+}
+
+/// One may go now.
+pub fn look() {
     *CHANGED.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
     CHANGED.1.notify_all();
 }
@@ -299,12 +305,15 @@ pub fn accept(key: &super::Key, request: &str, text: &str, kept: &Kept) -> Resul
     let mut content = super::part::prompt(at_ms, text.to_owned(), origin.cloned());
     let mut kept = kept.clone();
     if let Some(after_turn) = &mut kept.after_turn {
-        for queued in queue_of(&log, &chat)? {
-            if let Some(queued_as) = queued.kept.after_turn {
-                after_turn.place = after_turn.place.max(queued_as.place + 1);
-                after_turn.paused |= queued.state == State::Waiting && queued_as.paused;
-            }
-        }
+        let queue = queue_of(&log, &chat)?;
+        let last = queue.last().and_then(|last| last.kept.after_turn.as_ref());
+        after_turn.place = last.map_or(0, |last| last.place + 1);
+        // It stands or goes as those that wait; behind one alone that may have arrived it stands.
+        let waits = queue.iter().find(|queued| queued.state == State::Waiting);
+        after_turn.paused = match waits {
+            Some(waits) => is_paused(&waits.kept),
+            None => (queue.iter()).any(|queued| queued.state == State::MayHaveArrived),
+        };
     }
     let mut data = data_with(content.data.as_deref(), KEPT, json!(kept));
     if kept.after_turn.is_some() {
@@ -639,14 +648,20 @@ impl Message {
         pause(&self.key(), paused)
     }
 
-    /// Moves it to the place `to` of its queue.
+    /// Moves it to the place `to` of its queue, while it waits.
     pub fn move_to(&self, to: usize) -> Result<(), Error> {
         let log = log()?;
         let mut log = lock(&log);
         let mut queue = queue_of(&log, &self.chat)?;
-        let from = queue.iter().position(|other| other.request == self.request);
-        let moved = queue.remove(from.ok_or(Error::NoRow)?);
-        let paused = moved.kept.after_turn.as_ref().is_some_and(|it| it.paused);
+        // One on its way is shown in no place.
+        queue.retain(|queued| queued.state != State::Given);
+        let is_it = |queued: &Message| queued.request == self.request;
+        let from = queue.iter().position(is_it).ok_or(Error::NoRow)?;
+        let moved = queue.remove(from);
+        if moved.state != State::Waiting {
+            return Err(Error::Settled(moved.state));
+        }
+        let paused = is_paused(&moved.kept);
         queue.insert(to.min(queue.len()), moved);
         arrange(&mut log, &queue, paused)?;
         drop(log);
@@ -660,17 +675,15 @@ impl Message {
         let log = log()?;
         let mut log = lock(&log);
         let row = log.sent(&self.request)?.ok_or(Error::NoRow)?;
-        let queued = kept_in(row.data.as_deref()).and_then(|kept| kept.after_turn);
-        let goes = row.state == Some(State::Waiting)
-            && row.text == self.text
-            && queued.is_some_and(|queued| !queued.paused);
+        let goes =
+            row.state == Some(State::Waiting) && row.text == self.text && !is_paused_now(&row);
         if goes {
             log.give(&self.chat, self.key, None)?;
         }
         Ok(goes)
     }
 
-    /// Has it in the queue again, as `queued`, when its harness gave it back at once.
+    /// Has it wait in the queue again, as `queued`, when its harness gave it back at once.
     pub fn is_queued_again(&self, queued: &AfterTurn) -> Result<(), Error> {
         let log = log()?;
         let mut log = lock(&log);
@@ -681,7 +694,7 @@ impl Message {
         };
         let data = data_with(row.data.as_deref(), KEPT, json!(kept));
         let data = data_with(Some(&data), UNSHOWN, true.into());
-        log.give(&self.chat, self.key, Some(&data))?;
+        log.settle_as(&self.chat, self.key, State::Waiting, None, Some(&data))?;
         Ok(())
     }
 
@@ -702,17 +715,17 @@ impl Message {
     /// Queues again, in its place, what nobody can say arrived. Its new row is there before the old
     /// one goes, and once however often this is asked for.
     pub fn send_again(&self) -> Result<(), Error> {
-        let key = self.key();
-        accept(
-            &key,
-            &format!("{}-again", self.request),
-            &self.text,
-            &self.kept,
-        )?;
-        let queue = queue(&key)?;
-        let place = queue.iter().position(|other| other.request == self.request);
-        if let (Some(place), Some(new)) = (place, queue.last()) {
-            new.move_to(place)?;
+        let request = format!("{}-again", self.request);
+        // Asked for before, it may have gone since.
+        if !is_over(&request)? {
+            let new = accept(&self.key(), &request, &self.text, &self.kept)?;
+            if let (State::Waiting, Some(own), Some(queued)) =
+                (new.state, &self.kept.after_turn, &new.kept.after_turn)
+            {
+                let place = own.place;
+                let log = log()?;
+                stand(&mut lock(&log), &new, AfterTurn { place, ..*queued })?;
+            }
         }
         self.leaves_queue()?;
         self.pause_queue(false)
@@ -784,19 +797,33 @@ fn arrange(log: &mut Log, queue: &[Message], paused: bool) -> Result<(), Error> 
     let mut places: Vec<i64> = places.collect();
     places.sort_unstable();
     for (message, place) in queue.iter().filter(waits).zip(places) {
-        let after_turn = Some(AfterTurn { place, paused });
-        if message.kept.after_turn == after_turn {
-            continue;
-        }
-        let row = log.sent(&message.request)?.ok_or(Error::NoRow)?;
-        let kept = Kept {
-            after_turn,
-            ..message.kept.clone()
-        };
-        let data = data_with(row.data.as_deref(), KEPT, json!(kept));
-        log.note(&message.chat, message.key, &data)?;
+        stand(log, message, AfterTurn { place, paused })?;
     }
     Ok(())
+}
+
+/// Has `message`, which waits, stand in its queue as `queued`.
+fn stand(log: &mut Log, message: &Message, queued: AfterTurn) -> Result<(), Error> {
+    if message.kept.after_turn.as_ref() == Some(&queued) {
+        return Ok(());
+    }
+    let row = log.sent(&message.request)?.ok_or(Error::NoRow)?;
+    let kept = Kept {
+        after_turn: Some(queued),
+        ..message.kept.clone()
+    };
+    let data = data_with(row.data.as_deref(), KEPT, json!(kept));
+    log.note(&message.chat, message.key, &data)?;
+    Ok(())
+}
+
+fn is_paused(kept: &Kept) -> bool {
+    kept.after_turn.as_ref().is_some_and(|queued| queued.paused)
+}
+
+/// Whether `row` is of a queue that stands still.
+fn is_paused_now(row: &Row) -> bool {
+    kept_in(row.data.as_deref()).is_some_and(|kept| is_paused(&kept))
 }
 
 /// Stops the queue of the conversation `key`, or has it go on.
@@ -841,11 +868,14 @@ pub fn edit(request: &str, text: &str) -> Result<Option<Message>, Error> {
     let Some(row) = log.sent(request)? else {
         return Ok(None);
     };
-    match log.edit(&row.chat, row.key, text) {
-        Ok(row) => read(&log, row),
-        Err(Error::Settled(_)) => Ok(None),
-        Err(error) => Err(error),
-    }
+    let row = match log.edit(&row.chat, row.key, text) {
+        Err(Error::Settled(_)) => return Ok(None),
+        row => row?,
+    };
+    let edited = read(&log, row);
+    drop(log);
+    changed();
+    edited
 }
 
 /// How many of a manager's latest rows are looked through for what it was told.
@@ -954,8 +984,9 @@ pub(super) fn give(
     let log = log()?;
     let mut log = lock(&log);
     let row = log.sent(&message.request)?.ok_or(Error::NoRow)?;
-    // Cancelled, edited, or given by another since it was read.
+    // Cancelled, edited, given by another, or its queue paused since it was read.
     let same = row.text == message.text
+        && !is_paused_now(&row)
         && (attempt_of(row.data.as_deref()) == message.attempt || row.state != Some(State::Given));
     if let Some(state) = row.state.filter(|_| !same) {
         return Err(Error::Settled(state));

@@ -80,7 +80,7 @@ impl QueueDialog {
         let moved = |by: isize, this: &mut Self, model: &mut Model| {
             let Some(id) = &selected else { return };
             let to = this.selected as isize + by;
-            if to < 0 || to as usize >= items.len() {
+            if to < 0 || to as usize >= items.len() || this.is_unconfirmed(model) {
                 return;
             }
             model.change_queue(&this.topic, "move", json!({"id": id, "index": to}));

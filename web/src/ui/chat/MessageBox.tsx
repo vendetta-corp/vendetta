@@ -66,7 +66,7 @@ function QueuedMessages({ cards, busy, act, away, headed = false }: Pick<Waiting
     <ul className="queued" aria-label="Queued messages">
       {cards.map((card) => (
         <li key={card.id} className="queued__card">
-          {(card.sending || card.reason || !headed) && <span className="queued__label">{card.sending ? "Sending" : (card.reason ?? "Queued")}</span>}
+          {(card.reason || !headed) && <span className="queued__label">{card.reason ?? "Queued"}</span>}
           <span className="queued__text">{card.text}</span>
           {card.actions.length > 0 && (!away || card.waits === "device") && (
             <span className="queued__actions">

@@ -50,7 +50,6 @@ export interface QueuedCard {
   text: string;
   /** "queue": goes after the turn (`queue` requests); "harness": the agent's harness has it (`press`); "device": this browser, until its server answers. */
   waits: "queue" | "harness" | "device";
-  sending: boolean;
   /** What it waits for, in place of "Queued", where Vendetta knows it. */
   reason?: string;
   /** "send_now": `press` n:now; "edit": `queue` edit; "again": `queue` again, of one nobody knows the fate of; "remove": `queue` remove, or `press` n:cancel on a harness card. */

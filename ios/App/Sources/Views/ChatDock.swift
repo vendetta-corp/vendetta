@@ -283,7 +283,8 @@ struct WorkSheet: View {
                     .secondFont().foregroundStyle(Quiet.ink2).modifier(WorkRow())
             }
             ForEach(cards) { card in
-                let place = items.firstIndex { $0.id == card.id }
+                // One not confirmed stands where it is.
+                let place = card.actions.contains(.edit) ? items.firstIndex { $0.id == card.id } : nil
                 let moves = Moves(
                     up: place.flatMap { place in away || place == 0 ? nil : { move(card.id, to: place - 1) } },
                     down: place.flatMap { place in away || place + 1 >= items.count ? nil : { move(card.id, to: place + 1) } })
@@ -359,8 +360,8 @@ struct QueuedCardView: View {
                 .modifier(moves)
             let actions = card.waits == .device || model.outOfReach(model.feed(topic).topic) == nil ? card.actions : []
             HStack(spacing: 20) {
-                if card.sending || card.reason != nil || !headed {
-                    Text(card.sending ? "Sending" : card.reason ?? "Queued").font(.footnote).foregroundStyle(Quiet.muted)
+                if card.reason != nil || !headed {
+                    Text(card.reason ?? "Queued").font(.footnote).foregroundStyle(Quiet.muted)
                 }
                 Spacer(minLength: 0)
                 ForEach(actions, id: \.self) { action in

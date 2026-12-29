@@ -24,7 +24,7 @@ export type Effect =
   | { type: "paired"; device: string; token: string }
   | { type: "rejected"; code: string; message: string }
   | { type: "toast"; text: string; warning?: true }
-  | { type: "sendFailed"; clientId: string; message: string; reason?: Wire.Refusal }
+  | { type: "sendFailed"; clientId: string; message: string }
   | { type: "sent"; clientId: string; id: string }
   | { type: "incoming"; message: Message }
   /** A live message or edit first brought an agent's alert, as a timer that rang. */
@@ -77,11 +77,9 @@ export function apply(state: ChatState, frame: unknown, text?: string): [ChatSta
       case "sent":
         effects.push({ type: "sent", clientId: effect.clientId, id: effect.id });
         break;
-      case "send_failed": {
-        const reason = parseRefusal(effect.reason);
-        effects.push({ type: "sendFailed", clientId: effect.clientId, message: effect.message, ...(reason ? { reason } : {}) });
+      case "send_failed":
+        effects.push({ type: "sendFailed", clientId: effect.clientId, message: effect.message });
         break;
-      }
       case "incoming":
       case "alerted": {
         const found = message(effect.topic, effect.id);

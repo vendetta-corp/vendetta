@@ -61,17 +61,14 @@ public struct QueuedCard: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var text: String
     public var waits: Waits
-    /// A queue item handed to the agent, whose turn is still going.
-    public var sending: Bool
     /// What it waits for, in place of "Queued", where Vendetta knows it.
     public var reason: String?
     public var actions: [Action]
 
-    public init(id: String, text: String, waits: Waits, sending: Bool = false, reason: String? = nil, actions: [Action]) {
+    public init(id: String, text: String, waits: Waits, reason: String? = nil, actions: [Action]) {
         self.id = id
         self.text = text
         self.waits = waits
-        self.sending = sending
         self.reason = reason
         self.actions = actions
     }
@@ -79,7 +76,7 @@ public struct QueuedCard: Codable, Equatable, Sendable, Identifiable {
 
 public struct Queued: Codable, Equatable, Sendable {
     public var cards: [QueuedCard]
-    /// A refused message stopped the queue: Resume goes on.
+    /// The queue stands still: Resume goes on.
     public var paused: Bool
 
     public init(cards: [QueuedCard], paused: Bool = false) {

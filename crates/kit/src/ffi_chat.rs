@@ -618,12 +618,8 @@ fn effect(effect: Effect) -> KitEffect {
             (e.client_id, e.id) = (Some(client_id), Some(id));
             "sent"
         }
-        Effect::SendFailed {
-            client_id,
-            message,
-            reason,
-        } => {
-            (e.client_id, e.message, e.reason) = (Some(client_id), Some(message), reason);
+        Effect::SendFailed { client_id, message } => {
+            (e.client_id, e.message) = (Some(client_id), Some(message));
             "send_failed"
         }
         Effect::Incoming { topic, id } => {

@@ -99,7 +99,7 @@ impl Drop for Claim {
     fn drop(&mut self) {
         GIVING.0.lock().unwrap().remove(&self.0);
         GIVING.1.notify_all();
-        inbox::changed();
+        inbox::look();
     }
 }
 
@@ -142,7 +142,7 @@ pub(in crate::control::methods) fn soon(conversation: &str) {
             }
         }
     }
-    inbox::changed();
+    inbox::look();
 }
 
 /// Shows `message` as its row has it.

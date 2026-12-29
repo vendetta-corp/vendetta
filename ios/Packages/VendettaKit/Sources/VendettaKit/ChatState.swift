@@ -6,8 +6,7 @@ public enum Effect: Equatable, Sendable {
     case rejected(code: String, message: String)
     /// `warning`: the press it answers did nothing, or its outcome is unknown.
     case toast(String, warning: Bool = false)
-    /// `reason` is the refusal's code, such as `starting`: the chat's agent is still starting.
-    case sendFailed(clientId: String, message: String, reason: String? = nil)
+    case sendFailed(clientId: String, message: String)
     case sent(clientId: String, id: String)
     case incoming(Message)
     /// A live `message` or `edit` first brought an agent's alert, such as a
@@ -222,7 +221,7 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// nil until it has.
     public var voiceMaxSeconds: Int?
     public var device: String?
-    /// Messages queued per agent chat for after the agent's turn, as the server holds them.
+    /// Messages queued per agent chat for after the agent's turn, as the log of its computer has them.
     public internal(set) var queues: [String: MessageQueue] = [:]
     /// The owner's messages no server confirmed whose chat this one doesn't list, oldest first: no chat shows them.
     public internal(set) var unplaced: [Unplaced] = []
@@ -714,17 +713,10 @@ public struct MessageQueue: Codable, Equatable, Sendable {
 
     public var topic: String
     public var items: [Item]
-    /// The item handed to the agent whose turn is still going.
+    /// The message being handed to the agent, which `items` no longer has.
     public var sending: String?
     /// It waits until the owner resumes it.
     public var paused: Bool
-
-    init(wire: WireQueue) {
-        topic = wire.topic
-        items = wire.items.map { Item(id: $0.id, text: $0.text) }
-        sending = wire.sending
-        paused = wire.paused
-    }
 }
 
 extension ChatState {

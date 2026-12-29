@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web app show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio files,…"
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -204,7 +204,7 @@ to it never reads Not delivered. A mark the worker forgets in a restart goes awa
 **Queue** (Ctrl+Enter on a keyboard) holds up to 50 messages for after the turn, each in a turn of its own;
 reorder, edit, or remove them. They wait on the agent's computer, over restarts too. Stopping the agent or a refused
 message pauses the queue until you resume it. One marked Not confirmed may have reached the agent: Send again
-queues it once more. A chat someone shares with you, or you with them, has no queue. A prompt the agent got elsewhere, from the Master, its
+queues it once more. A chat someone shares with you has no queue; one of yours that you share has one, which only you see. A prompt the agent got elsewhere, from the Master, its
 terminal, or a schedule, shows in its chat too.
 
 The device keeps a message until it has seen it arrive in the chat. Written while the server can't be reached,

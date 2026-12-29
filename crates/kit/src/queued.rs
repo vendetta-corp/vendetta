@@ -44,8 +44,6 @@ pub struct Card {
     /// As the owner typed it, without the references block.
     pub text: String,
     pub waits: Waits,
-    /// A queue item handed to the agent, whose turn is still going.
-    pub sending: bool,
     /// What it waits for, or that nobody knows whether it arrived, in place of "Queued", where Vendetta knows it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -97,7 +95,6 @@ pub fn cards(
                 } else {
                     Waits::Harness
                 },
-                sending: false,
                 reason: m.reason.clone(),
                 actions,
             }
@@ -107,19 +104,15 @@ pub fn cards(
     if let Some(queue) = queue {
         paused = queue.paused;
         cards.extend(queue.items.iter().map(|item| {
-            let sending = queue.sending.as_deref() == Some(item.id.as_str());
             let unconfirmed = item.unconfirmed == Some(true);
             Card {
                 id: item.id.clone(),
                 text: shown_text(&item.text),
                 waits: Waits::Queue,
-                sending,
                 reason: unconfirmed.then(|| "Not confirmed".to_owned()),
-                // The agent has the one it is sending.
-                actions: match (sending, unconfirmed) {
-                    (true, _) => Vec::new(),
-                    (_, true) => vec![Action::Again, Action::Remove],
-                    _ => vec![Action::Edit, Action::Remove],
+                actions: match unconfirmed {
+                    true => vec![Action::Again, Action::Remove],
+                    false => vec![Action::Edit, Action::Remove],
                 },
             }
         }));
@@ -148,11 +141,6 @@ mod tests {
         wire::Queue {
             topic: "t".into(),
             items: vec![
-                wire::QueueItem {
-                    id: "q1".into(),
-                    text: "one".into(),
-                    unconfirmed: None,
-                },
                 wire::QueueItem {
                     id: "q2".into(),
                     text: "two".into(),
@@ -222,15 +210,13 @@ mod tests {
             ids,
             vec![
                 ("1", Waits::Harness),
-                ("q1", Waits::Queue),
                 ("q2", Waits::Queue),
                 ("q3", Waits::Queue)
             ]
         );
-        assert!(queued.cards[1].sending && queued.cards[1].actions.is_empty());
-        assert_eq!(queued.cards[2].actions, vec![Action::Edit, Action::Remove]);
-        assert_eq!(queued.cards[3].actions, vec![Action::Again, Action::Remove]);
-        assert_eq!(queued.cards[3].reason.as_deref(), Some("Not confirmed"));
+        assert_eq!(queued.cards[1].actions, vec![Action::Edit, Action::Remove]);
+        assert_eq!(queued.cards[2].actions, vec![Action::Again, Action::Remove]);
+        assert_eq!(queued.cards[2].reason.as_deref(), Some("Not confirmed"));
         assert!(queued.paused);
     }
 }

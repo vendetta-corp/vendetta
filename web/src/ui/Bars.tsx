@@ -192,7 +192,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
           <li
             key={item.id}
             className={cx("queue-item", dragging === item.id && "is-dragging")}
-            draggable={editing !== item.id}
+            draggable={editing !== item.id && !item.unconfirmed}
             onDragStart={(e) => {
               setDragging(item.id);
               e.dataTransfer.effectAllowed = "move";
@@ -233,8 +233,8 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
                 </span>
                 {busy("edit", item.id) && <Spinner size={13} label="Saving" />}
                 <span className="row-actions">
-                  <Button variant="ghost" size="sm" label="Move up" icon={<ChevronUp size={15} />} disabled={index === 0} onClick={() => change("move", { id: item.id, index: index - 1 })} />
-                  <Button variant="ghost" size="sm" label="Move down" icon={<ChevronDown size={15} />} disabled={index === items.length - 1} onClick={() => change("move", { id: item.id, index: index + 1 })} />
+                  <Button variant="ghost" size="sm" label="Move up" icon={<ChevronUp size={15} />} disabled={item.unconfirmed || index === 0} onClick={() => change("move", { id: item.id, index: index - 1 })} />
+                  <Button variant="ghost" size="sm" label="Move down" icon={<ChevronDown size={15} />} disabled={item.unconfirmed || index === items.length - 1} onClick={() => change("move", { id: item.id, index: index + 1 })} />
                   {item.unconfirmed ? (
                     <Button size="sm" onClick={() => change("again", { id: item.id })} busy={busy("again", item.id)}>
                       Send again

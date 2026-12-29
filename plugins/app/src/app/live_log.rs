@@ -28,7 +28,7 @@ pub(crate) struct LiveLogs {
     /// Each chat's newest reply that came live, before the log says it.
     newest: HashMap<String, Newest>,
     /// The queues the apps were told of.
-    queues: HashMap<String, wire::Queue>,
+    pub(super) queues: HashMap<String, wire::Queue>,
 }
 
 struct Newest {

@@ -177,7 +177,7 @@ extension ChatState {
             case "resynced": effects.append(.resynced)
             case "sent": effects.append(.sent(clientId: effect.clientId ?? "", id: effect.id ?? ""))
             case "send_failed":
-                effects.append(.sendFailed(clientId: effect.clientId ?? "", message: effect.message ?? "", reason: effect.reason))
+                effects.append(.sendFailed(clientId: effect.clientId ?? "", message: effect.message ?? ""))
             case "incoming":
                 if let message = find(effect.topic, id: effect.id ?? "") { effects.append(.incoming(message)) }
             case "alerted":
@@ -384,8 +384,7 @@ extension ProjectGroup {
 
 extension MessageQueue {
     init(kit q: KitQueue) {
-        self.init(
-            wire: WireQueue(topic: q.topic, items: q.items.map { WireQueueItem(id: $0.id, text: $0.text, unconfirmed: nil) }, sending: q.sending, paused: q.paused))
+        self.init(topic: q.topic, items: q.items.map { Item(id: $0.id, text: $0.text) }, sending: q.sending, paused: q.paused)
     }
 }
 
