@@ -459,6 +459,7 @@ mod tests {
             "fleet_resources",
             "focus_window",
             "harness_call",
+            "harness_limits",
             "harness_logo",
             "harnesses",
             "hear_prompt",
