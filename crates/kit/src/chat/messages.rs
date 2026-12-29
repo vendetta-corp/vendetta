@@ -491,16 +491,18 @@ impl Chat {
                     positions = None;
                     removed = true;
                 }
-                // A restarted server gives a note between people another ID.
+                // A restarted server gives a note between people another ID: the one held stays.
                 if message.note.is_some()
-                    && message.same.is_some()
-                    && let Some(index) = list
-                        .iter()
-                        .position(|m| m.note.is_some() && m.same == message.same)
+                    && let Some(key) = message.same.as_deref().filter(|same| !same.is_empty())
+                    && let Some(held) = list
+                        .iter_mut()
+                        .find(|m| m.note.is_some() && m.same.as_deref() == Some(key))
                 {
-                    list.remove(index);
-                    positions = None;
-                    removed = true;
+                    if held.text != message.text || held.note != message.note {
+                        (held.text, held.note) = (message.text, message.note);
+                        change.updated.insert(held.id.clone());
+                    }
+                    continue;
                 }
                 if list
                     .last()

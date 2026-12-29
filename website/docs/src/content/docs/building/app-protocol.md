@@ -1477,8 +1477,9 @@ A note is a `message` `from` `owner` with `note` `{by, mentions}`, each
 `{name, display_name, me?}`, `me` on this person. It has no delivery, receipt, or
 Resend, and is not among the owner's own messages; clients draw it as a card between
 people, headed by the kit's `note_heading` ("Ana to you"). Notes written before the plugin
-started come as `history`. A note keeps one content key (`note:ID`): one with the key of a
-note held takes its place, as a restarted server gives it another ID. A note that
+started come as `history`. A note keeps one content key (`note:ID`): a restarted server
+gives it another ID, and a client that holds it keeps its own, taking only the words and
+names. A note that
 mentions this person, by someone else, pushes to their devices with the chat's title and
 "NAME: text" ("NAME mentioned you" without previews), as their own chats do: never while a
 device shows the chat, never in a muted chat. Telegram and Discord post a note written

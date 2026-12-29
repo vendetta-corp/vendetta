@@ -324,7 +324,9 @@ pub fn compose(memory: &mut Memory, drawn: &mut Composed, of: &Source) {
     let here = |message: &&Message| {
         let is_of_it = message.log_chat_is(&of.log.chat);
         let is_here = is_of_it && (of.stand.read || is_local(message));
-        !message.history && (is_open(message) || is_here)
+        // A note between people has no row, so one a restarted server read back is drawn too.
+        let is_live = !message.history || message.note.is_some();
+        is_live && (is_open(message) || is_here)
     };
     let live = of.live.iter().filter(here);
     kept.live = kept::refreshed(std::mem::take(&mut kept.live), live, &mut kept.stamp);
@@ -514,6 +516,9 @@ impl<'a> Composer<'a> {
                 if is_replys_file(message)
                     && kept::file_keys(same).all(|file| places.by_file.contains_key(file))
                 {
+                    continue;
+                }
+                if message.note.is_some() && further_up.is_some_and(|oldest| message.ts < oldest) {
                     continue;
                 }
                 let row = places.all[..end]

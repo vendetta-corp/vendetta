@@ -438,8 +438,6 @@ fn a_send_written_after_it_reads_not_confirmed_keeps_that_it_went() {
     assert!(!sent.may_run_twice());
 }
 
-/// The owner's messages whose chat the server doesn't list are named with it until it lists the chat
-/// or the owner drops them, over a restart of the app too.
 #[test]
 fn a_note_a_restarted_server_reads_back_under_another_id_shows_once() {
     let note = |id: u64, key: &str, history: bool| {
@@ -455,11 +453,17 @@ fn a_note_a_restarted_server_reads_back_under_another_id_shows_once() {
     chat.apply(&note(3, "note:7", false));
     chat.apply(&note(4, "note:8", false));
     chat.apply(&snapshot("e2", 1..3, false));
-    chat.apply(&note(5, "note:7", true));
+    let mut back = note(5, "note:7", true);
+    back["message"]["note"]["by"]["display_name"] = json!("Ana Maria");
+    chat.apply(&back);
     let held: Vec<&str> = chat.list("t1").iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(held, ["1", "2", "4", "5"]);
+    assert_eq!(held, ["1", "2", "3", "4"]);
+    let by = &chat.list("t1")[2].note.as_ref().unwrap().by;
+    assert_eq!(by.display_name, "Ana Maria");
 }
 
+/// The owner's messages whose chat the server doesn't list are named with it until it lists the chat
+/// or the owner drops them, over a restart of the app too.
 #[test]
 fn messages_whose_chat_the_server_does_not_list_are_never_out_of_sight() {
     let waiting = |chat: &Chat| -> Vec<(String, String, String)> {
@@ -918,34 +922,32 @@ fn held(chat: &Chat) -> Vec<String> {
         .collect()
 }
 
-/// Replies held without their prompts, as the connection was lost between, are inside the gap.
+/// The owner's own message, confirmed before the rest came over a new connection, is inside the
+/// gap: what is on both sides of it is asked for.
 #[test]
-fn a_gap_is_filled_around_the_replies_held_in_it() {
+fn a_gap_is_filled_around_the_owners_message_held_in_it() {
     let mut chat = Chat::new();
     chat.apply(&snapshot("e1", 0..0, false));
-    told(&mut chat, said("owner", "first", 100, true));
-    told(&mut chat, said("agent", "reply", 201, false));
-    let mut back = restarted("e2", &[said("owner", "last", 300, true)]);
+    told(&mut chat, said("agent", "first", 100, false));
+    told(&mut chat, said("owner", "mine", 201, false));
+    let mut back = restarted("e2", &[said("agent", "last", 300, false)]);
     back["older"] = json!(["t1"]);
-    assert_eq!(asks(&chat.apply(&back)), ["300000500"]);
-    let page = |before: &str, messages: &[Value], more: bool| {
-        json!({"type": "older_result", "request": "r", "topic": "t1", "before": before,
-            "messages": messages, "more": more})
+    assert_eq!(asks(&chat.apply(&back)), ["300000000"]);
+    let mut page = |before: &str, message: Value| {
+        asks(&chat.apply(
+            &json!({"type": "older_result", "request": "r", "topic": "t1", "before": before,
+            "messages": [message], "more": true}),
+        ))
     };
-    let newer = [said("owner", "third", 250, true)];
-    assert_eq!(
-        asks(&chat.apply(&page("300000500", &newer, true))),
-        ["250000500"]
-    );
-    let older = [
-        said("owner", "first", 100, true),
-        said("owner", "second", 200, true),
-    ];
-    assert!(asks(&chat.apply(&page("250000500", &older, true))).is_empty());
+    let third = page("300000000", said("agent", "third", 250, false));
+    assert_eq!(third, ["250000000"]);
+    let second = page("250000000", said("agent", "second", 200, false));
+    assert_eq!(second, ["200000000"], "not whole up to the first yet");
+    assert!(page("200000000", said("agent", "first", 100, false)).is_empty());
     let all = [
         "first@100",
         "second@200",
-        "reply@201",
+        "mine@201",
         "third@250",
         "last@300",
     ];

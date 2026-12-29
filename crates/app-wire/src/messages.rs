@@ -109,7 +109,7 @@ pub struct Message {
     /// The owner interrupted the agent's turn from the app after this message, the chat's newest then.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interrupted: bool,
-    /// Read back from the agent's transcript: never unread, and a live copy wins.
+    /// Read back from the agent's transcript: never unread.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history: bool,
     /// A worker's note, such as an agent reloaded for new tools, or anything

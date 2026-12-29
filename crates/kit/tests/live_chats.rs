@@ -1108,3 +1108,54 @@ fn a_chat_stays_whatever_another_version_says_it_lacks() {
         assert_eq!(topic.lacks.is_some(), known, "{field} {word}");
     }
 }
+
+/// A note between people has no row. A restarted server reads it back as `history` under another
+/// ID, before the snapshot's end or after: a device that held it and one that did not draw it once,
+/// where it was said.
+#[test]
+fn a_note_read_back_by_a_restarted_server_is_drawn_where_it_was_said() {
+    let note = |id: &str, name: &str, history: bool| {
+        json!({"id": id, "topic": "t1", "from": "owner", "ts": 1500, "kind": "text",
+            "text": "Ana's note", "format": "plain", "same": ["note:7"], "history": history,
+            "note": {"by": {"name": "ana", "display_name": name}, "mentions": []}, "log_chat": "c"})
+    };
+    let rows = json!([row(1, "a/0", "One"), row(2, "a/1", "Two")]);
+    let all = ["One", "Ana's note", "Two"];
+    let back = note("1500507", "Ana Maria", true);
+    for held in [true, false] {
+        for in_snapshot in [true, false] {
+            let mut chat = Chat::new();
+            let mut book = LogBook::default();
+            read(&mut book, &rows);
+            if held {
+                chat.apply(&snapshot(Some("c"), json!([]), json!([])));
+                chat.apply(&event(
+                    2,
+                    "message",
+                    json!({"message": note("40", "Ana", false)}),
+                ));
+                chat.draw_logged("t1", &mut book, 9_000);
+                assert_eq!(drawn(&chat), all);
+            }
+            let brought = if in_snapshot {
+                json!([back])
+            } else {
+                json!([])
+            };
+            let mut again = snapshot(Some("c"), json!([]), brought);
+            again["epoch"] = json!("e2");
+            chat.apply(&again);
+            if !in_snapshot {
+                chat.apply(&event(2, "message", json!({ "message": back })));
+            }
+            chat.draw_logged("t1", &mut book, 9_500);
+            assert_eq!(
+                drawn(&chat),
+                all,
+                "held {held}, in the snapshot {in_snapshot}"
+            );
+            let mut notes = chat.drawn("t1").iter().filter_map(|m| m.note.as_ref());
+            assert_eq!(notes.next().unwrap().by.display_name, "Ana Maria");
+        }
+    }
+}
