@@ -193,6 +193,12 @@ fn rest(time: Duration, idle: bool) {
     drop(NOTED.1.wait_timeout_while(noted(), time, rests));
 }
 
+/// Wakes the coordinator copier for both log rows and session files right away.
+pub fn sync_now() {
+    copier::changed(true);
+    copier::files_changed();
+}
+
 /// Says that [`start`] follows, before anyone can ask for what the log holds.
 pub fn begin() {
     if vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none() {

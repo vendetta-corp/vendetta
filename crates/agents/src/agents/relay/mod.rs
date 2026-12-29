@@ -193,8 +193,10 @@ impl<T: Send + 'static> Relay<T> {
     /// Hands an event to its manager's next notice; gives back the owner's
     /// alert when the relay cannot take it.
     pub fn relay(&self, event: Event<T>) -> Option<T> {
-        // Its managers hear of it from the computer it lives at.
-        if super::homes::elsewhere(&event.member).is_some() {
+        // Its managers hear of it from the computer it lives at; one waiting to move still runs here.
+        if super::homes::elsewhere(&event.member)
+            .is_some_and(|home| home.state != vendetta_protocol::rpc::homes::HomeState::Waiting)
+        {
             return event.fallback;
         }
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());

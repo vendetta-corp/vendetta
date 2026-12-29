@@ -27,7 +27,7 @@ use vendetta_protocol::{
     conversation_identity,
     prompt_lines::Own,
     rpc::{
-        homes::{ChatHome, HomeAbout, HomeState},
+        homes::{ChatHome, HomeAbout, HomeReady, HomeState, HomeWaiting, MoveStop},
         people::JobState,
         projects::HOST,
     },
@@ -39,10 +39,13 @@ const AGAIN: Duration = Duration::from_secs(30);
 /// How long one answer of the coordinator's may take: a piece of a file is up to 512 KB.
 const ANSWER: Duration = Duration::from_secs(60);
 
-pub fn start() -> std::io::Result<()> {
+pub fn start(
+    tmux_socket: PathBuf,
+    scans: Option<vendetta_agents::agents::handle::SharedScan>,
+) -> std::io::Result<()> {
     vendetta_instance::Builder::new()
         .name("moving chats".into())
-        .spawn(|| {
+        .spawn(move || {
             let heartbeat = Heartbeat::new("Moving chats", Duration::from_secs(180));
             let mut seen = 0;
             let under_way: Arc<Mutex<BTreeSet<String>>> = Arc::default();
@@ -59,6 +62,9 @@ pub fn start() -> std::io::Result<()> {
                 }
                 if let Err(error) = drop_marks() {
                     eprintln!("Moving chats: marks of one that left stay: {error:#}");
+                }
+                for home in homes::leaving() {
+                    leave(home, &under_way, &tmux_socket, scans.clone());
                 }
                 for home in homes::coming() {
                     go_on(home, &under_way);
@@ -81,6 +87,86 @@ fn drop_marks() -> Result<()> {
             store.update(|kept| Ok(kept::forget(kept, left)))?;
         }
     }
+    Ok(())
+}
+
+/// Checks one chat waiting to leave this computer: once its turn and background work end (or its
+/// agent exited by itself), stops it if still idle and tells the coordinator (`home_ready`).
+fn leave(
+    home: ChatHome,
+    under_way: &Arc<Mutex<BTreeSet<String>>>,
+    tmux_socket: &Path,
+    scans: Option<vendetta_agents::agents::handle::SharedScan>,
+) {
+    let key = home.conversation.clone();
+    if !under_way.lock().unwrap().insert(key.clone()) {
+        return;
+    }
+    let done = Done(key, under_way.clone());
+    let tmux_socket = tmux_socket.to_path_buf();
+    let spawned = vendetta_instance::Builder::new()
+        .name("leaving chat".into())
+        .spawn(move || {
+            let _done = done;
+            let heartbeat = Heartbeat::new("Leaving a chat", Duration::from_secs(180));
+            if let Err(error) = try_leave(&home, &heartbeat, &tmux_socket, scans) {
+                eprintln!("Moving chats: waiting chat does not advance for now");
+                let _ = ask(
+                    "home_trouble",
+                    json!({"conversation": home.conversation, "term": home.term,
+                        "why": format!("{error:#}")}),
+                );
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("Moving chats: waiting chat does not advance for now: {error}");
+    }
+}
+
+fn try_leave(
+    home: &ChatHome,
+    heartbeat: &Heartbeat,
+    tmux_socket: &Path,
+    scans: Option<vendetta_agents::agents::handle::SharedScan>,
+) -> Result<()> {
+    heartbeat.beat();
+    let terminals = vendetta_agents::terminals::terminal::open(Some(tmux_socket.to_path_buf()))?;
+    let mut control = crate::control::methods::Control::opened(
+        terminals,
+        vendetta_agents::agents::handle::Open {
+            local_only: true,
+            without_peers: true,
+            scans,
+            ..Default::default()
+        },
+    );
+    let stood = crate::control::methods::chat_stands_local(
+        &mut control,
+        &home.conversation,
+        Some(MoveStop::WhenDone),
+    )?;
+    heartbeat.beat();
+    if stood.runs {
+        let _ = ask(
+            "home_waiting",
+            serde_json::to_value(HomeWaiting {
+                conversation: home.conversation.clone(),
+                term: home.term,
+                waiting: stood.waiting,
+            })?,
+        );
+        return Ok(());
+    }
+    // Wake the copier in case the agent exited by itself before we checked.
+    vendetta_agents::agents::message_log::sync_now();
+    ask(
+        "home_ready",
+        serde_json::to_value(HomeReady {
+            conversation: home.conversation.clone(),
+            term: home.term,
+            stood,
+        })?,
+    )?;
     Ok(())
 }
 
@@ -159,8 +245,8 @@ pub(crate) fn remove_left(under_way: &BTreeSet<String>) -> Result<()> {
         let (provider, session) =
             conversation_identity(&key).context("A note names no conversation")?;
         let elsewhere = homes::elsewhere(&key);
-        // While it moves on from here, this is still where all of it is.
-        if (elsewhere.as_ref()).is_some_and(|home| home.state == HomeState::Moving) {
+        // While it waits or moves on from here, this is still where all of it is.
+        if (elsewhere.as_ref()).is_some_and(|home| home.state != HomeState::Settled) {
             continue;
         }
         if elsewhere.is_some() && history::forget_moved(&key)? {

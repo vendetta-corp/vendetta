@@ -2245,6 +2245,10 @@ pub(in crate::control::methods) fn waits_for_restart(
 
 /// Drops what still waits for a conversation its owner stopped.
 pub(in crate::control::methods) fn stopped(control: &Control, conversation: &str) {
+    // A chat waiting to move or moving keeps its waiting messages to hand on to its new computer.
+    if homes::elsewhere(conversation).is_some() {
+        return;
+    }
     for message in waiting_for(conversation) {
         take_back(control, &message);
     }

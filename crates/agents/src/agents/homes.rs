@@ -162,6 +162,27 @@ pub fn coming() -> Vec<ChatHome> {
     coming.cloned().collect()
 }
 
+/// The conversations waiting here for their turn or background work to end before moving elsewhere.
+pub fn leaving() -> Vec<ChatHome> {
+    let Some(own) = worker_id() else {
+        return Vec::new();
+    };
+    let homes = known().unwrap_or_default();
+    homes
+        .iter()
+        .filter(|home| home.state == HomeState::Waiting && home.place() == own)
+        .cloned()
+        .collect()
+}
+
+/// Wakes the moving-chats loop when an agent's state changed here and at least one chat is
+/// waiting to leave.
+pub fn agent_changed() {
+    if !leaving().is_empty() {
+        word_came();
+    }
+}
+
 /// Keeps `before`'s word that a chat is not here where the coordinator says less: it never forgets a
 /// chat that moved, nor goes back a term, unless its own file was lost or is an older one.
 fn keep(homes: &mut Vec<ChatHome>, before: &[ChatHome], own: &str) {
@@ -247,6 +268,9 @@ pub fn ensure_here(key: &str) -> Result<()> {
     );
     match elsewhere(key).map(|home| home.state) {
         None => Ok(()),
+        Some(HomeState::Waiting) => {
+            bail!("{CHAT_MOVED}: This chat moves to another computer when this turn ends")
+        }
         Some(HomeState::Moving) => {
             bail!("{CHAT_MOVED}: This chat is moving to another computer")
         }
@@ -256,11 +280,12 @@ pub fn ensure_here(key: &str) -> Result<()> {
     }
 }
 
-/// Whether a message for `key` may be saved here: also for one that is leaving, which waits, and goes
-/// along with it, or is given here when it stays after all.
+/// Whether a message for `key` may be saved here: also for one that is waiting or leaving, which
+/// waits, and goes along with it, or is given here when it stays after all.
 pub fn ensure_takes(key: &str) -> Result<()> {
     let leaves = |home: ChatHome| {
-        home.state == HomeState::Moving && worker_id().is_some_and(|own| home.place() == own)
+        matches!(home.state, HomeState::Waiting | HomeState::Moving)
+            && worker_id().is_some_and(|own| home.place() == own)
     };
     match !unknown() && elsewhere(key).is_some_and(leaves) {
         true => Ok(()),

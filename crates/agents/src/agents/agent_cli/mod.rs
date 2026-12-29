@@ -541,16 +541,21 @@ pub enum Command {
         /// The member, by key.
         agent: String,
     },
-    /// Have a chat whose agent ended go on at another of your computers, from the copy the
-    /// coordinator keeps; without one, say how its move stands.
+    /// Have a chat go on at another of your computers, from the copy the coordinator keeps;
+    /// without one, say how its move stands.
     ///
-    /// Its name, team, schedules, model and effort go along, and what waits for it. Its links open
-    /// it there. Work that was not pushed stays where it is.
+    /// An idle agent is stopped and moved in one step; one in a turn or running background work
+    /// moves once that ends (use `--now` to stop it first). Its name, team, schedules, model and
+    /// effort go along, and what waits for it. Its links open it there. Work that was not pushed
+    /// and what it runs in the background stay behind.
     Move {
         /// The conversation, by key.
         agent: String,
         /// The computer's name; the one it leaves gives the move up.
         computer: Option<String>,
+        /// Stop a working agent immediately instead of waiting for its turn or background work to end.
+        #[arg(long)]
+        now: bool,
         /// Move it though the copy is known to lack something, or can't be told to be whole: the
         /// word the refusal began with.
         #[arg(long)]
