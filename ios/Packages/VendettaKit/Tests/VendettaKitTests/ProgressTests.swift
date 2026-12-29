@@ -163,14 +163,4 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(saved.find("t1", id: "102")?.revision, UInt64(Self.clock) + 4)
         XCTAssertTrue(saved.awaitingCopies == 0)
     }
-
-    /// A live turn's keys retire the transcript's copies of the same responses, as a full edit's do.
-    func testADeltasKeysRetireHistoryCopiesAsAnEditsDo() {
-        var state = state(turn(1, ["Looking"]))
-        var copy = Message(id: "50", topic: "t1", from: .agent, ts: 900, text: "Found it", history: true)
-        copy.same = ["k-Found it"]
-        state.upsert(copy)
-        _ = state.apply(delta(11, base: 1, rev: 2, from: 1, ["Found it"]))
-        XCTAssertNil(state.find("t1", id: "50"))
-    }
 }

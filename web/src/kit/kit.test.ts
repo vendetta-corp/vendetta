@@ -99,18 +99,10 @@ describe("chat state", () => {
     expect(chat.apply(state, event)[0].messages.t1).toHaveLength(2);
   });
 
-  it("matches history to live messages by the server's keys only", () => {
-    let state = loaded();
-    state = step(state, { type: "message", seq: 6, message: wire({ id: "500", topic: "t1", from: "agent", ts: 500, text: "cart done", format: "markdown", history: true, same: ["k1"] }) });
+  it("never counts what is read from history as unread", () => {
+    const state = step(loaded(), { type: "message", seq: 6, message: wire({ id: "500", topic: "t1", from: "agent", ts: 500, text: "cart done", format: "markdown", history: true }) });
     expect(chat.unread(state, "t1")).toBe(1);
     expect(chat.find(state, "t1", "500")?.history).toBe(true);
-    // Equal text without a shared key is a different message.
-    state = step(state, { type: "message", seq: 7, message: wire({ id: "600", topic: "t1", from: "agent", ts: 600, text: "cart done" }) });
-    expect(chat.find(state, "t1", "500")).toBeDefined();
-    state = step(state, { type: "message", seq: 8, message: wire({ id: "700", topic: "t1", from: "agent", ts: 700, text: "cart done!", same: ["k0", "k1"] }) });
-    expect(chat.find(state, "t1", "500")).toBeUndefined();
-    state = step(state, { type: "message", seq: 9, message: wire({ id: "800", topic: "t1", from: "agent", ts: 800, text: "again", history: true, same: ["k0"] }) });
-    expect(chat.find(state, "t1", "800")).toBeUndefined();
   });
 
   it("decodes voice transcripts for preview and search", () => {
@@ -157,7 +149,7 @@ describe("chat state", () => {
     expect(state.messages.t1.at(-1)?.delivery).toBe("delivered");
     state = step(state, { type: "outcome", seq: 8, topic: "t1", id: "400", outcome: "accepted" });
     expect(state.messages.t1.at(-1)?.delivery).toBe("accepted");
-    state = step(state, { type: "messages", seq: 9, topic: "t1", messages: [echo] });
+    state = step(state, { type: "message", seq: 9, message: echo });
     expect(state.messages.t1.at(-1)?.delivery).toBe("accepted");
     expect(state.messages.t1.filter((m) => m.from === "owner")).toHaveLength(1);
   });

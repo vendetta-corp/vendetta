@@ -326,7 +326,7 @@ extension AppModelTests {
             "id": "1000", "topic": "t-master", "from": "agent", "ts": .number(Double(note.ts - 60_000)), "kind": "text",
             "format": "markdown", "text": "An older reply.", "history": true,
         ]
-        socket.event(["type": "messages", "messages": [older, .object(copy)]])
+        for message in [older, .object(copy)] { socket.event(["type": "message", "message": message]) }
         agent(socket, running: false)
         _ = await wait { model.state.find("t-master", id: "1000") != nil && model.state.topics["t-master"]?.state == .idle }
         await heard(model, voice, input)
