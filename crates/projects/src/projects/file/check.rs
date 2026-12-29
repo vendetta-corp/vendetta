@@ -483,11 +483,6 @@ pub(super) fn check_raw(
     let named: BTreeSet<String> = agents.iter().filter_map(|a| a.managed_by.clone()).collect();
     for agent in &mut agents {
         agent.manager |= named.contains(&agent.id);
-        ensure!(
-            !(agent.headless == Some(true) && agent.manager),
-            "agents.{}.headless: a manager can't run without a terminal yet",
-            agent.id
-        );
     }
     let parent: HashMap<String, Option<String>> = agents
         .iter()

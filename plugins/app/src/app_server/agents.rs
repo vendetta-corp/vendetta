@@ -858,17 +858,16 @@ pub(super) fn restart_agent(
     bail!("{}", if reason.is_empty() { UNDONE } else { reason })
 }
 
-/// An error the worker answered on `restart_agent` (never uncertain): an older
-/// worker refusing `headless` gets `runs_older`, and any other answered refusal
-/// keeps its words with `undone`. Only a lost connection (`uncertain`) returns
-/// `None`.
+/// An error the worker answered on `restart_agent`: an older worker refusing
+/// `headless` gets `runs_older`, and any other answered refusal keeps its words
+/// with `undone`. None when the restart may have run ([`vendetta_protocol_rt::may_have_run`]).
 fn restart_error(
     shared: &Shared,
     conversation: &str,
     error: &anyhow::Error,
     undone: &str,
 ) -> Option<anyhow::Error> {
-    if vendetta_protocol_rt::uncertain(error) {
+    if vendetta_protocol_rt::may_have_run(error) {
         return None;
     }
     let said = error.to_string();

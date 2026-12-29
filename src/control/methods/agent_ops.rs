@@ -84,7 +84,11 @@ impl Control {
         let reused = match scan {
             Some(scan) => self
                 .find_held(id, &scan.panes, &scan.unplaced)?
-                .map(|(pane, agent)| (pane, agent, scan.panes.clone(), scan.processes.clone())),
+                .map(|(pane, agent)| {
+                    // Of the same moment as the panes: a caller reads both.
+                    self.unplaced = scan.unplaced.clone();
+                    (pane, agent, scan.panes.clone(), scan.processes.clone())
+                }),
             _ => None,
         };
         let (pane, agent, panes, processes) = match reused {
@@ -582,6 +586,43 @@ impl Control {
             !inspection.is_some_and(|inspection| inspection.goes_on),
             "something it started goes on"
         );
+        let conversation = vendetta_protocol::conversation_key(
+            &identity.boot,
+            &identity.provider,
+            identity.pid,
+            &identity.start,
+            &identity.session_id,
+        );
+        let teams = vendetta_agents::agents::teams::current();
+        if teams.is_manager(&conversation) {
+            let working: std::collections::HashSet<String> = panes
+                .iter()
+                .flat_map(|other| &other.agents)
+                .chain(self.unplaced.iter().map(|found| &found.agent))
+                .filter(|other| {
+                    let start = discovery::process_start(other.pid);
+                    let (state, question, _) = idle_state(other, &start);
+                    matches!(state, State::Running | State::Approval)
+                        || question
+                        || (state == State::Input
+                            && vendetta_protocol::history::asks(question, &other.detail))
+                })
+                .map(|other| {
+                    let start = discovery::process_start(other.pid);
+                    vendetta_protocol::conversation_key(
+                        &identity.boot,
+                        other.provider.as_str(),
+                        other.pid,
+                        &start,
+                        &other.session_id,
+                    )
+                })
+                .collect();
+            ensure!(
+                !teams.tree_works(&conversation, &working),
+                "its team is working"
+            );
+        }
         // Its keeper tells what else would show on a screen: a stale one can't.
         ensure!(!(stale && agent.headless), "native bridge is not ready");
         if let Some(pane) = &pane {

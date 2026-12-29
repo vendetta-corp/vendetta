@@ -2469,7 +2469,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
 	public let restart_headless: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?, restart_headless: Bool? = nil) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?, restart_headless: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite

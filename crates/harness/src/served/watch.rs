@@ -128,6 +128,7 @@ impl Reader {
             model_moved: None,
             approval_ms: None,
             headless: false,
+            title: None,
         };
         if record.outdated(directory) || record.write(directory).is_ok() {
             self.written = Some(status);

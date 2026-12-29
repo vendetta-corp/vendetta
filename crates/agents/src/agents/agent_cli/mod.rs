@@ -608,7 +608,7 @@ pub struct CreateArgs {
     #[arg(long, value_parser = ["tmux", "terminal"])]
     pub placement: Option<String>,
     /// Start headless (without a terminal), for a harness that can.
-    #[arg(long, conflicts_with_all = ["placement", "regular", "terminal", "manager"])]
+    #[arg(long, conflicts_with_all = ["placement", "regular", "terminal"])]
     pub headless: bool,
     /// Start regular (in a terminal), overriding any headless default.
     #[arg(long, conflicts_with_all = ["placement", "headless"])]

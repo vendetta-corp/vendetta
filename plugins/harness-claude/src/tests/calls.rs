@@ -187,6 +187,7 @@ both! {
                 at_ms: Some(2),
             }],
             cost_usd: None,
+            context: None,
         };
         let merged = harness()
             .live_limits(&LiveLimits {

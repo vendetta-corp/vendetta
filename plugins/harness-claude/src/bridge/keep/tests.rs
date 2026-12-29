@@ -21,7 +21,7 @@ fn keeper() -> (Keeper, tempfile::TempDir) {
     };
     let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
     host.headless = true;
-    let mut keeper = Keeper::new(host, Default::default()).unwrap();
+    let mut keeper = Keeper::new(host, Default::default(), Some(""), None).unwrap();
     keeper.settle();
     assert_eq!(state(&keeper), State::Unknown);
     let [first] = &keeper.desk.out[..] else {
@@ -891,7 +891,7 @@ fn a_message_of_an_earlier_process_is_not_given_again() {
     turns::quoted_ids(text.as_bytes(), &mut ids).unwrap();
     assert_eq!(ids.len(), 1);
     let (mut keeper, _folder) = keeper();
-    keeper.turns = turns::Turns::new(ids);
+    keeper.turns = turns::Turns::new(ids, None);
     let worker = submit(&mut keeper, "hello");
     assert!(keeper.desk.out.is_empty());
     assert!(answered(worker).unwrap().contains("\"read\""));
@@ -920,8 +920,12 @@ fn next(
         "request_id": id, "pending_permission_requests": open,
         "response": {"claude_code_version": "2.1.358", "commands": [], "session_state": state}}}),
     );
-    // But for that, and what Claude was asked since.
+    // But for that, what every keeper asks at its start, and what Claude was asked since.
     keeper.desk.out.remove(0);
+    let asks = |line: &Value| {
+        (line["request"]["subtype"].as_str()).is_some_and(|asked| asked.starts_with("get_"))
+    };
+    keeper.desk.out.retain(|line| !asks(line));
     (keeper, folder)
 }
 
@@ -994,6 +998,1712 @@ fn the_next_keeper_knows_what_became_of_a_message() {
     let (mut keeper, _folder) = next(&given(false), before, "running", json!([]));
     let (said, sent) = fate(&mut keeper);
     assert!(said.unwrap().contains("read") && sent == 0);
+}
+
+#[test]
+fn background_tasks_and_servers_set_background_and_goes_on() {
+    let (mut keeper, folder) = keeper();
+    // Recorded line from t6.jsonl, plus an ambient entry which must be ignored.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bbtxauqeg","run_id":"0my81fotq-761346ce","task_type":"local_bash","description":"x","start_time":1798508350574},{"task_id":"amb1","task_type":"local_bash","description":"housekeeping","ambient":true}],"uuid":"2b0c8dd8-2cbb-4054-a0a4-97058b14dc59","session_id":"10b59270-44a8-4c5d-a5a0-d1cd1909caa8"}"#,
+    );
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert_eq!(snap.background.len(), 1);
+    assert_eq!(snap.background[0].id, "bbtxauqeg");
+    assert_eq!(
+        snap.background[0].kind,
+        vendetta_harness::status::BackgroundKind::Shell
+    );
+    assert!(snap.goes_on);
+
+    // Written record shows the agent working on background work while idle.
+    keeper.desk.host.healthy = Some(Instant::now());
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    let shown = record.hook.background_shown();
+    assert_eq!(shown.state, State::Running);
+    assert_eq!(shown.background_jobs(), 1);
+
+    // Once judged a steady server (listening for 5 s), it no longer keeps the agent working.
+    let start = Instant::now();
+    let judge = keeper
+        .desk
+        .host
+        .serving
+        .entry("bbtxauqeg".into())
+        .or_default();
+    let listeners = HashSet::from([8080]);
+    judge.read(&listeners, start);
+    judge.read(&listeners, start + Duration::from_secs(6));
+    assert!(judge.serving());
+    keeper.settle();
+    assert!(!keeper.desk.host.snapshot.as_ref().unwrap().goes_on);
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    let shown = record.hook.background_shown();
+    assert_eq!(shown.state, State::Idle);
+    assert_eq!(shown.background_jobs(), 0);
+    assert!(shown.background[0].serving);
+
+    // Recorded empty list clears background tasks.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#,
+    );
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert!(snap.background.is_empty());
+    assert!(!snap.goes_on);
+}
+
+#[test]
+fn subagents_track_description_kind_model_activity_tools_and_waiting() {
+    let (mut keeper, _folder) = keeper();
+    // Recorded lines from t6.jsonl: a sub-agent starts, runs Bash, reports progress, then finishes.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a103508e8d853a604","run_id":"0my81fr2b-be8806ed","task_type":"local_agent","subagent_type":"general-purpose","description":"sub","start_time":1798508353475}]}"#,
+    );
+    hears(
+        &mut keeper,
+        r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_10d6f20b62b14db4987c","type":"tool_result","content":[]}]},"parent_tool_use_id":null,"tool_use_result":{"isAsync":true,"status":"async_launched","agentId":"a103508e8d853a604","description":"sub","resolvedModel":"claude-sonnet-5-6"}}"#,
+    );
+    hears(
+        &mut keeper,
+        r#"{"type":"assistant","message":{"id":"msg_stand_in_6","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_a08313467ab64fdd98f7","name":"Bash","input":{"command":"sleep 1","description":"y"}}]},"parent_tool_use_id":"toolu_10d6f20b62b14db4987c","agent_id":"a103508e8d853a604","subagent_type":"general-purpose","task_description":"sub"}"#,
+    );
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"task_progress","task_id":"a103508e8d853a604","description":"Running y","subagent_type":"general-purpose","last_tool_name":"Bash"}"#,
+    );
+    // Sub-agent asks for permission -> Waiting.
+    hears(
+        &mut keeper,
+        r#"{"type":"control_request","request_id":"11111111-2222-3333-4444-555555555555","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"touch sub"},"tool_use_id":"toolu_sub_ask","agent_id":"a103508e8d853a604"}}"#,
+    );
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert_eq!(snap.subagents.len(), 1);
+    let sub = &snap.subagents[0];
+    assert_eq!(sub.id, "a103508e8d853a604");
+    assert_eq!(sub.description, "sub");
+    assert_eq!(sub.kind.as_deref(), Some("general-purpose"));
+    assert_eq!(sub.model.as_deref(), Some("Sonnet 5.6"));
+    assert_eq!(sub.activity.as_deref(), Some("Running y"));
+    assert_eq!(sub.status, native::SubagentStatus::Waiting);
+    assert_eq!(sub.tools.len(), 1);
+    assert_eq!(sub.tools[0].name, "Bash");
+    assert!(!sub.tools[0].done);
+    assert_eq!(snap.shown.len(), 1);
+
+    // Answering the approval returns the sub-agent to Running.
+    let approval_id = snap.approvals[0].id.clone();
+    let _ = ask(
+        &mut keeper,
+        json!({"op": "approve", "approval_id": approval_id, "allow": true}),
+    );
+    assert_eq!(
+        keeper.desk.host.snapshot.as_ref().unwrap().subagents[0].status,
+        native::SubagentStatus::Running
+    );
+
+    // Tool finishes -> done: true.
+    hears(
+        &mut keeper,
+        r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_a08313467ab64fdd98f7","type":"tool_result","content":"ok","is_error":false}]},"parent_tool_use_id":"toolu_10d6f20b62b14db4987c","agent_id":"a103508e8d853a604"}"#,
+    );
+    assert!(keeper.desk.host.snapshot.as_ref().unwrap().subagents[0].tools[0].done);
+
+    // Sub-agent finishes -> removed from subagents.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"task_notification","task_id":"a103508e8d853a604","status":"completed"}"#,
+    );
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#,
+    );
+    assert!(
+        keeper
+            .desk
+            .host
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .subagents
+            .is_empty()
+    );
+}
+
+#[test]
+fn wakeups_come_from_stop_hook_session_crons_and_rejoin() {
+    let (mut was, _folder) = keeper();
+    // Root Stop hook_callback with one scheduled session cron (StopHookInput).
+    was.work.heard(
+        &mut was.desk,
+        &json!({
+            "type": "control_request",
+            "request_id": "hook-1",
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": "stop",
+                "input": {
+                    "hook_event_name": "Stop",
+                    "stop_hook_active": false,
+                    "session_crons": [{
+                        "id": "cron-1",
+                        "schedule": "*/5 * * * *",
+                        "recurring": false,
+                        "prompt": "SECRET_WAKEUP_PROMPT"
+                    }]
+                }
+            }
+        }),
+    );
+    was.settle();
+    assert!(was.desk.host.snapshot.as_ref().unwrap().goes_on);
+    // Work answers nothing for hook_callback (4b answers it).
+    assert!(was.desk.out.is_empty());
+    // Nothing of the prompt goes into noted().
+    let noted = was.noted().to_string();
+    assert!(!noted.contains("SECRET_WAKEUP_PROMPT"), "{noted}");
+    assert_eq!(was.noted()["work"]["wakeups"], 1);
+
+    // A subagent Stop hook (with agent_id) does not overwrite root wakeups.
+    was.work.heard(
+        &mut was.desk,
+        &json!({
+            "type": "control_request",
+            "request_id": "hook-sub",
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": "stop",
+                "input": {
+                    "hook_event_name": "Stop",
+                    "agent_id": "sub-1",
+                    "stop_hook_active": false,
+                    "session_crons": []
+                }
+            }
+        }),
+    );
+    was.settle();
+    assert!(was.desk.host.snapshot.as_ref().unwrap().goes_on);
+
+    // New keeper rejoins with work_in_flight.session_crons == 1 -> stays goes_on.
+    let folder = tempfile::tempdir().unwrap();
+    let was_of = &was.desk.host.identity;
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: was_of.pid,
+        process_start: was_of.process_start.clone(),
+        session_id: was_of.session_id.clone(),
+    };
+    let host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    let mut rejoined = Keeper::over(host, Default::default(), &was.noted()).unwrap();
+    let id = rejoined.desk.out[0]["request_id"].clone();
+    rejoined.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": id,
+            "response": {
+                "claude_code_version": "2.1.358",
+                "commands": [],
+                "session_state": "idle",
+                "work_in_flight": {"background_tasks": 0, "session_crons": 1}
+            }
+        }
+    }));
+    assert!(rejoined.desk.host.snapshot.as_ref().unwrap().goes_on);
+
+    // Next Stop hook reports empty session_crons -> wake-up is over.
+    rejoined.work.heard(
+        &mut rejoined.desk,
+        &json!({
+            "type": "control_request",
+            "request_id": "hook-2",
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": "stop",
+                "input": {
+                    "hook_event_name": "Stop",
+                    "stop_hook_active": false,
+                    "session_crons": []
+                }
+            }
+        }),
+    );
+    rejoined.settle();
+    assert!(!rejoined.desk.host.snapshot.as_ref().unwrap().goes_on);
+}
+
+#[test]
+fn context_cost_model_and_effort_refresh_on_change_not_timer() {
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: "f1bc30ff-acfd-4994-8c05-43957680a635".into(),
+    };
+    let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    host.headless = true;
+    let mut keeper = Keeper::new(host, Default::default(), None, None).unwrap();
+    let init_id = keeper.desk.out[0]["request_id"].clone();
+    keeper.desk.out.clear();
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": init_id,
+            "response": {"claude_code_version": "2.1.358", "commands": []}
+        }
+    }));
+
+    // After initialize, keeper asks get_settings, get_usage, get_context_usage once.
+    let find_req = |out: &[Value], subtype: &str| {
+        out.iter()
+            .find(|m| m["request"]["subtype"] == subtype)
+            .map(|m| m["request_id"].as_str().unwrap().to_owned())
+    };
+    let settings_id = find_req(&keeper.desk.out, "get_settings").unwrap();
+    let usage_id = find_req(&keeper.desk.out, "get_usage").unwrap();
+    let context_id = find_req(&keeper.desk.out, "get_context_usage").unwrap();
+    keeper.desk.out.clear();
+
+    // Feed recorded/documented responses (SDKControlGetUsageResponse: percentage 0-100, 4 windows).
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": context_id,
+            "response": {"totalTokens": 17994, "maxTokens": 400000, "rawMaxTokens": 400000, "percentage": 4}
+        }
+    }));
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": usage_id,
+            "response": {
+                "session": {"total_cost_usd": 0.0105},
+                "rate_limits": {
+                    "five_hour": {"utilization": 0.5, "resets_at": "2026-12-30T10:00:00Z"},
+                    "seven_day": {"utilization": 12.0, "resets_at": "2027-01-05T00:00:00Z"},
+                    "seven_day_oauth_apps": {"utilization": 50.0, "resets_at": "2027-01-05T00:00:00Z"},
+                    "extra_usage": {"is_enabled": true, "utilization": 80.0},
+                    "model_scoped": [{"display_name": "Fable", "utilization": 20.0, "resets_at": null}]
+                }
+            }
+        }
+    }));
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": settings_id,
+            "response": {"applied": {"model": "claude-sonnet-5-6", "effort": "medium"}}
+        }
+    }));
+
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    let usage = snap.usage.as_ref().unwrap();
+    assert_eq!(usage.cost_usd, Some(0.0105));
+    // 0.5% stays 0.5% (not 50%); only the four named windows are kept.
+    assert_eq!(usage.limits.len(), 2);
+    assert_eq!(usage.limits[0].kind, "five_hour");
+    assert_eq!(usage.limits[0].used_percent, 0.5);
+    assert_eq!(usage.limits[1].kind, "seven_day");
+    assert_eq!(usage.limits[1].used_percent, 12.0);
+    let ctx = usage.context.as_ref().unwrap();
+    assert_eq!((ctx.used, ctx.window), (17994, Some(400000)));
+    let running = snap.effort.as_ref().unwrap().running(None);
+    assert_eq!(running.model, "Sonnet 5.6");
+    assert_eq!(running.effort.as_deref(), Some("medium"));
+    assert!(keeper.desk.host.choice_ms.is_none());
+
+    // A result updates cost immediately and asks for fresh context & usage.
+    hears(
+        &mut keeper,
+        r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.021,"modelUsage":{"claude-sonnet-5-6":{"contextWindow":1000000}}}"#,
+    );
+    assert_eq!(
+        keeper
+            .desk
+            .host
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .usage
+            .as_ref()
+            .unwrap()
+            .cost_usd,
+        Some(0.021)
+    );
+    assert!(find_req(&keeper.desk.out, "get_context_usage").is_some());
+    assert!(find_req(&keeper.desk.out, "get_usage").is_some());
+    keeper.desk.out.clear();
+
+    // A turn's init with a different model updates header, notes switching, and asks get_settings.
+    keeper.heard(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}));
+    let next_settings = find_req(&keeper.desk.out, "get_settings").unwrap();
+    assert!(keeper.desk.host.switching.is_some());
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": next_settings,
+            "response": {"applied": {"model": "claude-opus-5-6", "effort": "high"}}
+        }
+    }));
+    let running = keeper
+        .desk
+        .host
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .effort
+        .as_ref()
+        .unwrap()
+        .running(None);
+    assert_eq!(running.model, "Opus 5.6");
+    assert_eq!(running.effort.as_deref(), Some("high"));
+}
+
+#[test]
+fn model_and_effort_switches_show_at_once_and_ignore_stale_settings() {
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: UUID.into(),
+    };
+    let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    host.headless = true;
+    let mut keeper = Keeper::new(host, Default::default(), None, None).unwrap();
+    let list = json!({"type": "system", "subtype": "commands_changed", "commands": [
+        {"name": "model", "builtin": true}, {"name": "effort", "builtin": true}]});
+    let runs_on = |keeper: &Keeper| {
+        let now = keeper
+            .desk
+            .host
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .effort
+            .as_ref()
+            .unwrap()
+            .running(None);
+        (now.model, now.effort)
+    };
+    let find_settings = |out: &[Value]| {
+        out.iter()
+            .rev()
+            .find(|line| line["request"]["subtype"] == "get_settings")
+            .and_then(|line| line["request_id"].as_str())
+            .map(str::to_owned)
+    };
+    let settings_reply = |keeper: &mut Keeper, id: &str, model: &str, effort: Option<&str>| {
+        keeper.heard(&json!({
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": id,
+                "response": {"applied": {"model": model, "effort": effort}}
+            }
+        }));
+    };
+
+    let run_cmd = |keeper: &mut Keeper, text: &str, init_model: &str, said: &str| {
+        let worker = submit(keeper, text);
+        runs(keeper, "running");
+        lifecycle(keeper, "queued");
+        lifecycle(keeper, "started");
+        keeper.heard(&json!({"type": "system", "subtype": "init", "model": init_model}));
+        keeper.heard(&json!({"type": "result", "num_turns": 0, "result": said}));
+        lifecycle(keeper, "completed");
+        runs(keeper, "idle");
+        answered(worker).unwrap()
+    };
+
+    // Opening asks get_settings; leave that first request unanswered to simulate a late reply.
+    let opening = keeper.desk.out.remove(0)["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": opening,
+            "response": {
+                "claude_code_version": "2.1.358",
+                "commands": [
+                    {"name": "model", "builtin": true},
+                    {"name": "effort", "builtin": true}
+                ]
+            }
+        }
+    }));
+    let stale_before_model = find_settings(&keeper.desk.out).unwrap();
+    keeper.desk.out.clear();
+
+    // /model shows the new model at once and asks for settings.
+    run_cmd(
+        &mut keeper,
+        "/model opus",
+        "claude-sonnet-5-6",
+        "Set model to `Opus 5.6` for this session only",
+    );
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), None));
+    assert!(keeper.desk.host.switching.is_some());
+    let after_model = find_settings(&keeper.desk.out).unwrap();
+    assert_ne!(after_model, stale_before_model);
+    keeper.desk.out.clear();
+
+    // A late answer to the earlier get_settings must not undo the /model switch.
+    settings_reply(
+        &mut keeper,
+        &stale_before_model,
+        "claude-sonnet-5-6",
+        Some("low"),
+    );
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), None));
+
+    // The newest get_settings answer fills in the new model's effort.
+    settings_reply(&mut keeper, &after_model, "claude-opus-5-6", Some("medium"));
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("medium".into())));
+
+    // /effort shows the new level at once and asks for settings; a second /effort supersedes it.
+    keeper.turns = turns::Turns::default();
+    keeper.heard(&list);
+    run_cmd(
+        &mut keeper,
+        "/effort low",
+        "claude-opus-5-6",
+        "Set effort level to low (this session only): less",
+    );
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("low".into())));
+    let stale_before_high = find_settings(&keeper.desk.out).unwrap();
+    keeper.desk.out.clear();
+
+    keeper.turns = turns::Turns::default();
+    keeper.heard(&list);
+    run_cmd(
+        &mut keeper,
+        "/effort high",
+        "claude-opus-5-6",
+        "Set effort level to high (this session only): much",
+    );
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("high".into())));
+    let after_high = find_settings(&keeper.desk.out).unwrap();
+    assert_ne!(after_high, stale_before_high);
+    keeper.desk.out.clear();
+
+    // A late answer to the earlier /effort's get_settings must not undo "high".
+    settings_reply(
+        &mut keeper,
+        &stale_before_high,
+        "claude-opus-5-6",
+        Some("low"),
+    );
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("high".into())));
+    settings_reply(&mut keeper, &after_high, "claude-opus-5-6", Some("high"));
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("high".into())));
+
+    // A turn's init with the same model leaves the effort untouched and asks no settings.
+    keeper.desk.out.clear();
+    keeper.heard(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}));
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("high".into())));
+    assert!(find_settings(&keeper.desk.out).is_none());
+}
+
+#[test]
+fn unanswered_context_and_usage_requests_are_replaced_and_compaction_clears_context() {
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: UUID.into(),
+    };
+    let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    host.headless = true;
+    let mut keeper = Keeper::new(host, Default::default(), None, None).unwrap();
+    let find_req = |out: &[Value], subtype: &str| {
+        out.iter()
+            .rev()
+            .find(|m| m["request"]["subtype"] == subtype)
+            .and_then(|m| m["request_id"].as_str())
+            .map(str::to_owned)
+    };
+    let opening = keeper.desk.out.remove(0)["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": opening, "response": {"claude_code_version": "2.1.358"}}
+    }));
+    let old_ctx = find_req(&keeper.desk.out, "get_context_usage").unwrap();
+    let old_usage = find_req(&keeper.desk.out, "get_usage").unwrap();
+    keeper.desk.out.clear();
+
+    // Even when the first requests went unanswered, a result sends newer ones.
+    hears(
+        &mut keeper,
+        r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#,
+    );
+    let new_ctx = find_req(&keeper.desk.out, "get_context_usage").unwrap();
+    let new_usage = find_req(&keeper.desk.out, "get_usage").unwrap();
+    assert_ne!(new_ctx, old_ctx);
+    assert_ne!(new_usage, old_usage);
+    keeper.desk.out.clear();
+
+    // Late answers to the superseded requests are ignored.
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": old_ctx, "response": {"totalTokens": 99999, "maxTokens": 200000}}
+    }));
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": old_usage, "response": {"session": {"total_cost_usd": 9.99}, "rate_limits": {}}}
+    }));
+    let usage = keeper
+        .desk
+        .host
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .usage
+        .as_ref()
+        .unwrap();
+    assert!(usage.context.is_none());
+    assert_eq!(usage.cost_usd, Some(0.01));
+
+    // Only the newest answers apply.
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": new_ctx, "response": {"totalTokens": 12000, "maxTokens": 200000}}
+    }));
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": new_usage, "response": {"session": {"total_cost_usd": 0.02}, "rate_limits": {}}}
+    }));
+    let usage = keeper
+        .desk
+        .host
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .usage
+        .as_ref()
+        .unwrap();
+    assert_eq!(usage.context.as_ref().unwrap().used, 12000);
+    assert_eq!(usage.cost_usd, Some(0.02));
+
+    // Compaction clears stale context immediately until the fresh get_context_usage answers.
+    keeper.heard(&json!({"type": "system", "subtype": "compact_boundary"}));
+    assert!(
+        keeper
+            .desk
+            .host
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .usage
+            .as_ref()
+            .unwrap()
+            .context
+            .is_none()
+    );
+    assert!(find_req(&keeper.desk.out, "get_context_usage").is_some());
+}
+
+#[test]
+fn limit_reset_stays_across_ticks_named_limit_not_overwritten_and_subagent_errors_ignored() {
+    let (mut keeper, folder) = keeper();
+    let future = chrono::Utc::now() + chrono::Duration::hours(2);
+    let future_secs = future.timestamp();
+    let future_ms = future_secs * 1000;
+
+    // Sub-agent assistant errors must never set root auth_failed or limit.
+    keeper.heard(&json!({
+        "type": "assistant",
+        "agent_id": "sub1",
+        "error": "authentication_failed",
+        "message": {"content": []}
+    }));
+    keeper.heard(&json!({
+        "type": "assistant",
+        "agent_id": "sub1",
+        "error": "rate_limit",
+        "message": {"content": []}
+    }));
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert!(!snap.auth_failed && snap.limit.is_none());
+
+    // Named rate_limit_event followed by generic assistant/result 429 keeps the named window.
+    keeper.heard(&json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "rejected",
+            "rateLimitType": "five_hour",
+            "resetsAt": future_secs,
+            "utilization": 1.0
+        }
+    }));
+    keeper.heard(&json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "error": "rate_limit",
+        "message": {"content": []}
+    }));
+    keeper.heard(&json!({
+        "type": "result",
+        "subtype": "error_during_execution",
+        "is_error": true,
+        "api_error_status": 429,
+        "result": "Rate limit reached"
+    }));
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert_eq!(
+        snap.limit.as_ref().unwrap().message,
+        "You've hit your 5-hour limit"
+    );
+
+    // Host::write resolves limit_resets_ms once and keeps it even after the window's reset passes.
+    keeper.desk.host.healthy = Some(Instant::now());
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    assert_eq!(record.hook.state, State::Limited);
+    assert_eq!(record.hook.limit_resets_ms, Some(future_ms));
+
+    // Simulate wall time passing reset (usage now only has a past timestamp).
+    keeper
+        .desk
+        .host
+        .snapshot
+        .as_mut()
+        .unwrap()
+        .usage
+        .as_mut()
+        .unwrap()
+        .limits[0]
+        .resets_at = Some("2020-01-01T00:00:00Z".into());
+    keeper.desk.host.written = None;
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    assert_eq!(record.hook.state, State::Limited);
+    assert_eq!(record.hook.limit_resets_ms, Some(future_ms));
+
+    // Invalid rate_limit_type in api_retry is filtered out.
+    runs(&mut keeper, "running");
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "api_retry",
+        "usage_limit": {"rate_limit_type": "bad\nkind", "resets_at": future_secs}
+    }));
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert_eq!(snap.limit.as_ref().unwrap().message, "Rate limit reached");
+    assert!(keeper.work.noted()["limit"].is_null());
+}
+
+#[test]
+fn rejoin_preserves_noted_tasks_and_clears_errors_when_running() {
+    let (mut keeper, _folder) = keeper();
+    // 1. Steady serving shell + background sub-agent: noted has id/kind/serving, never description.
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "background_tasks_changed",
+        "tasks": [
+            {"task_id": "srv1", "task_type": "local_bash", "description": "secret server cmd"},
+            {"task_id": "sub1", "task_type": "local_agent", "description": "secret agent prompt"}
+        ]
+    }));
+    let now = Instant::now();
+    let listeners = HashSet::from([8080]);
+    let judge = keeper.desk.host.serving.entry("srv1".into()).or_default();
+    judge.read(&listeners, now);
+    judge.read(&listeners, now + Duration::from_secs(6));
+    keeper.settle();
+    let noted = keeper.noted();
+    let noted_str = noted.to_string();
+    assert!(!noted_str.contains("secret"), "{noted_str}");
+    assert_eq!(noted["work"]["tasks"].as_array().unwrap().len(), 2);
+
+    // 2. Restored keeper with matching count keeps serving shell as not-going-on when alone.
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: UUID.into(),
+    };
+    let mut host = Host::new(identity.clone(), folder.path().join("r1.json"), &[]).unwrap();
+    host.headless = true;
+    let only_server = json!({
+        "work": {
+            "tasks": [{"id": "srv1", "kind": "shell", "serving": true}],
+            "wakeups": 0,
+            "auth_failed": true,
+            "limit": {"kind": "five_hour", "resets_at": "2020-01-01T00:00:00Z"}
+        }
+    });
+    let mut next = Keeper::over(host, Default::default(), &only_server).unwrap();
+    // Before initialize, restored past limit preserves its timestamp for the worker.
+    assert_eq!(
+        next.desk.host.limit_resets.as_ref().and_then(|(_, at)| *at),
+        Some(1577836800000)
+    );
+    let open = next.desk.out.remove(0)["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    next.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": open,
+            "response": {
+                "claude_code_version": "2.1.358",
+                "session_state": "idle",
+                "work_in_flight": {"background_tasks": 1, "session_crons": 0}
+            }
+        }
+    }));
+    assert!(!next.desk.host.snapshot.as_ref().unwrap().goes_on);
+    assert_eq!(
+        next.desk.host.snapshot.as_ref().unwrap().background.len(),
+        1
+    );
+
+    // 3. Rejoining when session_state is running clears restored auth_failed & limit, and count 0 clears tasks.
+    let mut host2 = Host::new(identity, folder.path().join("r2.json"), &[]).unwrap();
+    host2.headless = true;
+    let mut running_next = Keeper::over(host2, Default::default(), &only_server).unwrap();
+    let open2 = running_next.desk.out.remove(0)["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    running_next.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": open2,
+            "response": {
+                "claude_code_version": "2.1.358",
+                "session_state": "running",
+                "work_in_flight": {"background_tasks": 0, "session_crons": 0}
+            }
+        }
+    }));
+    let snap = running_next.desk.host.snapshot.as_ref().unwrap();
+    assert!(!snap.auth_failed && snap.limit.is_none());
+    assert!(snap.background.is_empty() && !snap.goes_on);
+}
+
+#[test]
+fn foreground_subagent_ends_with_its_turn_or_sync_result() {
+    let (mut keeper, _folder) = keeper();
+    runs(&mut keeper, "running");
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "task_started",
+        "task_id": "fg1",
+        "task_type": "local_agent",
+        "description": "Foreground worker"
+    }));
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "task_started",
+        "task_id": "bg1",
+        "task_type": "local_agent",
+        "is_backgrounded": true,
+        "description": "Background worker"
+    }));
+    assert_eq!(
+        keeper.desk.host.snapshot.as_ref().unwrap().subagents.len(),
+        2
+    );
+
+    // Sync tool_use_result removes fg1 immediately.
+    keeper.heard(&json!({
+        "type": "user",
+        "parent_tool_use_id": null,
+        "tool_use_result": {"agentId": "fg1", "isAsync": false}
+    }));
+    let subs = &keeper.desk.host.snapshot.as_ref().unwrap().subagents;
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0].id, "bg1");
+
+    // Another foreground subagent interrupted/ended with the turn is cleared on idle; bg1 stays.
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "task_started",
+        "task_id": "fg2",
+        "task_type": "local_agent",
+        "description": "Interrupted foreground worker"
+    }));
+    assert_eq!(
+        keeper.desk.host.snapshot.as_ref().unwrap().subagents.len(),
+        2
+    );
+    runs(&mut keeper, "idle");
+    let subs = &keeper.desk.host.snapshot.as_ref().unwrap().subagents;
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0].id, "bg1");
+}
+
+#[test]
+fn rate_limits_and_auth_failure_set_record_and_clear_on_next_turn() {
+    let (mut keeper, folder) = keeper();
+    let future = chrono::Utc::now() + chrono::Duration::hours(2);
+    let future_secs = future.timestamp();
+    let future_ms = future_secs * 1000;
+
+    // SDKRateLimitEvent: utilization is a fraction (0.87 -> 87%), resetsAt is unix seconds.
+    keeper.heard(&json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "allowed_warning",
+            "rateLimitType": "five_hour",
+            "resetsAt": future_secs,
+            "utilization": 0.87
+        }
+    }));
+    let limits = &keeper
+        .desk
+        .host
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .usage
+        .as_ref()
+        .unwrap()
+        .limits;
+    assert_eq!(limits[0].used_percent, 87.0);
+    assert!(keeper.desk.host.snapshot.as_ref().unwrap().limit.is_none());
+
+    // Rejected rate_limit_event sets snapshot.limit and Host::write records State::Limited + limit_resets_ms.
+    keeper.heard(&json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "rejected",
+            "rateLimitType": "five_hour",
+            "resetsAt": future_secs,
+            "utilization": 1.0
+        }
+    }));
+    keeper.desk.host.healthy = Some(Instant::now());
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    assert_eq!(record.hook.state, State::Limited);
+    assert_eq!(record.hook.limit_resets_ms, Some(future_ms));
+
+    // Starting a new turn clears the limit.
+    runs(&mut keeper, "running");
+    assert!(keeper.desk.host.snapshot.as_ref().unwrap().limit.is_none());
+
+    // SDKAPIRetryMessage with usage_limit sets limit_resets_ms too.
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "api_retry",
+        "attempt": 1,
+        "max_retries": 3,
+        "retry_delay_ms": 1000,
+        "error_status": 429,
+        "error": "rate_limit",
+        "usage_limit": {
+            "rate_limit_type": "seven_day",
+            "resets_at": future_secs
+        }
+    }));
+    runs(&mut keeper, "idle");
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    assert_eq!(record.hook.state, State::Limited);
+    assert_eq!(record.hook.limit_resets_ms, Some(future_ms));
+
+    // New turn clears it, then authentication_failed sets auth_failed.
+    runs(&mut keeper, "running");
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":3,"retry_delay_ms":1000,"error":"authentication_failed","error_status":401}"#,
+    );
+    runs(&mut keeper, "idle");
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    assert!(record.hook.auth_failed.is_some());
+
+    // Preserved across keeper restart via noted().
+    let (mut rejoined, _folder2) = next(&keeper, Default::default(), "idle", json!([]));
+    assert!(rejoined.desk.host.snapshot.as_ref().unwrap().auth_failed);
+
+    // Cleared on next turn.
+    runs(&mut rejoined, "running");
+    assert!(!rejoined.desk.host.snapshot.as_ref().unwrap().auth_failed);
+
+    // Unknown line is skipped silently.
+    hears(
+        &mut rejoined,
+        r#"{"type":"future_event","subtype":"unheard_of","payload":{"x":1}}"#,
+    );
+    assert_eq!(state(&rejoined), State::Running);
+}
+
+#[test]
+fn initialize_registers_hooks_and_appends_owner_note_and_workflows() {
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: "f1bc30ff-acfd-4994-8c05-43957680a635".into(),
+    };
+    let mut host = Host::new(identity.clone(), folder.path().join("record.json"), &[]).unwrap();
+    host.headless = true;
+    let keeper = Keeper::new(
+        host,
+        Default::default(),
+        Some("Custom workflow rule."),
+        None,
+    )
+    .unwrap();
+    let [first] = &keeper.desk.out[..] else {
+        panic!("one initialize request")
+    };
+    let req = &first["request"];
+    assert_eq!(req["subtype"], "initialize");
+    assert_eq!(req["hooks"]["Stop"][0]["hookCallbackIds"], json!(["stop"]));
+    assert_eq!(req["hooks"]["Stop"][0]["timeout"], 10);
+    assert_eq!(
+        req["hooks"]["PostToolUse"][0]["matcher"],
+        "Write|Edit|MultiEdit"
+    );
+    assert_eq!(req["hooks"]["PostToolUse"][0]["timeout"], 10);
+    assert_eq!(
+        req["hooks"]["PostToolUse"][0]["hookCallbackIds"],
+        json!(["post"])
+    );
+    assert_eq!(
+        req["hooks"]["UserPromptSubmit"][0]["hookCallbackIds"],
+        json!(["u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7"])
+    );
+    assert_eq!(req["hooks"]["UserPromptSubmit"][0]["timeout"], 10);
+    let prompt = req["appendSystemPrompt"].as_str().unwrap();
+    assert!(prompt.starts_with(native::OWNER_NOTE), "{prompt}");
+    assert!(prompt.ends_with("Custom workflow rule."), "{prompt}");
+
+    // A rejoin registers hooks again and does not resend appendSystemPrompt.
+    let mut host2 = Host::new(identity, folder.path().join("record2.json"), &[]).unwrap();
+    host2.headless = true;
+    let rejoined = Keeper::over(host2, Default::default(), &keeper.noted()).unwrap();
+    let req2 = &rejoined.desk.out[0]["request"];
+    assert_eq!(req2["hooks"]["Stop"][0]["hookCallbackIds"], json!(["stop"]));
+    assert_eq!(
+        req2["hooks"]["UserPromptSubmit"][0]["hookCallbackIds"],
+        json!(["u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7"])
+    );
+    assert!(req2["appendSystemPrompt"].is_null());
+
+    // One source of truth: the Mod's register.js carries the exact same OWNER_NOTE.
+    let register_js = include_str!("../../../integrations/hooks/register.js");
+    assert!(
+        register_js.contains(native::OWNER_NOTE),
+        "register.js OWNER_NOTE drifted from vendetta_harness::native::OWNER_NOTE"
+    );
+}
+
+fn drain_hooks(keeper: &mut Keeper) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        keeper.hooks.drain(&mut keeper.desk);
+        if keeper.hooks.rests() {
+            return;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "hook thread did not finish");
+        let mut watched = libc::pollfd {
+            fd: keeper.hooks.wake_fd().unwrap(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one descriptor, open as long as `keeper.hooks`.
+        let ready = unsafe { libc::poll(&raw mut watched, 1, left.as_millis() as libc::c_int) };
+        assert_eq!(ready, 1, "hook thread did not finish");
+    }
+}
+
+/// Waits until a check that nobody waits for any more has ended too, and drains it.
+fn hook_ended(keeper: &mut Keeper) {
+    let mut watched = libc::pollfd {
+        fd: keeper.hooks.wake_fd().unwrap(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one descriptor, open as long as `keeper.hooks`.
+    assert_eq!(unsafe { libc::poll(&raw mut watched, 1, 2_000) }, 1);
+    keeper.hooks.drain(&mut keeper.desk);
+}
+
+#[test]
+fn stop_hook_sends_back_broken_links_once_per_turn() {
+    fn bad_links(_reply: &str) -> Vec<(String, String)> {
+        vec![("vendetta://conversation/00".into(), "not found".into())]
+    }
+    fn no_links(_reply: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn no_project(_path: &str) -> Option<String> {
+        None
+    }
+    fn no_workflows(_key: &str) -> Option<String> {
+        None
+    }
+
+    let (mut keeper, _folder) = keeper();
+    keeper.hooks = hooks::Hooks::with_checks(None, bad_links, no_project, no_workflows);
+
+    // Recorded Stop hook_callback shape from Claude 2.1.358 (t5skills-dir.jsonl).
+    let stop_line = |req_id: &str, active: bool, prompt_id: &str, msg: &str| {
+        json!({
+            "type": "control_request",
+            "request_id": req_id,
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": "stop",
+                "input": {
+                    "session_id": "fd086173-9a5f-4c0b-b29a-86d0e4d86737",
+                    "cwd": "/tmp/p",
+                    "prompt_id": prompt_id,
+                    "hook_event_name": "Stop",
+                    "stop_hook_active": active,
+                    "last_assistant_message": msg,
+                    "background_tasks": [],
+                    "session_crons": []
+                },
+                "tool_use_id": "42c8b63d-b335-4f50-97da-50fa2adddacb"
+            }
+        })
+    };
+
+    // First Stop with a broken vendetta:// link blocks with the standard notice.
+    let first = stop_line("r1", false, "p1", "See [it](vendetta://conversation/00).");
+    keeper.heard(&first);
+    drain_hooks(&mut keeper);
+    let reply = keeper.desk.out.pop().unwrap();
+    assert_eq!(reply["response"]["request_id"], "r1");
+    assert_eq!(reply["response"]["response"]["decision"], "block");
+    let reason = reply["response"]["response"]["reason"].as_str().unwrap();
+    assert!(reason.starts_with(native::LINKS_NOTICE), "{reason}");
+    assert!(reason.contains("vendetta://conversation/00: not found"));
+
+    // Second Stop in the same turn (stop_hook_active: true) lets the reply through.
+    let second = stop_line("r2", true, "p1", "Still vendetta://conversation/00.");
+    keeper.heard(&second);
+    assert!(keeper.hooks.rests());
+    let reply = keeper.desk.out.pop().unwrap();
+    assert_eq!(reply["response"]["response"], json!({}));
+
+    // Even across a keeper restart, the same prompt_id is not blocked twice.
+    let (mut next_keeper, _folder2) = next(&keeper, Default::default(), "running", json!([]));
+    next_keeper.hooks = hooks::Hooks::with_checks(None, bad_links, no_project, no_workflows);
+    next_keeper
+        .hooks
+        .restore(&mut next_keeper.desk, &keeper.noted()["hooks"]);
+    next_keeper.heard(&stop_line(
+        "r3",
+        false,
+        "p1",
+        "See vendetta://conversation/00.",
+    ));
+    assert_eq!(
+        next_keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // A new turn with no vendetta:// link passes without calling the check.
+    keeper.heard(&stop_line("r4", false, "p2", "Plain reply with no links."));
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // A subagent Stop hook is never blocked.
+    let mut sub = stop_line("r5", false, "p3", "See vendetta://conversation/00.");
+    sub["request"]["input"]["agent_id"] = json!("agent_1");
+    keeper.heard(&sub);
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // A failing/empty check passes the reply through.
+    keeper.hooks = hooks::Hooks::with_checks(None, no_links, no_project, no_workflows);
+    keeper.heard(&stop_line(
+        "r6",
+        false,
+        "p4",
+        "See vendetta://conversation/00.",
+    ));
+    drain_hooks(&mut keeper);
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+}
+
+#[test]
+fn post_tool_use_checks_written_vendetta_toml_and_stays_silent_otherwise() {
+    fn no_links(_reply: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn bad_project(_path: &str) -> Option<String> {
+        Some("unknown field `foo`".into())
+    }
+    fn ok_project(_path: &str) -> Option<String> {
+        None
+    }
+    fn no_workflows(_key: &str) -> Option<String> {
+        None
+    }
+
+    let post_line = |req_id: &str, tool: &str, path: &str| {
+        json!({
+            "type": "control_request",
+            "request_id": req_id,
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": "post",
+                "input": {
+                    "session_id": "fd086173-9a5f-4c0b-b29a-86d0e4d86737",
+                    "cwd": "/tmp/p",
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": tool,
+                    "tool_input": {"file_path": path, "content": "x"},
+                    "tool_use_id": "toolu_adc536ae273947d1aab0"
+                },
+                "tool_use_id": "toolu_adc536ae273947d1aab0"
+            }
+        })
+    };
+
+    let (mut keeper, _folder) = keeper();
+    keeper.hooks = hooks::Hooks::with_checks(None, no_links, bad_project, no_workflows);
+
+    // Write of vendetta.toml returns PostToolUse additionalContext with the error.
+    keeper.heard(&post_line("p1", "Write", "/tmp/p/vendetta.toml"));
+    drain_hooks(&mut keeper);
+    let reply = keeper.desk.out.pop().unwrap();
+    let out = &reply["response"]["response"]["hookSpecificOutput"];
+    assert_eq!(out["hookEventName"], "PostToolUse");
+    let ctx = out["additionalContext"].as_str().unwrap();
+    assert!(
+        ctx.contains("/tmp/p/vendetta.toml does not check: unknown field `foo`"),
+        "{ctx}"
+    );
+
+    // Non-vendetta.toml files stay silent.
+    keeper.heard(&post_line("p2", "Edit", "/tmp/p/Cargo.toml"));
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // Valid or failed check stays silent.
+    keeper.hooks = hooks::Hooks::with_checks(None, no_links, ok_project, no_workflows);
+    keeper.heard(&post_line("p3", "Edit", "/tmp/p/vendetta.toml"));
+    drain_hooks(&mut keeper);
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // Unknown callback_id answers {} without error.
+    keeper.heard(&json!({
+        "type": "control_request",
+        "request_id": "u1",
+        "request": {"subtype": "hook_callback", "callback_id": "unknown", "input": {}}
+    }));
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+}
+
+#[test]
+fn hung_worker_does_not_block_keeper_and_cancel_drops_it() {
+    use std::sync::{Mutex, OnceLock};
+    static GATE: OnceLock<Mutex<Option<std::sync::mpsc::Receiver<()>>>> = OnceLock::new();
+
+    fn blocking_links(_reply: &str) -> Vec<(String, String)> {
+        let rx = GATE
+            .get()
+            .and_then(|g| g.lock().unwrap().take())
+            .expect("gate");
+        let _ = rx.recv();
+        Vec::new()
+    }
+    fn no_project(_path: &str) -> Option<String> {
+        None
+    }
+    fn no_workflows(_key: &str) -> Option<String> {
+        None
+    }
+
+    let (tx1, rx1) = std::sync::mpsc::channel();
+    *GATE.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(rx1);
+
+    let (mut keeper, _folder) = keeper();
+    keeper.hooks = hooks::Hooks::with_checks(None, blocking_links, no_project, no_workflows);
+
+    // Start a Stop check that hangs waiting on the worker.
+    keeper.heard(&json!({
+        "type": "control_request",
+        "request_id": "hung-1",
+        "request": {
+            "subtype": "hook_callback",
+            "callback_id": "stop",
+            "input": {
+                "hook_event_name": "Stop",
+                "stop_hook_active": false,
+                "prompt_id": "p-hung-1",
+                "last_assistant_message": "See vendetta://conversation/00."
+            }
+        }
+    }));
+    // The keeper loop returned immediately; rests() is false while the check is open.
+    assert!(!keeper.hooks.rests());
+    assert!(keeper.desk.out.is_empty());
+
+    // Other lines/state updates still flow while the check is open.
+    runs(&mut keeper, "running");
+    assert_eq!(state(&keeper), State::Running);
+
+    // control_cancel_request drops the in-flight check; late thread completion sends nothing.
+    keeper.heard(&json!({"type": "control_cancel_request", "request_id": "hung-1"}));
+    assert!(keeper.hooks.rests());
+    let _ = tx1.send(());
+    hook_ended(&mut keeper);
+    assert!(keeper.desk.out.is_empty());
+
+    // A second check that times out (returns empty) answers {} once done.
+    let (tx2, rx2) = std::sync::mpsc::channel();
+    *GATE.get().unwrap().lock().unwrap() = Some(rx2);
+    keeper.heard(&json!({
+        "type": "control_request",
+        "request_id": "hung-2",
+        "request": {
+            "subtype": "hook_callback",
+            "callback_id": "stop",
+            "input": {
+                "hook_event_name": "Stop",
+                "stop_hook_active": false,
+                "prompt_id": "p-hung-2",
+                "last_assistant_message": "See vendetta://conversation/00."
+            }
+        }
+    }));
+    assert!(!keeper.hooks.rests());
+    let _ = tx2.send(());
+    drain_hooks(&mut keeper);
+    let reply = keeper.desk.out.pop().unwrap();
+    assert_eq!(reply["response"]["request_id"], "hung-2");
+    assert_eq!(reply["response"]["response"], json!({}));
+}
+
+#[test]
+fn split_pieces_cuts_at_line_ends_and_truncates_after_eight_pieces() {
+    // 20,000 chars of lines fit in 3 pieces, each <= 9,000 chars, cut at line ends.
+    let line = "rule line 0123456789\n";
+    let body = line.repeat(1000); // 21,000 chars
+    let pieces = hooks::split_pieces(&body);
+    assert_eq!(pieces.len(), 3);
+    for (i, piece) in pieces.iter().enumerate() {
+        assert!(piece.chars().count() <= 9_000, "piece {i} too long");
+        if i + 1 < pieces.len() {
+            assert!(piece.ends_with('\n'), "piece {i} did not cut at line end");
+        }
+    }
+    let joined: String = pieces.concat();
+    assert!(joined.contains("replacing any earlier ones"));
+    assert!(joined.ends_with(&body));
+
+    // Over 8 * 9,000 chars: truncated on the 8th piece with `vendetta workflow mine`.
+    let huge = "a".repeat(80_000);
+    let pieces = hooks::split_pieces(&huge);
+    assert_eq!(pieces.len(), 8);
+    for piece in &pieces {
+        assert!(piece.chars().count() <= 9_000);
+    }
+    assert!(
+        pieces[7].contains("vendetta workflow mine"),
+        "8th piece: {}",
+        &pieces[7][pieces[7].len().saturating_sub(100)..]
+    );
+}
+
+#[test]
+fn user_prompt_submit_updates_workflows_once_clears_and_reapplies_after_compaction() {
+    use std::sync::{Mutex, OnceLock};
+    static CURRENT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+    fn no_links(_reply: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn no_project(_path: &str) -> Option<String> {
+        None
+    }
+    fn fetch(_key: &str) -> Option<String> {
+        CURRENT
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap()
+            .clone()
+    }
+    let set_wf = |val: Option<&str>| {
+        *CURRENT.get_or_init(|| Mutex::new(None)).lock().unwrap() = val.map(str::to_owned);
+    };
+
+    let fire_prompt = |keeper: &mut Keeper, prompt_id: &str| -> Vec<Option<String>> {
+        for slot in 0..8 {
+            keeper.heard(&json!({
+                "type": "control_request",
+                "request_id": format!("{prompt_id}-u{slot}"),
+                "request": {
+                    "subtype": "hook_callback",
+                    "callback_id": format!("u{slot}"),
+                    "input": {
+                        "hook_event_name": "UserPromptSubmit",
+                        "prompt_id": prompt_id,
+                    }
+                }
+            }));
+        }
+        drain_hooks(keeper);
+        let mut out = vec![None; 8];
+        for msg in keeper.desk.out.drain(..) {
+            // What the keeper itself asks, as the context's use after a compaction, is no answer.
+            let Some(req_id) = msg["response"]["request_id"].as_str() else {
+                continue;
+            };
+            let slot: usize = req_id.rsplit_once("-u").unwrap().1.parse().unwrap();
+            out[slot] = msg["response"]["response"]["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .map(str::to_owned);
+        }
+        out
+    };
+
+    let (mut keeper, _folder) = keeper();
+    keeper.hooks = hooks::Hooks::with_checks(Some("INITIAL WF"), no_links, no_project, fetch);
+
+    // 1. Unchanged text sends nothing.
+    set_wf(Some("INITIAL WF"));
+    assert!(fire_prompt(&mut keeper, "p1").iter().all(Option::is_none));
+
+    // 2. Worker unavailable sends nothing and retries on the next prompt.
+    set_wf(None);
+    assert!(fire_prompt(&mut keeper, "p2").iter().all(Option::is_none));
+
+    // 3. Changed text (multi-piece > 9,000 chars) arrives whole across u0..u7, though the prompt
+    // before was taken back while it was asked for.
+    let updated = format!("UPDATED ROLE\n{}", "line of instructions\n".repeat(600));
+    set_wf(Some(&updated));
+    for slot in 0..8 {
+        keeper.heard(&json!({
+            "type": "control_request",
+            "request_id": format!("p2b-u{slot}"),
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": format!("u{slot}"),
+                "input": {"hook_event_name": "UserPromptSubmit", "prompt_id": "p2b"}
+            }
+        }));
+    }
+    for slot in 0..8 {
+        keeper.heard(
+            &json!({"type": "control_cancel_request", "request_id": format!("p2b-u{slot}")}),
+        );
+    }
+    hook_ended(&mut keeper);
+    assert!(keeper.desk.out.is_empty());
+    let pieces = fire_prompt(&mut keeper, "p3");
+    let joined: String = pieces.into_iter().flatten().collect();
+    assert!(joined.contains("UPDATED ROLE"), "{joined}");
+    assert!(joined.ends_with(updated.trim()));
+
+    // 4. Same text on next prompt is not sent again.
+    assert!(fire_prompt(&mut keeper, "p4").iter().all(Option::is_none));
+
+    // 5. No workflow words ever appear in noted().
+    let noted_str = keeper.noted().to_string();
+    assert!(!noted_str.contains("UPDATED ROLE"), "{noted_str}");
+    assert!(!noted_str.contains("INITIAL WF"), "{noted_str}");
+
+    // 6. After compact_boundary (and across keeper restart), prompt-delivered text is sent again.
+    keeper.heard(&json!({"type": "system", "subtype": "compact_boundary"}));
+    let (mut restarted, _folder2) = next(&keeper, Default::default(), "idle", json!([]));
+    restarted.hooks = hooks::Hooks::with_checks(None, no_links, no_project, fetch);
+    restarted
+        .hooks
+        .restore(&mut restarted.desk, &keeper.noted()["hooks"]);
+    let pieces = fire_prompt(&mut restarted, "p5");
+    let joined: String = pieces.into_iter().flatten().collect();
+    assert!(joined.contains("UPDATED ROLE"), "{joined}");
+    // Not sent a second time after reapplication.
+    assert!(
+        fire_prompt(&mut restarted, "p6")
+            .iter()
+            .all(Option::is_none)
+    );
+
+    // 7. Empty text after a former one sends the cleared notice once.
+    set_wf(Some(""));
+    let pieces = fire_prompt(&mut restarted, "p7");
+    let joined: String = pieces.into_iter().flatten().collect();
+    assert!(joined.contains("no longer apply"), "{joined}");
+    assert!(
+        fire_prompt(&mut restarted, "p8")
+            .iter()
+            .all(Option::is_none)
+    );
+
+    // 8. After compaction, a cleared system-prompt workflow sends the cleared notice again.
+    restarted.heard(&json!({"type": "system", "subtype": "compact_boundary"}));
+    let pieces = fire_prompt(&mut restarted, "p9");
+    let joined: String = pieces.into_iter().flatten().collect();
+    assert!(joined.contains("no longer apply"), "{joined}");
+    assert!(
+        fire_prompt(&mut restarted, "p10")
+            .iter()
+            .all(Option::is_none)
+    );
+}
+
+#[test]
+fn partial_or_cancelled_workflow_batch_never_commits_and_panics_reply_empty() {
+    use std::sync::{Mutex, OnceLock};
+    static BIG: OnceLock<String> = OnceLock::new();
+    static GATE: OnceLock<Mutex<Option<std::sync::mpsc::Receiver<()>>>> = OnceLock::new();
+
+    fn no_links(_reply: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn no_project(_path: &str) -> Option<String> {
+        None
+    }
+    fn fetch_big(_key: &str) -> Option<String> {
+        if let Some(rx) = GATE.get_or_init(|| Mutex::new(None)).lock().unwrap().take() {
+            let _ = rx.recv();
+        }
+        Some(BIG.get().unwrap().clone())
+    }
+    fn panic_links(_reply: &str) -> Vec<(String, String)> {
+        panic!("links check panicked");
+    }
+    fn panic_project(_path: &str) -> Option<String> {
+        panic!("project check panicked");
+    }
+    fn panic_workflows(_key: &str) -> Option<String> {
+        panic!("workflows check panicked");
+    }
+
+    let big = format!("TWO_PIECE_WF\n{}", "rule line 0123456789\n".repeat(500));
+    let _ = BIG.set(big);
+
+    let prompt_req = |prompt_id: &str, slot: usize| {
+        json!({
+            "type": "control_request",
+            "request_id": format!("{prompt_id}-u{slot}"),
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": format!("u{slot}"),
+                "input": {"hook_event_name": "UserPromptSubmit", "prompt_id": prompt_id}
+            }
+        })
+    };
+
+    // 1. Old batch's waiting callback gets `{}` when a new batch starts.
+    let (mut keeper, _folder) = keeper();
+    keeper.hooks = hooks::Hooks::with_checks(None, no_links, no_project, fetch_big);
+    let (tx, rx) = std::sync::mpsc::channel();
+    *GATE.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(rx);
+    keeper.heard(&prompt_req("old", 0));
+    assert!(!keeper.hooks.rests());
+    keeper.heard(&prompt_req("new", 0));
+    let old_reply = keeper.desk.out.remove(0);
+    assert_eq!(old_reply["response"]["request_id"], "old-u0");
+    assert_eq!(old_reply["response"]["response"], json!({}));
+    let _ = tx.send(());
+    hook_ended(&mut keeper);
+    // `new` delivered piece 0 only; slot 1 is still open so rests() is false.
+    assert!(!keeper.hooks.rests());
+    // Closing the turn with `result` drops the partial batch without committing.
+    keeper.heard(&json!({"type": "result", "subtype": "success", "num_turns": 1}));
+    assert!(keeper.hooks.rests());
+    keeper.desk.out.clear();
+
+    // 2. Cancelling piece-carrying slot 0 while slot 1 waits aborts the batch without committing.
+    let (tx, rx) = std::sync::mpsc::channel();
+    *GATE.get().unwrap().lock().unwrap() = Some(rx);
+    keeper.heard(&prompt_req("c1", 0));
+    keeper.heard(&prompt_req("c1", 1));
+    keeper.heard(&json!({"type": "control_cancel_request", "request_id": "c1-u0"}));
+    let _ = tx.send(());
+    hook_ended(&mut keeper);
+    assert!(keeper.hooks.rests());
+    let [c1_u1] = &keeper.desk.out[..] else {
+        panic!("expected empty reply for c1-u1: {:?}", keeper.desk.out);
+    };
+    assert_eq!(c1_u1["response"]["request_id"], "c1-u1");
+    assert_eq!(c1_u1["response"]["response"], json!({}));
+    keeper.desk.out.clear();
+
+    // 3. Next prompt delivers both pieces; once slot 1 is answered, rests() is true and it commits.
+    keeper.heard(&prompt_req("full", 0));
+    hook_ended(&mut keeper);
+    assert!(!keeper.hooks.rests());
+    keeper.heard(&prompt_req("full", 1));
+    assert!(keeper.hooks.rests());
+    let joined: String = keeper
+        .desk
+        .out
+        .drain(..)
+        .filter_map(|m| {
+            m["response"]["response"]["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    assert!(joined.contains("TWO_PIECE_WF"), "{joined}");
+    // Committed: next prompt sends nothing.
+    keeper.heard(&prompt_req("after", 0));
+    hook_ended(&mut keeper);
+    assert!(keeper.hooks.rests());
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // 4. Panicking check threads answer `{}` and leave rests() true.
+    keeper.hooks = hooks::Hooks::with_checks(None, panic_links, panic_project, panic_workflows);
+    keeper.heard(&json!({
+        "type": "control_request",
+        "request_id": "panic-stop",
+        "request": {
+            "subtype": "hook_callback",
+            "callback_id": "stop",
+            "input": {
+                "hook_event_name": "Stop",
+                "stop_hook_active": false,
+                "prompt_id": "p-panic",
+                "last_assistant_message": "See vendetta://conversation/00."
+            }
+        }
+    }));
+    hook_ended(&mut keeper);
+    assert!(keeper.hooks.rests());
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    keeper.heard(&json!({
+        "type": "control_request",
+        "request_id": "panic-post",
+        "request": {
+            "subtype": "hook_callback",
+            "callback_id": "post",
+            "input": {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Write",
+                "tool_input": {"file_path": "/tmp/p/vendetta.toml"}
+            }
+        }
+    }));
+    hook_ended(&mut keeper);
+    assert!(keeper.hooks.rests());
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    keeper.heard(&prompt_req("panic-prompt", 0));
+    hook_ended(&mut keeper);
+    assert!(keeper.hooks.rests());
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+}
+
+#[test]
+fn initial_name_renames_new_session_and_sets_record_title_until_changed() {
+    // Launch::read captures --name for a new conversation, not a resumed one.
+    let launch = |words: &[&str]| {
+        start::Launch::read(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>()).unwrap()
+    };
+    let fresh = launch(&["claude", "--name", "HeadlessSub"]);
+    assert!(!fresh.resumed);
+    assert_eq!(fresh.name.as_deref(), Some("HeadlessSub"));
+    let resumed = launch(&["claude", "--resume", UUID, "--name", "Ignored"]);
+    assert!(resumed.resumed);
+    assert_eq!(resumed.name, None);
+
+    // Keeper sends rename_session right after initialize and sets snapshot.title.
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: "f1bc30ff-acfd-4994-8c05-43957680a635".into(),
+    };
+    let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    host.headless = true;
+    let mut keeper = Keeper::new(
+        host,
+        Default::default(),
+        Some(""),
+        Some("HeadlessSub".into()),
+    )
+    .unwrap();
+    let id = keeper.desk.out[0]["request_id"].clone();
+    keeper.desk.out.clear();
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": id,
+            "response": {"claude_code_version": "2.1.358", "commands": []}
+        }
+    }));
+    // The settings and the use it asks for as well come after.
+    let [rename, ..] = &keeper.desk.out[..] else {
+        panic!(
+            "expected rename_session after initialize: {:?}",
+            keeper.desk.out
+        );
+    };
+    assert_eq!(
+        rename["request"],
+        json!({"subtype": "rename_session", "title": "HeadlessSub"})
+    );
+    assert_eq!(snapshot(&keeper).title.as_deref(), Some("HeadlessSub"));
+
+    // session_title_changed updates snapshot.title, and an empty title clears it.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"session_title_changed","title":"Renamed By User"}"#,
+    );
+    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Renamed By User"));
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"session_title_changed","title":""}"#,
+    );
+    assert_eq!(snapshot(&keeper).title, None);
 }
 
 /// Sends a `live` read request on `keeper`'s socket interface; returns the reader's end.
@@ -1288,12 +2998,11 @@ fn live_reply_taken_back_on_stop_hook_compact_and_new_conversation() {
     let sent_back = reads_live(&mut keeper, Some(&cursor), 10_000);
     keeper.heard(&json!({
         "type": "user",
-        "isMeta": true,
-        "parent_tool_use_id": null,
-        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "isSynthetic": true,
+        "hook_feedback": {"event": "Stop"},
         "message": {
             "role": "user",
-            "content": format!("Stop hook feedback: {}", vendetta_harness::native::LINKS_NOTICE)
+            "content": [{"type": "text", "text": format!("Stop hook feedback:\n[stop]: {} vendetta://conversation/00", native::LINKS_NOTICE)}]
         }
     }));
     keeper.desk.host.serve_reads(Instant::now());
@@ -1684,6 +3393,7 @@ fn send_now_ends_a_turn_only_for_a_message_that_waits_and_that_took_no_other() {
     answers(&mut keeper, "interrupt", json!({"still_queued": []}));
     keeper.heard(&json!({"type": "result", "num_turns": 1, "result": ""}));
     in_a_turn(&mut keeper);
+    keeper.desk.out.clear();
     let _worker = ask(
         &mut keeper,
         json!({"op": "interrupt", "held": true, "prompt": other}),
@@ -1833,6 +3543,7 @@ fn a_conversation_is_named_once_from_what_its_owner_asked() {
     assert!(give(&mut keeper, "2", Value::Null).is_none());
     let asked = give(&mut keeper, "3", json!({"from": "Mend the shop. Soon."})).unwrap();
     assert_eq!(asked["request"]["description"], "Mend the shop. Soon.");
+    assert!(asked["request"]["persist"].is_null());
     keeper.heard(
         &json!({"type": "control_response", "response": {"subtype": "success",
         "request_id": asked["request_id"], "response": {"title": null}}}),
@@ -1843,6 +3554,39 @@ fn a_conversation_is_named_once_from_what_its_owner_asked() {
         json!({"subtype": "rename_session", "title": "Mend the shop."})
     );
     assert!(give(&mut keeper, "4", json!({"from": "Other"})).is_none());
+
+    // When generate_session_title returns a title, rename_session applies it.
+    let (mut keeper, _folder) = self::keeper();
+    keeper.turns = Default::default();
+    let asked = give(&mut keeper, "5", Value::Null).unwrap();
+    assert!(asked["request"]["persist"].is_null());
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": asked["request_id"], "response": {"title": "Generated Title"}}}),
+    );
+    let named = keeper.desk.out.last().unwrap();
+    assert_eq!(
+        named["request"],
+        json!({"subtype": "rename_session", "title": "Generated Title"})
+    );
+    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Generated Title"));
+
+    // If session_title_changed arrives before the answer, the interim name stays.
+    let (mut keeper, _folder) = self::keeper();
+    keeper.turns = Default::default();
+    let asked = give(&mut keeper, "6", Value::Null).unwrap();
+    keeper.desk.out.clear();
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"session_title_changed","title":"Chosen Meanwhile"}"#,
+    );
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": asked["request_id"], "response": {"title": "Late Generated"}}}),
+    );
+    assert!(keeper.desk.out.is_empty());
+    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Chosen Meanwhile"));
+
     // One that has a name keeps it.
     let (mut keeper, _folder) = self::keeper();
     assert!(give(&mut keeper, "1", Value::Null).is_none());

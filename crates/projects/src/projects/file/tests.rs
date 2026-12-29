@@ -553,11 +553,28 @@ fn project_file_headless_parses_and_refuses_invalid_combinations() {
         "{err}"
     );
 
-    // Workflow declared agent check refuses headless = true on a manager.
-    let agents: Tables = toml::from_str("[lead]\nmanager = true\nheadless = true\n").unwrap();
-    let err = check_declared(&agents, &Tables::new(), &[])
-        .unwrap_err()
-        .to_string();
+    // Both vendetta.toml (subject to harness capability) and workflow declared agent checks accept a headless manager.
+    let parsed = check(
+        &root,
+        "[agents.lead]\nprovider = \"fixture\"\nmanager = true\nheadless = false\n",
+        None,
+        Some("shop"),
+    )
+    .unwrap();
+    assert!(parsed.agents[0].manager);
+    assert_eq!(parsed.agents[0].headless, Some(false));
+    let err = check(
+        &root,
+        "[agents.lead]\nprovider = \"fixture\"\nmanager = true\nheadless = true\n",
+        None,
+        Some("shop"),
+    )
+    .err()
+    .unwrap()
+    .to_string();
     assert!(err.contains("agents.lead.headless"), "{err}");
-    assert!(err.contains("manager"), "{err}");
+    assert!(!err.contains("manager"), "{err}");
+
+    let agents: Tables = toml::from_str("[lead]\nmanager = true\nheadless = true\n").unwrap();
+    check_declared(&agents, &Tables::new(), &[]).unwrap();
 }

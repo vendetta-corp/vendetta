@@ -1,13 +1,12 @@
 //! Turns and messages: what is given to a headless Claude, under which id, and what became of it.
 
 use super::super::MAX_FATES;
-use super::super::wire::{HeaderEffort, Settlement, transcript};
+use super::super::wire::{Settlement, transcript};
 use super::{Desk, answer};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 use vendetta_harness::native::{Delivery, ModelSwitch, StoredRow};
-use vendetta_harness::usage::model_name;
 use vendetta_harness::wire::{MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name};
 use vendetta_harness_claude::{Switch, only_in_terminal, switch_said};
 use vendetta_protocol::prompt_lines::plan_command;
@@ -65,6 +64,9 @@ pub(super) struct Turns {
     joined: bool,
     /// The conversation has a name, or one is on its way.
     named: bool,
+    /// The `--name` given for a new conversation, sent via `rename_session` once `initialize`
+    /// succeeds.
+    initial_name: Option<String>,
 }
 
 struct Slash {
@@ -102,9 +104,11 @@ enum Ask {
 }
 
 impl Turns {
-    pub(super) fn new(earlier: HashSet<u128>) -> Self {
+    pub(super) fn new(earlier: HashSet<u128>, initial_name: Option<String>) -> Self {
         Self {
             earlier,
+            named: initial_name.is_some(),
+            initial_name,
             ..Self::default()
         }
     }
@@ -193,6 +197,11 @@ impl Turns {
     /// Claude's answer to the first request.
     pub(super) fn opened(&mut self, desk: &mut Desk, response: &Value) {
         self.takes(desk, &response["commands"]);
+        if let Some(title) = self.initial_name.take() {
+            self.named = true;
+            desk.snapshot().title = Some(title.clone());
+            let _ = desk.ask(json!({"subtype": "rename_session", "title": title}));
+        }
     }
 
     /// The commands Claude takes now, which the apps list.
@@ -225,7 +234,7 @@ impl Turns {
         desk.host.commands = Some(shown.take(MAX_COMMANDS).collect());
     }
 
-    pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) {
+    pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) -> Option<Switch> {
         let mut asked = self.asked.iter();
         if let Some(at) = asked.position(|asked| answer(line, Some(&asked.request)).is_some()) {
             let asked = self.asked.remove(at);
@@ -240,7 +249,7 @@ impl Turns {
                 let id = plain(uuid);
                 if self.fate(&id).is_none() {
                     self.earlier.extend(u128::from_str_radix(&id, 16));
-                    return;
+                    return None;
                 }
                 let rows = &mut desk.host.rows;
                 if !rows.iter().any(|row| row.id == id) {
@@ -263,11 +272,12 @@ impl Turns {
             "result" => {
                 self.in_turn = false;
                 if self.now.is_some() && line["num_turns"] == 0 {
-                    self.answered(desk, line["result"].as_str().unwrap_or_default());
+                    return self.answered(desk, line["result"].as_str().unwrap_or_default());
                 }
             }
             _ => {}
         }
+        None
     }
 
     fn system(&mut self, desk: &mut Desk, line: &Value) {
@@ -285,48 +295,35 @@ impl Turns {
                 }
             }
             // Each turn begins with it.
-            "init" => {
-                (self.in_turn, self.joined) = (true, false);
-                if let Some(model) = line["model"].as_str() {
-                    let model = model_name(model);
-                    let known = desk.snapshot().effort.take();
-                    let same = known.filter(|known| known.is_of(&model));
-                    desk.snapshot().effort =
-                        Some(same.unwrap_or_else(|| HeaderEffort::named(model, None)));
-                    desk.host.note_header();
-                }
-            }
+            "init" => (self.in_turn, self.joined) = (true, false),
             "status" => compacting(desk, line["status"] == "compacting"),
             "commands_changed" => self.takes(desk, &line["commands"]),
             "session_title_changed" => {
-                self.named |= line["title"]
+                let title = line["title"]
                     .as_str()
-                    .is_some_and(|title| !title.is_empty());
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                    .map(str::to_owned);
+                if title.is_some() {
+                    self.named = true;
+                    self.asked.retain(|ask| !matches!(ask.what, Ask::Title(_)));
+                }
+                desk.snapshot().title = title;
             }
             _ => {}
         }
     }
 
     /// What the command under way answered, which no turn of the model's did.
-    fn answered(&mut self, desk: &mut Desk, said: &str) {
-        let known = desk.snapshot().effort.take();
-        let header = match (switch_said(said), &known) {
-            (Some(Switch::Model(name)), _) => Some(HeaderEffort::named(name, None)),
-            (Some(Switch::Effort(level)), Some(known)) => Some(known.at(level)),
-            _ => None,
-        };
-        let changed = header.is_some();
-        desk.snapshot().effort = header.or(known);
-        if changed {
-            desk.host.note_header();
-        }
+    fn answered(&mut self, desk: &mut Desk, said: &str) -> Option<Switch> {
+        let switched = switch_said(said);
         let slash = self
             .slashes
             .iter()
             .find(|s| Some(&s.id) == self.now.as_ref());
         let sets = slash.and_then(|slash| slash.sets.clone());
         // Claude says it otherwise than any other effort.
-        let kept = sets.is_some() && switch_said(said).is_none() && !said.starts_with("Ultracode ");
+        let kept = sets.is_some() && switched.is_none() && !said.starts_with("Ultracode ");
         if let Some(switch) = &mut desk.snapshot().switch
             && Some(&switch.id) == self.now.as_ref()
         {
@@ -343,6 +340,7 @@ impl Turns {
             let said = Some(said.to_owned());
             desk.host.finish(status, Some(Delivery::Read), said);
         }
+        switched
     }
 
     /// Claude answered what it was `asked` with `line`.
@@ -388,10 +386,14 @@ impl Turns {
                 }
             }
             Ask::Title(other) => {
-                let has = |said: &Value| said["title"].as_str().is_some_and(|t| !t.is_empty());
-                if !answer.is_some_and(has) {
-                    let _ = desk.ask(json!({"subtype": "rename_session", "title": other}));
-                }
+                let title = answer
+                    .as_ref()
+                    .and_then(|said| said["title"].as_str())
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or(&other);
+                desk.snapshot().title = Some(title.to_owned());
+                let _ = desk.ask(json!({"subtype": "rename_session", "title": title}));
                 return;
             }
         };
@@ -537,8 +539,7 @@ impl Turns {
         }
         let from = from.unwrap_or(text);
         let about: String = from.chars().take(4000).collect();
-        let request =
-            json!({"subtype": "generate_session_title", "description": about, "persist": true});
+        let request = json!({"subtype": "generate_session_title", "description": about});
         let _ = self.ask(desk, request, Ask::Title(short_title(from)));
     }
 

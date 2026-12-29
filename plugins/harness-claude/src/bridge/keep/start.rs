@@ -55,6 +55,8 @@ pub(super) struct Launch {
     pub(super) session: String,
     /// It goes on with a conversation there is.
     pub(super) resumed: bool,
+    /// The display name passed via `--name` for a new conversation, if any.
+    pub(super) name: Option<String>,
 }
 
 impl Launch {
@@ -87,6 +89,11 @@ impl Launch {
         };
         let earlier = named(&["--resume", "-r"]);
         let resumed = earlier.is_some();
+        let name = (!resumed)
+            .then(|| named(&["--name"]))
+            .flatten()
+            .map(|title| title.trim().to_owned())
+            .filter(|title| !title.is_empty());
         let session = match earlier.or_else(|| named(&["--session-id"])) {
             // Resumed by its transcript, which is named by it.
             Some(session) => match session.strip_suffix(".jsonl") {
@@ -105,6 +112,7 @@ impl Launch {
             arguments,
             session,
             resumed,
+            name,
         })
     }
 

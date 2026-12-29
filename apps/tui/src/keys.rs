@@ -704,6 +704,7 @@ impl Keys {
                     ApproveTagged,
                     Stop,
                     Restart,
+                    SwitchHeadless,
                     Rename,
                     EditProject,
                     Absorb,

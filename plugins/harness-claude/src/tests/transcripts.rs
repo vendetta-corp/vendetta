@@ -2480,6 +2480,62 @@ fn what_is_shown_live_names_its_row_in_the_log() {
     assert_eq!(rows.len(), 6);
 }
 
+#[test]
+fn headless_sdk_prompts_carry_given_id_and_synthetic_stop_hook_sends_back() {
+    use crate::Claude;
+    let dir = tempdir();
+    let uuid = "2b6cf5a6-c0e4-47d4-982e-1d7e64ad2116";
+    let plain = "2b6cf5a6c0e447d4982e1d7e64ad2116";
+
+    // A headless SDK user prompt has promptSource: "sdk" and no origin.
+    let mut sdk_user = claude_record(dir.path(), uuid, "user", "", json!("<div>hello"));
+    sdk_user["promptSource"] = json!("sdk");
+    assert!(Claude.is_given(&sdk_user));
+    assert_eq!(Claude.given_name(&sdk_user).as_deref(), Some(plain));
+    assert!(Claude.other_forms(&sdk_user).is_empty());
+
+    // A headless queued prompt carries attachment.source_uuid and no origin.
+    let queued = json!({
+        "type": "attachment",
+        "isSidechain": false,
+        "sessionId": CLAUDE_SESSION,
+        "entrypoint": "sdk-cli",
+        "uuid": "row-1",
+        "message": null,
+        "attachment": {
+            "type": "queued_command",
+            "commandMode": "prompt",
+            "prompt": "<div>queued",
+            "source_uuid": uuid,
+        }
+    });
+    assert!(Claude.is_given(&queued));
+    assert_eq!(Claude.given_name(&queued).as_deref(), Some(plain));
+    assert_eq!(
+        Claude.other_forms(&queued),
+        vec![vendetta_harness::OtherForm::Prompt {
+            text: "<div>queued".into(),
+            images: Vec::new(),
+            shown: true,
+        }]
+    );
+
+    // A headless Stop hook block carries isSynthetic: true and an array content block.
+    let synthetic_stop = json!({
+        "type": "user",
+        "isSidechain": false,
+        "sessionId": CLAUDE_SESSION,
+        "uuid": "row-2",
+        "isSynthetic": true,
+        "message": {
+            "role": "user",
+            "content": [{"type": "text", "text": format!("Stop hook feedback:\n{}\n- dead", vendetta_harness::native::LINKS_NOTICE)}]
+        }
+    });
+    assert!(Claude.is_links_continuation(&synthetic_stop));
+    assert!(!Claude.is_user_input(&synthetic_stop));
+}
+
 /// Only of a Claude without a terminal: any other's rows keep the ids the log has them by.
 #[test]
 fn a_joined_message_goes_by_the_id_it_was_given_under() {
@@ -2488,7 +2544,7 @@ fn a_joined_message_goes_by_the_id_it_was_given_under() {
         "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "hi", "source_uuid": "given"}});
     // Its keeper alone gives it prompts, so the log ties one whose id nobody says any more.
     let mut first = json!({"type": "user", "uuid": "own", "entrypoint": "sdk-cli",
-        "isSidechain": false, "sessionId": "s",
+        "promptSource": "sdk", "isSidechain": false, "sessionId": "s",
         "message": {"role": "user", "content": "hi"}});
     assert_eq!(crate::Claude.record_id(&row), Some("given"));
     assert!(crate::Claude.is_given(&row) && crate::Claude.is_given(&first));
@@ -2500,11 +2556,13 @@ fn a_joined_message_goes_by_the_id_it_was_given_under() {
         "[Request interrupted by user]",
     ] {
         told = first.clone();
+        told["promptSource"] = Value::Null;
         told["message"]["content"] = json!(own);
         assert!(!crate::Claude.is_given(&told), "{own}");
     }
     row["entrypoint"] = json!("cli");
     first["entrypoint"] = json!("cli");
+    first["promptSource"] = Value::Null;
     assert_eq!(crate::Claude.record_id(&row), Some("own"));
     assert!(!crate::Claude.is_given(&row) && !crate::Claude.is_given(&first));
 }

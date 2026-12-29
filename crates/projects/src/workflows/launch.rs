@@ -49,6 +49,31 @@ pub(crate) fn roles_of(key: &str) -> Vec<Role> {
     roles
 }
 
+/// The composed workflow text for `roles` and `named` in `project`, or
+/// none when nothing applies. Used for headless launches, which pass it to `initialize`.
+pub fn text(project: &str, roles: &[Role], named: Option<&str>) -> Option<String> {
+    if vendetta_base::settings::sandboxes::inside() {
+        return None;
+    }
+    let roles = with_base(project, roles.to_vec(), named);
+    let named: Vec<String> = named.map(str::to_owned).into_iter().collect();
+    let effective = resolve::effective(project, &roles, &named);
+    (!effective.text.is_empty()).then_some(effective.text)
+}
+
+/// Runs `launch` with the composed workflow text handed to any headless keeper it
+/// starts (when `headless` is true).
+pub fn with_headless<T>(
+    headless: bool,
+    project: &str,
+    roles: &[Role],
+    named: Option<&str>,
+    launch: impl FnOnce() -> T,
+) -> T {
+    let instructions = headless.then(|| text(project, roles, named)).flatten();
+    vendetta_agents::terminals::headless::with_instructions(instructions, launch)
+}
+
 /// The arguments that give `provider`'s new process in `project` its
 /// workflows for `roles` and `named`, and their digest; none when it takes
 /// none at launch, none apply, or they are too long for one.

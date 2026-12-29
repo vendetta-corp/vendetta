@@ -33,8 +33,8 @@ pub use chats::{
 };
 pub use chime::Chime;
 pub use client::{
-    Answered, Client, Uncertain, WORKER_STOPPED, Waker, nobody_listens, unanswered, uncertain,
-    worker,
+    Answered, Client, Uncertain, WORKER_STOPPED, Waker, may_have_run, nobody_listens, unanswered,
+    uncertain, worker,
 };
 pub use dirs::config_path;
 pub use kept::{COORDINATOR_PLUGIN_ENV, Kept, on_coordinator};

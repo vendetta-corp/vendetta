@@ -309,13 +309,12 @@ pub(crate) fn harness_of(control: &mut Control, args: &Value) -> Result<String> 
 /// Whether a new agent starts headless (without a terminal) or regular (in a terminal).
 /// An explicit call (`placement`) always wins and is refused where unsupported; an omitted
 /// placement falls through role, team, and computer defaults, staying regular for the Master,
-/// sandboxes, managers, explicit `--terminal`, or harnesses that cannot run headless.
+/// sandboxes, explicit `--terminal`, or harnesses that cannot run headless.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_headless(
     provider: &str,
     explicit: Option<Placement>,
     named_terminal: bool,
-    is_manager: bool,
     is_master: bool,
     in_sandbox: bool,
     supports_headless: bool,
@@ -337,16 +336,12 @@ pub(crate) fn resolve_headless(
                 !named_terminal,
                 "An agent without a terminal takes none (terminal)"
             );
-            ensure!(
-                !is_manager,
-                "A manager can't run without a terminal yet. Nothing was started."
-            );
             ensure!(!is_master, "The Master runs in a terminal");
             Ok(true)
         }
         Some(Placement::Tmux | Placement::Terminal) => Ok(false),
         None => {
-            if named_terminal || is_manager || is_master || in_sandbox || !supports_headless {
+            if named_terminal || is_master || in_sandbox || !supports_headless {
                 return Ok(false);
             }
             Ok(role_headless.or(team_headless).unwrap_or(computer_headless))
@@ -435,10 +430,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         ensure!(
             args.terminal.is_none(),
             "An agent without a terminal takes none (terminal)"
-        );
-        ensure!(
-            !args.manager,
-            "A manager can't run without a terminal yet. Nothing was started."
         );
     }
     let named = name_arguments(provider, args.name.as_deref())?;
@@ -565,7 +556,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         provider,
         args.placement,
         args.terminal.is_some(),
-        args.manager,
         is_master,
         vendetta_base::settings::sandboxes::inside(),
         vendetta_agents::agents::harness::capabilities(provider).headless,
@@ -722,14 +712,31 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let mut launching = chat
         .as_deref()
         .map(|chat| super::conversation::inbox::Launching::of(chat, now && saved.is_some()));
-    let receipt = vendetta_agents::agents::logins::with(logins, || {
-        vendetta_agents::agents::session_profiles::for_chat(chat, || match &args.session_profile {
-            Some(profile) => {
-                host.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
-            }
-            None => host.launch_agent(provider, &args.cwd, destination, &choice, &named),
-        })
-    })?;
+    let receipt = vendetta_projects::workflows::launch::with_headless(
+        headless,
+        &args.project,
+        &new_roles,
+        role.as_ref().map(|(name, _)| name.as_str()),
+        || {
+            vendetta_agents::agents::logins::with(logins, || {
+                vendetta_agents::agents::session_profiles::for_chat(chat, || {
+                    match &args.session_profile {
+                        Some(profile) => host.launch_profile(
+                            provider,
+                            &args.cwd,
+                            destination,
+                            profile,
+                            &choice,
+                            &named,
+                        ),
+                        None => {
+                            host.launch_agent(provider, &args.cwd, destination, &choice, &named)
+                        }
+                    }
+                })
+            })
+        },
+    )?;
     // What launched it is not worth failing a launch.
     if let Some(launcher) = &launcher {
         let origin = vendetta_agents::agents::launch::Origin {
@@ -1238,10 +1245,7 @@ mod tests {
         // Precedence: call > role > team > computer.
         // Computer default wins when nothing else speaks.
         assert!(
-            resolve_headless(
-                "claude", None, false, false, false, false, true, None, None, true
-            )
-            .unwrap()
+            resolve_headless("claude", None, false, false, false, true, None, None, true).unwrap()
         );
         // Team overrides computer default.
         assert!(
@@ -1251,11 +1255,10 @@ mod tests {
                 false,
                 false,
                 false,
-                false,
                 true,
                 None,
                 Some(false),
-                true,
+                true
             )
             .unwrap()
         );
@@ -1266,11 +1269,10 @@ mod tests {
                 false,
                 false,
                 false,
-                false,
                 true,
                 None,
                 Some(true),
-                false,
+                false
             )
             .unwrap()
         );
@@ -1282,11 +1284,10 @@ mod tests {
                 false,
                 false,
                 false,
-                false,
                 true,
                 Some(false),
                 Some(true),
-                true,
+                true
             )
             .unwrap()
         );
@@ -1298,11 +1299,10 @@ mod tests {
                 false,
                 false,
                 false,
-                false,
                 true,
                 Some(true),
                 Some(true),
-                true,
+                true
             )
             .unwrap()
         );
@@ -1313,11 +1313,10 @@ mod tests {
                 false,
                 false,
                 false,
-                false,
                 true,
                 Some(false),
                 Some(false),
-                false,
+                false
             )
             .unwrap()
         );
@@ -1328,20 +1327,18 @@ mod tests {
                 "claude",
                 None,
                 false,
-                false,
                 true,
                 false,
                 true,
                 Some(true),
                 Some(true),
-                true,
+                true
             )
             .unwrap()
         );
         let err = resolve_headless(
             "claude",
             Some(Placement::Headless),
-            false,
             false,
             true,
             false,
@@ -1361,19 +1358,17 @@ mod tests {
                 None,
                 false,
                 false,
-                false,
                 true,
                 true,
                 Some(true),
                 Some(true),
-                true,
+                true
             )
             .unwrap()
         );
         let err = resolve_headless(
             "claude",
             Some(Placement::Headless),
-            false,
             false,
             false,
             true,
@@ -1386,38 +1381,6 @@ mod tests {
         .to_string();
         assert!(err.contains("sandbox_unsupported"), "{err}");
 
-        // Manager falls back to regular on defaults, and refuses explicit headless.
-        assert!(
-            !resolve_headless(
-                "claude",
-                None,
-                false,
-                true,
-                false,
-                false,
-                true,
-                None,
-                Some(true),
-                true,
-            )
-            .unwrap()
-        );
-        assert!(
-            resolve_headless(
-                "claude",
-                Some(Placement::Headless),
-                false,
-                true,
-                false,
-                false,
-                true,
-                None,
-                None,
-                false,
-            )
-            .is_err()
-        );
-
         // Non-headless harness falls back to regular on team/role defaults, refuses explicit.
         assert!(
             !resolve_headless(
@@ -1427,10 +1390,9 @@ mod tests {
                 false,
                 false,
                 false,
-                false,
                 Some(true),
                 Some(true),
-                false,
+                false
             )
             .unwrap()
         );
@@ -1442,10 +1404,9 @@ mod tests {
                 false,
                 false,
                 false,
-                false,
                 None,
                 None,
-                false,
+                false
             )
             .is_err()
         );
