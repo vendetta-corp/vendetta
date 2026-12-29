@@ -9,6 +9,12 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- A Claude Code chat can go on at another of your computers, also while its agent runs: pick the computer under Details → Host in the apps, or run `vendetta agent move KEY COMPUTER`. A busy one moves when its turn ends, or at once with "Move now". Its name, team, schedules, model and effort go along, and its links open it there.
+- The coordinator's computer can run every plugin: set it in `coordinator.toml`. `vendetta coordinator worker` gives a coordinator that has none its own worker.
+- A plugin's buttons, pages and voice work in the apps whichever of your computers runs it. When that computer is off, they say so by name.
+- Replies flow smoothly while they are written, on the web and the iPhone.
+- The Telegram group's plugin no longer ends right after its start when several computers share a coordinator, and dictation and the voice assistant see the agents of all of them.
+- An agent started with Auto right after a computer joined goes where it should.
 - A Notices screen, opened by a bell in the chat list, shows what waits for your decision and the alerts that belong to no agent. Each says which computer it came from and opens what it is about. The chat "Vendetta" it replaces is gone.
 - When the secrets in a computer's config change, that computer asks for your confirm on a card in the apps, once for each change.
 - Every setting can be set on the coordinator for all computers, or for those you name. One that starts programs, opens an address or gives access waits for your confirm on a card. A computer's own `config.toml` wins.
@@ -16,13 +22,11 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 - A press on a question's or an approval's button on the web is no longer lost while the chat scrolls.
 - Headless Claude agents go on by themselves after a passing server fault.
 - Claude agents no longer show "turn.step hook skipped" in their terminal.
-- Move a chat to another computer from its menu, on the web, the iPhone and in the terminal app.
 - New agent offers Regular or Headless for Claude Code. A headless agent runs without a terminal and is used from the apps like a regular one: messages, commands, pictures, questions, plans, approvals, background work, context use and limits. Regular stays the default.
 - Change a running Claude chat to headless, or back to a terminal, from its menu or with `H` in the chooser. Its conversation goes on.
 - Headless can be set per computer, team, declared agent and schedule, or with `vendetta agent create --headless`. Such an agent follows your workflows and can manage a team.
 - Claude's replies show while they are written, on the web, the iPhone and in the terminal app.
 - Approval cards can offer "Always allow", with the exact rule it saves shown first, and Deny can take a few words on why.
-- A Claude Code chat can go on at another of your computers: `vendetta agent move KEY COMPUTER`. Its name, team, schedules, model and effort go along, and its links open it there.
 - "After this turn" keeps its messages over restarts, for every agent. One that may have reached the agent says Not confirmed, with Send again. What you write while a new agent starts waits on your device and goes once it is ready.
 - An agent that ended soon after it started can always be resumed, and a project file's agent on another computer waits for that computer instead of being started on this one.
 - `vendetta agent wait` and `send` find a chat by the process key it had before a message started it again.
