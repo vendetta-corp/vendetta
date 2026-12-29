@@ -1654,7 +1654,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_chat_move_banner(RustBuffer to, RustBuffe
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_CAN_MOVE_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_CAN_MOVE_CHAT
-int8_t uniffi_vendetta_kit_fn_func_chat_move_can_move_chat(RustBuffer workers_json, RustBuffer harnesses_json, RustBuffer provider, int8_t master, int8_t has_sandbox, int8_t declared, int8_t shared, int8_t starting, int8_t move_unsupported, int8_t moving, RustCallStatus *_Nonnull out_status
+int8_t uniffi_vendetta_kit_fn_func_chat_move_can_move_chat(RustBuffer workers_json, RustBuffer harnesses_json, RustBuffer provider, RustBuffer topic_worker_id, RustBuffer self_worker, int8_t master, int8_t has_sandbox, int8_t declared, int8_t shared, int8_t starting, int8_t move_unsupported, int8_t moving, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_CONFIRM_SENTENCE
@@ -1679,7 +1679,7 @@ int8_t uniffi_vendetta_kit_fn_func_chat_move_harness_moves(RustBuffer provider, 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HOST_OPTIONS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HOST_OPTIONS
-RustBuffer uniffi_vendetta_kit_fn_func_chat_move_host_options(RustBuffer workers_json, RustBuffer topic_worker_id, RustBuffer self_worker, RustBuffer moving_to, RustBuffer project_places_json, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_chat_move_host_options(RustBuffer workers_json, RustBuffer topic_worker_id, RustBuffer self_worker, RustBuffer moving_to, RustBuffer project_id, RustBuffer project_places_json, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HOST_STATUS

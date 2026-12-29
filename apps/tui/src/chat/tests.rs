@@ -4689,7 +4689,7 @@ fn move_to_another_computer_renders_in_menu_and_moves_through_dialog() {
         "{confirm_screen}"
     );
     assert!(
-        confirm_screen.contains("y/Enter Move · Esc Cancel"),
+        confirm_screen.contains("y/Enter Move · n/Esc Cancel"),
         "{confirm_screen}"
     );
     view.model.outbox.clear();
@@ -4768,7 +4768,31 @@ fn move_dialog_guards_mid_turn_race_stale_replies_deletion_and_uncertain_outcome
     view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     view.model.outbox.clear();
+    // Pressing n closes the confirmation dialog without sending a move.
     view.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+    assert!(view.dialog.is_none(), "n should cancel, not move now");
+    assert!(
+        !view
+            .model
+            .outbox
+            .iter()
+            .any(|f| f["type"] == "agents" && f["action"] == "move")
+    );
+
+    // Open again and press m for Move now: sends stop: "now".
+    view.open_chat_menu();
+    let idx = view
+        .chat_menu
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|e| e.label == "Move to another computer…")
+        .expect("Move offered");
+    view.chat_menu.as_mut().unwrap().at = idx;
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    view.key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
     let now_req = view
         .model
         .outbox

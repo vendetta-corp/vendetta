@@ -14,6 +14,8 @@ public enum ChatMove {
         workers: [WireWorkerAddress],
         harnesses: [WireHarness],
         provider: String?,
+        topicWorkerId: String?,
+        selfWorker: String?,
         master: Bool,
         hasSandbox: Bool,
         declared: Bool,
@@ -26,6 +28,8 @@ public enum ChatMove {
             workersJson: json(workers),
             harnessesJson: json(harnesses),
             provider: provider,
+            topicWorkerId: topicWorkerId,
+            selfWorker: selfWorker,
             master: master,
             hasSandbox: hasSandbox,
             declared: declared,
@@ -40,6 +44,7 @@ public enum ChatMove {
         topicWorkerId: String?,
         selfWorker: String?,
         movingTo: String?,
+        projectId: String?,
         projectPlaces: [WireProjectPlace]?
     ) -> [KitHostOption] {
         chatMoveHostOptions(
@@ -47,6 +52,7 @@ public enum ChatMove {
             topicWorkerId: topicWorkerId,
             selfWorker: selfWorker,
             movingTo: movingTo,
+            projectId: projectId,
             projectPlacesJson: projectPlaces.map { json($0) })
     }
 

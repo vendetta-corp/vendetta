@@ -3460,23 +3460,24 @@ final class AppModelTests: XCTestCase {
             WireWorkerAddress(id: "w1", name: "desk", os: "linux", icon: nil, run: nil, url: nil, state: .linked, needs_update: false),
             WireWorkerAddress(id: "w2", name: "mini", os: "macos", icon: nil, run: nil, url: nil, state: .linked, needs_update: false),
             WireWorkerAddress(id: "w3", name: "away", os: "linux", icon: nil, run: nil, url: nil, state: .unreachable, needs_update: false),
-            WireWorkerAddress(id: "w4", name: "old", os: "linux", icon: nil, run: nil, url: nil, state: .linked, needs_update: true),
+            WireWorkerAddress(id: "w4", name: "old", os: "linux", icon: nil, run: nil, url: nil, state: .unreachable, needs_update: true),
         ]
         let harnesses = [
             WireHarness(id: "claude", name: "Claude", logo: nil, capabilities: ["launch", "transcript_cwd"], efforts: [], launchable: true, running: true),
             WireHarness(id: "plain", name: "Plain", logo: nil, capabilities: ["launch"], efforts: [], launchable: true, running: true),
         ]
         XCTAssertTrue(ChatMove.canMoveChat(
-            workers: workers, harnesses: harnesses, provider: "claude",
+            workers: workers, harnesses: harnesses, provider: "claude", topicWorkerId: "w1", selfWorker: "w1",
             master: false, hasSandbox: false, declared: false, shared: false, starting: false, moveUnsupported: false, moving: false))
         XCTAssertFalse(ChatMove.canMoveChat(
-            workers: workers, harnesses: harnesses, provider: "claude",
+            workers: workers, harnesses: harnesses, provider: "claude", topicWorkerId: "w1", selfWorker: "w1",
             master: true, hasSandbox: false, declared: false, shared: false, starting: false, moveUnsupported: false, moving: false))
         XCTAssertFalse(ChatMove.canMoveChat(
-            workers: workers, harnesses: harnesses, provider: "plain",
+            workers: workers, harnesses: harnesses, provider: "plain", topicWorkerId: "w1", selfWorker: "w1",
             master: false, hasSandbox: false, declared: false, shared: false, starting: false, moveUnsupported: false, moving: false))
 
-        let opts = ChatMove.hostOptions(workers: workers, topicWorkerId: "w1", selfWorker: "w1", movingTo: nil, projectPlaces: nil)
+        let opts = ChatMove.hostOptions(
+            workers: workers, topicWorkerId: "w1", selfWorker: "w1", movingTo: nil, projectId: nil, projectPlaces: nil)
         XCTAssertEqual(opts.map(\.name), ["desk", "mini", "away", "old"])
         XCTAssertTrue(opts[0].current)
         XCTAssertNil(opts[1].reason)
@@ -3493,7 +3494,7 @@ final class AppModelTests: XCTestCase {
             "Work that was not pushed and what runs in the background stay behind.")
         XCTAssertEqual(
             ChatMove.confirmSentence(to: "mini", inTurn: true),
-            "Moves to mini when this turn ends. Work that was not pushed and what runs in the background stay behind.")
+            "Moves to mini when this turn ends. Move now stops this turn first. Work that was not pushed and what runs in the background stay behind.")
         let banner = ChatMove.banner(to: "mini", from: "desk", state: "moving", trouble: "mini is away")
         XCTAssertEqual(banner.title, "Moving to mini…")
         XCTAssertEqual(banner.trouble, "mini is away")

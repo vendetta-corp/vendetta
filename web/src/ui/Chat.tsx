@@ -1,7 +1,7 @@
 // One conversation: its messages, the bars beneath them, and the composer.
 import { ArrowDown, ArrowRightLeft, Server, Trash2 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { currentComputer, harnessMoves, moveBanner, moveTargets } from "../kit/chatMove";
+import { canMoveChat, currentComputer, moveBanner } from "../kit/chatMove";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
 import { type DeletionNote, type Message, type Pin, rowMessages, sandboxDown, stateLabel, unreachableWorker } from "../kit/models";
@@ -145,16 +145,19 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     linkOnline &&
     !!topic &&
     !!info &&
-    !info.master &&
-    !info.declared &&
-    !info.sandbox &&
-    !info.shared &&
-    !info.start &&
-    !info.ended &&
     (!unheard || !!away) &&
-    !moveUnsupported &&
-    harnessMoves(info.provider, moveHarnesses) &&
-    moveTargets(moveWorkers, info.worker?.id, movePairedWorker).length > 0;
+    canMoveChat(moveWorkers, moveHarnesses, {
+      provider: info.provider,
+      topicWorkerId: info.worker?.id,
+      selfWorker: movePairedWorker,
+      master: info.master,
+      hasSandbox: !!info.sandbox,
+      declared: !!info.declared,
+      shared: !!info.shared,
+      starting: !!info.start,
+      moveUnsupported,
+      moving: !!movingHere,
+    });
   useEffect(() => {
     if (!topic || !canCheckMove || moveChecked.current === topic) return;
     moveChecked.current = topic;
@@ -547,9 +550,10 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {speakingHere && !voiceHere && !command && !beside && <ListenBar />}
         <MessageBox topic={topic} info={info} away={unheard} terminal={standing === "approval" && !shared ? terminalApproval(messages, (m) => showsButtons(m, shared)) : undefined}>
           {topic && info?.deletion && !info.deletion.instead && !voiceHere && <DeletionLine topic={topic} note={info.deletion} />}
+          {topic && movingHere?.state === "waiting" && !voiceHere && <MovingLine topic={topic} move={movingHere} />}
           {voiceHere ? (
             <VoicePanel />
-          ) : topic && movingHere ? (
+          ) : topic && movingHere && movingHere.state !== "waiting" ? (
             <MovingLine topic={topic} move={movingHere} />
           ) : topic && info?.deletion?.instead ? (
             <DeletionLine topic={topic} note={info.deletion} />

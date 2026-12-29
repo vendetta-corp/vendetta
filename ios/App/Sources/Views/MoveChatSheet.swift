@@ -27,8 +27,8 @@ struct MoveChatSheet: View {
     }
 
     private var inTurn: Bool {
-        guard let state = info?.state else { return false }
-        switch state {
+        guard let info, model.unreachableWorker(info) == nil else { return false }
+        switch info.state {
         case .running, .question, .approval, .starting: return true
         default: return false
         }

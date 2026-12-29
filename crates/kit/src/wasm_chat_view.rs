@@ -160,6 +160,8 @@ pub fn chat_move_can_move_chat(
     workers_json: &str,
     harnesses_json: &str,
     provider: Option<String>,
+    topic_worker_id: Option<String>,
+    self_worker: Option<String>,
     master: bool,
     has_sandbox: bool,
     declared: bool,
@@ -175,6 +177,8 @@ pub fn chat_move_can_move_chat(
         &workers,
         &harnesses,
         provider.as_deref(),
+        topic_worker_id.as_deref(),
+        self_worker.as_deref(),
         master,
         has_sandbox,
         declared,
@@ -192,6 +196,7 @@ pub fn chat_move_host_options(
     topic_worker_id: Option<String>,
     self_worker: Option<String>,
     moving_to: Option<String>,
+    project_id: Option<String>,
     project_places_json: Option<String>,
 ) -> String {
     let workers: Vec<vendetta_app_wire::WorkerAddress> =
@@ -204,6 +209,7 @@ pub fn chat_move_host_options(
         topic_worker_id.as_deref(),
         self_worker.as_deref(),
         moving_to.as_deref(),
+        project_id.as_deref(),
         places.as_deref(),
     ))
     .unwrap_or_else(|_| "[]".into())

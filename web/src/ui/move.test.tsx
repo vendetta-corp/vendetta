@@ -46,27 +46,29 @@ test("Details → Host lists computers with current checked and unavailable ones
     { id: "w-desk", name: "desk", os: "linux", state: "linked" },
     { id: "w-vm", name: "vm", os: "linux", state: "linked" },
     { id: "w-away", name: "away", os: "macos", state: "unreachable" },
-    { id: "w-old", name: "old", os: "linux", state: "linked", needs_update: true },
+    { id: "w-old", name: "old", os: "linux", state: "unreachable", needs_update: true },
     { id: "w-none", name: "other", os: "linux", state: "linked" },
   ];
   // t4's topic worker id is w-vm in the mock; align with workerList.
   const vmId = store.state.topics.t4.worker!.id;
   store.workerList[1].id = vmId;
+  // A local (non-git) project requires an existing checkout on the target computer.
   store.projects = [
     {
-      id: "p-acme",
+      id: "local:acme",
       name: store.state.groups[store.state.topics.t4.group!]!.name,
       cwd: "/tmp/acme",
       places: [
-        { place: "desk", os: "linux", tags: [], checkout: "/tmp/acme", clonable: true },
-        { place: "vm", os: "linux", tags: [], checkout: "/tmp/acme", clonable: true },
+        { place: "desk", os: "linux", tags: [], checkout: "/tmp/acme", clonable: false },
+        { place: "vm", os: "linux", tags: [], checkout: "/tmp/acme", clonable: false },
       ],
     },
   ];
   store.changed();
 
   const about = within(await openAbout(user, "Checkout copy"));
-  await user.click(about.getByRole("button", { name: "vm" }));
+  const hostBtn = about.getByRole("button", { name: "vm" });
+  await user.click(hostBtn);
   const menu = within(await screen.findByRole("menu", { name: "Host" }));
 
   const current = menu.getByRole("menuitemradio", { name: "vm" });
@@ -84,18 +86,31 @@ test("Details → Host lists computers with current checked and unavailable ones
   const unknownProj = menu.getByRole("menuitemradio", { name: /^other/ });
   expect(unknownProj).toBeDisabled();
   expect(unknownProj).toHaveTextContent("Project unknown there");
+
+  // Second press on Host button closes the menu rather than reopening it.
+  await user.click(hostBtn);
+  await waitFor(() => expect(screen.queryByRole("menu", { name: "Host" })).toBeNull());
 });
 
 test("mid-turn Details → Host asks Move to NAME? with Move when this turn ends / Move now, and shows waiting state with Stay on", async () => {
   const { user, store } = await openFleet("t1");
   const calls: Record<string, unknown>[] = [];
+  let started = false;
   const origCall = store.call.bind(store);
   vi.spyOn(store, "call").mockImplementation(async (kind, action, args, wait) => {
     if (kind === "agents" && action === "move") {
       const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
       calls.push(a);
-      if (!a.to) return { kind: "done", value: { agent: "a", computer: "vm", state: "waiting", waiting: "turn" } };
-      if (a.to === "desk") return { kind: "done", value: { agent: "a", computer: "desk", state: "settled" } };
+      if (!a.to) {
+        return started
+          ? { kind: "done", value: { agent: "a", computer: "vm", state: "waiting", waiting: "turn" } }
+          : { kind: "done", value: { agent: "a", computer: "desk" } };
+      }
+      if (a.to === "desk") {
+        started = false;
+        return { kind: "done", value: { agent: "a", computer: "desk", state: "settled" } };
+      }
+      started = true;
       return { kind: "done", value: { agent: "a", computer: "vm", state: "waiting", waiting: "turn" } };
     }
     return origCall(kind, action, args, wait);
@@ -107,7 +122,7 @@ test("mid-turn Details → Host asks Move to NAME? with Move when this turn ends
   await user.click(menu.getByRole("menuitemradio", { name: "vm" }));
 
   const dialog = await screen.findByRole("dialog", { name: "Move to vm?" });
-  expect(dialog).toHaveTextContent("Moves to vm when this turn ends.");
+  expect(dialog).toHaveTextContent("Moves to vm when this turn ends. Move now stops this turn first.");
   expect(within(dialog).getByRole("button", { name: "Move now" })).toBeInTheDocument();
   // Cancel leaves the dropdown as it was.
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -121,9 +136,10 @@ test("mid-turn Details → Host asks Move to NAME? with Move when this turn ends
   await user.click(within(confirm).getByRole("button", { name: "Move when this turn ends" }));
 
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Move to vm?" })).toBeNull());
-  // Details → Host row shows vm with "when this turn ends", and dropdown offers "Stay on desk".
+  // Details → Host row shows vm with "when this turn ends", message box stays open while waiting, and dropdown offers "Stay on desk".
   expect(about.getByRole("button", { name: "vm" })).toBeInTheDocument();
   expect(about.getByText("when this turn ends")).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
   await user.click(about.getByRole("button", { name: "vm" }));
   const waitingMenu = within(await screen.findByRole("menu", { name: "Host" }));
   await user.click(waitingMenu.getByRole("menuitem", { name: "Stay on desk" }));
@@ -136,15 +152,19 @@ test("mid-turn Details → Host asks Move to NAME? with Move when this turn ends
 test("idle Details → Host confirms Move to desk?, handles copy_unclear/project_unknown, and shows Moving… with Stay on", async () => {
   const { user, store } = await openFleet("t4");
   const calls: { action: string; args: Record<string, unknown> }[] = [];
+  let started = false;
   const origCall = store.call.bind(store);
   vi.spyOn(store, "call").mockImplementation(async (kind, action, args, wait) => {
     if (kind === "agents" && action === "move") {
       const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
       calls.push({ action, args: a });
       if (!a.to) {
-        return { kind: "done", value: { agent: "a", computer: "desk", state: "moving", trouble: "desk is away" } };
+        return started
+          ? { kind: "done", value: { agent: "a", computer: "desk", state: "moving", trouble: "desk is away" } }
+          : { kind: "done", value: { agent: "a", computer: "vm" } };
       }
       if (a.to === "vm") {
+        started = false;
         return { kind: "done", value: { agent: "a", computer: "vm", state: "settled" } };
       }
       if (!a.knowing) {
@@ -153,6 +173,7 @@ test("idle Details → Host confirms Move to desk?, handles copy_unclear/project
       if (!a.project) {
         return { kind: "failed", reason: "project_unknown", message: "Which project this chat is of can't be told: name it" };
       }
+      started = true;
       return { kind: "done", value: { agent: "a", computer: "desk", state: "moving", trouble: "desk is away" } };
     }
     return origCall(kind, action, args, wait);

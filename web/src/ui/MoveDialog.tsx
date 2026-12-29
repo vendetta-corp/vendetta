@@ -2,7 +2,7 @@
 // confirmation of what stays behind (with "Move now" mid-turn), Move anyway, and project picker.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type MoveTarget, currentComputer, decideMoveRefusal, moveConfirmSentence } from "../kit/chatMove";
-import type { Topic } from "../kit/models";
+import { type Topic, unreachableWorker } from "../kit/models";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner } from "./common";
 
@@ -21,8 +21,10 @@ export function MoveDialog({ topic, info, target, onClose }: { topic: string; in
   const pairedWorker = useApp((s) => s.pairedWorker);
   const projects = useApp((s) => s.projects);
   const projectsLoading = useApp((s) => s.projectsLoading);
+  const hostAway = useApp((s) => !!unreachableWorker(info, s.endpoints));
   const from = useMemo(() => currentComputer(workers, info.worker?.id, info.worker?.name, pairedWorker), [workers, info.worker?.id, info.worker?.name, pairedWorker]);
-  const inTurn = IN_TURN.has(info.state);
+  // When the chat's own computer is away, no turn can be waited for.
+  const inTurn = !hostAway && IN_TURN.has(info.state);
   const [step, setStep] = useState<Step>({ kind: "confirm" });
   const alive = useRef(true);
   const busy = useRef(false);

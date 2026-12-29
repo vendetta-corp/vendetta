@@ -32,6 +32,8 @@ export function canMoveChat(
   harnesses: readonly Wire.Harness[],
   opts: {
     provider?: string;
+    topicWorkerId?: string;
+    selfWorker?: string;
     master?: boolean;
     hasSandbox?: boolean;
     declared?: boolean;
@@ -45,6 +47,8 @@ export function canMoveChat(
     JSON.stringify(workers),
     JSON.stringify(harnesses),
     opts.provider,
+    opts.topicWorkerId,
+    opts.selfWorker,
     !!opts.master,
     !!opts.hasSandbox,
     !!opts.declared,
@@ -61,6 +65,7 @@ export function hostOptions(
     topicWorkerId?: string;
     selfWorker?: string;
     movingTo?: string;
+    projectId?: string;
     projectPlaces?: readonly Wire.ProjectPlace[];
   },
 ): HostOption[] {
@@ -70,6 +75,7 @@ export function hostOptions(
       opts.topicWorkerId,
       opts.selfWorker,
       opts.movingTo,
+      opts.projectId,
       opts.projectPlaces ? JSON.stringify(opts.projectPlaces) : undefined,
     ),
   ) as HostOption[];

@@ -237,7 +237,19 @@ struct ChatView: View {
                             .transition(.opacity)
                     } else {
                         MessageBox(topic: topic) {
-                            if let topic, let moving = model.movingChats[topic] {
+                            if let topic, let moving = model.movingChats[topic], moving.state == "waiting" {
+                                MovingComposerNote(
+                                    banner: ChatMove.banner(
+                                        to: moving.to, from: moving.from,
+                                        state: moving.state, waiting: moving.waiting,
+                                        trouble: moving.trouble),
+                                    canCancel: moving.from != nil,
+                                    busy: moving.busy
+                                ) {
+                                    Task { await model.giveUpMove(topic: topic) }
+                                }
+                            }
+                            if let topic, let moving = model.movingChats[topic], moving.state != "waiting" {
                                 MovingComposerNote(
                                     banner: ChatMove.banner(
                                         to: moving.to, from: moving.from,
@@ -303,13 +315,23 @@ struct ChatView: View {
         }
         .onChange(of: finds) { finding = finding ?? "" }
         .sheet(isPresented: $photos) { ChatPhotos(items: chatMedia.filter(\.blob.isMedia)) }
-        .task(id: "\(topic ?? ""):\(model.isOnline):\(model.state.epoch ?? "")") {
+        .task(id: "\(topic ?? ""):\(model.isOnline):\(model.state.epoch ?? ""):\(model.workers.count):\(model.harnesses.count)") {
             guard model.isOnline, let topic, let info, !model.moveUnsupported else { return }
             let hostAway = model.unreachableWorker(info) != nil
-            guard !info.master, info.declared == nil, info.sandbox == nil, info.shared == nil, info.start == nil, info.ended == nil,
-                (model.outOfReach(info) == nil || hostAway),
-                ChatMove.harnessMoves(provider: info.provider, harnesses: model.harnesses),
-                !ChatMove.targets(workers: model.workers, topicWorkerId: info.worker?.id, selfWorker: model.pairedWorker).isEmpty
+            guard (model.outOfReach(info) == nil || hostAway),
+                ChatMove.canMoveChat(
+                    workers: model.workers,
+                    harnesses: model.harnesses,
+                    provider: info.provider,
+                    topicWorkerId: info.worker?.id,
+                    selfWorker: model.pairedWorker,
+                    master: info.master,
+                    hasSandbox: info.sandbox != nil,
+                    declared: info.declared != nil,
+                    shared: info.shared != nil,
+                    starting: info.start != nil,
+                    moveUnsupported: model.moveUnsupported,
+                    moving: model.movingChats[topic] != nil)
             else { return }
             let from = ChatMove.currentComputer(
                 workers: model.workers, topicWorkerId: info.worker?.id, topicWorkerName: info.worker?.name, selfWorker: model.pairedWorker)

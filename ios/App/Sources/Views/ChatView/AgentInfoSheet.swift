@@ -106,8 +106,15 @@ struct AgentInfoSheet: View {
         ) { change(LaunchPick(model: $0)) })
         // Asked on every opening: a new model may have come since.
         .task { await model.refreshLaunchOptions() }
-        // Its host's menu offers a new agent only where its project starts one.
-        .task { if !model.projectsLoaded { await model.refreshProjects() } }
+        // Details → Host checks local project checkouts and refreshes move state for another device.
+        .task {
+            if !model.projectsLoaded { await model.refreshProjects() }
+            if let info = feed.topic, canMove(info) {
+                let from = ChatMove.currentComputer(
+                    workers: model.workers, topicWorkerId: info.worker?.id, topicWorkerName: info.worker?.name, selfWorker: model.pairedWorker)
+                _ = await model.moveAgent(topic: topic, from: from)
+            }
+        }
         .onChange(of: feed.topic?.choiceMs) { Task { await reader.changed(model) } }
         // At once, then every 10 seconds while the sheet shows and the app is
         // active; again on coming back to the app or back online.
@@ -266,6 +273,8 @@ struct AgentInfoSheet: View {
             workers: model.workers,
             harnesses: model.harnesses,
             provider: info.provider,
+            topicWorkerId: info.worker?.id,
+            selfWorker: model.pairedWorker,
             master: info.master,
             hasSandbox: info.sandbox != nil,
             declared: info.declared != nil,
@@ -305,28 +314,29 @@ struct AgentInfoSheet: View {
     /// Computers listed in Details → Host, with the current one checked and any unavailable one disabled.
     private func hostMenu(_ info: Topic) -> [UIMenuElement] {
         let moving = model.movingChats[topic]
-        let projectPlaces: [WireProjectPlace]? = {
+        let from = ChatMove.currentComputer(
+            workers: model.workers, topicWorkerId: info.worker?.id, topicWorkerName: info.worker?.name, selfWorker: model.pairedWorker)
+        Task { _ = await model.moveAgent(topic: topic, from: from) }
+        let project: ProjectSession? = {
             guard info.group != nil, info.shared == nil else { return nil }
             let name = model.listing.projectName(info)
-            guard let project = model.projects.first(where: { $0.group == nil && $0.name == name }),
-                !project.isChats, !project.places.isEmpty
-            else { return nil }
-            return project.places
+            return model.projects.first(where: { $0.group == nil && $0.name == name })
         }()
+        let projectPlaces = project.flatMap { !$0.isChats && !$0.places.isEmpty ? $0.places : nil }
         let opts = ChatMove.hostOptions(
             workers: model.workers,
             topicWorkerId: info.worker?.id,
             selfWorker: model.pairedWorker,
             movingTo: moving?.to,
+            projectId: project?.record,
             projectPlaces: projectPlaces)
         var items: [UIMenuElement] = []
-        if let moving {
-            let label = moving.from.map { "Stay on \($0)" } ?? "Cancel move"
+        if let moving, let stayFrom = moving.from {
             items.append(
                 UIMenu(
                     options: .displayInline,
                     children: [
-                        UIAction(title: label, attributes: moving.busy ? .disabled : []) { _ in
+                        UIAction(title: "Stay on \(stayFrom)", attributes: moving.busy ? .disabled : []) { _ in
                             Task { await model.giveUpMove(topic: topic) }
                         }
                     ]))
@@ -649,30 +659,6 @@ private final class InfoWords {
         let words = chatNotes(chat: holds, nowMs: Int64(date.timeIntervalSince1970 * 1000))
         notes = (info, minute, words)
         return words
-    }
-}
-
-/// An agent's state icon as a menu's row takes it: a still picture, drawn once a state and look.
-@MainActor
-private enum MenuGlyph {
-    private struct Key: Hashable {
-        var state: AgentState
-        var dark: Bool
-    }
-
-    private static var drawn: [Key: UIImage] = [:]
-
-    static func image(_ agent: Topic, state: AgentState, dark: Bool) -> UIImage? {
-        // The Master at rest wears its crown, as in the list.
-        if agent.master, state == .idle { return UIImage(systemName: "crown") }
-        let key = Key(state: state, dark: dark)
-        if let image = drawn[key] { return image }
-        let renderer = ImageRenderer(content: StateGlyph(state: state, size: 18).environment(\.colorScheme, dark ? .dark : .light))
-        renderer.scale = 3
-        let image = renderer.uiImage?.withRenderingMode(.alwaysOriginal)
-        image?.accessibilityLabel = state.label
-        drawn[key] = image
-        return image
     }
 }
 

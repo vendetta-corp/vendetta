@@ -861,11 +861,16 @@ impl ChatView {
                     );
                 }
             },
-            Dialog::Move(dialog) => match dialog.key(key, now_ms()) {
-                super::chat_move::Action::Stay => {}
-                super::chat_move::Action::Close => self.dialog = None,
-                action => self.run_move_action(action),
-            },
+            Dialog::Move(dialog) => {
+                let in_turn = self.model.topic(&dialog.topic).is_some_and(|t| {
+                    super::chat_move::in_turn(t, self.model.unreachable(t).is_some())
+                });
+                match dialog.key(key, in_turn, now_ms()) {
+                    super::chat_move::Action::Stay => {}
+                    super::chat_move::Action::Close => self.dialog = None,
+                    action => self.run_move_action(action),
+                }
+            }
             Dialog::Managers(managers) => {
                 if let Some(save) = managers.key(key, &self.model) {
                     self.dialog = None;

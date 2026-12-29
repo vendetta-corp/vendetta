@@ -339,9 +339,65 @@ impl Model {
             .then(|| endpoints.unreachable_note(&worker.name))
     }
 
-    /// The note in the composer's place: its move under way, its deletion that waits, else why it is out of reach.
+    /// Whether `topic` can move (the kit's single rule across web, iPhone, and terminal).
+    pub(crate) fn can_move(&self, topic: &Topic) -> bool {
+        let harnesses: Vec<vendetta_app_wire::Harness> = topic
+            .provider
+            .as_deref()
+            .filter(|p| crate::harnesses::has(p, vendetta_protocol::Capability::TranscriptCwd))
+            .map(|p| vendetta_app_wire::Harness {
+                id: p.to_owned(),
+                name: p.to_owned(),
+                logo: None,
+                capabilities: vec!["transcript_cwd".into()],
+                efforts: vec![],
+                launchable: true,
+                running: true,
+            })
+            .into_iter()
+            .collect();
+        vendetta_kit::chat_move::can_move_chat(
+            &self.workers,
+            &harnesses,
+            topic.provider.as_deref(),
+            topic.worker.as_ref().map(|w| w.id.as_str()),
+            self.self_worker.as_deref(),
+            topic.master,
+            topic.sandbox.is_some(),
+            topic.declared.is_some(),
+            topic.shared.is_some(),
+            topic.start.is_some(),
+            self.move_unsupported,
+            self.moving.contains_key(&topic.id),
+        )
+    }
+
+    /// Banner shown above the composer while a chat waits for its turn or background work to end.
+    pub(crate) fn waiting_move_note(&self, topic: &Topic) -> Option<String> {
+        let moving = self
+            .moving
+            .get(&topic.id)
+            .filter(|m| m.state.as_deref() == Some("waiting"))?;
+        let b = vendetta_kit::chat_move::banner(
+            &moving.to,
+            moving.from.as_deref(),
+            moving.state.as_deref(),
+            moving.waiting.as_deref(),
+            moving.trouble.as_deref(),
+        );
+        Some(match b.trouble {
+            Some(trouble) => format!("{} {trouble}", b.title),
+            None => b.title,
+        })
+    }
+
+    /// The note in the composer's place: its move under way (once moving, not waiting), its deletion that waits, else why it is out of reach.
     pub(crate) fn read_only(&self, topic: &Topic) -> Option<String> {
-        if let Some(moving) = self.moving.get(&topic.id) {
+        if let Some(moving) = self
+            .moving
+            .get(&topic.id)
+            .filter(|m| m.state.as_deref() != Some("waiting"))
+        {
             let b = vendetta_kit::chat_move::banner(
                 &moving.to,
                 moving.from.as_deref(),
@@ -600,10 +656,12 @@ impl Model {
         }
         // Not every event reaches the engine's effects: upload statuses come as they are.
         for event in &events {
+            let mut recheck_move = false;
             if matches!(event["type"].as_str(), Some("snapshot" | "welcome")) {
                 self.self_worker = event["self_worker"].as_str().map(str::to_owned);
                 self.move_unsupported = false;
                 self.move_checked.clear();
+                recheck_move = true;
             }
             if matches!(
                 event["type"].as_str(),
@@ -622,6 +680,10 @@ impl Model {
                 self.workers = workers;
                 changed.list = true;
                 changed.open = true;
+                recheck_move = true;
+            }
+            if recheck_move && let Some(open) = self.open.clone() {
+                self.check_moving_once(&open);
             }
             if frame["type"] == "events"
                 && matches!(event["type"].as_str(), Some("ui" | "ui_action_result"))
@@ -1618,7 +1680,7 @@ impl Model {
         self.check_moving_once(topic);
     }
 
-    /// Asks once when an exited (or offline-host), movable chat opens whether a move is already under way.
+    /// Asks once when a movable chat opens (or reconnects) whether a move is already under way.
     fn check_moving_once(&mut self, topic_id: &str) {
         if !self.online()
             || self.move_unsupported
@@ -1630,26 +1692,7 @@ impl Model {
         let Some(topic) = self.topic(topic_id).cloned() else {
             return;
         };
-        if topic.master
-            || topic.declared.is_some()
-            || topic.sandbox.is_some()
-            || topic.shared.is_some()
-            || topic.start.is_some()
-            || topic.ended.is_some()
-        {
-            return;
-        }
-        let moves = topic.provider.as_deref().is_some_and(|p| {
-            crate::harnesses::has(p, vendetta_protocol::Capability::TranscriptCwd)
-        });
-        if !moves
-            || vendetta_kit::chat_move::targets(
-                &self.workers,
-                topic.worker.as_ref().map(|w| w.id.as_str()),
-                self.self_worker.as_deref(),
-            )
-            .is_empty()
-        {
+        if !self.can_move(&topic) {
             return;
         }
         self.move_checked.insert(topic_id.to_owned());

@@ -354,7 +354,7 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
         if teamed {
             rest.push("rename");
         }
-        if teamed && !topic.sandbox && !topic.starting && !topic.over && c.can_move {
+        if teamed && !topic.sandbox && !topic.starting && c.can_move {
             rest.push("move");
         }
         rest.push("picture");
@@ -571,7 +571,7 @@ pub fn bar_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
                         "ephemeral"
                     });
                     changes.extend(["rename", "managers"]);
-                    if !topic.sandbox && !topic.starting && !topic.over && c.can_move {
+                    if !topic.sandbox && !topic.starting && c.can_move {
                         changes.push("move");
                     }
                 }
@@ -597,13 +597,7 @@ pub fn bar_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
             }
             changes.extend(deletion(topic));
         } else if manages && !topic.master && (c.host_away || topic.delete_waits) {
-            if c.host_away
-                && !topic.declared
-                && !topic.sandbox
-                && !topic.starting
-                && !topic.over
-                && c.can_move
-            {
+            if c.host_away && !topic.declared && !topic.sandbox && !topic.starting && c.can_move {
                 changes.push("move");
             }
             changes.extend(deletion(topic));

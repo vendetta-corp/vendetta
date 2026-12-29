@@ -96,11 +96,22 @@ pub(crate) enum Action {
     },
 }
 
+/// Whether a chat currently has a turn to wait for (not when its own computer is away).
+pub(crate) fn in_turn(topic: &Topic, away: bool) -> bool {
+    !away
+        && matches!(
+            topic.state,
+            AgentState::Running
+                | AgentState::Question
+                | AgentState::Approval
+                | AgentState::Starting
+        )
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MoveDialog {
     pub topic: String,
     pub from: Option<String>,
-    pub in_turn: bool,
     pub attempt: u64,
     pub step: Step,
 }
@@ -118,17 +129,9 @@ impl MoveDialog {
             topic.worker.as_ref().map(|w| w.name.as_str()),
             model.self_worker.as_deref(),
         );
-        let in_turn = matches!(
-            topic.state,
-            AgentState::Running
-                | AgentState::Question
-                | AgentState::Approval
-                | AgentState::Starting
-        );
         Self {
             topic: topic.id.clone(),
             from,
-            in_turn,
             attempt: 0,
             step: Step::Pick { targets, at: 0 },
         }
@@ -139,7 +142,7 @@ impl MoveDialog {
         self.attempt
     }
 
-    pub(crate) fn key(&mut self, key: KeyEvent, _now_ms: i64) -> Action {
+    pub(crate) fn key(&mut self, key: KeyEvent, in_turn: bool, _now_ms: i64) -> Action {
         if key.code == KeyCode::Esc {
             return Action::Close;
         }
@@ -169,9 +172,12 @@ impl MoveDialog {
                 Action::Stay
             }
             Step::Confirm { target } => {
+                if matches!(key.code, KeyCode::Char('n' | 'N')) {
+                    return Action::Close;
+                }
                 let stop = match key.code {
                     KeyCode::Enter | KeyCode::Char('y' | 'Y') => Some(None),
-                    KeyCode::Char('n' | 'N') if self.in_turn => Some(Some("now".to_owned())),
+                    KeyCode::Char('m' | 'M') if in_turn => Some(Some("now".to_owned())),
                     _ => None,
                 };
                 if let Some(stop) = stop {
@@ -204,6 +210,9 @@ impl MoveDialog {
                 stop,
                 ..
             } => {
+                if matches!(key.code, KeyCode::Char('n' | 'N')) {
+                    return Action::Close;
+                }
                 if matches!(key.code, KeyCode::Enter | KeyCode::Char('y' | 'Y')) {
                     let target = target.clone();
                     let to = target.name.clone();
@@ -398,7 +407,7 @@ impl MoveDialog {
         }
     }
 
-    pub(crate) fn body(&self) -> Vec<Line<'static>> {
+    pub(crate) fn body(&self, in_turn: bool) -> Vec<Line<'static>> {
         use crate::dialog::{BLUE, FG, MUTED};
         let mut lines = Vec::new();
         match &self.step {
@@ -419,14 +428,14 @@ impl MoveDialog {
             }
             Step::Confirm { target } => {
                 lines.push(Line::styled(
-                    chat_move::confirm_sentence(&target.name, self.in_turn),
+                    chat_move::confirm_sentence(&target.name, in_turn),
                     Style::default().fg(FG),
                 ));
                 lines.push(Line::default());
-                let hint = if self.in_turn {
-                    "y/Enter Move when done · n Move now · Esc Cancel"
+                let hint = if in_turn {
+                    "y/Enter Move when this turn ends · m Move now · n/Esc Cancel"
                 } else {
-                    "y/Enter Move · Esc Cancel"
+                    "y/Enter Move · n/Esc Cancel"
                 };
                 lines.push(Line::styled(hint, Style::default().fg(MUTED)));
             }
@@ -440,7 +449,7 @@ impl MoveDialog {
                 lines.push(Line::styled(message.clone(), Style::default().fg(FG)));
                 lines.push(Line::default());
                 lines.push(Line::styled(
-                    "y/Enter Move anyway · Esc Cancel",
+                    "y/Enter Move anyway · n/Esc Cancel",
                     Style::default().fg(MUTED),
                 ));
             }

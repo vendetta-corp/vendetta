@@ -4,7 +4,7 @@ import { ChevronDown, Copy, GitPullRequest } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { restartOffered } from "../../kit/chatMenu";
-import { type MoveTarget, canMoveChat, hostMoveStatus, hostOptions } from "../../kit/chatMove";
+import { type MoveTarget, canMoveChat, currentComputer, hostMoveStatus, hostOptions } from "../../kit/chatMove";
 import * as chat from "../../kit/chatState";
 import { shortPath } from "../../kit/launch";
 import { chatNotes, permissionModeLabel } from "../../kit/rust";
@@ -77,6 +77,8 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
     () =>
       canMoveChat(workers, harnesses, {
         provider: info.provider,
+        topicWorkerId: id,
+        selfWorker: pairedWorker,
         master: info.master,
         hasSandbox: !!info.sandbox,
         declared: !!info.declared,
@@ -85,11 +87,15 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
         moveUnsupported,
         moving: !!moving,
       }),
-    [workers, harnesses, info.provider, info.master, info.sandbox, info.declared, info.shared, info.start, moveUnsupported, moving],
+    [workers, harnesses, info.provider, id, pairedWorker, info.master, info.sandbox, info.declared, info.shared, info.start, moveUnsupported, moving],
   );
+  const from = useMemo(() => currentComputer(workers, id, info.worker?.name, pairedWorker), [workers, id, info.worker?.name, pairedWorker]);
   useEffect(() => {
-    if (movable && !store.projects) void store.refreshProjects();
-  }, [movable]);
+    if (!movable) return;
+    if (!store.projects) void store.refreshProjects();
+    // Re-read move state when Details opens so a second device sees a move started elsewhere.
+    void store.moveAgent(topic, { from });
+  }, [movable, topic, from]);
   if (!movable) {
     return (
       <>
@@ -108,12 +114,13 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
       topicWorkerId: id,
       selfWorker: pairedWorker,
       movingTo: moving?.to,
+      projectId: record?.id,
       projectPlaces,
     });
-    const stay: MenuItem[] = moving
+    const stay: MenuItem[] = moving?.from
       ? [
           {
-            label: moving.from ? `Stay on ${moving.from}` : "Cancel move",
+            label: `Stay on ${moving.from}`,
             disabled: !!moving.busy,
             onSelect: () => void store.giveUpMove(topic),
           },
@@ -141,8 +148,10 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
         type="button"
         className="about__pick"
         onClick={(event) => {
+          if (menu.open) return menu.close();
           setItems(offered());
           menu.fromButton(event);
+          void store.moveAgent(topic, { from });
         }}
         aria-haspopup="menu"
         title="Change host"
@@ -158,7 +167,7 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
       ) : (
         os && <span className="about__aside">{os}</span>
       )}
-      {menu.at && <Menu items={items} at={menu.at} within={button.current?.closest("dialog")} onClose={menu.close} title="Host" />}
+      {menu.at && <Menu items={items} at={menu.at} within={button.current?.closest("dialog")} opener={button} onClose={menu.close} title="Host" />}
       {moveTarget && <MoveDialog topic={topic} info={info} target={moveTarget} onClose={() => setMoveTarget(null)} />}
     </>
   );

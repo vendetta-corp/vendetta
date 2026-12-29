@@ -105,12 +105,15 @@ pub fn harness_moves(provider: Option<&str>, harnesses: &[Harness]) -> bool {
         .any(|h| h.id == provider && h.capabilities.iter().any(|c| c == "transcript_cwd"))
 }
 
-/// Whether the Details → Host row offers the move dropdown rather than plain text.
+/// Whether the chat can move (Details → Host dropdown on web/iOS, chat menu on TUI).
+/// Matches the server: ended chats can move, chats on a run host cannot.
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub fn can_move_chat(
     workers: &[WorkerAddress],
     harnesses: &[Harness],
     provider: Option<&str>,
+    topic_worker_id: Option<&str>,
+    self_worker: Option<&str>,
     master: bool,
     has_sandbox: bool,
     declared: bool,
@@ -122,6 +125,10 @@ pub fn can_move_chat(
     if master || has_sandbox || declared || shared || starting || move_unsupported {
         return false;
     }
+    let here = topic_worker_id.or(self_worker);
+    if here.is_some_and(|id| workers.iter().any(|w| w.id == id && w.run.is_some())) {
+        return false;
+    }
     if !harness_moves(provider, harnesses) {
         return false;
     }
@@ -130,14 +137,21 @@ pub fn can_move_chat(
 
 /// Computers listed in Details → Host, with the current one checked and any
 /// computer that cannot take the chat disabled with the reason under its name.
+///
+/// Mirrors the coordinator's `can_start_at`: `chats` and `git:` projects can be
+/// cloned on any linked, up-to-date computer; only local projects require an
+/// existing host checkout on the target computer.
 pub fn host_options(
     workers: &[WorkerAddress],
     topic_worker_id: Option<&str>,
     self_worker: Option<&str>,
     moving_to: Option<&str>,
+    project_id: Option<&str>,
     project_places: Option<&[ProjectPlace]>,
 ) -> Vec<HostOption> {
     let here = topic_worker_id.or(self_worker);
+    let local_places = project_places
+        .filter(|_| project_id.is_some_and(|id| id != "chats" && !id.starts_with("git:")));
     workers
         .iter()
         .filter(|w| w.run.is_none())
@@ -150,12 +164,12 @@ pub fn host_options(
                 None
             } else if moving_to.is_some() {
                 Some("Move in progress".to_owned())
-            } else if w.state != WorkerState::Linked {
-                Some("Offline".to_owned())
             } else if w.needs_update {
                 Some("Needs an update".to_owned())
-            } else if let Some(places) = project_places {
-                if worker_has_project(places, w, self_worker) {
+            } else if w.state != WorkerState::Linked {
+                Some("Offline".to_owned())
+            } else if let Some(places) = local_places {
+                if worker_has_local_checkout(places, w, self_worker) {
                     None
                 } else {
                     Some("Project unknown there".to_owned())
@@ -175,7 +189,7 @@ pub fn host_options(
         .collect()
 }
 
-fn worker_has_project(
+fn worker_has_local_checkout(
     places: &[ProjectPlace],
     worker: &WorkerAddress,
     self_worker: Option<&str>,
@@ -201,7 +215,7 @@ fn worker_has_project(
         ) {
             return false;
         }
-        p.checkout.is_some() || p.clonable
+        p.checkout.is_some()
     })
 }
 
@@ -222,8 +236,8 @@ pub fn host_status(state: Option<&str>, waiting: Option<&str>) -> String {
 pub fn confirm_sentence(to: &str, in_turn: bool) -> String {
     if in_turn {
         format!(
-            "Moves to {to} when this turn ends. Work that was not pushed and what runs in the \
-             background stay behind."
+            "Moves to {to} when this turn ends. Move now stops this turn first. Work that was \
+             not pushed and what runs in the background stay behind."
         )
     } else {
         "Work that was not pushed and what runs in the background stay behind.".to_owned()
@@ -385,8 +399,8 @@ mod tests {
         );
         assert_eq!(
             confirm_sentence("mini", true),
-            "Moves to mini when this turn ends. Work that was not pushed and what runs in the \
-             background stay behind."
+            "Moves to mini when this turn ends. Move now stops this turn first. Work that was \
+             not pushed and what runs in the background stay behind."
         );
         assert_eq!(
             banner(
@@ -437,7 +451,8 @@ mod tests {
 
     #[test]
     fn host_options_mark_current_and_disable_unavailable_computers() {
-        let mut old = worker("w4", "old", WorkerState::Linked, false);
+        // Real servers report a worker needing an update as Unreachable with needs_update: true.
+        let mut old = worker("w4", "old", WorkerState::Unreachable, false);
         old.needs_update = true;
         let workers = vec![
             worker("w1", "desk", WorkerState::Linked, false),
@@ -455,7 +470,7 @@ mod tests {
                 os: "linux".into(),
                 tags: vec![],
                 checkout: Some("/repo".into()),
-                clonable: true,
+                clonable: false,
                 refused: None,
                 reason: None,
             },
@@ -465,13 +480,21 @@ mod tests {
                 on: None,
                 os: "macos".into(),
                 tags: vec![],
-                checkout: None,
-                clonable: true,
+                checkout: Some("/mini/repo".into()),
+                clonable: false,
                 refused: None,
                 reason: None,
             },
         ];
-        let opts = host_options(&workers, Some("w1"), Some("w1"), None, Some(&places));
+        // A local project requires a host checkout on the target computer.
+        let opts = host_options(
+            &workers,
+            Some("w1"),
+            Some("w1"),
+            None,
+            Some("local:api"),
+            Some(&places),
+        );
         assert_eq!(opts.len(), 5);
         assert!(opts[0].current && opts[0].reason.is_none());
         assert!(!opts[1].current && opts[1].reason.is_none());
@@ -479,11 +502,24 @@ mod tests {
         assert_eq!(opts[3].reason.as_deref(), Some("Needs an update"));
         assert_eq!(opts[4].reason.as_deref(), Some("Project unknown there"));
 
+        // A git: project clones on any linked, up-to-date computer even without a checkout there.
+        let git_opts = host_options(
+            &workers,
+            Some("w1"),
+            Some("w1"),
+            None,
+            Some("git:https://forge.example/me/repo"),
+            Some(&places),
+        );
+        assert_eq!(git_opts[4].reason, None);
+        assert_eq!(git_opts[3].reason.as_deref(), Some("Needs an update"));
+
         let moving = host_options(
             &workers,
             Some("w1"),
             Some("w1"),
             Some("mini"),
+            Some("local:api"),
             Some(&places),
         );
         assert!(!moving[0].current && moving[0].reason.is_some());
@@ -491,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn can_move_chat_excludes_ineligible_chats_and_single_host() {
+    fn can_move_chat_excludes_ineligible_chats_run_hosts_and_single_host() {
         let harnesses = vec![Harness {
             id: "claude".into(),
             name: "Claude".into(),
@@ -505,11 +541,14 @@ mod tests {
         let two = vec![
             worker("w1", "desk", WorkerState::Linked, false),
             worker("w2", "away", WorkerState::Unreachable, false),
+            worker("w3", "run-1", WorkerState::Linked, true),
         ];
         assert!(!can_move_chat(
             &one,
             &harnesses,
             Some("claude"),
+            Some("w1"),
+            Some("w1"),
             false,
             false,
             false,
@@ -522,6 +561,23 @@ mod tests {
             &two,
             &harnesses,
             Some("claude"),
+            Some("w1"),
+            Some("w1"),
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        // A chat on a computer made for a run cannot move.
+        assert!(!can_move_chat(
+            &two,
+            &harnesses,
+            Some("claude"),
+            Some("w3"),
+            Some("w1"),
             false,
             false,
             false,
@@ -534,6 +590,8 @@ mod tests {
             &two,
             &harnesses,
             Some("claude"),
+            Some("w1"),
+            Some("w1"),
             true,
             false,
             false,
@@ -546,6 +604,8 @@ mod tests {
             &two,
             &harnesses,
             Some("claude"),
+            Some("w1"),
+            Some("w1"),
             false,
             true,
             false,
@@ -558,6 +618,8 @@ mod tests {
             &two,
             &harnesses,
             Some("claude"),
+            Some("w1"),
+            Some("w1"),
             false,
             false,
             true,
@@ -570,6 +632,8 @@ mod tests {
             &two,
             &harnesses,
             Some("claude"),
+            Some("w1"),
+            Some("w1"),
             false,
             false,
             false,
@@ -582,6 +646,8 @@ mod tests {
             &two,
             &harnesses,
             Some("codex"),
+            Some("w1"),
+            Some("w1"),
             false,
             false,
             false,

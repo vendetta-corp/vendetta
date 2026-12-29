@@ -31654,12 +31654,14 @@ public func chatMoveBanner(to: String, from: String?, state: String?, waiting: S
 /**
  * Whether Details → Host offers the move dropdown (`chat_move::can_move_chat`).
  */
-public func chatMoveCanMoveChat(workersJson: String, harnessesJson: String, provider: String?, master: Bool, hasSandbox: Bool, declared: Bool, shared: Bool, starting: Bool, moveUnsupported: Bool, moving: Bool) -> Bool  {
+public func chatMoveCanMoveChat(workersJson: String, harnessesJson: String, provider: String?, topicWorkerId: String?, selfWorker: String?, master: Bool, hasSandbox: Bool, declared: Bool, shared: Bool, starting: Bool, moveUnsupported: Bool, moving: Bool) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_chat_move_can_move_chat(
         FfiConverterString.lower(workersJson),
         FfiConverterString.lower(harnessesJson),
         FfiConverterOptionString.lower(provider),
+        FfiConverterOptionString.lower(topicWorkerId),
+        FfiConverterOptionString.lower(selfWorker),
         FfiConverterBool.lower(master),
         FfiConverterBool.lower(hasSandbox),
         FfiConverterBool.lower(declared),
@@ -31719,13 +31721,14 @@ public func chatMoveHarnessMoves(provider: String?, harnessesJson: String) -> Bo
 /**
  * Computers listed in Details → Host (`chat_move::host_options`).
  */
-public func chatMoveHostOptions(workersJson: String, topicWorkerId: String?, selfWorker: String?, movingTo: String?, projectPlacesJson: String?) -> [KitHostOption]  {
+public func chatMoveHostOptions(workersJson: String, topicWorkerId: String?, selfWorker: String?, movingTo: String?, projectId: String?, projectPlacesJson: String?) -> [KitHostOption]  {
     return try!  FfiConverterSequenceTypeKitHostOption.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_chat_move_host_options(
         FfiConverterString.lower(workersJson),
         FfiConverterOptionString.lower(topicWorkerId),
         FfiConverterOptionString.lower(selfWorker),
         FfiConverterOptionString.lower(movingTo),
+        FfiConverterOptionString.lower(projectId),
         FfiConverterOptionString.lower(projectPlacesJson),$0
     )
 })
@@ -34596,7 +34599,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_chat_move_banner() != 12863) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_chat_move_can_move_chat() != 24123) {
+    if (uniffi_vendetta_kit_checksum_func_chat_move_can_move_chat() != 5425) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_move_confirm_sentence() != 14637) {
@@ -34611,7 +34614,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_chat_move_harness_moves() != 47160) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_chat_move_host_options() != 55479) {
+    if (uniffi_vendetta_kit_checksum_func_chat_move_host_options() != 19641) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_move_host_status() != 8981) {

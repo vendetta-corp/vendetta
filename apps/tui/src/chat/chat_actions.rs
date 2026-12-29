@@ -266,10 +266,7 @@ impl ChatView {
 
     fn menu_of(&mut self, topic: Topic, unopened: bool) {
         let can_move = !self.model.moving.contains_key(&topic.id)
-            && !self.model.move_unsupported
-            && topic.provider.as_deref().is_some_and(|p| {
-                crate::harnesses::has(p, vendetta_protocol::Capability::TranscriptCwd)
-            })
+            && self.model.can_move(&topic)
             && !vendetta_kit::chat_move::targets(
                 &self.model.workers,
                 topic.worker.as_ref().map(|w| w.id.as_str()),
