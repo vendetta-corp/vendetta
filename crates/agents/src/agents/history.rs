@@ -1466,10 +1466,14 @@ fn own_session_file(
         .map(|entry| PathBuf::from(entry.session_file))
 }
 
-/// What the journals named for this process record of it.
-fn entries_of(boot: &str, provider: &str, pid: u32, process_start: &str) -> Vec<Entry> {
+/// The journals named for this process.
+fn journals_of(
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+) -> impl Iterator<Item = Vec<Entry>> + use<> {
     let suffix = format!("-{provider}-{pid}-{process_start}.json");
-    let named = |path: &Path| {
+    let named = move |path: &Path| {
         path.file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.ends_with(&suffix))
@@ -1477,8 +1481,13 @@ fn entries_of(boot: &str, provider: &str, pid: u32, process_start: &str) -> Vec<
     journal_files(&directory())
         .unwrap_or_default()
         .into_iter()
-        .filter(|(path, _)| named(path))
+        .filter(move |(path, _)| named(path))
         .filter_map(|(path, _)| read_journal(&path))
+}
+
+/// What the journals named for this process record of it.
+fn entries_of(boot: &str, provider: &str, pid: u32, process_start: &str) -> Vec<Entry> {
+    journals_of(provider, pid, process_start)
         .flatten()
         .filter(|entry| entry.boot == boot && !entry.session_id.is_empty())
         .collect()
@@ -1493,6 +1502,14 @@ pub(crate) fn sessions_of(
 ) -> std::collections::BTreeSet<String> {
     let entries = entries_of(boot, provider, pid, process_start).into_iter();
     entries.map(|entry| entry.session_id).collect()
+}
+
+/// Whether a journal of this worker's process `key` holds all it can, and may
+/// have dropped the oldest of it.
+pub(crate) fn journal_full(key: &str) -> bool {
+    vendetta_protocol::process_identity(key).is_some_and(|(_, provider, pid, start)| {
+        journals_of(provider, pid, start).any(|entries| entries.len() >= JOURNAL_LIMIT)
+    })
 }
 
 /// The conversation this worker's process `key` ran last, by its journals.

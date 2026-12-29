@@ -186,6 +186,13 @@ pub(super) fn live_or_exited(client: &Client, reference: &str) -> Result<Target>
             return listed_soon(client, reference).map(Target::Live);
         }
     }
+    // A message may have started its chat again, as another process.
+    if found.is_empty() {
+        let gone = client.call("process_gone", json!({"process_key": reference}))?;
+        if let Some(conversation) = gone["conversation_key"].as_str() {
+            return live_or_exited(client, conversation);
+        }
+    }
     match found.len() {
         0 => bail!(
             "No live agent or exited conversation has that key; see `vendetta agent list` and `vendetta agent history`"
