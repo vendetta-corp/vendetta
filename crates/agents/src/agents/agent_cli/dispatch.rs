@@ -26,6 +26,7 @@ use vendetta_protocol::rpc::{
         ReadAgentTodos, SetAgentPlan,
     },
     deletions::AutoDeletePlan,
+    homes::MoveAgent,
     launch::ResumeAgent,
     projects::HOST,
     teams::{
@@ -606,6 +607,20 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
                 ..DeleteAgent::default()
             })?
         }
+        Command::Move {
+            agent,
+            computer,
+            knowing,
+            project,
+        } => typed(MoveAgent {
+            agent: listed_key(&agent)?.to_owned(),
+            to: computer,
+            knowing: knowing
+                .map(|word| serde_json::from_value(serde_json::Value::String(word)))
+                .transpose()
+                .context("--knowing is copy_lacks or copy_unclear")?,
+            project,
+        })?,
         Command::Options => typed(LaunchOptions {})?,
         Command::Resume { conversation, cwd } => typed(ResumeAgent {
             id: resolve_id(client, &conversation, Scope::Exited)?,

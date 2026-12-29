@@ -1989,6 +1989,101 @@ both! {
 }
 
 both! {
+    fn a_conversation_from_another_computer_brings_only_what_is_its_own() {
+        use vendetta_harness::wire::SessionPlaced;
+        let dir = tempdir();
+        let (path, _) = claude_file(dir.path());
+        let said = fs::read_to_string(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let config = dir.path().join("config");
+        // SAFETY: nextest runs each test in a process of its own, and this one has started no thread
+        // yet. It is where they are put: never the owner's own folder.
+        unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", &config) };
+        let name = |name: &str| name.replace("ID", CLAUDE_SESSION);
+        let write = |path: &Path, text: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let (own, shared) = (dir.path().join("own"), dir.path().join("shared"));
+        let its = [
+            "projects/-there/ID.jsonl",
+            "projects/-there/ID/tool-results/one.txt",
+            "file-history/ID/0a@v1",
+            "plans/its-plan.md",
+            "projects/-there/ID/subagents/ID.jsonl",
+        ].map(name);
+        for name in &its {
+            write(&own.join(name), &said);
+        }
+        // What another computer's copy may name besides: none of it is this conversation's.
+        let not_its = [
+            "settings.json",
+            "projects/-there/other.jsonl",
+            "projects/-there/memory/MEMORY.md",
+            "projects/-there/other/tool-results/one.txt",
+            "skills/ID/SKILL.md",
+            "plans/deep/ID.md",
+        ].map(name);
+        for name in &not_its {
+            write(&own.join(name), "not its own");
+        }
+        write(&shared.join("MEMORY.md"), "remembered there");
+        // A plan of this name is another conversation's here.
+        write(&config.join("plans/its-plan.md"), "of here");
+
+        let placed = SessionPlaced {
+            session_id: CLAUDE_SESSION.into(),
+            own: own.clone(),
+            shared: Some(shared.clone()),
+            project: "/here".into(),
+        };
+        let place = || harness().place_session(&placed);
+        let transcript = config.join(&its[0]);
+        let read = |name: &str| fs::read_to_string(config.join(name)).unwrap();
+        // One that was ended halfway left some of what is remembered: that is not all.
+        write(&config.join("projects/-here/.memory.moving/half.md"), "half");
+        for _ in 0..2 {
+            assert_eq!(place().unwrap(), transcript);
+            assert_eq!(read(&its[4]), said);
+            assert!(!config.join("projects/-here/memory/half.md").exists());
+            for name in &its[..3] {
+                assert_eq!(read(name), said, "{name}");
+            }
+            assert_eq!(read("plans/its-plan.md"), "of here");
+            assert_eq!(read("projects/-here/memory/MEMORY.md"), "remembered there");
+            for name in &not_its {
+                assert!(!config.join(name).exists(), "{name}");
+            }
+        }
+
+        // What this computer remembers of the project stays, and so do words its copy lacks.
+        write(&config.join("projects/-here/memory/MEMORY.md"), "remembered here");
+        let longer = format!("{said}{{\"type\":\"system\"}}\n");
+        fs::write(&transcript, &longer).unwrap();
+        for name in &its[1..3] {
+            write(&config.join(name), "newer here");
+        }
+        let refused = place().unwrap_err().to_string();
+        assert!(refused.contains("newer_here: "), "{refused}");
+        for name in &its[1..3] {
+            assert_eq!(read(name), "newer here", "{name}");
+        }
+        assert_eq!(read(&its[0]), longer);
+        // The way back: it went on there, from all of this.
+        fs::write(own.join(&its[0]), format!("{longer}{{\"type\":\"system\"}}\n")).unwrap();
+        place().unwrap();
+        assert!(read(&its[0]).len() > longer.len());
+        assert_eq!(read("projects/-here/memory/MEMORY.md"), "remembered here");
+        assert!(!fs::read_dir(transcript.parent().unwrap()).unwrap().flatten()
+            .any(|file| file.file_name().to_string_lossy().ends_with(".moving")));
+
+        // One without its transcript is nothing to go on with.
+        fs::remove_file(own.join(&its[0])).unwrap();
+        assert!(place().is_err());
+    }
+}
+
+both! {
     fn a_conversation_s_files_are_its_own_and_no_link() {
         use vendetta_harness::wire::SessionRef;
         let dir = tempdir();

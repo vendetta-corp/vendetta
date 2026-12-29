@@ -1,17 +1,11 @@
 //! A chat that lives at another computer by now: the one it left gives its waiting messages to
 //! nobody and starts it no more, though it was off when the chat moved.
 
-use super::reopen_elsewhere::{agent, gone, live};
+use super::chat_moves::{key_of as key, past, say};
+use super::reopen_elsewhere::{gone, live};
 use super::*;
 use crate::control::methods::Control;
-use vendetta_agents::agents::{history, message_log::inbox};
-use vendetta_layers_testing::BRIDGED;
-use vendetta_protocol::conversation_key;
-
-/// The harness whose messages are saved: one for a chat that ended starts it, or tries to.
-fn key(session: &str) -> String {
-    conversation_key("", BRIDGED, 0, "", session)
-}
+use vendetta_agents::agents::message_log::inbox;
 
 /// Calls as the owner on one connection: an id is of that which listed it.
 fn owner(tmux: &std::path::Path) -> Control {
@@ -19,35 +13,43 @@ fn owner(tmux: &std::path::Path) -> Control {
     Control::new(host).by_owner()
 }
 
-/// Writes to each of these past chats of `worker`, whose message waits after one try to start it.
+/// Writes to these past chats of `worker`, each of which waits after one try to start it. The next
+/// comes 3 s later: until then the worker is to be off.
 fn written(worker: &Worker, sessions: &[&str]) {
-    let entry = |(pid, session): (u32, &&str)| {
-        json!({"provider": BRIDGED, "session_id": session, "pid": pid, "process_start": "1",
-            "boot": "before", "server": "", "pane": "", "tmux_session": "p", "project": "p",
-            "title": session, "cwd": "/", "state": "idle", "tab": "", "first_ms": 1,
-            "updated_ms": chrono::Utc::now().timestamp_millis()})
-    };
-    let entries: Vec<Value> = (1..).zip(sessions).map(entry).collect();
     worker.0.run(|| {
-        std::fs::create_dir_all(history::directory()).unwrap();
-        let journal = history::directory().join("journal.json");
-        vendetta_layers_testing::write_journal(&journal, &json!(entries).to_string());
+        sessions.iter().copied().for_each(say);
+        inbox::changed();
     });
     for session in sessions {
-        let sent = worker.0.run(|| {
-            let mut owner = owner(&worker.0.dir.join("no-tmux"));
-            let asked = json!({"conversation_key": key(session)});
-            let listed = owner.call("list_history", asked).unwrap();
-            let id = &listed["entries"][0]["id"];
-            let message = json!({"id": id, "text": "words", "request": session});
-            owner.call("send_message", message).unwrap()
-        });
-        assert_eq!(sent["delivery"], "waiting", "{sent}");
         wait(
             || format!("it is tried: {:?}", tries(worker, session)),
             || (tries(worker, session) == (inbox::State::Waiting, 1)).then_some(()),
         );
     }
+}
+
+/// An idle agent `name` of `worker` in no project, on the server `tmux` if given, and its
+/// conversation.
+fn agent(
+    worker: &Worker,
+    tmux: Option<&std::path::Path>,
+    name: &str,
+    text: &str,
+) -> (crate::world::Agent, String) {
+    let folder = (worker.0).run(|| vendetta_agents::agents::chats::new_folder(Some(name)).unwrap());
+    let folder = std::path::Path::new(&folder);
+    let agent = match tmux {
+        Some(tmux) => worker.0.start_agent_in_tmux(tmux, "Work", folder, name),
+        None => worker.0.start_agent(folder, name),
+    };
+    worker.0.reply(&agent, text);
+    worker.0.status(&agent, json!({"state": "idle"}));
+    let key = vendetta_protocol::conversation_key("", "fixture", 0, "", name);
+    wait(
+        || format!("{name} listed idle"),
+        || live(worker, &key).filter(|agent| agent["state"] == "idle"),
+    );
+    (agent, key)
 }
 
 /// How the message for `session` stands, and how often its chat was tried to be started.
@@ -81,18 +83,21 @@ fn ask(worker: &Worker, method: &str, params: Value) -> Result<Value> {
     })
 }
 
-/// Waits until the coordinator has a copy of `chat`, of which it can't tell whether it is whole, as
-/// these harnesses do not say: how the owner has it moved all the same.
+/// Waits until the coordinator has a copy of `chat`, whole or one of which that can't be told yet:
+/// how the owner has it moved all the same. Asked with an older term, which moves nothing.
 fn copied(by: &Worker, chat: &str, to: &str, term: i64) -> Value {
-    let mut asked = json!({"chat": chat, "to": to, "term": term});
+    let mut asked = json!({"chat": chat, "to": to, "term": term - 1});
+    let says = std::cell::RefCell::new(String::new());
     wait(
-        || "its copy is there".into(),
+        || format!("its copy is there: {}", says.borrow()),
         || {
             let error = ask(by, "home_move", asked.clone()).unwrap_err();
-            let error = format!("{error:#}");
-            error.contains("copy_unclear: ").then_some(())
+            *says.borrow_mut() = format!("{error:#}");
+            let says = says.borrow();
+            (says.contains("copy_unclear: ") || says.contains("chat_moved")).then_some(())
         },
     );
+    asked["term"] = term.into();
     asked["knowing"] = "copy_unclear".into();
     asked
 }
@@ -114,13 +119,20 @@ fn a_computer_that_was_off_gives_nothing_to_a_chat_that_moved() {
     let b = Worker::start("b", "");
     let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
-    // The first to be tried is the one that moves.
-    written(&a, &["moved", "stays"]);
+    past(&mut a, &["moved", "stays"]);
 
     let chat = vendetta_protocol::worker_key(&a_id, &key("moved")).unwrap();
     let knowing = copied(&b, &chat, &b_id, 1);
+    // The first to be tried is the one that moves.
+    written(&a, &["moved", "stays"]);
     let next = a.0.leave(&[]).unwrap();
-    let home = ask(&b, "home_move", knowing).unwrap();
+    // Its link ends with it, or it would be asked how the chat stands.
+    coordinator.cut();
+    coordinator.restore();
+    let home = wait(
+        || "b is linked again".into(),
+        || ask(&b, "home_move", knowing.clone()).ok(),
+    );
     assert_eq!(
         (&home["term"], &home["state"]),
         (&json!(2), &json!("moving"))
@@ -177,6 +189,7 @@ fn a_computer_whose_coordinator_stays_away_goes_on_by_itself() {
     let coordinator = Coordinator::start("");
     let mut a = Worker::start("a", "");
     a.join(&coordinator, "a");
+    past(&mut a, &["own"]);
     written(&a, &["own"]);
     let next = a.0.leave(&[]).unwrap();
     coordinator.cut();
@@ -193,10 +206,20 @@ fn a_chat_that_moved_is_neither_written_to_nor_started_where_it_was() {
     let b = Worker::start("b", "");
     let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
-    let (moved, there) = agent(&a, "moved");
-    let (stays, here) = agent(&a, "stays");
+    let (moved, there) = agent(&a, Some(a.tmux_socket()), "moved", "Done here.");
+    let (stays, here) = agent(&a, Some(a.tmux_socket()), "stays", "Done.");
     let chat = vendetta_protocol::worker_key(&a_id, &there).unwrap();
-    ask(&b, "home_move", copied(&b, &chat, &b_id, 1)).unwrap();
+    super::message_logs::Copies(&coordinator).transcripts(&a, &a_id, &["Done here."]);
+    // Away, so nobody can say whether its agent still runs.
+    coordinator.cut();
+    let link = StandIn::of(&b, "b").link(&coordinator, refuse_all());
+    let asked = json!({"chat": chat, "to": b_id, "term": 1, "knowing": "copy_unclear"});
+    wait(
+        || "it moves without it".into(),
+        || link.call("home_move", asked.clone()).ok(),
+    );
+    link.close();
+    coordinator.restore();
     wait(
         || "it hears of it".into(),
         || {
@@ -241,7 +264,7 @@ fn only_the_computer_a_chat_moves_to_gets_its_copy_and_keeps_it_no_longer() {
     let [a, b, c] = ["a", "b", "c"].map(|name| Worker::start(name, ""));
     let [a_id, b_id, _] =
         [(&a, "a"), (&b, "b"), (&c, "c")].map(|(w, name)| w.join(&coordinator, name));
-    let (agent, own) = super::message_logs::agent(&a, "one", "said-at-a");
+    let (agent, own) = agent(&a, None, "one", "said-at-a");
     let chat = vendetta_protocol::worker_key(&a_id, &own).unwrap();
     super::message_logs::Copies(&coordinator).transcripts(&a, &a_id, &["said-at-a"]);
     let fetch = |worker: &Worker| {
@@ -263,6 +286,17 @@ fn only_the_computer_a_chat_moves_to_gets_its_copy_and_keeps_it_no_longer() {
         refused(fetch(worker).map(Value::from));
     }
 
+    // Not while its agent runs there: that would write on until it heard.
+    wait(
+        || "it is refused as long as its agent runs".into(),
+        || {
+            let asked = json!({"chat": chat, "to": b_id, "term": 1});
+            let error = ask(&b, "home_move", asked).unwrap_err();
+            format!("{error:#}").contains("chat_runs: ").then_some(())
+        },
+    );
+    agent.kill();
+    gone(&[(&a, &own)]);
     let mut asked = copied(&b, &chat, &b_id, 1);
     let mut moves = || {
         let home = ask(&b, "home_move", asked.clone()).unwrap();
@@ -295,8 +329,6 @@ fn only_the_computer_a_chat_moves_to_gets_its_copy_and_keeps_it_no_longer() {
     over("given up");
 
     moves();
-    agent.kill();
-    gone(&[(&a, &own)]);
     let deleted = a.owner("delete_agent", json!({"agent": own, "exited": true}));
     assert_eq!(deleted["deleted"], true, "{deleted}");
     over("deleted");

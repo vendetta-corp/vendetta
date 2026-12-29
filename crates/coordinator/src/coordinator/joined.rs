@@ -511,6 +511,16 @@ impl Joined {
         })
     }
 
+    /// Worker `id`'s past conversation `chat`, by its wrapped key, as listed last.
+    pub(super) fn past(&self, coordinator: &Coordinator, id: &str, chat: &str) -> Option<Value> {
+        let copies = self.copies(coordinator, "list_history");
+        let (_, answer) = answered(&copies).find(|(copy, _)| copy.id == id)?;
+        let mut entries = answer["entries"].as_array()?.iter();
+        entries
+            .find(|entry| entry["conversation_key"] == chat)
+            .cloned()
+    }
+
     /// The worker that drew picture `id`.
     pub(super) fn drew(&self, coordinator: &Coordinator, id: &str) -> Option<String> {
         let copies = self.copies(coordinator, "pictures");

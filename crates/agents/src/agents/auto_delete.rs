@@ -104,6 +104,8 @@ pub(super) enum Reason {
     Declared,
     /// Its conversation runs again.
     Live,
+    /// It lives at another computer, or moves: here is what a move given up goes on with.
+    Moved,
     Master,
     /// It manages a team that still has members.
     Manager,
@@ -132,6 +134,7 @@ impl Reason {
             Self::Kept => "kept",
             Self::Declared => "declared",
             Self::Live => "live",
+            Self::Moved => "moved",
             Self::Master => "master",
             Self::Manager => "manager",
             Self::Team => "team",
@@ -150,6 +153,7 @@ impl Reason {
             Self::Kept => "Kept".into(),
             Self::Declared => "Its project's vendetta.toml declares it".into(),
             Self::Live => "Its conversation is running again".into(),
+            Self::Moved => "It was moved to another computer, or may have been".into(),
             Self::Master => "The Master".into(),
             Self::Manager => "It manages a team that still has members".into(),
             Self::Team => "One of its managers is running".into(),
@@ -352,6 +356,9 @@ impl Judge {
         }
         if requested.contains(candidate.conversation) {
             return Err(Reason::Requested);
+        }
+        if crate::agents::homes::ensure_here(candidate.conversation).is_err() {
+            return Err(Reason::Moved);
         }
         if crate::agents::kept::is_kept(kept, candidate.conversation, candidate.process) {
             return Err(Reason::Kept);

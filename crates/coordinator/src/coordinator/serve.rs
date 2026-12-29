@@ -1088,11 +1088,8 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
         let asked = super::waiting_deletions::ask(coordinator, &serde_json::from_value(params)?)?;
         return Ok(serde_json::to_value(asked)?);
     }
-    if method == "home_move" {
-        return super::homes::begin(coordinator, params);
-    }
-    if method == "home_settle" {
-        return super::homes::settle(coordinator, id, params);
+    if method.starts_with("home_") {
+        return super::homes::call(coordinator, id, method, params);
     }
     if method == "fleet_take_back_deletion" {
         return super::waiting_deletions::take_back(coordinator, params);

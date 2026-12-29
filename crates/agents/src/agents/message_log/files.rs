@@ -133,7 +133,7 @@ fn place<'a>(owner: Owner<'a>) -> &'a str {
 
 /// The folder a harness knows the project of `cwd` by: of a worktree its repository's main
 /// checkout, and else the top of the checkout. None where `cwd` is no more.
-fn project_of(cwd: &Path) -> Option<PathBuf> {
+pub fn project_of(cwd: &Path) -> Option<PathBuf> {
     let cwd = cwd.canonicalize().ok()?;
     let Some(root) = project_identity::root(&cwd) else {
         return Some(cwd);

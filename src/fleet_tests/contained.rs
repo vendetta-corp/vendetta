@@ -217,7 +217,13 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
             "home_move",
             json!({"chat": key(&a.id, "agent"), "to": lab.id, "term": 1}),
         ),
+        ("home_about", json!({"conversation": "one", "term": 2})),
         ("home_settle", json!({"conversation": "one", "term": 2})),
+        ("home_stands", json!({"chat": key(&a.id, "agent")})),
+        (
+            "home_trouble",
+            json!({"conversation": "one", "term": 2, "why": "x"}),
+        ),
         ("log_anew", json!({})),
         ("log_at", json!({})),
         ("log_copy", json!({"changes": {}})),

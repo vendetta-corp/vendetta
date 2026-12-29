@@ -632,6 +632,10 @@ impl Plugin for Claude {
         beside::memory(&usage::config_root(transcript)?, project)
     }
 
+    fn session_place(&self, root: &Path, name: &Path, id: &str) -> Option<PathBuf> {
+        beside::place(root, name, id)
+    }
+
     fn quiet(&self, value: &Value) -> bool {
         quiet::quiet(value)
     }

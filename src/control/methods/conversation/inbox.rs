@@ -776,6 +776,73 @@ pub(in crate::control::methods) fn save_first(
     Ok(true)
 }
 
+/// Saves what the agent of `conversation`, which moves here, is told first, once under `request`: it
+/// starts the agent as soon as the chat lives here ([`homes::holds`]).
+pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Result<()> {
+    let (provider, session) = vendetta_protocol::conversation_identity(conversation)
+        .context("It names no conversation")?;
+    ensure!(
+        inbox::saves(provider),
+        "unsupported: no message to a {provider} agent is saved"
+    );
+    // One of a move given up may wait here still, where nothing was heard of that.
+    take_back_moved(|message| {
+        message.conversation_key() == conversation && message.request != request
+    })?;
+    let origin = vendetta_protocol::prompt_lines::Own::Moved.origin();
+    // After the run it had here before it left: whoever closed that one did not close this.
+    let runs = vendetta_agents::agents::history::recorded(conversation);
+    let last = runs.iter().max_by_key(|run| run.updated_ms);
+    let kept = Kept {
+        origin,
+        owners: false,
+        command: false,
+        schedule: None,
+        naming: None,
+        to: None,
+        given_ms: None,
+        cancelled: false,
+        after_turn: None,
+        starts_by: None,
+        starts: Some(Starts {
+            after: last.map(|run| run.process()).unwrap_or_default(),
+            times: 0,
+            at_ms: 0,
+        }),
+        about: Vec::new(),
+        files: Vec::new(),
+        recordings: Vec::new(),
+    };
+    inbox::accept(
+        &(provider.to_owned(), session.to_owned()),
+        request,
+        text,
+        &kept,
+    )?;
+    Ok(())
+}
+
+/// Takes back what [`save_moved`] saved for a chat that did not come after all.
+pub(crate) fn forget_moved() -> Result<()> {
+    let settled = |home: vendetta_protocol::rpc::homes::ChatHome| {
+        home.state == vendetta_protocol::rpc::homes::HomeState::Settled
+    };
+    take_back_moved(|message| homes::elsewhere(&message.conversation_key()).is_some_and(settled))
+}
+
+fn take_back_moved(which: impl Fn(&Message) -> bool) -> Result<()> {
+    let origin = vendetta_protocol::prompt_lines::Own::Moved.origin();
+    for message in inbox::unsettled()? {
+        if message.kept.origin == origin
+            && message.state == inbox::State::Waiting
+            && which(&message)
+        {
+            message.settle(inbox::State::Cancelled, None)?;
+        }
+    }
+    Ok(())
+}
+
 /// What became of a first message saved under its conversation's id.
 pub(in crate::control::methods) enum First {
     /// None is saved there.

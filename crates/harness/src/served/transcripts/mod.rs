@@ -214,6 +214,7 @@ pub(crate) fn read_final(provider: &Kit, reference: &FinalReference) -> Result<S
 /// the first window usually suffices; long tool-heavy turns need the second.
 mod history;
 mod log;
+mod place_session;
 mod progress;
 mod scan;
 mod session_files;
@@ -222,6 +223,7 @@ mod tests;
 
 pub(crate) use history::{history_of, peek, turn_over};
 pub(crate) use log::{log_part, said_since};
+pub(crate) use place_session::place_session;
 pub(crate) use progress::read_progress;
 #[cfg(test)]
 use progress::{append_progress_reasoning, append_progress_suffix};
