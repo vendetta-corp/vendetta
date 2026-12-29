@@ -414,3 +414,199 @@ test("Escape held down closes the photo, and neither the chat behind it nor comm
   expect(store.command?.lookingAt).toBeUndefined();
   expect(store.command).toBeDefined();
 });
+
+/** Opens `t2`'s question at the end of a scrolled chat, with layout the test drives (`scrollHeight`, `clientHeight`, `scrollTop`, and the card's `y` on screen). */
+async function scrolledQuestion() {
+  const app = await open("#/topic/t2");
+  const scroller = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>(".chat__scroll");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  const card = () => document.querySelector<HTMLElement>(".question")!;
+  await waitFor(() => expect(card()).not.toBeNull());
+  const option = () => within(card()).getByRole("radio", { name: /Top right/ });
+
+  const state = { scrollHeight: 1200, clientHeight: 500, scrollTop: 700, cardY: 400 };
+  Object.defineProperties(scroller, {
+    scrollHeight: { configurable: true, get: () => state.scrollHeight },
+    clientHeight: { configurable: true, get: () => state.clientHeight },
+    scrollTop: {
+      configurable: true,
+      get: () => state.scrollTop,
+      set: (value: number) => {
+        state.scrollTop = Math.max(0, Math.min(value, Math.max(0, state.scrollHeight - state.clientHeight)));
+      },
+    },
+  });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (this === scroller) return new DOMRect(0, 0, 800, state.clientHeight);
+    const current = card();
+    if (current && (this === current || current.contains(this))) return new DOMRect(0, state.cardY, 600, 100);
+    return new DOMRect(0, 0, 0, 0);
+  });
+
+  const nextFrame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+
+  // Record the initial scrolled position in both the guard and the chat, then clear the initial hold.
+  fireEvent.scroll(scroller);
+  await nextFrame();
+  settle();
+  expect(option()).not.toHaveAttribute("aria-disabled");
+
+  /** Re-renders Chat so `useChatScroll`'s layout effect runs without changing `t2`'s question card. */
+  const rerenderChat = () => act(() => app.store.setShowThinking(!app.store.showThinking));
+
+  return { ...app, scroller, option, state, rerenderChat, nextFrame };
+}
+
+test("Chat: a clamp from something shrinking above holds nothing when the guard looks first and the chat after", async () => {
+  const { user, presses, option, state, rerenderChat, nextFrame } = await scrolledQuestion();
+  // Content above shrinks by 200 px; browser clamps scrollTop 700 -> 500; card stays at y = 400.
+  state.scrollHeight = 1000;
+  state.scrollTop = 500;
+  // Guard looks first (without chat's onScroll), then chat's layout effect runs.
+  fireEvent(window, new Event("resize"));
+  await nextFrame();
+  rerenderChat();
+  await user.click(option());
+  await poll(() => presses.length, (n) => expect(n).toBe(1));
+});
+
+test("Chat: a clamp from something shrinking above holds nothing when the chat looks first and the guard after", async () => {
+  const { user, presses, option, state, rerenderChat, nextFrame } = await scrolledQuestion();
+  // Above shrinks by 200 px (room 700 -> 500, clamp -200) and the reader scrolls up 50 px in the same frame
+  // (scrollTop -> 450, cardY 400 -> 450): cardY moves on screen, so counting the clamp twice would hold it.
+  state.scrollHeight = 1000;
+  state.scrollTop = 450;
+  state.cardY = 450;
+  // Chat's layout effect runs first, then the guard looks.
+  rerenderChat();
+  fireEvent(window, new Event("resize"));
+  await nextFrame();
+  expect(option()).not.toHaveAttribute("aria-disabled");
+  await user.click(option());
+  await poll(() => presses.length, (n) => expect(n).toBe(1));
+});
+
+test("Chat: a card that slides down on a clamp is still held when the chat shrinks and grows again before anybody looks", async () => {
+  const app = await scrolledQuestion();
+  // Lower content disappears (1200 -> 1000, browser clamps scrollTop 700 -> 500, card slides down 400 -> 600),
+  // then something grows by 50 px (1000 -> 1050, room = 550 > scrollTop = 500) before anyone looks.
+  app.state.scrollHeight = 1050;
+  app.state.scrollTop = 500;
+  app.state.cardY = 600;
+  await refusedThenPressed(app, app.option);
+});
+
+test("Chat: a card that really moves when the browser clamps scrollTop is held", async () => {
+  const app = await scrolledQuestion();
+  app.state.scrollHeight = 1000;
+  app.state.scrollTop = 500;
+  app.state.cardY = 600;
+  await refusedThenPressed(app, app.option);
+});
+
+test("Chat: the reader scrolling up at the same time as something above shrinks holds nothing", async () => {
+  const { user, presses, option, state } = await scrolledQuestion();
+  // Above shrinks by 200 px (room 700 -> 500, clamp -200) and reader scrolls up 50 px (scrollTop -> 450, cardY 400 -> 450).
+  state.scrollHeight = 1000;
+  state.scrollTop = 450;
+  state.cardY = 450;
+  await user.click(option());
+  await poll(() => presses.length, (n) => expect(n).toBe(1));
+});
+
+test("Chat: something growing above that the chat follows in the same frame holds nothing, even if the guard's observer runs first", async () => {
+  const observers: { cb: ResizeObserverCallback; targets: Set<Element> }[] = [];
+  const Original = globalThis.ResizeObserver;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      private entry: { cb: ResizeObserverCallback; targets: Set<Element> };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { cb, targets: new Set() };
+        observers.push(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.entry.targets.delete(target);
+      }
+      disconnect() {
+        this.entry.targets.clear();
+      }
+    },
+  );
+  try {
+    const { user, presses, scroller, option, state } = await scrolledQuestion();
+    // Moving scrollTop shifts the card's viewport position inversely, as a real scroller does.
+    Object.defineProperty(scroller, "scrollTop", {
+      configurable: true,
+      get: () => state.scrollTop,
+      set: (value: number) => {
+        const next = Math.max(0, Math.min(value, Math.max(0, state.scrollHeight - state.clientHeight)));
+        state.cardY -= next - state.scrollTop;
+        state.scrollTop = next;
+      },
+    });
+    const card = document.querySelector<HTMLElement>(".question")!;
+    const column = document.querySelector<HTMLElement>(".chat__column")!;
+    const guardObserver = observers.find((o) => o.targets.has(card));
+    const chatObserver = observers.find((o) => o.targets.has(column) && !o.targets.has(card));
+    expect(guardObserver).toBeDefined();
+    expect(chatObserver).toBeDefined();
+
+    // Page card above grows 64 -> 360 px (+296 px); guard's ResizeObserver fires before chat's follow().
+    state.scrollHeight = 1496;
+    state.cardY = 696;
+    act(() => {
+      guardObserver!.cb([], {} as ResizeObserver);
+      chatObserver!.cb([], {} as ResizeObserver);
+    });
+    await act(() => new Promise((done) => requestAnimationFrame(done)));
+    expect(state.scrollTop).toBe(996);
+    expect(state.cardY).toBe(400);
+    expect(option()).not.toHaveAttribute("aria-disabled");
+    await user.click(option());
+    await poll(() => presses.length, (n) => expect(n).toBe(1));
+  } finally {
+    vi.stubGlobal("ResizeObserver", Original);
+  }
+});
+
+test("Chat: a scroll that cancels growth above so the card never moves on screen holds nothing", async () => {
+  const { user, presses, scroller, option, state, nextFrame } = await scrolledQuestion();
+  // Content above grows by 296 px and the scroller scrolls +296 px outside scrollOurselves
+  // (e.g. browser scrollIntoView before ResizeObserver runs), leaving cardY at 400.
+  state.scrollHeight = 1496;
+  state.scrollTop = 996;
+  fireEvent.scroll(scroller);
+  await nextFrame();
+  expect(option()).not.toHaveAttribute("aria-disabled");
+  await user.click(option());
+  await poll(() => presses.length, (n) => expect(n).toBe(1));
+});
+
+test("Chat: fractional scrollTop above room at the end does not accumulate fake clamps when the reader scrolls", async () => {
+  const { user, presses, scroller, option, state, nextFrame } = await scrolledQuestion();
+  // On a Retina display or fractional zoom, scrollTop at the end can exceed integer (scrollHeight - clientHeight).
+  state.scrollTop = 700.6;
+  state.cardY = 399.4;
+  fireEvent.scroll(scroller);
+  await nextFrame();
+  for (let i = 0; i < 3; i++) {
+    state.scrollTop = 650.6;
+    state.cardY = 449.4;
+    fireEvent.scroll(scroller);
+    await nextFrame();
+    state.scrollTop = 700.6;
+    state.cardY = 399.4;
+    fireEvent.scroll(scroller);
+    await nextFrame();
+  }
+  expect(option()).not.toHaveAttribute("aria-disabled");
+  await user.click(option());
+  await poll(() => presses.length, (n) => expect(n).toBe(1));
+});

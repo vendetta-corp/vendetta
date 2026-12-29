@@ -1,6 +1,6 @@
 // The chat, or what else a page's frame is shown in, stays where it is when the page's own code scrolls it.
 import { useCallback, useEffect, useRef } from "react";
-import { endGlide, glideOf, movedOurselves, scrollOurselves } from "./answerGuard";
+import { endGlide, glideOf, scrollOurselves, scrollState } from "./answerGuard";
 
 /** A page's word that it may scroll, and what that scrolled, either first, come at most this far apart, in ms. */
 const NEAR = 100;
@@ -69,7 +69,7 @@ const watched = new WeakMap<HTMLElement, Watch>();
  * gliding is where that went.
  */
 function watch(box: HTMLElement): Watch {
-  const look = () => ({ top: box.scrollTop, room: box.scrollHeight - box.clientHeight, ours: movedOurselves(box) });
+  const look = () => scrollState(box);
   let stood = look();
   const told = lately(NEAR);
   const hands = lately(HANDS);
@@ -167,9 +167,7 @@ function watch(box: HTMLElement): Watch {
       return;
     }
     const go = stood.top - was.top - (stood.ours - was.ours);
-    // Shorter than where it stood, the browser puts it at its end.
-    const cut = go < 0 && stood.room < was.room && stood.top >= stood.room - 1;
-    if (Math.abs(go) < 1 || cut || owners(go)) return;
+    if (Math.abs(go) < 1 || owners(go)) return;
     const jump = { by: go, end: was.room - was.top < 1 && stood.room > was.room && stood.ours === was.ours };
     if (!told.holds()) {
       moved = jump;
