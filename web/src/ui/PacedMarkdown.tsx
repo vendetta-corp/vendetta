@@ -10,6 +10,8 @@ import { type LinkHandler, Markdown } from "./Markdown";
 const MIN_FRAME_MS = 14;
 /** Clamp a single hitched/throttled frame's dt (~1 frame at 60 Hz) so it never dumps a large jump at once. */
 const MAX_FRAME_MS = 20;
+/** Show held-back incomplete Markdown marks after this long if no new text arrives. */
+const WAIT_FLUSH_MS = 500;
 
 function reducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -23,7 +25,18 @@ function commonPrefix(a: string, b: string, limit: number): number {
   const n = Math.min(a.length, b.length, limit);
   let i = 0;
   while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  // Never split a UTF-16 surrogate pair.
+  if (i > 0) {
+    const prev = a.charCodeAt(i - 1);
+    if (prev >= 0xd800 && prev <= 0xdbff) i--;
+  }
   return i;
+}
+
+function fenceAt(text: string, pos: number): number {
+  if (pos <= 0) return 0;
+  const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+  return lineStart > 0 ? paceFenceState(text.slice(0, lineStart)) : 0;
 }
 
 /**
@@ -31,6 +44,8 @@ function commonPrefix(a: string, b: string, limit: number): number {
  * - History, already-whole replies, and the initial block when opening mid-reply (`writingSettled`)
  *   appear at once, never typed out.
  * - New text appended while `writing` flows in smoothly via `requestAnimationFrame`.
+ * - When the remaining tail is held back waiting for closing Markdown marks, no frame timer runs;
+ *   new text or `finishing` wakes it, or a single 500 ms timer shows what was held back.
  * - When the reply finishes (`writingDone` or `writing` flips false under the same ID), any
  *   unshown tail runs in quickly without jumping.
  * - `prefers-reduced-motion: reduce` shows pieces immediately; hidden tabs run no timer and
@@ -54,22 +69,27 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
   const shownRef = useRef(shown);
   const heldRef = useRef(full);
   const finishingRef = useRef(finishing);
-  const fenceRef = useRef<number>(shown > 0 ? paceFenceState(full.slice(0, full.lastIndexOf("\n", shown - 1) + 1)) : 0);
+  // Lazily computed only when an active writing row actually paces a frame.
+  const fenceRef = useRef<number | null>(null);
   const lastAdvanceRef = useRef(0);
+  const wakeRef = useRef<(() => void) | null>(null);
 
   // Clamp synchronously during render if the held text was shortened or rewritten before `shown`,
   // or if this row was never `writing` (history / already-whole reply).
   let effectiveShown = shown;
   if (!activeRef.current || reducedMotion()) {
     effectiveShown = full.length;
+    fenceRef.current = null;
   } else if (full !== prevFullRef.current) {
     const prev = prevFullRef.current;
     if (effectiveShown > full.length || !full.startsWith(prev.slice(0, effectiveShown))) {
       effectiveShown = commonPrefix(prev, full, effectiveShown);
-      const lineStart = effectiveShown > 0 ? full.lastIndexOf("\n", effectiveShown - 1) + 1 : 0;
-      fenceRef.current = lineStart > 0 ? paceFenceState(full.slice(0, lineStart)) : 0;
+      fenceRef.current = null;
     }
-    if (isHidden()) effectiveShown = full.length;
+    if (isHidden()) {
+      effectiveShown = full.length;
+      fenceRef.current = null;
+    }
   }
 
   prevFullRef.current = full;
@@ -87,16 +107,30 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
     if (effectiveShown !== shown) setShown(effectiveShown);
   }, [effectiveShown, shown]);
 
+  // Wake a paused wait-for-text pacer immediately when new text or `finishing` arrives.
+  useEffect(() => {
+    wakeRef.current?.();
+  }, [full, finishing]);
+
   const behind = activeRef.current && effectiveShown < full.length;
 
   useEffect(() => {
     if (!behind) {
       lastAdvanceRef.current = 0;
+      wakeRef.current = null;
       return;
     }
 
     let raf = 0;
+    let waitTimer: ReturnType<typeof setTimeout> | null = null;
     let alive = true;
+
+    const clearWait = () => {
+      if (waitTimer !== null) {
+        clearTimeout(waitTimer);
+        waitTimer = null;
+      }
+    };
 
     const snap = () => {
       if (!alive) return;
@@ -104,12 +138,22 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
         cancelAnimationFrame(raf);
         raf = 0;
       }
+      clearWait();
       lastAdvanceRef.current = 0;
+      fenceRef.current = null;
       const target = heldRef.current.length;
       if (shownRef.current !== target) {
         shownRef.current = target;
         setShown(target);
       }
+    };
+
+    const armWait = () => {
+      if (waitTimer !== null || !alive || isHidden() || reducedMotion()) return;
+      waitTimer = setTimeout(() => {
+        waitTimer = null;
+        snap();
+      }, WAIT_FLUSH_MS);
     };
 
     const tick = (now: number) => {
@@ -120,12 +164,14 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
         return;
       }
       if (isHidden()) {
+        clearWait();
         lastAdvanceRef.current = 0;
         return;
       }
       const held = heldRef.current;
       const cur = shownRef.current;
       if (cur >= held.length) {
+        clearWait();
         lastAdvanceRef.current = 0;
         return;
       }
@@ -134,8 +180,11 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
         raf = requestAnimationFrame(tick);
         return;
       }
+      if (fenceRef.current === null) {
+        fenceRef.current = fenceAt(held, cur);
+      }
       const lineStart = cur > 0 ? held.lastIndexOf("\n", cur - 1) + 1 : 0;
-      const [delta, nextFence] = paceAdvance(
+      const [delta, nextFence, waiting] = paceAdvance(
         held.slice(lineStart, cur),
         held.slice(cur),
         fenceRef.current,
@@ -143,14 +192,33 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
         finishingRef.current,
       );
       if (delta > 0) {
+        clearWait();
         const next = Math.min(held.length, cur + delta);
         shownRef.current = next;
         fenceRef.current = nextFence;
         lastAdvanceRef.current = now;
         setShown(next);
-        if (next < held.length) raf = requestAnimationFrame(tick);
-        else lastAdvanceRef.current = 0;
+        if (next >= held.length) {
+          lastAdvanceRef.current = 0;
+        } else if (waiting) {
+          lastAdvanceRef.current = 0;
+          armWait();
+        } else {
+          raf = requestAnimationFrame(tick);
+        }
+      } else if (waiting) {
+        lastAdvanceRef.current = 0;
+        armWait();
       } else {
+        raf = requestAnimationFrame(tick);
+      }
+    };
+
+    wakeRef.current = () => {
+      if (!alive || waitTimer === null) return;
+      clearWait();
+      lastAdvanceRef.current = 0;
+      if (!raf && !isHidden() && !reducedMotion() && shownRef.current < heldRef.current.length) {
         raf = requestAnimationFrame(tick);
       }
     };
@@ -161,6 +229,7 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
           cancelAnimationFrame(raf);
           raf = 0;
         }
+        clearWait();
         lastAdvanceRef.current = 0;
       } else {
         // Up to date at once when the tab returns.
@@ -184,7 +253,9 @@ export function usePacedText(message: Message, textOverride?: string): { text: s
 
     return () => {
       alive = false;
+      wakeRef.current = null;
       if (raf) cancelAnimationFrame(raf);
+      clearWait();
       document.removeEventListener("visibilitychange", onVisibility);
       media?.removeEventListener?.("change", onMotion);
     };

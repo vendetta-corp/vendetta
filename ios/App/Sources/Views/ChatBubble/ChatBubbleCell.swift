@@ -7,6 +7,9 @@ import VendettaKit
 final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelegate {
     var id: String?
     private(set) var row: ChatBubble.Row?
+    /// The complete message for user actions (Copy, Share, Open in reader, Reply, Listen, link refs),
+    /// kept separate from `row` while a finished reply is still draining its paced text.
+    private(set) var actionMessage: Message?
     private var content: ChatBubble.Content?
     private var actions: ChatBubble.Actions?
     private let holder = UIView()
@@ -75,13 +78,15 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
     override func prepareForReuse() {
         super.prepareForReuse()
         id = nil
+        actionMessage = nil
         #if targetEnvironment(simulator) && arch(x86_64)
             for label in isimLabels { label.text = nil }
         #endif
     }
 
-    func show(_ row: ChatBubble.Row, actions: ChatBubble.Actions?, streaming: Bool = false) {
+    func show(_ row: ChatBubble.Row, whole: Message? = nil, actions: ChatBubble.Actions?, streaming: Bool = false) {
         self.row = row
+        self.actionMessage = whole ?? row.message
         self.actions = actions
         content = ChatBubble.content(row, caching: !streaming)
         holder.accessibilityIdentifier = "message-\(row.message.id)"
@@ -469,7 +474,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
         guard let row else { return }
         if let held = link(at: recognizer.location(in: holder)) {
-            open(held.link.url, row.message)
+            open(held.link.url, actionMessage ?? row.message)
         } else if row.thinking {
             think()
         }
@@ -492,8 +497,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
     func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard let row, !row.message.writing else { return nil }
-        let message = row.message
+        guard let message = actionMessage ?? row?.message, !message.writing else { return nil }
         if let held = link(at: location), held.link.url.scheme != "vendetta-chat" {
             let url = held.link.url
             return UIContextMenuConfiguration(identifier: held, previewProvider: nil) { [weak self] _ in

@@ -987,7 +987,7 @@ pub fn pace_fence_state(prefix: &str) -> u8 {
 /// How many UTF-16 code units of the unshown `tail` of a reply being written
 /// to reveal now, given the current line's shown `line_prefix`, open `fence`
 /// state, `dt_ms` since the last advance, and whether the reply is `finishing`.
-/// Returns `[deltaUtf16, nextFence]`.
+/// Returns `[deltaUtf16, nextFence, waitingForText]`.
 #[wasm_bindgen(js_name = paceAdvance)]
 pub fn pace_advance(
     line_prefix: &str,
@@ -998,5 +998,5 @@ pub fn pace_advance(
 ) -> Vec<u32> {
     let step = crate::pace::advance_with_context(line_prefix, tail, fence, dt_ms, finishing);
     let utf16 = tail[..step.delta].encode_utf16().count() as u32;
-    vec![utf16, step.fence as u32]
+    vec![utf16, step.fence as u32, u32::from(step.waiting)]
 }

@@ -401,7 +401,7 @@ final class ChatScroll: NSObject {
             dirty.insert(id)
             relayout()
         }
-        cell.show(paced, actions: actions, streaming: streaming)
+        cell.show(paced, whole: row.message, actions: actions, streaming: streaming)
     }
 
     /// Updates only the streaming `ChatBubbleCell`s whose paced text advanced on this frame,
@@ -414,7 +414,7 @@ final class ChatScroll: NSObject {
             let (paced, streaming) = pacer.paced(row)
             var measured: CGFloat?
             for case let cell as ChatBubbleCell in view.visibleCells where cell.id == id {
-                cell.show(paced, actions: actions, streaming: streaming)
+                cell.show(paced, whole: row.message, actions: actions, streaming: streaming)
                 measured = cell.drawnHeight
             }
             let height = measured ?? ChatBubble.height(paced, width: view.bounds.width, caching: !streaming)
@@ -529,7 +529,8 @@ final class ChatScroll: NSObject {
             for id in kept { drawnHeights.removeValue(forKey: id) }
         #endif
         bubbles = bubbles.filter { entries[$0] != nil }
-        pacer.prune(keeping: seen)
+        let nativeIds = Set(unique.filter { native($0) != nil }.map(\.id))
+        pacer.prune(keeping: nativeIds)
         let switched = kept.filter { id in entries[id].map { native($0) != nil } != bubbles.contains(id) }
         if !switched.isEmpty { snapshot.reloadItems(switched) }
         let reconfigured = kept.filter { !switched.contains($0) }

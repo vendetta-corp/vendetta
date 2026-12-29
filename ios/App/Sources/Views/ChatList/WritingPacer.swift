@@ -12,7 +12,9 @@ final class WritingPacer {
         var held: String
         var shownBytes: Int
         var fence: UInt8
+        var writing: Bool
         var finishing: Bool
+        var waitingForText: Bool = false
         var lastAdvance: CFTimeInterval
     }
 
@@ -22,12 +24,17 @@ final class WritingPacer {
     var onTick: (([String]) -> Void)?
     var reduceMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
     var isActive: () -> Bool = { UIApplication.shared.applicationState == .active }
+    /// Delay before flushing held-back incomplete Markdown marks if no new text arrives.
+    var waitFlushDelay: TimeInterval = 0.5
 
     private var tracks: [String: Track] = [:]
     private var link: CADisplayLink?
+    private var waitTimer: Timer?
     private var observers: [NSObjectProtocol] = []
 
     var isRunning: Bool { link != nil }
+    var isWaiting: Bool { waitTimer != nil }
+    var trackedCount: Int { tracks.count }
 
     init() {
         let center = NotificationCenter.default
@@ -49,7 +56,10 @@ final class WritingPacer {
 
     deinit {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        MainActor.assumeIsolated { link?.invalidate() }
+        MainActor.assumeIsolated {
+            link?.invalidate()
+            waitTimer?.invalidate()
+        }
     }
 
     /// Synchronizes pacing state for `row` and returns the row to draw plus whether it is still streaming.
@@ -61,11 +71,13 @@ final class WritingPacer {
 
         if row.message.writing {
             if instant {
-                tracks[id] = Track(held: full, shownBytes: fullCount, fence: 0, finishing: row.message.writingDone, lastAdvance: 0)
-                stopIfIdle()
+                let fence = Self.fenceBeforeLine(of: full, bytes: fullCount)
+                tracks[id] = Track(held: full, shownBytes: fullCount, fence: fence, writing: true, finishing: row.message.writingDone, lastAdvance: 0)
+                syncTimers()
                 return (row, true)
             }
             if var track = tracks[id] {
+                let changed = track.held != full || track.finishing != row.message.writingDone
                 if track.held != full {
                     if track.shownBytes > fullCount || !full.utf8.starts(with: track.held.utf8.prefix(track.shownBytes)) {
                         track.shownBytes = Self.commonPrefixBytes(track.held, full, limit: track.shownBytes)
@@ -73,14 +85,16 @@ final class WritingPacer {
                     }
                     track.held = full
                 }
+                track.writing = true
                 track.finishing = row.message.writingDone
+                if changed { track.waitingForText = false }
                 tracks[id] = track
             } else {
                 let settled = min(Int(row.message.writingSettled), fullCount)
                 let fence = Self.fenceBeforeLine(of: full, bytes: settled)
-                tracks[id] = Track(held: full, shownBytes: settled, fence: fence, finishing: row.message.writingDone, lastAdvance: 0)
+                tracks[id] = Track(held: full, shownBytes: settled, fence: fence, writing: true, finishing: row.message.writingDone, lastAdvance: 0)
             }
-            ensureRunning()
+            syncTimers()
             return (pacedRow(row, id: id), true)
         }
 
@@ -95,15 +109,17 @@ final class WritingPacer {
                 track.held = full
             }
             if track.shownBytes < fullCount {
+                track.writing = false
                 track.finishing = true
+                track.waitingForText = false
                 tracks[id] = track
-                ensureRunning()
+                syncTimers()
                 return (pacedRow(row, id: id), true)
             }
         }
 
         tracks.removeValue(forKey: id)
-        stopIfIdle()
+        syncTimers()
         return (row, false)
     }
 
@@ -115,19 +131,19 @@ final class WritingPacer {
         return (pacedRow(row, id: id), row.message.writing || behind)
     }
 
-    /// Drops tracks for IDs no longer in the chat list.
+    /// Drops tracks for IDs no longer drawn by the pacer.
     func prune(keeping ids: Set<String>) {
         tracks = tracks.filter { ids.contains($0.key) }
-        stopIfIdle()
+        syncTimers()
     }
 
-    /// Stops any running display link (e.g. when the list leaves the window).
+    /// Stops any running display link and wait timer (e.g. when the list leaves the window).
     func stop() {
-        link?.invalidate()
-        link = nil
+        stopDisplayLink()
+        cancelWaitTimer()
     }
 
-    /// Advances all behind tracks for frame time `timestamp`; returns the IDs whose shown text grew.
+    /// Advances all animating tracks for frame time `timestamp`; returns the IDs whose shown text grew.
     @discardableResult
     func step(at timestamp: CFTimeInterval) -> [String] {
         guard !reduceMotion(), isActive() else {
@@ -136,15 +152,20 @@ final class WritingPacer {
             return []
         }
         var advanced: [String] = []
-        var anyBehind = false
         for id in Array(tracks.keys) {
             guard var track = tracks[id] else { continue }
             let fullCount = track.held.utf8.count
             if track.shownBytes >= fullCount {
                 track.lastAdvance = 0
-                tracks[id] = track
+                track.waitingForText = false
+                if !track.writing {
+                    tracks.removeValue(forKey: id)
+                } else {
+                    tracks[id] = track
+                }
                 continue
             }
+            if track.waitingForText { continue }
             let dtMs = track.lastAdvance > 0 ? min((timestamp - track.lastAdvance) * 1000.0, Self.maxFrameMs) : 16.67
             let (linePrefix, tail) = Self.linePrefixAndTail(of: track.held, atBytes: track.shownBytes)
             let step = VendettaKit.paceAdvance(
@@ -157,15 +178,45 @@ final class WritingPacer {
                 advanced.append(id)
             }
             if track.shownBytes < fullCount {
-                anyBehind = true
+                track.waitingForText = step.waiting
+                if step.waiting { track.lastAdvance = 0 }
                 tracks[id] = track
             } else {
+                track.waitingForText = false
                 track.lastAdvance = 0
-                tracks[id] = track
+                if !track.writing {
+                    tracks.removeValue(forKey: id)
+                } else {
+                    tracks[id] = track
+                }
             }
         }
-        if !anyBehind { stop() }
+        syncTimers()
         return advanced
+    }
+
+    /// Reveals held-back text for any track waiting for more input.
+    func flushWaiting() {
+        cancelWaitTimer()
+        var flushed: [String] = []
+        for id in Array(tracks.keys) {
+            guard var track = tracks[id], track.waitingForText else { continue }
+            let fullCount = track.held.utf8.count
+            if track.shownBytes < fullCount {
+                track.shownBytes = fullCount
+                track.fence = Self.fenceBeforeLine(of: track.held, bytes: fullCount)
+                track.waitingForText = false
+                track.lastAdvance = 0
+                if !track.writing {
+                    tracks.removeValue(forKey: id)
+                } else {
+                    tracks[id] = track
+                }
+                flushed.append(id)
+            }
+        }
+        syncTimers()
+        if !flushed.isEmpty { onTick?(flushed) }
     }
 
     func pauseForBackground() {
@@ -187,8 +238,14 @@ final class WritingPacer {
             let fullCount = track.held.utf8.count
             if track.shownBytes < fullCount {
                 track.shownBytes = fullCount
+                track.fence = Self.fenceBeforeLine(of: track.held, bytes: fullCount)
+                track.waitingForText = false
                 track.lastAdvance = 0
-                tracks[id] = track
+                if !track.writing {
+                    tracks.removeValue(forKey: id)
+                } else {
+                    tracks[id] = track
+                }
                 snapped.append(id)
             }
         }
@@ -201,15 +258,32 @@ final class WritingPacer {
         return row.withText(prefix)
     }
 
-    private func hasBehind() -> Bool {
-        tracks.values.contains { $0.shownBytes < $0.held.utf8.count }
+    private func hasAnimating() -> Bool {
+        tracks.values.contains { $0.shownBytes < $0.held.utf8.count && !$0.waitingForText }
     }
 
-    private func ensureRunning() {
-        guard !reduceMotion(), isActive(), hasBehind() else {
-            stopIfIdle()
+    private func hasWaiting() -> Bool {
+        tracks.values.contains { $0.shownBytes < $0.held.utf8.count && $0.waitingForText }
+    }
+
+    private func syncTimers() {
+        guard !reduceMotion(), isActive() else {
+            stop()
             return
         }
+        if hasAnimating() {
+            startDisplayLink()
+        } else {
+            stopDisplayLink()
+        }
+        if hasWaiting() {
+            armWaitTimer()
+        } else {
+            cancelWaitTimer()
+        }
+    }
+
+    private func startDisplayLink() {
         guard link == nil else { return }
         let proxy = LinkProxy(self)
         let displayLink = CADisplayLink(target: proxy, selector: #selector(LinkProxy.tick(_:)))
@@ -218,8 +292,21 @@ final class WritingPacer {
         link = displayLink
     }
 
-    private func stopIfIdle() {
-        if !hasBehind() { stop() }
+    private func stopDisplayLink() {
+        link?.invalidate()
+        link = nil
+    }
+
+    private func armWaitTimer() {
+        guard waitTimer == nil else { return }
+        waitTimer = Timer.scheduledTimer(withTimeInterval: waitFlushDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.flushWaiting() }
+        }
+    }
+
+    private func cancelWaitTimer() {
+        waitTimer?.invalidate()
+        waitTimer = nil
     }
 
     private static func lineStartOffset(in text: String, bytes: Int) -> Int {

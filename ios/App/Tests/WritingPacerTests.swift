@@ -234,4 +234,120 @@ final class WritingPacerTests: XCTestCase {
         }
         XCTAssertGreaterThan(splitCount, 10, "expected splitStreaming to exercise the incremental split path")
     }
+
+    func testWaitingForTextStopsDisplayLinkFlushesOnTimerAndWakesOnNewText() throws {
+        let pacer = WritingPacer()
+        pacer.reduceMotion = { false }
+        pacer.isActive = { true }
+        pacer.waitFlushDelay = 0.02
+
+        // 1. Open bold holds back without spinning CADisplayLink, then flushes on timer.
+        let held = try bubbleRow(id: "written~w.1", text: "Hi **bo", writing: true, settled: 0)
+        _ = pacer.sync(held)
+        var t: CFTimeInterval = 1.0
+        for _ in 0..<10 where pacer.isRunning {
+            t += 1.0 / 60.0
+            _ = pacer.step(at: t)
+        }
+        XCTAssertEqual(pacer.paced(held).row.message.text, "Hi ")
+        XCTAssertFalse(pacer.isRunning, "display link must not spin while waiting for text")
+        XCTAssertTrue(pacer.isWaiting, "fallback wait timer should be armed")
+
+        let flushed = expectation(description: "wait timer flushes held-back text")
+        pacer.onTick = { ids in
+            if ids.contains("written~w.1") { flushed.fulfill() }
+        }
+        wait(for: [flushed], timeout: 1.0)
+        XCTAssertEqual(pacer.paced(held).row.message.text, "Hi **bo")
+        XCTAssertFalse(pacer.isRunning)
+        XCTAssertFalse(pacer.isWaiting)
+
+        // 2. New text arriving before the timer wakes the pacer immediately.
+        let pacer2 = WritingPacer()
+        pacer2.reduceMotion = { false }
+        pacer2.isActive = { true }
+        pacer2.waitFlushDelay = 5.0
+        let held2 = try bubbleRow(id: "written~w.2", text: "Hi **bo", writing: true, settled: 0)
+        _ = pacer2.sync(held2)
+        t = 1.0
+        for _ in 0..<10 where pacer2.isRunning {
+            t += 1.0 / 60.0
+            _ = pacer2.step(at: t)
+        }
+        XCTAssertFalse(pacer2.isRunning)
+        XCTAssertTrue(pacer2.isWaiting)
+
+        let closed = try bubbleRow(id: "written~w.2", text: "Hi **bold**!", writing: true, settled: 0)
+        _ = pacer2.sync(closed)
+        XCTAssertTrue(pacer2.isRunning, "new text should wake display link")
+        XCTAssertFalse(pacer2.isWaiting)
+        while pacer2.isRunning {
+            t += 1.0 / 60.0
+            _ = pacer2.step(at: t)
+        }
+        XCTAssertEqual(pacer2.paced(closed).row.message.text, "Hi **bold**!")
+        pacer2.stop()
+    }
+
+    func testFinishedTrackIsDroppedOnceDrainedAndCellActionsGetWholeMessage() throws {
+        let pacer = WritingPacer()
+        pacer.reduceMotion = { false }
+        pacer.isActive = { true }
+
+        let fullText = "Complete finished reply text that is still draining onto the screen."
+        let writing = try bubbleRow(id: "written~act.1", text: fullText, writing: true, settled: 0)
+        _ = pacer.sync(writing)
+        _ = pacer.step(at: 1.0)
+
+        let finished = try bubbleRow(id: "written~act.1", text: fullText, writing: false)
+        let (paced, streaming) = pacer.sync(finished)
+        XCTAssertTrue(streaming)
+        XCTAssertLessThan(paced.message.text.utf8.count, fullText.utf8.count)
+
+        // Cell draws `paced` but keeps `finished.message` for Copy/Share/Reader/Reply/Listen.
+        let cell = ChatBubbleCell(frame: CGRect(x: 0, y: 0, width: 360, height: 120))
+        cell.show(paced, whole: finished.message, actions: nil, streaming: streaming)
+        XCTAssertEqual(cell.row?.message.text, paced.message.text)
+        XCTAssertEqual(cell.actionMessage?.text, fullText)
+
+        // Drain to completion: finished track must be dropped from the pacer.
+        var t: CFTimeInterval = 1.0
+        for _ in 0..<30 where pacer.isRunning {
+            t += 1.0 / 60.0
+            _ = pacer.step(at: t)
+        }
+        XCTAssertEqual(pacer.trackedCount, 0, "finished row track should be dropped once drained")
+    }
+
+    func testPruneAndSnapRecomputeFenceAndStopDisplayLink() throws {
+        let pacer = WritingPacer()
+        pacer.reduceMotion = { false }
+        pacer.isActive = { true }
+
+        // Snap inside an open code fence must recompute fence state so `**` flows as code.
+        let start = "```rust\nlet a = 1;\n"
+        let row1 = try bubbleRow(id: "written~f.1", text: start, writing: true, settled: 0)
+        _ = pacer.sync(row1)
+        pacer.snapAllAndNotify()
+        XCTAssertFalse(pacer.isRunning)
+
+        let next = start + "let b = **x"
+        let row2 = try bubbleRow(id: "written~f.1", text: next, writing: true, settled: 0)
+        _ = pacer.sync(row2)
+        var t: CFTimeInterval = 1.0
+        for _ in 0..<25 where pacer.isRunning {
+            t += 1.0 / 60.0
+            _ = pacer.step(at: t)
+        }
+        XCTAssertEqual(pacer.paced(row2).row.message.text, next)
+        XCTAssertFalse(pacer.isWaiting, "code inside fence after snap must not wait on **")
+
+        // Pruning drops a row that switched away from native bubbles and stops the display link.
+        let row3 = try bubbleRow(id: "written~sw.1", text: "Streaming row that turns into SwiftUI.", writing: true, settled: 0)
+        _ = pacer.sync(row3)
+        XCTAssertTrue(pacer.isRunning)
+        pacer.prune(keeping: [])
+        XCTAssertFalse(pacer.isRunning)
+        XCTAssertEqual(pacer.trackedCount, 0)
+    }
 }

@@ -746,6 +746,7 @@ pub fn placement_of_chat(places: String, chat: crate::placement::KitChatPlace) -
 pub struct KitPaceStep {
     pub delta: u32,
     pub fence: u8,
+    pub waiting: bool,
 }
 
 /// Open code-fence state at the end of `prefix` (`0` = outside fence).
@@ -769,5 +770,6 @@ pub fn pace_advance(
     KitPaceStep {
         delta: step.delta as u32,
         fence: step.fence,
+        waiting: step.waiting,
     }
 }

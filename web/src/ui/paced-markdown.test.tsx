@@ -4,6 +4,7 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Message } from "../kit/models";
+import * as rust from "../kit/rust";
 import { PacedMarkdown } from "./PacedMarkdown";
 
 function msg(overrides: Partial<Message> = {}): Message {
@@ -154,4 +155,81 @@ test("background tab runs no timer and catches up immediately on return", () => 
   act(() => void document.dispatchEvent(new Event("visibilitychange")));
   expect(container.textContent).toBe(text);
   expect(rafQueue.size).toBe(0);
+});
+
+test("waiting for text stops rAF, flushes after 500 ms if idle, and wakes on new text", () => {
+  vi.useFakeTimers();
+  try {
+    // Case 1: held-back open bold stops rAF and flushes after 500 ms when nothing arrives.
+    const { container, unmount } = render(
+      <PacedMarkdown message={msg({ id: "written~w.1", text: "Hi **bo", writing: true, writingSettled: 0 })} />,
+    );
+    for (let i = 0; i < 10 && rafQueue.size > 0; i++) stepFrame(16.67);
+    expect(container.textContent).toBe("Hi");
+    expect(rafQueue.size).toBe(0);
+
+    // After 400 ms still waiting with no rAF.
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(container.textContent).toBe("Hi");
+    expect(rafQueue.size).toBe(0);
+
+    // At 500 ms the fallback timer shows what was held back.
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(container.textContent).toBe("Hi **bo");
+    expect(rafQueue.size).toBe(0);
+    unmount();
+
+    // Case 2: new text arriving before 500 ms wakes rAF immediately.
+    const view2 = render(
+      <PacedMarkdown message={msg({ id: "written~w.2", text: "Hi **bo", writing: true, writingSettled: 0 })} />,
+    );
+    for (let i = 0; i < 10 && rafQueue.size > 0; i++) stepFrame(16.67);
+    expect(view2.container.textContent).toBe("Hi");
+    expect(rafQueue.size).toBe(0);
+
+    view2.rerender(
+      <PacedMarkdown message={msg({ id: "written~w.2", text: "Hi **bold**!", writing: true, writingSettled: 0 })} />,
+    );
+    expect(rafQueue.size).toBe(1);
+    for (let i = 0; i < 10 && rafQueue.size > 0; i++) stepFrame(16.67);
+    expect(view2.container.textContent).toBe("Hi bold!");
+    expect(rafQueue.size).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("paceFenceState is not called when rendering non-writing messages", () => {
+  const spy = vi.spyOn(rust, "paceFenceState");
+  const { rerender } = render(
+    <PacedMarkdown message={msg({ id: "c.hist", text: "Line one\nLine two", writing: false })} />,
+  );
+  rerender(<PacedMarkdown message={msg({ id: "c.hist", text: "Line one\nLine two", writing: false })} />);
+  expect(spy).not.toHaveBeenCalled();
+});
+
+test("background snap recomputes fence state so subsequent code lines pace as code", () => {
+  const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const start = "```rust\nlet a = 1;\n";
+  const { container, rerender } = render(
+    <PacedMarkdown message={msg({ id: "written~f.1", text: start, writing: true, writingSettled: 0 })} />,
+  );
+  stepFrame(16.67);
+
+  // Snap while inside the open fence.
+  hidden.mockReturnValue("hidden");
+  act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  hidden.mockReturnValue("visible");
+  act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  expect(container.textContent).toContain("let a = 1;");
+
+  // Append a code line containing unclosed `**`: must flow immediately (not hold back as bold).
+  const next = start + "let b = **x";
+  rerender(<PacedMarkdown message={msg({ id: "written~f.1", text: next, writing: true, writingSettled: 0 })} />);
+  for (let i = 0; i < 20 && rafQueue.size > 0; i++) stepFrame(16.67);
+  expect(container.textContent).toContain("let b = **x");
 });

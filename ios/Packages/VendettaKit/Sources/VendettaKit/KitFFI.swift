@@ -13925,12 +13925,14 @@ public func FfiConverterTypeKitOriginLabel_lower(_ value: KitOriginLabel) -> Rus
 public struct KitPaceStep {
     public var delta: UInt32
     public var fence: UInt8
+    public var waiting: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(delta: UInt32, fence: UInt8) {
+    public init(delta: UInt32, fence: UInt8, waiting: Bool) {
         self.delta = delta
         self.fence = fence
+        self.waiting = waiting
     }
 }
 
@@ -13947,12 +13949,16 @@ extension KitPaceStep: Equatable, Hashable {
         if lhs.fence != rhs.fence {
             return false
         }
+        if lhs.waiting != rhs.waiting {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(delta)
         hasher.combine(fence)
+        hasher.combine(waiting)
     }
 }
 
@@ -13966,13 +13972,15 @@ public struct FfiConverterTypeKitPaceStep: FfiConverterRustBuffer {
         return
             try KitPaceStep(
                 delta: FfiConverterUInt32.read(from: &buf), 
-                fence: FfiConverterUInt8.read(from: &buf)
+                fence: FfiConverterUInt8.read(from: &buf), 
+                waiting: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: KitPaceStep, into buf: inout [UInt8]) {
         FfiConverterUInt32.write(value.delta, into: &buf)
         FfiConverterUInt8.write(value.fence, into: &buf)
+        FfiConverterBool.write(value.waiting, into: &buf)
     }
 }
 

@@ -28,6 +28,9 @@ const FINISH_BURST_TAU_S: f64 = 0.06;
 const OPEN_WAIT_GRAPHEMES: usize = 40;
 /// Max bytes of an unclosed link URL (with no whitespace) to wait for before showing raw.
 const OPEN_URL_WAIT_BYTES: usize = 256;
+/// Underscores in one line that may be emphasis; matches `markdown/lines.rs` so
+/// `pulldown_cmark` never goes quadratic on underscore-heavy lines.
+const UNDERSCORES: usize = 1_000;
 
 /// Result of one pacing step on the unshown `tail`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,9 @@ pub struct PaceStep {
     pub delta: usize,
     /// Open code-fence state after advancing by `delta` (`0` = outside fence).
     pub fence: u8,
+    /// True when the remaining unshown tail is held back waiting for more text
+    /// (closing marks, newline, or first letter after leading marks), not for frame time.
+    pub waiting: bool,
 }
 
 /// Encodes an open code fence into a single byte:
@@ -336,6 +342,16 @@ fn scan_checkbox(line: &str, at: usize) -> (usize, bool) {
 /// Outermost complete inline Markdown spans in `content` as found by `pulldown_cmark`:
 /// `(start..end, visible_graphemes)`.
 fn complete_inline_spans(content: &str) -> Vec<(usize, usize, usize)> {
+    // Guard against quadratic underscore matching in `pulldown_cmark` (same limit as
+    // `markdown/lines.rs`). Replacing `_` with ASCII `a` preserves byte offsets and
+    // grapheme counts while neutralizing underscore emphasis.
+    let guarded;
+    let src = if content.bytes().filter(|&b| b == b'_').count() > UNDERSCORES {
+        guarded = content.replace('_', "a");
+        guarded.as_str()
+    } else {
+        content
+    };
     let opts = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -363,7 +379,7 @@ fn complete_inline_spans(content: &str) -> Vec<(usize, usize, usize)> {
         )
     };
 
-    for (event, range) in Parser::new_ext(content, opts).into_offset_iter() {
+    for (event, range) in Parser::new_ext(src, opts).into_offset_iter() {
         match event {
             Event::Start(ref tag) if is_inline_tag(tag) => {
                 if depth == 0 {
@@ -399,16 +415,49 @@ fn complete_inline_spans(content: &str) -> Vec<(usize, usize, usize)> {
     spans
 }
 
+fn graphemes_within(s: &str, limit: usize) -> bool {
+    s.graphemes(true).take(limit + 1).count() <= limit
+}
+
 /// Finds the earliest unclosed inline construct in `content` (the last incomplete
 /// line of held text), skipping byte positions already covered by complete `spans`.
-/// Returns the byte offset in `content` to wait before, if the unclosed construct
-/// is still short enough to wait for.
-fn find_open_inline(content: &str, spans: &[(usize, usize, usize)]) -> Option<usize> {
+/// Only inspects the suffix that can still be within the wait limits (O(1) work).
+/// Returns `(Option<byte_offset>, scan_steps)`.
+fn find_open_inline(content: &str, spans: &[(usize, usize, usize)]) -> (Option<usize>, usize) {
     let bytes = content.as_bytes();
     let len = bytes.len();
-    let mut span_idx = 0usize;
-    let mut i = 0;
+    if len == 0 {
+        return (None, 0);
+    }
+
+    // Earliest byte offset that has `<= OPEN_WAIT_GRAPHEMES` graphemes remaining.
+    let short_start = content
+        .grapheme_indices(true)
+        .rev()
+        .take(OPEN_WAIT_GRAPHEMES)
+        .last()
+        .map_or(len, |(idx, _)| idx);
+
+    // Earliest byte offset where `![label](url` can still have `label <= OPEN_WAIT_GRAPHEMES`
+    // and `url <= OPEN_URL_WAIT_BYTES`.
+    let mut url_floor = len.saturating_sub(OPEN_URL_WAIT_BYTES + 2);
+    while url_floor > 0 && !content.is_char_boundary(url_floor) {
+        url_floor -= 1;
+    }
+    let link_start = content[..url_floor]
+        .grapheme_indices(true)
+        .rev()
+        .take(OPEN_WAIT_GRAPHEMES + 2)
+        .last()
+        .map_or(0, |(idx, _)| idx)
+        .min(short_start);
+
+    let mut i = link_start;
+    let mut span_idx = spans.partition_point(|s| s.1 <= i);
+    let mut steps = 0usize;
+
     while i < len {
+        steps += 1;
         while span_idx < spans.len() && spans[span_idx].1 <= i {
             span_idx += 1;
         }
@@ -422,10 +471,11 @@ fn find_open_inline(content: &str, spans: &[(usize, usize, usize)]) -> Option<us
             i += 2;
             continue;
         }
+        let within_short = i >= short_start;
         // Backtick inline code.
         if b == b'`' {
-            if content[i..].graphemes(true).count() <= OPEN_WAIT_GRAPHEMES {
-                return Some(i);
+            if within_short {
+                return (Some(i), steps);
             }
             i += 1;
             continue;
@@ -438,8 +488,8 @@ fn find_open_inline(content: &str, spans: &[(usize, usize, usize)]) -> Option<us
             } else {
                 i + 1 == len || !bytes[i + 1].is_ascii_whitespace()
             };
-            if valid_opener && content[i..].graphemes(true).count() <= OPEN_WAIT_GRAPHEMES {
-                return Some(i);
+            if within_short && valid_opener {
+                return (Some(i), steps);
             }
             i += if is_double { 2 } else { 1 };
             continue;
@@ -447,10 +497,8 @@ fn find_open_inline(content: &str, spans: &[(usize, usize, usize)]) -> Option<us
         // Strikethrough `~~` (or lone `~` at very end).
         if b == b'~' {
             let is_double = i + 1 < len && bytes[i + 1] == b'~';
-            if (is_double || i + 1 == len)
-                && content[i..].graphemes(true).count() <= OPEN_WAIT_GRAPHEMES
-            {
-                return Some(i);
+            if within_short && (is_double || i + 1 == len) {
+                return (Some(i), steps);
             }
             i += if is_double { 2 } else { 1 };
             continue;
@@ -458,19 +506,16 @@ fn find_open_inline(content: &str, spans: &[(usize, usize, usize)]) -> Option<us
         // Underline bold `__` (at word boundary).
         if b == b'_' && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
             let is_double = i + 1 < len && bytes[i + 1] == b'_';
-            if is_double
-                && (i + 2 == len || !bytes[i + 2].is_ascii_whitespace())
-                && content[i..].graphemes(true).count() <= OPEN_WAIT_GRAPHEMES
-            {
-                return Some(i);
+            if within_short && is_double && (i + 2 == len || !bytes[i + 2].is_ascii_whitespace()) {
+                return (Some(i), steps);
             }
             i += if is_double { 2 } else { 1 };
             continue;
         }
         // Image `![` or link `[`.
         if b == b'!' && i + 1 < len && bytes[i + 1] == b'[' {
-            if is_short_open_link(&content[i..]) {
-                return Some(i);
+            if is_short_open_link(&content[i..], within_short) {
+                return (Some(i), steps);
             }
             i += 2;
             continue;
@@ -478,51 +523,112 @@ fn find_open_inline(content: &str, spans: &[(usize, usize, usize)]) -> Option<us
         if b == b'[' {
             let after_ident =
                 i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-            if !after_ident && is_short_open_link(&content[i..]) {
-                return Some(i);
+            if !after_ident && is_short_open_link(&content[i..], within_short) {
+                return (Some(i), steps);
             }
             i += 1;
             continue;
         }
         i += 1;
     }
-    None
+    (None, steps)
 }
 
 /// Whether an unclosed `[label...` or `[label](url...` is short enough to wait for.
-fn is_short_open_link(slice: &str) -> bool {
+fn is_short_open_link(slice: &str, within_short: bool) -> bool {
     let body = slice.strip_prefix('!').unwrap_or(slice);
     let body = body.strip_prefix('[').unwrap_or(body);
     if let Some((label, url)) = body.split_once("](") {
-        let label_ok = label.graphemes(true).count() <= OPEN_WAIT_GRAPHEMES;
         let url_ok =
             url.len() <= OPEN_URL_WAIT_BYTES && !url.bytes().any(|b| b.is_ascii_whitespace());
-        label_ok && url_ok
+        url_ok && graphemes_within(label, OPEN_WAIT_GRAPHEMES)
     } else {
-        body.graphemes(true).count() <= OPEN_WAIT_GRAPHEMES
+        within_short
     }
 }
 
-/// One atomic reveal unit after `shown` in `window`.
+/// One revealable segment after `p` in `window`.
 #[derive(Clone, Copy, Debug)]
-struct Token {
-    /// End byte offset in `window` (`> p`).
-    end: usize,
-    /// Visible graphemes counted toward the pace (`0` for pure syntax like fence lines/dividers).
-    cost: usize,
-    /// Open fence state after revealing through `end`.
-    fence: u8,
+enum Segment {
+    /// Atomic unit (inline span, fence line, divider, newline): all-or-nothing.
+    Atomic { end: usize, cost: usize, fence: u8 },
+    /// Plain text `start..end` (grapheme-splittable, 1 cost per grapheme).
+    Plain {
+        start: usize,
+        end: usize,
+        cost: usize,
+        fence: u8,
+    },
 }
 
-/// Tokenizes `window` (`line_prefix + tail`) into safe, flicker-free atomic reveal units
-/// starting after `p = line_prefix.len()`.
-fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<Token> {
-    let mut tokens: Vec<Token> = Vec::new();
+impl Segment {
+    fn end(&self) -> usize {
+        match *self {
+            Self::Atomic { end, .. } | Self::Plain { end, .. } => end,
+        }
+    }
+
+    fn fence(&self) -> u8 {
+        match *self {
+            Self::Atomic { fence, .. } | Self::Plain { fence, .. } => fence,
+        }
+    }
+}
+
+fn plain_cost(slice: &str) -> usize {
+    if slice.is_ascii() {
+        slice.len()
+    } else {
+        slice.graphemes(true).count()
+    }
+}
+
+/// Byte offset inside `slice` after `n` extended grapheme clusters (`n <= plain_cost(slice)`).
+fn nth_grapheme_end(slice: &str, n: usize) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    if slice.is_ascii() {
+        return n.min(slice.len());
+    }
+    slice
+        .grapheme_indices(true)
+        .nth(n)
+        .map_or(slice.len(), |(idx, _)| idx)
+}
+
+struct Tokenized {
+    segments: Vec<Segment>,
+    cost: usize,
+    /// True when tokenization stopped because the trailing text is held back waiting for more text.
+    held_back: bool,
+    /// Byte offset in `window` where tokenization stopped (`< window.len()` if held back or capped).
+    scanned_end: usize,
+    /// Total loop steps spent in `find_open_inline` (for tests).
+    open_scan_steps: usize,
+}
+
+/// Tokenizes `window` (`line_prefix + tail`) into safe, flicker-free segments
+/// starting after `p = line_prefix.len()`, stopping early once `cost >= cost_limit`.
+fn tokenize(
+    window: &str,
+    p: usize,
+    initial_fence: u8,
+    finishing: bool,
+    cost_limit: usize,
+) -> Tokenized {
+    let mut segments: Vec<Segment> = Vec::new();
+    let mut total_cost = 0usize;
     let mut fence = initial_fence;
     let total = window.len();
     let mut line_start = 0usize;
+    let mut held_back = false;
+    let mut open_scan_steps = 0usize;
 
     while line_start < total {
+        if total_cost >= cost_limit {
+            break;
+        }
         let nl = window[line_start..].find('\n').map(|d| line_start + d);
         let line_end_no_nl = nl.unwrap_or(total);
         let line_end = nl.map_or(total, |pos| pos + 1);
@@ -534,11 +640,12 @@ fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<T
         if fence != 0 {
             if fence_closes(line, fence) {
                 if !has_nl && !finishing && line.len() <= OPEN_WAIT_GRAPHEMES {
+                    held_back = true;
                     break;
                 }
                 fence = 0;
                 if line_end > p {
-                    tokens.push(Token {
+                    segments.push(Segment::Atomic {
                         end: line_end,
                         cost: 0,
                         fence,
@@ -547,14 +654,34 @@ fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<T
                 line_start = line_end;
                 continue;
             }
-            if is_last && !finishing && is_incomplete_fence_or_divider(line, fence) {
+            if is_last
+                && !finishing
+                && is_incomplete_fence_or_divider(line, fence)
+                && line.len() <= OPEN_WAIT_GRAPHEMES
+            {
+                held_back = true;
                 break;
             }
             let emit_from = line_start.max(p);
-            for (idx, g) in window[emit_from..line_end].grapheme_indices(true) {
-                let end = emit_from + idx + g.len();
-                let cost = if g == "\n" || g == "\r\n" { 0 } else { 1 };
-                tokens.push(Token { end, cost, fence });
+            if emit_from < line_end_no_nl {
+                let slice = &window[emit_from..line_end_no_nl];
+                let cost = plain_cost(slice);
+                if cost > 0 {
+                    segments.push(Segment::Plain {
+                        start: emit_from,
+                        end: line_end_no_nl,
+                        cost,
+                        fence,
+                    });
+                    total_cost += cost;
+                }
+            }
+            if has_nl && line_end > p {
+                segments.push(Segment::Atomic {
+                    end: line_end,
+                    cost: 0,
+                    fence,
+                });
             }
             line_start = line_end;
             continue;
@@ -563,11 +690,12 @@ fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<T
         // Outside a fence: check fence opener first.
         if let Some(opened) = fence_opens(line) {
             if !has_nl && !finishing && line.len() <= OPEN_WAIT_GRAPHEMES {
+                held_back = true;
                 break;
             }
             fence = opened;
             if line_end > p {
-                tokens.push(Token {
+                segments.push(Segment::Atomic {
                     end: line_end,
                     cost: 0,
                     fence,
@@ -583,13 +711,14 @@ fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<T
             && is_incomplete_fence_or_divider(line, 0)
             && line.len() <= OPEN_WAIT_GRAPHEMES
         {
+            held_back = true;
             break;
         }
 
-        // Complete table divider row or setext underline: emit whole line as 0-cost token.
+        // Complete table divider row or setext underline: emit whole line as 0-cost segment.
         if has_nl && is_divider_or_underline(line) {
             if line_end > p {
-                tokens.push(Token {
+                segments.push(Segment::Atomic {
                     end: line_end,
                     cost: 0,
                     fence,
@@ -603,20 +732,24 @@ fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<T
         let (lead_rel, incomplete_lead) = scan_leading_marks(line);
         let lead_end = line_start + lead_rel;
         if is_last && !finishing && incomplete_lead && line.len() <= OPEN_WAIT_GRAPHEMES {
+            held_back = true;
             break;
         }
         // If the line currently has ONLY leading marks and no content yet:
         if lead_end == line_end_no_nl {
             if is_last && !finishing && lead_rel > 0 && line.len() <= OPEN_WAIT_GRAPHEMES {
                 // Wait for the first character after `# `, `- `, `> `, `1. `, `- [ ] `.
+                held_back = true;
                 break;
             }
             if line_end > p {
-                tokens.push(Token {
+                let cost = if has_nl { 0 } else { 1 };
+                segments.push(Segment::Atomic {
                     end: line_end,
-                    cost: if has_nl { 0 } else { 1 },
+                    cost,
                     fence,
                 });
+                total_cost += cost;
             }
             line_start = line_end;
             continue;
@@ -626,19 +759,23 @@ fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<T
         let content = &window[lead_end..line_end_no_nl];
         let spans = complete_inline_spans(content);
         let mut effective_end = line_end_no_nl;
-        let mut held_back = false;
-        if is_last
-            && !finishing
-            && let Some(open_rel) = find_open_inline(content, &spans)
-            && lead_end + open_rel >= p
-        {
-            effective_end = lead_end + open_rel;
-            held_back = true;
+        let mut line_held_back = false;
+        if is_last && !finishing {
+            let (open_opt, steps) = find_open_inline(content, &spans);
+            open_scan_steps += steps;
+            if let Some(open_rel) = open_opt
+                && lead_end + open_rel >= p
+            {
+                effective_end = lead_end + open_rel;
+                line_held_back = true;
+            }
         }
-        let mut span_idx = 0usize;
-        let mut pos = lead_end;
 
-        while pos < effective_end {
+        // Start directly at `p` (jumping over already-shown prefix of this line in O(log S)).
+        let mut pos = lead_end.max(p);
+        let mut span_idx = spans.partition_point(|s| lead_end + s.1 <= pos);
+
+        while pos < effective_end && total_cost < cost_limit {
             while span_idx < spans.len() && lead_end + spans[span_idx].1 <= pos {
                 span_idx += 1;
             }
@@ -649,11 +786,12 @@ fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<T
                 let (_, end_rel, vis) = spans[span_idx];
                 let end = lead_end + end_rel;
                 if end > p {
-                    tokens.push(Token {
+                    segments.push(Segment::Atomic {
                         end,
                         cost: vis,
                         fence,
                     });
+                    total_cost += vis;
                 }
                 pos = end;
                 span_idx += 1;
@@ -665,29 +803,36 @@ fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<T
             } else {
                 effective_end
             };
-            let plain = &window[pos..plain_end];
-
-            for (g_idx, g) in plain.grapheme_indices(true) {
-                let end = pos + g_idx + g.len();
-                if end > p {
-                    tokens.push(Token {
-                        end,
-                        cost: 1,
+            if plain_end > pos {
+                let slice = &window[pos..plain_end];
+                let cost = plain_cost(slice);
+                if cost > 0 {
+                    segments.push(Segment::Plain {
+                        start: pos,
+                        end: plain_end,
+                        cost,
                         fence,
                     });
+                    total_cost += cost;
                 }
             }
-
             pos = plain_end;
         }
 
-        if held_back {
+        if line_held_back {
+            held_back = true;
+            line_start = effective_end;
+            break;
+        }
+
+        if total_cost >= cost_limit {
+            line_start = pos;
             break;
         }
 
         // Trailing newline of the line: attach as a 0-cost advance.
         if has_nl && line_end > p {
-            tokens.push(Token {
+            segments.push(Segment::Atomic {
                 end: line_end,
                 cost: 0,
                 fence,
@@ -697,7 +842,173 @@ fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<T
         line_start = line_end;
     }
 
-    tokens
+    Tokenized {
+        segments,
+        cost: total_cost,
+        held_back,
+        scanned_end: line_start,
+        open_scan_steps,
+    }
+}
+
+fn advance_internal(
+    line_prefix: &str,
+    tail: &str,
+    fence: u8,
+    dt_ms: f64,
+    finishing: bool,
+) -> (PaceStep, usize, usize) {
+    if tail.is_empty() || !dt_ms.is_finite() || dt_ms <= 0.0 {
+        return (
+            PaceStep {
+                delta: 0,
+                fence,
+                waiting: false,
+            },
+            0,
+            0,
+        );
+    }
+    let dt_s = dt_ms / 1000.0;
+    // Upper bound on graphemes this frame could possibly reveal (since graphemes <= bytes),
+    // plus enough to evaluate the burst threshold accurately.
+    let max_step = step_graphemes(tail.len(), dt_s, finishing);
+    let cost_limit = if max_step.is_finite() {
+        (max_step.ceil() as usize).max(BURST_AT as usize + 1)
+    } else {
+        usize::MAX
+    };
+
+    let mut window = String::with_capacity(line_prefix.len() + tail.len());
+    window.push_str(line_prefix);
+    window.push_str(tail);
+    let p = line_prefix.len();
+
+    let tok = tokenize(&window, p, fence, finishing, cost_limit);
+    let seg_count = tok.segments.len();
+    let open_steps = tok.open_scan_steps;
+
+    if tok.segments.is_empty() {
+        return (
+            PaceStep {
+                delta: 0,
+                fence,
+                waiting: tok.held_back,
+            },
+            seg_count,
+            open_steps,
+        );
+    }
+
+    let remaining_unscanned = if tok.held_back {
+        0
+    } else {
+        window.len().saturating_sub(tok.scanned_end)
+    };
+    let backlog = tok.cost + remaining_unscanned;
+
+    if backlog == 0 {
+        // Only zero-cost structural segments (fence lines, dividers, newlines): reveal them now.
+        let last = tok.segments.last().unwrap();
+        return (
+            PaceStep {
+                delta: last.end() - p,
+                fence: last.fence(),
+                waiting: tok.held_back,
+            },
+            seg_count,
+            open_steps,
+        );
+    }
+
+    let step_f = step_graphemes(backlog, dt_s, finishing);
+    let budget = if !step_f.is_finite() {
+        backlog
+    } else if step_f < 1.0 {
+        0
+    } else {
+        step_f.round() as usize
+    };
+    if budget == 0 {
+        return (
+            PaceStep {
+                delta: 0,
+                fence,
+                waiting: false,
+            },
+            seg_count,
+            open_steps,
+        );
+    }
+
+    let mut used = 0usize;
+    let mut picked_end = p;
+    let mut picked_fence = fence;
+    let mut consumed_all = true;
+
+    for (idx, seg) in tok.segments.iter().enumerate() {
+        match *seg {
+            Segment::Atomic { end, cost, fence } => {
+                if idx == 0 {
+                    // Always take at least the first atomic segment (even if cost > budget).
+                    used += cost;
+                    picked_end = end;
+                    picked_fence = fence;
+                } else if cost == 0 || used + cost <= budget {
+                    used += cost;
+                    picked_end = end;
+                    picked_fence = fence;
+                } else {
+                    consumed_all = false;
+                    break;
+                }
+            }
+            Segment::Plain {
+                start,
+                end,
+                cost,
+                fence,
+            } => {
+                let remaining = budget.saturating_sub(used);
+                if remaining == 0 {
+                    if idx == 0 {
+                        let cut = start + nth_grapheme_end(&window[start..end], 1);
+                        used += 1;
+                        picked_end = cut;
+                        picked_fence = fence;
+                        if cut < end {
+                            consumed_all = false;
+                            break;
+                        }
+                    } else {
+                        consumed_all = false;
+                        break;
+                    }
+                } else if cost <= remaining {
+                    used += cost;
+                    picked_end = end;
+                    picked_fence = fence;
+                } else {
+                    let cut = start + nth_grapheme_end(&window[start..end], remaining);
+                    picked_end = cut;
+                    picked_fence = fence;
+                    consumed_all = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    let waiting = consumed_all && tok.held_back;
+    (
+        PaceStep {
+            delta: picked_end - p,
+            fence: picked_fence,
+            waiting,
+        },
+        seg_count,
+        open_steps,
+    )
 }
 
 /// How many UTF-8 bytes of the unshown suffix `tail` to reveal now, given the
@@ -715,69 +1026,7 @@ pub fn advance_with_context(
     dt_ms: f64,
     finishing: bool,
 ) -> PaceStep {
-    if tail.is_empty() || !dt_ms.is_finite() || dt_ms <= 0.0 {
-        return PaceStep { delta: 0, fence };
-    }
-    let mut window = String::with_capacity(line_prefix.len() + tail.len());
-    window.push_str(line_prefix);
-    window.push_str(tail);
-    let p = line_prefix.len();
-
-    let tokens = tokenize(&window, p, fence, finishing);
-    if tokens.is_empty() {
-        return PaceStep { delta: 0, fence };
-    }
-
-    let backlog: usize = tokens.iter().map(|t| t.cost).sum();
-    if backlog == 0 {
-        // Only zero-cost structural tokens (fence lines, dividers, newlines): reveal them now.
-        let last = tokens.last().unwrap();
-        return PaceStep {
-            delta: last.end - p,
-            fence: last.fence,
-        };
-    }
-
-    let dt_s = dt_ms / 1000.0;
-    let step_f = step_graphemes(backlog, dt_s, finishing);
-    let budget = if !step_f.is_finite() {
-        backlog
-    } else if step_f < 1.0 {
-        0
-    } else {
-        step_f.round() as usize
-    };
-    if budget == 0 {
-        return PaceStep { delta: 0, fence };
-    }
-
-    let mut used = 0usize;
-    let mut chosen = 0usize;
-    for (idx, tok) in tokens.iter().enumerate() {
-        if idx == 0 {
-            // Always take at least the first token (even if an atomic inline construct has cost > budget).
-            used += tok.cost;
-            chosen = idx;
-            continue;
-        }
-        if tok.cost == 0 {
-            // Pull in immediately following zero-cost structural tokens (e.g. `\n`, fence line).
-            chosen = idx;
-            continue;
-        }
-        if used + tok.cost <= budget {
-            used += tok.cost;
-            chosen = idx;
-        } else {
-            break;
-        }
-    }
-
-    let picked = tokens[chosen];
-    PaceStep {
-        delta: picked.end - p,
-        fence: picked.fence,
-    }
+    advance_internal(line_prefix, tail, fence, dt_ms, finishing).0
 }
 
 /// Convenience wrapper for callers holding the full text `held` and byte offset `shown`.
@@ -1122,11 +1371,114 @@ mod tests {
         assert_eq!(advance("hello", 2, f64::INFINITY, false), 2);
         assert_eq!(
             advance_with_context("", "", 0, 16.0, false),
-            PaceStep { delta: 0, fence: 0 }
+            PaceStep {
+                delta: 0,
+                fence: 0,
+                waiting: false,
+            }
         );
         assert_eq!(
             advance_with_context("", "hello", 0, 0.0, false),
-            PaceStep { delta: 0, fence: 0 }
+            PaceStep {
+                delta: 0,
+                fence: 0,
+                waiting: false,
+            }
+        );
+    }
+
+    #[test]
+    fn waiting_for_text_reports_waiting_and_wakes_on_more_text_or_finish() {
+        // Open bold, bracketed tag, multiplication, divider, and closing fence without newline
+        // all report `waiting = true` instead of spinning.
+        for (prefix, tail, fence) in [
+            ("Hello ", "**bo", 0u8),
+            ("", "[OK]", 0u8),
+            ("", "2*3", 0u8),
+            ("", "---", 0u8),
+            ("", "```", 3u8),
+        ] {
+            let step = advance_with_context(prefix, tail, fence, 16.67, false);
+            assert!(
+                step.waiting,
+                "expected waiting=true for prefix={prefix:?} tail={tail:?} fence={fence}, got {step:?}"
+            );
+            // When finishing, held-back text drains immediately instead of waiting.
+            let done = advance_with_context(prefix, tail, fence, 16.67, true);
+            assert!(
+                done.delta > 0 && !done.waiting,
+                "expected finishing to reveal held-back tail={tail:?}, got {done:?}"
+            );
+        }
+
+        // Long closing-fence candidate inside a fence respects the length limit and does not wait forever.
+        let long_fence_line = format!("```{}", " ".repeat(OPEN_WAIT_GRAPHEMES + 5));
+        let long_step = advance_with_context("", &long_fence_line, 3, 16.67, false);
+        assert!(
+            long_step.delta > 0 && !long_step.waiting,
+            "long fence line should not hold back indefinitely: {long_step:?}"
+        );
+
+        // Waiting for time (tiny dt on ready text) reports waiting = false.
+        let time_wait = advance_with_context("", "hello", 0, 0.1, false);
+        assert_eq!(time_wait.delta, 0);
+        assert!(!time_wait.waiting);
+    }
+
+    #[test]
+    fn long_hostile_lines_stay_within_small_work_bound() {
+        // 20,000-character line of `[1], [2], ...`
+        let mut brackets = String::with_capacity(20_100);
+        let mut n = 1usize;
+        while brackets.len() < 20_000 {
+            use std::fmt::Write;
+            let _ = write!(brackets, "[{n}], ");
+            n += 1;
+        }
+        let (step_full, segs_full, scan_full) = advance_internal("", &brackets, 0, 16.67, false);
+        assert!(step_full.delta > 0);
+        assert!(
+            segs_full <= 20,
+            "too many segments for brackets burst: {segs_full}"
+        );
+        assert!(
+            scan_full <= 512,
+            "find_open_inline scanned too much on brackets: {scan_full}"
+        );
+
+        let split = brackets.len() - 80;
+        let (step_tail, segs_tail, scan_tail) =
+            advance_internal(&brackets[..split], &brackets[split..], 0, 16.67, false);
+        assert!(step_tail.delta > 0);
+        assert!(
+            segs_tail <= 20,
+            "too many segments for brackets tail: {segs_tail}"
+        );
+        assert!(
+            scan_tail <= 512,
+            "find_open_inline scanned too much on brackets tail: {scan_tail}"
+        );
+
+        // 20,000-character line of `a_b_a_b_...`
+        let underscores = "a_b_".repeat(5_000);
+        let (u_step, u_segs, u_scan) = advance_internal("", &underscores, 0, 16.67, false);
+        assert!(u_step.delta > 0);
+        assert!(
+            u_segs <= 20,
+            "too many segments for underscores burst: {u_segs}"
+        );
+        assert!(
+            u_scan <= 512,
+            "find_open_inline scanned too much on underscores: {u_scan}"
+        );
+
+        // Multi-line 20,000-char tail with small dt stops making segments early.
+        let many_lines = "short line here\n".repeat(1_250);
+        let (m_step, m_segs, _) = advance_internal("", &many_lines, 0, 1.0, false);
+        assert!(m_step.delta > 0);
+        assert!(
+            m_segs <= 200,
+            "expected early stop on multi-line tail with small dt, got {m_segs} segments"
         );
     }
 }
