@@ -64,8 +64,6 @@ fn read_card(value: &serde_json::Value) -> Option<PriorityCard> {
         tool: text("tool"),
         // The line speaks of a card; only a screen draws its call.
         call: None,
-        always: None,
-        deny_words: false,
         code: text("code"),
         allow: value.get("allow").and_then(read_button),
         deny: value.get("deny").and_then(read_button),

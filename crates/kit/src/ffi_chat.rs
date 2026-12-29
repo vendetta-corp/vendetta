@@ -1736,8 +1736,6 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         said_ms: Vec::new(),
         log_chat: None,
         call: None,
-        always: None,
-        deny_words: false,
         row: None,
         unlogged: false,
         page: m.page,

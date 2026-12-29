@@ -67,6 +67,9 @@ const IO_TIME: Duration = Duration::from_millis(250);
 const MAX_FATES: usize = 64;
 
 mod host;
+// The takeover (`Keeper::over`) has its caller in the change that lets a keeper take over; the line
+// goes with it.
+#[cfg_attr(not(test), allow(dead_code))]
 mod keep;
 mod limit;
 mod pipe;
