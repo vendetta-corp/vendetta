@@ -108,6 +108,8 @@ pub(super) struct Observed {
     pub(super) agents: Option<u64>,
     /// This worker's own agents as last scanned: a change is its Agents event.
     pub(super) own_agents: Option<u64>,
+    /// Fingerprints of own agents for conversations currently waiting to leave this computer.
+    pub(super) leaving_agents: HashMap<String, u64>,
     pub(super) listing: Option<Listing>,
     /// The other workers' agents as the scan last read them through the
     /// coordinator: none until read, or after their change.
@@ -671,7 +673,30 @@ pub(super) fn scan_agents(
     ));
     if changed(&mut observed.own_agents, own) {
         vendetta_agents::agents::message_log::listed(&own_agents);
-        vendetta_agents::agents::homes::agent_changed();
+        let leaving = vendetta_agents::agents::homes::leaving();
+        if leaving.is_empty() {
+            observed.leaving_agents.clear();
+        } else {
+            let mut woke = false;
+            let mut current = HashMap::with_capacity(leaving.len());
+            for home in &leaving {
+                let entries: Vec<&Value> = own_agents
+                    .iter()
+                    .filter(|agent| {
+                        agent["conversation_key"].as_str() == Some(home.conversation.as_str())
+                    })
+                    .collect();
+                let fp = fingerprint(&serde_json::to_string(&entries).unwrap_or_default());
+                if observed.leaving_agents.get(&home.conversation) != Some(&fp) {
+                    woke = true;
+                }
+                current.insert(home.conversation.clone(), fp);
+            }
+            observed.leaving_agents = current;
+            if woke {
+                vendetta_agents::agents::homes::agent_changed();
+            }
+        }
         events.push(Event::Agents);
     }
     if observed.fleet_agents.is_none() {

@@ -143,6 +143,11 @@ fn word_came() {
     changed.notify_all();
 }
 
+/// How many times the coordinator has told where the chats live (or an agent changed).
+pub fn seen() -> u64 {
+    *CAME.0.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
 /// Waits until the coordinator says more than it had `seen` times, at most for `rests`; how often it
 /// did by now.
 pub fn rest(seen: u64, rests: Duration) -> u64 {
@@ -440,6 +445,7 @@ mod tests {
     fn home(session: &str, home: &str, state: HomeState, past: &[&str]) -> ChatHome {
         ChatHome {
             deleted: false,
+            now: false,
             conversation: key(session),
             home: home.into(),
             term: 2,

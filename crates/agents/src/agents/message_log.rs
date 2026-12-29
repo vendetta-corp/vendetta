@@ -193,8 +193,10 @@ fn rest(time: Duration, idle: bool) {
     drop(NOTED.1.wait_timeout_while(noted(), time, rests));
 }
 
-/// Wakes the coordinator copier for both log rows and session files right away.
+/// Wakes the message-log reader and the coordinator copier for both log rows and session files
+/// right away.
 pub fn sync_now() {
+    wake();
     copier::changed(true);
     copier::files_changed();
 }
@@ -1467,7 +1469,10 @@ pub fn files_now(conversation: &str) -> Result<Vec<vendetta_harness::wire::Sessi
         .get()
         .session_files(&of)?;
     let found = found.context("Its files can't be told")?;
-    // Else what it wrote last before it ended waits for the next listing.
+    // Else what it wrote last before it ended waits for the next listing; wake the log reader too
+    // in case this chat is on its first turn and has no row yet.
+    said(provider, id);
+    wake();
     let log = inbox::log()?;
     let chat = copier::lock(&log).chat_of(provider, id)?;
     files::look(chat.map(|chat| {

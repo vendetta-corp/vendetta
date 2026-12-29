@@ -56,6 +56,9 @@ pub struct ChatHome {
     /// It was deleted where it lived. This is kept until what is left at the others is gone too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// While `waiting`: stop the agent immediately even if in a turn or running background work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub now: bool,
 }
 
 impl ChatHome {
@@ -266,11 +269,6 @@ pub struct HomeStands {
 pub struct ChatStands {
     /// The agent's conversation_key.
     pub agent: String,
-    /// When set, stop a running agent if allowed by `stop` (`when_done` only if safely idle,
-    /// `now` even if in a turn or background work), wake the message-log copier, and report the
-    /// resulting state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stop: Option<MoveStop>,
 }
 
 request!(ChatStands = "chat_stands" => ChatStood);

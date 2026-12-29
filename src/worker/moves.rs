@@ -13,7 +13,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -49,6 +49,7 @@ pub fn start(
             let heartbeat = Heartbeat::new("Moving chats", Duration::from_secs(180));
             let mut seen = 0;
             let under_way: Arc<Mutex<BTreeSet<String>>> = Arc::default();
+            let stalled: Arc<Mutex<HashMap<String, (i64, u64)>>> = Arc::default();
             loop {
                 heartbeat.beat();
                 if let Err(error) = crate::control::methods::forget_moved() {
@@ -63,8 +64,26 @@ pub fn start(
                 if let Err(error) = drop_marks() {
                     eprintln!("Moving chats: marks of one that left stay: {error:#}");
                 }
-                for home in homes::leaving() {
-                    leave(home, &under_way, &tmux_socket, scans.clone());
+                let leaving = homes::leaving();
+                let cur_seen = homes::seen();
+                stalled
+                    .lock()
+                    .unwrap()
+                    .retain(|key, _| leaving.iter().any(|h| h.conversation == *key));
+                for home in leaving {
+                    if stalled.lock().unwrap().get(&home.conversation)
+                        == Some(&(home.term, cur_seen))
+                    {
+                        continue;
+                    }
+                    leave(
+                        home,
+                        cur_seen,
+                        &under_way,
+                        &stalled,
+                        &tmux_socket,
+                        scans.clone(),
+                    );
                 }
                 for home in homes::coming() {
                     go_on(home, &under_way);
@@ -90,11 +109,22 @@ fn drop_marks() -> Result<()> {
     Ok(())
 }
 
-/// Checks one chat waiting to leave this computer: once its turn and background work end (or its
-/// agent exited by itself), stops it if still idle and tells the coordinator (`home_ready`).
+/// Whether a `home_ready` refusal cannot resolve on its own without the owner acting (giving up
+/// or passing `--knowing`): don't re-ask every 30s until the coordinator sends a new update.
+fn permanent_refusal(message: &str) -> bool {
+    message.contains("copy_unclear:")
+        || message.contains("copy_lacks:")
+        || message.contains("owner_only:")
+        || message.contains("declared:")
+}
+
+/// Checks one chat waiting to leave this computer: once its turn and background work end (or
+/// immediately when idle or `home.now`), stops it and tells the coordinator (`home_ready`).
 fn leave(
     home: ChatHome,
+    start_seen: u64,
     under_way: &Arc<Mutex<BTreeSet<String>>>,
+    stalled: &Arc<Mutex<HashMap<String, (i64, u64)>>>,
     tmux_socket: &Path,
     scans: Option<vendetta_agents::agents::handle::SharedScan>,
 ) {
@@ -103,6 +133,7 @@ fn leave(
         return;
     }
     let done = Done(key, under_way.clone());
+    let stalled = stalled.clone();
     let tmux_socket = tmux_socket.to_path_buf();
     let spawned = vendetta_instance::Builder::new()
         .name("leaving chat".into())
@@ -110,11 +141,17 @@ fn leave(
             let _done = done;
             let heartbeat = Heartbeat::new("Leaving a chat", Duration::from_secs(180));
             if let Err(error) = try_leave(&home, &heartbeat, &tmux_socket, scans) {
+                let why = format!("{error:#}");
                 eprintln!("Moving chats: waiting chat does not advance for now");
+                if permanent_refusal(&why) {
+                    stalled
+                        .lock()
+                        .unwrap()
+                        .insert(home.conversation.clone(), (home.term, start_seen));
+                }
                 let _ = ask(
                     "home_trouble",
-                    json!({"conversation": home.conversation, "term": home.term,
-                        "why": format!("{error:#}")}),
+                    json!({"conversation": home.conversation, "term": home.term, "why": why}),
                 );
             }
         });
@@ -140,25 +177,38 @@ fn try_leave(
             ..Default::default()
         },
     );
-    let stood = crate::control::methods::chat_stands_local(
-        &mut control,
-        &home.conversation,
-        Some(MoveStop::WhenDone),
-    )?;
+    let stop = if home.now {
+        MoveStop::Now
+    } else {
+        MoveStop::WhenDone
+    };
+    let stood =
+        crate::control::methods::chat_stands_local(&mut control, &home.conversation, Some(stop))?;
     heartbeat.beat();
     if stood.runs {
+        if home.now {
+            let _ = ask(
+                "home_waiting",
+                serde_json::to_value(HomeWaiting {
+                    conversation: home.conversation.clone(),
+                    term: home.term,
+                    waiting: None,
+                })?,
+            );
+            bail!("chat_runs: Its agent did not exit after Stop; force stop it, then try again");
+        }
         let _ = ask(
             "home_waiting",
             serde_json::to_value(HomeWaiting {
                 conversation: home.conversation.clone(),
                 term: home.term,
-                waiting: stood.waiting,
+                waiting: stood
+                    .waiting
+                    .or(Some(vendetta_protocol::rpc::homes::MoveWaiting::Turn)),
             })?,
         );
         return Ok(());
     }
-    // Wake the copier in case the agent exited by itself before we checked.
-    vendetta_agents::agents::message_log::sync_now();
     ask(
         "home_ready",
         serde_json::to_value(HomeReady {

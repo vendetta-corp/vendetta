@@ -225,7 +225,8 @@ pub fn host_status(state: Option<&str>, waiting: Option<&str>) -> String {
     if state == Some("waiting") {
         match waiting {
             Some("background") => "when background work ends".to_owned(),
-            _ => "when this turn ends".to_owned(),
+            Some("turn") => "when this turn ends".to_owned(),
+            _ => "Moving…".to_owned(),
         }
     } else {
         "Moving…".to_owned()
@@ -255,7 +256,8 @@ pub fn banner(
     let title = if state == Some("waiting") {
         match waiting {
             Some("background") => format!("Moves to {to} when background work ends"),
-            _ => format!("Moves to {to} when this turn ends"),
+            Some("turn") => format!("Moves to {to} when this turn ends"),
+            _ => format!("Moving to {to}…"),
         }
     } else {
         format!("Moving to {to}…")
@@ -439,6 +441,22 @@ mod tests {
             }
         );
         assert_eq!(
+            banner(
+                "mini",
+                Some("desk"),
+                Some("waiting"),
+                None,
+                Some("copy_unclear: Whether the copy of this chat is whole can't be told")
+            ),
+            Banner {
+                title: "Moving to mini…".into(),
+                trouble: Some(
+                    "copy_unclear: Whether the copy of this chat is whole can't be told".into()
+                ),
+                cancel: "Stay on desk".into(),
+            }
+        );
+        assert_eq!(
             host_status(Some("waiting"), Some("turn")),
             "when this turn ends"
         );
@@ -446,6 +464,7 @@ mod tests {
             host_status(Some("waiting"), Some("background")),
             "when background work ends"
         );
+        assert_eq!(host_status(Some("waiting"), None), "Moving…");
         assert_eq!(host_status(Some("moving"), None), "Moving…");
     }
 

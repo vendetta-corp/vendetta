@@ -52,23 +52,28 @@ pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -
                 trouble: stood.trouble,
             })?);
         }
-        ensure!(
-            crate::worker::moves::moves(provider),
-            "unsupported: a {provider} chat can't go on on another computer yet"
-        );
-        crate::worker::moves::ensure_coordinator_moves()?;
         let workers = crate::worker::coordinator::workers().workers;
         let to = workers
             .into_iter()
             .find(|worker| worker.name == to)
             .with_context(|| format!("worker_unreachable: no computer is named {to}"))?;
         let home = stood.home;
-        let upgrade_now = asked.stop == Some(MoveStop::Now)
-            && home
-                .as_ref()
-                .is_some_and(|home| home.home == to.id && home.state == HomeState::Waiting);
+        let giving_up = home
+            .as_ref()
+            .is_some_and(|home| home.state != HomeState::Settled && home.place() == to.id);
+        if !giving_up {
+            ensure!(
+                crate::worker::moves::moves(provider),
+                "unsupported: a {provider} chat can't go on on another computer yet"
+            );
+            crate::worker::moves::ensure_coordinator_moves()?;
+        }
+        let update_waiting = home
+            .as_ref()
+            .is_some_and(|home| home.home == to.id && home.state == HomeState::Waiting)
+            && (asked.stop == Some(MoveStop::Now) || asked.knowing.is_some());
         // Asked again, as after an answer that was lost, it is that move.
-        if home.as_ref().is_none_or(|home| home.home != to.id) || upgrade_now {
+        if home.as_ref().is_none_or(|home| home.home != to.id) || update_waiting {
             let asked = HomeMove {
                 chat: chat.clone(),
                 to: to.id,
@@ -99,9 +104,9 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
         control.is_coordinator_link() && control.is_linked_owner(),
         "chat_stands is the coordinator's link's"
     );
-    let ChatStands { agent, stop } = serde_json::from_value(arguments)?;
+    let ChatStands { agent } = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(chat_stands_local(
-        control, &agent, stop,
+        control, &agent, None,
     )?)?)
 }
 
@@ -120,8 +125,8 @@ pub(crate) fn chat_stands_local(
             MoveStop::Now => true,
             MoveStop::WhenDone => waiting.is_none(),
         };
-        if should_stop && stop_running_for_move(control, agent, &running, stop)? {
-            vendetta_agents::agents::message_log::sync_now();
+        if should_stop {
+            stop_running_for_move(control, agent, &running, stop == MoveStop::Now)?;
         }
         waiting = live_waiting(control, agent)?.0;
     }
@@ -131,7 +136,11 @@ pub(crate) fn chat_stands_local(
         || runs_recorded
             .iter()
             .any(|run| kept.contains(&run.process()));
+    // Call `files_now` before `sync_now` so both the log reader and file copier wake in order.
     let files = vendetta_agents::agents::message_log::files_now(agent)?;
+    if stop.is_some() {
+        vendetta_agents::agents::message_log::sync_now();
+    }
     let last = last_run(agent);
     let launch = last.map(|run| vendetta_agents::agents::launch::of_ended(&run));
     let files = files.into_iter().map(|file| ChatFile {
@@ -155,10 +164,10 @@ pub(crate) fn chat_stands_local(
     })
 }
 
-/// What a live agent of `conversation` is doing right now, using the same rules as `close_idle`
-/// and `delete_agent`: `None` if no live agent is working (idle or exited), `Some(Turn)` if in a
-/// turn, question, approval, or starting, `Some(Background)` if background work runs after a turn.
-/// Also returns the matching live entries (with their handles valid in `control`).
+/// What a live agent of `conversation` is doing right now, using the same rules as `restart.rs`
+/// and `idle_target`: `None` if safely idle or exited, `Some(Turn)` if in a turn, question,
+/// approval, starting, `Unknown`, or anything it cannot inspect, `Some(Background)` if background
+/// work runs after a turn.
 fn live_waiting(
     control: &mut Control,
     conversation: &str,
@@ -174,64 +183,23 @@ fn live_waiting(
     let mut found_background = false;
     for entry in &running {
         let Some(id) = entry["id"].as_str() else {
-            continue;
-        };
-        let Ok((_, agent)) = control.controllable(id) else {
-            continue;
-        };
-        let Some(start) = control.agents.get(id).map(|id| id.start.clone()) else {
-            continue;
-        };
-        let (state, question, stale) = super::agent_ops::idle_state(&agent, &start);
-        if question {
             return Ok((Some(MoveWaiting::Turn), running));
-        }
-        let inspection = vendetta_agents::agents::interactive::inspect(&agent, &start);
-        match inspection {
-            Ok(Some(insp)) => {
-                if insp.question.is_some() {
-                    return Ok((Some(MoveWaiting::Turn), running));
-                }
-                if insp.goes_on {
-                    found_background = true;
-                }
-            }
-            Err(_) if !stale => return Ok((Some(MoveWaiting::Turn), running)),
-            _ => {}
-        }
-        match state {
-            State::Running => {
-                if agent.background.is_some() {
-                    found_background = true;
-                } else {
-                    return Ok((Some(MoveWaiting::Turn), running));
-                }
-            }
-            State::Approval => return Ok((Some(MoveWaiting::Turn), running)),
-            State::Idle | State::Input | State::Limited => {
-                if agent.background.is_some() {
-                    found_background = true;
-                }
-            }
-            State::Unknown => {
-                if agent.background.is_some() {
-                    found_background = true;
-                } else if stale && agent.headless {
-                    return Ok((Some(MoveWaiting::Turn), running));
-                }
-            }
+        };
+        match control.idle_for_move(id)? {
+            Some(MoveWaiting::Turn) => return Ok((Some(MoveWaiting::Turn), running)),
+            Some(MoveWaiting::Background) => found_background = true,
+            None => {}
         }
     }
     Ok((found_background.then_some(MoveWaiting::Background), running))
 }
 
-/// Stops all live agents of `conversation` for a move. Returns `true` if at least one process was
-/// stopped (so the caller should wake the message-log copier).
+/// Stops all live agents of `conversation` for a move.
 fn stop_running_for_move(
     control: &mut Control,
     conversation: &str,
     running: &[Value],
-    stop: MoveStop,
+    now: bool,
 ) -> Result<bool> {
     let mut stopped_any = false;
     for entry in running {
@@ -247,26 +215,9 @@ fn stop_running_for_move(
         let Some(id) = entry["id"].as_str() else {
             continue;
         };
-        match stop {
-            MoveStop::WhenDone => {
-                let state = entry["state"].as_str();
-                let settled = matches!(state, Some("idle" | "input" | "limited" | "unknown"))
-                    && entry["question_pending"] != true
-                    && entry["background"].is_null();
-                let mut closed = control.close_agent(id, true, Some(conversation))?;
-                if !closed.terminated && settled && !ended() {
-                    closed = control.close_agent(id, false, Some(conversation))?;
-                }
-                if closed.terminated || ended() {
-                    stopped_any = true;
-                }
-            }
-            MoveStop::Now => {
-                let closed = control.close_agent(id, false, Some(conversation))?;
-                if closed.terminated || ended() {
-                    stopped_any = true;
-                }
-            }
+        let closed = control.close_agent_for_move(id, conversation, now)?;
+        if closed.terminated || ended() {
+            stopped_any = true;
         }
     }
     Ok(stopped_any)

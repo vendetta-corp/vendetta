@@ -66,6 +66,7 @@ struct At {
     id: String,
     name: String,
     session: u64,
+    moves: bool,
 }
 
 /// What this worker was last told on its link.
@@ -199,6 +200,7 @@ impl Session {
             id: id.to_owned(),
             name: name.to_owned(),
             session,
+            moves,
         };
         let mut session = Self {
             socket,
@@ -458,7 +460,7 @@ impl Told {
         let (coordinator, id, name) = (&at.coordinator, at.id.as_str(), &at.name);
         // Before anything else: until it hears where its chats live, what waits there stays.
         if self.homes != Some(coordinator.homes.version()) {
-            let (version, own) = coordinator.homes.of_worker(id);
+            let (version, own) = coordinator.homes.of_worker_for(id, at.moves);
             link.send(&Line::Other(Own::Shared {
                 store: vendetta_agents::agents::shared::HOMES.to_owned(),
                 version,

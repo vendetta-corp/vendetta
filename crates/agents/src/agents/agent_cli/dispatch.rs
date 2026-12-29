@@ -644,11 +644,13 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
             if reply["state"] == "waiting"
                 && let Some(computer) = reply["computer"].as_str()
             {
-                let when = match reply["waiting"].as_str() {
-                    Some("background") => "when background work ends",
-                    _ => "when this turn ends",
-                };
-                eprintln!("Moves to {computer} {when}.");
+                match reply["waiting"].as_str() {
+                    Some("turn") => eprintln!("Moves to {computer} when this turn ends."),
+                    Some("background") => {
+                        eprintln!("Moves to {computer} when background work ends.")
+                    }
+                    _ => {}
+                }
             }
             return Ok(reply);
         }

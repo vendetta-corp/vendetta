@@ -2944,14 +2944,14 @@ once; a third is refused. `home_settle {conversation, term}` is the new home's w
 the worker it leaves moves no more. Who may move it is asked by the caller's own worker (`move_agent`); the coordinator only
 knows which worker asks.
 
-Before a move is noted the coordinator asks a linked worker how its chat stands right then (`chat_stands {agent, stop?}`, for the
+Before a move is noted the coordinator asks a linked worker how its chat stands right then (`chat_stands {agent}`, for the
 coordinator's link alone, answered `{runs, waiting?, kept, declared, master, launch, files: [{name, size, modified}]}`; `launch` is `{choice,
-others}`: its model and effort as its harness's arguments, and whether it was started with others too). When `runs` is true:
-if the agent is working (`waiting` is `turn` or `background`) and `stop` is `when_done` (the default), the move enters `waiting`
-and the source worker watches until the turn and background work end (updating `home_waiting {conversation, term, waiting?}`),
-stops the agent, and calls `home_ready {conversation, term, stood}` to advance to `moving`; if the agent is idle (or `stop` is
-`now`), the source worker stops it right away and wakes the message-log copier so the move enters `moving` in one step (refused
-`chat_runs` only if `stop: "now"` could not end it). A file that is not in the copy as it is there counts as lacking, and is sent next. It
+others}`: its model and effort as its harness's arguments, and whether it was started with others too). When `runs` is true,
+the move begins as `waiting` and is told to the source worker first, which from then on holds incoming messages and refuses
+resumes; the source worker stops the agent when it may (at once if safely idle or `stop` is `now`, else once its turn and
+background work end, updating `home_waiting {conversation, term, waiting?}`), brings the message log up to date, and calls
+`home_ready {conversation, term, stood}` to advance to `moving` (refused `chat_runs` only if `stop: "now"` could not end it).
+A file that is not in the copy as it is there counts as lacking, and is sent next. It
 also refuses the Master's, one a project's file starts (`declared`), with `for_manager` one the owner keeps (`owner_only`) or
 whose worker isn't linked and so can't say (`worker_unreachable`), and one whose project can't be told (`project_unknown`). A
 manager's word that gives a move up is asked about the same way. The project is the one its
