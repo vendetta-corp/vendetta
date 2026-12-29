@@ -5,12 +5,13 @@ import Foundation
 public enum Approvals {
     /// The card a message's permission dialog shows; nil for any other message.
     public static func card(_ message: Message) -> ApprovalCard? {
-        message.approval.flatMap(card)
+        message.approval.flatMap { card($0, always: message.always, denyWords: message.denyWords == true) }
     }
 
-    public static func card(_ approval: WireApproval) -> ApprovalCard? {
+    public static func card(_ approval: WireApproval, always: WireAlwaysAllow? = nil, denyWords: Bool = false) -> ApprovalCard? {
         guard let data = try? JSONEncoder().encode(approval) else { return nil }
-        return approvalCard(approval: String(decoding: data, as: UTF8.self))
+        let alwaysJson = always.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) }
+        return approvalCard(approval: String(decoding: data, as: UTF8.self), always: alwaysJson, denyWords: denyWords)
     }
 
     /// Whether an open card in `messages` says what the agent waits on: it answers it here (`answers`), or

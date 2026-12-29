@@ -767,6 +767,38 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertEqual([ApprovalCardView.symbol("Approved"), ApprovalCardView.symbol("Rejected")], ["checkmark.circle", "xmark.circle"])
     }
 
+    /// Always allow and Deny with words come from the kit on open answerable cards, and a partial card warns beside its rules.
+    func testAlwaysAllowAndDenyWithWords() throws {
+        let always = WireAlwaysAllow(says: "Bash(cargo test) in this project, saved in .claude/settings.local.json", data: "a:1:always")
+        let wire = try JSON.object(["tool": "Bash", "code": "cargo test"]).decode(WireApproval.self)
+        let card = try XCTUnwrap(Approvals.card(wire, always: always, denyWords: true))
+        let plain = try XCTUnwrap(Approvals.card(wire))
+        let partialWire = try JSON.object(["tool": "Bash", "code": "cargo test", "partial": true]).decode(WireApproval.self)
+        let partial = try XCTUnwrap(Approvals.card(partialWire, always: always, denyWords: true))
+        let settledWire = try JSON.object(["tool": "Bash", "code": "cargo test", "decision": "allowed"]).decode(WireApproval.self)
+        let settled = try XCTUnwrap(Approvals.card(settledWire, always: always, denyWords: true))
+
+        let allow = Choice(text: "Allow once", data: "a:1:allow", role: nil)
+        let deny = Choice(text: "Deny", data: "a:1:deny", role: .cancel)
+        XCTAssertTrue(ApprovalCardView.asksWhy(deny, card))
+        XCTAssertFalse(ApprovalCardView.asksWhy(allow, card))
+        XCTAssertFalse(ApprovalCardView.asksWhy(deny, plain))
+        XCTAssertFalse(ApprovalCardView.asksWhy(deny, settled))
+        XCTAssertNil(settled.always)
+
+        let shown = try XCTUnwrap(card.always)
+        XCTAssertEqual(shown.label, "Always allow")
+        XCTAssertEqual(shown.data, "a:1:always")
+        let other = WireAlwaysAllow(says: "Bash(*) everywhere", data: "a:1:always")
+        XCTAssertNotEqual(card, try XCTUnwrap(Approvals.card(wire, always: other, denyWords: true)))
+        XCTAssertEqual(ApprovalCardView.alwaysMessage(shown, partial: nil), always.says)
+        let partialAlways = try XCTUnwrap(partial.always)
+        XCTAssertEqual(
+            ApprovalCardView.alwaysMessage(partialAlways, partial: partial.partial),
+            "\(try XCTUnwrap(partial.partial).note)\n\n\(always.says)"
+        )
+    }
+
     /// A call's path, its command, an edit's lines and every other argument are all drawn: none ends in an ellipsis.
     func testACallIsDrawnWhole() throws {
         let long = "/home/me/" + String(repeating: "folder/", count: 20) + String(repeating: "x", count: 40)

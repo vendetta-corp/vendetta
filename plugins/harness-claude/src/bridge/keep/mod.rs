@@ -111,7 +111,14 @@ struct Keeper {
 
 impl Keeper {
     /// `before`: the ids the conversation has from before this process.
-    fn new(host: Host, before: HashSet<u128>) -> Result<Self> {
+    /// `workflows`: the workflows text for this session at start (`None` on rejoin).
+    /// `initial_name`: `--name` for a new conversation (`None` on resume/rejoin).
+    fn new(
+        host: Host,
+        before: HashSet<u128>,
+        workflows: Option<&str>,
+        initial_name: Option<String>,
+    ) -> Result<Self> {
         let mut desk = Desk {
             host,
             out: Vec::new(),
@@ -119,23 +126,26 @@ impl Keeper {
         };
         // One with nothing in it yet, so that nothing is supposed of it.
         desk.snapshot().live = true;
-        let opening = Some(desk.ask(json!({"subtype": "initialize"}))?);
+        if let Some(title) = &initial_name {
+            desk.snapshot().title = Some(title.clone());
+        }
+        let opening = Some(desk.ask(hooks::initialize(workflows))?);
         Ok(Self {
             desk,
             opening,
             joining: false,
             unfit: None,
             asks: Default::default(),
-            turns: turns::Turns::new(before),
+            turns: turns::Turns::new(before, initial_name),
             work: Default::default(),
-            hooks: Default::default(),
+            hooks: hooks::Hooks::new(workflows),
             live: Default::default(),
         })
     }
 
     /// The next keeper of a Claude that runs, by what the one before it `noted`.
     fn over(host: Host, before: HashSet<u128>, noted: &Value) -> Result<Self> {
-        let mut keeper = Self::new(host, before)?;
+        let mut keeper = Self::new(host, before, None, None)?;
         keeper.joining = true;
         let desk = &mut keeper.desk;
         keeper.asks.restore(desk, &noted["asks"]);
@@ -198,6 +208,8 @@ impl Keeper {
                     self.turns.opened(desk, response);
                     if std::mem::take(&mut self.joining) {
                         self.rejoin(line);
+                    } else {
+                        self.work.opened(desk, response);
                     }
                 }
                 Err(why) => self.unfit = Some(why),
@@ -207,7 +219,9 @@ impl Keeper {
         if let Some(command) = self.asks.heard(desk, line) {
             self.turns.planned(desk, &command);
         }
-        self.turns.heard(desk, line);
+        if let Some(switch) = self.turns.heard(desk, line) {
+            self.work.switched(desk, switch);
+        }
         self.work.heard(desk, line);
         self.hooks.heard(desk, line);
         self.live.heard(desk, line);
@@ -225,6 +239,7 @@ impl Keeper {
         match request["subtype"].as_str().unwrap_or_default() {
             "can_use_tool" => self.asks.tool(&mut self.desk, id, request),
             "elicitation" => self.asks.form(&mut self.desk, id, request),
+            "hook_callback" => self.hooks.callback(&mut self.desk, id, request),
             other => self
                 .desk
                 .out
@@ -252,11 +267,13 @@ impl Keeper {
     /// The state the record tells, from what the parts know.
     fn settle(&mut self) {
         let desk = &mut self.desk;
+        self.work.settle(desk);
         let (running, open) = (desk.running, self.opening.is_some());
         let asks = self.asks.questions();
-        let snapshot = desk.snapshot();
         // One it has and has not begun starts a turn at any moment.
-        snapshot.goes_on = self.work.goes_on() || self.turns.waits();
+        let goes_on = self.work.goes_on(desk) || self.turns.waits();
+        let snapshot = desk.snapshot();
+        snapshot.goes_on = goes_on;
         snapshot.state = if !snapshot.approvals.is_empty() {
             State::Approval
         } else if asks {
@@ -310,9 +327,14 @@ fn adopt(pid: u32) -> Result<()> {
         &noted.session.clone(),
         before,
         Some(&noted.parts),
+        None,
+        None,
         &mut held,
     )
 }
+
+/// The most workflow text accepted on stdin at launch (1 MiB, matching the Mod).
+const MAX_INSTRUCTIONS: u64 = 1024 * 1024;
 
 /// Runs as the keeper of a new Claude: one line on stdout says it runs, `{pid, start}`; an error
 /// before that says why none does, and none runs then.
@@ -337,6 +359,23 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
     {
         return start::Launch::read(command)?.check();
     }
+    let (workflows, arguments) = match arguments {
+        [flag, rest @ ..] if flag == "--instructions-stdin" => {
+            use std::io::Read;
+            use std::os::fd::AsRawFd;
+            let mut text = String::new();
+            std::io::stdin()
+                .take(MAX_INSTRUCTIONS)
+                .read_to_string(&mut text)?;
+            // Point fd 0 at /dev/null now that instructions have been read.
+            if let Ok(nothing) = std::fs::File::open("/dev/null") {
+                // SAFETY: fd 0 is an open descriptor of this process.
+                unsafe { libc::dup2(nothing.as_raw_fd(), 0) };
+            }
+            (text, rest)
+        }
+        rest => (String::new(), rest),
+    };
     let launch = start::Launch::read(arguments)?;
     adopt::alone(&launch.session)?;
     let before = match launch.resumed {
@@ -352,7 +391,14 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
         }
     };
     let mut held = Held::started(claude, pipes);
-    let kept = keep(&launch.session, before, None, &mut held);
+    let kept = keep(
+        &launch.session,
+        before,
+        None,
+        Some(&workflows),
+        launch.name.clone(),
+        &mut held,
+    );
     let ended = !held.told && !held.runs();
     // Before the error is told: with it, nothing runs.
     drop(held);
@@ -427,6 +473,8 @@ fn keep(
     session: &str,
     before: HashSet<u128>,
     noted: Option<&Value>,
+    workflows: Option<&str>,
+    initial_name: Option<String>,
     held: &mut Held,
 ) -> Result<()> {
     let (root, start) = (held.pid, held.start.clone());
@@ -467,7 +515,7 @@ fn keep(
     host.headless = true;
     let mut keeper = match noted {
         Some(noted) => Keeper::over(host, before, noted)?,
-        None => Keeper::new(host, before)?,
+        None => Keeper::new(host, before, workflows, initial_name)?,
     };
     let mut prior = Some(prior);
     let first_answer = Instant::now() + FIRST_ANSWER;
@@ -489,6 +537,7 @@ fn keep(
         if let Some(why) = keeper.unfit.take().filter(|_| !held.told) {
             bail!(why);
         }
+        changed |= keeper.hooks.drain(&mut keeper.desk);
         changed |= keeper.serve(&socket)?;
         let now = Instant::now();
         keeper.desk.host.serve_reads(now);
@@ -499,8 +548,13 @@ fn keep(
             if !vendetta_protocol_rt::process::suspended(root) {
                 keeper.desk.host.healthy = Some(now);
             }
-            keeper.desk.host.judge_servers(now);
-            let rests = held.pipes.rests() && keeper.desk.rests() && keeper.opening.is_none();
+            if keeper.desk.host.judge_servers(now) {
+                keeper.settle();
+            }
+            let rests = held.pipes.rests()
+                && keeper.desk.rests()
+                && keeper.opening.is_none()
+                && keeper.hooks.rests();
             if held.told && rests && executable.replaced() {
                 // The worker starts the next one; what was last told stands meanwhile.
                 held.note(&keeper)?;
@@ -540,6 +594,7 @@ fn keep(
         if let Some(due) = keeper.desk.host.reads.due() {
             deadline = deadline.min(due);
         }
-        held.pipes.wait(&socket.listener, deadline)?;
+        held.pipes
+            .wait(&socket.listener, keeper.hooks.wake_fd(), deadline)?;
     }
 }

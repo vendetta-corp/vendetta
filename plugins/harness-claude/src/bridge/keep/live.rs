@@ -50,6 +50,12 @@ impl Live {
         match line["type"].as_str().unwrap_or_default() {
             "stream_event" => self.stream_event(desk, line),
             "assistant" => self.assistant(desk, line),
+            "user" if line["isSynthetic"] == true && line["hook_feedback"]["event"] == "Stop" => {
+                let text = user_text(&line["message"]["content"]);
+                if vendetta_harness::native::sends_back(&text) {
+                    self.sent_back(desk);
+                }
+            }
             "result" => {
                 self.compacting = false;
                 self.take_back_open(desk);
@@ -76,16 +82,6 @@ impl Live {
                 }
                 _ => {}
             },
-            "user"
-                if line["parent_tool_use_id"].is_null()
-                    && line["isMeta"] == true
-                    && line["message"]["content"].as_str().is_some_and(|text| {
-                        text.starts_with("Stop hook feedback:")
-                            && vendetta_harness::native::sends_back(text)
-                    }) =>
-            {
-                self.sent_back(desk);
-            }
             _ => {}
         }
     }
@@ -247,6 +243,21 @@ impl Live {
         self.compacting = false;
         desk.host.reads.clear();
     }
+}
+
+/// Plain text from a Claude user message's `content` (either a string or text blocks).
+fn user_text(content: &Value) -> String {
+    if let Some(text) = content.as_str() {
+        return text.to_owned();
+    }
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -590,5 +601,70 @@ mod tests {
         desk.host.serve_reads(Instant::now());
         let answer = told(first);
         assert_eq!(answer["blocks"][0]["text"], "After");
+    }
+
+    #[test]
+    fn synthetic_stop_hook_feedback_takes_back_live_blocks_for_links_and_commit() {
+        for notice in [
+            vendetta_harness::native::LINKS_NOTICE,
+            vendetta_harness::native::COMMIT_NOTICE,
+        ] {
+            let (mut desk, _folder) = desk();
+            let mut live = Live::default();
+            let first = read_live(&mut desk, None, 10_000);
+            live.heard(&mut desk, &event("m1", json!({"type": "message_start"})));
+            live.heard(
+                &mut desk,
+                &event(
+                    "m1",
+                    json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                ),
+            );
+            live.heard(
+                &mut desk,
+                &event(
+                    "m1",
+                    json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Draft"}}),
+                ),
+            );
+            desk.host.serve_reads(Instant::now());
+            let answer = told(first);
+            let block = answer["blocks"][0]["block"].as_str().unwrap().to_owned();
+            let cursor = answer["cursor"].as_str().unwrap().to_owned();
+
+            let stored_read = read_live(&mut desk, Some(&cursor), 10_000);
+            live.heard(
+                &mut desk,
+                &json!({
+                    "type": "assistant",
+                    "parent_tool_use_id": null,
+                    "session_id": SESSION,
+                    "uuid": "uuid-draft",
+                    "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": "Draft"}]},
+                }),
+            );
+            desk.host.serve_reads(Instant::now());
+            let answer = told(stored_read);
+            assert_eq!(answer["blocks"][0]["source"], "uuid-draft/0");
+            let cursor = answer["cursor"].as_str().unwrap().to_owned();
+
+            let next = read_live(&mut desk, Some(&cursor), 10_000);
+            live.heard(
+                &mut desk,
+                &json!({
+                    "type": "user",
+                    "isSynthetic": true,
+                    "hook_feedback": {"event": "Stop"},
+                    "message": {
+                        "role": "user",
+                        "content": [{"type": "text", "text": format!("Stop hook feedback:\n[hook]: {notice} details")}]
+                    }
+                }),
+            );
+            desk.host.serve_reads(Instant::now());
+            let answer = told(next);
+            assert_eq!(answer["blocks"][0]["block"], block);
+            assert_eq!(answer["blocks"][0]["gone"], true);
+        }
     }
 }

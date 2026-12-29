@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use std::collections::HashSet;
 use std::ops::Range;
 use vendetta_app_wire::{Answered, ButtonRole, Question};
-use vendetta_kit::approval::{self, ApprovalCard};
+use vendetta_kit::approval::{self, AlwaysWords, ApprovalCard};
 use vendetta_kit::models::Message;
 use vendetta_kit::question;
 use vendetta_kit::rows::QuestionThread;
@@ -25,6 +25,8 @@ pub(crate) struct CardHit {
     /// The question its choices answer: another one makes it another card.
     pub asks: String,
     pub choices: Vec<Choice>,
+    /// Always allow on an open approval card, reached by its own key.
+    pub always: Option<AlwaysChoice>,
     /// The transcript's lines it is drawn on, its message's words included.
     pub lines: Range<usize>,
 }
@@ -36,7 +38,23 @@ impl CardHit {
             && self.topic == other.topic
             && self.asks == other.asks
             && self.choices == other.choices
+            && self.always == other.always
     }
+}
+
+/// Always allow on an approval card: its full call and the rules pressing it saves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AlwaysChoice {
+    pub call: ApprovalCard,
+    pub always: AlwaysWords,
+}
+
+/// Optional words asked before sending a plan's Reject or an approval's Deny.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WordsPrompt {
+    pub title: String,
+    pub prompt: String,
+    pub action: String,
 }
 
 /// One button: the `press` data and role it sends.
@@ -50,6 +68,8 @@ pub(crate) struct Choice {
     pub toggles: bool,
     /// What is asked before it is sent.
     pub first: Option<First>,
+    /// Optional words asked before sending (a plan's Reject, or Deny with `deny_words`).
+    pub words: Option<WordsPrompt>,
 }
 
 /// What pressing an approval's Allow asks first, over all of the request.
@@ -121,7 +141,12 @@ impl Card {
     }
 
     /// Buttons on one line each wrapped: `3 Submit`, the number a digit presses.
-    fn buttons(&mut self, numbered: &[(usize, String, bool, Option<ButtonRole>)]) {
+    /// `extra` stands after them as the quieter one, with its own key.
+    fn buttons(
+        &mut self,
+        numbered: &[(usize, String, bool, Option<ButtonRole>)],
+        extra: Option<(&str, &str)>,
+    ) {
         let mut spans = Vec::new();
         for (index, (number, label, primary, role)) in numbered.iter().enumerate() {
             if index > 0 {
@@ -137,6 +162,13 @@ impl Card {
                 style = dim();
             }
             spans.push(Span::styled(format!("[{label}]"), style));
+        }
+        if let Some((key, label)) = extra {
+            if !spans.is_empty() {
+                spans.push(Span::raw("   "));
+            }
+            spans.push(Span::styled(format!("{key} "), dim()));
+            spans.push(Span::styled(format!("[{label}]"), dim()));
         }
         let lines = wrap(&spans, self.inner(), Vec::new(), Vec::new());
         self.extend(lines);
@@ -178,6 +210,7 @@ pub(crate) fn question_card(
             role: None,
             toggles: page.multi,
             first: None,
+            words: None,
         });
         let number = if buttons {
             choices.len()
@@ -230,6 +263,7 @@ pub(crate) fn question_card(
                     role: role_name(action.role),
                     toggles: false,
                     first: None,
+                    words: None,
                 });
                 (
                     choices.len(),
@@ -239,7 +273,7 @@ pub(crate) fn question_card(
                 )
             })
             .collect();
-        card.buttons(&numbered);
+        card.buttons(&numbered, None);
     }
     card.note(approval::answerable_note(page.answerable.as_ref()).as_deref());
     let hit = (buttons && !choices.is_empty()).then(|| CardHit {
@@ -247,6 +281,7 @@ pub(crate) fn question_card(
         topic: message.topic.clone(),
         asks: page.prompt.clone(),
         choices,
+        always: None,
         lines: 0..0,
     });
     (card.lines, hit)
@@ -260,12 +295,13 @@ pub(crate) fn approval_card(
     message: &Message,
     opened: bool,
     buttons: bool,
+    always_key: Option<&str>,
     width: usize,
 ) -> (Vec<Line<'static>>, Option<CardHit>) {
     let Some(dialog) = &message.approval else {
         return (Vec::new(), None);
     };
-    let shown = approval::card(dialog);
+    let shown = approval::card(dialog, message.always.as_ref(), message.deny_words);
     let mut card = Card::new(PEACH, width);
     if shown.open {
         card.push(Line::from(vec![
@@ -277,8 +313,10 @@ pub(crate) fn approval_card(
         ]));
     } else {
         let (glyph, color) = match shown.outcome.as_deref() {
-            Some(outcome) if outcome.starts_with("Allowed") => ("✓", GREEN),
-            Some("Denied") => ("✗", RED),
+            Some(outcome) if outcome.starts_with("Allowed") || outcome == "Approved" => {
+                ("✓", GREEN)
+            }
+            Some("Denied" | "Rejected") => ("✗", RED),
             _ => ("⊘", crate::dialog::MUTED),
         };
         let mut summary = shown.tool.clone();
@@ -305,8 +343,9 @@ pub(crate) fn approval_card(
         card.note(shown.partial.as_ref().map(|partial| partial.note.as_str()));
     }
     let mut choices = Vec::new();
+    let mut always_choice = None;
     if shown.open && buttons {
-        let always = shown.partial.is_some() || (shown.folds() && !opened);
+        let always_first = shown.partial.is_some() || (shown.folds() && !opened);
         let pressed: Vec<_> = message.buttons.iter().flatten().collect();
         let primary = pressed
             .iter()
@@ -315,11 +354,32 @@ pub(crate) fn approval_card(
             .iter()
             .enumerate()
             .map(|(index, button)| {
-                let first = (!button.text.to_lowercase().contains("deny")).then(|| First {
+                let is_cancel = button.role == Some(ButtonRole::Cancel)
+                    || button.text.to_lowercase().contains("deny");
+                let first = (!is_cancel).then(|| First {
                     call: shown.clone(),
-                    always,
+                    always: always_first,
                 });
-                let more = if first.is_some() && always { "…" } else { "" };
+                let words = (shown.deny_words && is_cancel).then(|| {
+                    if shown.plan.is_some() {
+                        WordsPrompt {
+                            title: "Reject the plan".into(),
+                            prompt: "What should change? Optional.".into(),
+                            action: button.text.clone(),
+                        }
+                    } else {
+                        WordsPrompt {
+                            title: button.text.clone(),
+                            prompt: "Why? Optional.".into(),
+                            action: button.text.clone(),
+                        }
+                    }
+                });
+                let more = if first.is_some() && always_first {
+                    "…"
+                } else {
+                    ""
+                };
                 let label = format!("{}{more}", button.text);
                 choices.push(Choice {
                     label: label.clone(),
@@ -327,20 +387,33 @@ pub(crate) fn approval_card(
                     role: role_name(button.role),
                     toggles: false,
                     first,
+                    words,
                 });
                 let primary =
                     Some(index) == primary && button.role != Some(ButtonRole::Destructive);
                 (choices.len(), label, primary, button.role)
             })
             .collect();
-        card.buttons(&numbered);
+        let extra = shown.always.as_ref().and_then(|always| {
+            let key = always_key?;
+            always_choice = Some(AlwaysChoice {
+                call: shown.clone(),
+                always: always.clone(),
+            });
+            Some((key, format!("{}…", always.label)))
+        });
+        card.buttons(
+            &numbered,
+            extra.as_ref().map(|(key, label)| (*key, label.as_str())),
+        );
     }
     card.note(shown.note.as_deref());
-    let hit = (!choices.is_empty()).then(|| CardHit {
+    let hit = (!choices.is_empty() || always_choice.is_some()).then(|| CardHit {
         message: message.id.clone(),
         topic: message.topic.clone(),
         asks: message.text.clone(),
         choices,
+        always: always_choice,
         lines: 0..0,
     });
     (card.lines, hit)
@@ -499,17 +572,19 @@ pub(crate) fn choice_buttons(message: &Message, width: usize) -> (Vec<Line<'stat
                     role: role_name(button.role),
                     toggles: false,
                     first: None,
+                    words: None,
                 });
                 (choices.len(), button.text.clone(), false, button.role)
             })
             .collect();
-        card.buttons(&numbered);
+        card.buttons(&numbered, None);
     }
     let hit = CardHit {
         message: message.id.clone(),
         topic: message.topic.clone(),
         asks: message.text.clone(),
         choices,
+        always: None,
         lines: 0..0,
     };
     (card.lines, hit)
@@ -603,7 +678,7 @@ mod tests {
 
     #[test]
     fn an_open_approval_folds_a_long_edit() {
-        let (lines, hit) = approval_card(&approval(None), false, true, 40);
+        let (lines, hit) = approval_card(&approval(None), false, true, Some("Alt+A"), 40);
         let shown = text(&lines);
         assert_eq!(
             shown[..5],
@@ -634,7 +709,7 @@ mod tests {
         // All of it, whatever the card shows: 22 lines of the edit, its file by name and path, and why.
         assert_eq!(approvals::rows(&asked.call, true, 40).len(), 25);
         assert_eq!(folded[1], None);
-        let (opened, hit) = approval_card(&approval(None), true, true, 40);
+        let (opened, hit) = approval_card(&approval(None), true, true, Some("Alt+A"), 40);
         let shown = text(&opened);
         assert!(shown.contains(&"┃ + K".to_owned()));
         assert_eq!(shown.last().unwrap(), "┃ 1 [Allow]   2 [Deny]");
@@ -649,7 +724,7 @@ mod tests {
             "args": "cwd: /etc", "partial": true
         }))
         .unwrap();
-        let (lines, hit) = approval_card(&message, false, true, 46);
+        let (lines, hit) = approval_card(&message, false, true, Some("Alt+A"), 46);
         assert_eq!(
             text(&lines),
             [
@@ -677,13 +752,37 @@ mod tests {
 
     #[test]
     fn a_settled_approval_is_one_line() {
-        let (lines, hit) = approval_card(&approval(Some("denied")), false, true, 60);
+        let (lines, hit) = approval_card(&approval(Some("denied")), false, true, Some("Alt+A"), 60);
         assert_eq!(text(&lines), ["┃ ✗ Denied · Edit · main.rs ▸"]);
         assert!(hit.is_none());
         let mut subagents = approval(Some("denied"));
         subagents.approval.as_mut().unwrap().agent = Some("Review".into());
-        let (lines, _) = approval_card(&subagents, false, true, 60);
+        let (lines, _) = approval_card(&subagents, false, true, Some("Alt+A"), 60);
         assert_eq!(text(&lines), ["┃ ✗ Denied · Edit · main.rs · Review ▸"]);
+    }
+
+    #[test]
+    fn always_allow_and_deny_words_show_on_an_open_card() {
+        let msg = message(json!({
+            "id": "10", "topic": "t1", "from": "agent", "ts": 1, "kind": "text", "text": "Approve?", "format": "plain",
+            "buttons": [[{"text": "Allow once", "data": "a:y"}, {"text": "Deny", "data": "a:n", "role": "cancel"}]],
+            "approval": {"tool": "Bash", "code": "cargo test"},
+            "always": {"says": "Bash(cargo test) in this project, saved in .claude/settings.local.json", "data": "a:always"},
+            "deny_words": true,
+        }));
+        let (lines, hit) = approval_card(&msg, false, true, Some("Alt+a"), 60);
+        let shown = text(&lines);
+        assert_eq!(
+            shown.last().unwrap(),
+            "┃ 1 [Allow once]   2 [Deny]   Alt+a [Always allow…]"
+        );
+        let hit = hit.unwrap();
+        assert_eq!(hit.choices.len(), 2);
+        assert!(hit.choices[0].words.is_none());
+        assert!(hit.choices[1].words.is_some());
+        let always = hit.always.unwrap();
+        assert_eq!(always.always.data, "a:always");
+        assert!(always.always.says.contains(".claude/settings.local.json"));
     }
 
     #[test]

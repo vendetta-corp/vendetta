@@ -34,6 +34,21 @@ fn idle_close_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
 }
 
 #[test]
+fn idle_timeout_skips_manager_while_team_works() {
+    let (_directory, harness, mut router) = idle_fixture();
+    age_idle(&mut router);
+    harness.lock().agents[0]["team_working"] = json!(true);
+    router.check_idle_timeouts().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+    assert!(router.state.idle_observations.is_empty());
+    harness.lock().agents[0]["team_working"] = json!(false);
+    router.check_idle_timeouts().unwrap();
+    age_idle(&mut router);
+    router.check_idle_timeouts().unwrap();
+    assert_eq!(idle_close_calls(&harness).len(), 1);
+}
+
+#[test]
 fn idle_timeout_disabled_and_reenabled_start_a_full_observation_grace() {
     let (_directory, harness, mut router) = idle_fixture();
     age_idle(&mut router);

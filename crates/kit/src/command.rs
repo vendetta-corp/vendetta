@@ -513,7 +513,7 @@ fn approval_card(topic: &Topic, message: &Message, beside: bool) -> Option<Prior
         ),
         text,
         tool: Some(call.name).filter(|tool| !tool.is_empty()),
-        call: (!approval.plan).then(|| crate::approval::card(approval)),
+        call: (!approval.plan).then(|| crate::approval::card(approval, None, false)),
         code,
         allow: allow.map(|at| button(buttons[at])),
         deny: deny.map(|at| button(buttons[at])),

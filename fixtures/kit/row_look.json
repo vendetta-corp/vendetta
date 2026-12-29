@@ -584,6 +584,8 @@
       "args": null,
       "args_folded": null,
       "partial": null,
+      "always": null,
+      "deny_words": false,
       "kind": "terminal",
       "note": null,
       "open": true,

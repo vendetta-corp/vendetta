@@ -345,6 +345,37 @@ fn an_approval_that_offers_a_rule_is_allowed_for_good_and_refused_with_words() {
 }
 
 #[test]
+fn always_allow_is_refused_when_the_dialog_did_not_offer_one() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().approval_buttons = true;
+    router.tick().unwrap();
+    open_approval(&harness, &"a".repeat(32));
+    router.tick().unwrap();
+    let allow = button(&harness, "Allow once");
+    let always = allow.replace(":allow", ":always");
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    click(&harness, 1, destination.clone(), &always);
+    router.tick().unwrap();
+    assert!(approval_calls(&harness).is_empty());
+    assert!(
+        harness
+            .lock()
+            .callbacks
+            .iter()
+            .any(|(_, text)| text.contains("not offered")),
+        "{:?}",
+        harness.lock().callbacks
+    );
+    // The dialog stayed open and can still be answered normally.
+    click(&harness, 2, destination, &allow);
+    router.tick().unwrap();
+    let calls = approval_calls(&harness);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["allow"], true);
+    assert!(calls[0].get("always").is_none());
+}
+
+#[test]
 fn a_plan_that_changed_has_a_card_of_its_own_and_the_old_ones_answer_does_nothing() {
     let (_directory, harness, mut router) = fixture("idle");
     harness.lock().approval_buttons = true;

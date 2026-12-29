@@ -515,6 +515,12 @@ pub struct Message {
     /// A permission dialog, on the message holding its buttons.
     #[serde(default)]
     pub approval: Option<wire::Approval>,
+    /// The approval's Always allow, beside its buttons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<wire::AlwaysAllow>,
+    /// The approval's Deny takes the owner's words as its press's `value`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deny_words: bool,
     /// A request for a secret, on the message holding its buttons.
     #[serde(default)]
     pub secret: Option<wire::SecretCard>,
@@ -705,6 +711,8 @@ impl Message {
             question: message.question,
             answered: message.answered.map(answered),
             approval: message.approval,
+            always: message.always,
+            deny_words: message.deny_words,
             secret: message.secret,
             links: some_vec(message.links),
             same: some_vec(message.same),

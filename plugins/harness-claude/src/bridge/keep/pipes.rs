@@ -9,7 +9,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{ErrorKind, Read, Write},
     os::{
-        fd::AsRawFd,
+        fd::{AsRawFd, RawFd},
         unix::{ffi::OsStrExt, fs::OpenOptionsExt, net::UnixListener},
     },
     path::{Path, PathBuf},
@@ -170,8 +170,13 @@ impl Pipes {
         Ok(())
     }
 
-    /// Waits until Claude wrote, takes more, someone calls at `socket`, or `until`.
-    pub(super) fn wait(&self, socket: &UnixListener, until: Instant) -> Result<()> {
+    /// Waits until Claude wrote, takes more, someone calls at `socket`, `wake` is readable, or `until`.
+    pub(super) fn wait(
+        &self,
+        socket: &UnixListener,
+        wake: Option<RawFd>,
+        until: Instant,
+    ) -> Result<()> {
         let watch = |fd, events| libc::pollfd {
             fd,
             events,
@@ -181,6 +186,9 @@ impl Pipes {
             watch(self.output.as_raw_fd(), libc::POLLIN),
             watch(socket.as_raw_fd(), libc::POLLIN),
         ];
+        if let Some(fd) = wake {
+            watched.push(watch(fd, libc::POLLIN));
+        }
         if !self.unsent.is_empty() {
             watched.push(watch(self.input.as_raw_fd(), libc::POLLOUT));
         }

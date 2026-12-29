@@ -374,6 +374,10 @@ export interface Message {
   answered?: Answered;
   /** A permission dialog, on the message holding its buttons: the call it asks about, and how it ended. */
   approval?: Wire.Approval;
+  /** The approval's Always allow, beside its buttons. */
+  always?: Wire.AlwaysAllow;
+  /** The approval's Deny takes the owner's words as its press's `value`. */
+  denyWords?: boolean;
   /** A request for a secret, on the message holding its buttons: who asks, for what, the choices, and how it ended. */
   secret?: Wire.SecretCard;
   /** Resolved question menus shown as one, with the reply prompts and the owner's replies between them, in order. */

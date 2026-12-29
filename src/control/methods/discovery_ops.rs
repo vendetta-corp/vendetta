@@ -261,8 +261,19 @@ impl Control {
             return;
         };
         let (own, config) = (reading.usage, reading.config);
-        if let (Some(model), Some(running)) = (info.model.as_mut(), reading.running) {
-            running.complete(model);
+        if let Some(running) = reading.running {
+            match info.model.as_mut() {
+                Some(model) => running.complete(model),
+                None if agent.headless => {
+                    let mut model = vendetta_harness::usage::model(&running.model, None);
+                    model.effort = running.effort;
+                    info.model = Some(model);
+                }
+                None => {}
+            }
+        }
+        if let Some(context) = own.context {
+            info.context = Some(context);
         }
         if let (Some(session), Some(cost)) = (info.session.as_mut(), own.cost_usd) {
             session.cost_usd = Some(cost);

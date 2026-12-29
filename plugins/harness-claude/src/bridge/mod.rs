@@ -160,6 +160,8 @@ pub(super) struct Observed {
     pub(super) choice_ms: Option<i64>,
     /// When the compaction it was in began.
     pub(super) compacting_ms: Option<i64>,
+    /// The conversation's display name last reported in the record.
+    pub(super) title: Option<String>,
     /// When the helper that said so was last there.
     pub(super) heard: i64,
     pub(super) at: i64,
@@ -200,6 +202,7 @@ pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Op
                 permission_mode: record.hook.permission_mode.clone(),
                 choice_ms: record.hook.choice_ms,
                 compacting_ms: record.hook.compacting_ms,
+                title: record.hook.title.clone(),
                 heard: record.hook.heartbeat_ms,
                 at: record.hook.updated_ms,
             })

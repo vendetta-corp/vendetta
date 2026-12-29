@@ -741,6 +741,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
             readings: vec![crate::native::Usage {
                 limits: Vec::new(),
                 cost_usd: Some(1.5),
+                context: None,
             }],
         };
         assert_eq!(

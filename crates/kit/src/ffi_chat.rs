@@ -109,6 +109,8 @@ pub struct KitMessage {
     pub question: Option<String>,
     pub answered: Option<String>,
     pub approval: Option<String>,
+    pub always: Option<String>,
+    pub deny_words: bool,
     pub secret: Option<String>,
     pub links: Option<Vec<String>>,
     pub same: Option<Vec<String>>,
@@ -246,6 +248,8 @@ impl Pack {
         self.json(m.question.as_ref());
         self.json(m.answered.as_ref());
         self.json(m.approval.as_ref());
+        self.json(m.always.as_ref());
+        self.bool(m.deny_words);
         self.json(m.secret.as_ref());
         self.opt(m.links.as_ref(), |p, list| p.list(list, |p, s| p.str(s)));
         self.opt(m.same.as_ref(), |p, list| p.list(list, |p, s| p.str(s)));
@@ -1697,6 +1701,8 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         question: parsed(&m.question),
         answered: parsed(&m.answered),
         approval: parsed(&m.approval),
+        always: parsed(&m.always),
+        deny_words: m.deny_words,
         secret: parsed(&m.secret),
         alert: m.alert.as_deref().and_then(named),
         timer: m.timer.and_then(|t| {
@@ -1827,6 +1833,8 @@ mod tests {
             question: None,
             answered: None,
             approval: None,
+            always: None,
+            deny_words: false,
             secret: None,
             links: None,
             same: Some(vec!["1000000".into()]),

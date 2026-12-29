@@ -9,7 +9,7 @@ use ratatui::Frame;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::cell::Cell;
-use vendetta_kit::approval::{self, ApprovalCard};
+use vendetta_kit::approval::{self, AlwaysWords, ApprovalCard};
 use vendetta_kit::chat_row;
 use vendetta_protocol::relayed::Approval;
 
@@ -35,7 +35,7 @@ impl Request {
             id: open.id.clone(),
             line: chat_row::asks(&wire).filter(|_| whole),
             under: chat_row::request(&wire).filter(|_| whole),
-            call: approval::card(&wire),
+            call: approval::card(&wire, None, false),
             waiting: 1,
         }
     }
@@ -158,6 +158,8 @@ pub(crate) fn text(call: &ApprovalCard) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Said {
     Call(Box<ApprovalCard>),
+    /// Always allow: the call and the rules pressing it saves.
+    Always(Box<ApprovalCard>, AlwaysWords),
     /// A question, and what a yes applies: titles, each over its detail.
     Lines(String, Vec<(String, String)>),
 }
@@ -177,6 +179,10 @@ impl Reading {
         Reading::of(Said::Call(Box::new(call.clone())))
     }
 
+    pub fn always(call: &ApprovalCard, always: &AlwaysWords) -> Reading {
+        Reading::of(Said::Always(Box::new(call.clone()), always.clone()))
+    }
+
     pub fn lines(question: String, lines: Vec<(String, String)>) -> Reading {
         Reading::of(Said::Lines(question, lines))
     }
@@ -192,6 +198,7 @@ impl Reading {
     fn question(&self) -> String {
         match &self.said {
             Said::Lines(question, _) => dialog::one_line(question).into_owned(),
+            Said::Always(_, always) => always.confirm.clone(),
             Said::Call(call) => match &call.partial {
                 _ if call.plan.is_some() => "Approve this plan?".into(),
                 Some(partial) => partial.confirm.clone(),
@@ -221,6 +228,15 @@ impl Reading {
                         all.extend(plain(title, dim(), width));
                         all.extend(plain(detail, Style::default(), width));
                     }
+                }
+                Said::Always(call, always) => {
+                    if let Some(partial) = &call.partial {
+                        all.extend(plain(&partial.note, Style::default(), width));
+                        all.push(Line::default());
+                    }
+                    all.extend(plain(&always.says, Style::default(), width));
+                    all.push(Line::default());
+                    all.extend(rows(call, true, width));
                 }
                 Said::Call(call) => {
                     if let Some(partial) = &call.partial {

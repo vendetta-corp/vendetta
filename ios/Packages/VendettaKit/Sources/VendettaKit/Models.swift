@@ -712,6 +712,10 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// A permission dialog, on the message holding its buttons: the call
     /// it asks about, and how it ended.
     public var approval: WireApproval?
+    /// The approval's Always allow, beside its buttons.
+    public var always: WireAlwaysAllow?
+    /// The approval's Deny takes the owner's words as its press's `value`.
+    public var denyWords: Bool?
     /// A request for a secret, on the message holding its buttons: who asks,
     /// for what, the choices, and how it ended.
     public var secret: WireSecretCard? {
