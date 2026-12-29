@@ -890,7 +890,7 @@ impl Model {
             }
             (Pending::Rename(_) | Pending::Interrupt(_) | Pending::Queue(_), Ok(_))
             | (Pending::AfterTurn(..), Ok(_)) => {}
-            (Pending::AfterTurn(topic, text), Err((message, _))) => {
+            (Pending::AfterTurn(topic, text), Err((message, _, _))) => {
                 self.toast = Some((message, true));
                 self.returned.push((topic.clone(), text.clone()));
             }
