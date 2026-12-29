@@ -9,6 +9,29 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- A message you sent that waits, was refused or cancelled, or may not have arrived says so, instead of showing as accepted.
+- Send again on a message that may have arrived sends it as a new one, after a warning, instead of doing nothing.
+- A message put into another chat after its own was gone shows there, with Send again.
+- An agent tagged right after it started can be given a manager once its conversation has a name.
+- Claude Code: a session no longer stays "unknown" after its helper was ended while starting.
+- Usage: Antigravity's limits show in an app at the coordinator whichever of your linked computers is signed in, one card per login.
+- Chats come whole from the message log on every device. One whose earlier messages are missing says why, also when its computer is away.
+- Claude Code: agents use less CPU for each tool call when many Claudes are open. Needs Claude Code 2.1.336 or later.
+- agy installed with Homebrew is listed and gets its first message.
+- Each agent uses 2.5 MB less memory for its shared tools.
+- Auto can follow a rule of your own: `[plugins.places]` in `coordinator.toml` names the computer for each new agent.
+- New agent offers Auto: your computers take turns. Every project starts on Auto until you set its place again; set it for a project that must stay on one computer.
+- Claude agents use a little less of the processor while they write.
+- After a restart, a computer joined to a coordinator that can't be reached gives the messages that waited there after a minute instead of at once.
+- A message you write stays on the device until it is seen to have arrived: it goes again by itself after the app closed, the server restarted, or an answer was lost, and runs once. In the terminal it also outlives closing the chooser.
+- A message sent while the Master restarts, or behind one that waits for the agent, is kept over a restart of Vendetta.
+- A chat's last answer reaches the coordinator's copy within seconds of the end of the turn, also in a new chat.
+- A schedule for an existing chat no longer fails because another agent on the computer is busy, and a one-time schedule waits up to a minute for what passes by itself.
+- Telegram and Discord: a message you send while Vendetta restarts or crashes reaches its agent, once.
+- An app connected to one computer shows that computer's agents, projects, timers and approvals alone, and starts agents only there. Connected to the coordinator, it shows every computer's. Chats of other computers' agents that it had are hidden, not deleted.
+- `vendetta agent create --place auto` starts an agent on your computers in turn, as the coordinator picks.
+- The coordinator's copy of a Claude chat has its plan, and its project's memory once for all the project's chats.
+- A run asked for just after Vendetta starts is no longer refused as an unknown place.
 - A Claude chat whose folder was renamed or moved goes on with `vendetta agent resume KEY --cwd FOLDER`.
 - Starting an agent or cancelling an alert right after a computer connects waits for that computer, instead of being refused.
 - `claude -p` ends with its answer again, not up to a minute after it.
