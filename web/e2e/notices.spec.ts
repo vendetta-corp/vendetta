@@ -33,25 +33,6 @@ test("bell opens Notices with waiting decision, Resources tap, and no message bo
   // Waiting decision card on top, with its Confirm button.
   const waiting = notices.getByRole("region", { name: "Waiting on you" });
   await expect(waiting.getByTestId("secret-card")).toBeVisible();
-  if (process.env.NOTICES_SHOTS) {
-    await page.emulateMedia({ colorScheme: "light" });
-    await page.evaluate(() => {
-      document.documentElement.dataset.theme = "light";
-      document.documentElement.style.colorScheme = "light";
-    });
-    await page.screenshot({ path: "../target/pictures/web-notices-light.png" });
-    await page.emulateMedia({ colorScheme: "dark" });
-    await page.evaluate(() => {
-      document.documentElement.dataset.theme = "dark";
-      document.documentElement.style.colorScheme = "dark";
-    });
-    await page.screenshot({ path: "../target/pictures/web-notices-dark.png" });
-    await page.emulateMedia({ colorScheme: "light" });
-    await page.evaluate(() => {
-      delete document.documentElement.dataset.theme;
-      document.documentElement.style.colorScheme = "";
-    });
-  }
   const confirm = waiting.getByRole("button", { name: "Confirm" });
   await expect(confirm).toBeEnabled({ timeout: 3000 });
   await confirm.click();
