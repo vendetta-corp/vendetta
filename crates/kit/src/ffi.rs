@@ -740,3 +740,11 @@ pub fn placement_of_chat(places: String, chat: crate::placement::KitChatPlace) -
     let places: Vec<vendetta_app_wire::ProjectPlace> = serde_json::from_str(&places).ok()?;
     crate::placement::place_of_chat(&places, &chat)
 }
+
+/// How many UTF-8 bytes of the unshown `tail` of a reply being written to
+/// reveal now, given `dt_ms` since the last advance and whether the reply is
+/// `finishing` (`pace::advance_tail`). Always on a grapheme boundary.
+#[uniffi::export]
+pub fn pace_advance(tail: String, dt_ms: f64, finishing: bool) -> u32 {
+    crate::pace::advance_tail(&tail, dt_ms, finishing) as u32
+}

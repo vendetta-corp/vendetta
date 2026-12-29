@@ -32791,6 +32791,20 @@ public func overviewWhen(ms: Int64, nowMs: Int64, offsetMs: Int64, nowOffsetMs: 
 })
 }
 /**
+ * How many UTF-8 bytes of the unshown `tail` of a reply being written to
+ * reveal now, given `dt_ms` since the last advance and whether the reply is
+ * `finishing` (`pace::advance_tail`). Always on a grapheme boundary.
+ */
+public func paceAdvance(tail: String, dtMs: Double, finishing: Bool) -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_pace_advance(
+        FfiConverterString.lower(tail),
+        FfiConverterDouble.lower(dtMs),
+        FfiConverterBool.lower(finishing),$0
+    )
+})
+}
+/**
  * [`link_name`].
  */
 public func pageLinkName(href: String) -> String?  {
@@ -34895,6 +34909,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_overview_when() != 8842) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_pace_advance() != 56800) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_page_link_name() != 46390) {

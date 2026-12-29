@@ -977,3 +977,12 @@ pub fn list_read_all(json: &str) -> Vec<String> {
     let everyone: Vec<&str> = input.everyone.iter().map(String::as_str).collect();
     crate::chat_list::read_all(&input.list, &everyone)
 }
+
+/// How many UTF-16 code units of the unshown `tail` of a reply being written
+/// to reveal now, given `dt_ms` since the last advance and whether the reply
+/// is `finishing` (`pace::advance_tail`). Always on a grapheme boundary.
+#[wasm_bindgen(js_name = paceAdvance)]
+pub fn pace_advance(tail: &str, dt_ms: f64, finishing: bool) -> u32 {
+    let bytes = crate::pace::advance_tail(tail, dt_ms, finishing);
+    tail[..bytes].encode_utf16().count() as u32
+}
