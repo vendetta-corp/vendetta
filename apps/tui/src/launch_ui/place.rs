@@ -93,6 +93,7 @@ impl Dialog {
         } else {
             ""
         };
+        let headless = self.form().headless.is_some_and(|c| c.headless);
         if self.manager {
             let members = match self.members.len() {
                 0 => String::new(),
@@ -102,8 +103,14 @@ impl Dialog {
             let brief =
                 "then sends it its brief: the manager instructions, its team, and your request";
             return match place {
+                Some(place) if headless => format!(
+                    "Starts {provider} headless in {place} as a manager{members}{shown}, {brief}. {confirm} confirms."
+                ),
                 Some(place) => format!(
                     "Starts {provider} in {place} as a manager{members}{shown}, {brief}. {confirm} confirms."
+                ),
+                None if headless => format!(
+                    "Starts {provider} headless (without a terminal) as a manager{members}, {brief}. {confirm} confirms."
                 ),
                 None => format!(
                     "Starts {provider} in the project's Agents window as a manager{members}, {brief}. {confirm} confirms."
@@ -115,7 +122,6 @@ impl Dialog {
         } else {
             ""
         };
-        let headless = self.form().headless.is_some_and(|c| c.headless);
         match place {
             Some(place) if headless => {
                 format!("Starts {provider} headless in {place}{shown}{first}. {confirm} confirms.")

@@ -10,7 +10,7 @@ apps, and the Master all use the same launcher, unless you ask for a
   the `[harnesses] default` provider: an omp or Claude profile, a model and effort
   (←/→ cycles the provider's suggestions, or type any), the
   [place](projects.md#starting-an-agent) it runs, and — when the chosen harness on the
-  chosen computer supports it, outside a manager or sandbox — **Regular** (in a terminal
+  chosen computer supports it, outside a sandbox — **Regular** (in a terminal
   you can open) or **Headless** (without a terminal, lighter, and all in the apps; the
   web and iPhone apps offer the same choice). Codex, omp, Claude Code, OpenCode,
   and Antigravity can be launched.

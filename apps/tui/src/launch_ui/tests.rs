@@ -2283,13 +2283,41 @@ fn headless_choice_renders_follows_default_and_sends_placement_only_when_changed
     assert_eq!(args["placement"], "tmux");
     assert_eq!(args["terminal"], "kitty");
 
-    // Hidden for Codex, manager, and window launches.
+    // Shown for managers too (with review fitting headless, and members/team untouched); hidden for Codex and window launches.
+    dialog.manager = true;
+    dialog.members = vec![Member {
+        key: "k1".into(),
+        name: "Worker".into(),
+    }];
+    dialog.team_model = "opus".into();
+    assert!(dialog.inputs().contains(&Input::Headless));
+    dialog.field = dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Headless)
+        .unwrap();
+    press(&mut dialog, KeyCode::Right);
+    let args = dialog.arguments().unwrap();
+    assert_eq!(args["manager"], true);
+    assert_eq!(args["placement"], "headless");
+    assert_eq!(args["members"], serde_json::json!(["k1"]));
+    assert_eq!(
+        args["team"],
+        serde_json::json!({"claude": {"model": "opus"}})
+    );
+    assert!(args.get("terminal").is_none(), "{args}");
+    let review = dialog.review("Claude", "Enter");
+    assert!(
+        review.contains("headless") && review.contains("as a manager"),
+        "{review}"
+    );
+    dialog.manager = false;
+    dialog.members.clear();
+    dialog.team_model.clear();
+
     dialog.provider = "codex".into();
     assert!(!dialog.inputs().contains(&Input::Headless));
     dialog.provider = "claude".into();
-    dialog.manager = true;
-    assert!(!dialog.inputs().contains(&Input::Headless));
-    dialog.manager = false;
     dialog.window = true;
     assert!(!dialog.inputs().contains(&Input::Headless));
 

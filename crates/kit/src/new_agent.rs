@@ -502,7 +502,6 @@ pub fn new_agent(
     }
     let team = launch::kept_pick(&ask.team, same, &ids, efforts);
     let headless = if project.is_none()
-        || ask.manager
         || ask.master
         || sandbox
         || project.and_then(shared_by).is_some()
@@ -1096,7 +1095,35 @@ mod tests {
         );
         assert_eq!(create(&form)["placement"], "tmux");
 
-        // Not offered with no project yet, for Codex, manager, Master, sandbox, or older worker.
+        // Managers also get the choice, without touching their team model/effort.
+        let manager_form = new_agent(
+            &NewAgentAsk {
+                manager: true,
+                headless: Some(true),
+                team: KitLaunchPick {
+                    model: Some("opus".into()),
+                    effort: Some("high".into()),
+                },
+                ..base.clone()
+            },
+            Some(&fixture.options),
+            &fixture.harnesses,
+        );
+        assert_eq!(
+            manager_form.headless,
+            Some(KitHeadless {
+                headless: true,
+                note: HEADLESS_NOTE.into(),
+            })
+        );
+        let manager_create = create(&manager_form);
+        assert_eq!(manager_create["placement"], "headless");
+        assert_eq!(
+            manager_create["team"],
+            json!({"claude": {"model": "opus", "effort": "high"}})
+        );
+
+        // Not offered with no project yet, for Codex, Master, sandbox, or older worker.
         for (label, ask) in [
             (
                 "no project",
@@ -1111,14 +1138,6 @@ mod tests {
                 "codex",
                 NewAgentAsk {
                     provider: "codex".into(),
-                    headless: Some(true),
-                    ..base.clone()
-                },
-            ),
-            (
-                "manager",
-                NewAgentAsk {
-                    manager: true,
                     headless: Some(true),
                     ..base.clone()
                 },
