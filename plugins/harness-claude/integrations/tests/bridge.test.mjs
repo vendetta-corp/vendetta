@@ -5037,9 +5037,9 @@ async function coveredTurn(turnId = 'turn') {
 }
 
 // Pumps a turn.step whose request ends only when `answer` settles; its stream
-// says why the model stopped unless it was `cut`. As Claude does, what a hook that
-// returned nothing left unread of the stream beneath is read on, its result the step's.
-// `seen.passed` counts the pieces that went through the hook.
+// says why the model stopped unless it was `cut`. Every step must return a
+// result: Claude treats a streaming hook that returns nothing without reading
+// `next(e)` to its end as a wrong shape. `seen.passed` counts the pieces yielded.
 function step(harness, answer, e = {}, seen = { passed: 0 }) {
   const beneath = (async function* () {
     yield { kind: 'engine', ref: 1 };
@@ -5049,12 +5049,15 @@ function step(harness, answer, e = {}, seen = { passed: 0 }) {
   })();
   const stream = harness.invoke('turn.step', { turnId: 'turn', index: 0, model: 'm', messageCount: 1, ...e }, () => beneath);
   return (async () => {
-    for (;;) { const { done, value } = await stream.next(); if (!done) seen.passed++; else if (value) return value; else break; }
-    for (;;) { const { done, value } = await beneath.next(); if (done) return value; }
+    for (;;) {
+      const { done, value } = await stream.next();
+      if (!done) seen.passed++;
+      else { assert.notEqual(value, undefined, 'turn.step returned no result'); return value; }
+    }
   })();
 }
 
-test('the pieces of a reply pass the Mod by, read only while an approval waits', async () => {
+test('turn.step forwards every piece and returns the result even when neither an approval nor a reader waits', async () => {
   const turn = await approvedTurn();
   try {
     const pieces = async () => {
@@ -5062,11 +5065,11 @@ test('the pieces of a reply pass the Mod by, read only while an approval waits',
       assert.deepEqual(await step(turn.harness, Promise.resolve({ stopReason: 'tool_use' }), {}, seen), { stopReason: 'tool_use' });
       return seen.passed;
     };
-    assert.equal(await pieces(), 0);
+    assert.equal(await pieces(), 2);
     await turn.asks('first', 'make release');
     assert.equal(await pieces(), 2);
     assert.equal(await turn.repeat('again', 'make release'), 'allow');
-    assert.equal(await pieces(), 0);
+    assert.equal(await pieces(), 2);
   } finally { await turn.harness.close(); }
 });
 
@@ -5596,17 +5599,26 @@ test('with nobody reading along nothing is read or sent; who comes back gets the
 
   // In the session itself, by the helper's word with a poll's answer.
   const harness = await nativeHookHarness();
+  const piece = LiveReply.prototype.piece;
+  let read = 0;
+  LiveReply.prototype.piece = function (value) { read++; return piece.call(this, value); };
   try {
-    const passes = async () => { const seen = { passed: 0 }; await step(harness, Promise.resolve({ stopReason: 'end_turn' }), {}, seen); return seen.passed; };
+    const readCount = async () => {
+      read = 0;
+      const seen = { passed: 0 };
+      assert.deepEqual(await step(harness, Promise.resolve({ stopReason: 'end_turn' }), {}, seen), { stopReason: 'end_turn' });
+      assert.equal(seen.passed, 2);
+      return read;
+    };
     const asked = async count => { while (harness.polls.length < count) await settle(); };
     assert.equal(harness.states.at(-1).live, true);
-    assert.equal(await passes(), 0);
+    assert.equal(await readCount(), 0);
     await asked(1);
     harness.answer({ command: null, again: true, live: true });
     await asked(2);
-    assert.equal(await passes(), 2);
+    assert.equal(await readCount(), 2);
     harness.answer({ command: null, again: true });
     await asked(3);
-    assert.equal(await passes(), 0);
-  } finally { await harness.close(); }
+    assert.equal(await readCount(), 0);
+  } finally { LiveReply.prototype.piece = piece; await harness.close(); }
 });
