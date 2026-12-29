@@ -53,7 +53,7 @@ def main():
 
         stand_in(manager=True)
         port = waiting.free_port()
-        done = setup('--listen', f'127.0.0.1:{port}', '--public-url', 'https://fleet.example.ts.net/',
+        done = setup('--no-worker', '--listen', f'127.0.0.1:{port}', '--public-url', 'https://fleet.example.ts.net/',
                      '--master-worker', 'desk')
         assert done.returncode == 0, done
         text = config.read_text()
@@ -66,12 +66,14 @@ def main():
         ], log.read_text()
         said = done.stdout
         assert 'vendetta coordinator invite' in said and \
-            'vendetta coordinator join https://fleet.example.ts.net CODE' in said, said
-        print('PASS setup writes listen, public_url, and master_worker, places the unit, and enables and restarts it')
+            'vendetta coordinator join https://fleet.example.ts.net CODE' in said and \
+            'vendetta coordinator worker' in said, said
+        print('PASS setup --no-worker writes listen, public_url, and master_worker, places the unit, and enables and restarts it')
 
         # The config it wrote runs a coordinator, as the unit would.
+        coord_log = temp / 'coordinator.log'
         coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(env),
-                                       stdout=open(temp / 'coordinator.log', 'ab'), stderr=subprocess.STDOUT)
+                                       stdout=open(coord_log, 'ab'), stderr=subprocess.STDOUT)
         stack.callback(lambda: (coordinator.terminate(), coordinator.wait(timeout=30)))
         assert Coordinator(env, 'setup-test').call('list_workers') == {'workers': []}
         def listening():
@@ -83,10 +85,10 @@ def main():
         # An existing config stays without --force.
         unit.write_text(unit.read_text() + '# kept\n')
         log.write_text('')
-        refused = setup('--master-worker', 'other')
+        refused = setup('--no-worker', '--master-worker', 'other')
         assert refused.returncode != 0 and '--force' in refused.stderr, refused
         assert config.read_text() == text and log.read_text() == '', 'a refused setup changed something'
-        forced = setup('--force', '--listen', f'127.0.0.1:{port}')
+        forced = setup('--no-worker', '--force', '--listen', f'127.0.0.1:{port}')
         assert forced.returncode == 0, forced
         replaced = config.read_text()
         assert 'master_worker' not in replaced and 'public_url' not in replaced, replaced

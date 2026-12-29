@@ -51,8 +51,9 @@ use vendetta_base::settings::coordinator::endpoint;
 pub enum Command {
     /// Run the coordinator: its control socket, and the workers' link on `listen`.
     Run,
-    /// Write a minimal coordinator.toml, then enable and start the coordinator's
-    /// service (systemd user unit, or launchd agent).
+    /// Write a minimal coordinator.toml, enable and start the coordinator's
+    /// service (systemd user unit, or launchd agent), and join and start this
+    /// computer's worker unless `--no-worker` is given.
     Setup {
         /// Where workers dial: a loopback address.
         #[arg(long, default_value = "127.0.0.1:8760")]
@@ -66,7 +67,13 @@ pub enum Command {
         /// Replace an existing coordinator.toml.
         #[arg(long)]
         force: bool,
+        /// Leave this computer's worker unconfigured and unjoined.
+        #[arg(long)]
+        no_worker: bool,
     },
+    /// Set up, join over loopback, and start this computer's worker with this
+    /// coordinator, with no invite code to type. Safe to run twice.
+    Worker,
     /// Make a single-use code a worker joins with, for 10 minutes.
     Invite {
         /// The joining worker's name; else the name it gives.
@@ -143,17 +150,9 @@ pub enum Command {
 pub fn command(command: Command) -> Result<()> {
     match command {
         Command::Run => serve::run(),
-        Command::Setup {
-            listen,
-            public_url,
-            master_worker,
-            force,
-        } => setup::command(setup::Setup {
-            listen,
-            public_url,
-            master_worker,
-            force,
-        }),
+        Command::Setup { .. } | Command::Worker => {
+            unreachable!("main runs setup and worker")
+        }
         Command::Invite { name } => enroll::invite_command(name),
         Command::Remove { name } => enroll::remove_command(&name),
         Command::Workers { json } => enroll::workers_command(json),
@@ -166,6 +165,69 @@ pub fn command(command: Command) -> Result<()> {
         Command::Devices => plugins::devices(),
         Command::Revoke { id } => plugins::revoke(&id),
     }
+}
+
+/// The id of the worker enrolled on the coordinator's own computer, if any.
+/// Reads this computer's `enrollment.json` only when its stamp changes, and
+/// matches its id and token digest against `registry`.
+pub fn local_worker(registry: &registry::Registry) -> Option<String> {
+    type Stamp = (u64, u64, i64, i64);
+    struct Cached {
+        path: PathBuf,
+        stamp: Option<Stamp>,
+        enrollment: Option<(String, String)>,
+    }
+    vendetta_instance::instance_local! {
+        static CACHE: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
+    }
+    let path = vendetta_base::enrollment::directory().join("enrollment.json");
+    let stamp = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(&path)
+                .ok()
+                .map(|m| (m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::metadata(&path).ok().and_then(|m| {
+                let t = m
+                    .modified()
+                    .ok()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?;
+                Some((0, m.len(), t.as_secs() as i64, t.subsec_nanos() as i64))
+            })
+        }
+    };
+    let pair = {
+        let mut cache = CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = cache.as_ref()
+            && cached.path == path
+            && cached.stamp == stamp
+        {
+            cached.enrollment.clone()
+        } else {
+            let enrollment = stamp.and_then(|_| {
+                let bytes = std::fs::read(&path).ok()?;
+                let enrolled: vendetta_base::enrollment::Enrollment =
+                    serde_json::from_slice(&bytes).ok()?;
+                let token_sha256 = digest(&enrolled.token);
+                Some((enrolled.worker_id, token_sha256))
+            });
+            *cache = Some(Cached {
+                path,
+                stamp,
+                enrollment: enrollment.clone(),
+            });
+            enrollment
+        }
+    };
+    let (id, token_sha256) = pair?;
+    registry.has_active_token(&id, &token_sha256).then_some(id)
 }
 
 /// The coordinator's state: `$XDG_STATE_HOME/vendetta-coordinator`.
@@ -289,10 +351,20 @@ mod tests {
             let config = Config::parse(&format!("[plugins.places]\n{good}\n")).unwrap();
             assert!(plugins::plugins(&config).is_ok(), "{good}");
         }
-        for bad in [
-            "[master]\nenabled = true\n",
+        // Any other plugin is accepted for the worker on the coordinator's
+        // computer, and left out of the coordinator's own plugins.
+        for worker_plugin in [
             "[plugins.telegram]\nenabled = true\n",
             "[plugins.tailscale]\nenabled = true\n",
+            "[plugins.speech]\n",
+        ] {
+            let config = Config::parse(worker_plugin).unwrap();
+            assert!(config.coordinator_plugins().is_empty(), "{worker_plugin}");
+            assert_eq!(config.worker_plugins().len(), 1, "{worker_plugin}");
+            assert!(plugins::plugins(&config).is_ok(), "{worker_plugin}");
+        }
+        for bad in [
+            "[master]\nenabled = true\n",
             "[coordinator]\nlisten = \"0.0.0.0:8760\"\n",
             "[coordinator]\nupdates = \"never\"\n",
             "[coordinator]\nother = 1\n",

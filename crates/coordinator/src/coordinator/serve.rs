@@ -259,6 +259,7 @@ pub fn serve() -> Result<()> {
             Box::new(move |event| subscribers.publish(event))
         },
     )?);
+    let coordinator_plugins = config.coordinator_plugins();
     let coordinator = Arc::new(Coordinator {
         router: super::route::Router::new(registry.clone()),
         registry,
@@ -281,8 +282,8 @@ pub fn serve() -> Result<()> {
             config.coordinator.master_worker.clone(),
         ),
         supervision: vendetta_plugins::Supervision::default(),
-        references: vendetta_secrets::policy::coordinator_references(&config.plugins),
-        commands: vendetta_secrets::policy::coordinator_commands(&config.plugins),
+        references: vendetta_secrets::policy::coordinator_references(&coordinator_plugins),
+        commands: vendetta_secrets::policy::coordinator_commands(&coordinator_plugins),
         shared: super::shared::Stores::open(&state)?,
         installs: Arc::new(super::installs::Installs::open(
             state.join("installs.json"),
@@ -303,10 +304,10 @@ pub fn serve() -> Result<()> {
         app_waits: Default::default(),
         app_marks: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
-        proxies: super::proxies::offered(&config.plugins),
+        proxies: super::proxies::offered(&coordinator_plugins),
         proxy_targets: Default::default(),
-        app_url: super::app_url(&config.plugins),
-        web_address: super::web_address(&config.plugins),
+        app_url: super::app_url(&coordinator_plugins),
+        web_address: super::web_address(&coordinator_plugins),
         settings: super::settings::SharedSettings::new(
             super::config_path(),
             config.shared.clone(),
@@ -460,6 +461,7 @@ pub fn serve() -> Result<()> {
         socket_path.display()
     );
     let heartbeat = vendetta_protocol_rt::Heartbeat::new("Coordinator", Duration::from_secs(60));
+    let mut warned_missing_worker = false;
     loop {
         heartbeat.beat();
         if let Some(signal) = stopping() {
@@ -475,6 +477,16 @@ pub fn serve() -> Result<()> {
         }
         coordinator.master.refresh();
         coordinator.settings.refresh();
+        let needs_local_worker = coordinator.settings.has_enabled_worker_plugins()
+            && super::local_worker(&coordinator.registry).is_none();
+        if needs_local_worker && !warned_missing_worker {
+            eprintln!(
+                "Coordinator: coordinator.toml has plugins for this computer's worker, but no worker on this computer is joined: run `vendetta coordinator worker`"
+            );
+            warned_missing_worker = true;
+        } else if !needs_local_worker {
+            warned_missing_worker = false;
+        }
         if coordinator.router.quieted() {
             coordinator
                 .subscribers

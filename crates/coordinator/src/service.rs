@@ -24,6 +24,71 @@ const WEB: Service = Service {
     plist: include_str!("../../../integrations/dev.vendetta.web.plist"),
 };
 
+const NOTIFY_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>dev.vendetta.notify</string>
+    <key>ProgramArguments</key>
+    <array><string>@VENDETTA@</string><string>notify</string><string>run</string></array>
+    <key>EnvironmentVariables</key>
+    <dict><key>PATH</key><string>@PATH@</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>5</integer>
+    <key>ExitTimeOut</key><integer>35</integer>
+    <key>AbandonProcessGroup</key><true/>
+</dict>
+</plist>
+"#;
+
+const SCHEDULE_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>dev.vendetta.schedule</string>
+    <key>ProgramArguments</key>
+    <array><string>@VENDETTA@</string><string>schedule</string><string>run</string></array>
+    <key>EnvironmentVariables</key>
+    <dict><key>PATH</key><string>@PATH@</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>5</integer>
+    <key>ExitTimeOut</key><integer>35</integer>
+    <key>AbandonProcessGroup</key><true/>
+</dict>
+</plist>
+"#;
+
+const NOTIFY: Service = Service {
+    program: "vendetta",
+    unit: "vendetta-notify.service",
+    unit_text: include_str!("../../../integrations/vendetta-notify.service"),
+    label: "dev.vendetta.notify",
+    plist: NOTIFY_PLIST,
+};
+
+const SCHEDULE: Service = Service {
+    program: "vendetta",
+    unit: "vendetta-schedule.service",
+    unit_text: include_str!("../../../integrations/vendetta-schedule.service"),
+    label: "dev.vendetta.schedule",
+    plist: SCHEDULE_PLIST,
+};
+
+/// Enables and starts this computer's worker services (`vendetta-notify` and
+/// `vendetta-schedule`); `None` without a user service manager.
+pub fn start_worker_services() -> Result<Option<Vec<String>>> {
+    let mut started = Vec::new();
+    for service in [&NOTIFY, &SCHEDULE] {
+        match service.start()? {
+            Some(line) => started.push(line),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(started))
+}
+
 /// `vendetta web setup`.
 pub fn web_setup() -> Result<()> {
     let program = crate::update::layout::Layout::new()?.bin.join(WEB.program);
@@ -87,6 +152,9 @@ impl Service {
 
     /// Enables and (re)starts the service; `None` without a user service manager.
     pub(crate) fn start(&self) -> Result<Option<String>> {
+        if vendetta_instance::var("VENDETTA_TEST_NO_SERVICE").is_ok() {
+            return Ok(None);
+        }
         if cfg!(target_os = "macos") {
             return self.launchd().map(Some);
         }
