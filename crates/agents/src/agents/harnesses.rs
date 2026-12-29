@@ -745,6 +745,15 @@ pub fn team_choice(
     }
 }
 
+/// Whether `[harnesses.PROVIDER]` defaults new launches of `provider` to headless
+/// (without a terminal).
+pub fn default_headless(provider: &str) -> bool {
+    settings()
+        .harnesses
+        .get(provider)
+        .is_some_and(|harness| harness.headless)
+}
+
 /// The launchable provider `name` names, or the configured default.
 pub fn launchable(name: Option<&str>) -> Result<vendetta_protocol::ProviderId> {
     let Some(name) = name else {

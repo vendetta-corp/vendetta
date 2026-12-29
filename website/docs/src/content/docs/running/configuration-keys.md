@@ -1,7 +1,7 @@
 ---
 title: "Configuration keys"
 description: "Every key each config file takes, with its default."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -35,6 +35,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[harnesses.NAME]` | table |  | some | One harness, by id: the program, arguments, environment, models, and logins this host launches it with. |
 | `[harnesses.NAME] args` | list of string |  | yes | Launch arguments, after the harness's own ([Launch arguments](/using/agents/#launch-arguments)). |
 | `[harnesses.NAME] command` | list of string |  |  | The argv that starts the harness, in place of its own. |
+| `[harnesses.NAME] headless` | boolean |  |  | Start new agents of this harness headless (without a terminal) by default when no placement is named; refused on harnesses that cannot run headless. |
 | `[harnesses.NAME] login` | string |  | yes | The login a new agent starts on when its create names none (`claude`, `codex`, `google`, `native`); its source is `logins`'. Unset: the first its harness runs on. |
 | `[harnesses.NAME] models` | list of string |  | yes | Models the pickers offer; any other may be typed. |
 | `[harnesses.NAME.env.NAME]` | string |  | yes | Environment for the launched process only. |
@@ -564,6 +565,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[workflows.NAME.params.NAME]` | boolean or integer or string |  | yes | The owner's values for the workflow's params. |
 | `[workflows.NAME.team]` | table |  | yes | Over the workflow's `[team]`, key by key. |
 | `[workflows.NAME.team] harness` | string |  | yes | The harness a manager's new agents run on, by id. |
+| `[workflows.NAME.team] headless` | boolean |  | yes | Whether a manager's new agents start headless (without a terminal) or regular (in a terminal) by default. |
 | `[workflows.NAME.team.NAME]` | table |  | yes | A launch's model and effort; one left out takes the harness's own default. |
 | `[workflows.NAME.team.NAME] effort` | string |  | yes | The reasoning effort, as the harness names it (`medium`). |
 | `[workflows.NAME.team.NAME] model` | string |  | yes | The model, as the harness names it (`opus`). |

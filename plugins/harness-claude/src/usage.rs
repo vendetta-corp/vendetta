@@ -62,6 +62,21 @@ pub enum Switch {
     Effort(Option<String>),
 }
 
+/// [`Switch`] of what a command answered, without the tag it is recorded in.
+pub fn switch_said(said: &str) -> Option<Switch> {
+    switch(&format!("<local-command-stdout>{said}"))
+}
+
+/// What a command answered, as a session records it: a Claude without a terminal as a line of the
+/// system.
+fn output(record: &Value) -> Option<&str> {
+    match record["type"].as_str()? {
+        "user" => record["message"]["content"].as_str(),
+        "system" if record["subtype"] == "local_command" => record["content"].as_str(),
+        _ => None,
+    }
+}
+
 fn switch(output: &str) -> Option<Switch> {
     if let Some(rest) = output.strip_prefix(EFFORT_SET) {
         let level = rest.split([' ', '<', ':']).next().unwrap_or_default();
@@ -135,9 +150,8 @@ pub fn compacted_since(transcript: &Path, session_id: &str, since: i64) -> bool 
 pub fn switches(transcript: &Path, session_id: &str, from: u64, since: i64) -> (Vec<Switch>, u64) {
     let mut found = (Vec::new(), from);
     recent(transcript, session_id, from, since, |record, end| {
-        if record["type"] == "user"
-            && record["isSidechain"] == false
-            && let Some(switch) = record["message"]["content"].as_str().and_then(switch)
+        if record["isSidechain"] == false
+            && let Some(switch) = output(record).and_then(switch)
         {
             found.0.push(switch);
             found.1 = end;
@@ -169,6 +183,7 @@ impl UsageRecords for Usage {
             // How much is left is known with the next response: the size Claude records here
             // leaves out what goes with every request.
             Some("system") if compacted(record) => self.context = None,
+            Some("system") if record["isSidechain"] == false => self.command(record),
             Some("api-request")
                 if record["querySource"]
                     .as_str()
@@ -323,7 +338,7 @@ impl Usage {
     /// response. `/model` names no effort, and Claude may change it with the model:
     /// a live session's comes from its Mod.
     fn command(&mut self, record: &Value) {
-        let Some(switch) = record["message"]["content"].as_str().and_then(switch) else {
+        let Some(switch) = output(record).and_then(switch) else {
             return;
         };
         match switch {
@@ -661,6 +676,24 @@ fn plan_name(kind: &str, tier: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As a Claude without a terminal records them.
+    #[test]
+    fn a_switch_recorded_as_a_line_of_the_system_counts() {
+        let mut usage = Usage::default();
+        for said in [
+            "Set model to `Opus 5.6` for this session only",
+            "Set effort level to high (this session only)",
+        ] {
+            assert!(switch_said(said).is_some());
+            let record = serde_json::json!({"type": "system", "subtype": "local_command", "sessionId": "s",
+                "isSidechain": false, "content": format!("<local-command-stdout>{said}</local-command-stdout>")});
+            usage.observe(&record, "s");
+        }
+        assert_eq!(usage.switched.as_deref(), Some("Opus 5.6"));
+        assert_eq!(usage.effort.as_deref(), Some("high"));
+        assert!(switch_said("Unknown option: silly").is_none());
+    }
 
     #[test]
     fn limits_merge_by_window_keeping_the_newer_reading_but_for_rounding() {

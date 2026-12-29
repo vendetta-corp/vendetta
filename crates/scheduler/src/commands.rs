@@ -96,6 +96,12 @@ pub struct ScheduleArgs {
     /// place on, when it has none yet.
     #[arg(long = "host", value_name = "HOST", requires = "project_id")]
     pub on_host: Option<String>,
+    /// Start a new agent headless (without a terminal), for a harness that can.
+    #[arg(long, conflicts_with_all = ["session_id", "regular"])]
+    pub headless: bool,
+    /// Start a new agent regular (in a terminal), overriding any headless default.
+    #[arg(long, conflicts_with_all = ["session_id", "headless"])]
+    pub regular: bool,
 }
 
 impl From<vendetta_protocol::rpc::schedules::ScheduleConfig> for ScheduleArgs {
@@ -119,6 +125,8 @@ impl From<vendetta_protocol::rpc::schedules::ScheduleConfig> for ScheduleArgs {
             place: config.place,
             subdir: config.subdir,
             on_host: config.on_host,
+            headless: config.headless == Some(true),
+            regular: config.headless == Some(false),
         }
     }
 }
@@ -370,7 +378,15 @@ pub(crate) fn request_at(
                         place,
                         subdir,
                         on_host,
+                        headless,
+                        regular,
                     } = args;
+                    let headless = match (headless, regular) {
+                        (true, false) => Some(true),
+                        (false, true) => Some(false),
+                        (false, false) => None,
+                        (true, true) => bail!("Choose --headless or --regular, not both"),
+                    };
                     // A conversation to reuse from implies reusing.
                     let from = reuse_from
                         .as_deref()
@@ -478,6 +494,7 @@ pub(crate) fn request_at(
                         guard: None,
                         source: None,
                         plugin: None,
+                        headless,
                         placement,
                     };
                     validate_new(agents, &schedule)?;
@@ -504,6 +521,7 @@ pub(crate) fn request_at(
                                     && previous.schedule.reuse == schedule.reuse
                                     && previous.schedule.cwd == schedule.cwd
                                     && previous.schedule.tmux_session == schedule.tmux_session
+                                    && previous.schedule.headless == schedule.headless
                                     && previous.schedule.placement == schedule.placement),
                             "Reconcile and enable --acknowledge-uncertain before changing an uncertain schedule target; only timing and prompt may be edited"
                         );

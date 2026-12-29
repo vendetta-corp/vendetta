@@ -44,6 +44,7 @@ pub(super) struct RawAgent {
     pub(super) provider: Option<String>,
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
+    pub(super) headless: Option<bool>,
     pub(super) cwd: Option<String>,
     pub(super) brief: Option<String>,
     pub(super) manager: Option<RawManager>,
@@ -75,6 +76,7 @@ pub(super) struct RawSchedule {
     /// With `agent`: the turn a run starts alerts nobody unless flagged.
     #[serde(default)]
     pub(super) quiet: bool,
+    pub(super) headless: Option<bool>,
     pub(super) prompt: String,
 }
 
@@ -99,6 +101,7 @@ pub(in crate::projects) struct Agent {
     pub(in crate::projects) provider: vendetta_protocol::ProviderId,
     pub(in crate::projects) model: Option<String>,
     pub(in crate::projects) effort: Option<String>,
+    pub(in crate::projects) headless: Option<bool>,
     pub(in crate::projects) cwd: String,
     pub(in crate::projects) brief: Option<String>,
     pub(in crate::projects) manager: bool,
@@ -179,6 +182,7 @@ impl Agent {
             managed_by: self.managed_by.clone(),
             idle_stop: self.idle_stop,
             role: self.role.clone(),
+            headless: self.headless,
         }
     }
 }
@@ -424,6 +428,12 @@ pub(super) fn check_raw(
         };
         vendetta_agents::agents::harnesses::arguments(&provider, &choice)
             .with_context(|| what.clone())?;
+        if agent.headless == Some(true) {
+            ensure!(
+                vendetta_agents::agents::harness::capabilities(&provider).headless,
+                "{what}.headless: {provider} agents can't run without a terminal"
+            );
+        }
         let (manager, managed_by) = match &agent.manager {
             None | Some(RawManager::Is(false)) => (false, None),
             Some(RawManager::Is(true)) => (true, None),
@@ -442,6 +452,7 @@ pub(super) fn check_raw(
             provider,
             model: agent.model.clone(),
             effort: agent.effort.clone(),
+            headless: agent.headless,
             cwd: inside(folder, agent.cwd.as_deref(), &what)?,
             brief: agent.brief.clone(),
             manager,
@@ -472,6 +483,11 @@ pub(super) fn check_raw(
     let named: BTreeSet<String> = agents.iter().filter_map(|a| a.managed_by.clone()).collect();
     for agent in &mut agents {
         agent.manager |= named.contains(&agent.id);
+        ensure!(
+            !(agent.headless == Some(true) && agent.manager),
+            "agents.{}.headless: a manager can't run without a terminal yet",
+            agent.id
+        );
     }
     let parent: HashMap<String, Option<String>> = agents
         .iter()
@@ -534,8 +550,9 @@ pub(super) fn check_raw(
                     schedule.provider.is_none()
                         && schedule.cwd.is_none()
                         && !schedule.new
-                        && !schedule.reuse,
-                    "{what}: a schedule for a declared agent takes its provider and folder; leave out provider, cwd, new, and reuse"
+                        && !schedule.reuse
+                        && schedule.headless.is_none(),
+                    "{what}: a schedule for a declared agent takes its provider and folder; leave out provider, cwd, new, reuse, and headless"
                 );
                 (agent.provider.clone(), agent.cwd.clone(), false)
             }
@@ -551,6 +568,12 @@ pub(super) fn check_raw(
                         .with_context(|| format!("{what}: unsupported provider {name:?}"))?,
                     None => vendetta_agents::agents::harnesses::default_provider()?,
                 };
+                if schedule.headless == Some(true) {
+                    ensure!(
+                        vendetta_agents::agents::harness::capabilities(&provider).headless,
+                        "{what}.headless: {provider} agents can't run without a terminal"
+                    );
+                }
                 (
                     provider,
                     inside(folder, schedule.cwd.as_deref(), &what)?,
@@ -587,6 +610,7 @@ pub(super) fn check_raw(
                 quiet: schedule.quiet,
             }),
             plugin: None,
+            headless: schedule.headless,
             placement: None,
         };
         vendetta_scheduler::validate(&record).with_context(|| what.clone())?;

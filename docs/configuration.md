@@ -190,6 +190,7 @@ coordinator ([Shared settings](coordinator.md#shared-settings)).
 | `[harnesses.NAME]` | table |  | One harness, by id: the program, arguments, environment, models, and logins this host launches it with. |
 | `[harnesses.NAME] args` | list of string |  | Launch arguments, after the harness's own ([Launch arguments](agents.md#launch-arguments)). |
 | `[harnesses.NAME] command` | list of string |  | The argv that starts the harness, in place of its own. |
+| `[harnesses.NAME] headless` | boolean |  | Start new agents of this harness headless (without a terminal) by default when no placement is named; refused on harnesses that cannot run headless. |
 | `[harnesses.NAME] login` | string |  | The login a new agent starts on when its create names none (`claude`, `codex`, `google`, `native`); its source is `logins`'. Unset: the first its harness runs on. |
 | `[harnesses.NAME] models` | list of string |  | Models the pickers offer; any other may be typed. |
 | `[harnesses.NAME.env.NAME]` | string |  | Environment for the launched process only. |
@@ -204,6 +205,7 @@ default = "claude"
 
 [harnesses.claude]
 command = ["claude"]
+# headless = true   # start new Claude agents headless (without a terminal) by default; regular (in a terminal) otherwise
 
 [workflows.default.team]
 claude = { model = "opus", effort = "medium" }   # what a manager's agents run on

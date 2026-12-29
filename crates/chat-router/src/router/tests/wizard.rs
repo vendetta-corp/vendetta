@@ -58,7 +58,7 @@ fn session_wizard_offers_the_workers_providers_and_binds_one_without_profiles() 
         .clone();
     assert_eq!(created["provider"], "codex");
     assert!(created.get("session_profile").is_none());
-    assert!(created.get("placement").is_none());
+    assert_eq!(created["placement"], "tmux");
     let mut observed = agent("idle");
     for (key, value) in [
         ("id", "codex-agent"),
@@ -177,7 +177,7 @@ fn session_picker_offers_a_new_chat_then_chats_first_never_the_masters_folder() 
         .unwrap()
         .1
         .clone();
-    assert_eq!(created, json!({"provider":"codex"}));
+    assert_eq!(created, json!({"provider": "codex", "placement": "tmux"}));
 }
 
 #[test]
