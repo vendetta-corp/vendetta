@@ -42,6 +42,8 @@ pub(super) struct Host {
     /// Who reads the reply as it is written.
     pub(super) reads: super::reads::Reads,
     pub(super) reads_along: bool,
+    /// Whether the Mod was told that someone reads along.
+    pub(super) reads_told: bool,
     pub(super) hook: PathBuf,
     pub(super) hook_inode: Option<(u64, u64)>,
     /// The record last written, its heartbeat left out, and when: a poll that
@@ -126,6 +128,7 @@ impl Host {
             observed,
             reads: super::reads::Reads::new(super::nonce()?),
             reads_along: false,
+            reads_told: false,
         })
     }
     pub(super) fn fresh(&self) -> bool {
@@ -194,12 +197,12 @@ impl Host {
     }
     /// Whether the Mod still has to hear that someone reads along, or no longer does.
     fn untold(&self) -> bool {
-        self.reads.told != self.reads_along
+        self.reads_told != self.reads_along
             && self.snapshot.as_ref().is_some_and(|snapshot| snapshot.live)
     }
     /// A poll's answer, which also says whether someone reads the reply along.
     fn poll_answer(&mut self, command: Option<Value>) -> Value {
-        self.reads.told = self.reads_along;
+        self.reads_told = self.reads_along;
         let mut answer = json!({"v":1,"command":command});
         if self.reads_along {
             answer["live"] = json!(true);
