@@ -73,6 +73,8 @@ final class LogReader {
     @ObservationIgnored private var open: [LogKey: (view: LogView, screens: Int)] = [:]
     /// The app's chats on screen, drawn from the log or not, with how many screens show each.
     @ObservationIgnored private var followed: [String: Int] = [:]
+    /// The chat `live_text` last asked this connection for.
+    @ObservationIgnored private var liveTextSent: String?
     @ObservationIgnored private var listing = 0
     @ObservationIgnored private var again: (at: Date, task: Task<Void, Never>)?
     @ObservationIgnored private var unsaved = false
@@ -168,6 +170,24 @@ final class LogReader {
             view.running = chat?.state == .running
             draw(view)
         }
+        syncLiveText()
+    }
+
+    /// Sends `live_text` when which logged chat this active app shows changed on this connection.
+    func syncLiveText() {
+        guard let app else { return }
+        var topic: String?
+        if app.isOnline && app.foreground {
+            if case .topic(let current?) = app.current, followed[current] != nil, app.chat.topics[current]?.log != nil {
+                topic = current
+            } else {
+                topic = followed.keys.first { app.chat.topics[$0]?.log != nil }
+            }
+        }
+        guard topic != liveTextSent else { return }
+        guard let frame = app.chat.liveTextFrame(topic) else { return }
+        liveTextSent = topic
+        app.send(frame)
     }
 
     /// The reader came to the top of an open chat's messages.
@@ -193,11 +213,18 @@ final class LogReader {
 
     /// The app connected, or no longer is.
     func linkChanged() {
-        if isOnline { ask { $0.connected() } } else { ask { $0.disconnected() } }
+        liveTextSent = nil
+        if isOnline {
+            ask { $0.connected() }
+            syncLiveText()
+        } else {
+            app?.chat.unlinked()
+            ask { $0.disconnected() }
+        }
         relist()
         for (view, _) in open.values {
             view.loadingOlder = false
-            draw(view, rows: false)
+            draw(view, rows: !isOnline && view.topic != nil)
         }
     }
 

@@ -90,6 +90,8 @@ impl ChatView {
             ),
             None => self.draw_chat(frame, area, icons, now_ms()),
         }
+        self.model.sync_live_text(!self.transcript_area.is_empty());
+        self.flush();
         self.draw_reader(frame, area);
     }
 
@@ -215,6 +217,8 @@ impl ChatView {
             );
             help::draw_help(frame, area, &self.keys, &pages, &mut self.help_scroll);
         }
+        self.model.sync_live_text(!self.transcript_area.is_empty());
+        self.flush();
         self.draw_reader(frame, area);
     }
 
@@ -737,7 +741,16 @@ impl ChatView {
             view.graphics = self.images.enabled();
             view.images = self.images.blobs();
             let running = options.running;
-            let built = transcript::drawn(messages, &rows, &lines, &view, area.width, now, running);
+            let built = transcript::drawn_cached(
+                messages,
+                &rows,
+                &lines,
+                &view,
+                area.width,
+                now,
+                running,
+                &mut self.prefix,
+            );
             self.keep_line(&topic.id, held, &built);
             let wanted = built.wanted.clone();
             self.drawn = Some(Drawn {

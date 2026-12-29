@@ -67,6 +67,8 @@ impl ChatView {
     pub(crate) fn off_screen(&mut self) {
         self.transcript_area = ratatui::prelude::Rect::default();
         self.model.log.seen = false;
+        self.model.sync_live_text(false);
+        self.flush();
     }
 
     /// Whether the owner sees the open chat: drawn in the last frame, and

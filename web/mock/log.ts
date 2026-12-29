@@ -189,6 +189,11 @@ export function logRoute(url: URL): Response | undefined {
     tell(ANA);
     return new Response("ok");
   }
+  if (url.pathname === "/log/text") {
+    const frame = url.searchParams.get("frame")!;
+    for (const ws of sockets) out(ws, frame);
+    return new Response("ok");
+  }
   const computer = computers.find((c) => c.worker === url.searchParams.get("worker") || c.chats.has(of));
   if (!computer) return new Response("no such computer or chat", { status: 404 });
   switch (url.pathname) {

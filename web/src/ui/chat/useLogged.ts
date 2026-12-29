@@ -23,13 +23,14 @@ export function useLogged(topic?: string): Logged | undefined {
   const chat = useApp((s) => s.logOf(topic)?.chat ?? "");
   const view = useApp((s) => (isLogged ? s.log.view(worker, chat) : undefined));
   const live = useApp((s) => (isLogged && topic ? s.state.messages[topic] : undefined));
+  const unlinked = useApp((s) => (isLogged ? s.liveTextRev : 0));
   const running = useApp((s) => isLogged && !!topic && s.state.topics[topic]?.state === "running");
   const [due, setDue] = useState(0);
   useEffect(() => (isLogged ? store.log.show(worker, chat) : undefined), [isLogged, worker, chat]);
   const drawn = useMemo(
     () => (view && topic ? store.log.drawLive(topic) : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view, topic, live, running, due],
+    [view, topic, live, unlinked, running, due],
   );
   // What never got its row goes, though nothing comes to say so.
   useEffect(() => {

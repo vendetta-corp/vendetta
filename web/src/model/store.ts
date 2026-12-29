@@ -431,6 +431,12 @@ export class AppStore {
   /** @internal */ idle = false;
   /** @internal */ idleTimer?: ReturnType<typeof setTimeout>;
   /** @internal */ presenceTimer?: ReturnType<typeof setInterval>;
+  /** The chat whose live reply text this tab wants while visible. @internal */
+  liveTextTopic?: string;
+  /** The chat `live_text` last asked this connection for. @internal */
+  liveTextSent?: string;
+  /** Bumped as the link drops so an open logged chat drops written blocks at once. @internal */
+  liveTextRev = 0;
   /** @internal */ pendingPush?: { target: webPush.PushTarget; from: string };
   /** @internal */ jumpSeq = 0;
   /** @internal */ focusMemo?: { view: chat.ChatState; topic?: string; project?: string; focus: { ids: ReadonlySet<string>; key: string } };
@@ -503,6 +509,7 @@ export class AppStore {
     this.noteVisit();
     const updatePresence = () => this.setForeground(this.computeForeground());
     document.addEventListener("visibilitychange", updatePresence);
+    document.addEventListener("visibilitychange", () => this.syncLiveText());
     let hiddenAt = 0;
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {

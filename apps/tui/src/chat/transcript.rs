@@ -167,137 +167,86 @@ pub(crate) fn transcript(
     drawn(messages, &rows, &[], view, width, now_ms, options.running)
 }
 
-/// `rows` of `messages` drawn, with the message log's `quiet` lines between them.
-pub(crate) fn drawn(
-    messages: &[Message],
+/// Cached rendered prefix of the non-writing rows before a reply being written,
+/// so growing live text only lays out the writing block and working line.
+#[derive(Clone)]
+pub(crate) struct Prefix {
+    key: u64,
+    lines: Vec<Line<'static>>,
+    spans: Vec<(String, Range<usize>)>,
+    cards: Vec<CardHit>,
+    changes_at: Option<i64>,
+    wanted: Vec<String>,
+    links: Vec<LinkHit>,
+    last_day: Option<i64>,
+    previous_id: Option<String>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many non-writing rows `drawn_cached` laid out; tests assert growing live text adds 0.
+    pub(crate) static LAID_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn prefix_key(
     rows: &ChatRows,
+    split: usize,
     quiet: &[LogLine],
     view: &TranscriptView,
     width: u16,
-    now_ms: i64,
-    running: bool,
-) -> Transcript {
-    let mut under: HashMap<Option<&str>, Vec<&LogLine>> = HashMap::new();
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    width.hash(&mut h);
+    view.cap.hash(&mut h);
+    view.selected.hash(&mut h);
+    view.shared.hash(&mut h);
+    view.read_only.hash(&mut h);
+    view.agent.hash(&mut h);
+    view.graphics.hash(&mut h);
+    view.unfolded.len().hash(&mut h);
+    for id in &view.unfolded {
+        id.hash(&mut h);
+    }
+    view.tool_details.len().hash(&mut h);
+    view.images.len().hash(&mut h);
+    rows.earlier.hash(&mut h);
+    rows.interrupted.len().hash(&mut h);
+    quiet.len().hash(&mut h);
     for line in quiet {
-        under.entry(line.after.as_deref()).or_default().push(line);
+        line.id.hash(&mut h);
+        line.after.hash(&mut h);
     }
-    take_links();
-    let room = usize::from(width).saturating_sub(2 * GUTTER).max(16);
-    let inner = match view.cap {
-        0 => room,
-        cap => room.min(cap),
-    };
-    let margin = (room - inner) / 2;
-    let mut out = Drawing {
-        view,
-        rows,
-        all: messages,
-        width: inner,
-        now_ms,
-        lines: Vec::new(),
-        spans: Vec::new(),
-        cards: Vec::new(),
-        wanted: Vec::new(),
-        headed: false,
-        changes_at: None,
-    };
-    let places = approval::group_places(
-        &rows
-            .shown
-            .iter()
-            .map(|m| m.approval.is_some() && !m.is_own())
-            .collect::<Vec<_>>(),
-    );
-    if rows.earlier {
-        out.lines.push(Line::styled("↑ Earlier messages", dim()));
+    split.hash(&mut h);
+    for row in &rows.rows[..split] {
+        row.id.hash(&mut h);
+        for &at in &row.messages {
+            let m = &rows.shown[at];
+            m.id.hash(&mut h);
+            m.ts.hash(&mut h);
+            m.rev.hash(&mut h);
+            m.text.len().hash(&mut h);
+            m.text.hash(&mut h);
+            m.unlogged.hash(&mut h);
+            m.interrupted.hash(&mut h);
+        }
     }
-    out.quiet(under.get(&None));
-    // The row before's message, while it can head a run; the day it ended.
-    let mut previous: Option<&Message> = None;
-    let mut last_day: Option<i64> = None;
-    for row in &rows.rows {
-        let joined = matches!(
-            places[row.messages[0]],
-            GroupPlace::Middle | GroupPlace::Last
-        );
-        let first = &rows.shown[row.messages[0]];
-        let new_day = last_day.is_none_or(|last| last != day(first.ts));
-        last_day = row.messages.last().map(|&at| day(rows.shown[at].ts));
-        if new_day {
-            if !out.lines.is_empty() {
-                out.lines.push(Line::default());
-            }
-            out.lines.push(day_divider(first.ts, out.width));
-        }
-        if !out.lines.is_empty() && !joined {
-            out.lines.push(Line::default());
-        }
-        // A run of one sender's messages names it once, as the apps head it.
-        let continues = previous.is_some_and(|p| rows::same_run(p, first, day));
-        previous = row.messages.last().map(|&at| &rows.shown[at]);
-        let start = out.lines.len();
-        out.headed = !joined && !continues;
-        let row_spanned = out.message(&rows.shown[row.messages[0]]);
-        out.headed = false;
-        // One mark a row, as the apps draw it.
-        if row
-            .messages
-            .iter()
-            .any(|&at| rows.interrupted.contains(&rows.shown[at].id))
-        {
-            out.lines.push(Line::styled("■ Interrupted", dim()));
-        }
-        if (row.messages.iter()).any(|&at| rows.shown[at].unlogged) {
-            out.lines
-                .push(Line::styled("Not in the message log", dim()));
-        }
-        if !row_spanned {
-            out.spans.push((row.id.clone(), start..out.lines.len()));
-        }
-        out.quiet(under.get(&Some(row.id.as_str())));
-    }
-    if running || view.compacting_ms.is_some() {
-        let since = view.compacting_ms.unwrap_or_else(|| {
-            models::turn_start(
-                messages,
-                view.turn_started_ms,
-                view.seen_running_ms.unwrap_or(now_ms),
-            )
-        });
-        let at = match view.compacting_ms {
-            Some(_) => vendetta_kit::chat_row::COMPACTING,
-            None => "Working",
-        };
-        let elapsed = models::elapsed_text((now_ms - since) as f64 / 1000.0);
-        out.ticks(next_second(since, now_ms));
-        if !out.lines.is_empty() {
-            out.lines.push(Line::default());
-        }
-        out.lines.push(Line::from(vec![
-            Span::styled("● ", Style::default().fg(YELLOW)),
-            Span::styled(format!("{at} · {elapsed}"), dim()),
-        ]));
-    }
-    let Drawing {
-        lines,
-        spans,
-        cards,
-        changes_at,
-        wanted,
-        ..
-    } = out;
-    let selected = view
-        .selected
-        .as_ref()
-        .and_then(|id| spans.iter().find(|(span, _)| span == id))
-        .map(|(_, range)| range.clone());
-    let urls: Vec<std::sync::Arc<str>> = take_links().into_iter().map(Into::into).collect();
-    let mut links = Vec::new();
-    let lines = lines
-        .into_iter()
+    h.finish()
+}
+
+fn finalize_lines(
+    raw: Vec<Line<'static>>,
+    offset: usize,
+    margin: usize,
+    selected: Option<&Range<usize>>,
+    urls: &[std::sync::Arc<str>],
+    links: &mut Vec<LinkHit>,
+) -> Vec<Line<'static>> {
+    raw.into_iter()
         .enumerate()
-        .map(|(at, line)| {
-            let gutter = if selected.as_ref().is_some_and(|range| range.contains(&at)) {
+        .map(|(i, line)| {
+            let at = offset + i;
+            let gutter = if selected.is_some_and(|range| range.contains(&at)) {
                 Span::styled("▌ ", Style::default().fg(BLUE))
             } else {
                 Span::raw("  ")
@@ -310,7 +259,6 @@ pub(crate) fn drawn(
                     span.style = plain;
                     if let Some(url) = urls.get(id) {
                         match links.last_mut() {
-                            // One link's words in a row are one hit.
                             Some(LinkHit {
                                 line,
                                 columns,
@@ -331,14 +279,224 @@ pub(crate) fn drawn(
             }
             Line::from(spans).style(line.style)
         })
-        .collect();
+        .collect()
+}
+
+/// `rows` of `messages` drawn, with the message log's `quiet` lines between them.
+pub(crate) fn drawn(
+    messages: &[Message],
+    rows: &ChatRows,
+    quiet: &[LogLine],
+    view: &TranscriptView,
+    width: u16,
+    now_ms: i64,
+    running: bool,
+) -> Transcript {
+    let mut none = None;
+    drawn_cached(
+        messages, rows, quiet, view, width, now_ms, running, &mut none,
+    )
+}
+
+/// `rows` of `messages` drawn, reusing `cache` for the non-writing rows above a reply being written.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drawn_cached(
+    messages: &[Message],
+    rows: &ChatRows,
+    quiet: &[LogLine],
+    view: &TranscriptView,
+    width: u16,
+    now_ms: i64,
+    running: bool,
+    cache: &mut Option<Prefix>,
+) -> Transcript {
+    let split = rows
+        .rows
+        .iter()
+        .position(|r| rows.shown[r.messages[0]].writing);
+    let room = usize::from(width).saturating_sub(2 * GUTTER).max(16);
+    let inner = match view.cap {
+        0 => room,
+        cap => room.min(cap),
+    };
+    let margin = (room - inner) / 2;
+    let mut under: HashMap<Option<&str>, Vec<&LogLine>> = HashMap::new();
+    for line in quiet {
+        under.entry(line.after.as_deref()).or_default().push(line);
+    }
+    let prefix_end = split.unwrap_or(rows.rows.len());
+    let key = split.map(|s| prefix_key(rows, s, quiet, view, width));
+    let hit = key.and_then(|k| cache.as_ref().filter(|p| p.key == k).cloned());
+
+    let mut prefix = match hit {
+        Some(hit) => hit,
+        None => {
+            take_links();
+            let mut out = Drawing {
+                view,
+                rows,
+                all: messages,
+                width: inner,
+                now_ms,
+                lines: Vec::new(),
+                spans: Vec::new(),
+                cards: Vec::new(),
+                wanted: Vec::new(),
+                headed: false,
+                changes_at: None,
+            };
+            let places = approval::group_places(
+                &rows
+                    .shown
+                    .iter()
+                    .map(|m| m.approval.is_some() && !m.is_own())
+                    .collect::<Vec<_>>(),
+            );
+            if rows.earlier {
+                out.lines.push(Line::styled("↑ Earlier messages", dim()));
+            }
+            out.quiet(under.get(&None));
+            let mut previous: Option<&Message> = None;
+            let mut last_day: Option<i64> = None;
+            for row in &rows.rows[..prefix_end] {
+                #[cfg(test)]
+                LAID_OUT.with(|n| n.set(n.get() + 1));
+                let joined = matches!(
+                    places[row.messages[0]],
+                    GroupPlace::Middle | GroupPlace::Last
+                );
+                let first = &rows.shown[row.messages[0]];
+                let new_day = last_day.is_none_or(|last| last != day(first.ts));
+                last_day = row.messages.last().map(|&at| day(rows.shown[at].ts));
+                if new_day {
+                    if !out.lines.is_empty() {
+                        out.lines.push(Line::default());
+                    }
+                    out.lines.push(day_divider(first.ts, out.width));
+                }
+                if !out.lines.is_empty() && !joined {
+                    out.lines.push(Line::default());
+                }
+                let continues = previous.is_some_and(|p| rows::same_run(p, first, day));
+                previous = row.messages.last().map(|&at| &rows.shown[at]);
+                let start = out.lines.len();
+                out.headed = !joined && !continues;
+                let row_spanned = out.message(first);
+                out.headed = false;
+                if row
+                    .messages
+                    .iter()
+                    .any(|&at| rows.interrupted.contains(&rows.shown[at].id))
+                {
+                    out.lines.push(Line::styled("■ Interrupted", dim()));
+                }
+                if (row.messages.iter()).any(|&at| rows.shown[at].unlogged) {
+                    out.lines
+                        .push(Line::styled("Not in the message log", dim()));
+                }
+                if !row_spanned && !first.writing {
+                    out.spans.push((row.id.clone(), start..out.lines.len()));
+                }
+                out.quiet(under.get(&Some(row.id.as_str())));
+            }
+            let selected = view
+                .selected
+                .as_ref()
+                .and_then(|id| out.spans.iter().find(|(span, _)| span == id))
+                .map(|(_, range)| range.clone());
+            let urls: Vec<std::sync::Arc<str>> = take_links().into_iter().map(Into::into).collect();
+            let mut links = Vec::new();
+            let lines = finalize_lines(out.lines, 0, margin, selected.as_ref(), &urls, &mut links);
+            let built = Prefix {
+                key: key.unwrap_or(0),
+                lines,
+                spans: out.spans,
+                cards: out.cards,
+                changes_at: out.changes_at,
+                wanted: out.wanted,
+                links,
+                last_day,
+                previous_id: previous.map(|m| m.id.clone()),
+            };
+            *cache = key.map(|_| built.clone());
+            built
+        }
+    };
+
+    // Draw trailing writing rows (if any) and the Working / Compacting line.
+    take_links();
+    let mut out = Drawing {
+        view,
+        rows,
+        all: messages,
+        width: inner,
+        now_ms,
+        lines: Vec::new(),
+        spans: Vec::new(),
+        cards: Vec::new(),
+        wanted: Vec::new(),
+        headed: false,
+        changes_at: prefix.changes_at,
+    };
+    let mut previous = prefix
+        .previous_id
+        .as_deref()
+        .and_then(|id| rows.shown.iter().find(|m| m.id == id));
+    let mut last_day = prefix.last_day;
+    let has_prefix = !prefix.lines.is_empty();
+    for row in &rows.rows[prefix_end..] {
+        let first = &rows.shown[row.messages[0]];
+        let new_day = last_day.is_none_or(|last| last != day(first.ts));
+        last_day = row.messages.last().map(|&at| day(rows.shown[at].ts));
+        if new_day {
+            if has_prefix || !out.lines.is_empty() {
+                out.lines.push(Line::default());
+            }
+            out.lines.push(day_divider(first.ts, out.width));
+        }
+        if has_prefix || !out.lines.is_empty() {
+            out.lines.push(Line::default());
+        }
+        let continues = previous.is_some_and(|p| rows::same_run(p, first, day));
+        previous = row.messages.last().map(|&at| &rows.shown[at]);
+        out.headed = !continues;
+        out.message(first);
+        out.headed = false;
+        out.quiet(under.get(&Some(row.id.as_str())));
+    }
+    if running || view.compacting_ms.is_some() {
+        let since = view.compacting_ms.unwrap_or_else(|| {
+            models::turn_start(
+                messages,
+                view.turn_started_ms,
+                view.seen_running_ms.unwrap_or(now_ms),
+            )
+        });
+        let at = match view.compacting_ms {
+            Some(_) => vendetta_kit::chat_row::COMPACTING,
+            None => "Working",
+        };
+        let elapsed = models::elapsed_text((now_ms - since) as f64 / 1000.0);
+        out.ticks(next_second(since, now_ms));
+        if has_prefix || !out.lines.is_empty() {
+            out.lines.push(Line::default());
+        }
+        out.lines.push(Line::from(vec![
+            Span::styled("● ", Style::default().fg(YELLOW)),
+            Span::styled(format!("{at} · {elapsed}"), dim()),
+        ]));
+    }
+    let urls: Vec<std::sync::Arc<str>> = take_links().into_iter().map(Into::into).collect();
+    let offset = prefix.lines.len();
+    let tail = finalize_lines(out.lines, offset, margin, None, &urls, &mut prefix.links);
+    prefix.lines.extend(tail);
     Transcript {
-        lines,
-        spans,
-        cards,
-        changes_at,
-        wanted,
-        links,
+        lines: prefix.lines,
+        spans: prefix.spans,
+        cards: prefix.cards,
+        changes_at: out.changes_at,
+        wanted: prefix.wanted,
+        links: prefix.links,
     }
 }
 

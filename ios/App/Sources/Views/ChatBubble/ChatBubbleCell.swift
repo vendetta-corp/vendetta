@@ -492,7 +492,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
     func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard let row else { return nil }
+        guard let row, !row.message.writing else { return nil }
         let message = row.message
         if let held = link(at: location), held.link.url.scheme != "vendetta-chat" {
             let url = held.link.url

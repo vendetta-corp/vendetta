@@ -578,3 +578,125 @@ fn a_live_chat_costs() {
         }
     }
 }
+
+#[test]
+fn live_text_asks_draws_reuses_prefix_and_clears_on_unlink() {
+    use super::super::transcript::LAID_OUT;
+    let mut first = snapshot(true, 0);
+    first["features"]["live_text"] = json!(true);
+    first["topics"][1]["state"] = json!("running");
+    let mut server = server();
+    let mut view = chats(&[first]);
+    view.open_chat("t1");
+    draw(&mut view);
+    server.serve(&mut view);
+    draw(&mut view);
+
+    // Asking: sent live_text {topic: "t1"} once drawn.
+    assert_eq!(
+        frames(&view, "live_text").last().copied(),
+        Some(&json!({"type": "live_text", "topic": "t1"}))
+    );
+
+    // Off-screen stops asking; back on-screen asks again.
+    view.off_screen();
+    assert_eq!(
+        frames(&view, "live_text").last().copied(),
+        Some(&json!({"type": "live_text"}))
+    );
+    draw(&mut view);
+    assert_eq!(
+        frames(&view, "live_text").last().copied(),
+        Some(&json!({"type": "live_text", "topic": "t1"}))
+    );
+
+    // A reply begins writing: drawn above the Working line, not selectable, not searchable.
+    take(
+        &mut view,
+        json!({"type": "reply_text", "topic": "t1", "reset": true, "blocks": [
+            {"block": "k.1", "at": 0, "text": "Looking at"}
+        ]}),
+    );
+    let shown = draw(&mut view);
+    assert!(shown.contains("Looking at"), "{shown}");
+    let all_lines = lines(&view);
+    let writing_at = all_lines
+        .iter()
+        .position(|l| l.contains("Looking at"))
+        .unwrap();
+    let working_at = all_lines
+        .iter()
+        .position(|l| l.contains("Working"))
+        .unwrap();
+    assert!(
+        writing_at < working_at,
+        "Working stays under the writing reply"
+    );
+    let spans = &view.drawn.as_ref().unwrap().transcript.spans;
+    assert!(
+        !spans.iter().any(|(id, _)| id == "written~k.1"),
+        "writing block is not selectable"
+    );
+
+    // Growing live text does NOT re-lay out any earlier row.
+    LAID_OUT.with(|n| n.set(0));
+    take(
+        &mut view,
+        json!({"type": "reply_text", "topic": "t1", "blocks": [
+            {"block": "k.1", "at": 10, "text": " the limiter."}
+        ]}),
+    );
+    let shown = draw(&mut view);
+    assert!(shown.contains("Looking at the limiter."), "{shown}");
+    assert_eq!(
+        LAID_OUT.with(|n| n.get()),
+        0,
+        "earlier rows were not laid out again"
+    );
+
+    // In-chat find skips writing messages.
+    let mut find = super::super::find::Find::new();
+    find.query = "limiter".into();
+    find.search(view.model.chat.drawn("t1"));
+    assert!(find.matches.is_empty());
+
+    // Its row takes its place under the same ID and becomes selectable and searchable.
+    take(
+        &mut view,
+        json!({"type": "reply_text", "topic": "t1", "blocks": [
+            {"block": "k.1", "at": 23, "text": "", "source": "s1"}
+        ]}),
+    );
+    server.rows.push(row(121, "Looking at the limiter.", "s1"));
+    told(&mut view);
+    server.serve(&mut view);
+    let shown = draw(&mut view);
+    assert!(shown.contains("Looking at the limiter."), "{shown}");
+    let spans = &view.drawn.as_ref().unwrap().transcript.spans;
+    assert!(
+        spans.iter().any(|(id, _)| id == "written~k.1"),
+        "real row is selectable under the same ID"
+    );
+    find.search(view.model.chat.drawn("t1"));
+    assert_eq!(find.matches, ["written~k.1"]);
+
+    // Another block starts writing; link drop clears it via unlinked(), reconnect asks again.
+    take(
+        &mut view,
+        json!({"type": "reply_text", "topic": "t1", "blocks": [
+            {"block": "k.2", "at": 0, "text": "Second part"}
+        ]}),
+    );
+    assert!(draw(&mut view).contains("Second part"));
+    view.model.apply(Incoming::Link(Link::Waiting(1.0)));
+    view.generation += 1;
+    assert!(!draw(&mut view).contains("Second part"));
+    let before = frames(&view, "live_text").len();
+    view.model.apply(Incoming::Link(Link::Online));
+    draw(&mut view);
+    assert!(frames(&view, "live_text").len() > before);
+    assert_eq!(
+        frames(&view, "live_text").last().copied(),
+        Some(&json!({"type": "live_text", "topic": "t1"}))
+    );
+}

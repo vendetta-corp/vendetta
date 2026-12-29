@@ -797,7 +797,7 @@ extension ChatView {
         // A folded run's messages are searched in its place, in chat order.
         var ids: [String] = []
         for shown in messages {
-            for message in runs[shown.id]?.messages ?? [shown] {
+            for message in runs[shown.id]?.messages ?? [shown] where !message.writing {
                 let text: String = message.text + "\n" + (message.transcript ?? "")
                 if text.range(of: finding, options: [.caseInsensitive, .diacriticInsensitive]) != nil { ids.append(message.id) }
             }
