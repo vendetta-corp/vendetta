@@ -221,7 +221,9 @@ extension AppModel {
     func isViewing(_ topic: String?) -> Bool {
         if foreground, let command { return topic == command.master || topic == command.lookingAt?.topic }
         if foreground, pageViewAsk != nil, let chat = pageViewChat { return topic == chat }
-        guard foreground, case .topic(let open)? = current else { return false }
+        guard foreground else { return false }
+        if case .notices = current { return topic == nil }
+        guard case .topic(let open)? = current else { return false }
         return open == topic
     }
 
@@ -263,21 +265,31 @@ extension AppModel {
         markRead(covering: state.readCovers(chats: chats, projects: projects))
     }
 
-    /// Mark all as read: every chat with anything unread, teams and shared
-    /// chats included, as `ChatState.readAll` lists them, in one `read`.
+    /// Mark all as read: every chat with anything unread, teams, shared chats,
+    /// and notices included.
     @discardableResult
-    func markAllRead() -> Int { markRead(covering: state.readAll()) }
+    func markAllRead() -> Int { markRead(covering: state.readAll(), includeRoot: true) }
 
-    private func markRead(covering topics: [String]) -> Int {
+    private func markRead(covering topics: [String], includeRoot: Bool = false) -> Int {
         var reads: [JSON] = []
+        var markedRoot = false
         let marked = topics.filter(state.isMarkable)
-        if !marked.isEmpty {
+        let markRoot = includeRoot && state.isMarkable(nil)
+        if !marked.isEmpty || markRoot {
             change { state in
                 var changes = Changes()
                 for topic in marked {
                     let read = state.markAllRead(topic, all: true)
                     changes.formUnion(read.changes)
                     if let mark = read.mark { reads.append(.object(mark.fields.merging(["topic": .string(topic)]) { $1 })) }
+                }
+                if markRoot {
+                    let read = state.markAllRead(nil, all: true)
+                    changes.formUnion(read.changes)
+                    if let mark = read.mark {
+                        markedRoot = true
+                        reads.append(.object(mark.fields.merging(["topic": .null]) { $1 }))
+                    }
                 }
                 return changes
             }
@@ -288,7 +300,14 @@ extension AppModel {
             scheduleSave()
         }
         Haptics.select()
-        toast = Toast(text: reads.isEmpty ? "Nothing unread" : reads.count == 1 ? "Marked 1 chat as read" : "Marked \(reads.count) chats as read")
+        toast = Toast(
+            text: reads.isEmpty
+                ? "Nothing unread"
+                : reads.count == 1 && markedRoot
+                    ? "Marked notices as read"
+                    : reads.count == 1
+                        ? "Marked 1 chat as read"
+                        : "Marked \(reads.count) chats as read")
         return reads.count
     }
 
@@ -311,6 +330,7 @@ extension AppModel {
         if value {
             // What came to the open chat while away is seen now.
             if case .topic(let open)? = current, isViewing(open) { markRead(open) }
+            else if case .notices = current { markRead(nil) }
             startPresenceRenewal()
             // Away long enough to be suspended, the link is likely dead without
             // knowing it: replace it at once instead of waiting for it to fail.
@@ -369,6 +389,8 @@ extension AppModel {
             frame["topic"] = .string(command.lookingAt?.topic ?? command.master)
         } else if case .topic(let topic)? = current {
             frame["topic"] = topic.map(JSON.string) ?? .null
+        } else if case .notices = current {
+            frame["topic"] = .null
         }
         send(.object(frame))
     }
@@ -405,9 +427,9 @@ extension AppModel {
     /// already sounded and showed through the live connection, or, offline,
     /// shows in the app and plays its sound.
     func presentPush(
-        topic: String?, fleetKey: String? = nil, sender: PushTarget.Sender = .here, title: String, body: String, alert: Bool
+        topic: String?, fleetKey: String? = nil, message: String? = nil, sender: PushTarget.Sender = .here, title: String, body: String, alert: Bool
     ) -> UNNotificationPresentationOptions {
-        let target = PushTarget(topic: topic, fleetKey: fleetKey, sender: sender)
+        let target = PushTarget(topic: topic, fleetKey: fleetKey, message: message, sender: sender)
         let foreign = computers?.sender(of: target) != nil
         // Its chat as listed here, when it is.
         let topic: String? = if case .open(let id) = listed(target, foreign: foreign) { id } else { foreign ? nil : topic }
@@ -465,7 +487,8 @@ extension AppModel {
     }
 
     func open(topic: String?) {
-        show(.topic(topic))
+        if let topic { show(.topic(topic)) }
+        else { show(.notices(nil)) }
     }
 
     /// A tapped push: the chat it names, an agent's alert its agent's; a
@@ -489,7 +512,8 @@ extension AppModel {
         pendingPush?.expiry.cancel()
         pendingPush = nil
         if case .open(let topic) = listed(target, foreign: sender != nil) {
-            show(.topic(topic))
+            if let topic { show(.topic(topic)) }
+            else { show(.notices(target.message)) }
             return
         }
         // Its id is the sender's own: without a key it can never be listed here.
@@ -599,7 +623,10 @@ extension AppModel {
         guard case .open(let topic) = listed(pending.target, foreign: computers?.sender(of: pending.target) != nil) else { return }
         pending.expiry.cancel()
         pendingPush = nil
-        if stayed(pending.from) { show(.topic(topic)) }
+        if stayed(pending.from) {
+            if let topic { show(.topic(topic)) }
+            else { show(.notices(pending.target.message)) }
+        }
     }
 
     /// Where the owner is now, for what opens a screen only later (`stayed`).

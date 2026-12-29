@@ -797,6 +797,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func narrationText(topic: String?, id: String)  -> String
     
     /**
+     * The Notices screen's waiting decisions, alerts, and bell badge.
+     */
+    func notices()  -> KitNotices
+    
+    /**
      * Puts a message no chat shows in the chat the owner picked, as `new_id` (`Chat::place`).
      */
     func place(clientId: String, topic: String, newId: String)  -> KitReport
@@ -1453,6 +1458,16 @@ open func narrationText(topic: String?, id: String) -> String  {
     uniffi_vendetta_kit_fn_method_chatengine_narration_text(self.uniffiClonePointer(),
         FfiConverterOptionString.lower(topic),
         FfiConverterString.lower(id),$0
+    )
+})
+}
+    
+    /**
+     * The Notices screen's waiting decisions, alerts, and bell badge.
+     */
+open func notices() -> KitNotices  {
+    return try!  FfiConverterTypeKitNotices_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_notices(self.uniffiClonePointer(),$0
     )
 })
 }
@@ -13445,6 +13460,388 @@ public func FfiConverterTypeKitNewAgentWords_lift(_ buf: RustBuffer) throws -> K
 #endif
 public func FfiConverterTypeKitNewAgentWords_lower(_ value: KitNewAgentWords) -> RustBuffer {
     return FfiConverterTypeKitNewAgentWords.lower(value)
+}
+
+
+/**
+ * One alert or settled notice below the waiting decisions.
+ */
+public struct KitNoticeItem {
+    public var id: String
+    public var text: String
+    public var ts: Int64
+    /**
+     * The computer or program that raised it, short and plain.
+     */
+    public var source: String?
+    /**
+     * What a tap opens, or `None` when it has none or its kind is unknown.
+     */
+    public var target: KitNoticeTarget?
+    /**
+     * True when the notice named a target kind this app does not know, so it
+     * shows the text without a tap.
+     */
+    public var unknownTarget: Bool
+    public var unread: Bool
+    /**
+     * Alert sound name (`"ping"`, `"chime"`, `"bell"`, `"alarm"`), if any.
+     */
+    public var alert: String?
+    public var timerEndsMs: Int64?
+    /**
+     * `"running"`, `"done"`, or `"cancelled"`, if a timer.
+     */
+    public var timerState: String?
+    /**
+     * True when this row is a settled secret/confirm card.
+     */
+    public var settledSecret: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, text: String, ts: Int64, 
+        /**
+         * The computer or program that raised it, short and plain.
+         */source: String?, 
+        /**
+         * What a tap opens, or `None` when it has none or its kind is unknown.
+         */target: KitNoticeTarget?, 
+        /**
+         * True when the notice named a target kind this app does not know, so it
+         * shows the text without a tap.
+         */unknownTarget: Bool, unread: Bool, 
+        /**
+         * Alert sound name (`"ping"`, `"chime"`, `"bell"`, `"alarm"`), if any.
+         */alert: String?, timerEndsMs: Int64?, 
+        /**
+         * `"running"`, `"done"`, or `"cancelled"`, if a timer.
+         */timerState: String?, 
+        /**
+         * True when this row is a settled secret/confirm card.
+         */settledSecret: Bool) {
+        self.id = id
+        self.text = text
+        self.ts = ts
+        self.source = source
+        self.target = target
+        self.unknownTarget = unknownTarget
+        self.unread = unread
+        self.alert = alert
+        self.timerEndsMs = timerEndsMs
+        self.timerState = timerState
+        self.settledSecret = settledSecret
+    }
+}
+
+#if compiler(>=6)
+extension KitNoticeItem: Sendable {}
+#endif
+
+
+extension KitNoticeItem: Equatable, Hashable {
+    public static func ==(lhs: KitNoticeItem, rhs: KitNoticeItem) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.text != rhs.text {
+            return false
+        }
+        if lhs.ts != rhs.ts {
+            return false
+        }
+        if lhs.source != rhs.source {
+            return false
+        }
+        if lhs.target != rhs.target {
+            return false
+        }
+        if lhs.unknownTarget != rhs.unknownTarget {
+            return false
+        }
+        if lhs.unread != rhs.unread {
+            return false
+        }
+        if lhs.alert != rhs.alert {
+            return false
+        }
+        if lhs.timerEndsMs != rhs.timerEndsMs {
+            return false
+        }
+        if lhs.timerState != rhs.timerState {
+            return false
+        }
+        if lhs.settledSecret != rhs.settledSecret {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(text)
+        hasher.combine(ts)
+        hasher.combine(source)
+        hasher.combine(target)
+        hasher.combine(unknownTarget)
+        hasher.combine(unread)
+        hasher.combine(alert)
+        hasher.combine(timerEndsMs)
+        hasher.combine(timerState)
+        hasher.combine(settledSecret)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitNoticeItem: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitNoticeItem {
+        return
+            try KitNoticeItem(
+                id: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                ts: FfiConverterInt64.read(from: &buf), 
+                source: FfiConverterOptionString.read(from: &buf), 
+                target: FfiConverterOptionTypeKitNoticeTarget.read(from: &buf), 
+                unknownTarget: FfiConverterBool.read(from: &buf), 
+                unread: FfiConverterBool.read(from: &buf), 
+                alert: FfiConverterOptionString.read(from: &buf), 
+                timerEndsMs: FfiConverterOptionInt64.read(from: &buf), 
+                timerState: FfiConverterOptionString.read(from: &buf), 
+                settledSecret: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitNoticeItem, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterInt64.write(value.ts, into: &buf)
+        FfiConverterOptionString.write(value.source, into: &buf)
+        FfiConverterOptionTypeKitNoticeTarget.write(value.target, into: &buf)
+        FfiConverterBool.write(value.unknownTarget, into: &buf)
+        FfiConverterBool.write(value.unread, into: &buf)
+        FfiConverterOptionString.write(value.alert, into: &buf)
+        FfiConverterOptionInt64.write(value.timerEndsMs, into: &buf)
+        FfiConverterOptionString.write(value.timerState, into: &buf)
+        FfiConverterBool.write(value.settledSecret, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitNoticeItem_lift(_ buf: RustBuffer) throws -> KitNoticeItem {
+    return try FfiConverterTypeKitNoticeItem.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitNoticeItem_lower(_ value: KitNoticeItem) -> RustBuffer {
+    return FfiConverterTypeKitNoticeItem.lower(value)
+}
+
+
+/**
+ * A known target a notice opens when tapped.
+ */
+public struct KitNoticeTarget {
+    /**
+     * `"resources"`, `"project"`, or `"topic"`.
+     */
+    public var kind: String
+    /**
+     * The computer (for `"resources"`), project name, or topic ID.
+     */
+    public var name: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `"resources"`, `"project"`, or `"topic"`.
+         */kind: String, 
+        /**
+         * The computer (for `"resources"`), project name, or topic ID.
+         */name: String?) {
+        self.kind = kind
+        self.name = name
+    }
+}
+
+#if compiler(>=6)
+extension KitNoticeTarget: Sendable {}
+#endif
+
+
+extension KitNoticeTarget: Equatable, Hashable {
+    public static func ==(lhs: KitNoticeTarget, rhs: KitNoticeTarget) -> Bool {
+        if lhs.kind != rhs.kind {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(kind)
+        hasher.combine(name)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitNoticeTarget: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitNoticeTarget {
+        return
+            try KitNoticeTarget(
+                kind: FfiConverterString.read(from: &buf), 
+                name: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitNoticeTarget, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.kind, into: &buf)
+        FfiConverterOptionString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitNoticeTarget_lift(_ buf: RustBuffer) throws -> KitNoticeTarget {
+    return try FfiConverterTypeKitNoticeTarget.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitNoticeTarget_lower(_ value: KitNoticeTarget) -> RustBuffer {
+    return FfiConverterTypeKitNoticeTarget.lower(value)
+}
+
+
+/**
+ * Everything the Notices screen and its bell mark need, derived from the root
+ * chat's messages and `root_read`.
+ */
+public struct KitNotices {
+    /**
+     * IDs of open secret/confirm cards in the root chat, oldest first.
+     */
+    public var waiting: [String]
+    /**
+     * Alerts, timers, and settled notices, newest first.
+     */
+    public var items: [KitNoticeItem]
+    /**
+     * Unread items plus waiting decisions.
+     */
+    public var unread: UInt32
+    /**
+     * Whether the bell shows its mark (something unread or waiting).
+     */
+    public var hasMark: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * IDs of open secret/confirm cards in the root chat, oldest first.
+         */waiting: [String], 
+        /**
+         * Alerts, timers, and settled notices, newest first.
+         */items: [KitNoticeItem], 
+        /**
+         * Unread items plus waiting decisions.
+         */unread: UInt32, 
+        /**
+         * Whether the bell shows its mark (something unread or waiting).
+         */hasMark: Bool) {
+        self.waiting = waiting
+        self.items = items
+        self.unread = unread
+        self.hasMark = hasMark
+    }
+}
+
+#if compiler(>=6)
+extension KitNotices: Sendable {}
+#endif
+
+
+extension KitNotices: Equatable, Hashable {
+    public static func ==(lhs: KitNotices, rhs: KitNotices) -> Bool {
+        if lhs.waiting != rhs.waiting {
+            return false
+        }
+        if lhs.items != rhs.items {
+            return false
+        }
+        if lhs.unread != rhs.unread {
+            return false
+        }
+        if lhs.hasMark != rhs.hasMark {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(waiting)
+        hasher.combine(items)
+        hasher.combine(unread)
+        hasher.combine(hasMark)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitNotices: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitNotices {
+        return
+            try KitNotices(
+                waiting: FfiConverterSequenceString.read(from: &buf), 
+                items: FfiConverterSequenceTypeKitNoticeItem.read(from: &buf), 
+                unread: FfiConverterUInt32.read(from: &buf), 
+                hasMark: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitNotices, into buf: inout [UInt8]) {
+        FfiConverterSequenceString.write(value.waiting, into: &buf)
+        FfiConverterSequenceTypeKitNoticeItem.write(value.items, into: &buf)
+        FfiConverterUInt32.write(value.unread, into: &buf)
+        FfiConverterBool.write(value.hasMark, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitNotices_lift(_ buf: RustBuffer) throws -> KitNotices {
+    return try FfiConverterTypeKitNotices.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitNotices_lower(_ value: KitNotices) -> RustBuffer {
+    return FfiConverterTypeKitNotices.lower(value)
 }
 
 
@@ -27664,6 +28061,30 @@ fileprivate struct FfiConverterOptionTypeKitMediaResult: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeKitNoticeTarget: FfiConverterRustBuffer {
+    typealias SwiftType = KitNoticeTarget?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitNoticeTarget.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitNoticeTarget.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeKitPagePreview: FfiConverterRustBuffer {
     typealias SwiftType = KitPagePreview?
 
@@ -29495,6 +29916,31 @@ fileprivate struct FfiConverterSequenceTypeKitMoveTarget: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeKitMoveTarget.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeKitNoticeItem: FfiConverterRustBuffer {
+    typealias SwiftType = [KitNoticeItem]
+
+    public static func write(_ value: [KitNoticeItem], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitNoticeItem.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitNoticeItem] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitNoticeItem]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitNoticeItem.read(from: &buf))
         }
         return seq
     }
@@ -35058,6 +35504,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_narration_text() != 17294) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_notices() != 56564) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_place() != 39816) {

@@ -334,11 +334,19 @@ reports what would keep a page from working: a file outside the pages folder or 
 
 ## Notifications
 
+The bell at the top of the chat list (on the iPhone and in the web sidebar) opens **Notices**,
+with a mark while anything there is unread or waits for a decision. Open confirmation cards
+(such as changed config secrets or settings) stand on top with their buttons; below them are
+alerts from your computers and programs, newest first. Each names its computer or program, and
+tapping opens what it is about (low disk opens Resources, a project alert opens that project,
+a program's alert expands its full text and time). There is no message box: writing to the
+Master is done in the Master's chat.
+
 The iPhone app gets pushes once `[plugins.app.apns]` is set up
 ([The iPhone app](https://docs.vendetta.sh/running/iphone-app/)). A browser shows desktop
 notifications while its tab is in the background, and with **Push notifications** on in
 Settings, with no tab open; on an iPhone the web app must be on the Home Screen
-first. Reading a chat, or answering its question, removes its notifications. While an
+first. Tapping a push for a notice opens Notices at that notice. Reading a chat, or answering its question, removes its notifications. While an
 app is open, a message for another chat shows as a banner for 5 seconds. On iPhone, tapping one,
 or a link to a chat, closes any sheet or picture over the chats; a form in it keeps what you typed for when you
 open it again. What alerts and

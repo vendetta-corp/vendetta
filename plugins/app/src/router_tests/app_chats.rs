@@ -42,6 +42,7 @@ fn app_chats_show_muted_and_stay_quiet_but_for_alerts() {
             "Time to look",
             crate::app_wire::AlertSound::Bell,
             None,
+            None,
         )
         .unwrap();
     let alert = receiver.try_recv().expect("an alert still sounds");

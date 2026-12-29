@@ -893,7 +893,7 @@ final class AppModelTests: XCTestCase {
         model.openPush(["aps": ["alert": ["title": "Training coach", "body": "Rest is over"], "sound": "alert-alarm.wav"], "topic": "t-coach", "message": "1"])
         XCTAssertEqual(model.path, [.topic("t-coach")])
         model.openPush(["aps": ["alert": ["title": "bambu-watch-p1p", "body": "P1P done"]], "message": "2"])
-        XCTAssertEqual(model.path, [.topic(nil)])
+        XCTAssertEqual(model.path, [.notices("2")])
     }
 
     /// A push tapped at launch, before its chat is listed, opens it once the snapshot lists it.
@@ -3692,12 +3692,15 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(all.count, Set(all).count)
         let unread = all.filter { model.state.unreadUpto($0) != nil }
         XCTAssertGreaterThan(unread.count, 1, "the mock has several unread chats")
+        let rootUnread = model.state.isMarkable(nil) ? 1 : 0
+        let expected = unread.count + rootUnread
         XCTAssertTrue(model.hasHomeUnreadChats)
         MockSocket.reads = []
-        XCTAssertEqual(model.markAllRead(), unread.count)
-        XCTAssertEqual(model.toast?.text, "Marked \(unread.count) chats as read")
+        XCTAssertEqual(model.markAllRead(), expected)
+        XCTAssertEqual(model.toast?.text, "Marked \(expected) chats as read")
         XCTAssertFalse(model.hasHomeUnreadChats)
         XCTAssertTrue(model.state.topics.keys.allSatisfy { model.state.unreadUpto($0) == nil })
+        XCTAssertTrue(model.notices.items.allSatisfy { !$0.unread })
         let sent = await wait { !MockSocket.reads.isEmpty }
         XCTAssertTrue(sent)
         XCTAssertEqual(MockSocket.reads.count, 1, "one request")
@@ -4800,6 +4803,9 @@ extension AppModelTests {
     /// When a previously offline worker comes back linked, launchOptions is refreshed once per
     /// change (not on repeated or offline workers events).
     func testWorkerComingBackOnlineRefreshesLaunchOptionsOncePerChange() async throws {
+        func settle(_ ticks: Int) async throws {
+            for _ in 0..<ticks { try await Task.sleep(nanoseconds: 50_000_000) }
+        }
         MockFleet.vmLinked = false
         MockSocket.launchOptionsRequests = 0
         addTeardownBlock { @MainActor in

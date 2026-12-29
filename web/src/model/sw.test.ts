@@ -125,7 +125,7 @@ describe("a push", () => {
     expect(other.focus).not.toHaveBeenCalled();
     const alone = client(false);
     await worker("a").click([alone]);
-    expect(alone.postMessage).toHaveBeenLastCalledWith({ type: "vendetta-open", topic: "t1", fleetKey: null });
+    expect(alone.postMessage).toHaveBeenLastCalledWith({ type: "vendetta-open", topic: "t1", fleetKey: null, message: null });
   });
 });
 

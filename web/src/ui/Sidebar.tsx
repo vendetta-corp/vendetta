@@ -188,7 +188,7 @@ function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: 
         <>
           <div className="list__label">Messages</div>
           {hits.map((hit) => (
-            <a key={`${hit.topic}-${hit.message.id}`} className="hit" href={hit.topic ? `#/topic/${encodeURIComponent(hit.topic)}` : "#/root"}>
+            <a key={`${hit.topic}-${hit.message.id}`} className="hit" href={hit.topic ? `#/topic/${encodeURIComponent(hit.topic)}` : `#/notices/${encodeURIComponent(hit.message.id)}`}>
               <span className="hit__top">
                 <span className="hit__name">{hit.topic && state.topics[hit.topic]?.master ? "Master" : chat.displayName(state, hit.topic)}</span>
                 <span className="hit__time num">{relative(hit.message.ts)}</span>
@@ -500,6 +500,8 @@ export function Sidebar() {
   useShortcut("talkToMaster", () => store.startVoiceMode(store.masterTopic), talkOn);
   useShortcut("command", () => store.enterCommand(), !!voiceOn);
   const unreadChats = useApp((s) => s.unreadChats());
+  const noticesMark = useApp((s) => chat.notices(s.state).has_mark);
+  const noticesCurrent = useApp((s) => s.route.kind === "notices");
   const markAll = () =>
     setConfirm({
       title: "Mark all as read?",
@@ -516,11 +518,14 @@ export function Sidebar() {
         history={tab === "history"}
         by={by}
         unread={unreadChats}
+        noticesMark={noticesMark}
+        noticesCurrent={noticesCurrent}
         onBy={(value) => store.setListBy(value)}
         onChats={() => setTab("chats")}
         onHistory={() => showTab("history")}
         onSelect={startSelecting}
         onMarkAll={markAll}
+        onNotices={() => store.show({ kind: "notices" })}
         onSearch={startSearch}
         onNewAgent={() => setNewAgent({})}
       />

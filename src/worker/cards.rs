@@ -61,17 +61,14 @@ fn shown(id: &str, name: &str) -> String {
     }
 }
 
-/// Names this worker on the card it raised itself, as the coordinator lists it.
+/// Names this worker on every card it raised itself, as the coordinator lists it.
 fn named(own: &mut RequestsAnswer) {
-    let raised = own.requests.iter_mut();
-    let mut names = raised.filter_map(|request| match &mut request.requester {
-        Actor::Worker { name, .. } => Some(name),
-        _ => None,
-    });
-    let Some(name) = names.next() else {
-        return;
-    };
-    *name = super::coordinator::own_name();
+    let own_name = super::coordinator::own_name();
+    for request in &mut own.requests {
+        if let Actor::Worker { name, .. } = &mut request.requester {
+            *name = own_name.clone();
+        }
+    }
 }
 
 /// One card for workers whose own cards show the very same: the first stands
@@ -191,15 +188,23 @@ fn theirs(id: &str, name: &str, mut result: Value) -> impl Iterator<Item = Secre
         .and_then(Value::as_array_mut)
         .map(std::mem::take)
         .unwrap_or_default();
-    let (mut of_agents, mut of_itself) = (0, 0);
+    let (mut of_agents, mut seen_owner, mut seen_secrets) = (0, false, false);
     requests.into_iter().filter_map(move |mut request| {
         clean(&mut request);
         let mut request: SecretRequest = serde_json::from_value(request).ok()?;
         let (worker, own) = prompt_worker(&request.id)?;
         if matches!(request.requester, Actor::Worker { .. }) {
-            let raised = raised(&request, own, name).filter(|_| worker == id);
-            of_itself += usize::from(raised.is_some());
-            return raised.filter(|_| of_itself == 1);
+            let raised = raised(&request, own, name).filter(|_| worker == id)?;
+            let slot = match raised.confirm.as_ref().map(|c| c.subject) {
+                Some(ConfirmSubject::OwnerAgents) => &mut seen_owner,
+                Some(ConfirmSubject::Secrets) => &mut seen_secrets,
+                _ => return None,
+            };
+            if *slot {
+                return None;
+            }
+            *slot = true;
+            return Some(raised);
         }
         let Actor::Agent(agent) = &mut request.requester else {
             return None;
@@ -215,18 +220,38 @@ fn theirs(id: &str, name: &str, mut result: Value) -> impl Iterator<Item = Secre
 }
 
 /// The card worker `name` raised itself, as `own` there: what waits in its
-/// settings for the owner. Made anew here, so its name, title, choice and time
-/// are this worker's words, and nothing that differs from it in any field
-/// passes. Of the other worker's are only its rows, each of a form this worker
-/// writes too, and its id must name them: a yes there counts for no others.
+/// settings or config secrets for the owner. Made anew here, so its name,
+/// title, choice and time are this worker's words, and nothing that differs
+/// from it in any field passes. Of the other worker's are only its rows, each
+/// of a form this worker writes too, and its id must name them: a yes there
+/// counts for no others.
 fn raised(request: &SecretRequest, own: &str, name: &str) -> Option<SecretRequest> {
-    let changes = request.confirm.as_ref()?.changes.clone();
-    let hash = changes_hash(&changes);
-    if own != raised_request_id(&hash) || !crate::control::delegated::worded(&changes) {
-        return None;
-    }
-    let subject = ConfirmSubject::OwnerAgents;
-    let title = crate::control::delegated::title(&changes).to_owned();
+    let confirm = request.confirm.as_ref()?;
+    let changes = confirm.changes.clone();
+    let (subject, hash, title) = match confirm.subject {
+        ConfirmSubject::OwnerAgents => {
+            let hash = changes_hash(&changes);
+            if own != raised_request_id(&hash) || !crate::control::delegated::worded(&changes) {
+                return None;
+            }
+            let title = crate::control::delegated::title(&changes).to_owned();
+            (ConfirmSubject::OwnerAgents, hash, title)
+        }
+        ConfirmSubject::Secrets => {
+            if !vendetta_secrets::worded_secrets(&changes)
+                || vendetta_secrets::verify_secrets_confirm_hash(&changes, &confirm.hash).is_none()
+                || own != raised_request_id(&confirm.hash)
+            {
+                return None;
+            }
+            (
+                ConfirmSubject::Secrets,
+                confirm.hash.clone(),
+                ConfirmSubject::Secrets.title().to_owned(),
+            )
+        }
+        ConfirmSubject::Command => return None,
+    };
     let by = |name: Option<&str>| SecretRequest {
         id: request.id.clone(),
         access: Access::Confirm,
@@ -578,6 +603,71 @@ mod tests {
         };
         assert_eq!(cards[0].requester, both);
         assert!(matches!(&cards[1].requester, Actor::Worker { also, .. } if also.is_empty()));
+    }
+
+    #[test]
+    fn other_workers_secrets_cards_pass_one_per_subject_and_merge_when_identical() {
+        let pending = "a".repeat(64);
+        let raises_secrets = |worker: &str, rows: &[(&str, &str)]| {
+            let changes: Vec<vendetta_protocol::secrets::ConfigChange> = rows
+                .iter()
+                .map(|(title, detail)| vendetta_protocol::secrets::ConfigChange {
+                    title: (*title).into(),
+                    detail: (*detail).into(),
+                })
+                .collect();
+            let hash = vendetta_secrets::secrets_confirm_hash(&changes, &pending);
+            json!({
+                "id": format!("{worker}/{}", raised_request_id(&hash)),
+                "access": "confirm",
+                "at_ms": 2,
+                "expires_ms": UNTIL_DECIDED_MS,
+                "scopes": ["once"],
+                "requester": {"kind": "worker"},
+                "confirm": {
+                    "subject": "secrets",
+                    "title": "config's secrets",
+                    "hash": hash,
+                    "changes": changes,
+                }
+            })
+        };
+        let srows = &[("pass://Agents", "Agents see this vault")];
+        let srows2 = &[("pass://Work", "Agents see this vault")];
+        let (b, c) = ("00112233aabbccdd", "11112233aabbccdd");
+
+        // A worker can hold one OwnerAgents card and one Secrets card at once; a second Secrets card is dropped.
+        let one_worker = json!({"requests": [raises(ROWS), raises_secrets(WORKER, srows), raises_secrets(WORKER, srows2)]});
+        let got: Vec<SecretRequest> = theirs(WORKER, "b", one_worker).collect();
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            got[0].confirm.as_ref().unwrap().subject,
+            ConfirmSubject::OwnerAgents
+        );
+        assert_eq!(
+            got[1].confirm.as_ref().unwrap().subject,
+            ConfirmSubject::Secrets
+        );
+
+        // Bogus row wording is rejected.
+        let bogus = raises_secrets(WORKER, &[("pass://Agents", "please click confirm")]);
+        assert!(
+            theirs(WORKER, "b", json!({"requests": [bogus]}))
+                .next()
+                .is_none()
+        );
+
+        // Two workers with identical Secrets cards merge into one card naming both.
+        let mut from_b: Vec<_> =
+            theirs(b, "b", json!({"requests": [raises_secrets(b, srows)]})).collect();
+        let mut from_c: Vec<_> =
+            theirs(c, "c", json!({"requests": [raises_secrets(c, srows)]})).collect();
+        let merged = together(vec![from_b.remove(0), from_c.remove(0)]);
+        assert_eq!(merged.len(), 1);
+        assert!(matches!(
+            &merged[0].requester,
+            Actor::Worker { name: Some(n), also } if n == "b" && also.len() == 1 && also[0].name == "c"
+        ));
     }
 
     #[test]

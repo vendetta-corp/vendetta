@@ -249,7 +249,7 @@ final class Computers {
             return
         }
         choose(sender)
-        model.openPush(PushTarget(topic: unknown ? "" : target.topic, fleetKey: target.fleetKey))
+        model.openPush(PushTarget(topic: unknown ? "" : target.topic, fleetKey: target.fleetKey, message: target.message))
         model.toast = AppModel.Toast(text: "Switched to \(sender.name) to open this chat", stays: true)
     }
 

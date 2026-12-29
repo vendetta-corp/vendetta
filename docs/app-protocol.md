@@ -360,10 +360,14 @@ preamble, provider, project, or conversation key the manager's copy carries. A l
 whose wording they don't know shows as written, beside the members they can read.
 Without `origin`, the owner sent it, or no one knows.
 An agent-side alert or timer message (`alert` or `timer` set) in the root chat
-carries `origin` `{kind,name}` naming what sounded it: `process` (`name` its systemd
-unit or program, such as `bambu-watch-p1p`) or `plugin` (`name` the plugin's name).
-Clients show "From NAME" on the alert or timer card, with no tap. Alerts in an
-agent's own chat carry none: the chat is the agent.
+carries `origin` `{kind,name}` naming what sounded it (`process` with `name` its systemd
+unit or program, such as `bambu-watch-p1p`, or `vendetta` for a worker's own alert; or `plugin`
+with `name` the plugin's name) and `notice` `{computer?,target?}` with `computer` the computer
+that raised it when known and `target` `{kind,name?}` what a tap opens (`resources` for Resources,
+`project` with the project's name, or `topic` with a chat ID). The apps draw the root chat as a
+**Notices** screen (open decisions on top, then alerts and timers newest first, with no message
+box); a client that does not know `target.kind` shows the text without a tap. Alerts in an agent's
+own chat carry none: the chat is the agent.
 Clients derive what agent text reads aloud when they read it, with the shared kit
 (`crates/kit`), as the server's narration does; `fixtures/kit/speakable.json` holds cases.
 
@@ -998,8 +1002,9 @@ When an agent asks for a password manager's secret (`vendetta secret request`, `
 `type_secret` with an ask), or to confirm config's secrets (`vendetta secret confirm`; see
 [Secrets](protocol.md#secrets)), its chat gets a card: a message with
 `secret` and buttons. One from an agent with no chat here goes to the root chat, as does
-[the card a computer raises itself](protocol.md#a-workers-own-card) for what agents may do in the owner's place and
-what they launch with. Clients show that one, while open, at the top of Needs you, in their list where they have no home page beside it, and count it there
+[the card a computer raises itself](protocol.md#a-workers-own-card) for changed config secrets,
+what agents may do in the owner's place, and what they launch with. Clients show that one, while open,
+at the top of Notices and Needs you, in their list where they have no home page beside it, and count it there
 (`crates/kit/src/secret_card.rs` `waiting`). Computers that wait for the same share one card; as one comes or goes the card is
 edited, its buttons new. A card
 pushes as an approval does, in a muted chat too; the push says only who asks and for

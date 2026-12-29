@@ -24,6 +24,7 @@ mod sight;
 pub mod store;
 pub mod sweep;
 
+pub use asks::{secrets_confirm_hash, verify_secrets_confirm_hash, worded_secrets};
 pub use requests::OPEN_TOTAL;
 
 mod decide;
@@ -247,7 +248,7 @@ pub type Alert = Arc<dyn Fn(&str, &str) + Send + Sync>;
 pub type Notify = Box<dyn Fn(&str, &str) + Send + Sync>;
 /// Tells the owner a line wherever they hear of the worker, each chat platform's
 /// root chat included.
-pub type Tell = Box<dyn Fn(&str) + Send + Sync>;
+pub type Tell = Arc<dyn Fn(&str) + Send + Sync>;
 pub type ReadConfig = Box<dyn Fn() -> Result<policy::FromConfig> + Send + Sync>;
 
 pub struct Secrets {

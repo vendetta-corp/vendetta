@@ -1498,6 +1498,7 @@ pub trait Transport: Send {
     /// or, without one, the root chat, where `origin` names the plugin or
     /// process that set it. Best effort and never retried, as are `alert` and
     /// `timer_cancelled`; only the app shows them.
+    #[allow(clippy::too_many_arguments)]
     fn timer_started(
         &mut self,
         _destination: Option<&Destination>,
@@ -1506,6 +1507,7 @@ pub trait Transport: Send {
         _ends_ms: i64,
         _sound: app_wire::AlertSound,
         _origin: Option<&app_wire::Origin>,
+        _notice: Option<&app_wire::Notice>,
     ) -> Result<()> {
         Ok(())
     }
@@ -1518,6 +1520,7 @@ pub trait Transport: Send {
         _text: &str,
         _sound: app_wire::AlertSound,
         _origin: Option<&app_wire::Origin>,
+        _notice: Option<&app_wire::Notice>,
     ) -> Result<()> {
         Ok(())
     }

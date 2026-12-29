@@ -152,7 +152,12 @@ fn no_plugin_acts_for_the_owner_on_secrets() {
             .expect_err(&format!("telegram running another command called {method}"));
     }
     assert_eq!(world.config_pending()["hash"], pending["hash"]);
-    assert_eq!(ids(world.secret_requests()), [request["id"].clone()]);
+    let agent_requests: Vec<Value> = world
+        .secret_requests()
+        .into_iter()
+        .filter(|r| r["requester"]["kind"] == "agent")
+        .collect();
+    assert_eq!(ids(agent_requests), [request["id"].clone()]);
     // Once the owner confirms that command, it reads its token, and still decides nothing.
     world
         .secret(

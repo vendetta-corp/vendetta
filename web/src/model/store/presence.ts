@@ -99,25 +99,37 @@ export class PresenceSlice {
     return this.markReadCovering(chat.readCovers(this.state, targets.chats, targets.projects));
   }
 
-  /** How many chats have anything unread: what Mark all as read would mark. */
+  /** How many chats (plus notices, if unread) have anything unread: what Mark all as read would mark. */
   unreadChats(this: AppStore): number {
     let count = unreadChatsOf.get(this.state);
-    if (count === undefined) unreadChatsOf.set(this.state, (count = chat.markable(this.state).length));
+    if (count === undefined) {
+      const rootUnread = chat.notices(this.state).items.some((item) => item.unread) ? 1 : 0;
+      unreadChatsOf.set(this.state, (count = chat.markable(this.state).length + rootUnread));
+    }
     return count;
   }
 
-  /** Mark all as read: every chat with anything unread, teams and shared chats included, in one `read`. */
+  /** Mark all as read: every chat with anything unread, teams, shared chats, and notices included. */
   markAllRead(this: AppStore): number {
-    return this.markReadCovering(chat.readAll(this.state));
+    return this.markReadCovering(chat.readAll(this.state), true);
   }
 
-  markReadCovering(this: AppStore, topics: string[]): number {
-    const reads: ({ topic: string } & chat.ReadMark)[] = [];
+  markReadCovering(this: AppStore, topics: string[], includeRoot = false): number {
+    const reads: ({ topic: string | null } & chat.ReadMark)[] = [];
+    let markedRoot = false;
     let state = this.state;
     for (const topic of topics) {
       const [next, mark] = chat.markAllRead(state, topic, true);
       state = next;
       if (mark) reads.push({ topic, ...mark });
+    }
+    if (includeRoot) {
+      const [next, mark] = chat.markAllRead(state, undefined, true);
+      state = next;
+      if (mark) {
+        markedRoot = true;
+        reads.push({ topic: null, ...mark });
+      }
     }
     if (reads.length > 0) {
       this.state = state;
@@ -126,7 +138,15 @@ export class PresenceSlice {
       this.scheduleSave();
       this.changed();
     }
-    this.showToast(reads.length === 0 ? "Nothing unread" : reads.length === 1 ? "Marked 1 chat as read" : `Marked ${reads.length} chats as read`);
+    this.showToast(
+      reads.length === 0
+        ? "Nothing unread"
+        : reads.length === 1 && markedRoot
+          ? "Marked notices as read"
+          : reads.length === 1
+            ? "Marked 1 chat as read"
+            : `Marked ${reads.length} chats as read`,
+    );
     return reads.length;
   }
 
@@ -172,6 +192,7 @@ export class PresenceSlice {
     if (value) {
       this.reconnectNow();
       if (this.route.kind === "topic") this.markRead(this.route.topic);
+      else if (this.route.kind === "notices") this.markRead(undefined);
     } else this.flush();
   }
 
@@ -210,6 +231,7 @@ export class PresenceSlice {
   /** The chat presence names; null, the root chat, and none, a screen of chats, hold back every push. */
   presenceTopic(this: AppStore): string | null | undefined {
     if (this.route.kind === "topic") return this.route.topic ?? null;
+    if (this.route.kind === "notices") return null;
     if (this.route.kind === "command") return this.command?.lookingAt ?? this.masterTopic ?? null;
     return undefined;
   }
@@ -259,7 +281,8 @@ export class PresenceSlice {
     const n = new Notification(title, { body: body || "New message", tag: `vendetta-${message.topic ?? "root"}` });
     n.onclick = () => {
       window.focus();
-      this.show({ kind: "topic", topic: message.topic });
+      if (message.topic) this.show({ kind: "topic", topic: message.topic });
+      else this.show({ kind: "notices", focus: message.id });
       n.close();
     };
   }
@@ -277,7 +300,8 @@ export class PresenceSlice {
       const n = new Notification(title, { body: message.text || "Alert", tag: `vendetta-alert-${message.id}`, requireInteraction: sound === "alarm" });
       n.onclick = () => {
         window.focus();
-        this.show({ kind: "topic", topic: message.topic });
+        if (message.topic) this.show({ kind: "topic", topic: message.topic });
+        else this.show({ kind: "notices", focus: message.id });
         n.close();
       };
     } else if (!this.isViewing(message.topic) || pagesOpen().length) this.noticeAlert({ id: nextToastId(), message, chat: title, ...(source ? { source: true } : {}), sound });
@@ -303,7 +327,8 @@ export class PresenceSlice {
     for (const page of pagesOpen()) page.dispatchEvent(new Event("cancel", { cancelable: true }));
     closeMedia();
     this.alertNotice = undefined;
-    this.show({ kind: "topic", topic: notice.message.topic });
+    if (notice.message.topic) this.show({ kind: "topic", topic: notice.message.topic });
+    else this.show({ kind: "notices", focus: notice.message.id });
   }
 
   /** Turns Web Push on: the browser's permission, a subscription with the server's key, and the server told. */

@@ -344,15 +344,13 @@ test("reads a Claude agent's model, context, session, and limits from its chat m
   await waitFor(() => expect(dialog().getByRole("button", { name: "Refresh" })).toBeEnabled());
   await user.click(dialog().getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Web client parity" })).toBeNull());
-  // Master has it too; the Vendetta commands chat does not.
+  // Master has it too; Notices has no agent or message box.
   await rightClick(user, row("Master"));
   expect(await screen.findByRole("menuitem", { name: "Usage & context" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
   go("#/root");
-  await waitFor(() => expect(screen.getByRole("main")).not.toHaveAccessibleName("Web client parity"));
-  await user.click(chatTitle());
-  expect(await screen.findByRole("menuitem", { name: "Agents" })).toBeInTheDocument();
-  expect(screen.queryByRole("menuitem", { name: "Usage & context" })).toBeNull();
+  expect(await screen.findByRole("main", { name: "Notices" })).toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).toBeNull();
 });
 
 test("reads a Codex agent's limits from the chat list, and says when a provider keeps no records", async () => {

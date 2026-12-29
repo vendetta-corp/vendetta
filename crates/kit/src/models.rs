@@ -557,6 +557,7 @@ pub struct Message {
     pub refs: Option<Vec<wire::Ref>>,
     /// Who sent an owner-side message in the owner's place.
     pub origin: Option<wire::Origin>,
+    pub notice: Option<wire::Notice>,
     pub marks: Option<Vec<wire::Mark>>,
     pub marked: Option<Vec<Blob>>,
     pub spoken: Option<Vec<wire::Spoken>>,
@@ -730,6 +731,7 @@ impl Message {
             anchor: message.anchor,
             refs: some_vec(message.refs),
             origin: None,
+            notice: None,
             marks: some_vec(message.marks),
             marked: some_vec(message.marked),
             spoken: some_vec(message.spoken),
@@ -775,13 +777,22 @@ impl Message {
                 wire::OriginKind::Process | wire::OriginKind::Plugin
             )
         {
-            // A root-chat alert or timer names what sounded it; no chat to open.
+            // A root-chat alert or timer names what sounded it.
             shown.origin = Some(wire::Origin {
                 kind: origin.kind,
                 name: origin.name.filter(|name| !name.trim().is_empty()),
                 topic: None,
                 via: None,
             });
+        }
+        if shown.from != Sender::Owner
+            && let Some(notice) = message.notice
+        {
+            let computer = notice.computer.filter(|name| !name.trim().is_empty());
+            let target = notice.target.filter(|t| !t.kind.trim().is_empty());
+            if computer.is_some() || target.is_some() {
+                shown.notice = Some(wire::Notice { computer, target });
+            }
         }
         shown
     }

@@ -25,11 +25,12 @@ export type Route =
   /** Home as a screen of its own, where a narrow window starts on the chat list. */
   | { kind: "overview" }
   | { kind: "topic"; topic?: string }
+  | { kind: "notices"; focus?: string }
   | { kind: "project"; project: string }
   | { kind: "tasks"; project?: string; task?: string }
   | { kind: "schedules"; project?: string }
   | { kind: "schedule"; id: string; project?: string }
-  | { kind: "plugin"; plugin: string; page: string }
+  | { kind: "plugin"; plugin: string; page: string; section?: string }
   | { kind: "history" }
   /** A chat read from the message log: its computer's worker, empty for one with no coordinator, and its ID there. */
   | { kind: "log"; worker: string; chat: string }
@@ -52,7 +53,9 @@ export function routePath(route: Route): string {
     case "home":
       return "";
     case "topic":
-      return route.topic ? `topic/${encodeURIComponent(route.topic)}` : "root";
+      return route.topic ? `topic/${encodeURIComponent(route.topic)}` : "notices";
+    case "notices":
+      return route.focus ? `notices/${encodeURIComponent(route.focus)}` : "notices";
     case "project":
       return `project/${encodeURIComponent(route.project)}`;
     case "tasks":
@@ -65,7 +68,7 @@ export function routePath(route: Route): string {
     case "settings":
       return route.section ?? "settings";
     case "plugin":
-      return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
+      return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}${route.section ? `/${encodeURIComponent(route.section)}` : ""}`;
     case "log":
       return `log/${encodeURIComponent(route.worker)}/${encodeURIComponent(route.chat)}`;
     case "page_view":
@@ -77,7 +80,7 @@ export function routePath(route: Route): string {
 }
 
 /** Routes an app link names: `vendetta://<route>` as iOS takes them, and items; the kit allows no message a link that does more than open one. */
-const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "overview", "shortcuts"]);
+const LINK_ROUTES = new Set(["topic", "root", "notices", "project", "tasks", "task", "schedules", "schedule", "settings", "overview", "shortcuts"]);
 
 /** This client's own address for a `vendetta://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
@@ -97,7 +100,9 @@ export function parseRoute(hash: string): Route {
     case "topic":
       return tail ? { kind: "topic", topic: tail } : { kind: "home" };
     case "root":
-      return { kind: "topic" };
+      return { kind: "notices" };
+    case "notices":
+      return rest[0] ? { kind: "notices", focus: decodeURIComponent(rest[0]) } : { kind: "notices" };
     case "project":
       return rest[0] ? { kind: "project", project: decodeURIComponent(rest[0]) } : { kind: "home" };
     case "schedules": {
@@ -112,8 +117,10 @@ export function parseRoute(hash: string): Route {
       // One task's editor over the whole list, as the overview opens it.
       return tail ? { kind: "tasks", task: tail } : { kind: "tasks" };
     case "p":
-      // A plugin's page: `p/<plugin>/<page>`.
-      return rest[0] && rest[1] ? { kind: "plugin", plugin: decodeURIComponent(rest[0]), page: decodeURIComponent(rest[1]) } : { kind: "home" };
+      // A plugin's page: `p/<plugin>/<page>[/<section>]`.
+      return rest[0] && rest[1]
+        ? { kind: "plugin", plugin: decodeURIComponent(rest[0]), page: decodeURIComponent(rest[1]), ...(rest[2] ? { section: decodeURIComponent(rest[2]) } : {}) }
+        : { kind: "home" };
     case "view":
     case "preview":
       // A pages-folder page in the viewer: `view/<page>`, or `preview/<page>` with sending and saving off.

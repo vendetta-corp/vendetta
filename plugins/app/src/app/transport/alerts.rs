@@ -4,6 +4,7 @@ use super::*;
 impl App {
     /// A countdown to alert `id`, posted quietly: no push, and not unread
     /// until it rings.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn timer_started(
         &mut self,
         destination: Option<&Destination>,
@@ -12,6 +13,7 @@ impl App {
         ends_ms: i64,
         _sound: wire::AlertSound,
         origin: Option<&wire::Origin>,
+        notice: Option<&wire::Notice>,
     ) -> Result<()> {
         ensure!(!text.trim().is_empty(), "Empty timer");
         let mut state = self.hub.lock();
@@ -35,6 +37,7 @@ impl App {
         });
         // Only the root chat names its source: an agent's chat is the agent.
         message.origin = origin.filter(|_| message.topic.is_none()).cloned();
+        message.notice = notice.filter(|_| message.topic.is_none()).cloned();
         state.push_message(message);
         drop(state);
         self.hub.changed.notify_all();
@@ -52,6 +55,7 @@ impl App {
         text: &str,
         sound: wire::AlertSound,
         origin: Option<&wire::Origin>,
+        notice: Option<&wire::Notice>,
     ) -> Result<()> {
         ensure!(!text.trim().is_empty(), "Empty alert");
         let mut state = self.hub.lock();
@@ -89,6 +93,7 @@ impl App {
         message.alert = Some(sound);
         // Only the root chat names its source: an agent's chat is the agent.
         message.origin = origin.filter(|_| message.topic.is_none()).cloned();
+        message.notice = notice.filter(|_| message.topic.is_none()).cloned();
         notify(&mut state, &message);
         state.push_message(message);
         drop(state);

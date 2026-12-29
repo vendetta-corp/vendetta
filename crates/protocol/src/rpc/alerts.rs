@@ -18,6 +18,16 @@ pub enum OriginKind {
     Process,
 }
 
+/// What tapping a root-chat notice opens in the apps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "AlertTarget")]
+pub struct Target {
+    /// `"resources"`, `"project"`, or `"topic"`; unknown kinds show text without a tap.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// Who an alert or a Live Activity belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(rename = "AlertOrigin")]
@@ -29,6 +39,12 @@ pub struct Origin {
     /// The agent's conversation; only for [`OriginKind::Agent`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
+    /// The computer that raised it, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
+    /// What tapping the notice opens in the apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
 }
 
 /// The conversation of the agent among the caller and its ancestors.
@@ -106,6 +122,12 @@ pub struct SetAlert {
     /// A conversation key, for a caller no agent runs: `VENDETTA_AGENT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// The computer that raised it, when another than this worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
+    /// What tapping the notice opens in the apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
 }
 
 request!(SetAlert = "alert" => AlertSet);

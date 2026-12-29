@@ -531,6 +531,13 @@ struct UiSections: View {
     /// `collapsed`: closed until its title is pressed, on this device only.
     @State private var open = false
 
+    init(key: String, node: JSON, scope: UiScope) {
+        self.key = key
+        self.node = node
+        self.scope = scope
+        _open = State(initialValue: scope.focusSection == key)
+    }
+
     var body: some View {
         // A child layout with nothing left to draw counts as hidden.
         let keys = scope.shown(node).filter { scope.draws($0) }

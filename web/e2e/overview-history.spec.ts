@@ -166,7 +166,6 @@ test("gives Master's chat a picture, but not the root chat", async ({ page }) =>
   await expect(row(page, "Master").locator(".chat-picture")).toHaveText("🤖");
   await expect(page.locator(".chat__head .chat-picture")).toHaveText("🤖");
   await page.goto("/#/root");
-  await chatTitle(page).click();
-  await expect(page.getByRole("menuitem", { name: "Agents" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Change picture…" })).toHaveCount(0);
+  await expect(page.getByRole("main", { name: "Notices" })).toBeVisible();
+  await expect(page.locator(".chat-title")).toHaveCount(0);
 });

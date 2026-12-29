@@ -139,6 +139,40 @@ export function waitingCards(state: ChatState): Message[] {
   return ids.flatMap((id) => find(state, undefined, id) ?? []);
 }
 
+export interface NoticeTarget {
+  kind: "resources" | "project" | "topic";
+  name: string | null;
+}
+
+export interface NoticeItem {
+  id: string;
+  text: string;
+  ts: number;
+  source: string | null;
+  target: NoticeTarget | null;
+  unknown_target: boolean;
+  unread: boolean;
+  alert: string | null;
+  timer_ends_ms: number | null;
+  timer_state: string | null;
+  settled_secret: boolean;
+}
+
+export interface NoticesData {
+  waiting: string[];
+  items: NoticeItem[];
+  unread: number;
+  has_mark: boolean;
+}
+
+const EMPTY_NOTICES: NoticesData = { waiting: [], items: [], unread: 0, has_mark: false };
+
+/** The Notices screen's waiting decisions, alerts, and bell mark (`crates/kit/src/notices.rs`). */
+export function notices(state: ChatState): NoticesData {
+  const json = engineReading(state)?.notices();
+  return json ? (JSON.parse(json) as NoticesData) : EMPTY_NOTICES;
+}
+
 /** What the server's voice reads of a message: a turn's responses without its thinking, else its text. */
 export function narrationText(state: ChatState, message: Message): string {
   const engine = engineReading(state);
