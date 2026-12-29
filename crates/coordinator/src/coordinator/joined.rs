@@ -28,7 +28,10 @@ use std::{
 };
 use vendetta_people::people::remote::{SECTIONS, sort_history, sort_overview, text};
 use vendetta_protocol::{
-    Event, peer_identity, rpc::coordinator::HARNESSES_PROTOCOL, rpc::overview::Dashboard,
+    Event, peer_identity,
+    rpc::coordinator::{HARNESSES_PROTOCOL, OFFERS_PROTOCOL},
+    rpc::overview::Dashboard,
+    rpc::plugins::{PluginOffer, PluginOffersReply},
     worker_identity, worker_key,
 };
 
@@ -53,6 +56,7 @@ const OF_OTHERS: &[&str] = &[
     "alerts",
     "live",
     "agent_notes",
+    "plugin_offers",
 ];
 /// How many conversations `list_history` answers when not told.
 const HISTORY: usize = 256;
@@ -145,11 +149,16 @@ struct State {
     /// The workers' new notes in one numbering, the newest last.
     notes: Vec<Value>,
     last_note: u64,
+    /// Last-known `plugin_offers` per enrolled owner worker, persisted on disk
+    /// so offline computers still show their away plugins across restarts.
+    last_offers: HashMap<String, Vec<PluginOffer>>,
 }
 
 #[derive(Default)]
 pub struct Joined {
     state: Mutex<State>,
+    /// Persisted last-known `plugin_offers` file (`plugin-offers.json`).
+    offers_path: Option<std::path::PathBuf>,
     /// A list was told, or a link came or ended: who waits for one looks again.
     news: Condvar,
 }
@@ -183,6 +192,27 @@ impl Kept {
 }
 
 impl Joined {
+    pub(super) fn open(offers_path: std::path::PathBuf) -> anyhow::Result<Self> {
+        let last_offers: HashMap<String, Vec<PluginOffer>> =
+            vendetta_protocol_rt::load_json(&offers_path, super::MAX_STATE).unwrap_or_default();
+        Ok(Self {
+            state: Mutex::new(State {
+                last_offers,
+                ..Default::default()
+            }),
+            offers_path: Some(offers_path),
+            news: Condvar::new(),
+        })
+    }
+
+    fn save_offers(&self, offers: &HashMap<String, Vec<PluginOffer>>) {
+        if let Some(path) = &self.offers_path
+            && let Ok(bytes) = serde_json::to_vec(offers)
+        {
+            let _ = vendetta_protocol_rt::write_private(path, &bytes);
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state
             .lock()
@@ -267,6 +297,13 @@ impl Joined {
             if list.method == "list_history" {
                 worker.gone.clear();
             }
+            if list.method == "plugin_offers" && owners {
+                let answer = list.answer(kept.copy.last());
+                if let Ok(reply) = serde_json::from_value::<PluginOffersReply>(answer) {
+                    state.last_offers.insert(id.to_owned(), reply.plugins);
+                    self.save_offers(&state.last_offers);
+                }
+            }
             if list.method == "agent_notes" {
                 let notes = kept.wrapped(id, owners, list);
                 let newest = file_notes(id, worker.newest_note, &notes, |mut note| {
@@ -295,7 +332,78 @@ impl Joined {
         let mut state = self.lock();
         state.workers.remove(id);
         state.notes.retain(|note| note["worker"] != id);
+        if state.last_offers.remove(id).is_some() {
+            self.save_offers(&state.last_offers);
+        }
         self.news.notify_all();
+    }
+
+    /// The plugin names worker `id` last offered (for publishing `Event::Ui`).
+    pub(super) fn offered_plugins(&self, id: &str) -> Vec<String> {
+        self.lock()
+            .last_offers
+            .get(id)
+            .map(|offers| offers.iter().map(|o| o.plugin.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Every enrolled owner worker's plugin offers, sorted in the one fleet
+    /// routing order (coordinator host → Master → join order). Linked workers
+    /// use their live offers; offline workers keep their last-known offers;
+    /// workers older than `OFFERS_PROTOCOL` offer nothing.
+    pub(super) fn plugin_offers(
+        &self,
+        coordinator: &Coordinator,
+    ) -> Vec<vendetta_base::link::offers::WorkerOffers> {
+        let master = master(coordinator);
+        let records = coordinator.registry.records();
+        let state = self.lock();
+        let mut workers: Vec<vendetta_base::link::offers::WorkerOffers> = records
+            .into_iter()
+            .filter(|record| !record.made())
+            .map(|record| {
+                let link = coordinator.router.link(&record.id).ok();
+                let linked = link.as_ref().is_some_and(|l| !l.hangs());
+                let speaks = coordinator.registry.speaks(&record.id, OFFERS_PROTOCOL);
+                let plugins = if linked && !speaks {
+                    Vec::new()
+                } else if linked {
+                    state
+                        .workers
+                        .get(&record.id)
+                        .and_then(|w| w.lists.get("plugin_offers"))
+                        .filter(|kept| kept.why().is_none())
+                        .and_then(|kept| {
+                            let list = lists::list("plugin_offers")?;
+                            serde_json::from_value::<PluginOffersReply>(
+                                list.answer(kept.copy.last()),
+                            )
+                            .ok()
+                            .map(|reply| reply.plugins)
+                        })
+                        .or_else(|| state.last_offers.get(&record.id).cloned())
+                        .unwrap_or_default()
+                } else {
+                    state
+                        .last_offers
+                        .get(&record.id)
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                vendetta_base::link::offers::WorkerOffers {
+                    id: record.id.clone(),
+                    name: record.name.clone(),
+                    linked: linked && speaks,
+                    caller: false,
+                    coordinator_host: record.is_coordinator_host(),
+                    master: master.as_deref() == Some(record.id.as_str()),
+                    enrolled_ms: record.enrolled_ms,
+                    plugins,
+                }
+            })
+            .collect();
+        vendetta_base::link::offers::order(&mut workers);
+        workers
     }
 
     /// Waits up to `most` for `method`'s list of each linked worker `of` takes,
@@ -417,6 +525,25 @@ impl Joined {
         method: &str,
         params: &Value,
     ) -> Value {
+        if method == "plugin_offers" {
+            let workers: Vec<Value> = self
+                .plugin_offers(coordinator)
+                .into_iter()
+                .filter(|w| w.id != caller)
+                .map(|w| {
+                    json!({
+                        "id": w.id,
+                        "name": w.name,
+                        "linked": w.linked,
+                        "coordinator_host": w.coordinator_host,
+                        "master": w.master,
+                        "enrolled_ms": w.enrolled_ms,
+                        "result": {"plugins": w.plugins},
+                    })
+                })
+                .collect();
+            return json!({"workers": workers});
+        }
         let mut records = coordinator.registry.records();
         records.retain(|record| record.id != caller && away(coordinator, &record.id).is_none());
         records.sort_by(|a, b| a.name.cmp(&b.name));

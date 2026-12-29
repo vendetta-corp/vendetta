@@ -352,8 +352,12 @@ impl Connection for Session {
             Event::History,
             Event::Sandboxes,
             Event::ProjectFiles,
+            Event::Services,
         ] {
             coordinator.router.event(&id, event);
+        }
+        for plugin in coordinator.joined.offered_plugins(&id) {
+            coordinator.router.event(&id, Event::Ui { plugin });
         }
         super::app::links_changed(&coordinator);
         {
@@ -397,10 +401,27 @@ impl At {
                 }
             }
             Own::List { list, told } => {
+                let before =
+                    (list == "plugin_offers").then(|| coordinator.joined.offered_plugins(id));
                 let news = (coordinator.joined).told((id, name), !contained, link, &list, told);
                 if news {
                     coordinator.joined.tell_others(coordinator, id, &list);
-                    super::app::list_told(coordinator, &list);
+                    if let Some(mut plugins) = before {
+                        plugins.extend(coordinator.joined.offered_plugins(id));
+                        plugins.sort();
+                        plugins.dedup();
+                        for plugin in &plugins {
+                            coordinator.router.event(
+                                id,
+                                Event::Ui {
+                                    plugin: plugin.clone(),
+                                },
+                            );
+                        }
+                        super::app::offers_told(coordinator, &plugins);
+                    } else {
+                        super::app::list_told(coordinator, &list);
+                    }
                 }
             }
             Own::Harnesses { harnesses } => coordinator.auto.told(id, self.session, harnesses),

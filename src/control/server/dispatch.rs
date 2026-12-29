@@ -161,7 +161,20 @@ pub(super) fn try_handle(
         })(),
         "ui_contributions" => (|| -> Result<Value> {
             let _: vendetta_protocol::rpc::ui::UiContributions = serde_json::from_value(params)?;
-            let mut list = vendetta_plugins::ui::contributions();
+            let mut list = if use_fleet(control)
+                && let Some(workers) = crate::worker::fleet::plugin_offers()
+            {
+                let mut merged = vendetta_base::link::offers::merge_contributions(&workers);
+                let local = vendetta_plugins::ui::contributions();
+                for c in local.contributions {
+                    if !merged.contributions.iter().any(|m| m.plugin == c.plugin) {
+                        merged.contributions.push(c);
+                    }
+                }
+                merged
+            } else {
+                vendetta_plugins::ui::contributions()
+            };
             crate::plugins::page_letters::give(&mut list);
             Ok(serde_json::to_value(list)?)
         })(),
@@ -170,6 +183,25 @@ pub(super) fn try_handle(
             let mut args: vendetta_protocol::rpc::ui::UiPage = serde_json::from_value(params)?;
             if control.own_alone() {
                 args.page = vendetta_plugins::ui::own_page(&args.plugin, args.page);
+            } else if use_fleet(control)
+                && !vendetta_plugins::ui::runs(&args.plugin)
+                && let Some(workers) = crate::worker::fleet::plugin_offers()
+            {
+                match vendetta_base::link::offers::pick_ui_plugin(&workers, &args.plugin) {
+                    vendetta_base::link::offers::UiPick::Linked { worker_id, .. }
+                        if !worker_id.is_empty() =>
+                    {
+                        return crate::worker::fleet::call_worker(
+                            &worker_id,
+                            "ui_page",
+                            serde_json::to_value(&args)?,
+                        );
+                    }
+                    vendetta_base::link::offers::UiPick::Away { message, .. } => {
+                        bail!("worker_unreachable: {message}");
+                    }
+                    _ => {}
+                }
             }
             let (plugin, page) = (args.plugin.as_str(), args.page.as_str());
             // A page built again on each whole read: ask, and wait for
@@ -197,6 +229,22 @@ pub(super) fn try_handle(
         "ui_call" => (|| -> Result<Value> {
             let asked: vendetta_protocol::rpc::ui::UiCall = serde_json::from_value(params)?;
             let params = serde_json::to_value(&asked)?;
+            if use_fleet(control)
+                && !vendetta_plugins::ui::runs(&asked.plugin)
+                && let Some(workers) = crate::worker::fleet::plugin_offers()
+            {
+                match vendetta_base::link::offers::pick_ui_plugin(&workers, &asked.plugin) {
+                    vendetta_base::link::offers::UiPick::Linked { worker_id, .. }
+                        if !worker_id.is_empty() =>
+                    {
+                        return crate::worker::fleet::call_worker(&worker_id, "ui_call", params);
+                    }
+                    vendetta_base::link::offers::UiPick::Away { message, .. } => {
+                        bail!("worker_unreachable: {message}");
+                    }
+                    _ => {}
+                }
+            }
             let caller = control.call("caller_identity", json!({}))?;
             let (call, plugin, answer, time) = vendetta_plugins::ui::begin(&params, caller)?;
             hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
@@ -346,7 +394,18 @@ pub(super) fn try_handle(
         })(),
         "services" => (|| -> Result<Value> {
             let _: rpc_plugins::ListServices = arguments(params)?;
-            answer(vendetta_plugins::services::listing())
+            let mut list = vendetta_plugins::services::listing();
+            if use_fleet(control)
+                && let Some(workers) = crate::worker::fleet::plugin_offers()
+            {
+                let remote = vendetta_base::link::offers::merge_services(&workers);
+                crate::worker::fleet::merge_into_local_services(&mut list, remote);
+            }
+            answer(list)
+        })(),
+        "plugin_offers" => (|| -> Result<Value> {
+            let _: rpc_plugins::PluginOffers = arguments(params)?;
+            answer(local_plugin_offers())
         })(),
         // Another of the owner's workers, which `refuse_linked` let through.
         method if super::auth::cards(method) && control.is_coordinator_link() => {
@@ -528,18 +587,140 @@ pub(super) fn try_handle(
                     )
                 });
             }
+            let plugin = as_proxy.map(str::to_owned).or_else(|| peer.plugin());
+            // Route across the fleet by the one rule when linked (not coordinator_link,
+            // own_alone, or contained).
+            if use_fleet(control)
+                && let Some(workers) = crate::worker::fleet::plugin_offers()
+            {
+                use vendetta_base::link::offers::{self, ServicePick, SessionPick};
+                let call_args = if args.args.is_null() {
+                    json!({})
+                } else {
+                    args.args.clone()
+                };
+                let forward_params = || {
+                    let mut p = json!({"service": service, "method": method, "args": call_args});
+                    if let Some(ms) = args.deadline_ms {
+                        p["deadline_ms"] = json!(ms);
+                    }
+                    p
+                };
+                let check_remote_caller =
+                    |control: &mut Control, callers: &[vendetta_protocol::CallerKind]| {
+                        service_caller(control, plugin.clone(), callers).map_err(|why| {
+                            anyhow::anyhow!(
+                                "service_refused: {service} {method} is not for this caller{why}"
+                            )
+                        })
+                    };
+                match offers::pick_service_with_session(
+                    &workers,
+                    crate::worker::fleet::sessions(),
+                    service,
+                    method,
+                    &call_args,
+                ) {
+                    SessionPick::Pinned(target) if !target.worker_id.is_empty() => {
+                        check_remote_caller(&mut *control, &target.method.callers)?;
+                        return crate::worker::fleet::call_worker(
+                            &target.worker_id,
+                            "service_call",
+                            forward_params(),
+                        );
+                    }
+                    SessionPick::Away { message, .. } => {
+                        bail!("worker_unreachable: {message}");
+                    }
+                    SessionPick::Gone => {
+                        bail!("service_gone: its plugin stopped");
+                    }
+                    SessionPick::Normal(ServicePick::Linked(targets))
+                        if !targets[0].worker_id.is_empty()
+                            || (targets[0].method.fill && targets.len() > 1) =>
+                    {
+                        let local_caller =
+                            check_remote_caller(&mut *control, &targets[0].method.callers)?;
+                        let publish = |event: &Event| hub.lock().unwrap().publish(event);
+                        let invoke = |target: &offers::ServiceTarget| {
+                            if target.worker_id.is_empty() {
+                                let peer = writer.peer()?;
+                                while_connected(&peer, stop, |stop| {
+                                    vendetta_plugins::services::call(
+                                        &publish,
+                                        service,
+                                        method,
+                                        args.args.clone(),
+                                        local_caller.clone(),
+                                        deadline,
+                                        stop,
+                                    )
+                                })
+                            } else {
+                                crate::worker::fleet::call_worker(
+                                    &target.worker_id,
+                                    "service_call",
+                                    forward_params(),
+                                )
+                            }
+                        };
+                        if targets[0].method.fill && targets.len() > 1 {
+                            let mut merged: Option<Value> = None;
+                            let mut first_err = None;
+                            for target in &targets {
+                                match invoke(target) {
+                                    Ok(answer) => {
+                                        merged = Some(match merged {
+                                            Some(acc) => offers::fill(acc, answer),
+                                            None => answer,
+                                        });
+                                    }
+                                    Err(err) if first_err.is_none() => first_err = Some(err),
+                                    Err(_) => {}
+                                }
+                            }
+                            return match merged {
+                                Some(value) => Ok(value),
+                                None => Err(first_err.unwrap_or_else(|| {
+                                    anyhow::anyhow!("service_unknown: no service {service}")
+                                })),
+                            };
+                        }
+                        let target = &targets[0];
+                        let answer = invoke(target)?;
+                        if let Some(id) = offers::session_result(&target.method, &answer) {
+                            crate::worker::fleet::sessions().pin(service, id, &target.worker_id);
+                        }
+                        return Ok(answer);
+                    }
+                    SessionPick::Normal(ServicePick::Away { message, .. }) => {
+                        bail!("worker_unreachable: {message}");
+                    }
+                    _ => {}
+                }
+            }
             let allowed =
                 vendetta_plugins::services::callers(service, method).map_err(|error| {
                     let config = vendetta_base::config::load_current().ok();
                     starting(service, error, config.as_ref().map(|c| &c.plugins))
                 })?;
-            let plugin = as_proxy.map(str::to_owned).or_else(|| peer.plugin());
-            let caller = service_caller(&mut *control, plugin, &allowed).map_err(|why| {
-                anyhow::anyhow!("service_refused: {service} {method} is not for this caller{why}")
-            })?;
+            let caller =
+                if control.is_coordinator_link() && control.is_linked_owner() && plugin.is_none() {
+                    vendetta_protocol::Caller {
+                        kind: vendetta_protocol::CallerKind::Worker,
+                        plugin: None,
+                        on_behalf: None,
+                    }
+                } else {
+                    service_caller(&mut *control, plugin, &allowed).map_err(|why| {
+                        anyhow::anyhow!(
+                            "service_refused: {service} {method} is not for this caller{why}"
+                        )
+                    })?
+                };
             let publish = |event: &Event| hub.lock().unwrap().publish(event);
             let peer = writer.peer()?;
-            while_connected(&peer, stop, |stop| {
+            let answer = while_connected(&peer, stop, |stop| {
                 vendetta_plugins::services::call(
                     &publish,
                     service,
@@ -549,7 +730,18 @@ pub(super) fn try_handle(
                     deadline,
                     stop,
                 )
-            })
+            })?;
+            if use_fleet(control)
+                && let Some(decl) = vendetta_plugins::services::listing()
+                    .services
+                    .into_iter()
+                    .find(|s| s.name == service)
+                    .and_then(|s| s.methods.into_iter().find(|m| m.name == method))
+                && let Some(id) = vendetta_base::link::offers::session_result(&decl, &answer)
+            {
+                crate::worker::fleet::sessions().pin(service, id, "");
+            }
+            Ok(answer)
         })(),
         "service_take" => (|| -> Result<Value> {
             supervised("service_take")?;
@@ -1063,6 +1255,79 @@ fn replied(result: Option<Value>, error: Option<String>) -> std::result::Result<
     match error {
         Some(error) => Err(error.chars().take(400).collect()),
         None => Ok(result.unwrap_or_default()),
+    }
+}
+
+/// Whether this connection routes plugin UI and services across the fleet.
+fn use_fleet(control: &Control) -> bool {
+    !control.is_coordinator_link()
+        && !control.own_alone()
+        && !vendetta_projects::projects::registry::contained()
+        && vendetta_base::link::linked()
+}
+
+/// What this worker's running non-local plugins offer to the fleet: services,
+/// contributions, and page names (never page content).
+pub(crate) fn local_plugin_offers() -> rpc_plugins::PluginOffersReply {
+    let config = vendetta_base::config::load_current().ok();
+    let plugins_cfg = config.as_ref().map(|c| &c.plugins);
+    let runs_of = |name: &str| {
+        if let Some(manifest) = vendetta_plugins::shipped_manifest(name) {
+            return manifest.runs;
+        }
+        plugins_cfg
+            .and_then(|plugins| plugins.get(name))
+            .map(|plugin| plugin.manifest(name).runs)
+            .unwrap_or_default()
+    };
+    let label_of = |name: &str| {
+        vendetta_plugins::shipped_manifest(name)
+            .and_then(|manifest| manifest.label)
+            .map(str::to_owned)
+    };
+    let mut by_plugin: std::collections::BTreeMap<String, rpc_plugins::PluginOffer> =
+        std::collections::BTreeMap::new();
+    for service in vendetta_plugins::services::listing().services {
+        if service.plugin.starts_with("coordinator-") {
+            continue;
+        }
+        let runs = runs_of(&service.plugin);
+        if runs == vendetta_plugins::Runs::Local {
+            continue;
+        }
+        let entry =
+            by_plugin
+                .entry(service.plugin.clone())
+                .or_insert_with(|| rpc_plugins::PluginOffer {
+                    plugin: service.plugin.clone(),
+                    runs: runs.as_str().to_owned(),
+                    label: label_of(&service.plugin),
+                    ..Default::default()
+                });
+        entry.services.push(service);
+    }
+    for (plugin, (contributions, pages, on_demand)) in vendetta_plugins::ui::plugin_offers() {
+        if plugin == vendetta_plugins::ui::WORKER || plugin.starts_with("coordinator-") {
+            continue;
+        }
+        let runs = runs_of(&plugin);
+        if runs == vendetta_plugins::Runs::Local {
+            continue;
+        }
+        let entry = by_plugin
+            .entry(plugin.clone())
+            .or_insert_with(|| rpc_plugins::PluginOffer {
+                label: label_of(&plugin),
+                plugin,
+                runs: runs.as_str().to_owned(),
+                ..Default::default()
+            });
+        entry.contributions = contributions;
+        entry.pages = pages;
+        entry.on_demand = on_demand;
+    }
+    rpc_plugins::PluginOffersReply {
+        plugins: by_plugin.into_values().collect(),
     }
 }
 

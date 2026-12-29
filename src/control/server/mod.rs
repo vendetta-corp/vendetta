@@ -5,6 +5,7 @@
 mod auth;
 mod connection;
 mod dispatch;
+pub(crate) use dispatch::local_plugin_offers;
 mod hub;
 mod list_order;
 #[cfg(test)]
@@ -320,6 +321,7 @@ impl Server {
         crate::control::requests::install(crate::control::requests::open_worker());
         // The worker's own service calls announce themselves here.
         vendetta_plugins::services::install(server.publisher());
+        crate::worker::fleet::install_shared_services();
         vendetta_people::secrets::worker().install(server.publisher(), stopping);
         vendetta_agents::agents::harness_plugins::install(&server.path, server.publisher());
         vendetta_projects::projects::registry::install(server.publisher());

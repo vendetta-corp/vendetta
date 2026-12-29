@@ -59,7 +59,10 @@ const WORKER_CALLS: &[&str] = &[
     "create_agent",
     "read_final",
     "run_schedule",
+    "service_call",
     "trigger_schedule",
+    "ui_call",
+    "ui_page",
 ];
 /// What another worker asks of the Master's: starting it, and the command
 /// feed's prompt to it.

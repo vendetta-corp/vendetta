@@ -2254,6 +2254,210 @@ pub fn deleted_elsewhere() {
     forget_kept(None);
 }
 
+/// Stateful service sessions pinned to the worker that started them.
+pub(crate) fn sessions() -> &'static vendetta_base::link::offers::Sessions {
+    vendetta_instance::instance_local! {
+        static SESSIONS: std::sync::OnceLock<vendetta_base::link::offers::Sessions> =
+            std::sync::OnceLock::new();
+    }
+    SESSIONS.get_or_init(Default::default)
+}
+
+/// All owner computers' plugin offers, ordered by the one fleet routing rule
+/// (caller's own computer first, then coordinator host, Master, join order).
+/// `None` when not coordinated, contained, or unlinked.
+pub(crate) fn plugin_offers() -> Option<Vec<vendetta_base::link::offers::WorkerOffers>> {
+    use vendetta_base::link::offers::{self, WorkerOffers};
+    use vendetta_projects::projects::registry;
+    if !registry::coordinated() || registry::contained() {
+        return None;
+    }
+    let link = link()?;
+    let mut workers = vec![WorkerOffers {
+        id: String::new(),
+        name: registry::me(),
+        linked: true,
+        caller: true,
+        coordinator_host: false,
+        master: false,
+        enrolled_ms: 0,
+        plugins: crate::control::server::local_plugin_offers().plugins,
+    }];
+    if let Ok(answer) = ask(
+        &link,
+        "fleet_list",
+        json!({"method": "plugin_offers", "params": {}}),
+        LISTING_TIME,
+    ) {
+        for entry in answer["workers"].as_array().into_iter().flatten() {
+            let Some(id) = entry["id"].as_str() else {
+                continue;
+            };
+            let plugins =
+                serde_json::from_value::<Vec<vendetta_protocol::rpc::plugins::PluginOffer>>(
+                    entry["result"]["plugins"].clone(),
+                )
+                .unwrap_or_default();
+            workers.push(WorkerOffers {
+                id: id.to_owned(),
+                name: entry["name"].as_str().unwrap_or_default().to_owned(),
+                linked: entry["linked"] == true,
+                caller: false,
+                coordinator_host: entry["coordinator_host"] == true,
+                master: entry["master"] == true,
+                enrolled_ms: entry["enrolled_ms"].as_i64().unwrap_or(0),
+                plugins,
+            });
+        }
+    }
+    offers::order(&mut workers);
+    Some(workers)
+}
+
+/// Sends a single method call to another owner worker by its id.
+pub(crate) fn call_worker(worker_id: &str, method: &str, params: Value) -> Result<Value> {
+    let link = link().context(UNLINKED)?;
+    send(&link, on_worker(worker_id, method, params))
+}
+
+/// Installs fleet service discovery and routing hooks for people's shared
+/// services on the admin's worker so people keep voice when it runs on another
+/// of the owner's computers (`shared_services::serves` and `Counts` stay here).
+pub(crate) fn install_shared_services() {
+    use vendetta_base::link::offers::{self, ServicePick, SessionPick};
+    vendetta_people::people::shared_services::install_fleet(
+        || {
+            let mut local = vendetta_plugins::services::listing();
+            if let Some(workers) = plugin_offers() {
+                let remote = offers::merge_services(&workers);
+                merge_into_local_services(&mut local, remote);
+            }
+            local
+        },
+        |service, method, args, on_behalf, deadline, stop| {
+            let Some(workers) = plugin_offers() else {
+                return vendetta_plugins::services::call_as_worker(
+                    service, method, args, on_behalf, deadline, stop,
+                );
+            };
+            let call_args = if args.is_null() {
+                json!({})
+            } else {
+                args.clone()
+            };
+            let mut params = json!({"service": service, "method": method, "args": call_args});
+            if let Some(d) = deadline {
+                params["deadline_ms"] = json!(d.as_millis() as u64);
+            }
+            match offers::pick_service_with_session(
+                &workers,
+                sessions(),
+                service,
+                method,
+                &call_args,
+            ) {
+                SessionPick::Pinned(target) if target.worker_id.is_empty() => {
+                    vendetta_plugins::services::call_as_worker(
+                        service, method, args, on_behalf, deadline, stop,
+                    )
+                }
+                SessionPick::Pinned(target) => {
+                    call_worker(&target.worker_id, "service_call", params)
+                }
+                SessionPick::Away { message, .. } => bail!("worker_unreachable: {message}"),
+                SessionPick::Gone => bail!("service_gone: its plugin stopped"),
+                SessionPick::Normal(ServicePick::Linked(targets)) => {
+                    let invoke = |target: &offers::ServiceTarget| {
+                        if target.worker_id.is_empty() {
+                            vendetta_plugins::services::call_as_worker(
+                                service,
+                                method,
+                                args.clone(),
+                                on_behalf,
+                                deadline,
+                                stop,
+                            )
+                        } else {
+                            call_worker(&target.worker_id, "service_call", params.clone())
+                        }
+                    };
+                    if targets[0].method.fill && targets.len() > 1 {
+                        let mut merged: Option<Value> = None;
+                        let mut first_err = None;
+                        for target in &targets {
+                            match invoke(target) {
+                                Ok(answer) => {
+                                    merged = Some(match merged {
+                                        Some(acc) => offers::fill(acc, answer),
+                                        None => answer,
+                                    });
+                                }
+                                Err(err) if first_err.is_none() => first_err = Some(err),
+                                Err(_) => {}
+                            }
+                        }
+                        match merged {
+                            Some(value) => Ok(value),
+                            None => Err(first_err.unwrap_or_else(|| {
+                                anyhow::anyhow!("service_unknown: no service {service}")
+                            })),
+                        }
+                    } else {
+                        let target = &targets[0];
+                        let answer = invoke(target)?;
+                        if let Some(id) = offers::session_result(&target.method, &answer) {
+                            sessions().pin(service, id, &target.worker_id);
+                        }
+                        Ok(answer)
+                    }
+                }
+                SessionPick::Normal(ServicePick::Away { message, .. }) => {
+                    bail!("worker_unreachable: {message}")
+                }
+                SessionPick::Normal(ServicePick::None) => {
+                    vendetta_plugins::services::call_as_worker(
+                        service, method, args, on_behalf, deadline, stop,
+                    )
+                }
+            }
+        },
+    );
+}
+
+/// Adds remote services/methods from `remote` into `local` without overriding
+/// methods already declared locally.
+pub(crate) fn merge_into_local_services(
+    local: &mut vendetta_protocol::rpc::plugins::ServiceList,
+    remote: vendetta_protocol::rpc::plugins::ServiceList,
+) {
+    for service in remote.services {
+        if let Some(existing) = local.services.iter_mut().find(|s| s.name == service.name) {
+            for event in service.events {
+                if !existing.events.contains(&event) {
+                    existing.events.push(event);
+                }
+            }
+            for method in service.methods {
+                if !existing.methods.iter().any(|m| m.name == method.name) {
+                    existing.methods.push(method);
+                }
+            }
+        } else {
+            local.services.push(service);
+        }
+    }
+    local.services.sort_by(|a, b| a.name.cmp(&b.name));
+    for mut away in remote.away {
+        if let Some(existing) = local.services.iter().find(|s| s.name == away.service) {
+            away.methods
+                .retain(|m| !existing.methods.iter().any(|em| em.name == *m));
+        }
+        if !away.methods.is_empty() {
+            local.away.push(away);
+        }
+    }
+}
+
 /// Conversations of this worker's deleted here: the coordinator has its app's
 /// chats of them deleted (`fleet_chats_deleted`), told on a thread of its own,
 /// so no deletion waits on the link. Another worker's or person's are theirs to

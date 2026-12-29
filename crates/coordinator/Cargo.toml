@@ -26,6 +26,7 @@ tungstenite.workspace = true
 vendetta-agents = { path = "../agents" }
 vendetta-base = { path = "../base" }
 vendetta-handover = { path = "../handover" }
+vendetta-kit = { path = "../kit" }
 vendetta-link = { path = "../link" }
 vendetta-people = { path = "../people" }
 memchr = "2"

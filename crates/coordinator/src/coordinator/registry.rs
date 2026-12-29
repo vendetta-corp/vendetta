@@ -89,6 +89,12 @@ impl Record {
         self.provisioned_by.is_some()
     }
 
+    /// Whether this worker runs on the coordinator's own computer.
+    /// Returns `false` for all until `coord-all` marks it.
+    pub(super) fn is_coordinator_host(&self) -> bool {
+        false
+    }
+
     /// Refuses a made host's that says more of itself than one has to: every
     /// record is in one file, and in what each worker lists. Its run's kind is
     /// the word of the worker that made it.

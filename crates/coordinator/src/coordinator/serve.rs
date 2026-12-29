@@ -163,6 +163,10 @@ pub struct Coordinator {
     pub schedules: super::schedules::Schedules,
     /// The workers' lists joined here.
     pub joined: Arc<super::joined::Joined>,
+    /// Stateful service sessions pinned to the worker that started them.
+    pub sessions: vendetta_base::link::offers::Sessions,
+    /// Page-letter assignments for the coordinator's app's merged contributions.
+    pub page_letters: Mutex<super::app::PageLetters>,
     /// Its own plugins that hear events.
     pub(super) subscribers: Arc<Subscribers>,
     /// The coordinator stops, and its plugins ended: every link ends.
@@ -273,7 +277,13 @@ pub fn serve() -> Result<()> {
                 .get(vendetta_protocol::rpc::coordinator::PLACES)
                 .is_some_and(|places| places.enabled),
         )?,
-        joined: Arc::default(),
+        joined: Arc::new(super::joined::Joined::open(
+            state.join("plugin-offers.json"),
+        )?),
+        sessions: Default::default(),
+        page_letters: Mutex::new(super::app::PageLetters::open(
+            state.join("page-letters.json"),
+        )),
         subscribers: subscribers.clone(),
         delivering: Default::default(),
         master: super::master::Master::new(
