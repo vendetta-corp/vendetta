@@ -1061,6 +1061,15 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
     joins::entry(&mut entry, id, name, master);
     joins::managed(&mut entry, &vendetta_agents::agents::teams::current());
     vendetta_agents::agents::waiting_deletions::mark([&mut entry]);
+    // One that a chat had here is this worker's own.
+    let own = vendetta_base::enrollment::worker_id();
+    for early in entry["early_keys"].as_array_mut().into_iter().flatten() {
+        if let Some((worker, key)) = early.as_str().and_then(worker_identity)
+            && own.as_deref() == Some(worker)
+        {
+            *early = json!(key);
+        }
+    }
     let key = text(&entry, field).to_owned();
     if entry.get("id").is_some() {
         entry["id"] = if worker_identity(&key).is_some() {

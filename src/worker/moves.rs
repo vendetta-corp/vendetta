@@ -27,7 +27,7 @@ use vendetta_protocol::{
     conversation_identity,
     prompt_lines::Own,
     rpc::{
-        homes::{ChatHome, HomeAbout},
+        homes::{ChatHome, HomeAbout, HomeState},
         people::JobState,
         projects::HOST,
     },
@@ -57,6 +57,9 @@ pub fn start() -> std::io::Result<()> {
                 if let Err(error) = remove_left(&under_way.lock().unwrap()) {
                     eprintln!("Moving chats: files of one that did not come stay: {error:#}");
                 }
+                if let Err(error) = drop_marks() {
+                    eprintln!("Moving chats: marks of one that left stay: {error:#}");
+                }
                 for home in homes::coming() {
                     go_on(home, &under_way);
                 }
@@ -64,6 +67,20 @@ pub fn start() -> std::io::Result<()> {
                 seen = homes::rest(seen, rests);
             }
         })?;
+    Ok(())
+}
+
+/// What its owner set for a chat that another computer has now holds there: an old mark would keep
+/// what is left here from being deleted with it.
+fn drop_marks() -> Result<()> {
+    use vendetta_agents::agents::kept::{self, EPHEMERAL, KEPT};
+    let left =
+        |key: &str| homes::elsewhere(key).is_some_and(|home| home.state == HomeState::Settled);
+    for store in [&KEPT, &EPHEMERAL] {
+        if store.current().iter().any(|key| left(key)) {
+            store.update(|kept| Ok(kept::forget(kept, left)))?;
+        }
+    }
     Ok(())
 }
 

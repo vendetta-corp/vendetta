@@ -1290,6 +1290,8 @@ fn dispatch_target(
     } else if let Some(cwd) = given_folder(schedule)? {
         resolved = Schedule {
             cwd,
+            // Of a chat that came from another computer it names that one's.
+            session_file: (schedule.session_file.clone()).filter(|file| Path::new(file).is_file()),
             ..schedule.clone()
         };
         &resolved

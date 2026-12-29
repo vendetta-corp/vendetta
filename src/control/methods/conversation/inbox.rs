@@ -454,7 +454,7 @@ fn save(
             return Ok(Some(refused(&args.id, reason)));
         }
     };
-    homes::ensure_here(&conversation)?;
+    homes::ensure_takes(&conversation)?;
     // Updates that wait for a manager go together, in one turn.
     if args.request.is_none()
         && is_team_update(&kept)
@@ -495,6 +495,7 @@ fn save(
         return Ok(Some(named(stands(control, &args.id, &message), &message)));
     }
     let first = claim.is_some()
+        && homes::ensure_here(&conversation).is_ok()
         && !ended
         && !control.archives.contains_key(&args.id)
         && message.state == inbox::State::Waiting
@@ -805,52 +806,58 @@ pub(in crate::control::methods) fn take_waiting(asked: &TakeWaiting) -> Result<(
     let mut kept: Kept = serde_json::from_value(asked.kept.clone())?;
     // What was tried there says nothing here.
     (kept.to, kept.given_ms) = (None, None);
-    kept.starts = kept.owners.then(|| starts_after_all(&asked.agent));
+    let starts = kept.owners || kept.starts.is_some();
+    kept.starts = starts.then(|| starts_after_all(&asked.agent));
     let key = (provider.to_owned(), session.to_owned());
-    inbox::accept(&key, &asked.request, &asked.text, &kept)?;
+    match inbox::accept(&key, &asked.request, &asked.text, &kept) {
+        // Taken before, and over by now.
+        Ok(_) | Err(Error::Settled(_)) => {}
+        Err(error) => return Err(error.into()),
+    }
+    inbox::changed();
     Ok(())
 }
 
 /// Hands on what waits here for chats that another computer has now. Each goes under its own id, so
 /// one whose answer was lost is one there still; it is over here once that computer has it.
 pub(crate) fn hand_on(beat: &dyn Fn()) -> Result<()> {
+    let mut stays = Ok(());
     for message in inbox::unsettled()? {
         let key = message.conversation_key();
-        let settled = homes::elsewhere(&key).filter(|home| {
+        let settled = homes::elsewhere(&key).is_some_and(|home| {
             home.state == vendetta_protocol::rpc::homes::HomeState::Settled && !home.deleted
         });
         // The words still to come are sent here.
-        if settled.is_none()
-            || message.state != inbox::State::Waiting
-            || !message.kept.recordings.is_empty()
+        if settled
+            && message.state == inbox::State::Waiting
+            && message.kept.recordings.is_empty()
+            && let Some(there) = homes::present(&key)
         {
-            continue;
+            beat();
+            // One that can't go holds up no other.
+            stays = hand_on_one(&message, there, beat).and(stays);
         }
-        let Some(there) = homes::present(&key) else {
-            continue;
-        };
-        beat();
-        let (mut text, mut kept) = (message.text.clone(), message.kept.clone());
-        for file in &mut kept.files {
-            // One that is gone, or can't go, is named as it was: the chat says there that it lacks.
-            if let Ok(path) = stage(&there, file, beat) {
-                text = text.replace(file.as_str(), &path);
-                *file = path;
-            }
-        }
-        let asked = TakeWaiting {
-            agent: there.clone(),
-            request: message.request.clone(),
-            text,
-            kept: serde_json::to_value(kept)?,
-        };
-        crate::worker::fleet::agent_call(
-            &there,
-            TakeWaiting::METHOD,
-            serde_json::to_value(asked)?,
-        )?;
-        message.settle(inbox::State::Read, None)?;
     }
+    stays
+}
+
+fn hand_on_one(message: &Message, there: String, beat: &dyn Fn()) -> Result<()> {
+    let (mut text, mut kept) = (message.text.clone(), message.kept.clone());
+    for file in &mut kept.files {
+        // One that is gone, or can't go, is named as it was: its agent finds that it lacks.
+        if let Ok(path) = stage(&there, file, beat) {
+            text = text.replace(file.as_str(), &path);
+            *file = path;
+        }
+    }
+    let asked = serde_json::to_value(TakeWaiting {
+        agent: there.clone(),
+        request: message.request.clone(),
+        text,
+        kept: serde_json::to_value(kept)?,
+    })?;
+    crate::worker::fleet::agent_call(&there, TakeWaiting::METHOD, asked)?;
+    message.settle(inbox::State::Cancelled, Some("handed_on"))?;
     Ok(())
 }
 

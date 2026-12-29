@@ -288,6 +288,14 @@ fn given_up(step: &'static str) {
             (left() == 0 && !waits && !Desk::writes(&desk.b)).then_some(())
         },
     );
+    desk.b.0.run(|| BREAKS.lock().unwrap().0 = None);
+    wait(
+        || format!("{step}: nor what it put there"),
+        || {
+            let listed = (desk.b.0).run(|| history::recorded(&key()).len());
+            (listed == 0 && Desk::found(&desk.b).is_none()).then_some(())
+        },
+    );
     assert!(!desk.starts.exists(), "{step}");
 }
 
@@ -354,11 +362,20 @@ fn its_project_is_cloned_where_it_is_not_yet() {
     let forge = Forge::new();
     let url = forge.repo("team/shop", &[("a.txt", "x")]);
     let desk = desk_in(Some((&forge, &url)));
+    // One that was cut off left this.
+    let part = desk.b.0.run(|| {
+        let config = vendetta_base::config::load_current().unwrap();
+        let checkouts = vendetta_people::people::sandboxes::checkouts_folder(&config.sandboxes);
+        checkouts.join(".shop.cloning")
+    });
+    std::fs::create_dir_all(part.join(".git")).unwrap();
+    std::fs::write(part.join("half.txt"), "x").unwrap();
     desk.move_to("b");
     desk.settled_at_b();
     let folder = PathBuf::from(b_folder(&desk.b));
     assert_ne!(folder, desk.a.0.dir.join("shop"));
     assert!(folder.join("a.txt").is_file(), "{folder:?}");
+    assert!(!folder.join("half.txt").exists() && !part.exists());
 }
 
 /// Who may delete a chat may move it, and nobody else; a kept one is the owner's alone.
@@ -521,4 +538,129 @@ fn a_chat_that_stays_where_it_is_is_told_by_its_computer() {
                 .then_some(())
         },
     );
+}
+
+/// What its owner set for it, its team, and what waits for it are at the new place too; its old keys
+/// lead there; each list has it once. Deleted by an old key, it goes at both.
+#[test]
+fn all_of_a_chat_goes_along_and_its_old_keys_lead_there() {
+    let desk = desk();
+    let folder = desk.a.0.dir.join("manager");
+    std::fs::create_dir_all(&folder).unwrap();
+    let _manager = desk.a.0.start_agent(&folder, "manager");
+    let lead = vendetta_protocol::conversation_key("", "fixture", 0, "", "manager");
+    wait(|| "its manager is listed".into(), || live(&desk.a, &lead));
+    (desk.a).owner(
+        "assign_agents",
+        json!({"manager": lead, "members": [key()]}),
+    );
+    (desk.a).owner("mute_agents", json!({"agents": [key()], "muted": true}));
+    (desk.a).owner("keep_agents", json!({"agents": [key()], "kept": true}));
+    (desk.a).owner(
+        "rename_agent",
+        json!({"conversation_key": key(), "name": "Books"}),
+    );
+    let there = vendetta_protocol::worker_key(&desk.b_id, &key()).unwrap();
+    // The entries that `worker` lists of the chat.
+    let listed = |worker: &Worker| -> Vec<Value> {
+        let listed = worker.owner("list_history", json!({}));
+        let entries = listed["entries"].as_array().unwrap().iter();
+        let its = entries.filter(|entry| {
+            let named = entry["conversation_key"].as_str().unwrap_or_default();
+            named.ends_with(key().as_str())
+        });
+        its.cloned().collect()
+    };
+    wait(
+        || "the coordinator has its name".into(),
+        || {
+            (listed(&desk.b)
+                .iter()
+                .any(|entry| entry["title"] == "Books"))
+            .then_some(())
+        },
+    );
+
+    // While it moves it takes messages where it was, and gives none.
+    broken(&desk, "folder");
+    let says = |worker: &Worker, request: &str| {
+        // A listed handle is its connection's alone.
+        let entries = worker.call("list_history", json!({}))["entries"].clone();
+        let mut entries = entries.as_array().unwrap().iter();
+        let its = entries.find(|entry| entry["title"] == "Books").unwrap();
+        let id = its["id"].clone();
+        let asked = json!({"id": id, "text": format!("Text {request}"), "request": request});
+        worker.call("send_message", asked)
+    };
+    let sent = says(&desk.a, "meanwhile");
+    assert_eq!(sent["delivery"], "waiting", "{sent}");
+    desk.b.0.run(|| BREAKS.lock().unwrap().0 = None);
+    desk.settled_at_b();
+    let state = |worker: &Worker, request: &str| {
+        (worker.0).run(|| inbox::find(request).unwrap().map(|message| message.state))
+    };
+    wait(
+        || format!("it is at b: {:?}", state(&desk.b, "meanwhile")),
+        || state(&desk.b, "meanwhile").filter(|state| *state != inbox::State::Cancelled),
+    );
+    wait(
+        || format!("it is over at a: {:?}", state(&desk.a, "meanwhile")),
+        || (state(&desk.a, "meanwhile") == Some(inbox::State::Cancelled)).then_some(()),
+    );
+
+    // Each list has it once, at b, by its earlier key too.
+    for (worker, now, before) in [
+        (&desk.a, there.clone(), key()),
+        (&desk.b, key(), desk.chat.clone()),
+    ] {
+        let entry = wait(
+            || format!("it is listed once: {:?}", listed(worker)),
+            || {
+                let listed = listed(worker);
+                let [entry] = &listed[..] else { return None };
+                (entry["conversation_key"] == *now).then(|| entry.clone())
+            },
+        );
+        assert_eq!(entry["title"], "Books", "{entry}");
+        let early = entry["early_keys"].to_string();
+        assert!(
+            early.contains(&before) || early.contains(&desk.chat),
+            "{early}"
+        );
+    }
+    let kept = || (desk.b.0).run(|| vendetta_agents::agents::kept::current().contains(&key()));
+    assert!(kept(), "it is kept at b");
+    wait(
+        || "its team and its mute name it at b".into(),
+        || {
+            let teams = desk.a.owner("teams", json!({})).to_string();
+            let muted = listed(&desk.a).iter().all(|entry| entry["muted"] == true);
+            (muted && teams.contains(&there)).then_some(())
+        },
+    );
+
+    // What is said to it goes there, from both.
+    says(&desk.a, "after");
+    says(&desk.b, "after-b");
+    for request in ["after", "after-b"] {
+        assert!(state(&desk.b, request).is_some(), "{request}");
+        assert_eq!(state(&desk.a, request), None, "{request}");
+    }
+
+    let gone = desk
+        .a
+        .owner("delete_agent", json!({"agent": key(), "exited": true}));
+    assert_eq!(gone["deleted"], true, "{gone}");
+    let recorded = |worker: &Worker| (worker.0).run(|| history::recorded(&key()).len());
+    wait(
+        || {
+            format!(
+                "it goes at both: {} {}",
+                recorded(&desk.a),
+                recorded(&desk.b)
+            )
+        },
+        || (recorded(&desk.a) + recorded(&desk.b) == 0).then_some(()),
+    );
+    assert!(listed(&desk.a).is_empty() && listed(&desk.b).is_empty());
 }

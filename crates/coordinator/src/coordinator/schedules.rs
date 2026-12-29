@@ -483,6 +483,19 @@ mod tests {
             put(&schedules, A, exact, &moved).unwrap().target,
             on(A, 1, None)
         );
+        // Of a chat that moved, it fires where that is, and nowhere on the way.
+        let mut moves = moved;
+        let chat = vendetta_protocol::logged_key("fixture", "s");
+        for (home, target_now) in [
+            (None, None),
+            (Some(B.to_owned()), on(B, 2, None)),
+            (Some(A.to_owned()), on(A, 3, None)),
+        ] {
+            moves.homes.insert(chat.clone(), home);
+            schedules.retarget(&moves).unwrap();
+            assert_eq!(target("exact"), target_now);
+        }
+        let moved = fleet(Some(B), &[("personal-hub", A)]);
         // A worker's place no worker has is refused.
         let refused = put(&schedules, A, record("x", Some("c/lab"), None), &moved).unwrap_err();
         assert!(

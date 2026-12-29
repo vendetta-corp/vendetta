@@ -2911,7 +2911,8 @@ the worker it leaves moves no more. Who may move it is asked by the caller's own
 knows which worker asks.
 
 Before a move is noted the coordinator asks a linked worker how its chat stands right then (`chat_stands {agent}`, for the
-coordinator's link alone, answered `{runs, kept, declared, master, files: [{name, size, modified}]}`): one whose agent runs is
+coordinator's link alone, answered `{runs, kept, declared, master, launch, files: [{name, size, modified}]}`; `launch` is `{choice,
+others}`: its model and effort as its harness's arguments, and whether it was started with others too): one whose agent runs is
 refused `chat_runs`, listed or not, and a file that is not in the copy as it is there counts as lacking, and is sent next. It
 also refuses the Master's, one a project's file starts (`declared`), with `for_manager` one the owner keeps (`owner_only`) or
 whose worker isn't linked and so can't say (`worker_unreachable`), and one whose project can't be told (`project_unknown`). A
@@ -2920,9 +2921,11 @@ worker listed it in last, or the only one of the name in the copy of its log, el
 a transcript names proves nothing. The new home must have a checkout of it, or be able to clone it.
 
 The new home then goes on by itself, from the record alone, whatever ends in between: it asks `home_about {conversation, term}`,
-answered `{project, title, from}` (the name of the worker it leaves), fetches the copy, and finds the chat's folder: the one it
+answered `{project, title, from, marks, launch}` (the name of the worker it leaves, `{name, kept, ephemeral}` as its owner set
+them, and `launch` as `chat_stands` said it; each null when it can't be told), fetches the copy, and finds the chat's folder: the one it
 had there before, else the project's checkout, cloned where there is none, else a new one in Chats. It saves that folder, has
-the harness put the files where it looks for them (`place_session`), lists the chat as one that ended, and saves the first
+the harness put the files where it looks for them (`place_session`), lists the chat as one that ended, with its marks and
+its model and effort but no other argument, and saves the first
 message, which waits until `home_settle` answered. Each step does nothing a second time. `home_trouble {conversation, term, why}`
 says why it can't go on for now; it tries again every 30 s and at each word of the coordinator's. `home_stands {chat}` answers
 `{home, name, trouble}`: the record, the name of the worker it is at or moves to, and that reason.
@@ -2935,7 +2938,15 @@ most (`coordinator_status`'s `awaits_homes_ms`). A worker told of no record, or 
 elsewhere keeps what it knows: the coordinator lost its file or has an older one. Moving the chat again, and back, brings it
 home, once the term is past the one that worker knows. A worker that can't read its copy at a start gives and starts nothing
 until it is told. What a worker fetched is removed once the chat lives there, or moves there no
-more.
+more, and so is what it put in place for a move that was given up.
+
+A chat's keys at its earlier workers name it where it is now, while it moves the one it leaves: in the calls that go through
+the coordinator and in an agent's or client's own at a worker, in teams, mutes, the order and pins, which are renamed as the
+record changes. A list has the chat once, there, with its earlier keys in `early_keys`. A schedule that goes on with it fires at its
+home, and at none while it moves. A message for it is saved at the worker it leaves until it settles; that worker then hands on
+what waits (`take_waiting {agent, request, text, kept}`, for the coordinator's link alone, answered `{saved}`), each under its own
+request, so one handed on twice is saved once. Deleted at its home, what is left of it at the others is deleted as they link
+([deletions that wait](#deletions-that-wait)), and the record goes with the last of it.
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;

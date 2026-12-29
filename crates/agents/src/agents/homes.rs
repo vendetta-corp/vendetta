@@ -256,6 +256,18 @@ pub fn ensure_here(key: &str) -> Result<()> {
     }
 }
 
+/// Whether a message for `key` may be saved here: also for one that is leaving, which waits, and goes
+/// along with it, or is given here when it stays after all.
+pub fn ensure_takes(key: &str) -> Result<()> {
+    let leaves = |home: ChatHome| {
+        home.state == HomeState::Moving && worker_id().is_some_and(|own| home.place() == own)
+    };
+    match !unknown() && elsewhere(key).is_some_and(leaves) {
+        true => Ok(()),
+        false => ensure_here(key),
+    }
+}
+
 vendetta_instance::instance_local! {
     /// Held while a folder is taken or removed, by what the coordinator said last.
     static PLACES: Mutex<()> = Mutex::new(());
