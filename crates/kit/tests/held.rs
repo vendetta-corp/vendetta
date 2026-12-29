@@ -269,7 +269,7 @@ fn one_that_may_have_arrived_waits_for_the_owner_and_then_goes_as_new() {
     assert!(a.may_run_twice() && a.offers_send_again());
     let mut chat = restarted(&chat);
     assert!(held(&chat).is_empty());
-    assert!(chat.again("a", NOW));
+    assert!(chat.again("a", "a", NOW));
     assert_eq!(held(&chat), ["a"]);
     assert_eq!(chat.held()[0].frame["mentions"][0]["id"], "x");
     assert_eq!(
@@ -305,7 +305,7 @@ fn a_server_that_cant_judge_a_message_gets_it_within_a_day_as_the_same_device() 
             if failed {
                 // As the owner sends it again it goes, and may run twice.
                 assert!(of(&chat, "a").may_run_twice());
-                assert!(chat.again("a", NOW + later) && chat.go("a", NOW + later));
+                assert!(chat.again("a", "a", NOW + later) && chat.go("a", NOW + later));
             }
         }
     }
@@ -351,7 +351,7 @@ fn a_message_that_ends_each_connection_goes_three_times_and_then_waits_for_the_o
     assert!(!a.may_run_twice(), "its server knows when it first went");
     assert_eq!(held(&chat), ["b"], "those behind it go");
     // The owner's word gives it as many again.
-    assert!(chat.again("a", NOW + 5));
+    assert!(chat.again("a", "a", NOW + 5));
     assert_eq!(chat.ago("a", NOW + 5), Some(5));
     chat.discard("b");
     broke(&mut chat);
@@ -399,7 +399,7 @@ fn a_written_message_whose_chat_is_gone_shows_and_goes_elsewhere_only_as_the_own
         let b = of(&chat, "b");
         assert_eq!(b.error.as_deref(), Some("Not confirmed"));
         assert!(b.may_run_twice() && b.receipt.is_none());
-        assert!(chat.again("b", NOW));
+        assert!(chat.again("b", "b", NOW));
         assert_eq!(chat.held()[0].frame["topic"], "t2");
     }
 }

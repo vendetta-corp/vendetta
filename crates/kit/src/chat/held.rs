@@ -1,7 +1,10 @@
 //! The owner's messages until they are seen to have arrived: each stays with its `send`, waits while
 //! the server is away, however long, and goes at each connection under the same ID, which runs once,
 //! in its chat, in the order written.
-use super::{Chat, state::sort_key};
+use super::{
+    Chat,
+    state::{UNKNOWN, sort_key},
+};
 use crate::models::{Delivery, Message, Sender};
 use serde_json::{Value, json};
 use vendetta_app_wire as wire;
@@ -92,6 +95,29 @@ impl Message {
         written
     }
 
+    /// It is a new message, `new_id`, its files' local names with it: its row, if it had one, is the
+    /// old one's.
+    pub(super) fn rename(&mut self, client_id: &str, new_id: &str) {
+        self.log_chat = None;
+        self.sources.clear();
+        self.said_ms.clear();
+        self.id = format!("local-{new_id}");
+        self.client_id = Some(new_id.to_owned());
+        let old = format!("local-{client_id}-");
+        for blob in &mut self.blobs {
+            if let Some(rest) = blob.id.strip_prefix(&old) {
+                blob.id = format!("local-{new_id}-{rest}");
+            }
+        }
+        (self.first_ms, self.device, self.unheard) = (None, None, 0);
+        if let Some(mut frame) =
+            (self.unsent.as_deref()).and_then(|frame| serde_json::from_str::<Value>(frame).ok())
+        {
+            frame["client_id"] = json!(new_id);
+            self.unsent = Some(frame.to_string());
+        }
+    }
+
     /// It goes no more by itself, for `why`.
     pub(super) fn fail(&mut self, why: &str) {
         self.due = false;
@@ -171,9 +197,18 @@ impl Chat {
         }
     }
 
+    /// Whether Send again sends a message as a new one: its row says that it may have arrived, so
+    /// under its own ID it runs no more.
+    pub fn goes_anew(&self, client_id: &str) -> bool {
+        self.find_local(client_id).is_some_and(|m| {
+            m.delivery == Some(Delivery::Failed) && m.went_to.iter().any(|to| to == UNKNOWN)
+        })
+    }
+
     /// The owner sends a failed message again, as it first went: it goes after what the chat has by
-    /// now. False for one of which too little is kept.
-    pub fn again(&mut self, client_id: &str, now_ms: i64) -> bool {
+    /// now, as `new_id` where it [goes anew](Self::goes_anew). False for one of which too little is kept.
+    pub fn again(&mut self, client_id: &str, new_id: &str, now_ms: i64) -> bool {
+        let is_new = self.goes_anew(client_id);
         let failed = |m: &&Message| m.delivery == Some(Delivery::Failed);
         let Some(message) = self.find_local(client_id).filter(failed) else {
             return false;
@@ -202,6 +237,10 @@ impl Chat {
             m.delivery = Some(Delivery::Sending);
             (m.error, m.refusal) = (None, None);
             (m.due, m.unheard, m.ts) = (true, 0, now_ms);
+            if is_new {
+                m.rename(client_id, new_id);
+                m.went_to.clear();
+            }
         });
         if let Some(list) = self.state.messages.get_mut(&k) {
             list.sort_by_key(sort_key);

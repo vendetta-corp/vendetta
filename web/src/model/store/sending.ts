@@ -304,15 +304,17 @@ export class SendingSlice {
   }
 
   /** Send a failed or refused message again. A failed one goes under its own
-   *  ID, which Vendetta runs at most once; a refused one goes
-   *  as a new message and stays as it was. */
+   *  ID, which Vendetta runs at most once, or as a new message in its place where
+   *  it may have arrived; a refused one goes as a new message and stays as it was. */
   async resend(this: AppStore, message: Message) {
     const retry = message.clientId ?? message.id;
     // Only what the kit offers Send again on: a sandbox refusal never reached the sandbox; only the owner sends it anew, once the sandbox is back.
     if (!message.offersSendAgain || this.retrying.has(retry)) return;
     this.retrying.add(retry);
     try {
-      if (message.delivery === "failed" && message.clientId) {
+      if (message.delivery === "failed" && message.clientId && chat.goesAnew(this.state, message.clientId)) {
+        await this.sendAnew(message, message.clientId);
+      } else if (message.delivery === "failed" && message.clientId) {
         // If Vendetta got it before the link dropped, it answers with that message and runs nothing twice.
         this.state = chat.again(this.state, message.clientId);
         if (!chat.keeps(this.state, message.clientId)) return this.showToast(PAGE_MARKS_AGAIN, true);
@@ -334,6 +336,33 @@ export class SendingSlice {
     } finally {
       this.retrying.delete(retry);
     }
+  }
+
+  /** Sends a message as a new one in its place, with all it went with; nothing stays of the old one here. */
+  async sendAnew(this: AppStore, message: Message, clientId: string) {
+    if (message.marks?.length) {
+      if (await this.marks.resend(message)) this.discard(message);
+      return;
+    }
+    const files = message.blobs.length ? await this.heldAttachments(message) : [];
+    if (!files) return this.showToast("Its attachments are no longer in this browser", true);
+    const next = crypto.randomUUID();
+    this.state = chat.again(this.state, clientId, next);
+    // Seen to have arrived meanwhile, or too little of it is kept.
+    if (!chat.keeps(this.state, next)) return;
+    const ids = files.map((file, index) => {
+      this.blobs.store(`local-${next}-${index}`, file.data);
+      return `local-${next}-${index}`;
+    });
+    if (files.length) this.localUploads.set(next, files.map((file) => ({ ...file, upload: undefined })));
+    if (message.kind === "voice") this.keep({ clientId: next, topic: message.topic, blobs: ids, at: Date.now() });
+    this.letGo(clientId, files.length);
+    this.release(clientId);
+    this.settleHeld(clientId);
+    this.discards?.postMessage(clientId);
+    this.keepHeld(next);
+    if (this.isOnline) await this.sendWaiting(message.topic);
+    else this.holdOr(next, UNCONFIRMED);
   }
 
   /** A failed send's attachments: those it went with, else as this browser kept them. */
