@@ -251,7 +251,7 @@ def main():
             approve('ACROSS', True)
             answered('ACROSS')
             assert ran() == ['APPROVE', 'ACROSS'], ran()
-            print("PASS it outlives the worker's service, its open prompt too", flush=True)
+            print(f"PASS it outlives the worker's service ({unit or 'a process group'}), its open prompt too", flush=True)
 
             send('HOLD')
             wait(lambda: agent('running'), now)
