@@ -129,6 +129,10 @@ impl Keeper {
     }
 
     /// The next keeper of a Claude that runs, by what the one before it `noted`.
+    #[allow(
+        dead_code,
+        reason = "a keeper that takes over a running Claude comes with step 5"
+    )]
     fn over(host: Host, before: HashSet<u128>, noted: &Value) -> Result<Self> {
         let mut keeper = Self::new(host, before)?;
         keeper.joining = true;
@@ -142,6 +146,10 @@ impl Keeper {
     }
 
     /// What the next keeper gets.
+    #[allow(
+        dead_code,
+        reason = "a keeper that takes over a running Claude comes with step 5"
+    )]
     fn noted(&self) -> Value {
         json!({
             "asks": self.asks.noted(),

@@ -1327,6 +1327,14 @@ needs = "claude"
 note = "A real Claude Code without a terminal, on a synthetic model: a message and its reply, a permission prompt declined and approved by the owner, both over the end of the worker's service; an interrupt, a restart, a stop and a resume. Fails when Claude's lines, its `--permission-prompt-tool stdio` or its session files change."
 
 [[test]]
+run = "python3 tests/claude_headless_turns.py"
+tier = "nightly"
+paths = ["plugins/harness-claude/src/bridge/keep/*.rs", "plugins/harness-claude/src/usage.rs", "crates/agents/src/terminals/headless.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation/prompts.rs", "src/control/methods/conversation/queue.rs", "tests/claude_headless_turns.py", "tests/fixtures/anthropic_model.py"]
+before = ["itest"]
+needs = "claude"
+note = "A real Claude Code without a terminal, on a synthetic model: a message that joins a turn, one withdrawn, one after the turn, Send now, commands, a model and effort switch, the title and a forced restart. Fails when Claude's `command_lifecycle`, `cancel_async_message`, `generate_session_title` or its rows change."
+
+[[test]]
 run = "python3 tests/claude_copy.py"
 tier = "nightly"
 paths = ["plugins/harness-claude/src/beside.rs", "plugins/harness-claude/src/lib.rs", "crates/harness/src/served/transcripts/session_files.rs", "crates/agents/src/agents/message_log/files.rs", "crates/agents/src/agents/message_log/copier.rs", "crates/message-log/src/sessions.rs", "crates/coordinator/src/coordinator/message_logs.rs", "tests/claude_copy.py", "tests/fixtures/anthropic_model.py", "tests/coordinator.py"]

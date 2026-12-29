@@ -71,7 +71,6 @@ struct Asked {
     what: Ask,
 }
 
-#[derive(Clone)]
 enum Ask {
     /// To end the turn, for Send now of a message when one is named.
     Stop(Option<String>),
@@ -124,8 +123,7 @@ impl Turns {
             if self.in_transcript(&id) {
                 self.read(desk, id);
             } else if message["back"] == true {
-                let what = Ask::Withdraw { id, again: true };
-                let _ = self.ask(desk, what);
+                let _ = self.ask_back(desk, id, true);
             }
         }
     }
@@ -356,25 +354,21 @@ impl Turns {
         }
     }
 
-    fn ask(&mut self, desk: &mut Desk, what: Ask) -> anyhow::Result<()> {
-        let request = desk.ask(match &what {
-            Ask::Stop(_) => json!({"subtype": "interrupt"}),
-            Ask::Withdraw { id, .. } => {
-                json!({"subtype": "cancel_async_message", "message_uuid": dashed(id)})
-            }
-            Ask::Title(_) => return Ok(()),
-        })?;
-        self.waits_for(desk, request, what);
-        Ok(())
-    }
-
-    fn waits_for(&mut self, desk: &Desk, request: String, what: Ask) {
-        let command = waiting(desk);
+    /// Asks Claude `request`, for the worker's command that waits unless it is for a title.
+    fn ask(&mut self, desk: &mut Desk, request: Value, what: Ask) -> anyhow::Result<()> {
+        let request = desk.ask(request)?;
+        let command = waiting(desk).filter(|_| !matches!(what, Ask::Title(_)));
         self.asked.push(Asked {
             request,
             command,
             what,
         });
+        Ok(())
+    }
+
+    fn ask_back(&mut self, desk: &mut Desk, id: String, again: bool) -> anyhow::Result<()> {
+        let request = json!({"subtype": "cancel_async_message", "message_uuid": dashed(&id)});
+        self.ask(desk, request, Ask::Withdraw { id, again })
     }
 
     fn fate(&mut self, id: &str) -> Option<&mut Delivery> {
@@ -483,13 +477,7 @@ impl Turns {
         let about: String = from.chars().take(4000).collect();
         let request =
             json!({"subtype": "generate_session_title", "description": about, "persist": true});
-        if let Ok(request) = desk.ask(request) {
-            self.asked.push(Asked {
-                request,
-                command: None,
-                what: Ask::Title(short_title(from)),
-            });
-        }
+        let _ = self.ask(desk, request, Ask::Title(short_title(from)));
     }
 
     pub(super) fn submit(&mut self, desk: &mut Desk, command: &Value) {
@@ -554,7 +542,8 @@ impl Turns {
                 return desk.host.finish(status, None, None);
             }
         }
-        if self.ask(desk, Ask::Stop(prompt)).is_err() {
+        let request = json!({"subtype": "interrupt"});
+        if self.ask(desk, request, Ask::Stop(prompt)).is_err() {
             desk.refuse("The turn could not be interrupted. Try again.");
         }
     }
@@ -565,8 +554,7 @@ impl Turns {
         let waits = self
             .fate(&id)
             .is_some_and(|fate| *fate == Delivery::Waiting);
-        let what = Ask::Withdraw { id, again: false };
-        if !waits || self.ask(desk, what).is_err() {
+        if !waits || self.ask_back(desk, id, false).is_err() {
             desk.host.finish(Settlement::Rejected, None, None);
         }
     }
