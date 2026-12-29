@@ -550,6 +550,14 @@ pub struct Message {
     /// so nothing can be done with it.
     #[serde(skip)]
     pub writing: bool,
+    /// UTF-8 bytes of a `writing` message's text that were already present when the chat opened
+    /// mid-reply (`reset`): shown at once, never typed out.
+    #[serde(skip)]
+    pub writing_settled: u32,
+    /// A `writing` message whose `source` has arrived (it is whole and waiting for its row):
+    /// any remaining unshown tail runs in quickly.
+    #[serde(skip)]
+    pub writing_done: bool,
     pub alert: Option<wire::AlertSound>,
     pub page: Option<String>,
     pub timer: Option<wire::Timer>,
@@ -725,6 +733,8 @@ impl Message {
             row: None,
             unlogged: false,
             writing: false,
+            writing_settled: 0,
+            writing_done: false,
             alert: message.alert,
             page: message.page,
             timer: message.timer,

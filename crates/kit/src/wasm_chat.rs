@@ -208,6 +208,12 @@ struct WebMessage<'a> {
     /// Its agent writes it now (`Message::writing`).
     #[serde(skip_serializing_if = "skip")]
     writing: bool,
+    /// UTF-16 units of `text` already present when the chat opened mid-reply.
+    #[serde(skip_serializing_if = "skip")]
+    writing_settled: u32,
+    /// Its `source` has arrived while still drawn as `writing`.
+    #[serde(skip_serializing_if = "skip")]
+    writing_done: bool,
 }
 
 /// The media marks name, as the wire has them.
@@ -302,6 +308,15 @@ fn message(m: &Message) -> WebMessage<'_> {
         row: m.row.as_deref(),
         unlogged: m.unlogged,
         writing: m.writing,
+        writing_settled: {
+            let settled = m.writing_settled as usize;
+            if settled > 0 && settled <= m.text.len() && m.text.is_char_boundary(settled) {
+                m.text[..settled].encode_utf16().count() as u32
+            } else {
+                0
+            }
+        },
+        writing_done: m.writing_done,
     }
 }
 

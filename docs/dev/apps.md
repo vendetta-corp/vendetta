@@ -37,6 +37,10 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 - Harness logos are the SVGs in each provider crate's `logo/`, fetched as blobs; missing or loading shows the generic `cpu` icon. Trademarks, shown only to name the harness: never redraw them. Sources: Claude claude.ai/favicon.svg (#D97757); Codex OpenAI's mark (path: Simple Icons, CC0); OMP oh-my-pi `assets/icon.svg` (MIT); OpenCode opencode.ai/favicon-v3.svg without its tile (MIT).
 - Web mock: `web/mock/server.ts`, state in `mock/world.ts`, one file per request area. iOS mock knobs are `MUX_*` environment variables.
 
+## Behavior to preserve
+
+- A reply being written (`reply_text`) flows smoothly per frame via the kit's `pace` (web `PacedMarkdown` on `requestAnimationFrame`, iOS `WritingPacer` on a 60 Hz `CADisplayLink`), redrawing only the writing row, following the bottom smoothly unless scrolled up, draining quickly without jumping when `source` or its row arrives, showing mid-reply `reset` blocks and history immediately, and stopping timers in the background or under Reduce Motion.
+
 ## Validation
 
 - On a Mac, `cargo test` runs all tests in one process: a test's switch (stand-in converter, polled folder) belongs to its thread or fixture, never the process; a test waiting on frames runs under a whole-test limit (`page_state.rs`'s `limited`).

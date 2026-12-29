@@ -811,6 +811,10 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var unlogged = false
     /// Its agent writes it now: nothing can be done with it yet.
     public var writing = false
+    /// UTF-8 bytes of a `writing` message's text already present when the chat opened mid-reply (`reset`).
+    public var writingSettled: UInt32 = 0
+    /// A `writing` message whose `source` has arrived (whole, waiting for its row).
+    public var writingDone = false
     /// What a reply to it names.
     public var replyID: String { row ?? id }
     public var isHistory: Bool { history == true }

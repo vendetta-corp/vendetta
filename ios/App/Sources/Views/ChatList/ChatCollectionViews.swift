@@ -56,7 +56,9 @@ final class ChatCollectionView: UICollectionView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { MainActor.assumeIsolated { scroll?.appeared() } }
+        MainActor.assumeIsolated {
+            if window != nil { scroll?.appeared() } else { scroll?.disappeared() }
+        }
     }
 
     /// Whether the chat itself scrolls animated now (`animate(to:)`).
