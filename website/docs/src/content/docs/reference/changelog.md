@@ -10,7 +10,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 ## Latest changes
 
 - A Notices screen, opened by a bell in the chat list, shows what waits for your decision and the alerts that belong to no agent. Each says which computer it came from and opens what it is about. The chat "Vendetta" it replaces is gone.
-- Changed secrets in the config wait on a card in the apps, once for each change, also over restarts.
+- When the secrets in a computer's config change, that computer asks for your confirm on a card in the apps, once for each change.
 - Every setting can be set on the coordinator for all computers, or for those you name. One that starts programs, opens an address or gives access waits for your confirm on a card. A computer's own `config.toml` wins.
 - `vendetta coordinator leave --keep-settings` copies the coordinator's settings into this computer's `config.toml`; without it they go with the coordinator.
 - A press on a question's or an approval's button on the web is no longer lost while the chat scrolls.
