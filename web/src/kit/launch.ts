@@ -112,6 +112,22 @@ function parseHeadless(value: unknown): { headless: NonNullable<Wire.LaunchOptio
   return Object.keys(headless).length ? { headless } : undefined;
 }
 
+/** Whether `provider` can run headless on `worker` (or `"host"` when unset), per `launch_options.headless`. */
+export function canHeadlessOn(
+  options: LaunchOptions | undefined,
+  worker: string | undefined,
+  own: string | undefined,
+  provider: string | undefined,
+): boolean {
+  if (!provider || !options?.headless) return false;
+  const place = worker || "host";
+  const map =
+    options.headless[place] ??
+    (own && place === own ? options.headless.host : undefined) ??
+    (place === "host" && own ? options.headless[own] : undefined);
+  return map ? provider in map : false;
+}
+
 export const sameLogin = (a: Login | undefined, b: Login | undefined): boolean => !!a && !!b && a.provider === b.provider && a.source === b.source;
 
 /** An agent's logins as `info` gives them, on `host`: "Claude on the coordinator · Codex on desk". */

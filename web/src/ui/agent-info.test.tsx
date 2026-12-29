@@ -281,3 +281,15 @@ test("Go on headless and Go on in a terminal send restart with headless true and
     expect(frames).toContainEqual(expect.objectContaining({ type: "agents", action: "restart", args: { topic: "t7", headless: false } })),
   );
 });
+
+test("Go on headless is hidden for a computer omitted from launch_options.headless", async () => {
+  const { user, store } = await openApp("#/topic/t7");
+  const chat = await screen.findByRole("main", { name: "Training coach" });
+  await waitFor(() => expect(store.launchOptions).toBeDefined());
+  // Point t7 at an older linked worker not present in launchOptions.headless.
+  store.launchOptions = { ...store.launchOptions!, headless: { other: { claude: false } } };
+  (store as unknown as { changed: () => void }).changed();
+  await user.click(chat.querySelector<HTMLElement>(".chat__about")!);
+  await screen.findByRole("menuitem", { name: "Restart" });
+  expect(screen.queryByRole("menuitem", { name: "Go on headless" })).toBeNull();
+});

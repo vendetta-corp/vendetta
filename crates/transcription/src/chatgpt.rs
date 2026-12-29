@@ -20,9 +20,11 @@ pub struct Settings {
     /// recording.
     pub token: TokenSource,
     /// The language spoken, as a code such as `en`; detected when unset.
+    #[schemars(extend("x-shared" = true))]
     pub language: Option<String>,
     /// How long each part of a recording may take, in seconds, 1 to 300.
     #[serde(default = "crate::default_timeout")]
+    #[schemars(extend("x-shared" = true))]
     pub timeout_seconds: u64,
 }
 

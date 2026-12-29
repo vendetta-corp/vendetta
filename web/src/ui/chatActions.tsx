@@ -4,7 +4,8 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { type ChatAction, type ChatMenuItem, chatLeaving, chatMenu } from "../kit/chatMenu";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 import * as chat from "../kit/chatState";
-import { deletionWords, resumeNote } from "../kit/launch";
+import { canHeadlessOn, deletionWords, resumeNote } from "../kit/launch";
+import { useOwnName } from "./newAgentForm";
 import { fileKey } from "../kit/projectFiles";
 import { type StopControl, stopControl } from "../kit/stop";
 import { forceRestartPrompt, forceSwitchPrompt, restartOffersForce, updateLabel } from "../kit/restart";
@@ -402,7 +403,10 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const hasOpen = !!open;
   const controlPhase = control.phase;
   const controlLabel = control.label;
-  const context = { window: !!open, interrupt, voice: voiceOn, voiceMode: voiceOn, unreachable: away, hostAway, pinned, under, pending, restartHeadless };
+  const launchOptions = useApp((s) => s.launchOptions);
+  const ownName = useOwnName();
+  const harnessHeadless = !!topic.headless || canHeadlessOn(launchOptions, topic.worker?.name, ownName, topic.provider);
+  const context = { window: !!open, interrupt, voice: voiceOn, voiceMode: voiceOn, unreachable: away, hostAway, pinned, under, pending, harnessHeadless, restartHeadless };
   // Built only when they open: the menu on a click, a right-click or a held press; the swipes when a swipe starts.
   const items = (): MenuItem[] => {
     const unread = unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] }));

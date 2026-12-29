@@ -32,7 +32,7 @@ Press **w** in the chooser, or **Alt+w** in tmux for a popup. Below 100 columns,
 shows at a time under tabs with their counts. Other plugins' pages sit beside it as tabs,
 then, while any wait, **N secret requests**: every open request, its agent
 shown on the overview or not, and what waits in your workers' own settings
-([shared launch arguments](coordinator.md#shared-launch-arguments)). A page without lanes, such as [Changes](changes.md), scrolls as one
+([confirmed shared settings](coordinator.md#confirmed-shared-settings)). A page without lanes, such as [Changes](changes.md), scrolls as one
 column.
 
 | Key | Action |

@@ -237,16 +237,16 @@ fn shared_launch_settings_are_confirmed_from_another_worker() {
         .iter()
         .map(|change| change["detail"].as_str().unwrap())
         .collect();
-    assert!(details.contains(&"\"--one\""), "{details:?}");
+    assert!(details.contains(&"\"[\\\"--one\\\"]\""), "{details:?}");
     let whole: String = details.iter().map(|line| line.trim_matches('"')).collect();
-    assert!(whole.contains(&format!("LONG={long}")), "{whole}");
+    assert!(whole.contains(&long), "{whole}");
     assert!(taken(&b).is_empty());
     a.owner(
         "secret_decide",
         json!({"request": id, "allow": true, "scope": "once"}),
     );
     assert_eq!(taken(&b), ["--one"]);
-    assert!(b.call("owner_agents", json!({}))["launch"].is_null());
+    assert!(b.call("owner_agents", json!({}))["shared"].is_null());
     shown(&a, 0);
 }
 

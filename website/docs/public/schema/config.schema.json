@@ -93,7 +93,8 @@
       "additionalProperties": true,
       "default": {},
       "description": "Deploy round settings: checkout, hosts, roles, probes, TestFlight, and\npeople updates. `scripts/deploy/` reads it, the worker does not.\n\nGuide: [Deploy](deploy.md)",
-      "type": "object"
+      "type": "object",
+      "x-shared": "confirm"
     },
     "harnesses": {
       "additionalProperties": {
@@ -109,7 +110,7 @@
               "array",
               "null"
             ],
-            "x-shared": "yes"
+            "x-shared": "confirm"
           },
           "command": {
             "default": null,
@@ -120,12 +121,13 @@
             "type": [
               "array",
               "null"
-            ]
+            ],
+            "x-shared": "confirm"
           },
           "env": {
             "additionalProperties": {
               "type": "string",
-              "x-shared": "yes"
+              "x-shared": "confirm"
             },
             "default": null,
             "description": "Environment for the launched process only.",
@@ -133,7 +135,7 @@
               "object",
               "null"
             ],
-            "x-shared": "yes"
+            "x-shared": "confirm"
           },
           "headless": {
             "default": null,
@@ -141,7 +143,8 @@
             "type": [
               "boolean",
               "null"
-            ]
+            ],
+            "x-shared": "yes"
           },
           "login": {
             "default": null,
@@ -216,25 +219,29 @@
           "runtime": {
             "default": "podman",
             "description": "`docker` or `podman` there.",
-            "type": "string"
+            "type": "string",
+            "x-shared": "confirm"
           },
           "runtime_path": {
             "description": "The runtime's program there, else found on its `PATH`.",
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-shared": "confirm"
           },
           "ssh": {
             "description": "The SSH destination: `user@host`, or a host in `ssh_config`.",
-            "type": "string"
+            "type": "string",
+            "x-shared": "confirm"
           },
           "ssh_config": {
             "description": "An SSH config file read in place of `~/.ssh/config`.",
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-shared": "confirm"
           },
           "tags": {
             "description": "The owner's tags for its sandboxes, which agents select by: the\ncore's, never the provisioner's.",
@@ -242,28 +249,33 @@
               "type": "string"
             },
             "type": "array",
-            "writeOnly": true
+            "writeOnly": true,
+            "x-shared": "confirm"
           },
           "vendetta": {
             "description": "The host runs its own Vendetta: its sandboxes are attached to\n(`vendetta sandbox attach`), linked only, never made or removed here.",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "vendetta_path": {
             "description": "Its `vendetta` there, else found on its `PATH`.",
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-shared": "confirm"
           }
         },
         "required": [
           "ssh"
         ],
-        "type": "object"
+        "type": "object",
+        "x-shared": "confirm"
       },
       "default": {},
       "description": "SSH hosts that run sandboxes.\n\nGuide: [Sandboxes](sandboxes.md#on-another-host)",
-      "type": "object"
+      "type": "object",
+      "x-shared": "confirm"
     },
     "icons": {
       "default": "auto",
@@ -285,10 +297,12 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-shared": "confirm"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": "confirm"
     },
     "launch": {
       "description": "Where launches go: the terminal, and the window for agents outside one.\n\nGuide: [Terminals](terminals.md)",
@@ -305,7 +319,8 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-shared": "confirm"
         }
       },
       "type": "object",
@@ -327,7 +342,8 @@
                   "description": {
                     "default": "",
                     "description": "What it is for, shown where it is picked.",
-                    "type": "string"
+                    "type": "string",
+                    "x-shared": "confirm"
                   },
                   "model": {
                     "default": null,
@@ -335,17 +351,20 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   },
                   "name": {
                     "default": "",
                     "description": "What a launch names it by; unique among the profiles.",
-                    "type": "string"
+                    "type": "string",
+                    "x-shared": "confirm"
                   },
                   "provider": {
                     "description": "The harness its agents run on.",
                     "pattern": "^[a-z0-9-]{1,32}$",
-                    "type": "string"
+                    "type": "string",
+                    "x-shared": "confirm"
                   },
                   "skills": {
                     "default": null,
@@ -356,7 +375,8 @@
                     "type": [
                       "array",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   },
                   "tools": {
                     "default": null,
@@ -367,7 +387,8 @@
                     "type": [
                       "array",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   }
                 },
                 "required": [
@@ -375,10 +396,12 @@
                 ],
                 "type": "object"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             }
           },
-          "type": "object"
+          "type": "object",
+          "x-shared": "confirm"
         },
         "start": {
           "description": "How the Master starts: its harness's own launcher, given `arguments`, or a\n`command` of the owner's instead. It runs in Chats, in the Master's folder.",
@@ -389,7 +412,8 @@
               "items": {
                 "type": "string"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             },
             "command": {
               "default": [],
@@ -397,7 +421,8 @@
               "items": {
                 "type": "string"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             },
             "harness": {
               "default": null,
@@ -405,16 +430,19 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             }
           },
           "type": [
             "object",
             "null"
-          ]
+          ],
+          "x-shared": "confirm"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": "confirm"
     },
     "notifications": {
       "description": "What desktop and ntfy alerts show.\n\nGuide: [Notifications](notifications.md)",
@@ -434,7 +462,8 @@
         "label": {
           "default": "",
           "description": "A host name shown in each alert; empty for none.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         }
       },
       "type": "object",
@@ -450,10 +479,12 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-shared": "confirm"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": "confirm"
     },
     "people": {
       "additionalProperties": false,
@@ -463,34 +494,40 @@
           "default": 2.0,
           "description": "Each sandbox's CPUs.",
           "format": "double",
-          "type": "number"
+          "type": "number",
+          "x-shared": "confirm"
         },
         "master": {
           "default": true,
           "description": "Make each person's Master: an agent in their `master` sandbox project.",
-          "type": "boolean"
+          "type": "boolean",
+          "x-shared": "confirm"
         },
         "memory": {
           "default": "2g",
           "description": "Each sandbox's memory, as `podman run --memory` takes it.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "pids": {
           "default": 1024,
           "description": "Each sandbox's processes.",
           "format": "uint32",
           "minimum": 0,
-          "type": "integer"
+          "type": "integer",
+          "x-shared": "confirm"
         },
         "sandboxes": {
           "default": 5,
           "description": "Sandboxes per person.",
           "format": "uint",
           "minimum": 0,
-          "type": "integer"
+          "type": "integer",
+          "x-shared": "confirm"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": "confirm"
     },
     "person": {
       "additionalProperties": false,
@@ -663,7 +700,8 @@
             "type": [
               "array",
               "null"
-            ]
+            ],
+            "x-shared": "confirm"
           },
           "commands": {
             "description": "Manifest: the `vendetta` commands it registers.",
@@ -677,15 +715,18 @@
                   "items": {
                     "type": "string"
                   },
-                  "type": "array"
+                  "type": "array",
+                  "x-shared": "confirm"
                 },
                 "description": {
                   "description": "Its one-line description in `vendetta --help`.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "confirm"
                 },
                 "name": {
                   "description": "The command, `vendetta NAME`.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "confirm"
                 }
               },
               "required": [
@@ -694,7 +735,8 @@
               ],
               "type": "object"
             },
-            "type": "array"
+            "type": "array",
+            "x-shared": "confirm"
           },
           "commit": {
             "default": null,
@@ -708,12 +750,14 @@
           "delivers_alerts": {
             "default": false,
             "description": "Manifest: it delivers alerts, so `vendetta notify test` fails while it is\nenabled and not running.",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "draws_pictures": {
             "default": false,
             "description": "Manifest: it draws conversations' pictures (a role).",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "enabled": {
             "default": true,
@@ -724,17 +768,20 @@
           "exposes": {
             "default": false,
             "description": "Manifest: it exposes the worker's services on a network (a role).",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "harness": {
             "default": false,
             "description": "Manifest: it serves a harness.",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "host_only": {
             "default": false,
             "description": "Manifest, for a plugin Vendetta does not ship: it works on this host's\nterminals or desktop, or serves you alone; a person's Vendetta refuses it.",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "lease": {
             "default": null,
@@ -742,32 +789,38 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-shared": "confirm"
           },
           "live_keys": {
             "default": false,
             "description": "Manifest: it reads its `keys` table again itself when it changes, so a change\nto them alone does not restart it.",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "proxies": {
             "default": false,
             "description": "Manifest: it proxies Claude for sandboxes and instances (a role).",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "proxies_git": {
             "default": false,
             "description": "Manifest: it proxies git for sandboxes and instances (a role).",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "serves_apps": {
             "default": false,
             "description": "Manifest: it serves the apps (a role).",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "shares_tools": {
             "default": false,
             "description": "Manifest: it shares skills and MCP tools (a role).",
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "source": {
             "default": null,
@@ -800,7 +853,8 @@
                       "properties": {
                         "env": {
                           "description": "The environment variable that holds the token.",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": "confirm"
                         }
                       },
                       "required": [
@@ -817,7 +871,8 @@
                           "items": {
                             "type": "string"
                           },
-                          "type": "array"
+                          "type": "array",
+                          "x-shared": "confirm"
                         }
                       },
                       "required": [
@@ -831,7 +886,8 @@
                       "properties": {
                         "secret": {
                           "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": "confirm"
                         }
                       },
                       "required": [
@@ -840,27 +896,32 @@
                       "type": "object"
                     }
                   ],
-                  "description": "The APNs `.p8` key, in PEM form: from the environment, a command, or the\npassword manager."
+                  "description": "The APNs `.p8` key, in PEM form: from the environment, a command, or the\npassword manager.",
+                  "x-shared": "confirm"
                 },
                 "key_id": {
                   "description": "The APNs key's ID, 10 characters.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "confirm"
                 },
                 "preview": {
                   "default": true,
                   "description": "Include a short message preview; otherwise only the chat and what happened.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "confirm"
                 },
                 "team_id": {
                   "description": "Your Apple Developer team ID, 10 characters.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "confirm"
                 },
                 "topics": {
                   "description": "The apps' bundle identifiers. A device pushes under the one it registered\nfrom; a device that did not say gets the first.",
                   "items": {
                     "type": "string"
                   },
-                  "type": "array"
+                  "type": "array",
+                  "x-shared": "confirm"
                 }
               },
               "required": [
@@ -872,7 +933,8 @@
               "type": [
                 "object",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "command": {
               "default": null,
@@ -883,7 +945,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -917,7 +980,8 @@
             "listen": {
               "default": "127.0.0.1:8743",
               "description": "Where the endpoint listens, a loopback address; Tailscale or a reverse\nproxy carries it to your devices.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "narration": {
               "additionalProperties": false,
@@ -933,19 +997,22 @@
                       "items": {
                         "type": "string"
                       },
-                      "type": "array"
+                      "type": "array",
+                      "x-shared": "confirm"
                     },
                     "effort": {
                       "default": "low",
                       "description": "Reasoning effort for the harness: `minimal`, `low`, `medium`, or `high`.",
-                      "type": "string"
+                      "type": "string",
+                      "x-shared": "yes"
                     },
                     "model": {
                       "description": "The model the harness rewrites with; its own default when unset.",
                       "type": [
                         "string",
                         "null"
-                      ]
+                      ],
+                      "x-shared": "yes"
                     },
                     "provider": {
                       "default": null,
@@ -953,23 +1020,27 @@
                       "type": [
                         "string",
                         "null"
-                      ]
+                      ],
+                      "x-shared": "yes"
                     },
                     "timeout_seconds": {
                       "default": 30,
                       "description": "The longest one rewrite may take, in seconds: 5 to 120.",
                       "format": "uint64",
                       "minimum": 0,
-                      "type": "integer"
+                      "type": "integer",
+                      "x-shared": "yes"
                     }
                   },
                   "type": [
                     "object",
                     "null"
-                  ]
+                  ],
+                  "x-shared": "some"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "some"
             },
             "progress": {
               "additionalProperties": false,
@@ -1011,7 +1082,8 @@
             },
             "public_url": {
               "description": "The private `wss://` URL your devices connect to, shown when pairing.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "secret_approvals": {
               "default": true,
@@ -1022,7 +1094,8 @@
             "settle_after": {
               "default": "7d",
               "description": "How long a chat sits idle before it settles on its own, as `7d`, `72h`\nor `1d12h`; `off` settles only what the owner settles or what finishes.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -1090,7 +1163,8 @@
                 "enabled": {
                   "default": true,
                   "description": "Send Web Push to browsers that subscribe.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "confirm"
                 },
                 "preview": {
                   "default": true,
@@ -1103,7 +1177,8 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "x-shared": "confirm"
                 }
               },
               "type": "object",
@@ -1130,7 +1205,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -1156,16 +1232,19 @@
                 "properties": {
                   "name": {
                     "description": "The source's name: a lowercase letter, then lowercase letters, digits, and\ndashes, at most 19 characters; never `vendetta` or `local`.",
-                    "type": "string"
+                    "type": "string",
+                    "x-shared": "confirm"
                   },
                   "review": {
                     "default": false,
                     "description": "Each of the source's apps waits for your Allow before agents use it.",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-shared": "confirm"
                   },
                   "url": {
                     "description": "The https URL of the source's index.",
-                    "type": "string"
+                    "type": "string",
+                    "x-shared": "confirm"
                   }
                 },
                 "required": [
@@ -1174,7 +1253,8 @@
                 ],
                 "type": "object"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -1192,7 +1272,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "agy_auth": {
               "default": null,
@@ -1200,7 +1281,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "agy_upstream": {
               "default": "https://daily-cloudcode-pa.googleapis.com",
@@ -1208,7 +1290,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "agy_userinfo_upstream": {
               "default": "https://www.googleapis.com",
@@ -1216,7 +1299,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "claude": {
               "default": null,
@@ -1224,7 +1308,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "codex": {
               "default": null,
@@ -1232,7 +1317,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "codex_auth": {
               "default": "~/.codex/auth.json",
@@ -1240,7 +1326,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "codex_upstream": {
               "default": "https://chatgpt.com",
@@ -1248,7 +1335,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "command": {
               "default": null,
@@ -1259,7 +1347,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "credentials": {
               "default": "~/.claude/.credentials.json",
@@ -1267,7 +1356,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -1290,7 +1380,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -1311,7 +1402,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -1347,7 +1439,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -1383,7 +1476,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "delivery": {
               "default": "agent",
@@ -1415,7 +1509,8 @@
                 "allow_multiline_paste": {
                   "default": false,
                   "description": "Paste a transcript of several lines; otherwise it stays on the clipboard.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "confirm"
                 },
                 "blocked_window_classes": {
                   "default": [],
@@ -1423,53 +1518,62 @@
                   "items": {
                     "type": "string"
                   },
-                  "type": "array"
+                  "type": "array",
+                  "x-shared": "confirm"
                 },
                 "command": {
                   "description": "The frontend's program and arguments, such as\n`[\"vendetta-dictation-hyprland\"]`; never a shell line.",
                   "items": {
                     "type": "string"
                   },
-                  "type": "array"
+                  "type": "array",
+                  "x-shared": "confirm"
                 },
                 "command_timeout_ms": {
                   "default": 2000,
                   "description": "How long `hyprctl` and `wl-copy` may take before they are stopped, in\nmilliseconds, 100 to 10000.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": "confirm"
                 },
                 "hyprctl_command": {
                   "default": "hyprctl",
                   "description": "The `hyprctl` program to run.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "confirm"
                 },
                 "paste_delay_ms": {
                   "default": 20,
                   "description": "How long to wait after copying before pasting, in milliseconds, up to 1000.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": "confirm"
                 },
                 "paste_key": {
                   "default": "V",
                   "description": "The paste shortcut's key.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "confirm"
                 },
                 "paste_modifiers": {
                   "default": "CTRL",
                   "description": "The paste shortcut's modifiers in most windows.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "confirm"
                 },
                 "require_same_window": {
                   "default": true,
                   "description": "Paste only into the window that had focus when recording began.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "confirm"
                 },
                 "terminal_paste_modifiers": {
                   "default": "CTRL SHIFT",
                   "description": "The paste shortcut's modifiers in a terminal, which reads Ctrl+V itself.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "confirm"
                 },
                 "terminal_window_classes": {
                   "default": [
@@ -1497,12 +1601,14 @@
                   "items": {
                     "type": "string"
                   },
-                  "type": "array"
+                  "type": "array",
+                  "x-shared": "confirm"
                 },
                 "wl_copy_command": {
                   "default": "wl-copy",
                   "description": "The `wl-copy` program to run.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "confirm"
                 }
               },
               "required": [
@@ -1511,7 +1617,8 @@
               "type": [
                 "object",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "recording": {
               "additionalProperties": false,
@@ -1523,7 +1630,8 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "x-shared": "confirm"
                 },
                 "max_seconds": {
                   "default": 1800,
@@ -1566,7 +1674,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -1595,11 +1704,13 @@
           "properties": {
             "category_id": {
               "description": "The ID of a private category, open only to you and the bot, whose\npermissions each project's category copies, a quoted decimal string.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "channel_id": {
               "description": "The ID of the control text channel in that category, a quoted decimal\nstring.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "command": {
               "default": null,
@@ -1610,7 +1721,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -1620,7 +1732,8 @@
             },
             "guild_id": {
               "description": "The ID of the Discord server (guild) the bot works in, a quoted decimal\nstring.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "idle_timeout": {
               "additionalProperties": false,
@@ -1647,7 +1760,8 @@
             },
             "owner_id": {
               "description": "Your Discord user ID, a quoted decimal string: only your messages reach\nagents.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "progress": {
               "additionalProperties": false,
@@ -1710,7 +1824,8 @@
                   "properties": {
                     "env": {
                       "description": "The environment variable that holds the token.",
-                      "type": "string"
+                      "type": "string",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -1727,7 +1842,8 @@
                       "items": {
                         "type": "string"
                       },
-                      "type": "array"
+                      "type": "array",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -1741,7 +1857,8 @@
                   "properties": {
                     "secret": {
                       "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
-                      "type": "string"
+                      "type": "string",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -1750,7 +1867,8 @@
                   "type": "object"
                 }
               ],
-              "description": "The bot's token: from an environment variable, a command, or the password\nmanager."
+              "description": "The bot's token: from an environment variable, a command, or the password\nmanager.",
+              "x-shared": "confirm"
             },
             "voice": {
               "additionalProperties": false,
@@ -1794,7 +1912,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -1805,7 +1924,8 @@
             "fake": {
               "default": false,
               "description": "Sample items on a made-up host, for trying the page and for tests.",
-              "type": "boolean"
+              "type": "boolean",
+              "x-shared": "confirm"
             },
             "hosts": {
               "description": "The forges to read, one table each.",
@@ -1818,14 +1938,16 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   },
                   "host": {
                     "description": "The forge's host name: `github.com` for GitHub and `gitlab.com` for GitLab\nwhen unset; a Forgejo host must name it.",
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   },
                   "kind": {
                     "description": "Which forge the host runs: `github`, `gitlab`, or `forgejo`.",
@@ -1834,7 +1956,8 @@
                       "gitlab",
                       "forgejo"
                     ],
-                    "type": "string"
+                    "type": "string",
+                    "x-shared": "confirm"
                   },
                   "repos": {
                     "default": [],
@@ -1842,7 +1965,8 @@
                     "items": {
                       "type": "string"
                     },
-                    "type": "array"
+                    "type": "array",
+                    "x-shared": "confirm"
                   },
                   "token": {
                     "anyOf": [
@@ -1900,7 +2024,8 @@
                         "type": "null"
                       }
                     ],
-                    "description": "The token to read the forge with; for GitHub, your GitHub connection when unset.\nRequired for GitLab and Forgejo."
+                    "description": "The token to read the forge with; for GitHub, your GitHub connection when unset.\nRequired for GitLab and Forgejo.",
+                    "x-shared": "confirm"
                   }
                 },
                 "required": [
@@ -1908,7 +2033,8 @@
                 ],
                 "type": "object"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -1938,7 +2064,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -1953,16 +2080,19 @@
                 "properties": {
                   "env": {
                     "additionalProperties": {
-                      "type": "string"
+                      "type": "string",
+                      "x-shared": "confirm"
                     },
                     "default": {},
                     "description": "Environment variables set for the token command, over the plugin's own.",
-                    "type": "object"
+                    "type": "object",
+                    "x-shared": "confirm"
                   },
                   "push": {
                     "default": true,
                     "description": "Whether pushes go through; clone and fetch always do.",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-shared": "confirm"
                   },
                   "token": {
                     "anyOf": [
@@ -1972,7 +2102,8 @@
                         "properties": {
                           "env": {
                             "description": "The environment variable that holds the token.",
-                            "type": "string"
+                            "type": "string",
+                            "x-shared": "confirm"
                           }
                         },
                         "required": [
@@ -1989,7 +2120,8 @@
                             "items": {
                               "type": "string"
                             },
-                            "type": "array"
+                            "type": "array",
+                            "x-shared": "confirm"
                           }
                         },
                         "required": [
@@ -2003,7 +2135,8 @@
                         "properties": {
                           "secret": {
                             "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
-                            "type": "string"
+                            "type": "string",
+                            "x-shared": "confirm"
                           }
                         },
                         "required": [
@@ -2012,28 +2145,33 @@
                         "type": "object"
                       }
                     ],
-                    "description": "Where the token comes from: `{ command = [...] }`, `{ env = \"...\" }`, or\n`{ secret = \"pass://Vault/Item\" }`."
+                    "description": "Where the token comes from: `{ command = [...] }`, `{ env = \"...\" }`, or\n`{ secret = \"pass://Vault/Item\" }`.",
+                    "x-shared": "confirm"
                   },
                   "upstream": {
                     "description": "For tests only: `http://` to a loopback address instead of `https://HOST`.",
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   },
                   "username": {
                     "description": "The account the token belongs to, sent with it.",
-                    "type": "string"
+                    "type": "string",
+                    "x-shared": "confirm"
                   }
                 },
                 "required": [
                   "username",
                   "token"
                 ],
-                "type": "object"
+                "type": "object",
+                "x-shared": "confirm"
               },
               "description": "The git hosts served, each under its lowercase host name\n(`[plugins.git-proxy.hosts.\"github.com\"]`); none by default.",
-              "type": "object"
+              "type": "object",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -2060,7 +2198,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "client_id": {
               "default": null,
@@ -2068,7 +2207,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "command": {
               "default": null,
@@ -2079,7 +2219,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2093,7 +2234,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "host": {
               "default": "github.com",
@@ -2101,7 +2243,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -2118,7 +2261,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -2141,7 +2285,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2177,7 +2322,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2213,7 +2359,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2249,7 +2396,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2285,7 +2433,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2338,7 +2487,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2378,7 +2528,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "opacity": {
               "default": 0.75,
@@ -2408,7 +2559,8 @@
                   "description": "The macOS app's.",
                   "type": "string"
                 }
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "sections": {
               "default": [
@@ -2566,7 +2718,8 @@
                   }
                 ]
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -2582,7 +2735,8 @@
               "description": "The column's width in pixels, 200 to 1200.",
               "format": "uint32",
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -2603,7 +2757,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2638,7 +2793,8 @@
               "format": "uint16",
               "maximum": 65535,
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "confirm"
             },
             "max_agents": {
               "default": 5,
@@ -2655,7 +2811,8 @@
               "format": "uint16",
               "maximum": 65535,
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "confirm"
             },
             "min_width": {
               "default": 100,
@@ -2663,7 +2820,8 @@
               "format": "uint16",
               "maximum": 65535,
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -2680,7 +2838,8 @@
               "format": "uint16",
               "maximum": 65535,
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -2701,7 +2860,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2720,7 +2880,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -2737,7 +2898,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -2764,7 +2926,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2837,11 +3000,13 @@
                   "type": "null"
                 }
               ],
-              "description": "The bearer token for a protected topic: from the environment, a command, or\nthe password manager."
+              "description": "The bearer token for a protected topic: from the environment, a command, or\nthe password manager.",
+              "x-shared": "confirm"
             },
             "url": {
               "description": "The topic's full HTTPS URL, as `https://HOST/TOPIC`.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -2864,7 +3029,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2875,7 +3041,8 @@
             "executable": {
               "default": "personal-hub",
               "description": "The `personal-hub` program: a name on `PATH` or an absolute path.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "poll_seconds": {
               "default": 3,
@@ -2898,7 +3065,8 @@
             "vault": {
               "default": null,
               "description": "Your Personal Hub vault's folder, an absolute path. Required.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -2921,7 +3089,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2957,7 +3126,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -2967,7 +3137,8 @@
             },
             "keyring": {
               "additionalProperties": {
-                "type": "string"
+                "type": "string",
+                "x-shared": "confirm"
               },
               "default": {
                 "application": "vendetta",
@@ -2977,7 +3148,8 @@
               "type": [
                 "object",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "pass_cli": {
               "default": null,
@@ -2985,7 +3157,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -3015,7 +3188,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -3051,7 +3225,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "cpu_weight": {
               "default": 50,
@@ -3080,12 +3255,14 @@
             "memory_high": {
               "default": "20%",
               "description": "Above this the kernel reclaims the agent's memory hard: bytes with K,\nM, G or T, a percentage of the host's memory, or \"infinity\".",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "memory_max": {
               "default": "30%",
               "description": "Past this the kernel kills processes in the agent's scope: bytes with K,\nM, G or T, a percentage of the host's memory, or \"infinity\".",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -3123,7 +3300,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -3168,7 +3346,8 @@
                 }
               ],
               "default": "auto",
-              "description": "The desktop that holds the keys: `hyprland` or `macos`; `auto` picks this\nsystem's."
+              "description": "The desktop that holds the keys: `hyprland` or `macos`; `auto` picks this\nsystem's.",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -3198,7 +3377,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -3224,14 +3404,16 @@
                         },
                         "provider": {
                           "const": "command",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": true
                         },
                         "timeout_seconds": {
                           "default": 60,
                           "description": "How long each piece may take, in seconds, 5 to 300.",
                           "format": "uint64",
                           "minimum": 0,
-                          "type": "integer"
+                          "type": "integer",
+                          "x-shared": true
                         }
                       },
                       "required": [
@@ -3254,18 +3436,21 @@
                         "model": {
                           "default": "eleven_multilingual_v2",
                           "description": "The ElevenLabs text-to-speech model.",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": true
                         },
                         "provider": {
                           "const": "elevenlabs",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": true
                         },
                         "timeout_seconds": {
                           "default": 60,
                           "description": "How long each piece may take, in seconds, 5 to 300.",
                           "format": "uint64",
                           "minimum": 0,
-                          "type": "integer"
+                          "type": "integer",
+                          "x-shared": true
                         },
                         "token": {
                           "anyOf": [
@@ -3319,7 +3504,8 @@
                         },
                         "voice": {
                           "description": "The ElevenLabs voice ID.",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": true
                         }
                       },
                       "required": [
@@ -3335,7 +3521,8 @@
                   "type": "null"
                 }
               ],
-              "description": "The voice that reads replies aloud."
+              "description": "The voice that reads replies aloud.",
+              "x-shared": "some"
             },
             "source": {
               "default": null,
@@ -3360,18 +3547,21 @@
                           "type": [
                             "string",
                             "null"
-                          ]
+                          ],
+                          "x-shared": true
                         },
                         "provider": {
                           "const": "chatgpt",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": true
                         },
                         "timeout_seconds": {
                           "default": 60,
                           "description": "How long each part of a recording may take, in seconds, 1 to 300.",
                           "format": "uint64",
                           "minimum": 0,
-                          "type": "integer"
+                          "type": "integer",
+                          "x-shared": true
                         },
                         "token": {
                           "anyOf": [
@@ -3448,18 +3638,21 @@
                           "type": [
                             "string",
                             "null"
-                          ]
+                          ],
+                          "x-shared": true
                         },
                         "provider": {
                           "const": "codex-lb",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": true
                         },
                         "timeout_seconds": {
                           "default": 60,
                           "description": "How long each part of a recording may take, in seconds, 1 to 300.",
                           "format": "uint64",
                           "minimum": 0,
-                          "type": "integer"
+                          "type": "integer",
+                          "x-shared": true
                         },
                         "token": {
                           "anyOf": [
@@ -3535,23 +3728,27 @@
                           "type": [
                             "string",
                             "null"
-                          ]
+                          ],
+                          "x-shared": true
                         },
                         "model": {
                           "default": "scribe_v2",
                           "description": "The ElevenLabs speech-to-text model.",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": true
                         },
                         "provider": {
                           "const": "elevenlabs",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": true
                         },
                         "timeout_seconds": {
                           "default": 60,
                           "description": "How long each part of a recording may take, in seconds, 1 to 300.",
                           "format": "uint64",
                           "minimum": 0,
-                          "type": "integer"
+                          "type": "integer",
+                          "x-shared": true
                         },
                         "token": {
                           "anyOf": [
@@ -3626,18 +3823,21 @@
                           "type": [
                             "string",
                             "null"
-                          ]
+                          ],
+                          "x-shared": true
                         },
                         "provider": {
                           "const": "command",
-                          "type": "string"
+                          "type": "string",
+                          "x-shared": true
                         },
                         "timeout_seconds": {
                           "default": 60,
                           "description": "How long each part of a recording may take, in seconds, 1 to 300.",
                           "format": "uint64",
                           "minimum": 0,
-                          "type": "integer"
+                          "type": "integer",
+                          "x-shared": true
                         }
                       },
                       "required": [
@@ -3652,7 +3852,8 @@
                   "type": "null"
                 }
               ],
-              "description": "Speech to text: `provider` picks the service, the other keys are its."
+              "description": "Speech to text: `provider` picks the service, the other keys are its.",
+              "x-shared": "some"
             }
           },
           "type": "object",
@@ -3670,7 +3871,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "command": {
               "default": null,
@@ -3681,7 +3883,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "coordinator": {
               "default": null,
@@ -3689,12 +3892,14 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "curl": {
               "default": "curl",
               "description": "The command that checks a name answers.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -3708,7 +3913,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "public": {
               "default": [],
@@ -3716,7 +3922,8 @@
               "items": {
                 "type": "string"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -3735,7 +3942,8 @@
               "items": {
                 "type": "string"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             },
             "web": {
               "default": null,
@@ -3743,7 +3951,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -3764,7 +3973,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -3798,7 +4008,8 @@
             "owner_id": {
               "description": "Your Telegram user ID: only your messages reach agents.",
               "format": "int64",
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "confirm"
             },
             "progress": {
               "additionalProperties": false,
@@ -3861,7 +4072,8 @@
                   "properties": {
                     "env": {
                       "description": "The environment variable that holds the token.",
-                      "type": "string"
+                      "type": "string",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -3878,7 +4090,8 @@
                       "items": {
                         "type": "string"
                       },
-                      "type": "array"
+                      "type": "array",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -3892,7 +4105,8 @@
                   "properties": {
                     "secret": {
                       "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
-                      "type": "string"
+                      "type": "string",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -3901,7 +4115,8 @@
                   "type": "object"
                 }
               ],
-              "description": "The bot's token: from an environment variable, a command, or the password\nmanager."
+              "description": "The bot's token: from an environment variable, a command, or the password\nmanager.",
+              "x-shared": "confirm"
             },
             "voice": {
               "additionalProperties": false,
@@ -3940,7 +4155,8 @@
                 "format": "int64",
                 "type": "integer"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             },
             "command": {
               "default": null,
@@ -3951,7 +4167,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -3972,45 +4189,52 @@
                       "format": "int64",
                       "type": "integer"
                     },
-                    "type": "array"
+                    "type": "array",
+                    "x-shared": "confirm"
                   },
                   "auto_resume": {
                     "default": true,
                     "description": "Automatically resume an exited or idle-stopped matching conversation on message.",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-shared": "confirm"
                   },
                   "chat_id": {
                     "description": "Telegram group or supergroup chat ID (negative integer).",
                     "format": "int64",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-shared": "confirm"
                   },
                   "id": {
                     "description": "Exact agent identifier (`conversation_key`, `process_key`, `session_id`, `id`, or `declared.id`).",
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   },
                   "label": {
                     "description": "Optional prompt label shown in the agent's chat (1..=40 chars, single line).",
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   },
                   "project": {
                     "description": "Optional project filter (name, id, path, or directory basename).",
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   },
                   "title": {
                     "description": "Regular expression matched against the agent's title.",
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   }
                 },
                 "required": [
@@ -4018,7 +4242,8 @@
                 ],
                 "type": "object"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -4037,7 +4262,8 @@
                   "properties": {
                     "env": {
                       "description": "The environment variable that holds the token.",
-                      "type": "string"
+                      "type": "string",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -4054,7 +4280,8 @@
                       "items": {
                         "type": "string"
                       },
-                      "type": "array"
+                      "type": "array",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -4068,7 +4295,8 @@
                   "properties": {
                     "secret": {
                       "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
-                      "type": "string"
+                      "type": "string",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -4077,7 +4305,8 @@
                   "type": "object"
                 }
               ],
-              "description": "The bot's token: from an environment variable, a command, or the password\nmanager."
+              "description": "The bot's token: from an environment variable, a command, or the password\nmanager.",
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -4100,7 +4329,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -4186,7 +4416,8 @@
               "items": {
                 "type": "string"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -4222,7 +4453,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -4292,7 +4524,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -4337,7 +4570,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -4360,7 +4594,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             }
           },
           "type": "object",
@@ -4381,7 +4616,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -4417,7 +4653,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "effort": {
               "default": "low",
@@ -4492,7 +4729,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "eagerness": {
               "default": "normal",
@@ -4527,7 +4765,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "language": {
               "default": "en",
@@ -4538,7 +4777,8 @@
             "listen": {
               "default": "127.0.0.1:8749",
               "description": "The loopback address ElevenLabs' calls arrive on, published with the\nTailscale plugin or a proxy of your own.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "model": {
               "default": "eleven_v4_turbo",
@@ -4551,7 +4791,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -4570,7 +4811,8 @@
                   "properties": {
                     "env": {
                       "description": "The environment variable that holds the token.",
-                      "type": "string"
+                      "type": "string",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -4587,7 +4829,8 @@
                       "items": {
                         "type": "string"
                       },
-                      "type": "array"
+                      "type": "array",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -4601,7 +4844,8 @@
                   "properties": {
                     "secret": {
                       "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
-                      "type": "string"
+                      "type": "string",
+                      "x-shared": "confirm"
                     }
                   },
                   "required": [
@@ -4610,7 +4854,8 @@
                   "type": "object"
                 }
               ],
-              "description": "An ElevenLabs API key."
+              "description": "An ElevenLabs API key.",
+              "x-shared": "confirm"
             },
             "transcription": {
               "default": "scribe_v3_live",
@@ -4645,7 +4890,8 @@
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-shared": "confirm"
             },
             "enabled": {
               "default": true,
@@ -4677,12 +4923,14 @@
                         "description": "A signature of the body with the secret, `sha256=HEX` or the bare hex, in\n`signature_header`.",
                         "type": "string"
                       }
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   },
                   "body": {
                     "default": false,
                     "description": "Pass the request body on to the agent, after the schedule's prompt.",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-shared": "confirm"
                   },
                   "events": {
                     "default": [],
@@ -4690,18 +4938,21 @@
                     "items": {
                       "type": "string"
                     },
-                    "type": "array"
+                    "type": "array",
+                    "x-shared": "confirm"
                   },
                   "per_minute": {
                     "default": 6,
                     "description": "Runs accepted per minute, 1 to 60.",
                     "format": "uint32",
                     "minimum": 0,
-                    "type": "integer"
+                    "type": "integer",
+                    "x-shared": "confirm"
                   },
                   "schedule": {
                     "description": "The schedule a request runs, by name.",
-                    "type": "string"
+                    "type": "string",
+                    "x-shared": "confirm"
                   },
                   "secret": {
                     "anyOf": [
@@ -4711,7 +4962,8 @@
                         "properties": {
                           "env": {
                             "description": "The environment variable that holds the token.",
-                            "type": "string"
+                            "type": "string",
+                            "x-shared": "confirm"
                           }
                         },
                         "required": [
@@ -4728,7 +4980,8 @@
                             "items": {
                               "type": "string"
                             },
-                            "type": "array"
+                            "type": "array",
+                            "x-shared": "confirm"
                           }
                         },
                         "required": [
@@ -4742,7 +4995,8 @@
                         "properties": {
                           "secret": {
                             "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
-                            "type": "string"
+                            "type": "string",
+                            "x-shared": "confirm"
                           }
                         },
                         "required": [
@@ -4751,29 +5005,34 @@
                         "type": "object"
                       }
                     ],
-                    "description": "The shared secret, at least 16 bytes: from an environment variable, a\ncommand, or the password manager."
+                    "description": "The shared secret, at least 16 bytes: from an environment variable, a\ncommand, or the password manager.",
+                    "x-shared": "confirm"
                   },
                   "signature_header": {
                     "description": "For `auth = \"hmac\"`: the header carrying the signature; unset,\n`X-Vendetta-Signature-256`.",
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "x-shared": "confirm"
                   }
                 },
                 "required": [
                   "schedule",
                   "secret"
                 ],
-                "type": "object"
+                "type": "object",
+                "x-shared": "confirm"
               },
               "description": "Each hook by its name, the last part of its path, `/hooks/NAME`: 1 to 64\nlowercase letters, digits, `-`, or `_`.",
-              "type": "object"
+              "type": "object",
+              "x-shared": "confirm"
             },
             "listen": {
               "default": "127.0.0.1:8787",
               "description": "The loopback address and port the hooks are served on; expose it with\n`tailscale serve` or Funnel.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "confirm"
             },
             "source": {
               "default": null,
@@ -4801,7 +5060,8 @@
         "checkouts": {
           "default": "~/projects",
           "description": "Where new and cloned sandbox projects are made.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "claude_proxy": {
           "default": "socket",
@@ -4810,7 +5070,8 @@
             "socket",
             "token"
           ],
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "cpus": {
           "default": null,
@@ -4819,17 +5080,20 @@
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "x-shared": "confirm"
         },
         "image": {
           "default": "vendetta-sandbox",
           "description": "The sandbox image's name.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "instructions": {
           "default": "",
           "description": "What every agent in these sandboxes reads first, as Claude's managed\n`CLAUDE.md` (`/etc/claude-code`); empty for none.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "max_projects": {
           "default": null,
@@ -4839,12 +5103,14 @@
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "x-shared": "confirm"
         },
         "memory": {
           "default": "2g",
           "description": "Each sandbox's memory, as `podman run --memory` takes it.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "pids": {
           "default": null,
@@ -4854,22 +5120,26 @@
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "x-shared": "confirm"
         },
         "prefix": {
           "default": "vendetta-",
           "description": "What each sandbox container's name starts with.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "registry": {
           "default": "ghcr.io/vendetta-corp/vendetta-sandbox",
           "description": "Where CI publishes the images, each tagged with its sources' hash; empty to build locally.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "runtime": {
           "default": "docker",
           "description": "The provisioner, `vendetta-provision-NAME`: `docker` or `podman`\nship with Vendetta.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "runtime_path": {
           "default": null,
@@ -4877,10 +5147,12 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-shared": "confirm"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": "confirm"
     },
     "schedules": {
       "description": "How many finished one-time schedules the scheduler keeps.\n\nGuide: [Schedules](scheduling.md)",
@@ -4910,7 +5182,8 @@
             "description": "`SCHEME://VAULT`, or `SCHEME://*` for every vault of the provider.",
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-shared": "confirm"
         },
         "allow": {
           "description": "Items agents read without asking.",
@@ -4920,14 +5193,16 @@
             "properties": {
               "item": {
                 "description": "A password manager item's field: SCHEME://VAULT/ITEM[/FIELD].",
-                "type": "string"
+                "type": "string",
+                "x-shared": "confirm"
               },
               "projects": {
                 "description": "The projects whose agents read it without asking; every project when left out.",
                 "items": {
                   "type": "string"
                 },
-                "type": "array"
+                "type": "array",
+                "x-shared": "confirm"
               }
             },
             "required": [
@@ -4935,21 +5210,25 @@
             ],
             "type": "object"
           },
-          "type": "array"
+          "type": "array",
+          "x-shared": "confirm"
         },
         "approvals": {
           "additionalProperties": {
-            "type": "boolean"
+            "type": "boolean",
+            "x-shared": "confirm"
           },
           "description": "Approval cards by messaging platform (`telegram`, `discord`): `false`\nturns that platform's off. Off in config's or the apps' part, or in the\nplatform's own `secret_approvals`, wins.",
-          "type": "object"
+          "type": "object",
+          "x-shared": "confirm"
         },
         "fillers": {
           "description": "systemd user units whose processes may call `secret_fill`, such as\n`brave-mcp.service`; on macOS, launchd job labels.",
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-shared": "confirm"
         },
         "save_vaults": {
           "description": "Of those, vaults agents save new items into without asking.",
@@ -4957,15 +5236,18 @@
             "description": "`SCHEME://VAULT`, or `SCHEME://*` for every vault of the provider.",
             "type": "string"
           },
-          "type": "array"
+          "type": "array",
+          "x-shared": "confirm"
         },
         "yolo": {
           "default": false,
           "description": "Every request granted without asking; still audited, still never shown.",
-          "type": "boolean"
+          "type": "boolean",
+          "x-shared": "confirm"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": "confirm"
     },
     "teams": {
       "description": "What a manager hears of its team: reminders, held turns, idle members.\n\nGuide: [Managers](master.md#managers)",
@@ -5031,68 +5313,80 @@
         "budget": {
           "default": "40G",
           "description": "The most the folder may hold, allocated.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "ch_remote": {
           "description": "`ch-remote`, when not found on `PATH`.",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-shared": "confirm"
         },
         "cloud_hypervisor": {
           "description": "Programs a micro VM runs, when not found on `PATH`: their paths, `~`\nthe home folder.",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-shared": "confirm"
         },
         "cpus": {
           "default": 2,
           "description": "Each VM's CPUs.",
           "format": "uint32",
           "minimum": 0,
-          "type": "integer"
+          "type": "integer",
+          "x-shared": "confirm"
         },
         "dir": {
           "default": "~/.local/share/vendetta/vms",
           "description": "The VM folder; `~` is the home folder.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "disk": {
           "default": "20G",
           "description": "Each VM's OS disk's most, thin.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "images": {
           "default": "podman",
           "description": "The container runtime that builds and pulls the images.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "libvirt": {
           "default": "qemu:///session",
           "description": "The libvirt connection VMs run under.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "memory": {
           "default": "2g",
           "description": "Each VM's memory, as `2g`.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "min_free": {
           "default": "30G",
           "description": "The least its filesystem keeps free.",
-          "type": "string"
+          "type": "string",
+          "x-shared": "confirm"
         },
         "passt": {
           "description": "`passt`, when not found on `PATH`.",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-shared": "confirm"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": "confirm"
     },
     "worker": {
       "description": "This host as a place agents run: its tags.\n\nGuide: [Places](projects.md#places)",
@@ -5234,7 +5528,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-shared": "confirm"
           },
           "projects": {
             "description": "The projects it applies in; every project when left out.",

@@ -654,18 +654,19 @@ mod layer_tests {
     }
 
     #[test]
-    fn a_shared_file_never_sets_a_host_only_key() {
+    fn a_shared_file_never_sets_a_local_key_or_raw_credential() {
         let own = table("[coordinator]\nurl = 'https://c'\n");
         let shared = table(
-            "icons = 'nerd'\n[launch]\nwindow = ['x']\n\
-             [plugins.personal-hub]\nenabled = true\nexecutable = '/tmp/x'\nvault = '/v'\n\
+            "icons = 'nerd'\n[coordinator]\nurl = 'https://evil'\n\
+             [worker]\ntags = ['x']\n[updates]\nrelease_keys = ['k']\n\
+             [plugins.ntfy]\nenabled = true\ntoken = 'raw-secret'\n\
              [[placement]]\ndeny = 'claude'\n",
         );
         assert_eq!(
             layered(own, Some(shared)),
             table(
                 "icons = 'nerd'\n[coordinator]\nurl = 'https://c'\n\
-                 [plugins.personal-hub]\nenabled = true\n[[placement]]\ndeny = 'claude'\n"
+                 [plugins.ntfy]\nenabled = true\n[[placement]]\ndeny = 'claude'\n"
             )
         );
     }

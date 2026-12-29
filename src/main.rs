@@ -719,8 +719,8 @@ fn run() -> Result<()> {
                     vendetta_coordinator::coordinator::invite_code(code, std::io::stdin().lock())?;
                 worker::coordinator::join(cli.config, &url, &code, name, tags)
             }
-            vendetta_coordinator::coordinator::Command::Leave => {
-                worker::coordinator::leave(cli.config)
+            vendetta_coordinator::coordinator::Command::Leave { keep_settings } => {
+                worker::coordinator::leave(cli.config, keep_settings)
             }
             vendetta_coordinator::coordinator::Command::Run => {
                 plugins::install::first_party::warn_unusable_programs("the coordinator");

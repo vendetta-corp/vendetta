@@ -181,9 +181,11 @@ vendetta coordinator leave             # on the worker: revoke its token and wor
 A worker on another commit than the coordinator reads `outdated`; a build from a checkout with
 changes has no commit, so its build is compared instead, and that differs on every platform.
 
-`leave` removes the `[coordinator]` table and the enrollment and keeps the rest of the
-config. When the coordinator can't be reached, the worker still leaves, and `leave`
-tells you to run `remove` on the coordinator, unless the worker joins again.
+`leave` removes `[coordinator]`, `shared.toml`, and the enrollment, keeping the rest of the
+config; pass `--keep-settings` to copy the shared settings in force into `config.toml` first
+(keeping your own values and comments, without unconfirmed settings or `[[placement]]`). When
+the coordinator can't be reached, the worker still leaves, and `leave` tells you to run
+`remove` on the coordinator, unless the worker joins again.
 
 `remove` is for a computer you no longer use here: its chats go from every other app, a chat with
 an unread reply once you read it, one with messages in its queue once you remove them. Its agents and conversations stay on it. A worker that left keeps
@@ -532,8 +534,8 @@ The coordinator keeps the grants in `leases.json` in its state.
 
 ## Shared settings
 
-Settings every worker takes go in `coordinator.toml`, each `[[shared]]` entry a
-`settings` table in config.toml's own shape:
+Settings for your workers go in `coordinator.toml`, each `[[shared]]` entry a
+`settings` table in `config.toml`'s own shape:
 
 ```toml
 # coordinator.toml
@@ -546,6 +548,12 @@ on = { os = "macos" }                         # worker, os, or tag, as placement
 settings.launch.terminal = "kitty"
 
 [[shared]]
+on = { worker = "mac" }                       # one computer's programs and address
+settings.harnesses.claude.command = ["/opt/homebrew/bin/claude"]
+settings.plugins.app.public_url = "wss://mac.example.ts.net:8743/v1"
+settings.plugins.git-proxy.hosts."git.example.dev".token = { command = ["/usr/local/bin/forge-token"] }
+
+[[shared]]
 settings.harnesses.claude.args = ["--dangerously-skip-permissions"]
 settings.harnesses.claude.env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1"
 ```
@@ -553,63 +561,69 @@ settings.harnesses.claude.env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS
 Entries apply in order; a later matching entry wins per key. Each worker gets those that match
 it when it links and whenever the file or its tags change, and writes them to
 `~/.config/vendetta/shared.toml`. It keeps that file while the coordinator is down and
-deletes it when it leaves. Edits to `shared.toml` are overwritten. A [host](/running/hosts/) a worker
+deletes it when it leaves (unless `leave --keep-settings` copies the settings in force into
+`config.toml` first). Edits to `shared.toml` are overwritten. A [host](/running/hosts/) a worker
 made matches by the tags it joined with.
 
-A worker's own `config.toml` wins over a shared value: `vendetta config set KEY VALUE` there
-overrides it, `vendetta config unset KEY` takes the shared one again, and `vendetta config
-show` says where each value comes from. To change a value for every worker, edit
-`coordinator.toml`.
+A worker's own `config.toml` wins over a shared value: tables merge key by key, and a list is
+replaced whole. `vendetta config set KEY VALUE` there overrides it, `vendetta config unset KEY`
+takes the shared one again, and `vendetta config show` says where each value comes from. To
+change a value for every worker, edit `coordinator.toml`.
 
-Only keys the Shared column of [Configuration keys](/running/configuration-keys/) marks can be
-shared; paths, sockets, devices, and `[coordinator]` stay each worker's. Of a plugin's
-table, `enabled`, `secret_approvals`, `source`, and `commit` can be shared, and the keys the
-plugin declares: a plugin Vendetta ships by its Shared column, one you installed by its
-manifest's `shared`, which each worker reads from its own install. Never its command, nor
-a key naming a path, file, folder, device, monitor, socket, executable, binary, or vault.
-A shared plugin setting doesn't turn the plugin on: on a worker without its table it stays
-off unless the coordinator also shares `enabled = true`. A key that holds a
-credential takes a `pass://` reference, never its value. `vendetta config check` on the
-coordinator refuses any other (for a plugin it doesn't ship, only the never-list's); a
-worker ignores one and logs it. A worker also leaves out,
-and logs, a value it can't take, such as a plugin or default harness not installed there,
-also when its own `config.toml` changes after the layer arrived; the rest applies. A plugin
-does the same with a shared value its own rules refuse, such as a key tmux doesn't have, a key
-the worker's own config gives another action, or `voice.provider` without `voice.brain`: it runs with the others and names the one it left
-out in the worker's log, while `config show` still lists it. A plugin you installed checks
+Every setting of `config.toml` falls into one of three kinds (the Shared column of
+[Configuration keys](/running/configuration-keys/)):
+
+- **At once** (`yes`): plain preferences, applied as soon as the coordinator sends them. For a
+  plugin, `enabled`, `secret_approvals`, `source`, `commit`, and the keys it marks `x-shared`
+  (or `shared` in an installed plugin's manifest).
+- **Confirmed** (`confirm`): every other key — programs, paths, sockets, addresses, devices,
+  harness `args` and `env`, and any unlisted key. They wait for your confirmation on that
+  worker before they enter `shared.toml` or take effect ([below](#confirmed-shared-settings)).
+- **Local** (blank): `[coordinator]`, `[updates]`, `[worker]`, and `[person]` stay in each
+  worker's own `config.toml`. `[[placement]]` is its own enforced entry in `coordinator.toml`:
+  a joined worker takes it instead of its own.
+
+A shared plugin setting doesn't turn the plugin on: on a worker without its table it stays off
+unless the coordinator also shares `enabled = true`.
+
+A credential is never written in the shared layer by value: use a secret reference
+(`pass://…`, `local://…`, `synced://…`), an `{ env = "VAR" }` name, or a `{ command = [...] }`
+program (which waits for confirmation like all else). `vendetta config check` on the
+coordinator refuses any credential by value, URL user info, or local table; a worker ignores
+one and logs the key, never the value. A worker also leaves out, and logs, a value it can't
+take, such as a default harness not installed there, also when its own `config.toml` changes
+after the layer arrived; the rest applies. A plugin does the same with a shared value its own
+rules refuse, such as a key tmux doesn't have, a key the worker's own config gives another
+action, or `voice.provider` without `voice.brain`: it runs with the others and names the one it
+left out in the worker's log, while `config show` still lists it. A plugin you installed checks
 its own ([Write a plugin](/building/plugin-reference/)).
 
-`[[placement]]` in `coordinator.toml` is enforced: a joined worker takes it instead of
-its own.
+### Confirmed shared settings
 
-### Shared launch arguments
+Changed confirmed keys wait for you on each worker, removals too; until then it goes on with
+the last values you confirmed there, and nothing unconfirmed is written to `shared.toml` or
+seen by any plugin. The worker asks by itself: a card under **Needs you** in the Vendetta app,
+and among the chooser's **secret requests** on any of your workers, shows every key that
+changes with its full old and new value. Workers with the very same change share one card,
+which names them, and one confirm serves them all; one that can't be reached then, or comes
+back with another value, asks again on its own. The card stays until you decide or the change
+is taken back, and a newer change replaces it. Denied, the same change doesn't ask again:
+`vendetta owner confirm` in a terminal on that worker still does, and `vendetta owner status`
+lists what waits. Without the app, each worker tells you once while it runs, in Telegram and
+Discord too, and you confirm in the chooser or a terminal. Agents can never confirm.
 
-A harness's shared `args` and `env` are what your agents of it launch with on each selected
-worker ([Launch arguments](/using/agents/#launch-arguments)); its `command` stays each worker's own. A
-worker's own `args` replace the shared list whole, so `args = []` there drops it; `env` merges
-by variable: a worker can give a shared variable another value, but not remove it. An agent
-already running takes a change at its next restart.
+A worker whose record of what you confirmed is lost or damaged applies no confirmed shared
+settings until you confirm them again, and its card says so.
 
-Changed `args` and `env` wait for you on each worker, a removal too; until then it goes on with
-the last ones you confirmed there. The worker asks by itself: a card under **Needs you** in the
-Vendetta app, and among the chooser's **secret requests** on any of your workers, shows every
-argument and variable that changes, values included. Workers with the very same change share one
-card, which names them, and one confirm serves them all; one that can't be reached then, or
-comes back with another value, asks again on its own. The card stays until you decide or the change is taken back, and a newer
-change replaces it. Denied, the same change doesn't ask again: `vendetta owner confirm` in a
-terminal on that worker still does. Without the app, each worker tells you once while it runs, in
-Telegram and Discord too, and you confirm in the chooser or a terminal.
+For a harness's `args` and `env` ([Launch arguments](/using/agents/#launch-arguments)), a worker's
+own `args` replace the shared list whole (so `args = []` drops it), and `env` merges by
+variable. Both are passed as written, so a credential, a reference, or a known provider key
+prefix is refused: set it in that worker's own `config.toml`. An agent already running takes
+a change at its next restart.
 
-A worker whose record of what you confirmed is lost or damaged starts agents without shared
-launch settings until you confirm them again, and its card says so.
-
-Both are passed as written, so one named as a credential, such as `ANTHROPIC_API_KEY` or
-`--api-key`, is refused, a `pass://` reference too, and so is a value that begins as a known
-provider's key does, such as `sk-ant-`: set it in that worker's own `config.toml`.
-
-| Whose agents | Take them |
+| Whose agents | Take shared settings |
 |---|---|
-| Your joined workers', the Master included | once you confirm them there |
+| Your joined workers', the Master included | at-once keys right away; confirmed keys once you confirm them there |
 | A [host a worker made](/running/hosts/)'s, a VM or a run | once you confirm them there: they are your agents. A later entry whose `on` names the host or its tag, with `args = []`, keeps them asking |
 | Your sandboxes' | no: they [run without asking](/running/sandboxes/) as it is |
 | [People](/running/people/)'s on your computer | no: their workers and sandboxes take no shared settings |

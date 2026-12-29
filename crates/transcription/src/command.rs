@@ -24,9 +24,11 @@ pub struct Settings {
     pub command: Vec<String>,
     /// The language spoken, as a code such as `en`, passed to the program in
     /// `VENDETTA_TRANSCRIPTION_LANGUAGE`; detected when unset.
+    #[schemars(extend("x-shared" = true))]
     pub language: Option<String>,
     /// How long each part of a recording may take, in seconds, 1 to 300.
     #[serde(default = "crate::default_timeout")]
+    #[schemars(extend("x-shared" = true))]
     pub timeout_seconds: u64,
 }
 

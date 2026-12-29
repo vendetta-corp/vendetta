@@ -512,6 +512,7 @@ impl Control {
         &mut self,
         id: &str,
         recent: bool,
+        remote: RemoteTeamCheck,
     ) -> Result<(history::Entry, String)> {
         let (pane, agent, panes) = self.controllable_from(id, recent)?;
         // One without a terminal is always Vendetta's, and never the Master.
@@ -595,33 +596,50 @@ impl Control {
         );
         let teams = vendetta_agents::agents::teams::current();
         if teams.is_manager(&conversation) {
-            let working: std::collections::HashSet<String> = panes
+            let mut working: std::collections::HashSet<String> = panes
                 .iter()
+                .filter(|other| !other.dead)
                 .flat_map(|other| &other.agents)
                 .chain(self.unplaced.iter().map(|found| &found.agent))
-                .filter(|other| {
+                .filter_map(|other| {
                     let start = discovery::process_start(other.pid);
-                    let (state, question, _) = idle_state(other, &start);
-                    matches!(state, State::Running | State::Approval)
-                        || question
-                        || (state == State::Input
-                            && vendetta_protocol::history::asks(question, &other.detail))
+                    if start.is_empty() {
+                        return None;
+                    }
+                    local_working_keys(&identity.boot, other, &start)
                 })
-                .map(|other| {
-                    let start = discovery::process_start(other.pid);
-                    vendetta_protocol::conversation_key(
-                        &identity.boot,
-                        other.provider.as_str(),
-                        other.pid,
-                        &start,
-                        &other.session_id,
-                    )
-                })
+                .flatten()
                 .collect();
             ensure!(
                 !teams.tree_works(&conversation, &working),
                 "its team is working"
             );
+            let descendants = teams.descendants(&conversation);
+            if descendants
+                .iter()
+                .any(|key| vendetta_protocol::sandbox_identity(key).is_some())
+            {
+                working.extend(vendetta_people::people::sandboxes::route::working_sandbox_agents());
+                ensure!(
+                    !teams.tree_works(&conversation, &working),
+                    "its team is working"
+                );
+            }
+            let needed_workers: std::collections::HashSet<String> = descendants
+                .iter()
+                .filter_map(|key| {
+                    vendetta_protocol::worker_identity(key).map(|(worker, _)| worker.to_owned())
+                })
+                .collect();
+            if !needed_workers.is_empty() {
+                let remote_working =
+                    remote_team_working(remote, &needed_workers).context("its team is working")?;
+                working.extend(remote_working);
+                ensure!(
+                    !teams.tree_works(&conversation, &working),
+                    "its team is working"
+                );
+            }
         }
         // Its keeper tells what else would show on a screen: a stale one can't.
         ensure!(!(stale && agent.headless), "native bridge is not ready");
@@ -706,10 +724,11 @@ impl Control {
         &mut self,
         id: &str,
     ) -> vendetta_protocol::rpc::agents::IdleStatus {
-        let (eligible, reason, activity_key) = match self.idle_target(id, true) {
-            Ok((_, key)) => (true, "safely idle".to_owned(), key),
-            Err(error) => (false, error.to_string(), String::new()),
-        };
+        let (eligible, reason, activity_key) =
+            match self.idle_target(id, true, RemoteTeamCheck::Cached) {
+                Ok((_, key)) => (true, "safely idle".to_owned(), key),
+                Err(error) => (false, error.to_string(), String::new()),
+            };
         vendetta_protocol::rpc::agents::IdleStatus {
             id: id.to_owned(),
             eligible,
@@ -765,7 +784,9 @@ impl Control {
         if declared.is_some() != declared_stop {
             return Ok(rejected());
         }
-        let Ok((entry, key)) = self.idle_target(id, false) else {
+        // First pass checks local state and activity_key without a live fleet RPC;
+        // the second pass asks the fleet live once right before stopping.
+        let Ok((entry, key)) = self.idle_target(id, false, RemoteTeamCheck::Skip) else {
             return Ok(rejected());
         };
         if key != args.activity_key {
@@ -786,7 +807,7 @@ impl Control {
         if history::save_before_idle_stop(&entry).is_err() {
             return Ok(rejected());
         }
-        let Ok((current, key)) = self.idle_target(id, false) else {
+        let Ok((current, key)) = self.idle_target(id, false, RemoteTeamCheck::Live) else {
             return Ok(rejected());
         };
         if key != args.activity_key || current.agent_key() != entry.agent_key() {
@@ -1156,9 +1177,144 @@ impl AgentProcess {
     }
 }
 
+/// How `idle_target` checks team members on other computers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RemoteTeamCheck {
+    /// Read only the cached fleet listing already held by the worker (no live RPC).
+    Cached,
+    /// Ask the fleet live once right before closing.
+    Live,
+    /// Defer the remote check to the closing pass.
+    Skip,
+}
+
+fn remote_team_working(
+    mode: RemoteTeamCheck,
+    needed: &std::collections::HashSet<String>,
+) -> Option<std::collections::HashSet<String>> {
+    match mode {
+        RemoteTeamCheck::Skip => Some(std::collections::HashSet::new()),
+        RemoteTeamCheck::Cached => crate::worker::fleet::working_elsewhere_cached(needed),
+        RemoteTeamCheck::Live => crate::worker::fleet::working_elsewhere(needed),
+    }
+}
+
+/// Whether a local live team member counts as working for `idle_target`:
+/// running, needing approval, asking, or still starting.
+fn local_member_working(other: &Agent, start: &str) -> bool {
+    let (state, question, _) = idle_state(other, start);
+    matches!(state, State::Running | State::Approval)
+        || question
+        || (state == State::Input && vendetta_protocol::history::asks(question, &other.detail))
+        || discovery::starting(other.updated_ms, start)
+}
+
+/// Both the `conversation_key` and `process_key` of an active local member, so a
+/// member still tracked under `process_key` in `teams.json` after gaining a
+/// `session_id` still counts as working.
+fn local_working_keys(boot: &str, other: &Agent, start: &str) -> Option<[String; 2]> {
+    local_member_working(other, start).then(|| {
+        [
+            vendetta_protocol::conversation_key(
+                boot,
+                other.provider.as_str(),
+                other.pid,
+                start,
+                &other.session_id,
+            ),
+            vendetta_protocol::process_key(boot, other.provider.as_str(), other.pid, start),
+        ]
+    })
+}
+
 #[cfg(test)]
 mod unread_tests {
     use super::*;
+
+    #[test]
+    fn a_starting_member_counts_as_working_for_idle_target() {
+        let _instance = vendetta_instance::Instance::new("starting-member").enter();
+        let mut agent: Agent = serde_json::from_value(serde_json::json!({
+            "provider": "claude",
+            "title": "",
+            "pid": std::process::id(),
+            "session_id": "",
+            "state": "unknown",
+            "question_pending": false,
+            "detail": "",
+            "updated_ms": 0,
+            "source": "",
+            "cwd": ""
+        }))
+        .unwrap();
+        let start = vendetta_ui_common::process::process_start(std::process::id());
+        // A process that just started (age < START_GRACE) counts as working;
+        // once updated_ms is non-zero, it is no longer starting.
+        assert_eq!(
+            local_member_working(&agent, &start),
+            discovery::starting(0, &start)
+        );
+        agent.state = State::Idle;
+        agent.updated_ms = 1;
+        assert!(!local_member_working(&agent, &start));
+        agent.state = State::Running;
+        assert!(local_member_working(&agent, &start));
+    }
+
+    #[test]
+    fn local_working_keys_match_a_member_still_keyed_by_process_key_in_teams() {
+        let _instance = vendetta_instance::Instance::new("local-process-key").enter();
+        let start = vendetta_ui_common::process::process_start(std::process::id());
+        let agent: Agent = serde_json::from_value(serde_json::json!({
+            "provider": "claude",
+            "title": "",
+            "pid": std::process::id(),
+            "session_id": "sess-new",
+            "state": "running",
+            "question_pending": false,
+            "detail": "",
+            "updated_ms": 1,
+            "source": "",
+            "cwd": ""
+        }))
+        .unwrap();
+        let keys: std::collections::HashSet<String> = local_working_keys("boot1", &agent, &start)
+            .into_iter()
+            .flatten()
+            .collect();
+        let proc_key = vendetta_protocol::process_key("boot1", "claude", agent.pid, &start);
+        let conv_key =
+            vendetta_protocol::conversation_key("boot1", "claude", agent.pid, &start, "sess-new");
+        assert!(keys.contains(&proc_key));
+        assert!(keys.contains(&conv_key));
+
+        let mut teams = vendetta_agents::agents::teams::Teams::default();
+        teams.assign("mgr", &[proc_key]).unwrap();
+        assert!(teams.tree_works("mgr", &keys));
+    }
+
+    #[test]
+    fn remote_working_fails_safe_when_unlinked() {
+        let _instance = vendetta_instance::Instance::new("remote-working-unlinked").enter();
+        assert_eq!(
+            crate::worker::fleet::working_elsewhere(&std::collections::HashSet::new()),
+            Some(std::collections::HashSet::new())
+        );
+        assert_eq!(
+            crate::worker::fleet::working_elsewhere(&std::collections::HashSet::from([
+                "w1".to_owned()
+            ])),
+            None
+        );
+        // Skip defers without asking; Cached and Live fail safe when no listing is held.
+        let needed = std::collections::HashSet::from(["w1".to_owned()]);
+        assert_eq!(
+            remote_team_working(RemoteTeamCheck::Skip, &needed),
+            Some(std::collections::HashSet::new())
+        );
+        assert_eq!(remote_team_working(RemoteTeamCheck::Cached, &needed), None);
+        assert_eq!(remote_team_working(RemoteTeamCheck::Live, &needed), None);
+    }
 
     #[test]
     fn a_terminal_that_stays_unread_is_noted_once_until_it_is_read() {

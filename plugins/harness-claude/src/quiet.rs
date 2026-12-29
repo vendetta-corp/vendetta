@@ -106,17 +106,24 @@ fn user(value: &Value) -> bool {
     match &value["message"]["content"] {
         Value::String(text) => {
             tagged(text)
-                || value["isMeta"] == true
+                || (value["isMeta"] == true || value["isSynthetic"] == true)
                     && ["Stop hook feedback", "Base directory for this skill"]
                         .iter()
                         .any(|start| text.starts_with(start))
         }
-        // A prompt that joined the turn is a block beside the results.
+        // A prompt that joined the turn is a block beside the results; headless
+        // Claude also writes synthetic Stop hook feedback as an array of text blocks.
         Value::Array(blocks) => {
             !blocks.is_empty()
-                && value["toolUseResult"]["answers"].is_null()
-                && value["toolUseResult"]["userModified"] != true
-                && blocks.iter().all(result)
+                && ((value["isSynthetic"] == true
+                    && blocks.iter().all(|b| b["type"] == "text")
+                    && blocks
+                        .first()
+                        .and_then(|b| b["text"].as_str())
+                        .is_some_and(|t| t.starts_with("Stop hook feedback")))
+                    || (value["toolUseResult"]["answers"].is_null()
+                        && value["toolUseResult"]["userModified"] != true
+                        && blocks.iter().all(result)))
         }
         _ => false,
     }

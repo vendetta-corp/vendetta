@@ -187,12 +187,18 @@ fn an_ask_and_a_confirmation_say_what_the_owner_types_or_confirms() {
             .ends_with("\nConfirmed.")
     );
 
-    // A row as long as `worker::shared_launch` makes them reaches the app whole.
+    // A row as long as `worker::shared_confirmed` makes them, including a long
+    // dotted key title (> MAX_NAME), reaches the app whole.
     let mut launch = confirm.clone();
+    let long_title = format!(
+        "plugins.git-proxy.hosts.\"{}.example.dev\".token.command (new, continued)",
+        "a".repeat(80)
+    );
+    assert!(long_title.len() > MAX_NAME);
     let detail = format!("\"{}\"", "\\u{200b}".repeat(18));
     let changes = vec![
         contract::ConfigChange {
-            title: "opencode env now, removed once confirmed, continued".into(),
+            title: long_title.clone(),
             detail: detail.clone(),
         };
         200
@@ -200,7 +206,12 @@ fn an_ask_and_a_confirmation_say_what_the_owner_types_or_confirms() {
     launch.confirm.as_mut().unwrap().changes = changes;
     let changes = wire_card(&launch, "t", 480, None).unwrap().confirm.unwrap();
     assert_eq!(changes.changes.len(), 200);
-    assert!(changes.changes.iter().all(|change| change.detail == detail));
+    assert!(
+        changes
+            .changes
+            .iter()
+            .all(|change| change.title == long_title && change.detail == detail)
+    );
 
     // A command an agent asked to run is a command: Allow, and Allowed.
     let mut command = confirm.clone();

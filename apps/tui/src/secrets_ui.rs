@@ -313,7 +313,7 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
                 ),
                 match confirm.map(|confirm| confirm.subject) {
                     Some(ConfirmSubject::OwnerAgents) => {
-                        "what agents do in your place, and what they launch with"
+                        "shared settings from the coordinator, and what agents do in your place"
                     }
                     Some(ConfirmSubject::Command) => "owner-only command · runs once, as you",
                     _ => "config.toml · what it lets agents and plugins read",

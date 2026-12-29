@@ -294,6 +294,10 @@ pub trait OwnerAgents: Send + Sync {
     fn in_an_app(&self) -> bool;
     /// This worker's name, as the owner knows it.
     fn worker(&self) -> String;
+    /// What the card names, after "asks you to confirm", for `changes`.
+    fn title(&self, _changes: &[ConfigChange]) -> &'static str {
+        vendetta_protocol::secrets::ConfirmSubject::OwnerAgents.title()
+    }
 }
 
 pub(crate) use vendetta_protocol::now_ms;

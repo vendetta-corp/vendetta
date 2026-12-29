@@ -106,7 +106,11 @@ def tagged(schema, root):
     names = [resolve(c['properties'][tag], root)['const'] for c in choices]
     kinds_text = '; '.join(f'`{n}`: {first_sentence(c.get("description"))}' if c.get('description') else f'`{n}`'
                            for n, c in zip(names, choices))
-    properties = {tag: {'type': 'string', 'enum': names, 'description': f'Which kind: {kinds_text}.'}}
+    tag_shared = [resolve(c['properties'][tag], root).get('x-shared', '') for c in choices]
+    tag_prop = {'type': 'string', 'enum': names, 'description': f'Which kind: {kinds_text}.'}
+    if tag_shared and all(s == tag_shared[0] for s in tag_shared) and tag_shared[0]:
+        tag_prop['x-shared'] = tag_shared[0]
+    properties = {tag: tag_prop}
     seen = {}
     for name, choice in zip(names, choices):
         for key, field in choice['properties'].items():
@@ -349,10 +353,11 @@ def keys_page(all_rows):
         shared = file == 'config.toml'
         intro = f'Every key {WHERE[file]} takes.'
         if shared:
-            intro += (' Shared says whether a coordinator may set it for every joined worker '
-                      '([shared settings](coordinator.md#shared-settings)): `yes`; `enforced`, only the '
-                      'coordinator\'s while joined; `some`, a table with shared keys below it; blank, '
-                      'each worker\'s own.')
+            intro += (' Shared says how a coordinator may set it for joined workers '
+                      '([shared settings](coordinator.md#shared-settings)): `yes`, applies at once; '
+                      '`confirm`, applies once you confirm it on that worker; `enforced`, only the '
+                      'coordinator\'s while joined; `some`, a table with both at-once and confirmed '
+                      'keys below it; blank, local to each worker.')
         sections.append(f'## {title}\n\n{intro}\n\n{key_table(all_rows[file], shared)}\n')
     return ('# Configuration keys\n\n'
             f'<!-- Generated from the config types by `{FIX}`. Do not edit. -->\n\n'

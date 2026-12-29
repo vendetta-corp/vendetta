@@ -148,7 +148,7 @@ vendetta secret decide ID --deny
 ```
 
 A computer also asks by itself, on a card with no time limit, to confirm
-[what agents may do](configuration.md) and [shared launch arguments](coordinator.md#shared-launch-arguments).
+[what agents may do](configuration.md) and [confirmed shared settings](coordinator.md#confirmed-shared-settings).
 
 With a [coordinator](coordinator.md), cards of agents on every worker show in each app, chat, and
 chooser, naming the worker, and your answer goes there. While that worker is out of reach its cards

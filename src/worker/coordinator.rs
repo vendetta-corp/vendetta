@@ -1055,8 +1055,9 @@ fn master_logins(harness: &str) -> vendetta_protocol::rpc::coordinator::MasterLo
 }
 
 fn app_url(path: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let table: toml::Table = toml::from_str(&raw).ok()?;
+    let table = vendetta_base::settings::shared::Layers::read(path)
+        .ok()?
+        .effective();
     vendetta_coordinator::coordinator::app_url(table.get("plugins")?.as_table()?)
 }
 
@@ -1324,10 +1325,10 @@ pub fn join(
             token,
         })?,
     )?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(&path, updated).with_context(|| format!("Write {}", path.display()))?;
+    // Forget any confirmation record left over from a previous coordinator.
+    super::shared_confirmed::forget()?;
+    vendetta_base::install::config::edit(&path, |_| Ok(updated.clone()))
+        .with_context(|| format!("Write {}", path.display()))?;
     println!("Joined {url} as worker {worker_id}; the worker links within a few seconds.");
     Ok(())
 }
@@ -1378,7 +1379,7 @@ fn forget_coordinator(directory: &Path) {
 }
 
 /// `vendetta coordinator leave`.
-pub fn leave(config: Option<PathBuf>) -> Result<()> {
+pub fn leave(config: Option<PathBuf>, keep_settings: bool) -> Result<()> {
     let path = config_file(config)?;
     let raw = std::fs::read_to_string(&path).unwrap_or_default();
     let url = settings(&path).map(|settings| settings.url);
@@ -1387,6 +1388,30 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
         url.is_some() || enrolled.is_some(),
         "This worker has joined no coordinator"
     );
+    let had_shared = vendetta_protocol::config::shared_path(&path).exists();
+    let had_coordinator = raw
+        .lines()
+        .any(|line| line.trim_start().starts_with("[coordinator"));
+    let without = if had_coordinator {
+        without_table(&raw)
+    } else {
+        raw.clone()
+    };
+    let after = if keep_settings {
+        super::shared_settings::copy_into_config(&without, &path).context(
+            "Copy the shared settings in force into config.toml; shared.toml stays in place",
+        )?
+    } else {
+        without
+    };
+    if after != raw {
+        let context = if keep_settings {
+            "Write config.toml with the shared settings in force; shared.toml stays in place"
+        } else {
+            "Write config.toml"
+        };
+        vendetta_base::install::config::edit(&path, |_| Ok(after.clone())).context(context)?;
+    }
     let told = match (&url, &enrolled) {
         (Some(url), Some(enrolled)) => one_exchange(
             url,
@@ -1402,17 +1427,18 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
         }),
         _ => Err(anyhow::anyhow!("no enrollment to revoke")),
     };
-    if raw
-        .lines()
-        .any(|line| line.trim_start().starts_with("[coordinator"))
-    {
-        std::fs::write(&path, without_table(&raw))
-            .with_context(|| format!("Write {}", path.display()))?;
-    }
     forget_coordinator(&directory());
     // The coordinator's shared settings go with it.
-    if let Err(error) = super::shared_settings::forget(&path) {
-        println!("Its shared settings stay in place ({error:#}): remove that file by hand.");
+    match super::shared_settings::forget(&path) {
+        Ok(()) if !keep_settings && had_shared => {
+            println!(
+                "The coordinator's shared settings went with it; pass --keep-settings to keep them in config.toml."
+            );
+        }
+        Ok(()) => {}
+        Err(error) => {
+            println!("Its shared settings stay in place ({error:#}): remove that file by hand.");
+        }
     }
     // The schedules this worker ran are its own again; the others' go.
     if let Some(enrolled) = &enrolled

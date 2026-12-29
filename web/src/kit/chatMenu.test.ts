@@ -63,4 +63,21 @@ describe("a chat's menu from its topic", () => {
     expect(hasSwitch(topic({ provider: "claude", declared: { folder: "/p", id: "d", paused: false, idle_stopped: false } }))).toBe(false);
     expect(hasSwitch(topic({ provider: "claude", shared: { by: "Ana", state: "linked" } }))).toBe(false);
   });
+
+  it("gates headless switch by computer and harness from launch_options.headless", async () => {
+    const { canHeadlessOn } = await import("./launch");
+    const options = {
+      default_provider: "claude",
+      ephemeral_after_ms: 0,
+      providers: [],
+      headless: { host: { claude: false }, mac: { claude: true } },
+    };
+    expect(canHeadlessOn(options, undefined, undefined, "claude")).toBe(true);
+    expect(canHeadlessOn(options, undefined, undefined, "codex")).toBe(false);
+    expect(canHeadlessOn(options, "mac", undefined, "claude")).toBe(true);
+    expect(canHeadlessOn(options, "mac", undefined, "codex")).toBe(false);
+    expect(canHeadlessOn(options, "old-box", undefined, "claude")).toBe(false);
+    expect(canHeadlessOn(options, "desk", "desk", "claude")).toBe(true);
+    expect(canHeadlessOn(undefined, undefined, undefined, "claude")).toBe(false);
+  });
 });

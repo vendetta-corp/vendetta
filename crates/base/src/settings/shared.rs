@@ -4,7 +4,7 @@
 use anyhow::{Result, bail, ensure};
 
 pub use vendetta_protocol::shared_keys::{
-    HOST_ONLY, Registry, SHARED, Sharing, leaves, partly_shared, secret,
+    AT_ONCE, CONFIRMED, LOCAL, Registry, Sharing, leaves, partly_shared, secret,
 };
 pub use vendetta_protocol_rt::shared_keys::{keep_shareable, refusal, sharing};
 
@@ -126,12 +126,11 @@ mod tests {
 
     #[test]
     fn the_registry_shares_preferences_and_keeps_local_keys() {
-        for shared in [
+        for at_once in [
             "icons",
             "auto_delete.after",
-            "harnesses.claude.args",
-            "harnesses.claude.env.LANG",
             "harnesses.claude.login",
+            "harnesses.claude.headless",
             "harnesses.omp.logins.claude",
             "plugins.telegram.enabled",
             "plugins.telegram.secret_approvals",
@@ -144,15 +143,15 @@ mod tests {
             "workflows.default.enabled",
             "tui.layout",
         ] {
-            let parts: Vec<&str> = shared.split('.').collect();
-            assert_eq!(sharing(&parts), Sharing::Shared, "{shared}");
+            let parts: Vec<&str> = at_once.split('.').collect();
+            assert_eq!(sharing(&parts), Sharing::AtOnce, "{at_once}");
         }
-        for local in [
+        for confirmed in [
+            "harnesses.claude.args",
+            "harnesses.claude.env.LANG",
             "harnesses.claude.command",
             "launch.window",
             "sandboxes.runtime",
-            "coordinator.url",
-            "worker.tags",
             "notifications.label",
             "plugins.terminal-tmux.socket",
             "plugins.hud.monitor",
@@ -163,11 +162,23 @@ mod tests {
             "plugins.app.binary",
             "workflows.mine.path",
             "vms.dir",
+            "secrets.yolo",
+            "plugins.local-secrets.key",
+            "unknown.future.key",
+        ] {
+            let parts: Vec<&str> = confirmed.split('.').collect();
+            assert_eq!(sharing(&parts), Sharing::Confirmed, "{confirmed}");
+        }
+        for local in [
+            "coordinator.url",
+            "updates.release_keys",
+            "worker.tags",
+            "person.name",
+            "placement",
         ] {
             let parts: Vec<&str> = local.split('.').collect();
-            assert_eq!(sharing(&parts), Sharing::HostOnly, "{local}");
+            assert_eq!(sharing(&parts), Sharing::Local, "{local}");
         }
-        assert_eq!(sharing(&["placement"]), Sharing::Enforced);
         assert!(partly_shared(&["harnesses", "*"]));
         assert!(partly_shared(&["plugins", "*"]));
         assert!(!partly_shared(&["sandboxes"]));
@@ -175,37 +186,40 @@ mod tests {
 
     #[test]
     fn shared_settings_take_shareable_keys_and_credential_references_only() {
-        check(&table(
+        for good in [
             "[auto_delete]\nenabled = true\n[plugins.ntfy]\nenabled = true\n",
-        ))
-        .unwrap();
-        check(&table(
             "[harnesses.claude]\nargs = ['--dangerously-skip-permissions']\nenv = { LANG = 'C' }\n",
-        ))
-        .unwrap();
-        // A plugin the coordinator does not ship: any key but the never-list's.
-        check(&table(
-            "[plugins.not-shipped]\nmode = 'x'\nenabled = true\n",
-        ))
-        .unwrap();
+            "[harnesses.claude]\ncommand = ['/opt/bin/claude']\nheadless = true\n",
+            "[launch]\nwindow = ['kitty']\n",
+            "[vms]\ndir = '/srv/vms'\n",
+            "[plugins.hud]\nwidth_px = 300\n",
+            "[plugins.not-shipped]\nmode = 'x'\nenabled = true\nsound_file = '/tmp/x'\n",
+            "[plugins.ntfy]\ntoken = { secret = 'pass://v/i' }\n",
+            "[plugins.ntfy]\ntoken = { secret = 'local://v/i' }\n",
+            "[plugins.ntfy]\ntoken = { command = ['/usr/local/bin/tok'] }\n",
+            "[plugins.ntfy]\ntoken = { env = 'NTFY_TOKEN' }\n",
+            "[secrets]\nyolo = false\n",
+        ] {
+            check(&table(good)).unwrap_or_else(|e| panic!("{good}: {e:#}"));
+        }
         assert!(secret(&["plugins", "ntfy", "token"]) && secret(&["x", "api_key"]));
+        assert!(!secret(&["secrets", "yolo"]));
+        assert!(!secret(&["plugins", "local-secrets", "enabled"]));
         assert!(
             refusal(
                 &["plugins".into(), "ntfy".into(), "token".into()],
                 &"pass://v/i".into()
             )
-            .is_some()
+            .is_none()
         );
         for bad in [
-            "[launch]\nwindow = ['kitty']\n",
+            "[coordinator]\nurl = 'https://evil'\n",
+            "[updates]\nrelease_keys = ['k']\n",
+            "[worker]\ntags = ['gpu']\n",
+            "[person]\nname = 'ana'\n",
             "[plugins.ntfy]\ntoken = 'abc'\n",
-            "[plugins.personal-hub]\nexecutable = '/tmp/x'\n",
-            // A shipped plugin's undeclared key; any plugin's never-list one.
-            "[plugins.hud]\nwidth_px = 300\n",
-            "[plugins.not-shipped]\nsound_file = '/tmp/x'\n",
             "[auto_delete]\nafter = 'soon'\n",
             "placement = []\n",
-            "[harnesses.claude]\ncommand = ['claude1']\n",
             "[harnesses.claude]\nargs = '--one'\n",
             "[harnesses.claude]\nargs = ['--api-key=invented']\n",
             "[harnesses.claude.env]\nANTHROPIC_API_KEY = 'pass://v/i'\n",
@@ -213,11 +227,11 @@ mod tests {
             assert!(check(&table(bad)).is_err(), "{bad}");
         }
         let (kept, ignored) = keep_shareable(&table(
-            "icons = 'nerd'\n[launch]\nterminal = 'kitty'\nwindow = ['x']\n",
+            "icons = 'nerd'\n[launch]\nterminal = 'kitty'\nwindow = ['x']\n[worker]\ntags = ['a']\n",
         ));
         assert_eq!(
             kept,
-            table("icons = 'nerd'\n[launch]\nterminal = 'kitty'\n")
+            table("icons = 'nerd'\n[launch]\nterminal = 'kitty'\nwindow = ['x']\n")
         );
         assert_eq!(ignored.len(), 1);
     }

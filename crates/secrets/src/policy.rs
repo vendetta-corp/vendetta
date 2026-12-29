@@ -43,13 +43,19 @@ impl FromConfig {
     }
 }
 
-/// The config file the worker runs with, read now: an absent file has none.
+/// The config file the worker runs with, read now with its shared layer: an
+/// absent file has none.
 pub fn read_config(path: &std::path::Path) -> Result<FromConfig> {
     let raw = match std::fs::read_to_string(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         other => other.with_context(|| format!("Read {}", path.display()))?,
     };
-    parse_config(&raw)
+    let text = if raw.is_empty() {
+        raw
+    } else {
+        vendetta_protocol_rt::config::layered_text(path, &raw)?
+    };
+    parse_config(&text)
 }
 
 pub(crate) fn parse_config(raw: &str) -> Result<FromConfig> {
@@ -734,5 +740,22 @@ item = "pass://Agents/a"
             providers: Vec::new(),
         };
         assert!(super::pending(&found, &confirmed, &[]).is_none());
+    }
+
+    #[test]
+    fn read_config_layers_shared_toml_when_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
+        std::fs::write(
+            dir.path().join("shared.toml"),
+            "[secrets]\nagent_vaults = ['pass://Agents']\n\
+             [plugins.ntfy]\nenabled = true\ntoken = { secret = 'pass://Vendetta/ntfy' }\n",
+        )
+        .unwrap();
+        let found = read_config(&config).unwrap();
+        assert_eq!(found.policy.agent_vaults.len(), 1);
+        assert_eq!(found.references.len(), 1);
+        assert_eq!(found.references[0].plugin, "ntfy");
     }
 }

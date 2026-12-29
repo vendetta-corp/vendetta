@@ -283,7 +283,7 @@ extension AppModel {
                     uniquingKeysWith: { first, _ in first }),
                 pending: (interrupting.contains(id) ? [.interrupt] : []) + (restarting.contains(id) ? [.restart] : [])
                     + (teamUpdating.contains(id) ? [.teamUpdatesOn] : []) + (takingBack.contains(id) ? [.takeBack] : []),
-                harnessHeadless: topic.provider.map { harnesses.has($0, "headless") } ?? false,
+                harnessHeadless: topic.headless || (topic.provider.flatMap { launchOptions?.canHeadless(on: topic.worker?.name, own: ownWorkerName, provider: $0) } ?? false),
                 restartHeadless: listing.restartHeadless)
             guard menuFacts[id] != facts else { continue }
             menuFacts[id] = facts

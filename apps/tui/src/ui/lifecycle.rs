@@ -94,6 +94,8 @@ pub(in crate::ui) struct StopTarget {
     pub(super) sandbox: bool,
     pub(super) shared: bool,
     pub(super) declared: bool,
+    pub(super) worker: Option<String>,
+    pub(super) unreachable: bool,
 }
 
 /// A target's name for a notice: its title, else its provider.

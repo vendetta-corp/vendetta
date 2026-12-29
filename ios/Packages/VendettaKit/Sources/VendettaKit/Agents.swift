@@ -454,18 +454,21 @@ public struct LaunchOptions: Equatable, Sendable {
     /// Per project, by provider, the team model and effort its workflows set
     /// where they differ from each provider's `team`.
     public var projectTeams: [String: [String: WireLaunchChoice]]
+    /// Per place, per provider that can run headless there, whether headless is the default.
+    public var headless: [String: [String: Bool]]
 
     /// The options as received, which the kit's form reads.
     public var json: String
 
     public init(
         defaultProvider: String, providers: [LaunchChoices], ephemeralAfterMs: Int64 = 30 * 60_000,
-        projectTeams: [String: [String: WireLaunchChoice]] = [:], json: String = "{}"
+        projectTeams: [String: [String: WireLaunchChoice]] = [:], headless: [String: [String: Bool]] = [:], json: String = "{}"
     ) {
         self.defaultProvider = defaultProvider
         self.providers = providers
         self.ephemeralAfterMs = ephemeralAfterMs
         self.projectTeams = projectTeams
+        self.headless = headless
         self.json = json
     }
 
@@ -473,8 +476,18 @@ public struct LaunchOptions: Equatable, Sendable {
         guard let wire = try? value.decode(WireLaunchOptions.self) else { return nil }
         let providers = wire.providers.map { LaunchChoices(provider: $0.provider, models: $0.models, team: $0.team) }
         self.init(defaultProvider: wire.default_provider, providers: providers, ephemeralAfterMs: wire.ephemeral_after_ms,
-                  projectTeams: wire.project_teams ?? [:], json: value.serialized())
+                  projectTeams: wire.project_teams ?? [:], headless: wire.headless ?? [:], json: value.serialized())
         self = with(harnesses: harnesses)
+    }
+
+    /// Whether `provider` can run headless on `worker` (or `"host"` when nil/empty).
+    public func canHeadless(on worker: String?, own: String?, provider: String) -> Bool {
+        guard !provider.isEmpty else { return false }
+        let place = (worker?.isEmpty == false ? worker! : "host")
+        let map = headless[place]
+            ?? (own == place ? headless["host"] : nil)
+            ?? (place == "host" ? own.flatMap { headless[$0] } : nil)
+        return map?[provider] != nil
     }
 
     /// What a manager's agents of `choices`' provider run on in `project`

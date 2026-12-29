@@ -1116,8 +1116,8 @@ project; `params` the owner's values over the workflow's.
 | `workflow_remove {name}` | Its files and its table. Same callers. `{}`. |
 | `workflow_set {name, enabled?, order?, scope?, add?, team?, manager?, params?}` | The owner's settings: `scope` replaces where it applies, `add` sets the owner's text by part (an empty one removes it), `team`, `manager`, and `params` replace the owner's. Same callers. The entry. |
 | `workflow_effective {project, roles}` | What applies in `project` to an agent of `roles`: `{sections: [{workflow, commit, text}], text, digest, settings: {harness?, models, efforts, remind_after?, max_members?, sub_managers?}}`, each setting `{value, from}`. Any client. |
-| `owner_agents {}` | `{configured, confirmed, effective, pending, delegable, launch?}`: the owner-only methods `[owner] agents_may` names, those the owner confirmed, those agents may call now (both), those waiting for the owner's confirm, and every name it may hold ([Who may call](#who-may-call)). `launch` `{hash, changes: [{title, detail}]}` while the coordinator's changed [launch settings](coordinator.md#shared-launch-arguments) wait: each argument and variable, now and once confirmed. Any client. |
-| `owner_agents_confirm {agents_may, launch?}` | Confirms `[owner] agents_may` as the owner was shown it, refused when the config now names another list: from then agents may call those. `launch` is the `hash` of the launch settings as shown, refused when others wait now; without it they wait on. The owner, or a plugin relaying them; never an agent. The state, as `owner_agents`. |
+| `owner_agents {}` | `{configured, confirmed, effective, pending, delegable, shared?}`: the owner-only methods `[owner] agents_may` names, those the owner confirmed, those agents may call now (both), those waiting for the owner's confirm, and every name it may hold ([Who may call](#who-may-call)). `shared` `{hash, changes: [{title, detail}]}` while the coordinator's changed [confirmed shared settings](coordinator.md#confirmed-shared-settings) wait: each changed key, now and once confirmed. Any client. |
+| `owner_agents_confirm {agents_may, shared?}` | Confirms `[owner] agents_may` as the owner was shown it, refused when the config now names another list: from then agents may call those. `shared` is the `hash` of the confirmed shared settings as shown, refused when others wait now; without it they wait on. The owner, or a plugin relaying them; never an agent. The state, as `owner_agents`. |
 | `agent_instructions {key?}` | A listed agent's: `{key, project, roles, role?, sections, text, digest}`, `roles` from the teams and the Master, with a named `role`'s base added, and `role` the named role it took at its create. An agent asks for its own (no `key`); supervised plugins and the owner for any. `text` is empty when none applies. In a sandbox its host answers, for the sandbox's project and teams, kept 30 s; empty while the host does not answer. |
 
 ## Auto-delete
@@ -2277,15 +2277,15 @@ waits on it now and it has 2 minutes left; calls confirming the same config shar
 
 #### A worker's own card
 
-While `[owner] agents_may`, shared launch settings, or config's `[secrets]` wait for the owner, the
-worker holds one card per subject (`confirm` with subject `owner_agents` or `secrets`), made from
-its own settings with no call: none asks for it or adds words to it. It has no `reason`, `command`,
-or limit in time (`expires_ms` is year 9999); its `id` and `confirm.hash` come from the lines it
-shows (and for `secrets`, the pending policy too), so another change is another card, and a yes to
-the older one is `secrets_expired`. It ends once decided, or when nothing waits. A denied change
-raises no card again until it changes. Where no app with a `public_url` runs, the coordinator's or
-the worker's own, the worker also tells the owner of each new card, once per pending change, by a
-`posted` alert.
+While `[owner] agents_may`, confirmed shared settings, or config's `[secrets]` wait for the owner,
+the worker holds one card per subject (`confirm` with subject `owner_agents` or `secrets`), made
+from its own settings with no call: none asks for it or adds words to it. It has no `reason`,
+`command`, or limit in time (`expires_ms` is year 9999); its `id` and `confirm.hash` come from the
+lines it shows (and for `secrets`, the pending policy too), so another change is another card, and a
+yes to the older one is `secrets_expired`. It ends once decided, or when nothing waits. A denied
+change raises no card again until it changes. Where no app with a `public_url` runs, the
+coordinator's or the worker's own, the worker also tells the owner of each new card, once per
+pending change, by a `posted` alert.
 
 Of another worker's requests no agent asked, a worker passes on these cards alone (at most one per
 subject and worker). It takes the lines, and only those in the forms it writes itself for

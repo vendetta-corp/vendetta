@@ -20,14 +20,16 @@
                 },
                 "provider": {
                   "const": "command",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": true
                 },
                 "timeout_seconds": {
                   "default": 60,
                   "description": "How long each piece may take, in seconds, 5 to 300.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": true
                 }
               },
               "required": [
@@ -50,18 +52,21 @@
                 "model": {
                   "default": "eleven_multilingual_v2",
                   "description": "The ElevenLabs text-to-speech model.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": true
                 },
                 "provider": {
                   "const": "elevenlabs",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": true
                 },
                 "timeout_seconds": {
                   "default": 60,
                   "description": "How long each piece may take, in seconds, 5 to 300.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": true
                 },
                 "token": {
                   "anyOf": [
@@ -115,7 +120,8 @@
                 },
                 "voice": {
                   "description": "The ElevenLabs voice ID.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": true
                 }
               },
               "required": [
@@ -147,18 +153,21 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "x-shared": true
                 },
                 "provider": {
                   "const": "chatgpt",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": true
                 },
                 "timeout_seconds": {
                   "default": 60,
                   "description": "How long each part of a recording may take, in seconds, 1 to 300.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": true
                 },
                 "token": {
                   "anyOf": [
@@ -235,18 +244,21 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "x-shared": true
                 },
                 "provider": {
                   "const": "codex-lb",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": true
                 },
                 "timeout_seconds": {
                   "default": 60,
                   "description": "How long each part of a recording may take, in seconds, 1 to 300.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": true
                 },
                 "token": {
                   "anyOf": [
@@ -322,23 +334,27 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "x-shared": true
                 },
                 "model": {
                   "default": "scribe_v2",
                   "description": "The ElevenLabs speech-to-text model.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": true
                 },
                 "provider": {
                   "const": "elevenlabs",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": true
                 },
                 "timeout_seconds": {
                   "default": 60,
                   "description": "How long each part of a recording may take, in seconds, 1 to 300.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": true
                 },
                 "token": {
                   "anyOf": [
@@ -413,18 +429,21 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "x-shared": true
                 },
                 "provider": {
                   "const": "command",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": true
                 },
                 "timeout_seconds": {
                   "default": 60,
                   "description": "How long each part of a recording may take, in seconds, 1 to 300.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": true
                 }
               },
               "required": [

@@ -304,7 +304,7 @@ final class AppModel {
     /// counts them: only then do chats name their worker.
     var onWorkers = false { didSet { if onWorkers != oldValue { refreshWords(feeds.keys) } } }
     /// Each worker's name by id, as the coordinator's latest list gives it.
-    var knownWorkerNames: [String: String] = [:] { didSet { if knownWorkerNames != oldValue { refreshWords(feeds.keys) } } }
+    var knownWorkerNames: [String: String] = [:] { didSet { if knownWorkerNames != oldValue { refreshMenus(feeds.keys) } } }
     /// Whether the coordinator hears each of its workers, by id, as its latest list says;
     /// a chat on one it does not hear is out of reach.
     var workerLinks: [String: Bool] = [:] {
@@ -323,7 +323,10 @@ final class AppModel {
     var pairedWorker: String? {
         didSet {
             forgetReach()
-            if pairedWorker != oldValue { refreshLooks(feeds.keys) }
+            if pairedWorker != oldValue {
+                refreshLooks(feeds.keys)
+                refreshMenus(feeds.keys)
+            }
         }
     }
     /// What the server says of its workers, the session's.

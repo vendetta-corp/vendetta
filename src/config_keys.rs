@@ -44,9 +44,10 @@ fn shipped_declarations() -> vendetta_protocol::shared_keys::Declarations {
 }
 
 #[cfg(test)]
-/// Marks each key below `node`, at `path` (`*` any name), `x-shared`: `yes`;
-/// `enforced`, only the coordinator's while joined; `some`, a table with
-/// shared keys below it. A key of this worker's own has none.
+/// Marks each key below `node`, at `path` (`*` any name), `x-shared`: `yes`
+/// (applies at once); `confirm` (applies once confirmed on that worker);
+/// `enforced` (`[[placement]]`, only the coordinator's while joined); `some`
+/// (a table with both at-once and confirmed keys below it). A local key has none.
 fn mark_shared(
     node: &mut Value,
     path: &mut Vec<String>,
@@ -55,17 +56,26 @@ fn mark_shared(
     use vendetta_base::settings::shared::{Sharing, partly_shared};
     if !path.is_empty() {
         let parts: Vec<&str> = path.iter().map(String::as_str).collect();
-        // A map whose every entry is shared is shared whole.
+        let enforced = parts
+            .first()
+            .is_some_and(|first| vendetta_protocol::config::ENFORCED.contains(first));
+        // A map whose every entry applies at once is `yes` whole.
         let map = node
             .get("additionalProperties")
             .is_some_and(serde_json::Value::is_object)
-            && registry.sharing(&[parts.as_slice(), &["*"]].concat()) == Sharing::Shared;
-        let shared = match registry.sharing(&parts) {
-            Sharing::Shared => "yes",
-            Sharing::HostOnly if map => "yes",
-            Sharing::Enforced => "enforced",
-            Sharing::HostOnly if partly_shared(&parts) || registry.shared_below(&parts) => "some",
-            Sharing::HostOnly => "",
+            && registry.sharing(&[parts.as_slice(), &["*"]].concat()) == Sharing::AtOnce;
+        let shared = if enforced {
+            "enforced"
+        } else {
+            match registry.sharing(&parts) {
+                Sharing::AtOnce => "yes",
+                Sharing::Confirmed if map => "yes",
+                Sharing::Confirmed if partly_shared(&parts) || registry.shared_below(&parts) => {
+                    "some"
+                }
+                Sharing::Confirmed => "confirm",
+                Sharing::Local => "",
+            }
         };
         if let Some(object) = node.as_object_mut() {
             // A plugin's own mark (`true`) becomes the registry's word.
@@ -696,9 +706,9 @@ mod tests {
     /// (a plugin's own keys aside, which its table holds).
     #[test]
     fn the_shared_registry_names_documented_keys() {
-        use vendetta_base::settings::shared::{HOST_ONLY, SHARED};
+        use vendetta_base::settings::shared::{AT_ONCE, CONFIRMED, LOCAL};
         let text = std::fs::read_to_string(root().join("docs/configuration-keys.md")).unwrap();
-        for pattern in SHARED.iter().chain(HOST_ONLY) {
+        for pattern in AT_ONCE.iter().chain(CONFIRMED).chain(LOCAL) {
             if pattern.starts_with("plugins.") {
                 continue;
             }
@@ -724,8 +734,8 @@ mod tests {
     /// Each pattern of the shared registry names a key `config.toml` takes.
     #[test]
     fn the_shared_registry_names_real_keys() {
-        use vendetta_base::settings::shared::{HOST_ONLY, SHARED};
-        for pattern in SHARED.iter().chain(HOST_ONLY) {
+        use vendetta_base::settings::shared::{AT_ONCE, CONFIRMED, LOCAL};
+        for pattern in AT_ONCE.iter().chain(CONFIRMED).chain(LOCAL) {
             if pattern.starts_with("plugins.") {
                 continue;
             }
@@ -737,6 +747,7 @@ mod tests {
         let schema = config_schema();
         assert_eq!(schema["properties"]["placement"]["x-shared"], "enforced");
         assert_eq!(schema["properties"]["auto_delete"]["x-shared"], "yes");
+        assert_eq!(schema["properties"]["vms"]["x-shared"], "confirm");
         assert!(
             schema["properties"]["coordinator"]
                 .get("x-shared")

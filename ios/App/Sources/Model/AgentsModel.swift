@@ -302,6 +302,7 @@ extension AppModel {
     func refreshLaunchOptions() async {
         if case .done(let value) = await request("agents", "options"), let options = LaunchOptions(value, harnesses: harnesses) {
             launchOptions = options.naming(from: launchOptions)
+            refreshMenus(feeds.keys)
         }
     }
 

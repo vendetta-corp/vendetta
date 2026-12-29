@@ -228,13 +228,14 @@ fn theirs(id: &str, name: &str, mut result: Value) -> impl Iterator<Item = Secre
 fn raised(request: &SecretRequest, own: &str, name: &str) -> Option<SecretRequest> {
     let confirm = request.confirm.as_ref()?;
     let changes = confirm.changes.clone();
-    let (subject, hash) = match confirm.subject {
+    let (subject, hash, title) = match confirm.subject {
         ConfirmSubject::OwnerAgents => {
             let hash = changes_hash(&changes);
             if own != raised_request_id(&hash) || !crate::control::delegated::worded(&changes) {
                 return None;
             }
-            (ConfirmSubject::OwnerAgents, hash)
+            let title = crate::control::delegated::title(&changes).to_owned();
+            (ConfirmSubject::OwnerAgents, hash, title)
         }
         ConfirmSubject::Secrets => {
             if !vendetta_secrets::worded_secrets(&changes)
@@ -243,7 +244,11 @@ fn raised(request: &SecretRequest, own: &str, name: &str) -> Option<SecretReques
             {
                 return None;
             }
-            (ConfirmSubject::Secrets, confirm.hash.clone())
+            (
+                ConfirmSubject::Secrets,
+                confirm.hash.clone(),
+                ConfirmSubject::Secrets.title().to_owned(),
+            )
         }
         ConfirmSubject::Command => return None,
     };
@@ -261,7 +266,7 @@ fn raised(request: &SecretRequest, own: &str, name: &str) -> Option<SecretReques
         ask: None,
         confirm: Some(ConfirmTarget {
             subject,
-            title: subject.title().to_owned(),
+            title: title.clone(),
             hash: hash.clone(),
             changes: changes.clone(),
         }),
@@ -487,15 +492,18 @@ mod tests {
         let changes: Vec<Value> = (rows.iter())
             .map(|(title, detail)| json!({"title": title, "detail": detail}))
             .collect();
-        let hash = changes_hash(&serde_json::from_value::<Vec<_>>(json!(changes)).unwrap());
+        let parsed: Vec<vendetta_protocol::secrets::ConfigChange> =
+            serde_json::from_value(json!(changes)).unwrap();
+        let hash = changes_hash(&parsed);
+        let title = crate::control::delegated::title(&parsed);
         json!({"id": format!("{WORKER}/{}", raised_request_id(&hash)), "access": "confirm",
             "at_ms": 1, "expires_ms": UNTIL_DECIDED_MS, "scopes": ["once"],
             "requester": {"kind": "worker"},
-            "confirm": {"subject": "owner_agents", "title": "what agents may do", "hash": hash,
+            "confirm": {"subject": "owner_agents", "title": title, "hash": hash,
                 "changes": changes}})
     }
 
-    const ROWS: &[(&str, &str)] = &[("fixture args now", "none")];
+    const ROWS: &[(&str, &str)] = &[("vms.dir (new)", "\"/srv/vms\"")];
 
     #[test]
     fn a_workers_own_card_passes_as_this_worker_words_it() {
@@ -510,9 +518,12 @@ mod tests {
             also: Vec::new(),
         };
         assert_eq!(card.requester, named);
-        assert_eq!(card.confirm.as_ref().unwrap().changes[0].detail, "none");
+        assert_eq!(
+            card.confirm.as_ref().unwrap().changes[0].detail,
+            "\"/srv/vms\""
+        );
         // One of each worker, however many it lists.
-        let two = [("fixture args now", "\"--two\"")];
+        let two = [("vms.dir (new)", "\"/other\"")];
         let requests = json!({"requests": [raises(ROWS), raises(&two)]});
         assert_eq!(theirs(WORKER, "b", requests).count(), 1);
     }
@@ -578,7 +589,7 @@ mod tests {
             read.remove(0)
         };
         let (b, c, d) = ("00112233aabbccdd", "11112233aabbccdd", "22112233aabbccdd");
-        let other = [("fixture args now", "\"--two\"")];
+        let other = [("vms.dir (new)", "\"/other\"")];
         let requests = vec![of(b, "b", ROWS), of(c, "c", &other), of(d, "d", ROWS)];
         let last = requests[2].id.clone();
         let cards = together(requests);

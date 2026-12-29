@@ -4773,6 +4773,62 @@ extension AppModelTests {
         XCTAssertEqual(model.toast?.text, note)
     }
 
+    /// Setting `knownWorkerNames` after `pairedWorker` refreshes chat menus so "Go on headless"
+    /// appears for chats on the paired worker whose host capabilities are keyed under `"host"`.
+    func testKnownWorkerNamesRefreshesHeadlessMenuForPairedWorker() async throws {
+        MockFleet.pairedWorker = true
+        addTeardownBlock { @MainActor in
+            MockFleet.pairedWorker = false
+            UserDefaults.standard.removeObject(forKey: AppModel.endpointsKey)
+            UserDefaults.standard.removeObject(forKey: AppModel.workersKey)
+        }
+        let model = await fleetModel()
+        let ready = await wait { model.pairedWorker == "00112233aabbccdd" && model.launchOptions != nil }
+        XCTAssertTrue(ready)
+        // Simulate pairedWorker set before workers populated knownWorkerNames.
+        model.knownWorkerNames = [:]
+        let feed = model.feed("t-thinking")
+        let hadBefore = feed.menu.sections(under: nil).joined().contains { $0.action == .goHeadless }
+        XCTAssertFalse(hadBefore, "without ownWorkerName, desk does not match host in launchOptions.headless")
+
+        // When workers arrives and fills knownWorkerNames, menus refresh automatically.
+        model.knownWorkerNames["00112233aabbccdd"] = "desk"
+        let hasAfter = feed.menu.sections(under: nil).joined().contains { $0.action == .goHeadless }
+        XCTAssertTrue(hasAfter, "knownWorkerNames.didSet must refresh menus so Go on headless appears")
+    }
+
+    /// When a previously offline worker comes back linked, launchOptions is refreshed once per
+    /// change (not on repeated or offline workers events).
+    func testWorkerComingBackOnlineRefreshesLaunchOptionsOncePerChange() async throws {
+        MockFleet.vmLinked = false
+        MockSocket.launchOptionsRequests = 0
+        addTeardownBlock { @MainActor in
+            MockFleet.vmLinked = true
+            MockSocket.launchOptionsRequests = 0
+            UserDefaults.standard.removeObject(forKey: AppModel.workersKey)
+        }
+        let model = await fleetModel()
+        let ready = await wait { model.isOnline && model.synced && model.launchOptions != nil }
+        XCTAssertTrue(ready)
+        try await settle(4)
+        let afterConnect = MockSocket.launchOptionsRequests
+        XCTAssertGreaterThanOrEqual(afterConnect, 1)
+
+        // vm comes back online: refreshes launchOptions once.
+        MockFleet.setVmLinked(true)
+        let refreshed = await wait { MockSocket.launchOptionsRequests == afterConnect + 1 }
+        XCTAssertTrue(refreshed, "coming back online must refresh launchOptions once")
+        try await settle(4)
+        XCTAssertEqual(MockSocket.launchOptionsRequests, afterConnect + 1)
+
+        // Going offline does not refresh.
+        MockFleet.setVmLinked(false)
+        let away = await wait { model.workerLinks["8899aabbccddeeff"] == false }
+        XCTAssertTrue(away)
+        try await settle(4)
+        XCTAssertEqual(MockSocket.launchOptionsRequests, afterConnect + 1)
+    }
+
     /// Each worker's icon defaults to its OS's.
     func testAWorkersIconDefaultsToItsOs() async throws {
         addTeardownBlock { @MainActor in

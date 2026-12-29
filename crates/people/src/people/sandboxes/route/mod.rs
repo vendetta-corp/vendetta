@@ -16,7 +16,10 @@ mod teams;
 mod tests;
 
 pub(crate) use listings::save_history;
-pub use listings::{ENTRY_SERVER, last_reply, listed_as, prompts_by_id, sandbox_prompts, tags_of};
+pub use listings::{
+    ENTRY_SERVER, last_reply, listed_as, prompts_by_id, sandbox_prompts, tags_of,
+    working_sandbox_agents,
+};
 pub(super) use listings::{sandbox_listing, sandbox_tags};
 #[cfg(test)]
 pub(super) use {lifecycle::takes_chat, listings::prompts_of};

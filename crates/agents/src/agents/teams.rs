@@ -163,6 +163,21 @@ impl Teams {
         false
     }
 
+    /// Every agent beneath `manager`, at any depth. Each key is visited once.
+    pub fn descendants(&self, manager: &str) -> std::collections::HashSet<String> {
+        let mut seen = std::collections::HashSet::from([manager]);
+        let mut out = std::collections::HashSet::new();
+        let mut pending: Vec<&str> = self.members(manager).iter().map(String::as_str).collect();
+        while let Some(key) = pending.pop() {
+            if !seen.insert(key) {
+                continue;
+            }
+            out.insert(key.to_owned());
+            pending.extend(self.members(key).iter().map(String::as_str));
+        }
+        out
+    }
+
     fn size(&self) -> usize {
         let mut keys = std::collections::HashSet::new();
         for (manager, team) in &self.managers {
@@ -868,6 +883,10 @@ mod tests {
         assert!(teams.tree_works("a", &working));
         assert!(teams.tree_works("b", &working));
         assert!(!teams.tree_works("c", &working), "c is not beneath itself");
+        assert_eq!(
+            teams.descendants("a"),
+            std::collections::HashSet::from(["b".to_owned(), "c".to_owned()])
+        );
     }
 
     #[test]

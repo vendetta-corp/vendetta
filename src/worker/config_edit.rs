@@ -107,7 +107,7 @@ fn document(text: &str) -> Result<DocumentMut> {
 }
 
 /// `text` with the key at `parts` set to `value`, its comment kept.
-fn set_text(text: &str, parts: &[String], value: &toml::Value) -> Result<String> {
+pub(crate) fn set_text(text: &str, parts: &[String], value: &toml::Value) -> Result<String> {
     if windows(text) {
         let after = set_text(&text.replace("\r\n", "\n"), parts, value)?;
         return Ok(after.replace('\n', "\r\n"));

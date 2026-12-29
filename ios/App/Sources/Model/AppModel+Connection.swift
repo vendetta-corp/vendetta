@@ -605,11 +605,15 @@ extension AppModel {
         if let registered = events.last(where: { $0["type"] == "live_registered" }) {
             takeLiveRegistration(registered)
         }
+        var workerCameBack = false
         if let latest = events.last(where: { ["snapshot", "welcome", "workers"].contains($0["type"].string ?? "") }) {
             // An empty list keeps the links and names known, as the session's endpoints do.
             let listed = Session.workers(latest["workers"])
             let links = Dictionary(listed.map { ($0.id, $0.linked) }, uniquingKeysWith: { a, _ in a })
-            if !links.isEmpty, links != workerLinks { workerLinks = links }
+            if !links.isEmpty, links != workerLinks {
+                workerCameBack = links.contains { id, linked in linked && workerLinks[id] != true }
+                workerLinks = links
+            }
             for worker in listed where worker.name != worker.id { knownWorkerNames[worker.id] = worker.name }
             takeWorkers(latest["workers"])
             if !away, endpoints?.pairedWorker() == nil { computers?.remember(workers) }
@@ -755,8 +759,8 @@ extension AppModel {
                 Task { await refreshProjectFiles() }
                 reopenUiPages()
                 rewatchPages()
-                // The server's config may have changed: options read before are read again.
-                if launchOptions != nil { Task { await refreshLaunchOptions() } }
+                // Launch options tell which computers and harnesses support headless switching, and stay fresh across reconnects.
+                Task { await refreshLaunchOptions() }
             case .resynced:
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []
@@ -779,6 +783,11 @@ extension AppModel {
             case .older(let topic, let before):
                 askOlder(topic, before: before)
             }
+        }
+        // Runs when a previously offline worker comes back online, unless `.connected`
+        // already refreshed launch options in this same batch.
+        if workerCameBack, !changes.effects.contains(where: { if case .connected = $0 { return true }; return false }) {
+            Task { await refreshLaunchOptions() }
         }
         // Sends a restart lost go again on this connection.
         if events.contains(where: { $0["type"] == "lost" }) {
