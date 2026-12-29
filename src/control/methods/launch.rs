@@ -375,6 +375,21 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     if let Some(chat) = &args.chat {
         vendetta_agents::agents::session_profiles::check_chat(chat)?;
     }
+    let headless = args.placement == Placement::Headless;
+    if headless {
+        ensure!(
+            vendetta_agents::agents::harness::capabilities(provider).headless,
+            "{provider} agents can't run without a terminal. Nothing was started."
+        );
+        ensure!(
+            args.terminal.is_none(),
+            "An agent without a terminal takes none (terminal)"
+        );
+        ensure!(
+            !args.manager,
+            "A manager can't run without a terminal yet. Nothing was started."
+        );
+    }
     let named = name_arguments(provider, args.name.as_deref())?;
     let named: Vec<&str> = named.iter().map(String::as_str).collect();
     // An agent another starts joins its team, muted: the caller becomes a
@@ -485,6 +500,15 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 &args.cwd,
             ),
         "The Master is never ephemeral"
+    );
+    ensure!(
+        !headless
+            || !vendetta_agents::agents::master_start::is_master(
+                control.master_project(),
+                &args.project,
+                &args.cwd,
+            ),
+        "The Master runs in a terminal"
     );
     let cwd = Path::new(&args.cwd);
     ensure!(
@@ -622,6 +646,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         name: &args.project,
     };
     let terminals = control.terminals.preferring(args.terminal.clone());
+    let without = vendetta_agents::terminals::headless::Headless(&terminals);
+    let host: &dyn Terminal = if headless { &without } else { &terminals };
     // In its team from its launch: no reader sees it without its manager
     // while its team and mute are saved.
     let joining = manager
@@ -636,9 +662,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let receipt = vendetta_agents::agents::logins::with(logins, || {
         vendetta_agents::agents::session_profiles::for_chat(chat, || match &args.session_profile {
             Some(profile) => {
-                terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
+                host.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
             }
-            None => terminals.launch_agent(provider, &args.cwd, destination, &choice, &named),
+            None => host.launch_agent(provider, &args.cwd, destination, &choice, &named),
         })
     })?;
     // What launched it is not worth failing a launch.
@@ -816,8 +842,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         });
     }
     let target = receipt.target.clone();
-    let (session, rest) = target.split_once(':').context("Invalid launch target")?;
-    let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+    let (session, window, pane) = if headless {
+        ("", "", "")
+    } else {
+        let (session, rest) = target.split_once(':').context("Invalid launch target")?;
+        let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+        (session, window, pane)
+    };
     let mut launched = Managed {
         target: target.clone(),
         tmux_session_id: session.into(),

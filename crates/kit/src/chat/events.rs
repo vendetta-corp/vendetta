@@ -56,25 +56,10 @@ impl Chat {
         let (Some(epoch), Some(seq)) = (text(frame, "epoch"), seq_of(frame)) else {
             return vec![];
         };
-        let restarted = epoch != self.state.epoch;
-        let queues: BTreeMap<String, wire::Queue> = each::<wire::Queue>(frame.get("queues"))
+        self.state.queues = each::<wire::Queue>(frame.get("queues"))
             .into_iter()
             .map(|q| (q.topic.clone(), q))
             .collect();
-        if restarted {
-            // Items the old server still held were never sent: it would have removed them.
-            for (topic, old) in &self.state.queues {
-                if !old.items.is_empty() && !queues.contains_key(topic) {
-                    self.state
-                        .dropped
-                        .entry(topic.clone())
-                        .or_default()
-                        .extend(old.items.iter().cloned());
-                    self.changes.dropped = true;
-                }
-            }
-        }
-        self.state.queues = queues;
         self.changes.queues = true;
         self.state.progress = each::<wire::AgentProgress>(frame.get("progress"))
             .into_iter()

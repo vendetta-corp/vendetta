@@ -346,6 +346,7 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
                 provider,
                 project,
                 placement,
+                headless,
                 place,
                 terminal,
                 name,
@@ -367,6 +368,11 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
             } = *args
             else {
                 unreachable!()
+            };
+            let placement = if headless {
+                Some("headless".to_owned())
+            } else {
+                placement
             };
             let in_team = in_team
                 .map(|manager| conversation(client, &manager))

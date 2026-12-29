@@ -308,7 +308,7 @@ final class PlannerTests: XCTestCase {
         ]
     }
 
-    func testQueuesFollowEventsAndRestartsKeepUnsentItemsForTheOwner() {
+    func testQueuesFollowEventsAndSnapshots() {
         var state = ChatState()
         _ = state.apply(queueSnapshot("e1", 1, [
             ["topic": "t", "items": [["id": "1", "text": "first"], ["id": "2", "text": "second"]], "paused": false],
@@ -317,16 +317,8 @@ final class PlannerTests: XCTestCase {
         _ = state.apply(["type": "queue", "seq": 2, "topic": "t", "items": [["id": "2", "text": "second"]], "sending": "1", "paused": false])
         XCTAssertEqual(state.queues["t"]?.sending, "1")
         XCTAssertEqual(state.queues["t"]?.items.map(\.id), ["2"])
-        // The same server resyncing keeps nothing aside.
-        _ = state.apply(queueSnapshot("e1", 3, []))
-        XCTAssertTrue(state.droppedQueues.isEmpty)
-        _ = state.apply(queueSnapshot("e1", 4, [
-            ["topic": "t", "items": [["id": "2", "text": "second"]], "paused": false],
-        ]))
-        // A restarted server lost the queue; only unsent items are kept aside.
         _ = state.apply(queueSnapshot("e2", 1, []))
         XCTAssertNil(state.queues["t"])
-        XCTAssertEqual(state.droppedQueues["t"]?.map(\.text), ["second"])
         _ = state.apply(["type": "queue", "seq": 2, "topic": "t", "items": [], "paused": false])
         XCTAssertNil(state.queues["t"])
     }

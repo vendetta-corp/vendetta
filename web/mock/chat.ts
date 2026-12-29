@@ -88,8 +88,7 @@ function turn(topic: string, prompt: string) {
 
 export function drainQueue(topic: string) {
   const q = queues[topic];
-  // A starting agent's queue waits for its first turn.
-  if (!q || topics[topic]?.start) return;
+  if (!q) return;
   if (q.sending) q.sending = undefined;
   const item = q.items.shift();
   if (item) {
@@ -209,8 +208,8 @@ export function handleSend(ws: any, frame: J) {
   // The worker refuses a prompt for a sandbox that takes no input, before anything reaches it.
   // A conversation that exited in a stopped sandbox resumes, which starts the sandbox, as the worker does.
   const resumesSandbox = !!topic && topics[topic]?.state === "exited" && sandboxes[topic]?.state === "stopped";
-  // While a new agent starts, a send is refused: the app queues instead. Reading its terminal still goes.
-  if (topic && topics[topic]?.start && frame.text?.trim() !== "/read") return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "This agent is still starting. Queue your message; it goes once the agent is up.", reason: "starting" }));
+  // While a new agent starts, a send is refused: the app keeps it until the agent is ready. Reading its terminal still goes.
+  if (topic && topics[topic]?.start && frame.text?.trim() !== "/read") return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "This agent is still starting. Send it once that is ready.", reason: "starting" }));
   const refused = sharing.refusal(topic, "shared") ?? (resumesSandbox ? undefined : sandboxRefusal(topic ?? undefined));
   if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
   if (marks.send(ws, frame)) return;
@@ -398,6 +397,7 @@ export function handleFetch(ws: any, frame: J) {
 
 export function handleQueue(ws: any, frame: J) {
   const topic = frame.topic;
+  if (frame.action === "add" && topics[topic]?.start) return out(ws, JSON.stringify({ type: "queue_result", request: frame.request, ok: false, message: "The chat is still starting. Queue the message once its agent works." }));
   const q = (queues[topic] ??= { items: [], paused: false });
   let added: string | null = null;
   switch (frame.action) {
@@ -417,6 +417,9 @@ export function handleQueue(ws: any, frame: J) {
       q.items.splice(frame.index, 0, item);
       break;
     }
+    case "again":
+      q.items = q.items.map((i) => (i.id === frame.id ? { id: newId(), text: i.text } : i));
+      break;
     case "resume":
       q.paused = false;
       break;

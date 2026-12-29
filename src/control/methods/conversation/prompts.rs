@@ -31,6 +31,7 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
     if let Some(sent) = super::inbox::take(control, name, &args)? {
         return Ok(serde_json::to_value(sent)?);
     }
+    ensure!(!args.after_turn, super::queue::NO_LOG);
     ensure!(args.recordings.is_empty(), NOT_HEARD);
     if let Ok((conversation, _)) = control.identity_keys(&args.id) {
         vendetta_agents::agents::homes::ensure_here(&conversation)?;

@@ -1,7 +1,11 @@
 //! Deleting for good: a chat, or what one row said. Nothing of the words stays in the database, in
 //! its write-ahead log, or beside it, and the room goes back to the disk.
 
-use crate::{Log, chat_no, is_gone, next_rev, types::*, write::by_key};
+use crate::{
+    Log, chat_no, is_gone, next_rev,
+    types::*,
+    write::{by_key, place},
+};
 use rusqlite::{Connection, OptionalExtension};
 use std::{collections::HashSet, fs, io};
 
@@ -76,6 +80,26 @@ impl Log {
             }
             log.tidy()?;
             by_key(&log.db, no, key)
+        })
+    }
+
+    /// Ends a message that shows nowhere, at `at_ms`: its row stays, empty and in its place, so that
+    /// its request is known.
+    pub fn remove(&mut self, chat: &str, key: i64, at_ms: i64) -> Result<()> {
+        self.with_room(|log| {
+            let no = chat_no(&log.db, chat)?;
+            let row = by_key(&log.db, no, key)?;
+            let writing = log.begin()?;
+            let n = place(&writing, no, row.n, State::Cancelled)?;
+            let rev = next_rev(&writing)?;
+            writing.execute(
+                "UPDATE row SET state = 'cancelled', erased = 1, text = '', data = NULL, why = NULL,
+                     at_ms = max(at_ms, ?5), n = ?4, rev = ?3
+                 WHERE chat = ?1 AND key = ?2",
+                (no, key, rev, n, at_ms),
+            )?;
+            writing.commit()?;
+            log.tidy()
         })
     }
 

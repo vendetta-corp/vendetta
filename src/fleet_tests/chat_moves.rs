@@ -184,7 +184,8 @@ impl Desk {
     fn found(worker: &Worker) -> Option<String> {
         let found = (worker.0).run(|| harness::sessions::locate(CARRIED, SESSION, None));
         let found = found.unwrap()?;
-        Some(std::fs::read_to_string(found.path).unwrap())
+        // It may go just then.
+        std::fs::read_to_string(found.path).ok()
     }
 
     /// The states of the messages that say where it goes on.
@@ -761,6 +762,68 @@ fn a_message_handed_on_comes_back_with_its_chat() {
         || over(&desk.b, "meanwhile").then_some(()),
     );
     assert!(!over(&desk.a, "meanwhile"));
+}
+
+/// The queue of the chat at `worker`: each message, how it stands, and whether it is paused.
+fn queue(worker: &Worker) -> Vec<(String, inbox::State, bool)> {
+    let key = (CARRIED.to_owned(), SESSION.to_owned());
+    let queue = worker.0.run(|| inbox::queue(&key)).unwrap();
+    let stands = |message: inbox::Message| {
+        // It starts no agent.
+        assert!(message.kept.starts.is_none(), "{}", message.request);
+        let paused = message.kept.after_turn.unwrap().paused;
+        (message.request, message.state, paused)
+    };
+    queue.into_iter().map(stands).collect()
+}
+
+/// In its order, and paused or not as it was; what may have arrived stays where it was given.
+#[test]
+fn the_queue_of_a_chat_goes_along() {
+    use inbox::State::{MayHaveArrived, Waiting};
+    let desk = desk_with(None, &[SESSION], false);
+    let all = |requests: &[&str], paused| -> Vec<_> {
+        let one = |request: &&str| (request.to_string(), Waiting, paused);
+        requests.iter().map(one).collect()
+    };
+    // As its owner queues them.
+    let kept: inbox::Kept = serde_json::from_value(json!({
+        "origin": {"kind": "owner"}, "owners": true, "command": false, "after_turn": {"place": 0},
+    }))
+    .unwrap();
+    desk.a.0.run(|| {
+        for request in ["first", "second", "third"] {
+            let of = (CARRIED.to_owned(), SESSION.to_owned());
+            inbox::accept(&of, request, request, &kept).unwrap();
+        }
+    });
+    let third = at(&desk.a, "third").unwrap();
+    desk.a.0.run(|| {
+        third.move_to(0).unwrap();
+        third.pause_queue(true).unwrap();
+    });
+    assert_eq!(queue(&desk.a), all(&["third", "first", "second"], true));
+
+    let goes = |from: &Worker, to: &Worker, stays: &[_], comes: &[_]| {
+        wait(
+            || format!("the queue goes along: {:?}, {:?}", queue(from), queue(to)),
+            || (queue(from) == stays && queue(to) == comes).then_some(()),
+        );
+    };
+    desk.move_to("b");
+    let there = all(&["third", "first", "second"], true);
+    goes(&desk.a, &desk.b, &[], &there);
+
+    desk.b.0.run(|| {
+        let third = inbox::find("third").unwrap().unwrap();
+        third.pause_queue(false).unwrap();
+        assert!(third.hands_on().unwrap());
+        let given = inbox::find("third").unwrap().unwrap();
+        assert!(given.settle(MayHaveArrived, None).unwrap());
+    });
+    desk.move_to("a");
+    let stays = [("third".to_owned(), MayHaveArrived, false)];
+    goes(&desk.b, &desk.a, &stays, &all(&["first", "second"], false));
 }
 
 /// The note of what a move put there outlives a restart right after it.

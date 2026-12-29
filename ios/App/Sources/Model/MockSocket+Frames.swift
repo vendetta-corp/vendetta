@@ -883,6 +883,8 @@ extension MockSocket {
                     let item = items.remove(at: index)
                     items.insert(item, at: min(frame["index"].int ?? 0, items.count))
                 }
+            case "again":
+                if let index = items.firstIndex(where: { $0["id"] == frame["id"] }) { items[index]["unconfirmed"] = nil }
             case "clear": items = []
             default: break
             }

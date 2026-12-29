@@ -95,6 +95,8 @@ pub struct Capabilities {
     pub plugin_transcripts: bool,
     /// One whose state stays unknown is restarted.
     pub restarts_unknown: bool,
+    /// [`Capability::Headless`].
+    pub headless: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -146,6 +148,7 @@ impl Capabilities {
             saves_messages: has(Capability::SavesMessages),
             plugin_transcripts: has(Capability::PluginTranscripts),
             restarts_unknown: has(Capability::RestartsUnknown),
+            headless: has(Capability::Headless),
         }
     }
 }

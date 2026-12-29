@@ -247,15 +247,6 @@ describe("chat state", () => {
     expect(state.topics.t2).toBeUndefined();
   });
 
-  it("keeps queued items a restart dropped", () => {
-    let state = loaded();
-    state = step(state, { type: "queue", seq: 6, topic: "t1", items: [{ id: "1", text: "later" }], paused: false });
-    expect(state.queues.t1.items).toHaveLength(1);
-    state = step(state, { ...snapshot, epoch: "e3", seq: 1, messages: [] });
-    expect(state.queues.t1).toBeUndefined();
-    expect(state.droppedQueues.t1.map((i) => i.text)).toEqual(["later"]);
-  });
-
   it("replaces edits and clears buttons", () => {
     let state = loaded();
     const ask = wire({ id: "600", topic: "t1", from: "agent", ts: 1, text: "Delete?", buttons: [[{ text: "Yes", data: "x:1:yes", role: "destructive" }, { text: "No", data: "x:1:no", role: "cancel" }]] });

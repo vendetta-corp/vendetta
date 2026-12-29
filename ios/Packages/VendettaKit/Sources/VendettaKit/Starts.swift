@@ -21,8 +21,6 @@ public struct StartView: Equatable, Sendable {
     public var spinner: Bool
     /// Offer Retry (`agents retry {topic}`).
     public var retry: Bool
-    /// The composer adds to the chat's queue instead of sending.
-    public var queues: Bool
 
     public var failed: Bool { phase == "failed" }
 
@@ -33,7 +31,6 @@ public struct StartView: Equatable, Sendable {
         tone = Tone(rawValue: view.tone) ?? .quiet
         spinner = view.spinner
         retry = view.retry
-        queues = view.queues
     }
 }
 

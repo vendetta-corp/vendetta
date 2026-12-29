@@ -102,7 +102,6 @@ mod log_rows;
 mod media;
 mod person_sidebar;
 mod pins_pages;
-mod queue;
 mod reads;
 mod state;
 mod submit;

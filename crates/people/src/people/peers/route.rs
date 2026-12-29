@@ -337,6 +337,11 @@ fn forward(
         !target.history || crate::people::remote::takes_history(method),
         "Unknown agent handle; call list_agents first"
     );
+    ensure!(
+        args["after_turn"] != true,
+        "peer_unsupported: \"After this turn\" is not offered in a chat someone shares with you. \
+         Send it once the turn has ended."
+    );
     let link = link_of(peers, &target.person)?;
     let mut forwarded = args.clone();
     if matches!(method, "send_message" | "send_image") {

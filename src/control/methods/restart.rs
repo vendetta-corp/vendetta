@@ -85,6 +85,7 @@ impl Control {
             ));
         }
         if repairs
+            && !agent.headless
             && !pane
                 .as_ref()
                 .is_some_and(|pane| pane.managed_project.is_some())

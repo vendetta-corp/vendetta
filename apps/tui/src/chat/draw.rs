@@ -550,42 +550,37 @@ impl ChatView {
     }
 
     /// The chat's queue above the message box, three rows at most: a
-    /// stopped queue first, then what waits, then how many more and what a
-    /// restart dropped, with the key that opens it.
+    /// paused queue first, then what waits, then how many more, with the
+    /// key that opens it.
     pub(super) fn queue_lines(&self, topic: &str) -> Vec<Line<'static>> {
-        let state = &self.model.chat.state;
-        let items: Vec<String> = state
-            .queues
-            .get(topic)
-            .map(|q| q.items.iter().map(|i| queue::shown(&i.text)).collect())
-            .unwrap_or_default();
-        let paused = state.queues.get(topic).is_some_and(|q| q.paused);
-        let dropped = state.dropped.get(topic).map_or(0, Vec::len);
+        let Some(queue) = self.model.chat.state.queues.get(topic) else {
+            return Vec::new();
+        };
         let mut lines = Vec::new();
-        if paused {
+        if queue.paused {
             lines.push(Line::styled(
-                "Queue stopped: a queued message was refused · Q to resume",
+                "Queue paused · Q to resume",
                 Style::default().fg(YELLOW),
             ));
         }
-        let mut notes = Vec::new();
-        let room = 3 - lines.len() - usize::from(dropped > 0 || items.len() > 3 - lines.len());
-        for text in items.iter().take(room) {
+        let left = 3 - lines.len();
+        let room = left - usize::from(queue.items.len() > left);
+        for item in queue.items.iter().take(room) {
+            let text = queue::shown(&item.text);
+            let (state, color) = match item.unconfirmed {
+                Some(true) => ("Not confirmed", YELLOW),
+                _ => ("Queued", MUTED),
+            };
             lines.push(Line::styled(
-                format!("Queued · {}", crate::dialog::one_line(text)),
-                Style::default().fg(MUTED),
+                format!("{state} · {}", crate::dialog::one_line(&text)),
+                Style::default().fg(color),
             ));
         }
-        if items.len() > room {
-            notes.push(format!("+{} more queued", items.len() - room));
-        }
-        if dropped > 0 {
-            notes.push(format!("{dropped} lost in a restart"));
-        }
-        if !notes.is_empty() {
+        if queue.items.len() > room {
+            let more = queue.items.len() - room;
             lines.push(Line::styled(
-                format!("{} · Q opens the queue", notes.join(" · ")),
-                Style::default().fg(if dropped > 0 { YELLOW } else { MUTED }),
+                format!("+{more} more queued · Q opens the queue"),
+                Style::default().fg(MUTED),
             ));
         }
         lines

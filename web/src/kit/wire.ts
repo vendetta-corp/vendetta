@@ -1554,15 +1554,17 @@ export interface Part {
 export interface QueueItem {
 	id: string;
 	text: string;
+	/** It was on its way when its computer stopped, and may have arrived: `again` sends it again. */
+	unconfirmed?: boolean;
 }
 
 /** An agent chat's messages waiting for the end of the agent's turn. */
 export interface Queue {
 	topic: string;
 	items: QueueItem[];
-	/** The item handed to the agent whose turn is still going. */
+	/** The item being handed to the agent now; not one of `items`. */
 	sending?: string;
-	/** A refused message stopped the queue until the owner resumes it. */
+	/** A Stop, a refused message or one that may have arrived stopped it until the owner resumes it. */
 	paused: boolean;
 }
 

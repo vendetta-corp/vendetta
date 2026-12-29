@@ -723,6 +723,9 @@ pub struct Described {
     /// whatever its state reads meanwhile. What was said stays as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compacting_ms: Option<i64>,
+    /// It runs without a terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headless: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_ms: Option<i64>,
     /// Its worker saves a message sent with a `request` before it gives it.

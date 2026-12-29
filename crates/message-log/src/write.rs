@@ -101,10 +101,22 @@ impl Log {
     /// Moves a message on: given, waiting again, cancelled, refused, or unknown. One that ended
     /// gets its place in the chat. Asking for the state it is in changes at most the reason.
     pub fn settle(&mut self, chat: &str, key: i64, to: State, why: Option<&str>) -> Result<Row> {
+        self.settle_as(chat, key, to, why, None)
+    }
+
+    /// As [`Self::settle`], and `data` replaces what the row said besides its words, at once.
+    pub fn settle_as(
+        &mut self,
+        chat: &str,
+        key: i64,
+        to: State,
+        why: Option<&str>,
+        data: Option<&str>,
+    ) -> Result<Row> {
         let no = chat_no(&self.db, chat)?;
         let row = by_key(&self.db, no, key)?;
         let now = row.state.ok_or(Error::NoRow)?;
-        if now == to && row.why.as_deref() == why {
+        if now == to && row.why.as_deref() == why && data.is_none() {
             return Ok(row);
         }
         if now != to && !now.may_become(to) {
@@ -115,9 +127,10 @@ impl Log {
         let rev = next_rev(&writing)?;
         writing
             .prepare_cached(
-                "UPDATE row SET state = ?3, why = ?4, n = ?5, rev = ?6 WHERE chat = ?1 AND key = ?2",
+                "UPDATE row SET state = ?3, why = ?4, n = ?5, rev = ?6, data = coalesce(?7, data)
+                 WHERE chat = ?1 AND key = ?2",
             )?
-            .execute(params![no, key, to.as_str(), why, n, rev])?;
+            .execute(params![no, key, to.as_str(), why, n, rev, data])?;
         let row = by_key(&writing, no, key)?;
         writing.commit()?;
         Ok(row)
@@ -517,7 +530,12 @@ fn described(files: &[NewFile]) -> Vec<File> {
 }
 
 /// The number a row in `state` has: the one it was given, the next, or none yet.
-fn place(db: &Connection, no: i64, given: Option<i64>, state: State) -> Result<Option<i64>> {
+pub(crate) fn place(
+    db: &Connection,
+    no: i64,
+    given: Option<i64>,
+    state: State,
+) -> Result<Option<i64>> {
     if given.is_some() || !state.numbered() {
         return Ok(given);
     }

@@ -8,7 +8,6 @@ use super::state::{
 use crate::models::{AgentState, Delivery, Message, Sender, Topic};
 use serde_json::Value;
 use std::collections::HashMap;
-use vendetta_app_wire as wire;
 
 /// Whether a message adds to a chat's unread count; a muted chat's own replies
 /// never do, since the owner muted them.
@@ -258,7 +257,8 @@ impl Chat {
     }
 
     /// The cards above a chat's composer for messages sent while its agent works (`queued`). While
-    /// it starts, the messages it starts with stand in the chat already: only its queue waits.
+    /// it starts, the messages it starts with stand in the chat already: only its queue and what
+    /// this device keeps for it wait.
     pub fn queued(
         &self,
         topic: Option<&str>,
@@ -268,9 +268,15 @@ impl Chat {
         let starts = topic
             .and_then(|id| self.state.topics.get(id))
             .is_some_and(|topic| topic.start.is_some());
+        let list = self.list(&key(topic));
+        let held: Vec<Message> = if starts {
+            list.iter().filter(|m| m.is_held()).cloned().collect()
+        } else {
+            Vec::new()
+        };
         crate::queued::cards(
             self.state.queues.get(&key(topic)),
-            if starts { &[] } else { self.list(&key(topic)) },
+            if starts { &held } else { list },
             running,
             delivers_now,
         )
@@ -691,16 +697,6 @@ impl Chat {
                 self.changes.chat(&k).reordered = true;
             }
         }
-    }
-
-    /// Forgets the queued messages a server restart dropped from a chat,
-    /// as the owner queued them again or let them go.
-    pub fn forget_dropped(&mut self, topic: &str) -> Vec<wire::QueueItem> {
-        let items = self.state.dropped.remove(topic).unwrap_or_default();
-        if !items.is_empty() {
-            self.changes.dropped = true;
-        }
-        items
     }
 
     // MARK: Reading

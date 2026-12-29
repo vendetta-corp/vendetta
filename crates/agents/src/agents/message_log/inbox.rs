@@ -19,7 +19,7 @@ use std::{
 };
 use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Read, Row, Source};
 pub use vendetta_message_log::{Error, State};
-use vendetta_protocol::InputBlockReason;
+use vendetta_protocol::{InputBlockReason, rpc::chat_log::QueuedRow};
 
 /// How long a sender waits for a log that a worker just started has yet to open.
 const OPENS: Duration = Duration::from_secs(5);
@@ -30,6 +30,8 @@ const GIVEN_UP: Duration = Duration::from_secs(120);
 pub const HANDED_ON: &str = "handed_on";
 /// In a row's data: what giving it needs besides its words.
 const KEPT: &str = "kept";
+/// There too, of one that its chat does not show.
+const UNSHOWN: &str = "unshown";
 
 enum Open {
     /// No log is kept in this process, as in a sandbox's.
@@ -145,9 +147,15 @@ pub fn never_opens() -> bool {
     }
 }
 
-/// A message changed, or may go now.
+/// A message changed, which the keeper tells the worker's clients.
 pub fn changed() {
+    super::wake();
     copier::changed(true);
+    look();
+}
+
+/// One may go now.
+pub fn look() {
     *CHANGED.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
     CHANGED.1.notify_all();
 }
@@ -172,6 +180,17 @@ pub struct Starts {
     pub times: u8,
     #[serde(default)]
     pub at_ms: i64,
+}
+
+/// A message queued with "After this turn": it goes in a turn of its own, once the one it was
+/// written in has ended. Until then its chat shows it in the queue alone.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AfterTurn {
+    /// Its place among those of its chat.
+    pub place: i64,
+    /// Its chat's queue stands still until its owner has it go on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 /// What giving a message needs besides its words.
@@ -215,6 +234,10 @@ pub struct Kept {
     /// there. Until it has them it goes nowhere.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recordings: Vec<vendetta_protocol::rpc::conversation::Recording>,
+    /// It is in the queue. One its harness has under its id is not any more, but any other message;
+    /// one handed on past the inbox is until that took it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_turn: Option<AfterTurn>,
 }
 
 /// A message of the inbox, as its row was when it was read.
@@ -309,7 +332,28 @@ fn accept_as(
     let chat = chat_in(&mut log, key, at_ms)?;
     let origin = Some(&kept.origin).filter(|origin| super::part::another(origin));
     let mut content = super::part::prompt(at_ms, text.to_owned(), origin.cloned());
+    let mut kept = kept.clone();
+    if let Some(after_turn) = &mut kept.after_turn {
+        let queue = queue_of(&log, &chat)?;
+        let last = queue.last().and_then(|last| last.kept.after_turn.as_ref());
+        after_turn.place = last.map_or(0, |last| last.place + 1);
+        // It stands or goes as those that wait; behind one alone that may have arrived it stands.
+        let waits = queue.iter().find(|queued| queued.state == State::Waiting);
+        // One that stood where it comes from goes on here only once its owner says so.
+        let stood = back && after_turn.paused;
+        if stood {
+            arrange(&mut log, &queue, true)?;
+        }
+        after_turn.paused = stood
+            || match waits {
+                Some(waits) => is_paused(&waits.kept),
+                None => (queue.iter()).any(|queued| queued.state == State::MayHaveArrived),
+            };
+    }
     let mut data = data_with(content.data.as_deref(), KEPT, json!(kept));
+    if kept.after_turn.is_some() {
+        data = data_with(Some(&data), UNSHOWN, true.into());
+    }
     if kept.command {
         data = data_with(Some(&data), "command", true.into());
     }
@@ -626,11 +670,213 @@ impl Message {
         }
     }
 
+    /// Whether it is in its chat's queue.
+    pub fn is_queued(&self) -> bool {
+        self.kept.after_turn.is_some()
+    }
+
+    fn key(&self) -> super::Key {
+        (self.harness.clone(), self.session.clone())
+    }
+
+    /// Stops its chat's queue, or has it go on.
+    pub fn pause_queue(&self, paused: bool) -> Result<(), Error> {
+        pause(&self.key(), paused)
+    }
+
+    /// Moves it to the place `to` of its queue, while it waits.
+    pub fn move_to(&self, to: usize) -> Result<(), Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let mut queue = queue_of(&log, &self.chat)?;
+        // One on its way is shown in no place.
+        queue.retain(|queued| queued.state != State::Given);
+        let is_it = |queued: &Message| queued.request == self.request;
+        let from = queue.iter().position(is_it).ok_or(Error::NoRow)?;
+        let moved = queue.remove(from);
+        if moved.state != State::Waiting {
+            return Err(Error::Settled(moved.state));
+        }
+        let paused = is_paused(&moved.kept);
+        queue.insert(to.min(queue.len()), moved);
+        arrange(&mut log, &queue, paused)?;
+        drop(log);
+        changed();
+        Ok(())
+    }
+
+    /// Notes that it is about to be handed on past the inbox: from here on nobody can say that it
+    /// never arrived, but that way itself. False when it is not to go any more as it was read.
+    pub fn hands_on(&self) -> Result<bool, Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let row = log.sent(&self.request)?.ok_or(Error::NoRow)?;
+        let goes =
+            row.state == Some(State::Waiting) && row.text == self.text && !is_paused_now(&row);
+        if goes {
+            log.give(&self.chat, self.key, None)?;
+        }
+        Ok(goes)
+    }
+
+    /// Has it wait in the queue again, as `queued`, when its harness gave it back at once.
+    pub fn is_queued_again(&self, queued: &AfterTurn) -> Result<(), Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let row = log.sent(&self.request)?.ok_or(Error::NoRow)?;
+        let kept = Kept {
+            after_turn: Some(queued.clone()),
+            ..self.kept.clone()
+        };
+        let data = data_with(row.data.as_deref(), KEPT, json!(kept));
+        let data = data_with(Some(&data), UNSHOWN, true.into());
+        log.settle_as(&self.chat, self.key, State::Waiting, None, Some(&data))?;
+        Ok(())
+    }
+
+    /// Takes it out of the queue, unless it went on since it was read; whether it did.
+    pub fn leaves_queue(&self) -> Result<bool, Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let row = log.sent(&self.request)?.ok_or(Error::NoRow)?;
+        let same = row.state == Some(self.state) && !row.erased;
+        if same {
+            log.remove(&self.chat, self.key, chrono::Utc::now().timestamp_millis())?;
+            drop(log);
+            changed();
+        }
+        Ok(same)
+    }
+
+    /// Queues again, in its place, what nobody can say arrived. Its new row is there before the old
+    /// one goes, and once however often this is asked for.
+    pub fn send_again(&self) -> Result<(), Error> {
+        let request = format!("{}-again", self.request);
+        // Asked for before, it may have gone since.
+        if !is_over(&request)? {
+            let new = accept(&self.key(), &request, &self.text, &self.kept)?;
+            if let (State::Waiting, Some(own), Some(queued)) =
+                (new.state, &self.kept.after_turn, &new.kept.after_turn)
+            {
+                let place = own.place;
+                let log = log()?;
+                stand(&mut lock(&log), &new, AfterTurn { place, ..*queued })?;
+            }
+        }
+        self.leaves_queue()?;
+        self.pause_queue(false)
+    }
+
     /// Its harness ran it, and wrote nothing of it: a panel's answer, which only Vendetta gave.
     pub fn ran(&self) -> Result<(), Error> {
         let log = log()?;
         ran(&mut lock(&log), &self.chat, &self.request)
     }
+}
+
+/// The queue of a chat in its order: what waits for a turn of its own, what is being handed on, and
+/// what nobody can say arrived.
+fn queue_of(log: &Log, chat: &str) -> Result<Vec<Message>, Error> {
+    let rows = log.open_messages(chat)?.into_iter();
+    let read = rows.map(|row| read(log, row)).filter_map(Result::transpose);
+    let mut queue = read.collect::<Result<Vec<_>, _>>()?;
+    queue.retain(|message| message.kept.after_turn.is_some());
+    queue.sort_by_key(|message| message.kept.after_turn.as_ref().map(|queued| queued.place));
+    Ok(queue)
+}
+
+/// Whether `row` is of its chat's queue.
+pub(super) fn is_queued(row: &Row) -> bool {
+    kept_in(row.data.as_deref()).is_some_and(|kept| kept.after_turn.is_some())
+}
+
+/// The queue among the `rows` of one chat, in its order.
+pub(super) fn queued(rows: Vec<Row>) -> Vec<QueuedRow> {
+    let rows = rows.into_iter();
+    let queued = |row: Row| {
+        let queued = kept_in(row.data.as_deref())?.after_turn?;
+        let shown = QueuedRow {
+            prompt: row.request?,
+            text: row.text,
+            state: row.state?.as_str().to_owned(),
+            paused: queued.paused && row.state == Some(State::Waiting),
+        };
+        Some((queued.place, shown))
+    };
+    let mut queue: Vec<_> = rows.filter_map(queued).collect();
+    queue.sort_by_key(|(place, _)| *place);
+    queue.into_iter().map(|(_, shown)| shown).collect()
+}
+
+/// The queue of the conversation `key`.
+pub fn queue(key: &super::Key) -> Result<Vec<Message>, Error> {
+    let log = log()?;
+    let log = lock(&log);
+    match log.chat_of(&key.0, &key.1)? {
+        Some(chat) => queue_of(&log, &chat.id),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Whether the message sent under `request` left the queue: handed on, or removed.
+pub fn is_over(request: &str) -> Result<bool, Error> {
+    let log = log()?;
+    let row = lock(&log).sent(request)?;
+    Ok(row.is_some_and(|row| row.erased))
+}
+
+/// Has those of `queue` that wait stand in its order, `paused` or not.
+fn arrange(log: &mut Log, queue: &[Message], paused: bool) -> Result<(), Error> {
+    let waits = |message: &&Message| message.state == State::Waiting;
+    let places = queue.iter().filter(waits);
+    let places = places.filter_map(|message| Some(message.kept.after_turn.as_ref()?.place));
+    let mut places: Vec<i64> = places.collect();
+    places.sort_unstable();
+    for (message, place) in queue.iter().filter(waits).zip(places) {
+        stand(log, message, AfterTurn { place, paused })?;
+    }
+    Ok(())
+}
+
+/// Has `message`, which waits, stand in its queue as `queued`.
+fn stand(log: &mut Log, message: &Message, queued: AfterTurn) -> Result<(), Error> {
+    if message.kept.after_turn.as_ref() == Some(&queued) {
+        return Ok(());
+    }
+    let row = log.sent(&message.request)?.ok_or(Error::NoRow)?;
+    let kept = Kept {
+        after_turn: Some(queued),
+        ..message.kept.clone()
+    };
+    let data = data_with(row.data.as_deref(), KEPT, json!(kept));
+    log.note(&message.chat, message.key, &data)?;
+    Ok(())
+}
+
+fn is_paused(kept: &Kept) -> bool {
+    kept.after_turn.as_ref().is_some_and(|queued| queued.paused)
+}
+
+/// Whether `row` is of a queue that stands still.
+fn is_paused_now(row: &Row) -> bool {
+    kept_in(row.data.as_deref()).is_some_and(|kept| is_paused(&kept))
+}
+
+/// Stops the queue of the conversation `key`, or has it go on.
+pub fn pause(key: &super::Key, paused: bool) -> Result<(), Error> {
+    let log = log()?;
+    let mut log = lock(&log);
+    if let Some(chat) = log.chat_of(&key.0, &key.1)? {
+        pause_in(&mut log, &chat.id, paused)?;
+    }
+    drop(log);
+    changed();
+    Ok(())
+}
+
+pub(super) fn pause_in(log: &mut Log, chat: &str, paused: bool) -> Result<(), Error> {
+    let queue = queue_of(log, chat)?;
+    arrange(log, &queue, paused)
 }
 
 /// A command its harness has no record of has its place by a source of its own.
@@ -658,11 +904,14 @@ pub fn edit(request: &str, text: &str) -> Result<Option<Message>, Error> {
     let Some(row) = log.sent(request)? else {
         return Ok(None);
     };
-    match log.edit(&row.chat, row.key, text) {
-        Ok(row) => read(&log, row),
-        Err(Error::Settled(_)) => Ok(None),
-        Err(error) => Err(error),
-    }
+    let row = match log.edit(&row.chat, row.key, text) {
+        Err(Error::Settled(_)) => return Ok(None),
+        row => row?,
+    };
+    let edited = read(&log, row);
+    drop(log);
+    changed();
+    edited
 }
 
 /// How many of a manager's latest rows are looked through for what it was told.
@@ -698,6 +947,7 @@ pub fn join(key: &super::Key, text: &str, kept: &Kept) -> Result<Option<Message>
     let mut last = None;
     for row in log.unsettled()? {
         if let Some(message) = read(&log, row)?
+            && !message.is_queued()
             && (&message.harness, &message.session) == (&key.0, &key.1)
         {
             last = Some(message);
@@ -770,8 +1020,9 @@ pub(super) fn give(
     let log = log()?;
     let mut log = lock(&log);
     let row = log.sent(&message.request)?.ok_or(Error::NoRow)?;
-    // Cancelled, edited, or given by another since it was read.
+    // Cancelled, edited, given by another, or its queue paused since it was read.
     let same = row.text == message.text
+        && !is_paused_now(&row)
         && (attempt_of(row.data.as_deref()) == message.attempt || row.state != Some(State::Given));
     if let Some(state) = row.state.filter(|_| !same) {
         return Err(Error::Settled(state));
@@ -790,9 +1041,13 @@ pub(super) fn give(
             Some(before) => before.given_ms,
             None => Some(chrono::Utc::now().timestamp_millis()),
         },
+        after_turn: None,
         ..message.kept.clone()
     };
-    let data = data_with(row.data.as_deref(), KEPT, json!(kept));
+    let mut data = data_with(row.data.as_deref(), KEPT, json!(kept));
+    if message.kept.after_turn.is_some() {
+        data = data_with(Some(&data), UNSHOWN, false.into());
+    }
     let data = data_with(Some(&data), ATTEMPT, attempt.into());
     log.give(&message.chat, message.key, Some(&data))?;
     Ok(())
