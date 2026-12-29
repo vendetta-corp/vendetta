@@ -1948,3 +1948,31 @@ fn an_update_joins_the_one_that_waits_and_never_one_that_is_being_given() {
     assert!(inbox::join(&key, &four, &its).unwrap().is_none());
     drop(send);
 }
+
+#[test]
+fn a_chat_whose_agent_ended_in_its_turn_is_told_of_a_message_it_was_not_given() {
+    let desk = Desk::new("log-lost");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, _) = agent(true);
+    let key = session_key(&agent);
+    let lost = |pid| {
+        crate::terminals::headless::tell_lost(&vendetta_harness::native::Kept {
+            provider: key.0.clone(),
+            pid,
+            start: "1".into(),
+            session: key.1.clone(),
+            running: true,
+            unread: Vec::new(),
+            half: false,
+            parts: Value::Null,
+        });
+        let notes = crate::agents::annotations::notes().notes;
+        notes.last().unwrap().text.clone()
+    };
+    let ended = "Claude ended in the middle of its turn.";
+    assert_eq!(lost(11), ended);
+    inbox::accept(&key, "device-1", "words", &kept(false)).unwrap();
+    let waits = "What waited for it goes with your next message.";
+    assert_eq!(lost(12), format!("{ended} {waits}"));
+}

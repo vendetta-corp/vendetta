@@ -484,11 +484,16 @@ fn save_started_with(entry: &crate::agents::history::Entry, saved: &SavedLaunch)
 
 /// Whether the conversation of `entry` starts without a terminal.
 pub fn is_headless(entry: &crate::agents::history::Entry) -> bool {
-    let saved = process_launch_path(&entry.server, entry.pid, &entry.process_start)
+    comes_back_headless(&entry.server, entry.pid, &entry.process_start)
+}
+
+/// Whether what this process ran starts without a terminal: as it did, or was to since.
+fn comes_back_headless(server: &str, pid: u32, start: &str) -> bool {
+    let saved = process_launch_path(server, pid, start)
         .and_then(|path| read_private_json::<SavedLaunch>(&path));
     match saved {
         Ok(Some(saved)) => saved.headless,
-        _ => runs_headless(&entry.server),
+        _ => runs_headless(server),
     }
 }
 
@@ -513,10 +518,9 @@ pub fn set_headless(entry: &crate::agents::history::Entry, headless: bool) -> Re
     save_started_with(entry, &saved)
 }
 
-/// Has the conversation of `entry`, which moves here, go on with the model and effort of `launch`,
-/// and in its kind, with a terminal or without,
-/// and nothing else of it: whatever the other computer said, no other argument is taken. What it was
-/// started with here before stays, beside those two.
+/// Has the conversation of `entry`, which moves here, go on with the model and effort of `launch`
+/// and in its kind, with a terminal or without, and nothing else of it: whatever the other computer
+/// said, no other argument is taken. What it was started with here before stays, beside those.
 pub fn came_with(entry: &crate::agents::history::Entry, launch: &ChatLaunch) -> Result<()> {
     let provider = vendetta_base::harnesses::id_of(&entry.provider)
         .with_context(|| format!("Unknown provider: {}", entry.provider))?;
@@ -841,14 +845,30 @@ pub fn validate_idle_restore(
     Ok(())
 }
 
-/// Whether the conversation `session` ran without a terminal when it was started last.
+/// Whether the conversation `session` ran without a terminal when it was started last, by Vendetta
+/// or by hand, or was to change since: that start alone says it, whatever ran before.
 pub fn ran_headless(provider: &str, session: &str) -> bool {
-    let saved = conversation_launch_path(provider, session)
-        .and_then(|path| read_private_json::<SavedLaunch>(&path));
-    match saved {
-        Ok(Some(saved)) => saved.headless,
-        _ => last_start(provider, session).is_some_and(|last| runs_headless(&last.server)),
+    use crate::agents::history;
+    let key = vendetta_protocol::conversation_key("", provider, 0, "", session);
+    let runs = history::recorded(&key).into_iter();
+    let newest = runs.max_by_key(|entry| entry.updated_ms);
+    // One started a moment ago is in no record yet.
+    let since = last_start(provider, session).filter(|last| {
+        newest.as_ref().is_none_or(|entry| {
+            history::server_parts(&last.server)
+                .and_then(|(_, _, _, boot)| history::started_ms(boot?, &last.pane_start))
+                .is_some_and(|start| start > entry.updated_ms)
+        })
+    });
+    if let Some(last) = since {
+        return comes_back_headless(&last.server, last.pane_pid, &last.pane_start);
     }
+    if let Some(entry) = newest {
+        return is_headless(&entry);
+    }
+    conversation_launch_path(provider, session)
+        .and_then(|path| read_private_json::<SavedLaunch>(&path))
+        .is_ok_and(|saved| saved.is_some_and(|saved| saved.headless))
 }
 
 /// The logins a resume of `entry` starts on: those its launch kept, else
