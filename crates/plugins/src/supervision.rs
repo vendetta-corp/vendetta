@@ -25,8 +25,8 @@ pub struct Supervision {
     health: Arc<Mutex<HashMap<String, String>>>,
     harness: Option<Arc<HarnessHooks>>,
     leases: Option<Arc<LeaseGate>>,
-    lease_lifecycle: Option<Arc<dyn Fn(&str, bool) + Send + Sync>>,
-    lease_unwanted: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    lease_lifecycle: Option<Arc<LeaseLifecycle>>,
+    lease_unwanted: Option<Arc<LeaseUnwanted>>,
     elsewhere: Option<(&'static [&'static str], Arc<Elsewhere>)>,
     /// Told each time a plugin's reported health changes.
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -105,6 +105,12 @@ pub fn supervised_in_file(path: &Path, pid: u32) -> Option<(String, bool)> {
 /// runs the job each time its supervisor looks (docs/plugins.md, "Leases").
 pub type LeaseGate = dyn Fn(&str) -> bool + Send + Sync;
 
+/// Hook told when a leased plugin process starts (`true`) or exits (`false`).
+pub type LeaseLifecycle = dyn Fn(&str, bool) + Send + Sync;
+
+/// Hook told when a leased plugin stops wanting its lease after repeated crashes.
+pub type LeaseUnwanted = dyn Fn(&str) + Send + Sync;
+
 /// Whether another process runs a plugin for this worker now, such as its
 /// coordinator's proxies (docs/dev/coordinator-proxies.md): it waits in
 /// standby until it runs here again.
@@ -134,14 +140,14 @@ impl Supervision {
 
     /// Told when a leased plugin process actually starts (`true`) and after it
     /// has exited (`false`), so a lease handover releases only once stopped.
-    pub fn with_lease_lifecycle(mut self, hook: Arc<dyn Fn(&str, bool) + Send + Sync>) -> Self {
+    pub fn with_lease_lifecycle(mut self, hook: Arc<LeaseLifecycle>) -> Self {
         self.lease_lifecycle = Some(hook);
         self
     }
 
     /// Told when a leased plugin backs off after repeated failures so this
     /// worker releases and stops asking for `job`'s lease immediately.
-    pub fn with_lease_unwanted(mut self, hook: Arc<dyn Fn(&str) + Send + Sync>) -> Self {
+    pub fn with_lease_unwanted(mut self, hook: Arc<LeaseUnwanted>) -> Self {
         self.lease_unwanted = Some(hook);
         self
     }
