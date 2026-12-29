@@ -29,7 +29,12 @@ impl Wakers {
 
     /// Wakes every session; each takes what is its own.
     pub(crate) fn wake(&self) {
-        for (_, _, fd) in self.lock().iter() {
+        self.wake_if(|_| true);
+    }
+
+    /// Wakes the sessions of the connections `is_it` names.
+    pub(crate) fn wake_if(&self, is_it: impl Fn(u64) -> bool) {
+        for (_, _, fd) in self.lock().iter().filter(|(id, _, _)| is_it(*id)) {
             let one = 1u64;
             // A full counter or pipe already wakes its session; nothing to retry.
             // SAFETY: writes 8 bytes from a live u64 to a waker this holds.

@@ -2445,8 +2445,10 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	public let deflate_stream: Bool?
 	/// The server judges a `send` that comes again by its `ago_ms`.
 	public let send_age: Bool?
+	/// The server takes the `live_text` frame.
+	public let live_text: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -2459,6 +2461,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.worker_outdated = worker_outdated
 		self.deflate_stream = deflate_stream
 		self.send_age = send_age
+		self.live_text = live_text
 	}
 }
 
