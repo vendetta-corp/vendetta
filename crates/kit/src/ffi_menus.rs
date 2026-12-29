@@ -31,6 +31,7 @@ impl From<chat_menu::Chat> for KitMenuChat {
             update: chat.update,
             delete_waits: chat.delete_waits,
             delete_sent: chat.delete_sent,
+            headless: chat.headless,
         }
     }
 }

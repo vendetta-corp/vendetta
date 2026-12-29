@@ -251,3 +251,13 @@ test("a host that takes no agent of its project says why and starts none", async
   expect(item).toBeDisabled();
   expect(item).toHaveTextContent("forge.example does not answer from desk");
 });
+
+test("a headless agent shows Headless beside its harness and hides Terminal in its details", async () => {
+  const { user } = await openApp("#/topic/t2");
+  await screen.findByRole("main", { name: "Fix the HUD resize" });
+  expect(screen.getByRole("tab", { name: "Terminal" })).toBeInTheDocument();
+  await mock("/headless?topic=t2");
+  await waitFor(() => expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull());
+  await openAbout(user, "Fix the HUD resize");
+  expect(about("Fix the HUD resize")).toHaveTextContent("Headless");
+});

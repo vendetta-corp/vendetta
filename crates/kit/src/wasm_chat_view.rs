@@ -25,6 +25,7 @@ struct WebTopic {
     settled: Option<wire::Settled>,
     stopping_ms: Option<i64>,
     stale_build: Option<wire::StaleBuild>,
+    headless: bool,
     deletion: Option<crate::deletion::Note>,
     declared: Option<wire::Declared>,
     shared: Option<wire::SharedFrom>,
@@ -50,6 +51,7 @@ fn menu_chat(topic: Option<&str>) -> chat_menu::Chat {
         settled: t.settled,
         stopping_ms: t.stopping_ms,
         stale_build: t.stale_build,
+        headless: t.headless,
         deletion: t.deletion.map(|note| wire::TopicDeletion {
             state: note.state,
             computer: None,

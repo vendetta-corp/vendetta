@@ -135,7 +135,7 @@ Events (`type`):
   for Pin or Unpin and for moving a pinned project, never to sort: the `list` is in order.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,history?,ended?,deletes_ms?,deletion?,sandbox?,worker?,checkout?,start?,conversation?,fleet_key?,provider?,snoozed_until_ms?,settled?,git?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,headless?,history?,ended?,deletes_ms?,deletion?,sandbox?,worker?,checkout?,start?,conversation?,fleet_key?,provider?,snoozed_until_ms?,settled?,git?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
   `{place, path, name, branch?, cwd?}` is the checkout or worktree its agent works in, `name` its folder's, `branch` the branch it has out (a detached one's short commit), `cwd` the agent's own folder with the home folder written `~`:
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
@@ -162,7 +162,9 @@ Events (`type`):
   `turn_started_ms` (live, never history), when its turn began by the worker, kept through
   approvals and questions: its working line's elapsed time counts from it on every client and
   open; `permission_mode` (live, never history), the harness's permission mode, shown as
-  plain text after the effort, absent where it reports none; `choice_ms` (live, never history),
+  plain text after the effort, absent where it reports none; `headless` (live, never history),
+  `true` when the agent runs without a terminal, so clients mark it "Headless" beside its
+  harness in its details and hide terminal views and actions; `choice_ms` (live, never history),
   when its model or effort last changed outside a turn, or its context was compacted: read
   `agents` `info` again once it moves; `compacting_ms` (live, never history), since when its agent compacts its
   conversation, beside any `state` but `exited`: shown as "Compacting…" in place of what a
@@ -1890,7 +1892,7 @@ its mark from that worker's `run` in `workers`, as the kit's `PlaceView.run` is 
 (`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`, or `auto`, which ends `pinned`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label}], default_login?:{provider, source}}], project_teams?, placement?}`:
+`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label}], default_login?:{provider, source}}], project_teams?, placement?, headless?}`:
 what `create` may take, `project_teams` (`{PROJECT: {PROVIDER: {model?, effort?}}}`) a
 project's team settings where its workflows set others than `team`; its efforts are the [harness](#harnesses)'s, and a running agent of one
 with `changes_model_live` takes `set_choice`. `logins` is every login a new agent of the
@@ -1903,7 +1905,13 @@ source has it, so the model list shows the picked login's. `placement`
 places and harnesses with something denied; `PLACE` as `projects` names places, `host` for
 this worker) is what [placement rules](/running/configuration/#placement) deny: `reason` the harness
 there, `logins` those logins there, `default_login` what a start there takes when it differs.
-The kit's `logins::row` and `placement::denied` read it for every client), `history` (`list_history`,
+The kit's `logins::row` and `placement::denied` read it for every client. `headless`
+(`{PLACE: {PROVIDER: boolean}}`, `host` for this worker, each other linked worker by name)
+lists the harnesses that can run headless on each computer, with `true` when headless is
+that computer's default (`[harnesses.PROVIDER] headless`) and `false` when regular is;
+absent for an older worker or a harness that cannot run headless, so the form hides the
+Regular / Headless choice there and sends `placement` (`"headless"` or `"tmux"`) whenever
+the choice is shown), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,muted,kept,ephemeral,deletes_ms?,avatar?}]`,
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`; `avatar` is the picture its chat would show,

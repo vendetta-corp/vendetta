@@ -510,14 +510,29 @@ impl App {
         }
     }
 
-    /// Selects the agent just launched once its pane is listed.
+    /// Selects the agent just launched once its pane or headless process is listed.
     pub(in crate::ui) fn reveal_launched(&mut self) {
-        if let Some(target) = self.launched_target.clone()
-            && let Some(index) = self.panes.iter().position(|pane| pane.location() == target)
-        {
-            self.reveal(index);
-            self.launched_chat(index);
-            self.launched_target = None;
+        match self.launched_target.clone() {
+            Some(crate::launch_ui::LaunchedTarget::Pane(target)) => {
+                if let Some(index) = self.panes.iter().position(|pane| pane.location() == target) {
+                    self.reveal(index);
+                    self.launched_chat(index);
+                    self.launched_target = None;
+                }
+            }
+            Some(crate::launch_ui::LaunchedTarget::Process(key)) => {
+                if let Some((provider, pid)) = self.teams.processes.get(&key).cloned()
+                    && let Some(index) = self
+                        .unplaced
+                        .iter()
+                        .position(|agent| agent.provider.as_str() == provider && agent.pid == pid)
+                {
+                    self.reveal_unplaced(index);
+                    self.launched_unplaced_chat(index);
+                    self.launched_target = None;
+                }
+            }
+            None => {}
         }
     }
 
@@ -832,10 +847,21 @@ impl App {
                 self.config.keys.label(Action::Stop)
             );
         } else if chosen.iter().any(|row| row.hostless().is_some()) {
-            self.error = format!(
-                "Agents outside tmux have no terminal here to close; {} stops them.",
-                self.config.keys.label(Action::Stop)
-            );
+            let all_headless = chosen
+                .iter()
+                .filter_map(|row| row.hostless())
+                .all(|index| self.unplaced[index].headless);
+            self.error = if all_headless {
+                format!(
+                    "Headless agents have no terminal to close; {} stops them.",
+                    self.config.keys.label(Action::Stop)
+                )
+            } else {
+                format!(
+                    "Agents outside tmux have no terminal here to close; {} stops them.",
+                    self.config.keys.label(Action::Stop)
+                )
+            };
         }
     }
 }

@@ -45,4 +45,11 @@ final class ChatMenuTests: XCTestCase {
         let bar = ChatAction.items(.bar, for: nil)
         XCTAssertEqual(bar.map { $0.map(\.action) }, [[.photos, .refresh, .search, .agents]])
     }
+
+    func testHeadlessChatOmitsViewTerminal() {
+        let headless = engineTopic("t", "Fix", "idle", ["headless": .bool(true)])
+        XCTAssertTrue(headless.headless)
+        XCTAssertFalse(ChatAction.menu(for: headless, interrupt: false).joined().contains(.terminal))
+        XCTAssertFalse(ChatAction.items(.bar, for: headless).joined().map(\.action).contains(.terminal))
+    }
 }

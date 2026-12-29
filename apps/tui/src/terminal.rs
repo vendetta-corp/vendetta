@@ -3,7 +3,7 @@
 //! the worker placed in it.
 use std::path::PathBuf;
 pub(crate) use vendetta_terminal::{
-    Input as Typed, KeyPress, LaunchReceipt, Pin, TerminalRef,
+    Input as Typed, KeyPress, Pin, TerminalRef,
     client::{Terminals, pinned},
     is_shell, validate_session,
 };

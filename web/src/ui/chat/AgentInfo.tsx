@@ -197,6 +197,7 @@ function Runs({ topic, info, provider }: { topic: string; info: Topic; provider?
             <Row label="Harness">
               <ProviderIcon provider={harness} size={14} decorative />
               <span>{providerName(harness)}</span>
+              {info.headless && <span className="about__aside">Headless</span>}
               {info.staleBuild && <UpdateNote topic={info} />}
             </Row>
           )}

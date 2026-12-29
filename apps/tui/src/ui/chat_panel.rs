@@ -31,6 +31,12 @@ impl App {
             });
         }
         let agent = self.selected_hostless()?;
+        if agent.headless {
+            return Some(format!(
+                "Headless · pid {}; no terminal to open.",
+                agent.pid
+            ));
+        }
         Some(format!(
             "Runs outside tmux · pid {}; {} switches to its window.",
             agent.pid,

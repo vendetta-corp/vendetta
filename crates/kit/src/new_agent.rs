@@ -38,6 +38,11 @@ pub struct NewAgentAsk {
     pub pick: KitLaunchPick,
     pub team: KitLaunchPick,
     pub manager: bool,
+    /// Starting the Master, which is always regular.
+    pub master: bool,
+    /// The owner's choice of headless (`Some(true)` = Headless, `Some(false)` =
+    /// Regular); `None` takes the computer's default.
+    pub headless: Option<bool>,
     /// A harness or login the place refuses stays picked and starts nothing,
     /// saying why, as the chooser's keys step onto one; else it gives way.
     pub keep: bool,
@@ -81,6 +86,17 @@ pub struct KitHarnessChoice {
     pub reason: Option<String>,
 }
 
+/// The Regular / Headless choice, when the chosen harness on the chosen
+/// computer can run headless and the launch allows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitHeadless {
+    /// Selected value: `true` for Headless, `false` for Regular.
+    pub headless: bool,
+    /// One line under the control saying what the selected value means.
+    pub note: String,
+}
+
 /// The form for what was picked.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -108,6 +124,8 @@ pub struct KitNewAgent {
     pub models: Vec<u32>,
     pub pick: KitLaunchPick,
     pub team: KitLaunchPick,
+    /// The Regular / Headless choice; none when not offered for this launch.
+    pub headless: Option<KitHeadless>,
     /// What starting there brings about first, or why the project or place cannot.
     pub note: String,
     /// What the place's rules refuse, a line each.
@@ -160,6 +178,32 @@ pub fn words() -> KitNewAgentWords {
 }
 
 const CHATS_NOTE: &str = "A new folder for each chat";
+const REGULAR_NOTE: &str = "Runs in a terminal you can open.";
+const HEADLESS_NOTE: &str = "Runs without a terminal. Lighter, and all in the apps.";
+
+/// Whether `provider` can run headless on `place` (with `own` naming `host`),
+/// and if so, whether headless is that computer's default (`true`) or regular
+/// is (`false`).
+fn headless_on(
+    options: &LaunchOptions,
+    place: &str,
+    own: Option<&str>,
+    provider: &str,
+) -> Option<bool> {
+    if provider.is_empty() {
+        return None;
+    }
+    let map = options.headless.get(place).or_else(|| {
+        if own == Some(place) {
+            options.headless.get(HOST)
+        } else if place == HOST {
+            own.and_then(|own| options.headless.get(own))
+        } else {
+            None
+        }
+    })?;
+    map.get(provider).copied()
+}
 
 /// "Codex can't start here: Codex stays off the GPU box".
 pub fn cannot_start(name: &str, reason: &str) -> String {
@@ -457,6 +501,63 @@ pub fn new_agent(
         pick.model = None;
     }
     let team = launch::kept_pick(&ask.team, same, &ids, efforts);
+    let headless = if project.is_none()
+        || ask.master
+        || sandbox
+        || project.and_then(shared_by).is_some()
+        || runs.is_empty()
+    {
+        None
+    } else if let (Some(options), Some(place)) = (options, ruled) {
+        let default = if place == AUTO {
+            // On Auto: not offered when any place it could go to is a sandbox;
+            // otherwise offered when every eligible host computer supports headless,
+            // defaulting to Headless only when every one of them defaults to headless.
+            let chats = project.is_some_and(|p| p.chats);
+            let eligible: Vec<&ProjectPlace> = project
+                .into_iter()
+                .flat_map(|p| &p.places)
+                .filter(|p| {
+                    p.place != AUTO
+                        && !ask.run_workers.contains(&p.place)
+                        && launch::starts(p, chats)
+                })
+                .collect();
+            let has_sandbox = eligible
+                .iter()
+                .any(|p| p.kind == Some(vendetta_app_wire::PlaceKind::Sandbox));
+            let hosts: Vec<&ProjectPlace> = eligible
+                .into_iter()
+                .filter(|p| p.kind.unwrap_or_default() == vendetta_app_wire::PlaceKind::Host)
+                .collect();
+            if has_sandbox || hosts.is_empty() {
+                None
+            } else {
+                let defaults: Option<Vec<bool>> = hosts
+                    .iter()
+                    .map(|candidate| {
+                        headless_on(options, &candidate.place, ask.own.as_deref(), &runs)
+                    })
+                    .collect();
+                defaults.map(|all| all.into_iter().all(|d| d))
+            }
+        } else {
+            headless_on(options, place, ask.own.as_deref(), &runs)
+        };
+        default.map(|default_headless| {
+            let selected = ask.headless.unwrap_or(default_headless);
+            KitHeadless {
+                headless: selected,
+                note: if selected {
+                    HEADLESS_NOTE.into()
+                } else {
+                    REGULAR_NOTE.into()
+                },
+            }
+        })
+    } else {
+        None
+    };
 
     let mut notes = Vec::new();
     for choice in choices.iter().filter(|choice| !choice.id.is_empty()) {
@@ -528,6 +629,12 @@ pub fn new_agent(
     if ask.manager && !set_team.is_empty() && !runs.is_empty() {
         create.insert("team".into(), json!({ runs.as_str(): set_team }));
     }
+    if let Some(ref choice) = headless {
+        create.insert(
+            "placement".into(),
+            if choice.headless { "headless" } else { "tmux" }.into(),
+        );
+    }
     KitNewAgent {
         place,
         lost,
@@ -540,6 +647,7 @@ pub fn new_agent(
         models: on_login,
         pick,
         team,
+        headless,
         note,
         notes,
         refused,
@@ -869,5 +977,331 @@ mod tests {
             ..ask
         };
         assert_eq!(new_agent(&host, None, &[]).provider, "codex");
+    }
+
+    #[test]
+    fn headless_choice_follows_harness_place_default_and_exclusions() {
+        let mut fixture = fixture();
+        fixture.options.headless = std::collections::HashMap::from([
+            (
+                "host".into(),
+                std::collections::HashMap::from([("claude".into(), false)]),
+            ),
+            (
+                "mac".into(),
+                std::collections::HashMap::from([("claude".into(), true)]),
+            ),
+        ]);
+        let host_place = |name: &str| ProjectPlace {
+            place: name.into(),
+            kind: Some(vendetta_app_wire::PlaceKind::Host),
+            on: None,
+            os: "linux".into(),
+            tags: Vec::new(),
+            checkout: Some("/w/shop".into()),
+            clonable: true,
+            refused: None,
+            reason: None,
+        };
+        let sandbox_place = ProjectPlace {
+            place: "shop".into(),
+            kind: Some(vendetta_app_wire::PlaceKind::Sandbox),
+            on: None,
+            os: "linux".into(),
+            tags: Vec::new(),
+            checkout: Some("/w/shop".into()),
+            clonable: false,
+            refused: None,
+            reason: None,
+        };
+        let project = |places: Vec<ProjectPlace>, default_place: &str| LaunchProject {
+            name: "shop".into(),
+            record: Some("p1".into()),
+            default_place: default_place.into(),
+            places,
+            ..LaunchProject::default()
+        };
+        let create = |form: &KitNewAgent| -> Value { serde_json::from_str(&form.create).unwrap() };
+
+        // Offered for Claude on host (default Regular): always sends placement: "tmux".
+        let p = project(
+            vec![host_place("host"), host_place("mac"), sandbox_place.clone()],
+            "host",
+        );
+        let base = NewAgentAsk {
+            project: Some(p.clone()),
+            place: Some("host".into()),
+            provider: "claude".into(),
+            ..NewAgentAsk::default()
+        };
+        let form = new_agent(&base, Some(&fixture.options), &fixture.harnesses);
+        assert_eq!(
+            form.headless,
+            Some(KitHeadless {
+                headless: false,
+                note: REGULAR_NOTE.into(),
+            })
+        );
+        assert_eq!(create(&form)["placement"], "tmux");
+
+        // Switching to Headless sends placement: "headless".
+        let form = new_agent(
+            &NewAgentAsk {
+                headless: Some(true),
+                ..base.clone()
+            },
+            Some(&fixture.options),
+            &fixture.harnesses,
+        );
+        assert_eq!(
+            form.headless,
+            Some(KitHeadless {
+                headless: true,
+                note: HEADLESS_NOTE.into(),
+            })
+        );
+        assert_eq!(create(&form)["placement"], "headless");
+
+        // On mac (default Headless): initial pick is Headless and sends placement: "headless".
+        let on_mac = NewAgentAsk {
+            place: Some("mac".into()),
+            ..base.clone()
+        };
+        let form = new_agent(&on_mac, Some(&fixture.options), &fixture.harnesses);
+        assert_eq!(
+            form.headless,
+            Some(KitHeadless {
+                headless: true,
+                note: HEADLESS_NOTE.into(),
+            })
+        );
+        assert_eq!(create(&form)["placement"], "headless");
+
+        // Changing mac's pick to Regular sends placement: "tmux".
+        let form = new_agent(
+            &NewAgentAsk {
+                headless: Some(false),
+                ..on_mac
+            },
+            Some(&fixture.options),
+            &fixture.harnesses,
+        );
+        assert_eq!(
+            form.headless,
+            Some(KitHeadless {
+                headless: false,
+                note: REGULAR_NOTE.into(),
+            })
+        );
+        assert_eq!(create(&form)["placement"], "tmux");
+
+        // Managers also get the choice, without touching their team model/effort.
+        let manager_form = new_agent(
+            &NewAgentAsk {
+                manager: true,
+                headless: Some(true),
+                team: KitLaunchPick {
+                    model: Some("opus".into()),
+                    effort: Some("high".into()),
+                },
+                ..base.clone()
+            },
+            Some(&fixture.options),
+            &fixture.harnesses,
+        );
+        assert_eq!(
+            manager_form.headless,
+            Some(KitHeadless {
+                headless: true,
+                note: HEADLESS_NOTE.into(),
+            })
+        );
+        let manager_create = create(&manager_form);
+        assert_eq!(manager_create["placement"], "headless");
+        assert_eq!(
+            manager_create["team"],
+            json!({"claude": {"model": "opus", "effort": "high"}})
+        );
+
+        // Not offered with no project yet, for Codex, Master, sandbox, or older worker.
+        for (label, ask) in [
+            (
+                "no project",
+                NewAgentAsk {
+                    project: None,
+                    place: None,
+                    headless: Some(true),
+                    ..base.clone()
+                },
+            ),
+            (
+                "codex",
+                NewAgentAsk {
+                    provider: "codex".into(),
+                    headless: Some(true),
+                    ..base.clone()
+                },
+            ),
+            (
+                "master",
+                NewAgentAsk {
+                    master: true,
+                    headless: Some(true),
+                    ..base.clone()
+                },
+            ),
+            (
+                "sandbox",
+                NewAgentAsk {
+                    place: Some("shop".into()),
+                    headless: Some(true),
+                    ..base.clone()
+                },
+            ),
+            (
+                "old worker",
+                NewAgentAsk {
+                    project: Some(project(vec![host_place("oldbox")], "oldbox")),
+                    place: Some("oldbox".into()),
+                    headless: Some(true),
+                    ..base.clone()
+                },
+            ),
+        ] {
+            let form = new_agent(&ask, Some(&fixture.options), &fixture.harnesses);
+            assert_eq!(form.headless, None, "{label}");
+            assert!(create(&form).get("placement").is_none(), "{label}");
+        }
+
+        // Auto when eligible hosts have mixed defaults (host: false, mac: true): offered with Regular default.
+        let auto_mixed = project(
+            vec![
+                ProjectPlace::auto(false),
+                host_place("host"),
+                host_place("mac"),
+            ],
+            AUTO,
+        );
+        let ask_auto = NewAgentAsk {
+            project: Some(auto_mixed),
+            place: Some(AUTO.into()),
+            ..base.clone()
+        };
+        let form = new_agent(&ask_auto, Some(&fixture.options), &fixture.harnesses);
+        assert_eq!(
+            form.headless,
+            Some(KitHeadless {
+                headless: false,
+                note: REGULAR_NOTE.into(),
+            })
+        );
+        assert_eq!(create(&form)["placement"], "tmux");
+        let form = new_agent(
+            &NewAgentAsk {
+                headless: Some(true),
+                ..ask_auto
+            },
+            Some(&fixture.options),
+            &fixture.harnesses,
+        );
+        assert_eq!(create(&form)["placement"], "headless");
+
+        // Auto when every eligible host defaults to headless: initial pick is Headless.
+        let mut all_headless_options = fixture.options.clone();
+        all_headless_options
+            .headless
+            .get_mut("host")
+            .unwrap()
+            .insert("claude".into(), true);
+        let form = new_agent(
+            &NewAgentAsk {
+                project: Some(project(
+                    vec![
+                        ProjectPlace::auto(false),
+                        host_place("host"),
+                        host_place("mac"),
+                    ],
+                    AUTO,
+                )),
+                place: Some(AUTO.into()),
+                ..base.clone()
+            },
+            Some(&all_headless_options),
+            &fixture.harnesses,
+        );
+        assert_eq!(
+            form.headless,
+            Some(KitHeadless {
+                headless: true,
+                note: HEADLESS_NOTE.into(),
+            })
+        );
+        assert_eq!(create(&form)["placement"], "headless");
+
+        // Auto when an eligible place is a sandbox: not offered.
+        let auto_with_sandbox = project(
+            vec![
+                ProjectPlace::auto(false),
+                host_place("host"),
+                host_place("mac"),
+                sandbox_place.clone(),
+            ],
+            AUTO,
+        );
+        let form = new_agent(
+            &NewAgentAsk {
+                project: Some(auto_with_sandbox),
+                place: Some(AUTO.into()),
+                headless: Some(true),
+                ..base.clone()
+            },
+            Some(&fixture.options),
+            &fixture.harnesses,
+        );
+        assert_eq!(form.headless, None);
+        assert!(create(&form).get("placement").is_none());
+
+        // Auto when an older worker is among the candidates: not offered.
+        let auto_old = project(
+            vec![
+                ProjectPlace::auto(false),
+                host_place("host"),
+                host_place("oldbox"),
+            ],
+            AUTO,
+        );
+        let form = new_agent(
+            &NewAgentAsk {
+                project: Some(auto_old),
+                place: Some(AUTO.into()),
+                headless: Some(true),
+                ..base.clone()
+            },
+            Some(&fixture.options),
+            &fixture.harnesses,
+        );
+        assert_eq!(form.headless, None);
+        assert!(create(&form).get("placement").is_none());
+
+        // Own computer named by its worker name ("desk") matches "host" in options.headless.
+        let named_own = project(vec![host_place("desk")], "desk");
+        let form = new_agent(
+            &NewAgentAsk {
+                project: Some(named_own),
+                place: Some("desk".into()),
+                own: Some("desk".into()),
+                ..base
+            },
+            Some(&fixture.options),
+            &fixture.harnesses,
+        );
+        assert_eq!(
+            form.headless,
+            Some(KitHeadless {
+                headless: false,
+                note: REGULAR_NOTE.into(),
+            })
+        );
+        assert_eq!(create(&form)["placement"], "tmux");
     }
 }

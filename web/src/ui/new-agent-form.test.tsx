@@ -313,3 +313,66 @@ test("a manager starts in one's own projects only, and a shared project says so"
   await user.click(button(/^Project: /));
   expect(row(/^recipes.*A manager starts in your own projects only/)).toBeDisabled();
 });
+
+test("Regular and Headless show for a supporting harness and computer, always send placement in the request, and reset on project or host change", async () => {
+  const { user, store, create } = await world(
+    record("shop", "vm", host("vm"), host("lab"), box("vm/shop", "vm")),
+    record("other", "lab", host("lab")),
+  );
+  // Let startAgent build and send the real agents/create payload.
+  create.mockRestore();
+  const call = vi.spyOn(store, "call").mockResolvedValue({ kind: "failed", message: "Not now" });
+  const payload = () => call.mock.calls.filter(([kind, action]) => kind === "agents" && action === "create").at(-1)?.[2] as Record<string, unknown>;
+  await newAgent(user);
+  await pickProject(user, "shop");
+  const control = () => within(form().getByTestId("new-agent-headless"));
+  expect(control().getByRole("radio", { name: "Regular" })).toBeChecked();
+  expect(control().getByText("Runs in a terminal you can open.")).toBeInTheDocument();
+
+  // Default Regular still sends placement: "tmux" in the outgoing create request.
+  await user.type(form().getByRole("textbox", { name: "First message" }), "Go");
+  await user.click(button("Start the agent in shop"));
+  await waitFor(() => expect(payload()).toMatchObject({ project_id: "shop", place: "vm", placement: "tmux" }));
+
+  // Switch to Headless: note updates and outgoing create sends placement: "headless".
+  await user.click(control().getByRole("radio", { name: "Headless" }));
+  expect(control().getByText("Runs without a terminal. Lighter, and all in the apps.")).toBeInTheDocument();
+  await user.click(button("Start the agent in shop"));
+  await waitFor(() => expect(payload()).toMatchObject({ project_id: "shop", place: "vm", placement: "headless" }));
+
+  // Switching to another project resets the pick to that project's computer default (lab = Headless).
+  await pickProject(user, "other");
+  expect(control().getByRole("radio", { name: "Headless" })).toBeChecked();
+  // Switching back to shop (vm = Regular) resets to Regular even after picking Regular on other.
+  await user.click(control().getByRole("radio", { name: "Regular" }));
+  await pickProject(user, "shop");
+  expect(control().getByRole("radio", { name: "Regular" })).toBeChecked();
+
+  // On lab (default Headless): switching host resets the pick to Headless; picking Regular sends "tmux".
+  await pickHost(user, "shop", /^lab/);
+  expect(control().getByRole("radio", { name: "Headless" })).toBeChecked();
+  await user.click(control().getByRole("radio", { name: "Regular" }));
+  await user.click(button("Start the agent in shop"));
+  await waitFor(() => expect(payload()).toMatchObject({ project_id: "shop", place: "lab", placement: "tmux" }));
+
+  // Hidden for Codex and sandbox; shown for managers too, sending placement alongside manager: true.
+  await pickHost(user, "shop", /^vm/);
+  expect(form().getByTestId("new-agent-headless")).toBeInTheDocument();
+  await user.click(button(/^Harness: /));
+  await user.click(await screen.findByRole("menuitemradio", { name: "Codex" }));
+  expect(form().queryByTestId("new-agent-headless")).toBeNull();
+  await user.click(button(/^Harness: /));
+  await user.click(await screen.findByRole("menuitemradio", { name: "Claude" }));
+  expect(form().getByTestId("new-agent-headless")).toBeInTheDocument();
+  await pickHost(user, "shop", /^shop/);
+  expect(form().queryByTestId("new-agent-headless")).toBeNull();
+  await pickHost(user, "shop", /^vm/);
+  expect(form().getByTestId("new-agent-headless")).toBeInTheDocument();
+  await user.click(button("Type: Agent"));
+  await user.click(await screen.findByRole("menuitemradio", { name: /^Manager/ }));
+  expect(form().getByTestId("new-agent-headless")).toBeInTheDocument();
+  await user.click(control().getByRole("radio", { name: "Headless" }));
+  await user.click(button("Start the manager in shop"));
+  await waitFor(() => expect(payload()).toMatchObject({ project_id: "shop", place: "vm", manager: true, placement: "headless" }));
+  expect(payload()).not.toHaveProperty("team");
+});

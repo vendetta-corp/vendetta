@@ -17,6 +17,7 @@ impl Dialog {
             team_model: String::new(),
             team_effort: 0,
             login: None,
+            headless: None,
             field: 0,
             reviewed: None,
             dispatched: false,
@@ -92,6 +93,7 @@ impl Dialog {
         } else {
             ""
         };
+        let headless = self.form().headless.is_some_and(|c| c.headless);
         if self.manager {
             let members = match self.members.len() {
                 0 => String::new(),
@@ -101,8 +103,14 @@ impl Dialog {
             let brief =
                 "then sends it its brief: the manager instructions, its team, and your request";
             return match place {
+                Some(place) if headless => format!(
+                    "Starts {provider} headless in {place} as a manager{members}{shown}, {brief}. {confirm} confirms."
+                ),
                 Some(place) => format!(
                     "Starts {provider} in {place} as a manager{members}{shown}, {brief}. {confirm} confirms."
+                ),
+                None if headless => format!(
+                    "Starts {provider} headless (without a terminal) as a manager{members}, {brief}. {confirm} confirms."
                 ),
                 None => format!(
                     "Starts {provider} in the project's Agents window as a manager{members}, {brief}. {confirm} confirms."
@@ -115,8 +123,16 @@ impl Dialog {
             ""
         };
         match place {
+            Some(place) if headless => {
+                format!("Starts {provider} headless in {place}{shown}{first}. {confirm} confirms.")
+            }
             Some(place) => {
                 format!("Starts {provider} in {place}{shown}{first}. {confirm} confirms.")
+            }
+            None if headless => {
+                format!(
+                    "Starts {provider} headless (without a terminal){first}. {confirm} confirms."
+                )
             }
             None => format!(
                 "Starts {provider} in {}{first}. {confirm} confirms.",
@@ -330,6 +346,7 @@ impl Dialog {
                 self.sandboxes.pop();
             }
         }
+        self.headless = None;
         self.settle();
     }
 
@@ -460,6 +477,7 @@ impl Dialog {
             pick: pick(&self.model, self.effort),
             team: pick(&self.team_model, self.team_effort),
             manager: self.asks_team(),
+            headless: (!self.window).then_some(self.headless).flatten(),
             keep,
             ..NewAgentAsk::default()
         })
@@ -838,7 +856,16 @@ impl Dialog {
             .collect();
         let next = cycled_provider(offered, &self.provider, backwards);
         self.picked.clone_from(&next);
+        self.headless = None;
         self.take(&next, true);
+    }
+
+    /// Toggles between Regular and Headless.
+    pub(super) fn toggle_headless(&mut self) {
+        let Some(choice) = self.form().headless else {
+            return;
+        };
+        self.headless = Some(!choice.headless);
     }
 
     /// Whether the dialog asks for a new manager's team model and effort.
@@ -883,6 +910,9 @@ impl Dialog {
         inputs.extend([Input::Folder, Input::Profile, Input::Model]);
         if !self.efforts().is_empty() {
             inputs.push(Input::Effort);
+        }
+        if !self.window && self.form().headless.is_some() {
+            inputs.push(Input::Headless);
         }
         if self.members.is_empty() {
             inputs.push(Input::Type);

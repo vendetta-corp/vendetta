@@ -4,7 +4,6 @@ use crate::terminal::Terminals;
 use crate::{
     dialog,
     keys::{Action, Keys},
-    terminal::LaunchReceipt,
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
@@ -33,10 +32,18 @@ pub struct Member {
     pub name: String,
 }
 
+/// Where a finished launch landed: a tmux pane, or a headless process by its
+/// `process_key`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchedTarget {
+    Pane(crate::terminal::TerminalRef),
+    Process(String),
+}
+
 /// What a dispatched launch returned: where it started, and what went wrong
 /// after it started, such as a manager that did not take its brief.
 pub(crate) struct Launched {
-    receipt: Option<LaunchReceipt>,
+    target: Option<LaunchedTarget>,
     warning: Option<String>,
     /// The other computer it started on, by name: no pane of its is here.
     on: Option<String>,
@@ -66,7 +73,7 @@ fn launched(
         });
     if value["placement"] == "terminal" {
         return Ok(Launched {
-            receipt: None,
+            target: None,
             warning,
             on: None,
         });
@@ -74,7 +81,7 @@ fn launched(
     // In another person's sandbox: nothing here opens it; it is listed once it starts.
     if value["shared"].is_object() {
         return Ok(Launched {
-            receipt: None,
+            target: None,
             warning: Some(
                 "It started in its sharer's sandbox; it is listed here once it runs, and the apps open its chat."
                     .into(),
@@ -89,17 +96,12 @@ fn launched(
         // It started; only opening it failed, which is said, never a reason to launch again.
         return Ok(match open_sandbox(key) {
             Ok(opened) => Launched {
-                receipt: Some(LaunchReceipt {
-                    target: opened.target,
-                    server_key: opened.server,
-                    launch_token: None,
-                    process: None,
-                }),
+                target: Some(LaunchedTarget::Pane(opened)),
                 warning,
                 on: None,
             },
             Err(error) => Launched {
-                receipt: None,
+                target: None,
                 warning: Some(format!(
                     "It started in its sandbox, which could not be opened: {}",
                     crate::sandboxes_ui::refusal(&format!("{error:#}"))
@@ -112,24 +114,29 @@ fn launched(
     if vendetta_protocol::worker_identity(key).is_some() {
         let place = value["place"].as_str().unwrap_or("another computer");
         return Ok(Launched {
-            receipt: None,
+            target: None,
             warning,
             on: Some(place.split('/').next().unwrap_or(place).to_owned()),
         });
     }
-    let field = |name: &str, missing: &str| {
-        value[name]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| anyhow::anyhow!("{missing}"))
-    };
+    let target = value["target"].as_str().unwrap_or_default();
+    if target.is_empty() || value["placement"] == "headless" || value["headless"] == true {
+        anyhow::ensure!(!key.is_empty(), "Launch receipt has no process_key");
+        return Ok(Launched {
+            target: Some(LaunchedTarget::Process(key.to_owned())),
+            warning,
+            on: None,
+        });
+    }
+    let server_key = value["server_key"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("Launch receipt has no physical server"))?;
     Ok(Launched {
-        receipt: Some(LaunchReceipt {
-            target: field("target", "Launch receipt has no exact target")?,
-            server_key: field("server_key", "Launch receipt has no physical server")?,
-            launch_token: value["launch_token"].as_str().map(str::to_owned),
-            process: None,
-        }),
+        target: Some(LaunchedTarget::Pane(crate::terminal::TerminalRef::new(
+            server_key,
+            target.to_owned(),
+        ))),
         warning,
         on: None,
     })
@@ -152,6 +159,8 @@ enum Input {
     TeamEffort,
     /// The login it runs on.
     Login,
+    /// Regular (in a terminal) or Headless (without one).
+    Headless,
     Request,
 }
 
@@ -258,6 +267,9 @@ pub struct Dialog {
     team_effort: usize,
     /// The login picked; `None` is the default on the place.
     login: Option<crate::launch_options::Pick>,
+    /// The owner's choice of headless (`Some(true)` = Headless, `Some(false)` = Regular);
+    /// `None` takes the computer's default.
+    headless: Option<bool>,
     field: usize,
     /// What the review shown starts, as `create_agent` takes it.
     reviewed: Option<serde_json::Value>,

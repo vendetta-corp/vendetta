@@ -463,7 +463,7 @@ function AgentCardBody({ agent, cardKey, lane, tree, answers, actions, focused, 
                   <MessageSquareText size={14} />
                 </button>
               )}
-              {live && reached && (
+              {live && reached && !live.headless && (
                 <button type="button" className="icon-button" onClick={() => store.inspect(live.id)} aria-label={`Terminal of ${agent.title}`} title="Terminal">
                   <SquareTerminal size={14} />
                 </button>

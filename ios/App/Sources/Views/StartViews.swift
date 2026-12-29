@@ -60,7 +60,7 @@ struct StartBar: View {
             }
             Spacer(minLength: 0)
             // The prompt it waits on is in its terminal: its read-only view, as View terminal opens it.
-            if view.phase == "needs_you" {
+            if view.phase == "needs_you", !topic.headless {
                 Button {
                     Haptics.select()
                     model.inspect(topic: topic.id)

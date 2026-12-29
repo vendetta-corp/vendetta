@@ -272,7 +272,7 @@ struct App {
     session_dialog: Option<crate::session_ui::Dialog>,
     /// The selected project's editor: its name, colour, and default place.
     project_dialog: Option<crate::project_ui::Dialog>,
-    launched_target: Option<TerminalRef>,
+    launched_target: Option<crate::launch_ui::LaunchedTarget>,
     // The project the chooser was opened from keeps its header even without agents.
     origin_project: Option<String>,
     server: String,

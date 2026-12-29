@@ -333,6 +333,7 @@ fn topic(t: &Topic) -> Value {
     set("backgroundSinceMs", json!(t.background_since_ms));
     set("turnStartedMs", json!(t.turn_started_ms));
     set("permissionMode", json!(t.permission_mode));
+    set("headless", json!(t.headless));
     set("choiceMs", json!(t.choice_ms));
     set("compactingMs", json!(t.compacting_ms));
     set("stoppingMs", json!(t.stopping_ms));

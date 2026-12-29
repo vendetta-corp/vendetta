@@ -30,7 +30,7 @@ export const MANAGER_TIMEOUT = 210;
 const unnotified = (value: Record<string, unknown>): string | undefined => (value.notified === false ? (str(value.notice_error) ?? "it did not take the message") : undefined);
 
 /** A new agent as the form gives it. */
-type NewAgentArgs = { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; login?: Login; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string; opens?: () => boolean };
+type NewAgentArgs = { project?: string; cwd?: string; project_id?: string; place?: string; placement?: "headless" | "tmux" | "terminal"; provider?: string; model?: string; effort?: string; login?: Login; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string; opens?: () => boolean };
 
 export class AgentsSlice {
   /** The toast after an `agents` action, in the kit's words (`agent_toasts`). */
@@ -232,6 +232,7 @@ export class AgentsSlice {
     // A project record by its id, on the place the form shows.
     if (args.project_id) payload.project_id = args.project_id;
     if (args.place) payload.place = args.place;
+    if (args.placement) payload.placement = args.placement;
     if (args.manager) {
       payload.manager = true;
       if (args.members?.length) payload.members = args.members;

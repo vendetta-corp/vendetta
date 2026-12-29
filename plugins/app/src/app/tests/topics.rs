@@ -530,6 +530,7 @@ fn the_workers_state_shows_at_once_and_only_changes_reemit() {
                             permission_mode: None,
                             choice_ms: None,
                             compacting_ms: None,
+                            headless: false,
                         },
                     )
                 })
@@ -586,6 +587,7 @@ fn a_stopped_chat_reads_exited_until_another_process_runs_its_conversation() {
             permission_mode: None,
             choice_ms: None,
             compacting_ms: None,
+            headless: false,
         };
         state.set_live_states(
             &process
@@ -648,6 +650,7 @@ fn a_chat_says_since_when_its_agent_compacts() {
             permission_mode: None,
             choice_ms: None,
             compacting_ms,
+            headless: false,
         };
         state.set_live_states(&[(key.to_owned(), live)].into());
         let events = state.events_after(&epoch, seq).unwrap();
@@ -695,6 +698,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         permission_mode: None,
         choice_ms: None,
         compacting_ms: None,
+        headless: false,
     };
     emitted(&mut state, idle);
     // Running before the router's bindings bring the turn start: the
@@ -705,6 +709,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         permission_mode: None,
         choice_ms: None,
         compacting_ms: None,
+        headless: false,
     };
     let topics = emitted(&mut state, running.clone());
     assert_eq!(topics.len(), 1);
@@ -718,6 +723,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
             permission_mode: None,
             choice_ms: None,
             compacting_ms: None,
+            headless: false,
             ..running
         },
     );
@@ -742,6 +748,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         permission_mode: None,
         choice_ms: Some(3_000),
         compacting_ms: None,
+        headless: false,
     };
     let topics = emitted(&mut state, switched.clone());
     assert_eq!(topics[0]["choice_ms"], 3_000);
@@ -760,6 +767,14 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         },
     );
     assert_eq!(topics[0]["permission_mode"], "plan");
+    let topics = emitted(
+        &mut state,
+        crate::app::Live {
+            headless: true,
+            ..again
+        },
+    );
+    assert_eq!(topics[0]["headless"], true);
 }
 
 /// A chat the router opens for an agent a manager started shows under that

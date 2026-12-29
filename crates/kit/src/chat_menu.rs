@@ -80,6 +80,8 @@ pub struct Chat {
     pub delete_waits: bool,
     /// Its computer is deleting it.
     pub delete_sent: bool,
+    /// Its agent runs without a terminal.
+    pub headless: bool,
 }
 
 impl Chat {
@@ -111,6 +113,7 @@ impl Chat {
             update: topic.stale_build.is_some(),
             delete_waits: deletion == Some(DeletionState::Waits),
             delete_sent: deletion == Some(DeletionState::Sent),
+            headless: topic.headless,
         }
     }
 }
@@ -291,7 +294,10 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
     let mute = if topic.muted { "unmute" } else { "mute" };
     let declared = topic.declared;
     if !manages {
-        rest.extend([mute, "usage", "terminal"]);
+        rest.extend([mute, "usage"]);
+        if !topic.headless {
+            rest.push("terminal");
+        }
         if c.voice_mode && hears {
             rest.push("voiceMode");
         }
@@ -313,7 +319,10 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
                 });
             }
         }
-        rest.extend(["usage", "terminal"]);
+        rest.push("usage");
+        if !topic.headless {
+            rest.push("terminal");
+        }
         if c.voice_mode && hears {
             rest.push("voiceMode");
         }
@@ -468,7 +477,7 @@ pub fn bar_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
     if c.voice_mode && drives && !topic.over && !away {
         reads.push("voiceMode");
     }
-    if agent && !away {
+    if agent && !away && !topic.headless {
         reads.push("terminal");
     }
     reads.extend(["photos", "refresh", "search"]);
@@ -680,6 +689,40 @@ mod tests {
             "{} cases differ:\n{}",
             wrong.len(),
             wrong.join("\n")
+        );
+    }
+
+    #[test]
+    fn headless_chat_omits_view_terminal_from_menus() {
+        let regular = Chat::default();
+        let headless = Chat {
+            headless: true,
+            ..Chat::default()
+        };
+        let c = Context::default();
+        assert!(
+            actions(&regular, &c)
+                .iter()
+                .flatten()
+                .any(|a| *a == "terminal")
+        );
+        assert!(
+            !actions(&headless, &c)
+                .iter()
+                .flatten()
+                .any(|a| *a == "terminal")
+        );
+        assert!(
+            bar_actions(&regular, &c)
+                .iter()
+                .flatten()
+                .any(|a| *a == "terminal")
+        );
+        assert!(
+            !bar_actions(&headless, &c)
+                .iter()
+                .flatten()
+                .any(|a| *a == "terminal")
         );
     }
 }

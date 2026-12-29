@@ -183,17 +183,28 @@ impl App {
                 .style(Style::default().fg(BLUE)),
                 pieces[0],
             );
-            frame.render_widget(
-                Paragraph::new(clean(&format!(
+            let body = if agent.headless {
+                format!(
+                    "Headless · {} · pid {}\n{} {}",
+                    agent.provider,
+                    agent.pid,
+                    self.teams.shown(agent).label(),
+                    agent.detail,
+                )
+            } else {
+                format!(
                     "Runs outside tmux · {} · pid {}\n{} {}\n\n{} switches to its terminal window on Hyprland.",
                     agent.provider,
                     agent.pid,
                     self.teams.shown(agent).label(),
                     agent.detail,
                     self.config.keys.label(Action::Confirm)
-                )))
-                .wrap(ratatui::widgets::Wrap { trim: false })
-                .style(Style::default().fg(MUTED)),
+                )
+            };
+            frame.render_widget(
+                Paragraph::new(clean(&body))
+                    .wrap(ratatui::widgets::Wrap { trim: false })
+                    .style(Style::default().fg(MUTED)),
                 pieces[1],
             );
         }

@@ -421,6 +421,26 @@ impl App {
         true
     }
 
+    /// Expand an unplaced agent's project and select its row.
+    pub(in crate::ui) fn reveal_unplaced(&mut self, index: usize) -> bool {
+        let Some(agent) = self.unplaced.get(index) else {
+            return false;
+        };
+        let project = self.unplaced_project(agent);
+        self.expanded.insert(project, true);
+        self.rebuild();
+        let Some(row) = self
+            .rows
+            .iter()
+            .position(|row| row.hostless() == Some(index))
+        else {
+            return false;
+        };
+        self.selected = row;
+        self.keep_visible();
+        true
+    }
+
     /// Scrolls the open help or confirmation `lines` down or up, within its text.
     pub(in crate::ui) fn scroll_help(&mut self, down: bool, lines: u16) {
         self.help_scroll = if down {

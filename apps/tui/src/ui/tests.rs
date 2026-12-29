@@ -5025,15 +5025,24 @@ fn a_sandbox_conversation_resumes_into_its_attach_pane_never_the_receipts_place(
         Some("vendetta:machine:v1/7:project/5:inner")
     );
     assert_eq!(
-        (opened.server.as_str(), opened.target.as_str()),
-        ("host,1", "$1:@2.%3")
+        opened,
+        crate::launch_ui::LaunchedTarget::Pane(TerminalRef::new(
+            "host,1".into(),
+            "$1:@2.%3".into(),
+        ))
     );
     let host = restored(
         &resumed(serde_json::json!({"server_key": "host,1", "target": "$1:@1.%1"})),
         |_| panic!("a host conversation never opens through a sandbox"),
     )
     .unwrap();
-    assert_eq!(host.target, "$1:@1.%1");
+    assert_eq!(
+        host,
+        crate::launch_ui::LaunchedTarget::Pane(TerminalRef::new(
+            "host,1".into(),
+            "$1:@1.%1".into(),
+        ))
+    );
 
     // Resumed but not listed yet: the host attach pane its receipt names.
     let unlisted = resumed(serde_json::json!({
@@ -5041,12 +5050,27 @@ fn a_sandbox_conversation_resumes_into_its_attach_pane_never_the_receipts_place(
         "process_key": null, "server_key": "host,1", "target": "$1:@2.%41",
     }));
     let opened = restored(&unlisted, |_| panic!("no key to focus")).unwrap();
-    assert_eq!(opened.target, "$1:@2.%41");
+    assert_eq!(
+        opened,
+        crate::launch_ui::LaunchedTarget::Pane(TerminalRef::new(
+            "host,1".into(),
+            "$1:@2.%41".into(),
+        ))
+    );
     let detached = resumed(serde_json::json!({
         "sandbox": {"name": "project"}, "process_key": null,
         "server_key": "", "target": "",
     }));
     assert!(restored(&detached, |_| panic!("no key to focus")).is_err());
+
+    // A headless conversation resumes without a target and is revealed by process_key.
+    let headless = resumed(serde_json::json!({
+        "server_key": "", "target": "", "process_key": "boot:claude:77:1",
+    }));
+    assert_eq!(
+        restored(&headless, |_| panic!("headless never opens a sandbox")).unwrap(),
+        crate::launch_ui::LaunchedTarget::Process("boot:claude:77:1".into())
+    );
 }
 
 fn resumed(receipt: serde_json::Value) -> vendetta_protocol::rpc::launch::Resumed {
@@ -6597,6 +6621,101 @@ fn the_selection_follows_a_member_whose_team_is_dissolved_and_back() {
         "{}",
         app.rows[app.selected].label
     );
+}
+
+#[test]
+fn headless_launch_is_revealed_by_process_key_and_shows_headless_details() {
+    let mut app = App::new(Config::default());
+    app.icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    app.panes = panes();
+    app.rebuild();
+    app.launched_target = Some(crate::launch_ui::LaunchedTarget::Process(
+        "boot:claude:42:1".into(),
+    ));
+    // Not listed yet: target stays pending.
+    app.reveal_launched();
+    assert!(app.launched_target.is_some());
+
+    // Listed as a headless agent in unplaced: selected and expanded by process_key.
+    app.unplaced.push(vendetta_protocol::agent::Agent {
+        provider: "claude".parse().unwrap(),
+        title: "Quiet worker".into(),
+        pid: 42,
+        session_id: "s42".into(),
+        state: State::Idle,
+        question_pending: false,
+        detail: "ready".into(),
+        updated_ms: 1,
+        source: "hook".into(),
+        cwd: "/tmp/shop".into(),
+        bridge_stale_ms: None,
+        limit_resets_ms: None,
+        auth_failed: None,
+        background: None,
+        turn_started_ms: None,
+        permission_mode: None,
+        choice_ms: None,
+        compacting_ms: None,
+        headless: true,
+    });
+    app.teams = Teams::listed(
+        &[serde_json::json!({
+            "provider": "claude",
+            "pid": 42,
+            "title": "Quiet worker",
+            "process_key": "boot:claude:42:1",
+            "conversation_key": "conv:s42",
+            "headless": true,
+        })],
+        &[],
+    );
+    app.rebuild();
+    app.reveal_launched();
+    assert!(app.launched_target.is_none());
+    assert_eq!(app.selected_hostless().map(|a| a.pid), Some(42));
+    assert!(
+        app.chat_only()
+            .is_some_and(|why| why.contains("Headless") && !why.contains("outside tmux"))
+    );
+    let screen = rendered(&mut app, 160, 30);
+    assert!(
+        screen.contains("Headless · pid 42; no terminal to open."),
+        "{screen}"
+    );
+    assert!(!screen.contains("Hyprland"), "{screen}");
+    assert!(!screen.contains("Runs outside tmux"), "{screen}");
+
+    // Enter on a headless agent opens its chat panel rather than refusing or focusing a window.
+    let terminals = crate::terminal::tests::terminals(std::path::PathBuf::new());
+    assert!(app.open_selected(&terminals).is_none());
+    assert!(app.error.is_empty(), "{}", app.error);
+    assert!(app.chat_panel_shown());
+
+    // History's live_unplaced recognizes a headless entry (non-empty server "headless", empty pane).
+    let entry = vendetta_protocol::history::Entry {
+        project: "shop".into(),
+        cwd: "/tmp/shop".into(),
+        boot: "boot".into(),
+        server: "headless".into(),
+        managed: true,
+        pane: String::new(),
+        tmux_session: String::new(),
+        provider: "claude".into(),
+        pid: 42,
+        process_start: "1".into(),
+        session_id: "s42".into(),
+        session_file: String::new(),
+        session_profile_id: None,
+        exited: false,
+        state: State::Idle,
+        activity: None,
+        detail: String::new(),
+        updated_ms: 1,
+        title: "Quiet worker".into(),
+        tab: String::new(),
+        background: Vec::new(),
+    };
+    assert!(live_unplaced(&entry));
 }
 
 #[test]

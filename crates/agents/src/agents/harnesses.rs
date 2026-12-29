@@ -823,11 +823,29 @@ pub fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
             (!differ.is_empty()).then_some((project, differ))
         })
         .collect();
+    let host_headless: BTreeMap<String, bool> = registry::launchable()
+        .filter_map(|registered| {
+            let provider = registered.plugin.id();
+            if !registered.capabilities.headless || !resolves(provider) {
+                return None;
+            }
+            let harness = settings.harness(provider).ok()?;
+            Some((provider.to_string(), harness.headless))
+        })
+        .collect();
+    let mut headless = BTreeMap::new();
+    if !host_headless.is_empty() {
+        headless.insert(
+            vendetta_protocol::rpc::projects::HOST.to_owned(),
+            host_headless,
+        );
+    }
     Ok(LaunchChoices {
         project_teams,
         default_provider: settings.default_provider()?.as_str().to_owned(),
         ephemeral_after_ms: crate::agents::auto_delete::ephemeral_after_ms(),
         providers,
+        headless,
         ..LaunchChoices::default()
     })
 }
