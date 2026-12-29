@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-use vendetta_harness::native::keep_lock;
+use vendetta_harness::native::{clear_kept, keep_lock};
 
 /// The longest line read, pictures in a tool's result included; a longer one is passed over.
 const LINE_LIMIT: usize = 64 * 1024 * 1024;
@@ -34,6 +34,8 @@ pub(super) struct Pipes {
     skipping: bool,
     /// What Claude has not taken yet: the rest of a line, and whole ones after it.
     unsent: Vec<u8>,
+    /// What it took last ended within a line.
+    mid_line: bool,
     /// While this is held, no other keeper has them.
     _lock: File,
 }
@@ -85,6 +87,7 @@ impl Pipes {
             line: Vec::new(),
             skipping: false,
             unsent: Vec::new(),
+            mid_line: false,
             _lock: lock,
         })
     }
@@ -96,7 +99,7 @@ impl Pipes {
 
     /// Whether a keeper that ends now may leave half a line to Claude.
     pub(super) fn may_break(&self) -> bool {
-        self.unsent.len() > WHOLE
+        self.mid_line || self.unsent.len() > WHOLE
     }
 
     /// Whether nothing is half read or half written, so that another keeper can go on.
@@ -154,7 +157,11 @@ impl Pipes {
     pub(super) fn flush(&mut self) -> Result<()> {
         while !self.unsent.is_empty() {
             match self.input.write(&self.unsent) {
-                Ok(written) => drop(self.unsent.drain(..written)),
+                Ok(written) => {
+                    if let Some(last) = self.unsent.drain(..written).next_back() {
+                        self.mid_line = last != b'\n';
+                    }
+                }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) => return Err(error.into()),
@@ -190,8 +197,41 @@ impl Pipes {
     }
 
     pub(super) fn remove(&self) {
-        for end in ["in", "out", "json", "lock"] {
-            let _ = std::fs::remove_file(self.paths[0].with_extension(end));
+        clear_kept(&self.paths[0]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_line_claude_has_in_part_may_break_until_its_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut pipes = Pipes::make(&folder.path().join("keep"), "one").unwrap();
+        let (mut input, _output) = pipes.ends().unwrap();
+        pipes.say(&json!("short")).unwrap();
+        assert!(!pipes.may_break(), "it goes whole or not at all");
+        pipes.flush().unwrap();
+        assert!(!pipes.may_break() && pipes.rests());
+        let mut taken = [0; 256];
+        assert_eq!(input.read(&mut taken).unwrap(), "\"short\"\n".len());
+        // Linux gives room by whole pages: into an empty pipe, the 3 bytes past them go last.
+        pipes.say(&json!("x".repeat(512 * 1024))).unwrap();
+        assert_eq!(pipes.unsent.len() % 4096, 3);
+        assert!(pipes.may_break());
+        pipes.flush().unwrap();
+        while pipes.unsent.len() > WHOLE {
+            assert!(input.read(&mut taken).unwrap() > 0);
+            pipes.flush().unwrap();
         }
+        // The rest is short, and still the end of a line Claude has in part.
+        assert!(!pipes.unsent.is_empty() && pipes.may_break());
+        while !pipes.unsent.is_empty() {
+            assert!(input.read(&mut taken).unwrap() > 0);
+            pipes.flush().unwrap();
+        }
+        assert!(!pipes.may_break() && pipes.rests());
     }
 }

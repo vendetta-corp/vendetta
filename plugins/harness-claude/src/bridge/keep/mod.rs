@@ -249,7 +249,10 @@ impl Keeper {
         let desk = &mut self.desk;
         self.work.settle(desk);
         let (running, open) = (desk.running, self.opening.is_some());
+        // One it has and has not begun starts a turn at any moment.
+        let goes_on = self.work.goes_on(desk) || self.turns.waits();
         let snapshot = desk.snapshot();
+        snapshot.goes_on = goes_on;
         snapshot.state = if !snapshot.approvals.is_empty() {
             State::Approval
         } else if open {

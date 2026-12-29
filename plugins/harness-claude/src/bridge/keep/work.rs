@@ -129,8 +129,7 @@ impl Work {
         self.ask_context(desk);
     }
 
-    /// Updates derived snapshot fields (`subagents`, `shown`, `goes_on`) from current state and
-    /// `Host::serving`.
+    /// Updates what the snapshot derives from the current state (`subagents`, `shown`).
     pub(super) fn settle(&mut self, desk: &mut Desk) {
         let open_ids: Vec<String> = desk
             .snapshot()
@@ -203,20 +202,18 @@ impl Work {
             Vec::new()
         };
 
-        let non_serving = self.tasks.iter().any(|task| {
-            !(task.kind == BackgroundKind::Shell
-                && desk
-                    .host
-                    .serving
-                    .get(&task.id)
-                    .is_some_and(|judge| judge.serving()))
-        });
-        let goes_on = self.rejoined_tasks || non_serving || self.wakeups > 0;
-
         let snapshot = desk.snapshot();
         snapshot.subagents = subagents;
         snapshot.shown = shown_tools;
-        snapshot.goes_on = goes_on;
+    }
+
+    /// Whether something runs on, a server alone left out, or wakes it.
+    pub(super) fn goes_on(&self, desk: &Desk) -> bool {
+        let serves = |task: &Background| {
+            task.kind == BackgroundKind::Shell
+                && (desk.host.serving.get(&task.id)).is_some_and(|judge| judge.serving())
+        };
+        self.rejoined_tasks || self.wakeups > 0 || self.tasks.iter().any(|task| !serves(task))
     }
 
     pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) {
