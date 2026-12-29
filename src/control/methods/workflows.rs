@@ -269,38 +269,30 @@ fn agent_instructions(control: &mut Control, name: &str, arguments: Value) -> Re
             let own = caller.is_some_and(|own| {
                 own["conversation_key"] == key.as_str() || own["process_key"] == key.as_str()
             });
-            let listing = control.call("list_agents", json!({}))?;
-            let entry = listing["agents"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|entry| {
-                    entry["conversation_key"] == key.as_str()
-                        || entry["process_key"] == key.as_str()
-                })
-                .cloned()
-                .with_context(|| format!("No listed agent {key}"))?;
-            let keeper = entry["headless"] == true
-                && control.peer.is_some_and(|peer| {
-                    let Some(pid) = entry["pid"].as_u64().and_then(|p| u32::try_from(p).ok())
-                    else {
-                        return false;
-                    };
-                    let Some(provider) = entry["provider"].as_str() else {
-                        return false;
-                    };
-                    let start = entry["process_key"]
-                        .as_str()
-                        .and_then(vendetta_protocol::process_identity)
-                        .map(|(_, _, _, start)| start)
-                        .unwrap_or_default();
-                    vendetta_agents::agents::native::verify_helper(provider, peer, pid, start)
-                        .is_ok()
-                });
+            let entry = control.known_agent(key);
+            let keeper = entry.as_ref().is_some_and(|entry| {
+                entry["headless"] == true
+                    && control.peer.is_some_and(|peer| {
+                        let Some(pid) = entry["pid"].as_u64().and_then(|p| u32::try_from(p).ok())
+                        else {
+                            return false;
+                        };
+                        let Some(provider) = entry["provider"].as_str() else {
+                            return false;
+                        };
+                        let start = entry["process_key"]
+                            .as_str()
+                            .and_then(vendetta_protocol::process_identity)
+                            .map(|(_, _, _, start)| start)
+                            .unwrap_or_default();
+                        vendetta_agents::agents::native::verify_helper(provider, peer, pid, start)
+                            .is_ok()
+                    })
+            });
             if !own && !keeper && !control.supervised_caller() {
                 control.require_owner(name)?;
             }
-            entry
+            entry.with_context(|| format!("No listed agent {key}"))?
         }
     };
     let key = entry["conversation_key"]

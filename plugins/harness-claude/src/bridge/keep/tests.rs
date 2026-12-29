@@ -2023,9 +2023,29 @@ fn drain_hooks(keeper: &mut Keeper) {
         if keeper.hooks.rests() {
             return;
         }
-        assert!(Instant::now() < deadline, "hook thread did not finish");
-        std::thread::sleep(Duration::from_millis(1));
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "hook thread did not finish");
+        let mut watched = libc::pollfd {
+            fd: keeper.hooks.wake_fd().unwrap(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one descriptor, open as long as `keeper.hooks`.
+        let ready = unsafe { libc::poll(&raw mut watched, 1, left.as_millis() as libc::c_int) };
+        assert_eq!(ready, 1, "hook thread did not finish");
     }
+}
+
+/// Waits until a check that nobody waits for any more has ended too, and drains it.
+fn hook_ended(keeper: &mut Keeper) {
+    let mut watched = libc::pollfd {
+        fd: keeper.hooks.wake_fd().unwrap(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one descriptor, open as long as `keeper.hooks`.
+    assert_eq!(unsafe { libc::poll(&raw mut watched, 1, 2_000) }, 1);
+    keeper.hooks.drain(&mut keeper.desk);
 }
 
 #[test]
@@ -2266,8 +2286,7 @@ fn hung_worker_does_not_block_keeper_and_cancel_drops_it() {
     keeper.heard(&json!({"type": "control_cancel_request", "request_id": "hung-1"}));
     assert!(keeper.hooks.rests());
     let _ = tx1.send(());
-    std::thread::sleep(Duration::from_millis(20));
-    keeper.hooks.drain(&mut keeper.desk);
+    hook_ended(&mut keeper);
     assert!(keeper.desk.out.is_empty());
 
     // A second check that times out (returns empty) answers {} once done.
@@ -2386,9 +2405,28 @@ fn user_prompt_submit_updates_workflows_once_clears_and_reapplies_after_compacti
     set_wf(None);
     assert!(fire_prompt(&mut keeper, "p2").iter().all(Option::is_none));
 
-    // 3. Changed text (multi-piece > 9,000 chars) arrives whole across u0..u7.
+    // 3. Changed text (multi-piece > 9,000 chars) arrives whole across u0..u7, though the prompt
+    // before was taken back while it was asked for.
     let updated = format!("UPDATED ROLE\n{}", "line of instructions\n".repeat(600));
     set_wf(Some(&updated));
+    for slot in 0..8 {
+        keeper.heard(&json!({
+            "type": "control_request",
+            "request_id": format!("p2b-u{slot}"),
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": format!("u{slot}"),
+                "input": {"hook_event_name": "UserPromptSubmit", "prompt_id": "p2b"}
+            }
+        }));
+    }
+    for slot in 0..8 {
+        keeper.heard(
+            &json!({"type": "control_cancel_request", "request_id": format!("p2b-u{slot}")}),
+        );
+    }
+    hook_ended(&mut keeper);
+    assert!(keeper.desk.out.is_empty());
     let pieces = fire_prompt(&mut keeper, "p3");
     let joined: String = pieces.into_iter().flatten().collect();
     assert!(joined.contains("UPDATED ROLE"), "{joined}");
@@ -2428,6 +2466,174 @@ fn user_prompt_submit_updates_workflows_once_clears_and_reapplies_after_compacti
         fire_prompt(&mut restarted, "p8")
             .iter()
             .all(Option::is_none)
+    );
+
+    // 8. After compaction, a cleared system-prompt workflow sends the cleared notice again.
+    restarted.heard(&json!({"type": "system", "subtype": "compact_boundary"}));
+    let pieces = fire_prompt(&mut restarted, "p9");
+    let joined: String = pieces.into_iter().flatten().collect();
+    assert!(joined.contains("no longer apply"), "{joined}");
+    assert!(
+        fire_prompt(&mut restarted, "p10")
+            .iter()
+            .all(Option::is_none)
+    );
+}
+
+#[test]
+fn partial_or_cancelled_workflow_batch_never_commits_and_panics_reply_empty() {
+    use std::sync::{Mutex, OnceLock};
+    static BIG: OnceLock<String> = OnceLock::new();
+    static GATE: OnceLock<Mutex<Option<std::sync::mpsc::Receiver<()>>>> = OnceLock::new();
+
+    fn no_links(_reply: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn no_project(_path: &str) -> Option<String> {
+        None
+    }
+    fn fetch_big(_key: &str) -> Option<String> {
+        if let Some(rx) = GATE.get_or_init(|| Mutex::new(None)).lock().unwrap().take() {
+            let _ = rx.recv();
+        }
+        Some(BIG.get().unwrap().clone())
+    }
+    fn panic_links(_reply: &str) -> Vec<(String, String)> {
+        panic!("links check panicked");
+    }
+    fn panic_project(_path: &str) -> Option<String> {
+        panic!("project check panicked");
+    }
+    fn panic_workflows(_key: &str) -> Option<String> {
+        panic!("workflows check panicked");
+    }
+
+    let big = format!("TWO_PIECE_WF\n{}", "rule line 0123456789\n".repeat(500));
+    let _ = BIG.set(big);
+
+    let prompt_req = |prompt_id: &str, slot: usize| {
+        json!({
+            "type": "control_request",
+            "request_id": format!("{prompt_id}-u{slot}"),
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": format!("u{slot}"),
+                "input": {"hook_event_name": "UserPromptSubmit", "prompt_id": prompt_id}
+            }
+        })
+    };
+
+    // 1. Old batch's waiting callback gets `{}` when a new batch starts.
+    let (mut keeper, _folder) = keeper();
+    keeper.hooks = hooks::Hooks::with_checks(None, no_links, no_project, fetch_big);
+    let (tx, rx) = std::sync::mpsc::channel();
+    *GATE.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(rx);
+    keeper.heard(&prompt_req("old", 0));
+    assert!(!keeper.hooks.rests());
+    keeper.heard(&prompt_req("new", 0));
+    let old_reply = keeper.desk.out.remove(0);
+    assert_eq!(old_reply["response"]["request_id"], "old-u0");
+    assert_eq!(old_reply["response"]["response"], json!({}));
+    let _ = tx.send(());
+    hook_ended(&mut keeper);
+    // `new` delivered piece 0 only; slot 1 is still open so rests() is false.
+    assert!(!keeper.hooks.rests());
+    // Closing the turn with `result` drops the partial batch without committing.
+    keeper.heard(&json!({"type": "result", "subtype": "success", "num_turns": 1}));
+    assert!(keeper.hooks.rests());
+    keeper.desk.out.clear();
+
+    // 2. Cancelling piece-carrying slot 0 while slot 1 waits aborts the batch without committing.
+    let (tx, rx) = std::sync::mpsc::channel();
+    *GATE.get().unwrap().lock().unwrap() = Some(rx);
+    keeper.heard(&prompt_req("c1", 0));
+    keeper.heard(&prompt_req("c1", 1));
+    keeper.heard(&json!({"type": "control_cancel_request", "request_id": "c1-u0"}));
+    let _ = tx.send(());
+    hook_ended(&mut keeper);
+    assert!(keeper.hooks.rests());
+    let [c1_u1] = &keeper.desk.out[..] else {
+        panic!("expected empty reply for c1-u1: {:?}", keeper.desk.out);
+    };
+    assert_eq!(c1_u1["response"]["request_id"], "c1-u1");
+    assert_eq!(c1_u1["response"]["response"], json!({}));
+    keeper.desk.out.clear();
+
+    // 3. Next prompt delivers both pieces; once slot 1 is answered, rests() is true and it commits.
+    keeper.heard(&prompt_req("full", 0));
+    hook_ended(&mut keeper);
+    assert!(!keeper.hooks.rests());
+    keeper.heard(&prompt_req("full", 1));
+    assert!(keeper.hooks.rests());
+    let joined: String = keeper
+        .desk
+        .out
+        .drain(..)
+        .filter_map(|m| {
+            m["response"]["response"]["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    assert!(joined.contains("TWO_PIECE_WF"), "{joined}");
+    // Committed: next prompt sends nothing.
+    keeper.heard(&prompt_req("after", 0));
+    hook_ended(&mut keeper);
+    assert!(keeper.hooks.rests());
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // 4. Panicking check threads answer `{}` and leave rests() true.
+    keeper.hooks = hooks::Hooks::with_checks(None, panic_links, panic_project, panic_workflows);
+    keeper.heard(&json!({
+        "type": "control_request",
+        "request_id": "panic-stop",
+        "request": {
+            "subtype": "hook_callback",
+            "callback_id": "stop",
+            "input": {
+                "hook_event_name": "Stop",
+                "stop_hook_active": false,
+                "prompt_id": "p-panic",
+                "last_assistant_message": "See vendetta://conversation/00."
+            }
+        }
+    }));
+    hook_ended(&mut keeper);
+    assert!(keeper.hooks.rests());
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    keeper.heard(&json!({
+        "type": "control_request",
+        "request_id": "panic-post",
+        "request": {
+            "subtype": "hook_callback",
+            "callback_id": "post",
+            "input": {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Write",
+                "tool_input": {"file_path": "/tmp/p/vendetta.toml"}
+            }
+        }
+    }));
+    hook_ended(&mut keeper);
+    assert!(keeper.hooks.rests());
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    keeper.heard(&prompt_req("panic-prompt", 0));
+    hook_ended(&mut keeper);
+    assert!(keeper.hooks.rests());
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
     );
 }
 
@@ -2484,12 +2690,17 @@ fn initial_name_renames_new_session_and_sets_record_title_until_changed() {
     );
     assert_eq!(snapshot(&keeper).title.as_deref(), Some("HeadlessSub"));
 
-    // session_title_changed updates snapshot.title.
+    // session_title_changed updates snapshot.title, and an empty title clears it.
     hears(
         &mut keeper,
         r#"{"type":"system","subtype":"session_title_changed","title":"Renamed By User"}"#,
     );
     assert_eq!(snapshot(&keeper).title.as_deref(), Some("Renamed By User"));
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"session_title_changed","title":""}"#,
+    );
+    assert_eq!(snapshot(&keeper).title, None);
 }
 
 /// Sends a `live` read request on `keeper`'s socket interface; returns the reader's end.
@@ -3329,6 +3540,7 @@ fn a_conversation_is_named_once_from_what_its_owner_asked() {
     assert!(give(&mut keeper, "2", Value::Null).is_none());
     let asked = give(&mut keeper, "3", json!({"from": "Mend the shop. Soon."})).unwrap();
     assert_eq!(asked["request"]["description"], "Mend the shop. Soon.");
+    assert!(asked["request"]["persist"].is_null());
     keeper.heard(
         &json!({"type": "control_response", "response": {"subtype": "success",
         "request_id": asked["request_id"], "response": {"title": null}}}),
@@ -3339,6 +3551,39 @@ fn a_conversation_is_named_once_from_what_its_owner_asked() {
         json!({"subtype": "rename_session", "title": "Mend the shop."})
     );
     assert!(give(&mut keeper, "4", json!({"from": "Other"})).is_none());
+
+    // When generate_session_title returns a title, rename_session applies it.
+    let (mut keeper, _folder) = self::keeper();
+    keeper.turns = Default::default();
+    let asked = give(&mut keeper, "5", Value::Null).unwrap();
+    assert!(asked["request"]["persist"].is_null());
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": asked["request_id"], "response": {"title": "Generated Title"}}}),
+    );
+    let named = keeper.desk.out.last().unwrap();
+    assert_eq!(
+        named["request"],
+        json!({"subtype": "rename_session", "title": "Generated Title"})
+    );
+    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Generated Title"));
+
+    // If session_title_changed arrives before the answer, the interim name stays.
+    let (mut keeper, _folder) = self::keeper();
+    keeper.turns = Default::default();
+    let asked = give(&mut keeper, "6", Value::Null).unwrap();
+    keeper.desk.out.clear();
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"session_title_changed","title":"Chosen Meanwhile"}"#,
+    );
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": asked["request_id"], "response": {"title": "Late Generated"}}}),
+    );
+    assert!(keeper.desk.out.is_empty());
+    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Chosen Meanwhile"));
+
     // One that has a name keeps it.
     let (mut keeper, _folder) = self::keeper();
     assert!(give(&mut keeper, "1", Value::Null).is_none());

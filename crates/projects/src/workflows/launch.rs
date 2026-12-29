@@ -52,6 +52,9 @@ pub(crate) fn roles_of(key: &str) -> Vec<Role> {
 /// The composed workflow text for `roles` and `named` in `project`, or
 /// none when nothing applies. Used for headless launches, which pass it to `initialize`.
 pub fn text(project: &str, roles: &[Role], named: Option<&str>) -> Option<String> {
+    if vendetta_base::settings::sandboxes::inside() {
+        return None;
+    }
     let roles = with_base(project, roles.to_vec(), named);
     let named: Vec<String> = named.map(str::to_owned).into_iter().collect();
     let effective = resolve::effective(project, &roles, &named);
