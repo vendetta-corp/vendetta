@@ -1048,8 +1048,14 @@ impl Store {
         })
     }
 
-    /// All a reply's files that were kept, as [`Self::export_ref`] shows each, in their order.
-    pub(crate) fn reply_files(&self, topic: Option<&str>, anchor: &str) -> Vec<wire::BlobRef> {
+    /// All a reply's files that were kept, as [`Self::export_ref`] shows each: as the reply `names`
+    /// them, whose relative paths are given from `/`, then the others as they were copied.
+    pub(crate) fn reply_files(
+        &self,
+        topic: Option<&str>,
+        anchor: &str,
+        names: impl FnOnce() -> Vec<PathBuf>,
+    ) -> Vec<wire::BlobRef> {
         let key = topic_key(topic);
         let exports = self.index.exports.iter();
         let mut paths: Vec<&Path> = Vec::new();
@@ -1057,6 +1063,14 @@ impl Store {
             if !paths.contains(&&*export.path) {
                 paths.push(&export.path);
             }
+        }
+        // A conversion may be done after what the reply names later.
+        if paths.len() > 1 {
+            let names = names();
+            paths.sort_by_key(|path| {
+                let mut names = names.iter().map(|it| it.strip_prefix("/").unwrap_or(it));
+                (names.position(|name| path.ends_with(name))).unwrap_or(usize::MAX)
+            });
         }
         let files = paths.into_iter();
         files

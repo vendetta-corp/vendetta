@@ -1,5 +1,4 @@
-//! The message log's rows as chat messages, drawn as history's are; and what a chat shows, to
-//! compare with them.
+//! The message log's rows as chat messages.
 
 use super::{Hub, State, transport::entry_message};
 use crate::{app_wire as wire, media_store::Carried};
@@ -148,7 +147,11 @@ impl Hub {
         // With no chat here none is known: no topic would be the root chat.
         self.want_linked(state, topic.as_deref(), &entry);
         let files = (entry.anchor.as_ref().zip(topic.as_deref()))
-            .map(|(anchor, topic)| self.media().reply_files(Some(topic), anchor))
+            .map(|(anchor, topic)| {
+                let names =
+                    || vendetta_chat_router::replies::reply_files(&entry.text, Path::new("/"));
+                self.media().reply_files(Some(topic), anchor, names)
+            })
             .unwrap_or_default();
         let carried = (sent_as(row).filter(|_| owner)).and_then(|name| self.media().carried(name));
         let said = !entry.text.trim().is_empty();
@@ -205,14 +208,5 @@ impl State {
     /// The worker whose log this app reads its own chats in.
     pub(crate) fn log_worker(&self) -> String {
         self.own_id().unwrap_or_default().to_owned()
-    }
-
-    /// The final replies a chat shows: when each was given, and its anchor.
-    pub(crate) fn shown_replies(&self, topic: &str) -> Vec<(i64, String)> {
-        let messages = self.messages.get(&Some(topic.to_owned()));
-        let messages = messages.into_iter().flatten();
-        messages
-            .filter_map(|message| Some((message.ts, message.anchor.clone()?)))
-            .collect()
     }
 }

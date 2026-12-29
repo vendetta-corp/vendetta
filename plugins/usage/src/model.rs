@@ -7,7 +7,12 @@ use serde::{Deserialize, Serialize};
 pub struct UsageSnapshot {
     pub as_of_ms: i64,
     pub claude_accounts: Vec<ClaudeAccount>,
+    /// This computer's Antigravity.
     pub agy: AgyUsage,
+    /// This computer's name, where it has a coordinator.
+    pub computer: String,
+    /// Antigravity as the owner's other computers read it.
+    pub agy_elsewhere: Vec<AgyReading>,
     pub codex: CodexUsage,
     pub omp_accounts: Vec<OmpAccount>,
 }
@@ -70,6 +75,14 @@ pub struct AgyUsage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub harnesses: Vec<String>,
     pub tiers: Vec<AgyTier>,
+}
+
+/// What one harness on another computer read of its Antigravity login.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgyReading {
+    pub computer: String,
+    pub harness: String,
+    pub limits: Vec<LimitWindow>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -32,7 +32,7 @@ pub(super) fn when_sent(
         // An `older` request, replaced by its page.
         Some("older") => serde_json::from_value(payload)
             .ok()
-            .and_then(|request| state.older(connection, request))
+            .map(|request| state.older(request))
             .into_iter()
             .collect(),
         _ => vec![payload],
@@ -69,9 +69,7 @@ pub(super) fn handle(
     let topic = value["topic"].as_str().or(value["args"]["topic"].as_str());
     if let Some(topic) = topic {
         let mut hub = shared.hub.lock();
-        // A page of earlier messages is read by itself.
-        let page = kind == "older" && value["before"].as_str().is_some_and(|id| !id.is_empty());
-        let waits = (!page || hub.history_unread(topic)) && hub.open_history(topic);
+        let waits = hub.open_history(topic);
         drop(hub);
         if waits {
             shared.hub.input_queued();
@@ -84,7 +82,6 @@ pub(super) fn handle(
             "get_message" => requests::handle_get_message(shared, value),
             "older" => requests::handle_older(shared, connection, value),
             "tool_detail" => requests::handle_tool_detail(shared, connection, value),
-            "retry_history" => requests::handle_retry_history(shared, value),
             "send" => requests::handle_send(shared, connection, device, value),
             "upload_start" | "upload_chunk" => requests::handle_upload(shared, device, kind, value),
             "upload_cancel" => {
@@ -93,7 +90,7 @@ pub(super) fn handle(
                 Ok(None)
             }
             "press" => requests::handle_press(shared, connection, device, value),
-            "read" => requests::handle_read(shared, connection, value),
+            "read" => requests::handle_read(shared, value),
             "fetch" => requests::handle_fetch(shared, value),
             "media" => requests::handle_media(shared, device, value),
             // The worker hears of it from the command mode thread.

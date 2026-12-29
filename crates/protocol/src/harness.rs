@@ -461,6 +461,10 @@ pub struct Detect {
     /// Executable names (`/proc/PID/comm`) that are this harness.
     #[serde(default)]
     pub names: Vec<String>,
+    /// Those of `names` another program has too, each with a folder: only a
+    /// process started by a path through a folder so named is this harness.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: BTreeMap<String, String>,
     /// Scripts a runtime runs that are this harness.
     #[serde(default)]
     pub scripts: Vec<Script>,

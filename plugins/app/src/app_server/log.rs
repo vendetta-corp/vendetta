@@ -1,16 +1,15 @@
 //! `log`: chats read from the message log (docs/app-protocol.md, "The message log"), beside the
 //! chats the router shows. A computer's app reads that computer's log; the coordinator's the
-//! copies of every computer's. The apps list and show them to read, and draw their own
-//! chats the old way still: [`compare`] says where the two part, by counts and ids, never by words.
+//! copies of every computer's. The apps draw every chat from them.
 
-use super::{CALL_TIMEOUT, Lane, Shared, run_time, spawn_reply, spawn_request};
+use super::{CALL_TIMEOUT, Lane, Shared, run_time, spawn_request};
 use crate::app::{log_anchor, log_is_shared as is_shared, sent_as};
 use crate::app_wire as wire;
 use crate::media_store::FilesOf;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, atomic::Ordering},
     thread,
     time::{Duration, Instant},
@@ -22,14 +21,9 @@ use vendetta_protocol_rt::{Answered, Client, deadline};
 const NAME: &str = "message-log";
 /// That of the ones for what people share: the coordinator has no copy of it, and passes these on.
 const PEOPLES: &str = "messaging";
-/// How often one chat is compared, at most.
-const COMPARE: Duration = Duration::from_secs(60);
 /// How long the news of a row waits for the message it is to name it, and how often that is looked at.
 const NAMING: Duration = Duration::from_millis(250);
 const STEP: Duration = Duration::from_millis(50);
-/// The newest replies compared, and how old one is that both have had time for.
-const COMPARED: u32 = 200;
-const SETTLED: Duration = Duration::from_secs(30);
 
 /// The chats taken of one person: the last active ones.
 pub(super) const MOST_CHATS: usize = 5_000;
@@ -39,7 +33,6 @@ pub(super) struct Log {
     /// For computers' logs, and for people's: nobody's being away holds up a computer's.
     clients: [Mutex<Option<Arc<Client>>>; 2],
     followers: Mutex<Followers>,
-    compared: Mutex<HashMap<String, (Instant, Parted)>>,
     /// Chats' conversations, by computer and the log's own ID: a row names its chat alone.
     conversations: Mutex<HashMap<(String, String), Option<String>>>,
 }
@@ -56,9 +49,6 @@ struct Followers {
     /// A thread listens for them, one for computers and one for people.
     listening: [bool; 2],
 }
-
-/// How many replies are in one of the two alone.
-type Parted = (usize, usize);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -319,6 +309,10 @@ fn rows(shared: &Shared, worker: &str, rows: Vec<rpc::LogRow>) -> Vec<wire::LogR
                 .and_then(|key| shared.hub.lock().log_topic(worker, &key));
             topics.insert(row.chat.clone(), topic);
         }
+    }
+    for (chat, topic) in topics.iter().filter(|(_, topic)| topic.is_some()) {
+        let rows = rows.iter().filter(|row| row.chat == *chat);
+        shared.hub.name_sent(topic, rows);
     }
     let drawn = rows.into_iter().map(|row| {
         // Let go between rows: a page of long ones takes a while to draw.
@@ -621,135 +615,9 @@ fn tell(shared: &Shared, people: bool, worker: &str) {
     shared.hub.changed.notify_all();
 }
 
-/// Compares the chats a device has just read with the log, off its thread.
-pub(super) fn compare(shared: &Arc<Shared>, connection: u64, topics: impl Iterator<Item = String>) {
-    for topic in topics.take(1) {
-        {
-            let mut compared = lock(&shared.log.compared);
-            let last = compared.entry(topic.clone());
-            let last = last.or_insert_with(|| (Instant::now(), (0, 0)));
-            if last.0 > Instant::now() {
-                continue;
-            }
-            last.0 = Instant::now() + COMPARE;
-        }
-        // A read waits for no comparison: with too much to do there is none.
-        let _ = spawn_reply(shared, connection, move |shared| {
-            // No log here, or not of this chat: nothing to compare.
-            if let Ok(Some(parted)) = parted(shared, &topic) {
-                let mut compared = lock(&shared.log.compared);
-                if let Some((_, last)) = compared.get_mut(&topic)
-                    && std::mem::replace(last, parted) != parted
-                {
-                    let (shown, logged) = parted;
-                    eprintln!(
-                        "Message log: chat {topic} shows {shown} replies the log lacks, and \
-                         lacks {logged} the log has"
-                    );
-                }
-            }
-            Value::Null
-        });
-    }
-}
-
-fn parted(shared: &Shared, topic: &str) -> Result<Option<Parted>> {
-    let (conversation, own) = {
-        let state = shared.hub.lock();
-        (state.bound_conversation(topic), state.log_worker())
-    };
-    let Some(conversation) = conversation else {
-        return Ok(None);
-    };
-    let (worker, conversation) = match vendetta_protocol::worker_identity(&conversation) {
-        Some((worker, conversation)) => (worker.to_owned(), conversation.to_owned()),
-        None => (own, conversation),
-    };
-    let same = |kept: &rpc::LogChat| kept.conversation.as_ref() == Some(&conversation);
-    let Some(chat) = kept(shared, &worker, same)? else {
-        return Ok(None);
-    };
-    let page: rpc::LogPage = call(
-        shared,
-        is_shared(&worker),
-        &rpc::ChatLogPage {
-            worker,
-            chat: chat.id,
-            before: None,
-            limit: Some(COMPARED as usize),
-        },
-    )?;
-    let shown = shared.hub.lock().shown_replies(topic);
-    let until = crate::app_devices::now_ms() - SETTLED.as_millis() as i64;
-    Ok(Some(count(shown, &page, until)))
-}
-
-/// How many replies are shown alone, and logged alone, of the time both reach back to: where the log
-/// has more than its `page`, that of the first reply there. Other rows may be of long before those
-/// around them, as a decision noted late is. A reply's time differs a little between the two.
-fn count(shown: Vec<(i64, String)>, page: &rpc::LogPage, until: i64) -> Parted {
-    let logged = page.rows.iter();
-    let logged = logged.filter_map(|row| Some((row.at_ms, log_anchor(row)?)));
-    let logged: Vec<(i64, String)> = logged.collect();
-    let oldest = shown.iter().map(|(at, _)| *at).min().unwrap_or(until);
-    let reaches = match page.more {
-        true => logged.first().map_or(until, |(at, _)| *at),
-        false => i64::MIN,
-    };
-    let from = reaches.max(oldest);
-    let ids = |of: &[(i64, String)]| -> BTreeSet<String> {
-        of.iter().map(|(_, anchor)| anchor.clone()).collect()
-    };
-    let (in_chat, in_log) = (ids(&shown), ids(&logged));
-    let alone = |of: Vec<(i64, String)>, others: &BTreeSet<String>| {
-        let within = |at: i64| at > from && at < until;
-        of.iter()
-            .filter(|(at, anchor)| within(*at) && !others.contains(anchor))
-            .count()
-    };
-    (alone(shown, &in_log), alone(logged, &in_chat))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn replies_in_one_of_the_two_alone_are_counted_where_both_reach() {
-        let shown = |replies: &[(i64, &str)]| -> Vec<_> {
-            let anchor = vendetta_protocol::reference::reply_anchor;
-            let replies = replies.iter();
-            replies.map(|(at, text)| (*at, anchor(text))).collect()
-        };
-        let page = |rows: &[(i64, &str, &str)], more: bool| rpc::LogPage {
-            rows: (rows.iter())
-                .map(|(at_ms, kind, text)| rpc::LogRow {
-                    at_ms: *at_ms,
-                    kind: (*kind).into(),
-                    text: (*text).into(),
-                    ..Default::default()
-                })
-                .collect(),
-            more,
-            ..Default::default()
-        };
-        let reply = |at: i64, text: &'static str| (at, "reply", text);
-        let (a, b, c) = (reply(10, "a"), reply(20, "b"), reply(30, "c"));
-        let all = page(&[reply(1, "old"), a, b, c, reply(99, "new")], false);
-        // Before what the chat shows, and too new to be sure of.
-        let same = shown(&[(10, "a"), (21, "b"), (30, "c")]);
-        assert_eq!(count(same, &all, 50), (0, 0));
-        let other = shown(&[(10, "a"), (25, "x"), (30, "c")]);
-        assert_eq!(count(other, &all, 50), (1, 1));
-        // Older than the log's page reaches, also where that begins with a notice of long before.
-        let long = || shown(&[(5, "older"), (10, "a"), (20, "b"), (30, "c")]);
-        assert_eq!(count(long(), &page(&[a, b, c], true), 50), (0, 0));
-        let late = (3, "notice", "");
-        assert_eq!(count(long(), &page(&[late, b, c], true), 50), (0, 0));
-        assert_eq!(count(long(), &page(&[late, b], true), 50), (1, 0));
-        // Without a reply the page says nothing of them.
-        assert_eq!(count(long(), &page(&[late], true), 50), (0, 0));
-    }
 
     #[test]
     fn a_page_that_lacks_rows_is_told_from_a_whole_one() {

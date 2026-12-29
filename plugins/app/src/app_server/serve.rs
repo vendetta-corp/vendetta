@@ -117,9 +117,6 @@ pub(super) fn media_lookup(shared: &Shared, token: &str) -> crate::app_media::Fo
 /// Frames at least this long go deflated.
 pub(super) const DEFLATE_FROM: usize = 2048;
 
-/// The most content keys a client lists as already held.
-pub(super) const MAX_KNOWN: usize = 10_000;
-
 pub(super) fn send(socket: &mut WebSocket<TcpStream>, value: &Value) -> Result<()> {
     send_text(socket, value.to_string())
 }
@@ -406,7 +403,7 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
             .map(Opening::Hello),
         _ => None,
     };
-    let (device, epoch, cursor, known, stream, diffs) = match opening {
+    let (device, epoch, cursor, stream, diffs) = match opening {
         Some(Opening::Pair(pair)) => {
             let code = pair.code.as_deref().unwrap_or_default();
             let name = pair.device_name.as_deref().unwrap_or("iPhone");
@@ -422,7 +419,7 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
                             },
                         ),
                     )?;
-                    (device, String::new(), 0, Vec::new(), false, true)
+                    (device, String::new(), 0, false, true)
                 }
                 Err(error) => {
                     fail(shared);
@@ -453,7 +450,6 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
                 device,
                 hello.epoch.unwrap_or_default(),
                 hello.cursor.as_ref().map_or(0, wire::Cursor::seq),
-                hello.known.unwrap_or_default(),
                 hello.deflate.as_deref() == Some("stream"),
                 hello.live_diffs != Some(false),
             )
@@ -473,13 +469,6 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     let handshake = Handshake {
         epoch,
         cursor,
-        known: crate::app::Known::new(
-            known
-                .into_iter()
-                .take(MAX_KNOWN)
-                .filter(|key| key.len() <= 128),
-            crate::app_devices::now_ms(),
-        ),
         stream,
     };
     {

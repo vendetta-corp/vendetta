@@ -236,15 +236,6 @@ impl Cause {
     }
 }
 
-/// Why a control call `error` failed, as one word that names no content:
-/// what a log line may say of it.
-pub(crate) fn cause_of(error: &anyhow::Error) -> String {
-    serde_json::to_value(Cause::from_error(error))
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
 // Keep the existing public error text, but retain a safe category and exact
 // source boundary. Never retain the control error's text or arguments.
 #[derive(Debug)]
@@ -455,6 +446,10 @@ mod tests {
                 group: Some("PRIVATE_GROUP".into()),
             })
         }
+    }
+
+    fn cause_of(error: &anyhow::Error) -> serde_json::Value {
+        serde_json::to_value(Cause::from_error(error)).unwrap()
     }
 
     #[test]

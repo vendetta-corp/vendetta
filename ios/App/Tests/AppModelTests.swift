@@ -3380,42 +3380,22 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.state.topics["t-running"]?.stoppingMs)
     }
 
-    func testAChatWhoseHistoryFailedRetriesAndGetsItsMessages() async throws {
+    /// A chat the message log has nothing of says why, beside the messages it has, and nothing once it is there.
+    func testAChatTheLogLacksSaysWhy() async throws {
         defer {
-            MockSocket.historyFailed = [:]
-            MockSocket.historyRetries = []
-            MockSocket.historyRetryFails = false
-            MockSocket.historyRetryTakes = 1_500_000_000
+            MockSocket.historyLacks = [:]
+            MockSocket.historyKept = 0
         }
-        MockSocket.historyFailed = ["t-docs": "failed"]
-        MockSocket.historyRetries = []
-        MockSocket.historyRetryFails = true
-        MockSocket.historyRetryTakes = 300_000_000
+        MockSocket.historyLacks = ["t-docs": "unsaved", "t-pantry": "away"]
+        MockSocket.historyKept = 1
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
-        // Its history could not be read: the topic says so, and it has no messages.
-        XCTAssertEqual(model.state.topics["t-docs"]?.history, .failed)
-        XCTAssertNil(model.state.topics["t-running"]?.history)
-        XCTAssertTrue(model.feed("t-docs").messages.isEmpty)
-        // Retry sends `retry_history`; it reads `retrying`, then `failed` again.
-        model.retryHistory("t-docs")
-        let sent = await wait { MockSocket.historyRetries == ["t-docs"] }
-        XCTAssertTrue(sent)
-        let tried = await wait { model.state.topics["t-docs"]?.history == .retrying }
-        XCTAssertTrue(tried)
-        let failedAgain = await wait { model.state.topics["t-docs"]?.history == .failed }
-        XCTAssertTrue(failedAgain)
-        XCTAssertTrue(model.feed("t-docs").messages.isEmpty)
-        // Retried again and read: its messages arrive and `history` goes.
-        MockSocket.historyRetryFails = false
-        model.retryHistory("t-docs")
-        let retrying = await wait { model.state.topics["t-docs"]?.history == .retrying }
-        XCTAssertTrue(retrying)
-        let read = await wait { model.state.topics["t-docs"]?.history == nil }
-        XCTAssertTrue(read)
-        XCTAssertFalse(model.feed("t-docs").messages.isEmpty)
-        XCTAssertEqual(MockSocket.historyRetries, ["t-docs", "t-docs"])
+        XCTAssertEqual(model.state.topics["t-docs"]?.whyLacks, "This chat's history isn't saved yet")
+        let away = try XCTUnwrap(model.state.topics["t-pantry"])
+        XCTAssertEqual(away.whyLacks, "This chat's history can't be known while \(away.worker?.name ?? "its computer") is away")
+        XCTAssertEqual(model.feed("t-pantry").messages.map(\.text), ["Rice, olive oil, and coffee are running low."])
+        XCTAssertNil(model.state.topics["t-running"]?.whyLacks)
     }
 
     /// A chat deleted while its computer is off stays, says what it waits for, and is taken back.
@@ -5334,32 +5314,6 @@ extension AppModelTests {
         let since = try XCTUnwrap(model.state.topics["t-running"]?.compactingMs)
         _ = await wait { model.feed("t-running").strip?.text == "Compacting…" }
         XCTAssertEqual(model.feed("t-running").strip, StripLine(state: .running, text: "Compacting…", sinceMs: since))
-    }
-
-    /// A chat whose history failed while its newest message was kept shows that one alone, and a
-    /// Retry that fails again says so again.
-    func testAFailedHistoryKeepsItsNewestMessageAndFailsAgainOnRetry() async throws {
-        defer {
-            MockSocket.historyFailed = [:]
-            MockSocket.historyKept = 0
-            MockSocket.historyRetries = []
-            MockSocket.historyRetryFails = false
-            MockSocket.historyRetryTakes = 1_500_000_000
-        }
-        MockSocket.historyFailed = ["t-pantry": "failed"]
-        MockSocket.historyKept = 1
-        MockSocket.historyRetryFails = true
-        MockSocket.historyRetryTakes = 300_000_000
-        let model = model()
-        model.start()
-        _ = await wait { model.isOnline && model.synced }
-        XCTAssertEqual(model.state.topics["t-pantry"]?.history, .failed)
-        XCTAssertEqual(model.feed("t-pantry").messages.map(\.text), ["Rice, olive oil, and coffee are running low."])
-        model.retryHistory("t-pantry")
-        let retrying = await wait { model.state.topics["t-pantry"]?.history == .retrying }
-        XCTAssertTrue(retrying)
-        let again = await wait { model.state.topics["t-pantry"]?.history == .failed }
-        XCTAssertTrue(again)
     }
 
     /// An exited chat whose saved conversation is gone says so in the composer's place.

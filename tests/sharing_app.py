@@ -87,8 +87,6 @@ class Device:
             self.topics[frame['topic']['id']] = frame['topic']
         if frame['type'] in ('message', 'edit'):
             self.messages.append(frame['message'])
-        if frame['type'] == 'messages':
-            self.messages.extend(frame['messages'])
 
     def until(self, predicate, what, timeout=120):
         """Waits for a state `predicate` finds in what the device holds."""
@@ -121,6 +119,28 @@ class Device:
                 found = predicate()
                 if found:
                     return found
+
+    def said(self, topic):
+        """What the chat `topic` holds: what came live, and its rows."""
+        return ([m for m in self.messages if m.get('topic') == topic]
+                + self.client.rows(self.topics[topic], self.note))
+
+    def finds(self, topic, matches, what, timeout=120):
+        """The first of what the chat `topic` holds that `matches`, once it does."""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                found = next((m for m in self.said(topic) if matches(m)), None)
+            except (AssertionError, EOFError, OSError):
+                assert time.monotonic() < deadline and self.reconnects < 5, f'{what}: the endpoint kept closing'
+                self.reconnect()
+                continue
+            if found:
+                return found
+            assert time.monotonic() < deadline, f'{what}: {self.topics[topic].get("shared_log")}'
+            # The next frame, as the log says something is new, or a look by the clock.
+            with contextlib.suppress(AssertionError):
+                self.client.until(lambda f: self.note(f) or f['type'] == 'log', what, timeout=2)
 
     def agent_messages(self, topic, since):
         return [m for m in self.messages[since:] if m.get('topic') == topic and m['from'] == 'agent'
@@ -323,24 +343,19 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
                 print('chat said:', [m['text'][:300] for m in device.agent_messages(chat, since)])
                 raise
         reply(ana, topic, 'hello from ana', 'the reply at ana', lambda m: 'SYNTHETIC REPLY' in m['text'])
-        card = georgi.until(lambda: next((m for m in georgi.messages if m.get('topic') == mine['id']
-                                          and m['from'] == 'owner' and 'hello from ana' in m['text']
-                                          and (m.get('origin') or {}).get('kind') == 'person'), None),
-                            'ana\'s prompt as a person card at georgi', timeout=120)
+        card = georgi.finds(mine['id'], lambda m: m['from'] == 'owner' and 'hello from ana' in m['text']
+                            and (m.get('origin') or {}).get('kind') == 'person',
+                            'ana\'s prompt as a person card at georgi')
         assert card['origin']['name'] == 'Ana' and card['text'].strip() == 'hello from ana', card
         assert 'Vendetta: from' not in card['text'], card
-        own = [m for m in ana.messages if m.get('topic') == topic and m['from'] == 'owner'
-               and 'hello from ana' in m['text']]
+        own = [m for m in ana.said(topic) if m['from'] == 'owner' and 'hello from ana' in m['text']]
         assert own and all(not m.get('origin') for m in own), own
         print('PASS a collaborator\'s prompt is answered; georgi sees it as Ana\'s card, ana as her own')
 
         reply(georgi, mine['id'], 'hello from georgi', 'the reply at georgi', lambda m: 'SYNTHETIC REPLY' in m['text'])
-        theirs_card = ana.until(lambda: next((m for m in ana.messages if m.get('topic') == topic
-                                              and 'hello from georgi' in m['text']), None),
-                                'georgi\'s prompt at ana', timeout=120)
+        theirs_card = ana.finds(topic, lambda m: 'hello from georgi' in m['text'], 'georgi\'s prompt at ana')
         assert theirs_card['origin'] == {'kind': 'person', 'name': 'Georgi'}, theirs_card
-        assert not [m for m in georgi.messages if m.get('topic') == mine['id'] and 'hello from georgi' in m['text']
-                    and m.get('origin')], 'georgi\'s own prompt became a card'
+        assert not [m for m in georgi.said(mine['id']) if 'hello from georgi' in m['text'] and m.get('origin')], 'georgi\'s own prompt became a card'
         print('PASS the sharer\'s own prompt is a person card in ana\'s chat and stays his in his')
 
         # The same words from both: each still sees the other's, with who sent it.
@@ -362,20 +377,18 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
                     return answer
                 time.sleep(1)
             raise AssertionError(f'{what}: refused every time')
-        def same_words(device, chat, sender):
-            return [m for m in device.messages if m.get('topic') == chat and m['from'] == 'owner'
-                    and m['text'].strip() == 'same words'
-                    and (m.get('origin') or {}).get('name') == sender]
+        def same_words(device, chat, sender, what):
+            device.finds(chat, lambda m: m['from'] == 'owner' and m['text'].strip() == 'same words'
+                         and (m.get('origin') or {}).get('name') == sender, what)
         answer = answered(ana, topic, 'ana\'s same words answered')
-        georgi.until(lambda: same_words(georgi, mine['id'], 'Ana'), 'ana\'s same words at georgi', timeout=120)
+        same_words(georgi, mine['id'], 'Ana', 'ana\'s same words at georgi')
         # Her turn's reply reaches him before he sends: a reply after his is his.
-        georgi.until(lambda: any(m['text'] == answer for m in georgi.messages if m.get('topic') == mine['id']),
-                     'the reply to ana\'s same words at georgi', timeout=120)
+        georgi.finds(mine['id'], lambda m: m['text'] == answer, 'the reply to ana\'s same words at georgi')
         answered(georgi, mine['id'], 'georgi\'s same words answered')
         # Hers was in her chat first: his, in the same words, still shows.
-        ana.until(lambda: same_words(ana, topic, 'Georgi'), 'georgi\'s same words at ana', timeout=120)
+        same_words(ana, topic, 'Georgi', 'georgi\'s same words at ana')
         for device, chat, person in ((ana, topic, 'ana'), (georgi, mine['id'], 'georgi')):
-            device.until(lambda: same_words(device, chat, None), f'{person}\'s own same words', timeout=60)
+            same_words(device, chat, None, f'{person}\'s own same words')
         print('PASS the same words from both people show in each chat as the other\'s and their own')
 
         imaged = reply(ana, topic, 'please send image', 'the image at ana',

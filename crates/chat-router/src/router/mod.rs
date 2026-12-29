@@ -36,7 +36,6 @@ const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
 /// Prompts and final replies read for a new turn's prompts: its own and the
 /// turns just before.
-const PROMPT_HISTORY: usize = 6;
 const CHUNKS_PER_DRAIN: usize = 16;
 const MAX_QUESTION_MENUS: usize = 128;
 /// How long `services` saying whether tasks are served is trusted.
@@ -104,8 +103,6 @@ mod events;
 mod fence_expiry;
 #[path = "../hearing.rs"]
 mod hearing;
-#[path = "../histories.rs"]
-mod histories;
 #[path = "../idle_timeout.rs"]
 mod idle_timeout;
 #[path = "../input/mod.rs"]
@@ -276,9 +273,8 @@ pub struct Router {
     /// Chats told after a restart of input that was lost: kept while this
     /// process runs, so the notice is read.
     recovered: Vec<Destination>,
-    /// Conversations whose transcript history this process already showed, or reads now.
-    history_shown: HashSet<String>,
-    histories: histories::Histories,
+    /// The first look around is over.
+    looked: bool,
     missed: missed::Missed,
     unnamed: unnamed::Unnamed,
     /// The worker's harnesses, and whether they are current: an event says
@@ -601,8 +597,7 @@ impl Router {
             saved: HashMap::new(),
             undeletable: HashMap::new(),
             recovered: Vec::new(),
-            history_shown: HashSet::new(),
-            histories: histories::Histories::default(),
+            looked: false,
             missed,
             unnamed: unnamed::Unnamed::default(),
             harnesses: Default::default(),

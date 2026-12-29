@@ -245,8 +245,6 @@ impl App {
             }
         }
         let record = self.record.as_ref();
-        body.copy_of =
-            record.map(|record| history::history_id(record.ts_ms, record.key).to_string());
         if let Some(record) = record
             && let Some(source) = &record.source
         {
@@ -257,22 +255,6 @@ impl App {
         drop(state);
         self.hub.changed.notify_all();
         Ok(id)
-    }
-
-    /// Changes what is held of a chat's history, and tells the apps when that changed what they
-    /// show.
-    fn with_histories(
-        &self,
-        destination: &Destination,
-        change: impl FnOnce(&mut State, &str) -> bool,
-    ) {
-        let mut state = self.hub.lock();
-        if let Ok(Some(topic)) = Self::check(&state, destination)
-            && change(&mut state, &topic)
-        {
-            drop(state);
-            self.hub.changed.notify_all();
-        }
     }
 }
 
@@ -568,8 +550,8 @@ impl Transport for App {
             takes_files: true,
             shows_pages: true,
             progress_follows_input: true,
-            wants_history: true,
-            // Messages live in the hub's memory; the apps read history from transcripts.
+            opens_missed: true,
+            // Messages live in the hub's memory; what was said is in the message log.
             shows_from_memory: true,
             away_from_worker: crate::app_server::coordinator::own_app(),
             own_alone: self.own_alone,
@@ -1307,55 +1289,12 @@ impl Transport for App {
         self.input_waits(destination, message_id, why)
     }
 
-    fn show_history(
-        &mut self,
-        destination: &Destination,
-        entries: &[crate::HistoryEntry],
-    ) -> Result<()> {
-        self.show_entries(destination, entries, true)
-    }
-
-    fn show_prompts(
-        &mut self,
-        destination: &Destination,
-        before: &[crate::HistoryEntry],
-        entries: &[crate::HistoryEntry],
-        goes_on: bool,
-    ) -> Result<bool> {
-        let joined = match entries.first() {
-            Some(oldest) => {
-                let topic = Self::topic_key(destination)?;
-                let shown = self.hub.lock().shown_ids(&topic);
-                let id = |entry: &crate::HistoryEntry| history::history_id(entry.ts_ms, entry.key);
-                let mut until = before.iter().chain([oldest]);
-                until.any(|entry| shown.contains(&id(entry).to_string()))
-            }
-            None => true,
-        };
-        if goes_on && !joined {
-            // Said first: an app doesn't take these for all there is up to them.
-            self.history_lacking(destination);
-        }
-        self.show_entries(destination, entries, false)?;
-        Ok(joined)
-    }
-
     fn set_record(&mut self, record: Option<vendetta_protocol::relayed::Record>) {
         self.record = record;
     }
 
     fn show_tools(&mut self, destination: &Destination, tools: &[wire::ToolCall]) {
         self.show_tools(destination, tools)
-    }
-
-    fn history_failed(&mut self, destination: &Destination, failed: bool) {
-        self.with_histories(destination, |state, topic| {
-            state.set_history_failed(topic, failed)
-        });
-    }
-
-    fn history_missing(&mut self, destination: &Destination) {
-        self.with_histories(destination, State::set_history_missing);
     }
 
     fn chats_named(
@@ -1380,76 +1319,12 @@ impl Transport for App {
         }
     }
 
-    fn history_read(&mut self, destination: &Destination) {
-        self.with_histories(destination, State::set_history_read);
-    }
-
-    fn history_goes_on(&mut self, destination: &Destination, goes_on: bool) {
-        self.with_histories(destination, |state, topic| {
-            state.set_history_goes_on(topic, goes_on);
-            false
-        });
-    }
-
-    fn take_history_retries(&mut self) -> Vec<Destination> {
-        self.hub.lock().take_history_retries()
-    }
-
-    fn history_reading(&mut self, destination: &Destination) {
-        self.with_histories(destination, State::set_history_reading);
-    }
-
-    fn history_lacking(&mut self, destination: &Destination) {
-        self.with_histories(destination, State::set_history_lacking);
-    }
-
-    fn holds_history(&self, destination: &Destination) -> Option<i64> {
-        self.hub.lock().history_held(destination.thread.as_deref()?)
-    }
-
-    fn history_whole(&mut self, destination: &Destination, ms: i64) {
-        self.with_histories(destination, |state, topic| {
-            state.set_history_whole(topic, ms);
-            false
-        });
-    }
-
-    fn history_since(&self, destination: &Destination) -> Option<i64> {
-        self.hub
-            .lock()
-            .history_since(destination.thread.as_deref()?)
-    }
-
-    fn histories_waiting(&mut self, waiting: &HashSet<Destination>) {
-        let waiting = waiting.iter().filter_map(|chat| chat.thread.as_deref());
-        self.hub.lock().set_histories_waiting(&waiting.collect());
-        self.hub.changed.notify_all();
-    }
-
-    fn opened_histories(&mut self) -> Vec<Destination> {
-        self.hub.lock().opened_histories()
+    fn opened_unnamed(&mut self) -> Vec<Destination> {
+        self.hub.lock().opened_unnamed()
     }
 
     fn owner_not_done(&self, destination: &Destination) -> bool {
         self.hub.lock().owner_not_done(destination)
-    }
-
-    fn unread_histories(&self) -> (Vec<Destination>, usize) {
-        let now = crate::app_devices::now_ms();
-        self.hub.lock().unread_histories(now)
-    }
-
-    fn wanted_pages(&mut self) -> Vec<crate::HistoryPage> {
-        self.hub.lock().wanted_pages()
-    }
-
-    fn show_page(
-        &mut self,
-        page: &crate::HistoryPage,
-        entries: &[crate::HistoryEntry],
-        goes_on: bool,
-    ) -> Result<()> {
-        self.show_page(page, entries, goes_on)
     }
 
     fn show_subagents(&mut self, destination: &Destination, subagents: &[wire::Subagent]) {

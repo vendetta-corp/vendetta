@@ -145,13 +145,9 @@ fn deleted_topics_reject_output_and_input() {
 }
 
 #[test]
-fn history_arrives_as_one_frame() {
-    let (_directory, hub, mut app) = hub();
+fn a_turns_rows_show_as_it_did_live() {
+    let (_directory, _hub, mut app) = hub();
     let destination = topic(&mut app);
-    let (epoch, seq) = {
-        let state = hub.lock();
-        (state.epoch.clone(), state.seq)
-    };
     let entry = |owner: bool, response: bool, text: &str, key: u64| crate::HistoryEntry {
         source: None,
         owner,
@@ -164,26 +160,24 @@ fn history_arrives_as_one_frame() {
         origin: None,
         files: Vec::new(),
     };
-    app.show_history(
-        &destination,
-        &[
-            entry(true, false, "Fix it", 1),
-            crate::HistoryEntry {
-                thinking: true,
-                anchor: None,
-                ..entry(false, true, "Weighing it", 2)
-            },
-            entry(false, true, "Looking", 3),
-            entry(false, false, "Fixed", 4),
-        ],
-    )
-    .unwrap();
-    let state = hub.lock();
-    let events = state.events_after(&epoch, seq).unwrap();
-    assert_eq!(events.len(), 1);
-    let frame: Value = serde_json::from_str(&events[0]).unwrap();
-    assert_eq!(frame["type"], "messages");
-    let messages = frame["messages"].as_array().unwrap();
+    let messages = app
+        .drawn(
+            &destination,
+            &[
+                entry(true, false, "Fix it", 1),
+                crate::HistoryEntry {
+                    thinking: true,
+                    anchor: None,
+                    ..entry(false, true, "Weighing it", 2)
+                },
+                entry(false, true, "Looking", 3),
+                entry(false, false, "Fixed", 4),
+            ],
+        )
+        .unwrap();
+    let messages: Vec<Value> = (messages.iter())
+        .map(|message| serde_json::to_value(message).unwrap())
+        .collect();
     assert_eq!(messages.len(), 4);
     assert!(messages.iter().all(|message| message["history"] == true));
     // Thinking and text between steps are a turn's responses; only the final
@@ -198,8 +192,6 @@ fn history_arrives_as_one_frame() {
     assert_eq!(messages[2]["text"], "");
     assert_eq!(messages[3]["format"], "markdown");
     assert_eq!(messages[3]["text"], "Fixed");
-    let topic = App::topic_key(&destination).unwrap();
-    assert_eq!(state.messages[&topic].len(), 4);
 }
 
 #[test]

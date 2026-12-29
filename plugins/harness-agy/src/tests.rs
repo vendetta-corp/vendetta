@@ -24,12 +24,42 @@ fn it_conforms() {
                 ),
                 ("agy", b"agy\0--conversation\0usage\0"),
                 ("agy", b"agy\0--dangerously-skip-permissions\0"),
+                (
+                    "antigravity",
+                    b"/opt/homebrew/Caskroom/antigravity-cli/1.6.3,6436761342181376/antigravity\0--model\0gemini-4-neon-low\0",
+                ),
+                (
+                    "antigravity",
+                    b"/home/linuxbrew/.linuxbrew/Caskroom/antigravity-cli/1.6.3/antigravity\0",
+                ),
             ],
             not_agents: &[
                 ("agy", b"agy\0acp\0"),
                 ("agy", b"agy\0remote-control\0start\0"),
                 ("agy", b"agy\0--settings\0{}\0usage\0"),
                 ("agy", b"agy\0mic-serve\0"),
+                (
+                    "antigravity",
+                    b"/opt/homebrew/Caskroom/antigravity-cli/1.6.3/antigravity\0server\0run\0",
+                ),
+                // The desktop app.
+                (
+                    "Antigravity",
+                    b"/Applications/Antigravity.app/Contents/MacOS/Antigravity\0",
+                ),
+                (
+                    "antigravity",
+                    b"/Applications/Antigravity.app/Contents/MacOS/antigravity\0",
+                ),
+                ("antigravity", b"/usr/share/antigravity/antigravity\0"),
+                (
+                    "antigravity",
+                    b"/usr/share/antigravity/antigravity\0--type=renderer\0",
+                ),
+                (
+                    "antigravity",
+                    b"/usr/share/antigravity/antigravity\0/src/antigravity-cli\0",
+                ),
                 ("bash", b"bash\0agy\0"),
                 ("node", b"node\0agy\0"),
             ],

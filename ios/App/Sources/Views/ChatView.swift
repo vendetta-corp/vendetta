@@ -531,8 +531,8 @@ struct ChatView: View {
         }
         // Its history is not read yet, or could not be: said below what it has, where the chat
         // opens, as what it lacks is most often its newest.
-        if !feed.isLogged, let history = info?.history, history != .missing, !messages.isEmpty {
-            items.append(ChatItem(id: "~history", look: .line("history \(history)")))
+        if !feed.isLogged, let lacks = info?.lacks, lacks != .missing, !messages.isEmpty {
+            items.append(ChatItem(id: "~history", look: .line("history \(lacks)")))
         }
         return items
     }
@@ -540,7 +540,7 @@ struct ChatView: View {
     /// What an empty chat shows, by name; nil while its rows are on their way.
     private func emptyKind(away: WireTopicWorker?, starting: Bool) -> String? {
         if !feed.isLogged {
-            if let history = info?.history { return "history \(history)" }
+            if let lacks = info?.lacks { return "history \(lacks)" }
             if let topic, model.awaitingHistory.contains(topic) { return "loading history" }
         }
         // Its start shows above the composer.
@@ -574,9 +574,7 @@ struct ChatView: View {
     @ViewBuilder private func lineView(_ id: String, _ line: String) -> some View {
         switch id {
         case "~history":
-            if let info, let history = info.history {
-                ChatHistoryRow(history: history) { model.retryHistory(info.id) }
-            }
+            if let info, info.lacks != nil { ChatHistoryRow(topic: info) }
         case ChatScroll.older where line == "refused":
             Button("Earlier messages couldn't be read · Try again") { model.loadOlder(topic) }
                 .buttonStyle(ChatButtonStyle(fills: false))
@@ -596,8 +594,8 @@ struct ChatView: View {
     }
 
     @ViewBuilder private func emptyView(_ kind: String) -> some View {
-        if kind.hasPrefix("history"), let info, let history = info.history {
-            ChatHistoryUnavailable(history: history) { model.retryHistory(info.id) }
+        if kind.hasPrefix("history"), let info, info.lacks != nil {
+            ChatHistoryUnavailable(topic: info)
                 .padding(.top, 80)
         } else if kind.hasPrefix("log"), let instead = feed.log?.live?.says.instead {
             LogEmpty(notice: instead, again: readAgain).padding(.top, instead.loading ? 120 : 80)

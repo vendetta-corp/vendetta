@@ -427,14 +427,18 @@ public_url = "wss://example.invalid:{port}/v1"
                 commander = wait_for(lambda: (lambda c: c)(_try(connect, token)), 'The app did not listen again')
                 commander, snapshot = commander
 
-                def history_words(messages):
-                    shown = [m for m in messages if m.get('from') == 'owner' and 'HISTORY WORDS' in (m.get('text') or '')]
-                    return shown and shown[0]['text']
-                # The restarted worker lists its tmux agents once its terminal plugin serves, so
-                # the Master's history may come after the snapshot, in its topic's page.
-                shown = history_words(snapshot.get('messages', [])) or history_words(commander.until(
-                    lambda f: f['type'] == 'messages' and history_words(f['messages']),
-                    "the owner's 'HISTORY WORDS'", timeout=40)['messages'])
+                def history_words():
+                    # The restarted worker lists its tmux agents once its terminal plugin serves, so
+                    # the Master's chat may get its log after a snapshot: another one says so.
+                    nonlocal commander, snapshot
+                    for topic in snapshot['topics']:
+                        for message in commander.rows(topic) if topic.get('master') else []:
+                            if message['from'] == 'owner' and 'HISTORY WORDS' in message['text']:
+                                return message['text']
+                    commander.close()
+                    commander, snapshot = connect(token)
+                    return None
+                shown = wait_for(history_words, "The owner's 'HISTORY WORDS' did not show")
                 assert shown == 'HISTORY WORDS', shown
                 print('PASS history shows a marked prompt as the owner\'s words alone')
 

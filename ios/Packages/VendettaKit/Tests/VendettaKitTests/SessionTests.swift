@@ -123,10 +123,10 @@ final class SessionTests: XCTestCase {
 
     func testAHelloSaysLiveDiffsAreOffOnlyWhenTheyAre() throws {
         let link = KitLink.withToken(token: "t")
-        let on = try JSON.parse(link.opened(epoch: "", seq: 0, known: [], stream: false))
+        let on = try JSON.parse(link.opened(epoch: "", seq: 0, stream: false))
         XCTAssertNil(on["live_diffs"].bool)
         link.setLiveDiffs(on: false)
-        let off = try JSON.parse(link.opened(epoch: "", seq: 0, known: [], stream: false))
+        let off = try JSON.parse(link.opened(epoch: "", seq: 0, stream: false))
         XCTAssertEqual(off["live_diffs"], false)
         XCTAssertEqual(off["token"], "t")
         XCTAssertEqual(try JSON.parse(linkLiveDiffsFrame(on: true)), ["type": "live_diffs", "on": true])
@@ -140,7 +140,7 @@ final class SessionTests: XCTestCase {
         let recorder = Recorder()
         let session = Session(
             factory: factory, url: url, credentials: .pairing(code: "CODE", deviceName: "Phone"),
-            pingInterval: 60, resume: { ("e", 3) }, known: { ["k1", "k2"] },
+            pingInterval: 60, resume: { ("e", 3) },
             onFrame: { frame, _ in await recorder.frame(frame) }, onState: { await recorder.state($0) })
         await session.start()
         let online = await eventually { await session.state == .online }
@@ -154,9 +154,6 @@ final class SessionTests: XCTestCase {
         let hello = try JSON.parse(factory.sent[1][0])
         XCTAssertEqual(hello["type"], "hello")
         XCTAssertEqual(hello["token"], "secret")
-        // The content keys it holds, so a snapshot leaves out history it has.
-        XCTAssertEqual(hello["known"], ["k1", "k2"])
-        XCTAssertTrue(try JSON.parse(factory.sent[0][0])["known"].isNull)
         XCTAssertEqual(hello["epoch"], "e")
         XCTAssertEqual(hello["cursor"], "3")
         await session.stop()

@@ -93,7 +93,6 @@ fn normalized(message: &Value) -> Value {
 
 mod avatars;
 mod connected;
-mod gaps;
 mod hidden_chats;
 mod lifecycle;
 mod links;
@@ -109,3 +108,21 @@ mod state;
 mod submit;
 mod topics;
 mod transport;
+
+impl App {
+    /// What the message log's rows of `entries` show, once the files they link are kept.
+    pub(crate) fn drawn(
+        &mut self,
+        destination: &Destination,
+        entries: &[crate::HistoryEntry],
+    ) -> Result<Vec<wire::Message>> {
+        let topic = Self::check(&self.hub.lock(), destination)?;
+        let mut media = self.history_media(topic.as_deref(), entries)?;
+        let state = self.hub.lock();
+        let drawn = entries.iter().enumerate().filter_map(|(at, entry)| {
+            let blobs = media.remove(&at).unwrap_or_default();
+            super::transport::entry_message(&self.hub, &state, &topic, entry, blobs)
+        });
+        Ok(drawn.collect())
+    }
+}

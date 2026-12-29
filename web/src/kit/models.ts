@@ -140,8 +140,8 @@ export interface Topic {
   staleBuild?: Wire.StaleBuild;
   /** The owner deleted it while its computer was off: what it says of that, as the kit words it. */
   deletion?: DeletionNote;
-  /** Its history could not be read (`failed`: "Couldn't load this chat's history" with Retry), or is read again (`retrying`). */
-  history?: Wire.TopicHistory;
+  /** Why its messages from before the server started are not there, while the message log has nothing of it. */
+  lacks?: Wire.TopicLacks;
   /** Its exited conversation can't continue: why, shown with Delete in place of the composer. */
   ended?: string;
   /** Its conversation's hash, as `vendetta://conversation/HASH` names it, while it has one. */
