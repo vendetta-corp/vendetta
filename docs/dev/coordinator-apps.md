@@ -64,9 +64,10 @@ Rules:
   starting it is the rest's worker's `master_start` to allow.
 - Every key and prompt the app has names its worker (`computers`), the rest's worker's too:
   compare them whole.
-- Secrets: the rest's hello carries the `{ secret }` references of `coordinator.toml`, names only,
-  never values. The rest's worker reads them as its own, for `coordinator-NAME` alone. The
-  coordinator never reads a vault.
+- Secrets: the rest's hello carries the `{ secret }` references of the coordinator's own eight
+  plugins in `coordinator.toml`, names only, never values (tables handed on to the coordinator's
+  computer's worker are read by that worker alone). The rest's worker reads them as its own, for
+  `coordinator-NAME` alone. The coordinator never reads a vault.
 - No app shows or changes `config.toml` or the shared layer: `[[shared]]` is edited in
   `coordinator.toml`, and a fleet install is confirmed from a terminal (`plugin-install.md`).
 - Failover: a link that drops, flaps or hangs never ends the app (`Kept`). Its connections that use

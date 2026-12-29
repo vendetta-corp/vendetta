@@ -4020,7 +4020,7 @@ vendetta coordinator run [OPTIONS]
 
 ### `vendetta coordinator setup`
 
-Write a minimal coordinator.toml, then enable and start the coordinator's service (systemd user unit, or launchd agent)
+Write a minimal coordinator.toml, enable and start the coordinator's service (systemd user unit, or launchd agent), and join and start this computer's worker unless `--no-worker` is given
 
 ```text
 vendetta coordinator setup [OPTIONS]
@@ -4032,6 +4032,15 @@ Options:
       --public-url <PUBLIC_URL>        The URL workers join with, as they reach it
       --master-worker <MASTER_WORKER>  The worker that runs the Master; the first enrolled when absent
       --force                          Replace an existing coordinator.toml
+      --no-worker                      Leave this computer's worker unconfigured and unjoined
+```
+
+### `vendetta coordinator worker`
+
+Set up, join over loopback, and start this computer's worker with this coordinator, with no invite code to type. Safe to run twice
+
+```text
+vendetta coordinator worker [OPTIONS]
 ```
 
 ### `vendetta coordinator invite`

@@ -1333,6 +1333,98 @@ pub fn join(
     Ok(())
 }
 
+/// `vendetta coordinator worker` (and the worker half of `coordinator setup`):
+/// joins this computer's worker to this computer's coordinator over loopback
+/// with no invite code to type, and starts the worker's services. Safe to run
+/// twice; a worker already joined elsewhere or already here is left as it is.
+pub fn attach_local_worker(config: Option<PathBuf>) -> Result<()> {
+    let coord_path = vendetta_base::settings::coordinator_file::config_path();
+    ensure!(
+        coord_path.exists(),
+        "No coordinator config at {}: run `vendetta coordinator setup` first",
+        coord_path.display()
+    );
+    let coord_config = vendetta_base::settings::coordinator_file::Config::load(&coord_path)?;
+    let path = config_file(config.clone())?;
+    let current_url = settings(&path).map(|s| s.url);
+
+    if vendetta_protocol_rt::config::same_host_coordinator() {
+        println!("This computer's worker is already joined to this coordinator; left as it is.");
+        return Ok(());
+    }
+    if current_url.is_some() || enrollment().is_some() {
+        let where_to = current_url
+            .map(|url| format!(" ({url})"))
+            .unwrap_or_default();
+        println!(
+            "This computer's worker is already joined to another coordinator{where_to}; left as it is."
+        );
+        return Ok(());
+    }
+
+    let code = local_invite_code()?;
+    let loopback = format!("http://{}", coord_config.coordinator.listen);
+    let name = host_name();
+    join(config, &loopback, &code, Some(name.clone()), Vec::new())?;
+    start_local_worker_services()?;
+    println!(
+        "\nThis computer ({name}) now appears in your apps' computer list and runs plugins configured in coordinator.toml.\n\
+         To keep Auto from starting agents on it, add to {}:\n\
+         \x20 [[placement]]\n\
+         \x20 on = {{ worker = \"{name}\" }}\n\
+         \x20 deny = \"*\"",
+        coord_path.display()
+    );
+    Ok(())
+}
+
+/// Asks this computer's running coordinator for a single-use invite code over
+/// its control socket, waiting briefly for it to come up right after `setup`.
+fn local_invite_code() -> Result<String> {
+    let socket = vendetta_coordinator::coordinator::socket_path()?;
+    let wait = vendetta_protocol::deadline("SETUP_WAIT", Duration::from_secs(10));
+    let deadline = Instant::now() + wait;
+    let mut last_error = None;
+    loop {
+        match vendetta_protocol_rt::Client::connect(&socket, "coordinator-worker")
+            .and_then(|client| client.call("coordinator_invite", serde_json::json!({"name": null})))
+            .and_then(|reply| {
+                serde_json::from_value::<vendetta_protocol::rpc::coordinator::Invitation>(reply)
+                    .map_err(Into::into)
+            }) {
+            Ok(invitation) => return Ok(invitation.code),
+            Err(error) => {
+                if Instant::now() >= deadline {
+                    return Err(last_error.unwrap_or(error)).context(
+                        "This computer's coordinator is not running: start it first, then run `vendetta coordinator worker`",
+                    );
+                }
+                last_error = Some(error);
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+}
+
+fn start_local_worker_services() -> Result<()> {
+    if vendetta_instance::var("VENDETTA_TEST_NO_SERVICE").is_ok() {
+        return Ok(());
+    }
+    match vendetta_coordinator::service::start_worker_services()? {
+        Some(lines) => {
+            for line in lines {
+                println!("{line}");
+            }
+        }
+        None => {
+            println!(
+                "No user service manager here; start the worker with `vendetta notify start`."
+            );
+        }
+    }
+    Ok(())
+}
+
 /// How long `join` keeps asking a coordinator that does not answer.
 const JOIN_BUDGET: Duration = Duration::from_secs(45);
 

@@ -278,6 +278,8 @@ mod tests {
 pub enum Source {
     Default,
     Coordinator,
+    /// `coordinator.toml` on the coordinator's own computer.
+    CoordinatorFile,
     /// The coordinator's, which this worker's own cannot override.
     Enforced,
     Here,
@@ -288,17 +290,20 @@ impl Source {
         match self {
             Self::Default => "default",
             Self::Coordinator => "coordinator",
+            Self::CoordinatorFile => "coordinator.toml",
             Self::Enforced => "coordinator, enforced",
             Self::Here => "this worker",
         }
     }
 }
 
-/// A worker's two written layers: its own config.toml, and the shared layer
+/// A worker's written layers: its own `config.toml`, `coordinator.toml`'s
+/// worker plugin tables (on the coordinator's computer), and the shared layer
 /// it applies while joined.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layers {
     pub own: toml::Table,
+    pub coordinator: Option<toml::Table>,
     pub shared: Option<toml::Table>,
 }
 
@@ -327,6 +332,7 @@ impl Layers {
             }
         };
         let own = table(config)?.unwrap_or_default();
+        let coordinator = vendetta_protocol_rt::config::local_coordinator_plugins(config, &own);
         // Joined: the layer as every reader applies it, an empty one before
         // the first arrives: the worker's own rules never apply while joined.
         let shared = if vendetta_protocol::config::joined(&own) {
@@ -336,12 +342,21 @@ impl Layers {
         } else {
             None
         };
-        Ok(Self { own, shared })
+        Ok(Self {
+            own,
+            coordinator,
+            shared,
+        })
     }
 
-    /// The effective table: own over shared, enforced keys the shared layer's.
+    /// The effective table: own over `coordinator.toml` over shared, enforced
+    /// keys the shared layer's.
     pub fn effective(&self) -> toml::Table {
-        vendetta_protocol_rt::config::layered(self.own.clone(), self.shared.clone())
+        vendetta_protocol_rt::config::layered_with_coordinator(
+            self.own.clone(),
+            self.coordinator.clone(),
+            self.shared.clone(),
+        )
     }
 
     /// Where the value at `path` comes from.
@@ -359,6 +374,13 @@ impl Layers {
             }
             if lookup(&self.own, path).is_some() {
                 return Source::Here;
+            }
+            if self
+                .coordinator
+                .as_ref()
+                .is_some_and(|coordinator| lookup(coordinator, path).is_some())
+            {
+                return Source::CoordinatorFile;
             }
             if lookup(shared, path).is_some() {
                 return Source::Coordinator;
@@ -389,12 +411,19 @@ mod source_tests {
         let layers = Layers {
             own: toml::from_str("[coordinator]\nurl = 'x'\n[auto_delete]\nafter = '1d'\n[[placement]]\ndeny = 'a'\n")
                 .unwrap(),
+            coordinator: Some(
+                toml::from_str("[plugins.speech]\nenabled = true\n").unwrap(),
+            ),
             shared: Some(
                 toml::from_str("[auto_delete]\nafter = '3d'\nenabled = true\n[[placement]]\ndeny = 'b'\n")
                     .unwrap(),
             ),
         };
         assert_eq!(layers.source(&["auto_delete", "after"]), Source::Here);
+        assert_eq!(
+            layers.source(&["plugins", "speech", "enabled"]),
+            Source::CoordinatorFile
+        );
         assert_eq!(
             layers.source(&["auto_delete", "enabled"]),
             Source::Coordinator
@@ -403,6 +432,7 @@ mod source_tests {
         assert_eq!(layers.source(&["placement"]), Source::Enforced);
         assert!(layers.shared_has(&["auto_delete", "after"]));
         let alone = Layers {
+            coordinator: None,
             shared: None,
             ..layers.clone()
         };

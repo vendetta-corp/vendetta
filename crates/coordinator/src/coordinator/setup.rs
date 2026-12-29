@@ -21,7 +21,9 @@ pub struct Setup {
     pub force: bool,
 }
 
-pub fn command(setup: Setup) -> Result<()> {
+/// Writes `coordinator.toml` and enables and starts the coordinator's service.
+/// Returns whether a user service manager started it.
+pub fn command(setup: &Setup) -> Result<bool> {
     let path = super::config_path();
     if path.exists() && !setup.force {
         bail!(
@@ -29,29 +31,44 @@ pub fn command(setup: Setup) -> Result<()> {
             path.display()
         );
     }
-    let text = config_text(&setup)?;
+    let text = config_text(setup)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("Make {}", parent.display()))?;
     }
     vendetta_base::files::write_replacing(&path, &text, 0o644)?;
     println!("Wrote {}.", path.display());
     match SERVICE.start()? {
-        Some(started) => println!("{started}"),
-        None => println!("No user service manager here; start it with `vendetta coordinator run`."),
+        Some(started) => {
+            println!("{started}");
+            Ok(true)
+        }
+        None => {
+            println!("No user service manager here; start it with `vendetta coordinator run`.");
+            Ok(false)
+        }
     }
+}
+
+/// Prints the next steps after `vendetta coordinator setup`.
+pub fn print_next(setup: &Setup, worker_joined: bool) {
     let url = setup.public_url.as_deref().map_or_else(
         || format!("https://THIS-HOST:{}", setup.listen.port()),
         |url| url.trim_end_matches('/').to_owned(),
     );
+    let worker_hint = if worker_joined {
+        ""
+    } else {
+        "  vendetta coordinator worker             here, to join this computer's worker\n"
+    };
     println!(
         "\nNext:\n\
+         {worker_hint}\
          \x20 Reach it from your other hosts over TLS: on this host's worker, set\n\
          \x20 [plugins.tailscale] coordinator = \"vendetta-coordinator\", or use your own proxy.\n\
          \x20 vendetta coordinator invite             here, once for each worker\n\
          \x20 vendetta coordinator join {url} CODE    on that worker\n\
          \x20 vendetta coordinator workers            here, to see them linked"
     );
-    Ok(())
 }
 
 /// `[coordinator]` with `listen`, and `public_url` and `master_worker` when

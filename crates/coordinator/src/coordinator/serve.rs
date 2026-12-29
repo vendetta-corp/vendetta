@@ -228,10 +228,86 @@ pub fn run() -> Result<()> {
     serve()
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+fn file_stamp(path: &std::path::Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileStamp {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct HarnessStamp {
+    worker_config: Option<FileStamp>,
+    coordinator_config: Option<FileStamp>,
+    kept: Vec<(String, Option<FileStamp>)>,
+}
+
+#[derive(Default)]
+struct HarnessWatcher {
+    last: Option<HarnessStamp>,
+    checked: Option<Instant>,
+}
+
+impl HarnessWatcher {
+    fn stamp() -> HarnessStamp {
+        let dir = vendetta_protocol_rt::state_directory().join("harnesses");
+        let mut kept: Vec<(String, Option<FileStamp>)> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let stamp = file_stamp(&entry.path());
+                (name, stamp)
+            })
+            .collect();
+        kept.sort_by(|a, b| a.0.cmp(&b.0));
+        HarnessStamp {
+            worker_config: file_stamp(&vendetta_base::config::default_path()),
+            coordinator_config: file_stamp(&super::config_path()),
+            kept,
+        }
+    }
+
+    /// Loads kept harness declarations at start and reloads them when they or
+    /// the config change.
+    fn refresh_now(&mut self) -> bool {
+        self.checked = Some(Instant::now());
+        let stamp = Self::stamp();
+        if self.last.as_ref() == Some(&stamp) {
+            return false;
+        }
+        let config = vendetta_base::config::Config::load(None).unwrap_or_default();
+        vendetta_agents::agents::harness_plugins::identify_kept_harnesses(&config);
+        vendetta_base::harnesses::commands(config.harnesses.commands());
+        self.last = Some(stamp);
+        true
+    }
+
+    /// Checks for harness declaration or config changes at most once per
+    /// interval so the main loop does not stat the directory on every pass.
+    fn refresh(&mut self) -> bool {
+        let every = vendetta_protocol::timer("COORDINATOR_HARNESSES", Duration::from_secs(5));
+        if self.checked.is_some_and(|at| at.elapsed() < every) {
+            return false;
+        }
+        self.refresh_now()
+    }
+}
+
 /// The coordinator of the calling thread's folders, until a signal or [`stop`].
 /// Its listeners and loops outlive it; only a test runs it without [`run`].
 pub fn serve() -> Result<()> {
-    let config = super::Config::load(&super::config_path())?;
+    let mut harnesses = HarnessWatcher::default();
+    harnesses.refresh_now();
+    let config = super::Config::load_tolerant(&super::config_path())?;
     let state = super::state_directory();
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -259,6 +335,7 @@ pub fn serve() -> Result<()> {
             Box::new(move |event| subscribers.publish(event))
         },
     )?);
+    let coordinator_plugins = config.coordinator_plugins();
     let coordinator = Arc::new(Coordinator {
         router: super::route::Router::new(registry.clone()),
         registry,
@@ -281,8 +358,8 @@ pub fn serve() -> Result<()> {
             config.coordinator.master_worker.clone(),
         ),
         supervision: vendetta_plugins::Supervision::default(),
-        references: vendetta_secrets::policy::coordinator_references(&config.plugins),
-        commands: vendetta_secrets::policy::coordinator_commands(&config.plugins),
+        references: vendetta_secrets::policy::coordinator_references(&coordinator_plugins),
+        commands: vendetta_secrets::policy::coordinator_commands(&coordinator_plugins),
         shared: super::shared::Stores::open(&state)?,
         installs: Arc::new(super::installs::Installs::open(
             state.join("installs.json"),
@@ -303,10 +380,10 @@ pub fn serve() -> Result<()> {
         app_waits: Default::default(),
         app_marks: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
-        proxies: super::proxies::offered(&config.plugins),
+        proxies: super::proxies::offered(&coordinator_plugins),
         proxy_targets: Default::default(),
-        app_url: super::app_url(&config.plugins),
-        web_address: super::web_address(&config.plugins),
+        app_url: super::app_url(&coordinator_plugins),
+        web_address: super::web_address(&coordinator_plugins),
         settings: super::settings::SharedSettings::new(
             super::config_path(),
             config.shared.clone(),
@@ -460,6 +537,7 @@ pub fn serve() -> Result<()> {
         socket_path.display()
     );
     let heartbeat = vendetta_protocol_rt::Heartbeat::new("Coordinator", Duration::from_secs(60));
+    let mut warned_missing_worker = false;
     loop {
         heartbeat.beat();
         if let Some(signal) = stopping() {
@@ -475,6 +553,17 @@ pub fn serve() -> Result<()> {
         }
         coordinator.master.refresh();
         coordinator.settings.refresh();
+        harnesses.refresh();
+        let needs_local_worker = coordinator.settings.has_enabled_worker_plugins()
+            && super::local_worker(&coordinator.registry).is_none();
+        if needs_local_worker && !warned_missing_worker {
+            eprintln!(
+                "Coordinator: coordinator.toml has plugins for this computer's worker, but no worker on this computer is joined: run `vendetta coordinator worker`"
+            );
+            warned_missing_worker = true;
+        } else if !needs_local_worker {
+            warned_missing_worker = false;
+        }
         if coordinator.router.quieted() {
             coordinator
                 .subscribers
@@ -1747,5 +1836,65 @@ mod tests {
         calls.close();
         clients.close();
         poller.join().unwrap();
+    }
+
+    #[test]
+    fn coordinator_loads_and_reloads_kept_harnesses() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let cfg = dir.path().join("config");
+        let harnesses_dir = state.join("vendetta").join("harnesses");
+        let vendetta_cfg = cfg.join("vendetta");
+        std::fs::create_dir_all(&harnesses_dir).unwrap();
+        std::fs::create_dir_all(&vendetta_cfg).unwrap();
+        std::fs::write(
+            vendetta_cfg.join("config.toml"),
+            "[plugins.harness-claude]\ncommand = [\"/bin/true\"]\n\
+             [plugins.harness-codex]\ncommand = [\"/bin/true\"]\n",
+        )
+        .unwrap();
+
+        let kept = |plugin: &str, id: &str, name: &str| {
+            serde_json::json!({
+                "v": 1,
+                "plugin": plugin,
+                "declaration": {
+                    "id": id,
+                    "name": name,
+                    "icon": {"glyph": "C", "fallback": name, "color": "#ffffff"},
+                    "capabilities": [],
+                    "detect": {"names": [id]}
+                }
+            })
+            .to_string()
+        };
+
+        let instance = vendetta_instance::Instance::new("coord-harnesses-test");
+        instance.set_var("XDG_STATE_HOME", &state);
+        instance.set_var("XDG_CONFIG_HOME", &cfg);
+        instance.run(|| {
+            std::fs::write(
+                harnesses_dir.join("claude.json"),
+                kept("harness-claude", "claude", "Claude"),
+            )
+            .unwrap();
+            let mut watcher = HarnessWatcher::default();
+            assert!(watcher.refresh_now());
+            assert!(vendetta_base::harnesses::get("claude").is_some());
+            assert!(vendetta_base::harnesses::get("codex").is_none());
+
+            assert!(!watcher.refresh());
+            assert!(!watcher.refresh_now());
+
+            std::fs::write(
+                harnesses_dir.join("codex.json"),
+                kept("harness-codex", "codex", "Codex"),
+            )
+            .unwrap();
+            assert!(!watcher.refresh());
+            assert!(watcher.refresh_now());
+            assert!(vendetta_base::harnesses::get("claude").is_some());
+            assert!(vendetta_base::harnesses::get("codex").is_some());
+        });
     }
 }
