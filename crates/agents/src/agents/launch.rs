@@ -913,14 +913,10 @@ pub fn restore<H: Terminal + ?Sized>(
         .iter()
         .flat_map(|(arguments, _)| arguments.iter().map(String::as_str))
         .collect();
-    let (headless_workflows, headless_digest) = match host
+    let headless_workflows = host
         .headless()
         .then(|| crate::agents::above::above().headless_instructions(&entry.project, &conversation))
-        .flatten()
-    {
-        Some((text, digest)) => (Some(text), Some(digest)),
-        None => (None, None),
-    };
+        .flatten();
     // First: for a folder that is gone it says how to go on in another.
     let resume = resume_arguments(&entry)?;
     if let Some(mut saved) = read_private_json::<SavedLaunch>(&process_launch_path(
@@ -954,11 +950,7 @@ pub fn restore<H: Terminal + ?Sized>(
             )
         })?;
         guard.record(host, &receipt)?;
-        if let Some(digest) = carried
-            .as_ref()
-            .map(|(_, digest)| digest.as_str())
-            .or(headless_digest.as_deref())
-        {
+        if let Some((_, digest)) = &carried {
             crate::agents::above::above().carried(&conversation, digest);
         }
         // What launched it is not worth failing a restore.
@@ -1009,11 +1001,7 @@ pub fn restore<H: Terminal + ?Sized>(
         )
     })?;
     guard.record(host, &receipt)?;
-    if let Some(digest) = carried
-        .as_ref()
-        .map(|(_, digest)| digest.as_str())
-        .or(headless_digest.as_deref())
-    {
+    if let Some((_, digest)) = &carried {
         crate::agents::above::above().carried(&conversation, digest);
     }
     Ok(receipt)

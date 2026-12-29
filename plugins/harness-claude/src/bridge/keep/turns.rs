@@ -65,6 +65,9 @@ pub(super) struct Turns {
     joined: bool,
     /// The conversation has a name, or one is on its way.
     named: bool,
+    /// The `--name` given for a new conversation, sent via `rename_session` once `initialize`
+    /// succeeds.
+    initial_name: Option<String>,
 }
 
 struct Slash {
@@ -102,9 +105,11 @@ enum Ask {
 }
 
 impl Turns {
-    pub(super) fn new(earlier: HashSet<u128>) -> Self {
+    pub(super) fn new(earlier: HashSet<u128>, initial_name: Option<String>) -> Self {
         Self {
             earlier,
+            named: initial_name.is_some(),
+            initial_name,
             ..Self::default()
         }
     }
@@ -193,6 +198,11 @@ impl Turns {
     /// Claude's answer to the first request.
     pub(super) fn opened(&mut self, desk: &mut Desk, response: &Value) {
         self.takes(desk, &response["commands"]);
+        if let Some(title) = self.initial_name.take() {
+            self.named = true;
+            desk.snapshot().title = Some(title.clone());
+            let _ = desk.ask(json!({"subtype": "rename_session", "title": title}));
+        }
     }
 
     /// The commands Claude takes now, which the apps list.
@@ -299,9 +309,14 @@ impl Turns {
             "status" => compacting(desk, line["status"] == "compacting"),
             "commands_changed" => self.takes(desk, &line["commands"]),
             "session_title_changed" => {
-                self.named |= line["title"]
+                if let Some(title) = line["title"]
                     .as_str()
-                    .is_some_and(|title| !title.is_empty());
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                {
+                    self.named = true;
+                    desk.snapshot().title = Some(title.to_owned());
+                }
             }
             _ => {}
         }

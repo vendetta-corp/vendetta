@@ -620,6 +620,12 @@ impl Host {
                 .as_ref()
                 .and_then(|was| was.permission_mode.clone())
         });
+        let title = fresh.and_then(|s| s.title.clone()).or_else(|| {
+            self.observed
+                .as_ref()
+                .filter(|was| was.session == self.identity.session_id)
+                .and_then(|was| was.title.clone())
+        });
         // Told by the Mod alone, and by each of its reports: one that is not there says nothing,
         // so none is left behind. Beside an unknown state it waits: the last known one keeps its start.
         let compacting_ms = fresh
@@ -682,6 +688,7 @@ impl Host {
             model_moved: None,
             approval_ms,
             headless: self.headless,
+            title: title.clone(),
         };
         // As shown: a stale record's last state never lets an idle stop through
         // while background work runs.
@@ -773,6 +780,7 @@ impl Host {
                 permission_mode: record.hook.permission_mode.clone(),
                 choice_ms: record.hook.choice_ms,
                 compacting_ms,
+                title,
                 heard: record.hook.heartbeat_ms,
                 at: updated_ms,
             });

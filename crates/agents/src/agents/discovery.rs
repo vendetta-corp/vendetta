@@ -108,6 +108,8 @@ pub(super) struct Signal {
     /// The harness's id of the turn its record belongs to.
     pub(super) turn: Option<String>,
     pub(super) headless: bool,
+    /// Conversation title from a keeper's record, shown until the transcript has one.
+    pub(super) title: Option<String>,
 }
 
 /// The detail of an agent whose usage limit resets at `resets_ms`, in this
@@ -134,6 +136,27 @@ pub(crate) const LIMIT_RESET: &str = "Usage limit reset";
 /// organization's policy: a sandbox's Claude fetches it through the proxy at
 /// each start.
 pub(crate) const POLICY_WAIT: &str = "Waiting for Claude's organization policy";
+
+/// Validated conversation title from a keeper's status record.
+fn hook_title(hook: &HookRecord) -> Option<String> {
+    hook.title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| {
+            !title.is_empty()
+                && title.chars().count() <= 200
+                && !title.chars().any(char::is_control)
+        })
+        .map(str::to_owned)
+}
+
+/// Title before owner renames: provider transcript title, else keeper record title, else folder.
+fn choose_title(conversation_title: Option<&str>, record_title: Option<&str>, cwd: &str) -> String {
+    conversation_title
+        .or(record_title)
+        .map(str::to_owned)
+        .unwrap_or_else(|| project(cwd))
+}
 
 /// What a record's agent shows as its detail: an unknown one says when it
 /// waits on the policy.
@@ -780,6 +803,7 @@ impl Monitor {
                 signal.turn = hook.turn.clone().filter(|id| turns::token(id));
                 signal.approval_ms = hook.approval_ms;
                 signal.headless = hook.headless;
+                signal.title = hook_title(hook);
                 signal.auth_failed = hook.auth_failed;
                 signal.background = hook.background_since_ms.map(|since_ms| {
                     vendetta_protocol::agent::BackgroundWork {
@@ -885,7 +909,7 @@ impl Monitor {
                 )
             })
             .flatten();
-            let title = conversation_title.clone().unwrap_or_else(|| project(&cwd));
+            let title = choose_title(conversation_title.as_deref(), signal.title.as_deref(), &cwd);
             discovered.push(Discovered {
                 agent: Agent {
                     provider: harness.id().clone(),

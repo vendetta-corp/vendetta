@@ -149,6 +149,11 @@ plan or other dialog, or close a panel.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
 - Never start a Claude on a conversation another one has.
 - Claude's `later` is for order behind a command only.
+- Hook checks (`Stop`, `PostToolUse`, `UserPromptSubmit`) run off-thread under a 3 s deadline so
+  nothing blocks the keeper loop; deploy handover waits while one is open and
+  `control_cancel_request` drops it.
+- Live reply blocks are taken back on Claude's synthetic `Stop hook feedback:` user line
+  (`native::sends_back`), not by the keeper's own Stop answer.
 
 ## Validation
 

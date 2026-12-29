@@ -41,7 +41,7 @@ impl vendetta_agents::agents::above::Above for Areas {
         )
     }
 
-    fn headless_instructions(&self, project: &str, conversation: &str) -> Option<(String, String)> {
+    fn headless_instructions(&self, project: &str, conversation: &str) -> Option<String> {
         let named = crate::workflows::assigned::of(conversation, "");
         crate::workflows::launch::text(
             project,

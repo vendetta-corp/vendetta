@@ -712,7 +712,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let mut launching = chat
         .as_deref()
         .map(|chat| super::conversation::inbox::Launching::of(chat, now && saved.is_some()));
-    let (receipt, headless_digest) = vendetta_projects::workflows::launch::with_headless(
+    let receipt = vendetta_projects::workflows::launch::with_headless(
         headless,
         &args.project,
         &new_roles,
@@ -736,8 +736,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 })
             })
         },
-    );
-    let receipt = receipt?;
+    )?;
     // What launched it is not worth failing a launch.
     if let Some(launcher) = &launcher {
         let origin = vendetta_agents::agents::launch::Origin {
@@ -769,30 +768,21 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         joining.keyed(key);
         joining.test_hold();
     }
-    if let (Some(digest), Ok(key)) = (
-        carried
-            .as_ref()
-            .map(|(_, digest)| digest.as_str())
-            .or(headless_digest.as_deref()),
-        &started,
-    ) {
+    if let (Some((_, digest)), Ok(key)) = (&carried, &started) {
         vendetta_projects::workflows::launch::carried(key, digest);
     }
-    // A name its harness takes no flag for (or a headless launch, which writes
-    // `--name` to its transcript only on its first message), in the names store,
-    // as a rename gives it: on its process until its provider names the conversation.
+    // A name its harness takes no flag for, in the names store, as a rename
+    // gives it: on its process until its provider names the conversation.
     let name_error = match (args.name.as_deref(), &started) {
         (Some(name), Ok(key))
-            if headless
-                || !vendetta_agents::agents::harness::capabilities(provider).names_at_launch =>
+            if !vendetta_agents::agents::harness::capabilities(provider).names_at_launch =>
         {
             vendetta_agents::agents::names::set(key, name)
                 .err()
                 .map(|error| format!("{error:#}"))
         }
         (Some(_), Err(_))
-            if headless
-                || !vendetta_agents::agents::harness::capabilities(provider).names_at_launch =>
+            if !vendetta_agents::agents::harness::capabilities(provider).names_at_launch =>
         {
             Some("The agent's process is unknown, so its name was not saved".into())
         }

@@ -37,12 +37,8 @@ thread_local! {
     static INSTRUCTIONS: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Takes the workflow text queued for the headless launch in progress on this thread.
-pub fn take_instructions() -> Option<String> {
-    INSTRUCTIONS
-        .with(|slot| slot.borrow_mut().take())
-        .filter(|text| !text.is_empty())
-}
+/// The most workflow text written to a keeper's stdin (1 MiB, matching the keeper's read cap).
+const MAX_INSTRUCTIONS: usize = 1024 * 1024;
 
 /// Runs `launch` with `instructions` handed to any headless keeper it starts.
 pub fn with_instructions<T>(instructions: Option<String>, launch: impl FnOnce() -> T) -> T {
@@ -114,7 +110,9 @@ impl Terminal for Headless<'_> {
         _: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
-        let instructions = take_instructions();
+        let instructions = INSTRUCTIONS
+            .with(|slot| slot.borrow_mut().take())
+            .filter(|text| !text.is_empty());
         let keep = keeper(cwd, command, instructions.is_some())
             .map_err(|error| NothingStarted(format!("{error:#}")))?;
         Ok(LaunchReceipt {
@@ -287,9 +285,15 @@ fn started(mut keep: Command, instructions: Option<String>) -> Result<PaneProces
         .spawn()
         .map_err(|error| NothingStarted(format!("The agent's keeper did not start: {error}")))?;
     if let (Some(text), Some(mut stdin)) = (instructions, keeper.stdin.take()) {
-        // Written off-thread so a large workflow never blocks if the keeper exits early.
+        // Written off-thread so a large workflow never blocks if the keeper exits early;
+        // truncated at a character boundary to MAX_INSTRUCTIONS so the keeper never sees half a char.
+        let mut end = text.len().min(MAX_INSTRUCTIONS);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let bytes = text.as_bytes()[..end].to_vec();
         vendetta_instance::spawn(move || {
-            let _ = stdin.write_all(text.as_bytes());
+            let _ = stdin.write_all(&bytes);
         });
     }
     let stdout = keeper.stdout.take().context("The keeper's output")?;

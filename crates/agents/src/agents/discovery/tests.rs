@@ -1557,3 +1557,64 @@ fn terminals_that_record_what_they_show_are_never_asked_about() {
         child.wait().unwrap();
     }
 }
+
+#[test]
+fn record_title_falls_below_transcript_and_owner_rename_and_above_project() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let mut record = HookRecord {
+        shared: false,
+        provider: "claude".into(),
+        pid: 42,
+        process_start: "1".into(),
+        session_id: "sess-1".into(),
+        state: State::Idle,
+        detail: "Idle".into(),
+        updated_ms: 1,
+        activity: None,
+        question_pending: None,
+        question_call: None,
+        heartbeat_ms: 0,
+        cwd: String::new(),
+        terminal: Vec::new(),
+        stale: false,
+        background: Vec::new(),
+        limit_resets_ms: None,
+        auth_failed: None,
+        background_since_ms: None,
+        permission_mode: None,
+        choice_ms: None,
+        compacting_ms: None,
+        turn: None,
+        approval_ms: None,
+        policy_wait: false,
+        unseen: None,
+        model_moved: None,
+        headless: true,
+        title: Some("  HeadlessSub  ".into()),
+    };
+    assert_eq!(hook_title(&record).as_deref(), Some("HeadlessSub"));
+
+    // Invalid titles in a record are ignored.
+    for bad in ["", "   ", "bad\ntitle", &"x".repeat(201)] {
+        record.title = Some(bad.into());
+        assert_eq!(hook_title(&record), None, "{bad:?}");
+    }
+
+    // Order: provider transcript title > keeper record title > project folder.
+    let cwd = "/tmp/my-project";
+    assert_eq!(choose_title(None, None, cwd), "my-project");
+    assert_eq!(choose_title(None, Some("HeadlessSub"), cwd), "HeadlessSub");
+    assert_eq!(
+        choose_title(Some("From Transcript"), Some("HeadlessSub"), cwd),
+        "From Transcript"
+    );
+
+    // Owner's own rename in names.json wins over both record and transcript titles.
+    let instance = vendetta_instance::Instance::new("record-title-order");
+    instance.set_var("XDG_STATE_HOME", dir.path());
+    let _entered = instance.enter();
+    let key = crate::agents::names::key("claude", 42, "sess-1");
+    crate::agents::names::set(&key, "Owner Renamed").unwrap();
+    let names = crate::agents::names::current();
+    assert_eq!(names.get(&key).map(String::as_str), Some("Owner Renamed"));
+}

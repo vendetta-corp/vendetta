@@ -21,7 +21,7 @@ fn keeper() -> (Keeper, tempfile::TempDir) {
     };
     let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
     host.headless = true;
-    let mut keeper = Keeper::new(host, Default::default(), Some("")).unwrap();
+    let mut keeper = Keeper::new(host, Default::default(), Some(""), None).unwrap();
     keeper.settle();
     assert_eq!(state(&keeper), State::Unknown);
     let [first] = &keeper.desk.out[..] else {
@@ -891,7 +891,7 @@ fn a_message_of_an_earlier_process_is_not_given_again() {
     turns::quoted_ids(text.as_bytes(), &mut ids).unwrap();
     assert_eq!(ids.len(), 1);
     let (mut keeper, _folder) = keeper();
-    keeper.turns = turns::Turns::new(ids);
+    keeper.turns = turns::Turns::new(ids, None);
     let worker = submit(&mut keeper, "hello");
     assert!(keeper.desk.out.is_empty());
     assert!(answered(worker).unwrap().contains("\"read\""));
@@ -1007,7 +1007,13 @@ fn initialize_registers_hooks_and_appends_owner_note_and_workflows() {
     };
     let mut host = Host::new(identity.clone(), folder.path().join("record.json"), &[]).unwrap();
     host.headless = true;
-    let keeper = Keeper::new(host, Default::default(), Some("Custom workflow rule.")).unwrap();
+    let keeper = Keeper::new(
+        host,
+        Default::default(),
+        Some("Custom workflow rule."),
+        None,
+    )
+    .unwrap();
     let [first] = &keeper.desk.out[..] else {
         panic!("one initialize request")
     };
@@ -1024,6 +1030,11 @@ fn initialize_registers_hooks_and_appends_owner_note_and_workflows() {
         req["hooks"]["PostToolUse"][0]["hookCallbackIds"],
         json!(["post"])
     );
+    assert_eq!(
+        req["hooks"]["UserPromptSubmit"][0]["hookCallbackIds"],
+        json!(["u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7"])
+    );
+    assert_eq!(req["hooks"]["UserPromptSubmit"][0]["timeout"], 10);
     let prompt = req["appendSystemPrompt"].as_str().unwrap();
     assert!(prompt.starts_with(native::OWNER_NOTE), "{prompt}");
     assert!(prompt.ends_with("Custom workflow rule."), "{prompt}");
@@ -1034,6 +1045,10 @@ fn initialize_registers_hooks_and_appends_owner_note_and_workflows() {
     let rejoined = Keeper::over(host2, Default::default(), &keeper.noted()).unwrap();
     let req2 = &rejoined.desk.out[0]["request"];
     assert_eq!(req2["hooks"]["Stop"][0]["hookCallbackIds"], json!(["stop"]));
+    assert_eq!(
+        req2["hooks"]["UserPromptSubmit"][0]["hookCallbackIds"],
+        json!(["u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7"])
+    );
     assert!(req2["appendSystemPrompt"].is_null());
 
     // One source of truth: the Mod's register.js carries the exact same OWNER_NOTE.
@@ -1042,6 +1057,18 @@ fn initialize_registers_hooks_and_appends_owner_note_and_workflows() {
         register_js.contains(native::OWNER_NOTE),
         "register.js OWNER_NOTE drifted from vendetta_harness::native::OWNER_NOTE"
     );
+}
+
+fn drain_hooks(keeper: &mut Keeper) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        keeper.hooks.drain(&mut keeper.desk);
+        if keeper.hooks.rests() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "hook thread did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 #[test]
@@ -1055,9 +1082,12 @@ fn stop_hook_sends_back_broken_links_once_per_turn() {
     fn no_project(_path: &str) -> Option<String> {
         None
     }
+    fn no_workflows(_key: &str) -> Option<String> {
+        None
+    }
 
     let (mut keeper, _folder) = keeper();
-    keeper.hooks = hooks::Hooks::with_checks(bad_links, no_project);
+    keeper.hooks = hooks::Hooks::with_checks(None, bad_links, no_project, no_workflows);
 
     // Recorded Stop hook_callback shape from Claude 2.1.358 (t5skills-dir.jsonl).
     let stop_line = |req_id: &str, active: bool, prompt_id: &str, msg: &str| {
@@ -1084,11 +1114,8 @@ fn stop_hook_sends_back_broken_links_once_per_turn() {
 
     // First Stop with a broken vendetta:// link blocks with the standard notice.
     let first = stop_line("r1", false, "p1", "See [it](vendetta://conversation/00).");
-    assert!(
-        keeper
-            .hooks
-            .callback(&mut keeper.desk, "r1", &first["request"])
-    );
+    keeper.heard(&first);
+    drain_hooks(&mut keeper);
     let reply = keeper.desk.out.pop().unwrap();
     assert_eq!(reply["response"]["request_id"], "r1");
     assert_eq!(reply["response"]["response"]["decision"], "block");
@@ -1098,17 +1125,14 @@ fn stop_hook_sends_back_broken_links_once_per_turn() {
 
     // Second Stop in the same turn (stop_hook_active: true) lets the reply through.
     let second = stop_line("r2", true, "p1", "Still vendetta://conversation/00.");
-    assert!(
-        !keeper
-            .hooks
-            .callback(&mut keeper.desk, "r2", &second["request"])
-    );
+    keeper.heard(&second);
+    assert!(keeper.hooks.rests());
     let reply = keeper.desk.out.pop().unwrap();
     assert_eq!(reply["response"]["response"], json!({}));
 
     // Even across a keeper restart, the same prompt_id is not blocked twice.
     let (mut next_keeper, _folder2) = next(&keeper, Default::default(), "running", json!([]));
-    next_keeper.hooks = hooks::Hooks::with_checks(bad_links, no_project);
+    next_keeper.hooks = hooks::Hooks::with_checks(None, bad_links, no_project, no_workflows);
     next_keeper
         .hooks
         .restore(&mut next_keeper.desk, &keeper.noted()["hooks"]);
@@ -1140,13 +1164,14 @@ fn stop_hook_sends_back_broken_links_once_per_turn() {
     );
 
     // A failing/empty check passes the reply through.
-    keeper.hooks = hooks::Hooks::with_checks(no_links, no_project);
+    keeper.hooks = hooks::Hooks::with_checks(None, no_links, no_project, no_workflows);
     keeper.heard(&stop_line(
         "r6",
         false,
         "p4",
         "See vendetta://conversation/00.",
     ));
+    drain_hooks(&mut keeper);
     assert_eq!(
         keeper.desk.out.pop().unwrap()["response"]["response"],
         json!({})
@@ -1162,6 +1187,9 @@ fn post_tool_use_checks_written_vendetta_toml_and_stays_silent_otherwise() {
         Some("unknown field `foo`".into())
     }
     fn ok_project(_path: &str) -> Option<String> {
+        None
+    }
+    fn no_workflows(_key: &str) -> Option<String> {
         None
     }
 
@@ -1186,10 +1214,11 @@ fn post_tool_use_checks_written_vendetta_toml_and_stays_silent_otherwise() {
     };
 
     let (mut keeper, _folder) = keeper();
-    keeper.hooks = hooks::Hooks::with_checks(no_links, bad_project);
+    keeper.hooks = hooks::Hooks::with_checks(None, no_links, bad_project, no_workflows);
 
     // Write of vendetta.toml returns PostToolUse additionalContext with the error.
     keeper.heard(&post_line("p1", "Write", "/tmp/p/vendetta.toml"));
+    drain_hooks(&mut keeper);
     let reply = keeper.desk.out.pop().unwrap();
     let out = &reply["response"]["response"]["hookSpecificOutput"];
     assert_eq!(out["hookEventName"], "PostToolUse");
@@ -1207,8 +1236,9 @@ fn post_tool_use_checks_written_vendetta_toml_and_stays_silent_otherwise() {
     );
 
     // Valid or failed check stays silent.
-    keeper.hooks = hooks::Hooks::with_checks(no_links, ok_project);
+    keeper.hooks = hooks::Hooks::with_checks(None, no_links, ok_project, no_workflows);
     keeper.heard(&post_line("p3", "Edit", "/tmp/p/vendetta.toml"));
+    drain_hooks(&mut keeper);
     assert_eq!(
         keeper.desk.out.pop().unwrap()["response"]["response"],
         json!({})
@@ -1224,6 +1254,284 @@ fn post_tool_use_checks_written_vendetta_toml_and_stays_silent_otherwise() {
         keeper.desk.out.pop().unwrap()["response"]["response"],
         json!({})
     );
+}
+
+#[test]
+fn hung_worker_does_not_block_keeper_and_cancel_drops_it() {
+    use std::sync::{Mutex, OnceLock};
+    static GATE: OnceLock<Mutex<Option<std::sync::mpsc::Receiver<()>>>> = OnceLock::new();
+
+    fn blocking_links(_reply: &str) -> Vec<(String, String)> {
+        let rx = GATE
+            .get()
+            .and_then(|g| g.lock().unwrap().take())
+            .expect("gate");
+        let _ = rx.recv();
+        Vec::new()
+    }
+    fn no_project(_path: &str) -> Option<String> {
+        None
+    }
+    fn no_workflows(_key: &str) -> Option<String> {
+        None
+    }
+
+    let (tx1, rx1) = std::sync::mpsc::channel();
+    *GATE.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(rx1);
+
+    let (mut keeper, _folder) = keeper();
+    keeper.hooks = hooks::Hooks::with_checks(None, blocking_links, no_project, no_workflows);
+
+    // Start a Stop check that hangs waiting on the worker.
+    keeper.heard(&json!({
+        "type": "control_request",
+        "request_id": "hung-1",
+        "request": {
+            "subtype": "hook_callback",
+            "callback_id": "stop",
+            "input": {
+                "hook_event_name": "Stop",
+                "stop_hook_active": false,
+                "prompt_id": "p-hung-1",
+                "last_assistant_message": "See vendetta://conversation/00."
+            }
+        }
+    }));
+    // The keeper loop returned immediately; rests() is false while the check is open.
+    assert!(!keeper.hooks.rests());
+    assert!(keeper.desk.out.is_empty());
+
+    // Other lines/state updates still flow while the check is open.
+    runs(&mut keeper, "running");
+    assert_eq!(state(&keeper), State::Running);
+
+    // control_cancel_request drops the in-flight check; late thread completion sends nothing.
+    keeper.heard(&json!({"type": "control_cancel_request", "request_id": "hung-1"}));
+    assert!(keeper.hooks.rests());
+    let _ = tx1.send(());
+    std::thread::sleep(Duration::from_millis(20));
+    keeper.hooks.drain(&mut keeper.desk);
+    assert!(keeper.desk.out.is_empty());
+
+    // A second check that times out (returns empty) answers {} once done.
+    let (tx2, rx2) = std::sync::mpsc::channel();
+    *GATE.get().unwrap().lock().unwrap() = Some(rx2);
+    keeper.heard(&json!({
+        "type": "control_request",
+        "request_id": "hung-2",
+        "request": {
+            "subtype": "hook_callback",
+            "callback_id": "stop",
+            "input": {
+                "hook_event_name": "Stop",
+                "stop_hook_active": false,
+                "prompt_id": "p-hung-2",
+                "last_assistant_message": "See vendetta://conversation/00."
+            }
+        }
+    }));
+    assert!(!keeper.hooks.rests());
+    let _ = tx2.send(());
+    drain_hooks(&mut keeper);
+    let reply = keeper.desk.out.pop().unwrap();
+    assert_eq!(reply["response"]["request_id"], "hung-2");
+    assert_eq!(reply["response"]["response"], json!({}));
+}
+
+#[test]
+fn split_pieces_cuts_at_line_ends_and_truncates_after_eight_pieces() {
+    // 20,000 chars of lines fit in 3 pieces, each <= 9,000 chars, cut at line ends.
+    let line = "rule line 0123456789\n";
+    let body = line.repeat(1000); // 21,000 chars
+    let pieces = hooks::split_pieces(&body);
+    assert_eq!(pieces.len(), 3);
+    for (i, piece) in pieces.iter().enumerate() {
+        assert!(piece.chars().count() <= 9_000, "piece {i} too long");
+        if i + 1 < pieces.len() {
+            assert!(piece.ends_with('\n'), "piece {i} did not cut at line end");
+        }
+    }
+    let joined: String = pieces.concat();
+    assert!(joined.contains("replacing any earlier ones"));
+    assert!(joined.ends_with(&body));
+
+    // Over 8 * 9,000 chars: truncated on the 8th piece with `vendetta workflow mine`.
+    let huge = "a".repeat(80_000);
+    let pieces = hooks::split_pieces(&huge);
+    assert_eq!(pieces.len(), 8);
+    for piece in &pieces {
+        assert!(piece.chars().count() <= 9_000);
+    }
+    assert!(
+        pieces[7].contains("vendetta workflow mine"),
+        "8th piece: {}",
+        &pieces[7][pieces[7].len().saturating_sub(100)..]
+    );
+}
+
+#[test]
+fn user_prompt_submit_updates_workflows_once_clears_and_reapplies_after_compaction() {
+    use std::sync::{Mutex, OnceLock};
+    static CURRENT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+    fn no_links(_reply: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn no_project(_path: &str) -> Option<String> {
+        None
+    }
+    fn fetch(_key: &str) -> Option<String> {
+        CURRENT
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap()
+            .clone()
+    }
+    let set_wf = |val: Option<&str>| {
+        *CURRENT.get_or_init(|| Mutex::new(None)).lock().unwrap() = val.map(str::to_owned);
+    };
+
+    let fire_prompt = |keeper: &mut Keeper, prompt_id: &str| -> Vec<Option<String>> {
+        for slot in 0..8 {
+            keeper.heard(&json!({
+                "type": "control_request",
+                "request_id": format!("{prompt_id}-u{slot}"),
+                "request": {
+                    "subtype": "hook_callback",
+                    "callback_id": format!("u{slot}"),
+                    "input": {
+                        "hook_event_name": "UserPromptSubmit",
+                        "prompt_id": prompt_id,
+                    }
+                }
+            }));
+        }
+        drain_hooks(keeper);
+        let mut out = vec![None; 8];
+        for msg in keeper.desk.out.drain(..) {
+            let req_id = msg["response"]["request_id"].as_str().unwrap();
+            let slot: usize = req_id.rsplit_once("-u").unwrap().1.parse().unwrap();
+            out[slot] = msg["response"]["response"]["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .map(str::to_owned);
+        }
+        out
+    };
+
+    let (mut keeper, _folder) = keeper();
+    keeper.hooks = hooks::Hooks::with_checks(Some("INITIAL WF"), no_links, no_project, fetch);
+
+    // 1. Unchanged text sends nothing.
+    set_wf(Some("INITIAL WF"));
+    assert!(fire_prompt(&mut keeper, "p1").iter().all(Option::is_none));
+
+    // 2. Worker unavailable sends nothing and retries on the next prompt.
+    set_wf(None);
+    assert!(fire_prompt(&mut keeper, "p2").iter().all(Option::is_none));
+
+    // 3. Changed text (multi-piece > 9,000 chars) arrives whole across u0..u7.
+    let updated = format!("UPDATED ROLE\n{}", "line of instructions\n".repeat(600));
+    set_wf(Some(&updated));
+    let pieces = fire_prompt(&mut keeper, "p3");
+    let joined: String = pieces.into_iter().flatten().collect();
+    assert!(joined.contains("UPDATED ROLE"), "{joined}");
+    assert!(joined.ends_with(updated.trim()));
+
+    // 4. Same text on next prompt is not sent again.
+    assert!(fire_prompt(&mut keeper, "p4").iter().all(Option::is_none));
+
+    // 5. No workflow words ever appear in noted().
+    let noted_str = keeper.noted().to_string();
+    assert!(!noted_str.contains("UPDATED ROLE"), "{noted_str}");
+    assert!(!noted_str.contains("INITIAL WF"), "{noted_str}");
+
+    // 6. After compact_boundary (and across keeper restart), prompt-delivered text is sent again.
+    keeper.heard(&json!({"type": "system", "subtype": "compact_boundary"}));
+    let (mut restarted, _folder2) = next(&keeper, Default::default(), "idle", json!([]));
+    restarted.hooks = hooks::Hooks::with_checks(None, no_links, no_project, fetch);
+    restarted
+        .hooks
+        .restore(&mut restarted.desk, &keeper.noted()["hooks"]);
+    let pieces = fire_prompt(&mut restarted, "p5");
+    let joined: String = pieces.into_iter().flatten().collect();
+    assert!(joined.contains("UPDATED ROLE"), "{joined}");
+    // Not sent a second time after reapplication.
+    assert!(
+        fire_prompt(&mut restarted, "p6")
+            .iter()
+            .all(Option::is_none)
+    );
+
+    // 7. Empty text after a former one sends the cleared notice once.
+    set_wf(Some(""));
+    let pieces = fire_prompt(&mut restarted, "p7");
+    let joined: String = pieces.into_iter().flatten().collect();
+    assert!(joined.contains("no longer apply"), "{joined}");
+    assert!(
+        fire_prompt(&mut restarted, "p8")
+            .iter()
+            .all(Option::is_none)
+    );
+}
+
+#[test]
+fn initial_name_renames_new_session_and_sets_record_title_until_changed() {
+    // Launch::read captures --name for a new conversation, not a resumed one.
+    let launch = |words: &[&str]| {
+        start::Launch::read(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>()).unwrap()
+    };
+    let fresh = launch(&["claude", "--name", "HeadlessSub"]);
+    assert!(!fresh.resumed);
+    assert_eq!(fresh.name.as_deref(), Some("HeadlessSub"));
+    let resumed = launch(&["claude", "--resume", UUID, "--name", "Ignored"]);
+    assert!(resumed.resumed);
+    assert_eq!(resumed.name, None);
+
+    // Keeper sends rename_session right after initialize and sets snapshot.title.
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: "f1bc30ff-acfd-4994-8c05-43957680a635".into(),
+    };
+    let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    host.headless = true;
+    let mut keeper = Keeper::new(
+        host,
+        Default::default(),
+        Some(""),
+        Some("HeadlessSub".into()),
+    )
+    .unwrap();
+    let id = keeper.desk.out[0]["request_id"].clone();
+    keeper.desk.out.clear();
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": id,
+            "response": {"claude_code_version": "2.1.358", "commands": []}
+        }
+    }));
+    let [rename] = &keeper.desk.out[..] else {
+        panic!(
+            "expected rename_session after initialize: {:?}",
+            keeper.desk.out
+        );
+    };
+    assert_eq!(
+        rename["request"],
+        json!({"subtype": "rename_session", "title": "HeadlessSub"})
+    );
+    assert_eq!(snapshot(&keeper).title.as_deref(), Some("HeadlessSub"));
+
+    // session_title_changed updates snapshot.title.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"session_title_changed","title":"Renamed By User"}"#,
+    );
+    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Renamed By User"));
 }
 
 /// Sends a `live` read request on `keeper`'s socket interface; returns the reader's end.
@@ -1516,14 +1824,14 @@ fn live_reply_taken_back_on_stop_hook_compact_and_new_conversation() {
     let cursor = answer["cursor"].as_str().unwrap().to_owned();
 
     let sent_back = reads_live(&mut keeper, Some(&cursor), 10_000);
-    let broken = |_: &str| vec![("vendetta://conversation/00".to_owned(), "gone".to_owned())];
-    keeper.hooks = hooks::Hooks::with_checks(broken, |_| None);
     keeper.heard(&json!({
-        "type": "control_request",
-        "request_id": "stop-1",
-        "request": {"subtype": "hook_callback", "callback_id": "stop", "input": {
-            "hook_event_name": "Stop", "stop_hook_active": false, "prompt_id": "p1",
-            "last_assistant_message": "See vendetta://conversation/00"}}
+        "type": "user",
+        "isSynthetic": true,
+        "hook_feedback": {"event": "Stop"},
+        "message": {
+            "role": "user",
+            "content": [{"type": "text", "text": format!("Stop hook feedback:\n[stop]: {} vendetta://conversation/00", native::LINKS_NOTICE)}]
+        }
     }));
     keeper.desk.host.serve_reads(Instant::now());
     let answer = told_live(sent_back);

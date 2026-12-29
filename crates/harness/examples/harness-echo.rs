@@ -88,6 +88,7 @@ fn write_statuses(id: &ProviderId, agents: &[Watched]) {
             choice_ms: None,
             compacting_ms: None,
             headless: false,
+            title: None,
             turn: None,
             unseen: None,
             question_call: None,

@@ -963,15 +963,8 @@ fn wake_declared(
     };
     let mut resuming = schedule.clone();
     resuming.session_id = Some(session.to_owned());
-    await_startup(
-        control,
-        &resuming,
-        before,
-        &awaited,
-        None,
-        &mut startup_receipt,
-    )
-    .map_err(|error| uncertain(error, startup_receipt))
+    await_startup(control, &resuming, before, &awaited, &mut startup_receipt)
+        .map_err(|error| uncertain(error, startup_receipt))
 }
 
 /// `schedule` with the folder and transcript it was made with read as
@@ -1407,28 +1400,23 @@ fn dispatch_target(
             }
         }
     };
-    let (launch, headless_digest) = if schedule.master {
-        (
-            launch_master(
-                host,
-                schedule,
-                saved.as_deref().context("No exact master session file")?,
-            ),
-            None,
+    let launch = if schedule.master {
+        launch_master(
+            host,
+            schedule,
+            saved.as_deref().context("No exact master session file")?,
         )
     } else {
         let without = vendetta_agents::terminals::headless::Headless(host);
         let terminal: &dyn Terminal = if headless { &without } else { &**host };
         let args: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        with_schedule_workflows(headless, provider, schedule, || {
-            terminal.schedule_launch(
-                provider,
-                &schedule.cwd,
-                &schedule.tmux_session,
-                &args,
-                schedule.session_id.as_deref(),
-            )
-        })
+        terminal.schedule_launch(
+            provider,
+            &schedule.cwd,
+            &schedule.tmux_session,
+            &args,
+            schedule.session_id.as_deref(),
+        )
     };
     let launch = launch.map_err(|error| match error.is::<NotYet>() {
         true => error,
@@ -1452,12 +1440,6 @@ fn dispatch_target(
                 &root.start,
             )
         });
-        note_schedule_carried(
-            headless_digest.as_deref(),
-            provider,
-            process_key.as_deref(),
-            schedule.session_id.as_deref(),
-        );
         Awaited::Headless {
             server: launch.server_key.clone(),
             process_key,
@@ -1471,56 +1453,9 @@ fn dispatch_target(
         schedule,
         &before,
         &awaited,
-        headless_digest.as_deref(),
         &mut startup_receipt,
     )
     .map_err(|error| uncertain(error, startup_receipt))
-}
-
-/// Runs a schedule's launch with its headless workflow instructions when `headless` is true.
-fn with_schedule_workflows<T>(
-    headless: bool,
-    provider: &str,
-    schedule: &Schedule,
-    start: impl FnOnce() -> T,
-) -> (T, Option<String>) {
-    match schedule.session_id.as_deref() {
-        Some(id) => {
-            let conversation = vendetta_protocol::conversation_key("", provider, 0, "", id);
-            crate::workflows::launch::with_headless_conversation(
-                headless,
-                &schedule.tmux_session,
-                &conversation,
-                start,
-            )
-        }
-        None => crate::workflows::launch::with_headless(
-            headless,
-            &schedule.tmux_session,
-            &[vendetta_protocol::rpc::workflows::Role::Agent],
-            None,
-            start,
-        ),
-    }
-}
-
-/// Notes the workflow digest carried by a headless schedule launch on its known keys.
-fn note_schedule_carried(
-    digest: Option<&str>,
-    provider: &str,
-    process_key: Option<&str>,
-    session_id: Option<&str>,
-) {
-    let Some(digest) = digest else {
-        return;
-    };
-    if let Some(key) = process_key {
-        crate::workflows::launch::carried(key, digest);
-    }
-    if let Some(id) = session_id {
-        let conversation = vendetta_protocol::conversation_key("", provider, 0, "", id);
-        crate::workflows::launch::carried(&conversation, digest);
-    }
 }
 
 /// How [`await_startup`] recognizes the agent a schedule launch started:
@@ -1557,17 +1492,9 @@ fn await_startup(
     schedule: &Schedule,
     before: &[Value],
     awaited: &Awaited,
-    carried_digest: Option<&str>,
     startup_receipt: &mut Value,
 ) -> Result<Value> {
     let agent = await_ready(control, schedule, before, awaited, startup_receipt)?;
-    if let Some(digest) = carried_digest {
-        for field in ["conversation_key", "process_key"] {
-            if let Some(key) = agent[field].as_str().filter(|key| !key.is_empty()) {
-                crate::workflows::launch::carried(key, digest);
-            }
-        }
-    }
     submit(
         control,
         schedule,
@@ -2403,60 +2330,5 @@ mod tests {
         )
         .unwrap();
         assert_eq!(found["session_id"], "sess-1");
-    }
-
-    #[test]
-    fn headless_schedule_launch_passes_workflows_and_notes_carried_digest() {
-        let dir = tempfile::tempdir().unwrap();
-        let wf = dir.path().join("rules");
-        std::fs::create_dir_all(&wf).unwrap();
-        std::fs::write(
-            wf.join("vendetta-workflow.toml"),
-            "vendetta_workflow = 1\nname = \"rules\"\nversion = \"1.0.0\"\n\n[instructions]\nagent = \"agent.md\"\nmanager = \"manager.md\"\n\n[roles.reviewer]\nbase = \"member\"\ninstructions = \"reviewer.md\"\n",
-        )
-        .unwrap();
-        std::fs::write(wf.join("agent.md"), "SCHED AGENT RULES\n").unwrap();
-        std::fs::write(wf.join("manager.md"), "SCHED MANAGER RULES\n").unwrap();
-        std::fs::write(wf.join("reviewer.md"), "SCHED REVIEWER RULES\n").unwrap();
-
-        let instance = vendetta_instance::Instance::new("headless-schedule-wf");
-        instance.set_var("XDG_STATE_HOME", dir.path().join("state"));
-        let _entered = instance.enter();
-        let workflows: std::collections::BTreeMap<
-            String,
-            vendetta_base::settings::workflows::Configured,
-        > = toml::from_str(&format!("[rules]\npath = {wf:?}\n")).unwrap();
-        crate::workflows::configure(&workflows);
-
-        // 1. New headless schedule conversation gets agent workflows and notes its process key.
-        let mut schedule = nightly();
-        schedule.provider = "claude".into();
-        schedule.tmux_session = "work".into();
-        schedule.session_id = None;
-        let (seen, digest) = with_schedule_workflows(true, "claude", &schedule, || {
-            vendetta_agents::terminals::headless::take_instructions()
-        });
-        assert!(seen.as_deref().unwrap().contains("SCHED AGENT RULES"));
-        let digest = digest.unwrap();
-        note_schedule_carried(Some(&digest), "claude", Some("pk-new"), None);
-        assert!(crate::workflows::launch::has(&["pk-new"], &digest));
-
-        // 2. Resumed headless schedule conversation composes its team/assigned role and notes conversation key.
-        let sess = "11111111-2222-3333-4444-555555555555";
-        let conv = vendetta_protocol::conversation_key("", "claude", 0, "", sess);
-        vendetta_agents::agents::teams::update(|teams| teams.assign(&conv, &["sub-1".to_owned()]))
-            .unwrap();
-        crate::workflows::assigned::set(&conv, "reviewer").unwrap();
-        schedule.session_id = Some(sess.into());
-        let (seen, digest) = with_schedule_workflows(true, "claude", &schedule, || {
-            vendetta_agents::terminals::headless::take_instructions()
-        });
-        let seen = seen.unwrap();
-        assert!(seen.contains("SCHED MANAGER RULES"), "{seen}");
-        assert!(seen.contains("SCHED REVIEWER RULES"), "{seen}");
-        let digest = digest.unwrap();
-        note_schedule_carried(Some(&digest), "claude", Some("pk-resumed"), Some(sess));
-        assert!(crate::workflows::launch::has(&[&conv], &digest));
-        assert!(crate::workflows::launch::has(&["pk-resumed"], &digest));
     }
 }
