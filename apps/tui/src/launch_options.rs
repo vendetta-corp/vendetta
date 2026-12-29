@@ -253,9 +253,6 @@ pub(crate) mod tests {
                 ]),
                 provider("opencode", vec![]),
             ],
-            "headless": {
-                "host": {"claude": false}
-            },
         })
     }
 
