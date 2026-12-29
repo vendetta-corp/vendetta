@@ -277,14 +277,13 @@ impl Control {
             placement != vendetta_protocol::rpc::launch::Placement::Terminal,
             "An agent of a team starts in its project's Agents tab, not a terminal window"
         );
-        let manager = [manager.to_owned()];
+        let named = [manager.to_owned()];
         if self.is_coordinator_link() {
-            self.check_team_call(&manager)?;
-        } else {
-            self.checked_listed(&manager)?;
+            self.check_team_call(&named)?;
+            let [manager] = named;
+            return Ok(manager);
         }
-        let [manager] = manager;
-        Ok(manager)
+        Ok(self.checked_listed(&named)?.remove(0).key)
     }
 
     /// The manager a `create_agent`'s raw `args` starts its agent for: the

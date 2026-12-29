@@ -188,7 +188,7 @@ fn auto_is_offered_with_several_computers_until_the_owner_sets_a_place() {
 
 /// From a folder that only A's checkout has, as the chooser starts it: each
 /// computer in turn takes the project, B once it cloned it, and a manager of
-/// A's agent too.
+/// A's agent too, tagged by the key it had before its conversation was known.
 #[test]
 fn a_start_from_a_folder_of_one_computer_alone_runs_on_each() {
     timers(&[
@@ -211,17 +211,29 @@ fn a_start_from_a_folder_of_one_computer_alone_runs_on_each() {
     let folder = a.0.dir.join("shop/drafts");
     forge.clone(&url, &a.0.dir.join("shop"));
     std::fs::create_dir_all(&folder).unwrap();
+    let starting = a.0.agents_dir().join("starting");
+    std::fs::create_dir_all(a.0.agents_dir()).unwrap();
+    std::fs::write(&starting, "").unwrap();
     a.owner(
         "create_agent",
         json!({"provider": "fixture", "cwd": folder}),
     );
-    // As the chooser lists the agent the owner tags.
+    // As the chooser lists the agent the owner tags, right after it started.
     let tagged = wait(
         || "A lists its agent".into(),
         || {
             let listed = a.call("list_agents", json!({}));
             let key = listed["agents"][0]["conversation_key"].as_str()?;
             (!key.is_empty()).then(|| key.to_owned())
+        },
+    );
+    std::fs::remove_file(&starting).unwrap();
+    let conversation = wait(
+        || "its conversation is known".into(),
+        || {
+            let listed = a.call("list_agents", json!({}));
+            let key = listed["agents"][0]["conversation_key"].as_str()?;
+            (key != tagged).then(|| key.to_owned())
         },
     );
     wait(
@@ -256,7 +268,7 @@ fn a_start_from_a_folder_of_one_computer_alone_runs_on_each() {
         || format!("both managers lead it: {}", a.call("teams", json!({}))),
         || {
             let teams = a.call("teams", json!({})).to_string();
-            (teams.matches(&tagged).count() >= 2).then_some(())
+            (teams.matches(&conversation).count() >= 2).then_some(())
         },
     );
 }

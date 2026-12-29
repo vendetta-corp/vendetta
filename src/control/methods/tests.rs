@@ -1658,14 +1658,10 @@ fn an_agent_whose_status_reads_unknown_is_still_known_by_its_conversation() {
     let live = json!({"agents": [{"conversation_key": "restarted", "state": "unknown"}]});
     let history = json!({"entries": [{"conversation_key": "past", "exited": true}]});
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        unlisted(&keys(&["restarted", "past"]), &live, &history),
-        None
-    );
-    assert_eq!(
-        unlisted(&keys(&["restarted", "nowhere"]), &live, &history).map(String::as_str),
-        Some("nowhere")
-    );
+    let both = keys(&["restarted", "past"]);
+    assert_eq!(conversations(&both, &live, &history).unwrap(), both);
+    let unknown = conversations(&keys(&["restarted", "nowhere"]), &live, &history).unwrap_err();
+    assert_eq!(unknown.to_string(), "Unknown agent conversation nowhere");
     let listed = known(&keys(&["restarted"]), &live, &history);
     assert_eq!(listed[0].state, "unknown");
 }
