@@ -28,6 +28,7 @@ pub(super) struct DispatchContext<'a> {
     pub(super) connection: u64,
     pub(super) reporter: bool,
     pub(super) as_proxy: Option<&'a str>,
+    pub(super) fleet_caller: Option<Value>,
     pub(super) hub: &'a Arc<Mutex<Hub>>,
     pub(super) supervision: &'a Supervision,
     pub(super) stop: &'a AtomicBool,
@@ -46,6 +47,7 @@ pub(super) fn try_handle(
         connection,
         reporter,
         as_proxy,
+        fleet_caller,
         hub,
         supervision,
         stop,
@@ -195,6 +197,7 @@ pub(super) fn try_handle(
                             &worker_id,
                             "ui_page",
                             serde_json::to_value(&args)?,
+                            None,
                         );
                     }
                     vendetta_base::link::offers::UiPick::Away { message, .. } => {
@@ -237,7 +240,13 @@ pub(super) fn try_handle(
                     vendetta_base::link::offers::UiPick::Linked { worker_id, .. }
                         if !worker_id.is_empty() =>
                     {
-                        return crate::worker::fleet::call_worker(&worker_id, "ui_call", params);
+                        let caller = control.call("caller_identity", json!({}))?;
+                        return crate::worker::fleet::call_worker(
+                            &worker_id,
+                            "ui_call",
+                            params,
+                            Some(caller),
+                        );
                     }
                     vendetta_base::link::offers::UiPick::Away { message, .. } => {
                         bail!("worker_unreachable: {message}");
@@ -245,7 +254,11 @@ pub(super) fn try_handle(
                     _ => {}
                 }
             }
-            let caller = control.call("caller_identity", json!({}))?;
+            let caller = if control.is_coordinator_link() && control.is_linked_owner() {
+                fleet_caller.ok_or_else(|| anyhow::anyhow!("ui_call over link requires caller"))?
+            } else {
+                control.call("caller_identity", json!({}))?
+            };
             let (call, plugin, answer, time) = vendetta_plugins::ui::begin(&params, caller)?;
             hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
             let answer = vendetta_plugins::ui::wait(call, &answer, time)?;
@@ -622,11 +635,12 @@ pub(super) fn try_handle(
                     &call_args,
                 ) {
                     SessionPick::Pinned(target) if !target.worker_id.is_empty() => {
-                        check_remote_caller(&mut *control, &target.method.callers)?;
+                        let caller = check_remote_caller(&mut *control, &target.method.callers)?;
                         return crate::worker::fleet::call_worker(
                             &target.worker_id,
                             "service_call",
                             forward_params(),
+                            Some(serde_json::to_value(&caller)?),
                         );
                     }
                     SessionPick::Away { message, .. } => {
@@ -639,10 +653,10 @@ pub(super) fn try_handle(
                         if !targets[0].worker_id.is_empty()
                             || (targets[0].method.fill && targets.len() > 1) =>
                     {
-                        let local_caller =
-                            check_remote_caller(&mut *control, &targets[0].method.callers)?;
                         let publish = |event: &Event| hub.lock().unwrap().publish(event);
-                        let invoke = |target: &offers::ServiceTarget| {
+                        let mut invoke = |target: &offers::ServiceTarget| -> Result<Value> {
+                            let caller =
+                                check_remote_caller(&mut *control, &target.method.callers)?;
                             if target.worker_id.is_empty() {
                                 let peer = writer.peer()?;
                                 while_connected(&peer, stop, |stop| {
@@ -651,7 +665,7 @@ pub(super) fn try_handle(
                                         service,
                                         method,
                                         args.args.clone(),
-                                        local_caller.clone(),
+                                        caller,
                                         deadline,
                                         stop,
                                     )
@@ -661,6 +675,7 @@ pub(super) fn try_handle(
                                     &target.worker_id,
                                     "service_call",
                                     forward_params(),
+                                    Some(serde_json::to_value(&caller)?),
                                 )
                             }
                         };
@@ -706,11 +721,19 @@ pub(super) fn try_handle(
                 })?;
             let caller =
                 if control.is_coordinator_link() && control.is_linked_owner() && plugin.is_none() {
-                    vendetta_protocol::Caller {
-                        kind: vendetta_protocol::CallerKind::Worker,
-                        plugin: None,
-                        on_behalf: None,
+                    let raw = fleet_caller.ok_or_else(|| {
+                        anyhow::anyhow!("service_refused: {service} {method} requires caller")
+                    })?;
+                    let remote: vendetta_protocol::Caller =
+                        serde_json::from_value(raw).map_err(|_| {
+                            anyhow::anyhow!("service_refused: {service} {method} invalid caller")
+                        })?;
+                    if remote.kind != vendetta_protocol::CallerKind::Worker
+                        && !allowed.contains(&remote.kind)
+                    {
+                        bail!("service_refused: {service} {method} is not for this caller");
                     }
+                    remote
                 } else {
                     service_caller(&mut *control, plugin, &allowed).map_err(|why| {
                         anyhow::anyhow!(

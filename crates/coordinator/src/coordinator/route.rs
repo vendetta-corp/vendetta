@@ -456,6 +456,7 @@ impl Router {
             key: agent,
             worker: None,
             master: false,
+            caller: owner_caller.then_some(call.caller).flatten(),
             request_id: call.request_id.map(|id| scoped(caller, &id)),
             ..call
         })?;

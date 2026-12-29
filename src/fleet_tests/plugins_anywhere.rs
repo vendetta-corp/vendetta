@@ -658,3 +658,185 @@ fn agent_diff_and_folder_pages_stay_on_their_agents_computer() {
         vendetta_plugins::Runs::Every
     );
 }
+
+/// A plugin on another computer hears who asks: plugin, agent, and person
+/// (`on_behalf`) callers cross the link unchanged, method `callers` are
+/// enforced on the answering side, and a local client cannot supply `caller`.
+#[test]
+fn a_plugin_on_another_computer_hears_who_asks() {
+    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, _app_socket) = coordinator_with_app(scratch.path(), "master_worker = \"a\"");
+    let (caller_toml, caller_sock) = plugin_bridge(scratch.path(), "caller-plugin");
+    let (echo_toml, echo_sock) = plugin_bridge(scratch.path(), "echo");
+    let a = Worker::start("a", &format!("{caller_toml}runs = \"once\"\n"));
+    let b = Worker::start("b", &format!("{echo_toml}runs = \"once\"\n"));
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+
+    // Plugin `echo` on worker `b` echoes back the caller it receives.
+    let echo = connect_plugin(&echo_sock, "echo");
+    echo.subscribe(&[Topic::ServiceCalls, Topic::UiCalls])
+        .unwrap();
+    echo.call(
+        "set_services",
+        json!({"services": [{
+            "name": "echo",
+            "methods": [
+                {"name": "who", "callers": ["owner", "plugin", "any"]},
+                {"name": "plugin_only", "callers": ["plugin"]},
+            ],
+        }]}),
+    )
+    .unwrap();
+    echo.call(
+        "ui_set_contributions",
+        json!({"contributions": [{
+            "id": "ping", "slot": "nav", "label": "Ping", "icon": {"symbol": "grid"},
+            "on": {"action": "ping"},
+        }]}),
+    )
+    .unwrap();
+
+    let seen_ui_caller = Arc::new(Mutex::new(Value::Null));
+    let seen_ui_caller_srv = seen_ui_caller.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = stop.clone();
+    let srv_handle = std::thread::spawn(move || {
+        while !stop_srv.load(Ordering::Acquire) {
+            match echo.next_event(Duration::from_millis(40)) {
+                Ok(Some(Event::ServiceCall { call, .. })) => {
+                    if let Ok(taken) = echo.call("service_take", json!({"call": call})) {
+                        let _ = echo.call(
+                            "service_reply",
+                            json!({"call": call, "result": {"caller": taken["caller"]}}),
+                        );
+                    }
+                }
+                Ok(Some(Event::UiCall { call, .. })) => {
+                    if let Ok(taken) = echo.call("ui_take", json!({"call": call})) {
+                        *seen_ui_caller_srv.lock().unwrap() = taken["caller"].clone();
+                        let _ =
+                            echo.call("ui_reply", json!({"call": call, "result": {"ok": true}}));
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+
+    // Wait for `a` to see `echo` via fleet offers.
+    wait(
+        || "a sees echo service from b".into(),
+        || {
+            let list = a.try_call("services", json!({})).ok()?;
+            list["services"]
+                .as_array()?
+                .iter()
+                .any(|s| s["name"] == "echo")
+                .then_some(())
+        },
+    );
+
+    // 1. A supervised plugin on `a` is seen as that plugin on `b`.
+    let caller_plugin = connect_plugin(&caller_sock, "caller-plugin");
+    let seen = caller_plugin
+        .call(
+            "service_call",
+            json!({"service": "echo", "method": "who", "args": {}}),
+        )
+        .unwrap();
+    assert_eq!(seen["caller"]["kind"], "plugin");
+    assert_eq!(seen["caller"]["plugin"], "caller-plugin");
+    assert!(seen["caller"]["on_behalf"].is_null());
+
+    // 2. Over the owner link, agent and person (`on_behalf`) callers are preserved
+    //    and `callers` is checked on `b`.
+    let peer = StandIn::join(&coordinator, "peer");
+    let peer_link = peer.link(&coordinator, refuse_all());
+
+    let agent_seen = peer_link
+        .call(
+            "fleet_call",
+            json!({
+                "method": "service_call",
+                "worker": "b",
+                "caller": {"kind": "any"},
+                "params": {"service": "echo", "method": "who", "args": {}},
+            }),
+        )
+        .unwrap();
+    assert_eq!(agent_seen["caller"]["kind"], "any");
+
+    let refused = peer_link
+        .call(
+            "fleet_call",
+            json!({
+                "method": "service_call",
+                "worker": "b",
+                "caller": {"kind": "any"},
+                "params": {"service": "echo", "method": "plugin_only", "args": {}},
+            }),
+        )
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("service_refused"),
+        "expected service_refused, got {refused:#}"
+    );
+
+    let person_seen = peer_link
+        .call(
+            "fleet_call",
+            json!({
+                "method": "service_call",
+                "worker": "b",
+                "caller": {"kind": "worker", "on_behalf": "alice"},
+                "params": {"service": "echo", "method": "who", "args": {}},
+            }),
+        )
+        .unwrap();
+    assert_eq!(person_seen["caller"]["kind"], "worker");
+    assert_eq!(person_seen["caller"]["on_behalf"], "alice");
+
+    peer_link
+        .call(
+            "fleet_call",
+            json!({
+                "method": "ui_call",
+                "worker": "b",
+                "caller": {"owner": false, "conversation_key": "k1", "cwd": "/tmp"},
+                "params": {"plugin": "echo", "node": "ping"},
+            }),
+        )
+        .unwrap();
+    let ui_caller = seen_ui_caller.lock().unwrap().clone();
+    assert_eq!(ui_caller["owner"], false);
+    assert_eq!(ui_caller["conversation_key"], "k1");
+    assert_eq!(ui_caller["cwd"], "/tmp");
+
+    // 3. A local client cannot supply `caller` on `service_call`, `ui_call`, or `fleet_call`.
+    assert!(
+        a.try_call(
+            "service_call",
+            json!({"service": "echo", "method": "who", "args": {}, "caller": {"kind": "worker"}}),
+        )
+        .is_err()
+    );
+    assert!(
+        a.try_call(
+            "ui_call",
+            json!({"plugin": "echo", "node": "ping", "caller": {"owner": true}}),
+        )
+        .is_err()
+    );
+    assert!(
+        a.try_call(
+            "fleet_call",
+            json!({"method": "service_call", "caller": {"kind": "worker"}, "params": {}}),
+        )
+        .is_err()
+    );
+
+    stop.store(true, Ordering::Release);
+    let _ = srv_handle.join();
+}

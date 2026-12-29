@@ -2321,9 +2321,16 @@ pub(crate) fn plugin_offers() -> Option<Vec<vendetta_base::link::offers::WorkerO
 }
 
 /// Sends a single method call to another owner worker by its id.
-pub(crate) fn call_worker(worker_id: &str, method: &str, params: Value) -> Result<Value> {
+pub(crate) fn call_worker(
+    worker_id: &str,
+    method: &str,
+    params: Value,
+    caller: Option<Value>,
+) -> Result<Value> {
     let link = link().context(UNLINKED)?;
-    send(&link, on_worker(worker_id, method, params))
+    let mut call = on_worker(worker_id, method, params);
+    call.caller = caller;
+    send(&link, call)
 }
 
 /// Installs fleet service discovery and routing hooks for people's shared
@@ -2355,6 +2362,11 @@ pub(crate) fn install_shared_services() {
             if let Some(d) = deadline {
                 params["deadline_ms"] = json!(d.as_millis() as u64);
             }
+            let caller = serde_json::to_value(vendetta_protocol::Caller {
+                kind: vendetta_protocol::CallerKind::Worker,
+                plugin: None,
+                on_behalf: on_behalf.map(str::to_owned),
+            })?;
             match offers::pick_service_with_session(
                 &workers,
                 sessions(),
@@ -2368,7 +2380,7 @@ pub(crate) fn install_shared_services() {
                     )
                 }
                 SessionPick::Pinned(target) => {
-                    call_worker(&target.worker_id, "service_call", params)
+                    call_worker(&target.worker_id, "service_call", params, Some(caller))
                 }
                 SessionPick::Away { message, .. } => bail!("worker_unreachable: {message}"),
                 SessionPick::Gone => bail!("service_gone: its plugin stopped"),
@@ -2384,7 +2396,12 @@ pub(crate) fn install_shared_services() {
                                 stop,
                             )
                         } else {
-                            call_worker(&target.worker_id, "service_call", params.clone())
+                            call_worker(
+                                &target.worker_id,
+                                "service_call",
+                                params.clone(),
+                                Some(caller.clone()),
+                            )
                         }
                     };
                     if targets[0].method.fill && targets.len() > 1 {

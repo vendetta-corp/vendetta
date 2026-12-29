@@ -79,6 +79,9 @@ pub struct FleetCall {
     /// decided it; without one the words are nobody's known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// Who asks, for a plugin or service call, as the asking worker decided it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<Value>,
     /// The worker that runs the call remembers its answer by this: asked
     /// again, it gives that and runs nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
