@@ -13,7 +13,7 @@ extension AppModel {
             return
         }
         guard state.transcription else {
-            toast = Toast(text: "Command mode needs voice: Vendetta has no transcription set up.", isError: true)
+            toast = Toast(text: state.transcriptionAway ?? "Command mode needs voice: Vendetta has no transcription set up.", isError: true)
             return
         }
         if let unheard = unheard(master) {

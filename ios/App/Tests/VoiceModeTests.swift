@@ -387,4 +387,53 @@ extension AppModelTests {
             XCTAssertEqual(next(inTurn, monitoring, false), .reopen)
         }
     }
+
+    /// When voice's computer is away, Listen, voice mode, and command mode say so by name and never fall back to device speech.
+    func testAwayVoiceRefusesListenAndMicrophoneWithoutDeviceSpeech() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let socket = try XCTUnwrap(MockSocket.live)
+        let away = "Voice runs on studio, which is off"
+        socket.event([
+            "type": "features",
+            "features": [
+                "personal_hub": true,
+                "narration": false,
+                "narration_away": .string(away),
+                "narration_rewrite": false,
+                "transcription": false,
+                "transcription_away": .string(away),
+                "voice_max_seconds": 900,
+            ],
+        ])
+        let updated = await wait { model.state.narrationAway == away && model.state.transcriptionAway == away }
+        XCTAssertTrue(updated)
+        XCTAssertEqual(model.listing.transcriptionAway, away)
+        XCTAssertTrue(model.voiceModeOn)
+        XCTAssertTrue(model.offers(.voice))
+        XCTAssertEqual(model.away(.voice), away)
+        XCTAssertEqual(model.away(.command), away)
+
+        model.speaker.speak(id: "m1", topic: "t-master", text: "Hello there")
+        XCTAssertFalse(model.speaker.speaking, "must not start device speech when voice's computer is away")
+        XCTAssertNil(model.speaker.current)
+        XCTAssertEqual(model.toast?.text, away)
+        XCTAssertEqual(model.toast?.isError, true)
+
+        model.toast = nil
+        let input = FakeVoiceInput()
+        model.startVoiceMode(topic: "t-master", input: input)
+        XCTAssertNil(model.voiceMode)
+        XCTAssertEqual(input.starts, 0)
+        XCTAssertEqual(model.toast?.text, away)
+        XCTAssertEqual(model.toast?.isError, true)
+
+        model.toast = nil
+        model.enterCommand(input: input)
+        XCTAssertNil(model.command)
+        XCTAssertEqual(model.toast?.text, away)
+        XCTAssertEqual(model.toast?.isError, true)
+        done(model)
+    }
 }

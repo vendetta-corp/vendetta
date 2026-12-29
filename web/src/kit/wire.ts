@@ -1614,10 +1614,14 @@ export interface Features {
 	personal_hub: boolean;
 	/** Replies can be read aloud. */
 	narration: boolean;
+	/** When the computer running narration is off: e.g. `"Voice runs on NAME, which is off"`. */
+	narration_away?: string;
 	/** Replies are rewritten for listening, so clients send them whole. */
 	narration_rewrite: boolean;
 	/** Voice can be transcribed, which spoken marks need. */
 	transcription?: boolean;
+	/** When the computer running transcription is off. */
+	transcription_away?: string;
 	/**
 	 * The most voice one send carries, in seconds: one note, or all of a
 	 * marked send's clips together. Clients stop recording there and send.

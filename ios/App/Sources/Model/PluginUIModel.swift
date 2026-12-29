@@ -13,6 +13,8 @@ struct UiHeld: Equatable {
     var page: String
     var status: Status
     var data: UiPage?
+    /// Why the page is unavailable (its computer is away), if the server said so.
+    var away: String?
     /// The page laid out by the kit through this device's filter, at both
     /// widths: worked out when the page or filter changes, never as it draws.
     var layouts = UiLayouts()
@@ -77,8 +79,9 @@ extension AppModel {
             if let request = frame["request"].string, uiAsked[key] != request { return true }
             guard uiOpen[key] != nil else { return true }
             let data = frame["gone"] == true ? nil : UiPage.parse(frame)
+            let away = data == nil ? frame["message"].string : nil
             let held = UiHeld(
-                plugin: plugin, page: page, status: data == nil ? .gone : .open, data: data,
+                plugin: plugin, page: page, status: data == nil ? .gone : .open, data: data, away: away,
                 layouts: data?.layouts(uiFilter(plugin, page)) ?? UiLayouts())
             if uiPages[key]?.data == nil {
                 uiPages[key] = held
@@ -259,6 +262,11 @@ extension AppModel {
 
     /// Runs a contribution: its page, an app page, or its plugin's action with `context`.
     func run(_ contribution: UiContribution, context: [String: JSON]? = nil) {
+        if let away = contribution.away {
+            Haptics.error()
+            toast = Toast(text: away, isError: true)
+            return
+        }
         Haptics.select()
         if case .action = contribution.on {
             Task { await uiAction(contribution.plugin, node: contribution.name, context: context) }

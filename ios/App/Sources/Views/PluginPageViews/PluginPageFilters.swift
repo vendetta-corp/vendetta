@@ -384,8 +384,20 @@ struct PluginMenuItems: View {
             if !trailing { Divider() }
             ForEach(items) { item in
                 Button { model.run(item, context: ["topic": .string(topic)]) } label: {
-                    Label(item.label, systemImage: UiSymbol.system(item.symbol))
+                    if let away = item.away {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text(item.label)
+                                Text(away)
+                            }
+                        } icon: {
+                            Image(systemName: UiSymbol.system(item.symbol))
+                        }
+                    } else {
+                        Label(item.label, systemImage: UiSymbol.system(item.symbol))
+                    }
                 }
+                .disabled(item.away != nil)
                 .accessibilityIdentifier("chat-menu-\(item.name)")
             }
             if trailing { Divider() }

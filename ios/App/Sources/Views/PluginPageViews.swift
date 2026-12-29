@@ -261,7 +261,10 @@ struct PluginPageScreen: View {
     }
 
     @ViewBuilder private func content(_ data: UiPage?) -> some View {
-        if let data, held?.status == .open {
+        let away = held?.away ?? model.uiContributions.first { $0.plugin == plugin && $0.away != nil }?.away
+        if let away, data == nil || held?.status != .open {
+            EmptyState(title.isEmpty ? plugin.capitalized : title, away)
+        } else if let data, held?.status == .open {
             if layout.needsUpdate {
                 EmptyState("Update the app", "Update the app to see this page.")
             } else {

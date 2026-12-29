@@ -39,6 +39,10 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// it arrives with the whole reading's estimated length; true once every
     /// piece arrived. Nil without a voice service.
     @ObservationIgnored var narrate: ((String, @escaping @MainActor (Data, TimeInterval?) -> Void) async -> Bool)?
+    /// Why the server's voice service is off right now (its computer is away): stops without falling back to the phone's voice.
+    @ObservationIgnored var away: (() -> String?)?
+    /// Tells the owner when a reading was refused because its computer is away.
+    @ObservationIgnored var onAway: ((String) -> Void)?
     /// The phone's voice; tests put a silent one here.
     @ObservationIgnored var synthesizer = AVSpeechSynthesizer() {
         didSet { synthesizer.delegate = self }
@@ -78,12 +82,22 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// voice reads of it (`ChatState.narrationText`).
     @discardableResult
     func speak(_ message: Message, text: String, server: String) -> Bool {
+        if let reason = away?() {
+            stop(notify: false)
+            onAway?(reason)
+            return true
+        }
         guard !text.isEmpty else { return false }
         speak(id: message.id, topic: message.topic, text: text, server: server.isEmpty ? text : server)
         return true
     }
 
     func speak(id: String, topic: String?, text: String, server: String? = nil) {
+        if let reason = away?() {
+            stop(notify: false)
+            onAway?(reason)
+            return
+        }
         let server = server ?? text
         stop(notify: false)
         generation += 1
@@ -151,8 +165,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         case .finish:
             return ended()
         case .fallBack:
-            // The voice service failed: the phone's voice still reads it.
+            // The voice service failed: if its computer is away, stop without falling back to the phone's voice.
             loading = false
+            if let reason = away?() {
+                onAway?(reason)
+                return ended()
+            }
             return speakOnDevice(text)
         case .stay:
             break

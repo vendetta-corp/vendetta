@@ -375,7 +375,7 @@ extension AppModel {
             withMutation(keyPath: \.state) { changes = body(&chat) }
         }
         let settings = chat.personalHub != listing.personalHub || chat.transcription != listing.transcription
-            || chat.admin != listing.admin
+            || chat.transcriptionAway != listing.transcriptionAway || chat.admin != listing.admin
         // A working agent's tool calls change its chat every few seconds; the
         // listing leaves them out, so it stays unless something else changed.
         let stays = !changes.groups && !changes.list && !changes.pins && changes.chats.isEmpty && !settings && listing.holds(changes.topics, of: chat)

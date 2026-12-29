@@ -283,24 +283,41 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
                     Spacer(minLength: 0)
                     beside?(canSend)
                 }
-                if let voice, !canSend || recorder.active || actionsStay, model.listing.transcription {
-                    VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, boxed: true) { note in
-                        voice(note)
-                    }
-                    .disabled(waits != nil)
-                    .opacity(waits == nil ? 1 : 0.4)
-                    .accessibilityHint(waits ?? "")
-                    .overlay {
-                        if let waits {
-                            Color.clear.contentShape(Rectangle())
-                                .onTapGesture {
-                                    askedVoice = true
-                                    UIAccessibility.post(notification: .announcement, argument: waits)
-                                }
-                                .accessibilityHidden(true)
+                if let voice, !canSend || recorder.active || actionsStay, model.listing.transcription || model.listing.transcriptionAway != nil {
+                    if !model.listing.transcription, let away = model.listing.transcriptionAway {
+                        Button {
+                            Haptics.error()
+                            model.toast = AppModel.Toast(text: away, isError: true)
+                        } label: {
+                            Image(systemName: "mic")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Quiet.muted)
+                                .composerDisc(Quiet.paper3)
+                                .opacity(0.45)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Voice note unavailable")
+                        .accessibilityHint(away)
+                        .transition(.scale.combined(with: .opacity))
+                    } else {
+                        VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, boxed: true) { note in
+                            voice(note)
+                        }
+                        .disabled(waits != nil)
+                        .opacity(waits == nil ? 1 : 0.4)
+                        .accessibilityHint(waits ?? "")
+                        .overlay {
+                            if let waits {
+                                Color.clear.contentShape(Rectangle())
+                                    .onTapGesture {
+                                        askedVoice = true
+                                        UIAccessibility.post(notification: .announcement, argument: waits)
+                                    }
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .transition(.scale.combined(with: .opacity))
                     }
-                    .transition(.scale.combined(with: .opacity))
                     if actionsStay { actions(canSend && !recorder.active) }
                 } else {
                     actions(canSend)

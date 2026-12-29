@@ -118,6 +118,14 @@ struct SettingsView: View {
             .accessibilityIdentifier("voice-barge-in")
             .quietSettingsRow()
             note("In command mode, speaking while a reply is read stops it and takes your turn; the iPhone's echo cancellation keeps its own voice out. On here, voice mode does it too.")
+            RuledRow("Voice", model.state.narration ? "Server" : model.state.narrationAway != nil ? "Off" : "This iPhone", divider: false)
+                .accessibilityIdentifier("settings-voice")
+                .quietSettingsRow()
+            note(LocalizedStringKey(
+                model.state.narration
+                    ? "The server's voice reads replies. This iPhone keeps them, so a replay is instant."
+                    : (model.state.narrationAway ?? "The server has no voice service, so this iPhone's own voice reads replies.")
+            ))
             Toggle(isOn: Binding(get: { model.liveStatusOn }, set: { model.setLiveStatus($0) })) {
                 SettingsLabel("Live Activities", symbol: "platter.filled.bottom.iphone")
             }

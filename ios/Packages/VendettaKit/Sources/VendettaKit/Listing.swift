@@ -19,6 +19,8 @@ public struct Listing: Equatable, Sendable {
     public private(set) var personalHub = false
     /// The server transcribes voice, so the lists offer voice notes.
     public private(set) var transcription = false
+    /// Why transcription is off right now (its computer is away), if so.
+    public private(set) var transcriptionAway: String?
     /// This device's person is the admin, so the home menu offers Sharing.
     public private(set) var admin = false
     /// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
@@ -46,7 +48,7 @@ public struct Listing: Equatable, Sendable {
     public static func == (a: Listing, b: Listing) -> Bool {
         a.topics == b.topics && a.groups == b.groups && a.activity == b.activity
             && a.unreadExited == b.unreadExited && a.personalHub == b.personalHub
-            && a.transcription == b.transcription && a.admin == b.admin && a.restartHeadless == b.restartHeadless && a.list == b.list && a.pins == b.pins
+            && a.transcription == b.transcription && a.transcriptionAway == b.transcriptionAway && a.admin == b.admin && a.restartHeadless == b.restartHeadless && a.list == b.list && a.pins == b.pins
     }
 
     /// A listing told from the next one shown at once, where `==` compares every chat: equal only to itself.
@@ -63,7 +65,7 @@ public struct Listing: Equatable, Sendable {
     public func differsOnlyInActivity(from other: Listing) -> Bool {
         activity != other.activity && topics == other.topics && groups == other.groups
             && unreadExited == other.unreadExited && personalHub == other.personalHub
-            && transcription == other.transcription && admin == other.admin && restartHeadless == other.restartHeadless && list == other.list && pins == other.pins
+            && transcription == other.transcription && transcriptionAway == other.transcriptionAway && admin == other.admin && restartHeadless == other.restartHeadless && list == other.list && pins == other.pins
     }
 
     public init(_ state: ChatState, list held: KitChatList? = nil) {
@@ -75,6 +77,7 @@ public struct Listing: Equatable, Sendable {
         unreadExited = Set(state.topics.values.filter { $0.state == .exited && !$0.muted && state.unread($0.id) > 0 }.map(\.id))
         personalHub = state.personalHub
         transcription = state.transcription
+        transcriptionAway = state.transcriptionAway
         admin = state.admin
         restartHeadless = state.restartHeadless
         list = held ?? state.list
