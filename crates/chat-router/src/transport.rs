@@ -1506,6 +1506,7 @@ pub trait Transport: Send {
         _ends_ms: i64,
         _sound: app_wire::AlertSound,
         _origin: Option<&app_wire::Origin>,
+        _notice: Option<&app_wire::Notice>,
     ) -> Result<()> {
         Ok(())
     }
@@ -1518,6 +1519,7 @@ pub trait Transport: Send {
         _text: &str,
         _sound: app_wire::AlertSound,
         _origin: Option<&app_wire::Origin>,
+        _notice: Option<&app_wire::Notice>,
     ) -> Result<()> {
         Ok(())
     }

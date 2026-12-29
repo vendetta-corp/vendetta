@@ -38,9 +38,3 @@ extension CardButton {
     /// As the message holds it, to press.
     public var choice: Choice { Choice(text: text, data: data, role: role.flatMap(WireButtonRole.init(rawValue:))) }
 }
-
-extension WireOrigin {
-    public init(kind: WireOriginKind, name: String?, topic: String?, via: WireOriginVia?) {
-        self.init(kind: kind, name: name, topic: topic, via: via, computer: nil, target: nil)
-    }
-}

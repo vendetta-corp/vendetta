@@ -5,7 +5,7 @@
 
 use crate::models::{Message, Sender};
 use serde::Serialize;
-use vendetta_app_wire::{AlertSound, Origin, OriginKind, TimerState};
+use vendetta_app_wire::{AlertSound, Notice, Origin, OriginKind, TimerState};
 
 /// A known target a notice opens when tapped.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -56,22 +56,20 @@ pub struct KitNotices {
     pub has_mark: bool,
 }
 
-/// What a notice's origin says raised it, short and plain: the computer's name
-/// for Vendetta's own alerts, or the program/plugin name (with its computer
-/// when named).
-pub fn notice_source(origin: Option<&Origin>) -> Option<String> {
-    let origin = origin?;
+/// What a notice's origin and notice metadata say raised it, short and plain:
+/// the computer's name for Vendetta's own alerts, or the program/plugin name
+/// (with its computer when named).
+pub fn notice_source(origin: Option<&Origin>, notice: Option<&Notice>) -> Option<String> {
     let name = origin
-        .name
-        .as_deref()
+        .and_then(|o| o.name.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let computer = origin
-        .computer
-        .as_deref()
+    let computer = notice
+        .and_then(|n| n.computer.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let is_worker = origin.kind == OriginKind::Worker || name == Some("vendetta");
+    let is_worker =
+        origin.is_some_and(|o| o.kind == OriginKind::Worker) || name == Some("vendetta");
     if is_worker {
         return Some(computer.unwrap_or("Vendetta").to_owned());
     }
@@ -86,11 +84,11 @@ pub fn notice_source(origin: Option<&Origin>) -> Option<String> {
 /// Resolves a notice's tap target. Returns `(known_target, unknown_target)`.
 /// An app that does not know a target kind gets `(None, true)` and shows the
 /// text without a tap.
-pub fn resolve_target(origin: Option<&Origin>) -> (Option<KitNoticeTarget>, bool) {
-    let Some(origin) = origin else {
+pub fn resolve_target(notice: Option<&Notice>) -> (Option<KitNoticeTarget>, bool) {
+    let Some(notice) = notice else {
         return (None, false);
     };
-    let Some(target) = &origin.target else {
+    let Some(target) = &notice.target else {
         return (None, false);
     };
     let name = target
@@ -102,7 +100,7 @@ pub fn resolve_target(origin: Option<&Origin>) -> (Option<KitNoticeTarget>, bool
     match target.kind.as_str() {
         "resources" => {
             let computer = name.or_else(|| {
-                origin
+                notice
                     .computer
                     .as_deref()
                     .map(str::trim)
@@ -192,12 +190,12 @@ pub fn notices(root: &[Message], root_read: u64) -> KitNotices {
         if unread {
             unread_items = unread_items.saturating_add(1);
         }
-        let (target, unknown_target) = resolve_target(message.origin.as_ref());
+        let (target, unknown_target) = resolve_target(message.notice.as_ref());
         items.push(KitNoticeItem {
             id: message.id.clone(),
             text: message.text.clone(),
             ts: message.ts,
-            source: notice_source(message.origin.as_ref()),
+            source: notice_source(message.origin.as_ref(), message.notice.as_ref()),
             target,
             unknown_target,
             unread,
@@ -255,7 +253,8 @@ mod tests {
                 {
                     "id": "10", "from": "agent", "ts": 1000, "kind": "text",
                     "text": "mac has 4.2 GB of disk left.", "format": "plain", "alert": "ping",
-                    "origin": {"kind": "process", "name": "vendetta", "computer": "mac", "target": {"kind": "resources"}}
+                    "origin": {"kind": "process", "name": "vendetta"},
+                    "notice": {"computer": "mac", "target": {"kind": "resources"}}
                 },
                 {
                     "id": "20", "from": "agent", "ts": 2000, "kind": "text",
@@ -272,7 +271,8 @@ mod tests {
                 {
                     "id": "30", "from": "agent", "ts": 3000, "kind": "text",
                     "text": "Print done", "format": "plain", "alert": "chime",
-                    "origin": {"kind": "process", "name": "bambu-watch-p1p", "computer": "desk"}
+                    "origin": {"kind": "process", "name": "bambu-watch-p1p"},
+                    "notice": {"computer": "desk"}
                 }
             ]),
             "10",
@@ -310,18 +310,14 @@ mod tests {
 
     #[test]
     fn unknown_target_shows_text_without_a_tap() {
-        let origin = Origin {
-            kind: OriginKind::Process,
-            name: Some("vendetta".into()),
-            topic: None,
-            via: None,
+        let notice = Notice {
             computer: Some("mac".into()),
             target: Some(vendetta_app_wire::NoticeTarget {
                 kind: "future_screen".into(),
                 name: Some("x".into()),
             }),
         };
-        let (target, unknown) = resolve_target(Some(&origin));
+        let (target, unknown) = resolve_target(Some(&notice));
         assert_eq!(target, None);
         assert!(unknown);
     }
@@ -350,5 +346,44 @@ mod tests {
         assert_eq!(view.items.len(), 1);
         assert!(view.items[0].settled_secret);
         assert!(!view.has_mark);
+    }
+
+    #[test]
+    fn running_timer_does_not_advance_root_read_until_it_rings() {
+        let mut chat = snap(
+            serde_json::json!([
+                {
+                    "id": "10", "from": "agent", "ts": 1000, "kind": "text",
+                    "text": "Earlier notice", "format": "plain", "alert": "ping"
+                },
+                {
+                    "id": "20", "from": "agent", "ts": 2000, "kind": "text",
+                    "text": "Coffee", "format": "plain",
+                    "timer": {"id": "t1", "ends_ms": 99999, "state": "running"}
+                }
+            ]),
+            "0",
+        );
+
+        // Opening Notices while a timer is running marks only up to "10", not "20".
+        assert_eq!(chat.unread_upto(None), Some(10));
+        chat.mark_read(None, 10);
+        assert!(chat.take_changes().topics.contains(""));
+
+        // When the timer rings (message "20" updated to state="done"), it becomes unread.
+        let _ = chat.apply(&serde_json::json!({
+            "type": "edit",
+            "seq": 2,
+            "message": {
+                "id": "20", "from": "agent", "ts": 2000, "kind": "text",
+                "text": "Coffee", "format": "plain", "alert": "alarm",
+                "timer": {"id": "t1", "ends_ms": 99999, "state": "done"}
+            }
+        }));
+        let root = chat.state.messages.get("").map_or(&[][..], Vec::as_slice);
+        let view = notices(root, chat.state.root_read);
+        assert_eq!(view.unread, 1);
+        assert!(view.items[0].unread);
+        assert_eq!(chat.unread_upto(None), Some(20));
     }
 }

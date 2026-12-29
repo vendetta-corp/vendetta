@@ -34,45 +34,60 @@ pub(crate) enum State {
 
 pub use vendetta_protocol::rpc::alerts::{Origin, OriginKind};
 
-/// Clean one-line text, empty as none.
-fn clean_line(text: &str) -> Option<String> {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!line.is_empty()).then_some(line)
+/// Clean one-line text, bounded to `max` characters, empty as none.
+fn clean_line(text: &str, max: usize) -> Option<String> {
+    let stripped: String = text
+        .chars()
+        .filter(|c| !vendetta_kit::secret_card::hidden(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let line = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = line.chars().take(max).collect();
+    (!cut.is_empty()).then_some(cut)
 }
 
 /// An origin's name as one line, empty as none.
 pub fn origin_name(origin: &Origin) -> Option<String> {
-    clean_line(&origin.name)
+    clean_line(&origin.name, 128)
 }
 
-/// What a root-chat alert or timer carries: a plugin or process, named, with
-/// its computer and tap target when known.
-pub fn shown_origin(origin: &Origin, worker_name: Option<&str>) -> Option<crate::app_wire::Origin> {
+/// What a root-chat alert or timer carries in `origin`: a plugin or process, named.
+pub fn shown_origin(origin: &Origin) -> Option<crate::app_wire::Origin> {
     let kind = match origin.kind {
         OriginKind::Plugin => crate::app_wire::OriginKind::Plugin,
         OriginKind::Process => crate::app_wire::OriginKind::Process,
         OriginKind::Agent => return None,
     };
-    let computer = origin
-        .computer
-        .as_deref()
-        .and_then(clean_line)
-        .or_else(|| worker_name.and_then(clean_line));
-    let target = origin.target.as_ref().and_then(|target| {
-        let kind = clean_line(&target.kind)?;
-        Some(crate::app_wire::NoticeTarget {
-            kind,
-            name: target.name.as_deref().and_then(clean_line),
-        })
-    });
     Some(crate::app_wire::Origin {
         kind,
         name: Some(origin_name(origin)?),
         topic: None,
         via: None,
-        computer,
-        target,
     })
+}
+
+/// Extra root-chat notice metadata (`Message::notice`): the computer (preferring
+/// the coordinator-listed `worker_name` for fleet alerts, except `"Coordinator"`
+/// set over the coordinator's link) and what a tap opens.
+pub fn shown_notice(origin: &Origin, worker_name: Option<&str>) -> Option<crate::app_wire::Notice> {
+    if origin.kind == OriginKind::Agent {
+        return None;
+    }
+    let origin_computer = origin.computer.as_deref().and_then(|s| clean_line(s, 64));
+    let worker_computer = worker_name.and_then(|s| clean_line(s, 64));
+    let computer = match (origin_computer.as_deref(), worker_computer) {
+        (Some("Coordinator"), _) => origin_computer,
+        (_, Some(listed)) => Some(listed),
+        _ => origin_computer,
+    };
+    let target = origin.target.as_ref().and_then(|target| {
+        let kind = clean_line(&target.kind, 32)?;
+        Some(crate::app_wire::NoticeTarget {
+            kind,
+            name: target.name.as_deref().and_then(|s| clean_line(s, 128)),
+        })
+    });
+    (computer.is_some() || target.is_some()).then_some(crate::app_wire::Notice { computer, target })
 }
 
 #[derive(Deserialize)]
@@ -141,24 +156,23 @@ impl Router {
             || listed
                 .iter()
                 .any(|alert| alert.worker.is_some() && alert.conversation_key.is_none());
-        if needs_workers
-            && let Ok(told) = self.call("list_workers", json!({}))
-            && let Some(fleet) = told["workers"].as_array()
-        {
+        let fleet_reply = needs_workers
+            .then(|| self.call("list_workers", json!({})).ok())
+            .flatten();
+        let fleet = fleet_reply
+            .as_ref()
+            .and_then(|told| told["workers"].as_array());
+        if let Some(fleet) = fleet {
             for known in fleet {
                 if let (Some(id), Some(name)) = (known["id"].as_str(), known["name"].as_str()) {
                     worker_names.insert(id.to_owned(), name.to_owned());
                 }
             }
-            for (id, state, worker) in unlisted {
-                if !worker_names.contains_key(&worker) {
-                    over.extend((state == State::Pending).then_some(id));
-                } else {
-                    current.insert(id, (state, Some(worker)));
-                }
-            }
-        } else {
-            for (id, state, worker) in unlisted {
+        }
+        for (id, state, worker) in unlisted {
+            if fleet.is_some_and(|fleet| fleet.iter().all(|known| known["id"] != *worker)) {
+                over.extend((state == State::Pending).then_some(id));
+            } else {
                 current.insert(id, (state, Some(worker)));
             }
         }
@@ -205,14 +219,19 @@ impl Router {
                 .and_then(|id| worker_names.get(id).map(String::as_str));
             let origin = destination
                 .is_none()
+                .then(|| alert.origin.as_ref().and_then(shown_origin))
+                .flatten();
+            let notice = destination
+                .is_none()
                 .then(|| {
                     alert
                         .origin
                         .as_ref()
-                        .and_then(|origin| shown_origin(origin, worker_name))
+                        .and_then(|origin| shown_notice(origin, worker_name))
                 })
                 .flatten();
             let origin = origin.as_ref();
+            let notice = notice.as_ref();
             if !self.commit_or_skip() {
                 return;
             }
@@ -234,6 +253,7 @@ impl Router {
                         alert.at_ms,
                         alert.sound,
                         origin,
+                        notice,
                     )
                 }
                 State::Pending => Ok(()),
@@ -243,6 +263,7 @@ impl Router {
                     &alert.text,
                     alert.sound,
                     origin,
+                    notice,
                 ),
                 State::Cancelled => self
                     .transport
@@ -264,7 +285,23 @@ mod tests {
             origin: Option<Origin>,
         }
         let entry: Entry = serde_json::from_value(json!({ "origin": value })).unwrap();
-        entry.origin.as_ref().and_then(|o| shown_origin(o, None))
+        entry.origin.as_ref().and_then(shown_origin)
+    }
+
+    fn notice(
+        value: serde_json::Value,
+        worker_name: Option<&str>,
+    ) -> Option<crate::app_wire::Notice> {
+        #[derive(Deserialize)]
+        struct Entry {
+            #[serde(default, deserialize_with = "vendetta_protocol::rpc::lenient")]
+            origin: Option<Origin>,
+        }
+        let entry: Entry = serde_json::from_value(json!({ "origin": value })).unwrap();
+        entry
+            .origin
+            .as_ref()
+            .and_then(|o| shown_notice(o, worker_name))
     }
 
     /// An origin this build cannot read is left out, never the whole listing.
@@ -277,28 +314,39 @@ mod tests {
                 name: Some("bambu-watch-p1p".into()),
                 topic: None,
                 via: None,
-                computer: None,
-                target: None,
             })
         );
+        // Coordinator-listed worker name wins over raw OS hostname, except for "Coordinator".
         assert_eq!(
-            origin(json!({
-                "kind": "process",
-                "name": "vendetta",
-                "computer": "mac",
-                "target": {"kind": "resources"}
-            })),
-            Some(crate::app_wire::Origin {
-                kind: crate::app_wire::OriginKind::Process,
-                name: Some("vendetta".into()),
-                topic: None,
-                via: None,
+            notice(
+                json!({
+                    "kind": "process",
+                    "name": "vendetta",
+                    "computer": "raw-hostname",
+                    "target": {"kind": "resources"}
+                }),
+                Some("mac"),
+            ),
+            Some(crate::app_wire::Notice {
                 computer: Some("mac".into()),
                 target: Some(crate::app_wire::NoticeTarget {
                     kind: "resources".into(),
                     name: None,
                 }),
             })
+        );
+        assert_eq!(
+            notice(
+                json!({
+                    "kind": "process",
+                    "name": "vendetta",
+                    "computer": "Coordinator",
+                    "target": {"kind": "resources"}
+                }),
+                Some("mac"),
+            )
+            .and_then(|n| n.computer),
+            Some("Coordinator".into()),
         );
         assert_eq!(
             origin(json!({"kind": "plugin", "name": "github"})).map(|shown| shown.kind),

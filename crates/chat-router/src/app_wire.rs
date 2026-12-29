@@ -440,8 +440,6 @@ mod tests {
                 name: Some(name.into()),
                 topic: None,
                 via: None,
-                computer: None,
-                target: None,
             });
             crate::app_wire::derive(&mut theirs);
             theirs.same

@@ -548,16 +548,6 @@ export interface OriginVia {
 }
 
 /**
- * What tapping a root-chat notice opens (`Origin::target`). `kind` is
- * `"resources"` (Resources), `"project"` (`name` the project), or `"topic"`
- * (`name` the chat); any other `kind` shows the text without a tap.
- */
-export interface NoticeTarget {
-	kind: string;
-	name?: string;
-}
-
-/**
  * Who sent an owner-side message in the owner's place, or what sounded a
  * root-chat alert or timer (`plugin` or `process`).
  */
@@ -575,12 +565,24 @@ export interface Origin {
 	 * never trusted for rights.
 	 */
 	via?: OriginVia;
-	/** The computer that raised a root-chat alert or timer, when known. */
+}
+
+/**
+ * What tapping a root-chat notice opens (`Notice::target`). `kind` is
+ * `"resources"` (Resources), `"project"` (`name` the project), or `"topic"`
+ * (`name` the chat); any other `kind` shows the text without a tap.
+ */
+export interface NoticeTarget {
+	kind: string;
+	name?: string;
+}
+
+/**
+ * Extra metadata on a root-chat notice (`Message::notice`): the computer that
+ * raised it and what a tap opens.
+ */
+export interface Notice {
 	computer?: string;
-	/**
-	 * What tapping a root-chat notice opens; apps that don't know a target
-	 * show the text without a tap.
-	 */
 	target?: NoticeTarget;
 }
 
@@ -753,6 +755,11 @@ export interface Message {
 	 * owner sent it, or it is unknown.
 	 */
 	origin?: Origin;
+	/**
+	 * Extra metadata on a root-chat notice: the computer that raised it and
+	 * what a tap opens.
+	 */
+	notice?: Notice;
 	/**
 	 * The message's revision: 0 when sent, greater with each change, and
 	 * greater across restarts. A `progress` event applies to the revision

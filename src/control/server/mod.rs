@@ -555,7 +555,8 @@ impl Server {
                         kind: vendetta_protocol::rpc::alerts::OriginKind::Process,
                         name: "vendetta".into(),
                         conversation_key: None,
-                        computer: Some(vendetta_protocol_rt::programs::host_name()),
+                        computer: crate::worker::coordinator::own_name()
+                            .or_else(|| Some(vendetta_protocol_rt::programs::host_name())),
                         target: target.or_else(|| default_target.clone()),
                     },
                     now,

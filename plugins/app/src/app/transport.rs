@@ -1360,8 +1360,9 @@ impl Transport for App {
         ends_ms: i64,
         _sound: wire::AlertSound,
         origin: Option<&wire::Origin>,
+        notice: Option<&wire::Notice>,
     ) -> Result<()> {
-        self.timer_started(destination, id, text, ends_ms, _sound, origin)
+        self.timer_started(destination, id, text, ends_ms, _sound, origin, notice)
     }
 
     fn alert(
@@ -1371,8 +1372,9 @@ impl Transport for App {
         text: &str,
         sound: wire::AlertSound,
         origin: Option<&wire::Origin>,
+        notice: Option<&wire::Notice>,
     ) -> Result<()> {
-        self.alert(destination, id, text, sound, origin)
+        self.alert(destination, id, text, sound, origin, notice)
     }
 
     fn show_person_note(

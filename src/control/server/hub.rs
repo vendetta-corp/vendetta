@@ -605,10 +605,31 @@ pub(super) fn alert(
     let at_ms = crate::worker::alerts::time(request.at_ms, now)?;
     let mut origin = credit(control, peer, request.agent.as_deref(), false)?;
     if origin.kind != vendetta_protocol::rpc::alerts::OriginKind::Agent {
+        let bounded = |text: &str, max: usize| {
+            let clean: String = text
+                .chars()
+                .filter(|c| !vendetta_kit::secret_card::hidden(*c))
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            let line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+            let cut: String = line.chars().take(max).collect();
+            (!cut.is_empty()).then_some(cut)
+        };
+        // Only the coordinator's link may name another computer (such as "Coordinator").
+        let own = crate::worker::coordinator::own_name()
+            .unwrap_or_else(vendetta_protocol_rt::programs::host_name);
         origin.computer = request
             .computer
-            .or_else(|| Some(vendetta_protocol_rt::programs::host_name()));
-        origin.target = request.target;
+            .filter(|_| control.is_coordinator_link())
+            .and_then(|name| bounded(&name, 64))
+            .or_else(|| bounded(&own, 64));
+        origin.target = request.target.and_then(|target| {
+            let kind = bounded(&target.kind, 32)?;
+            Some(vendetta_protocol::rpc::alerts::Target {
+                kind,
+                name: target.name.and_then(|name| bounded(&name, 128)),
+            })
+        });
     }
     let mut hub = hub.lock().unwrap();
     let alert = hub.alerts.add(text, request.sound, at_ms, origin, now)?;

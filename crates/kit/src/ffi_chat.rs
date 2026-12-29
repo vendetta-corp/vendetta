@@ -1714,6 +1714,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         }),
         refs: parsed(&m.refs),
         origin: parsed(&m.origin),
+        notice: None,
         marks: parsed(&m.marks),
         marked: m
             .marked

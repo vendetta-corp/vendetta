@@ -718,18 +718,25 @@ impl Chat {
                     self.changes.topics.insert(topic.to_owned());
                 }
             }
-            None => self.state.root_read = self.state.root_read.max(upto),
+            None => {
+                if upto > self.state.root_read {
+                    self.state.root_read = upto;
+                    self.changes.topics.insert(String::new());
+                }
+            }
         }
     }
 
     /// The marker that would mark everything read, if it is past the current one.
     pub fn unread_upto(&self, topic: Option<&str>) -> Option<u64> {
         let muted = self.is_muted(topic);
-        let newest = self
-            .list(&key(topic))
-            .iter()
-            .rev()
-            .find(|m| counts(m, muted))?;
+        let newest = self.list(&key(topic)).iter().rev().find(|m| {
+            counts(m, muted)
+                && !(topic.is_none()
+                    && m.timer
+                        .as_ref()
+                        .is_some_and(|t| t.state == vendetta_app_wire::TimerState::Running))
+        })?;
         (newest.numeric_id() > self.read_marker(topic)).then(|| newest.numeric_id())
     }
 
