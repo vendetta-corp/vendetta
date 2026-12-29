@@ -37,20 +37,23 @@ pub(crate) fn place_session(provider: &Kit, placed: &SessionPlaced) -> Result<Pa
             continue;
         }
         // Another conversation here may have a file of this name, as a plan has a few words' one.
-        if to.starts_with(root) || name_has(&name, id) || !to.exists() {
-            beside.push((path, to));
-        }
+        let its = to.starts_with(root) || name_has(&name, id) || !to.exists();
+        beside.push((path, to, its));
     }
     let (path, mut to) = transcript.context("The copy has no transcript")?;
-    if let Some(there) = provider.resolve(id, None)? {
+    let there = provider.resolve(id, None)?;
+    if let Some(there) = &there {
         ensure!(
-            begins_with(&path, &there)?,
+            begins_with(&path, there)?,
             "newer_here: This conversation has words here that its copy lacks"
         );
-        to = there;
+        to.clone_from(there);
     }
-    for (path, to) in beside {
-        put(&path, &to)?;
+    for (path, to, its) in beside {
+        // It is this one's when what it said here before speaks of it.
+        if its || there.as_deref().is_some_and(|there| speaks_of(there, &to)) {
+            put(&path, &to)?;
+        }
     }
     if let Some(shared) = &placed.shared
         && let Some(folder) = provider.project_folder(&to, &placed.project)
@@ -61,6 +64,27 @@ pub(crate) fn place_session(provider: &Kit, placed: &SessionPlaced) -> Result<Pa
     }
     put(&path, &to)?;
     Ok(to)
+}
+
+/// Whether a line of `transcript` names `file`, by its whole name or its quoted stem.
+fn speaks_of(transcript: &Path, file: &Path) -> bool {
+    let (Some(name), Some(stem)) = (file.file_name(), file.file_stem()) else {
+        return false;
+    };
+    let names = [
+        format!("/{}", name.to_string_lossy()),
+        format!("\"{}\"", stem.to_string_lossy()),
+    ];
+    let Ok(file) = File::open(transcript) else {
+        return false;
+    };
+    let mut lines = io::BufRead::split(io::BufReader::new(file), b'\n');
+    lines.any(|line| {
+        line.is_ok_and(|line| {
+            let line = String::from_utf8_lossy(&line);
+            names.iter().any(|name| line.contains(name.as_str()))
+        })
+    })
 }
 
 fn name_has(name: &Path, id: &str) -> bool {

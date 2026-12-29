@@ -396,6 +396,22 @@ impl Router {
                 return Ok(());
             }
         }
+        if revived.is_none() && self.follow_moved(&agent.conversation_key, &agent.early_keys)? {
+            // What it said since it came is not in the chat yet.
+            let cursor = self
+                .has(agent.provider.as_str(), Capability::PluginTranscripts)
+                .then(|| self.cursor_since_start(agent))
+                .transpose()?;
+            let mut topics = self.state.topics.iter_mut();
+            if let Some(topic) =
+                topics.find(|topic| topic.conversation_key == agent.conversation_key)
+            {
+                topic.hold(agent);
+                topic.cursor = cursor;
+            }
+            self.save()?;
+            return Ok(());
+        }
         let exact = revived
             .is_none()
             .then(|| {
@@ -896,6 +912,36 @@ impl Router {
         self.transport.capabilities().away_from_worker
             && vendetta_protocol::worker_identity(&self.state.topics[index].conversation_key)
                 .is_none()
+    }
+
+    /// The chat of a conversation that moved to another computer goes on as the one it is there, `key`,
+    /// which had the keys `early` before; whether it does.
+    pub(super) fn follow_moved(&mut self, key: &str, early: &[String]) -> Result<bool> {
+        let its = |topic: &Topic| {
+            !topic.superseded && !topic.deleted && !topic.conversation_key.is_empty()
+        };
+        let mut topics = self.state.topics.iter();
+        if topics.any(|topic| !topic.superseded && topic.conversation_key == key) {
+            return Ok(false);
+        }
+        let moved = |topic: &Topic| {
+            early.contains(&topic.conversation_key) && moved(&topic.conversation_key, key)
+        };
+        let mut topics = self.state.topics.iter();
+        let Some(index) = topics.position(|topic| its(topic) && moved(topic)) else {
+            return Ok(false);
+        };
+        ensure!(
+            self.state.topics[index].pending.is_none(),
+            "The chat of a moved agent has an uncertain operation"
+        );
+        self.carry_over(index, key);
+        let topic = &mut self.state.topics[index];
+        topic.start_over();
+        topic.cursor = None;
+        topic.early_keys = early.to_vec();
+        self.save()?;
+        Ok(true)
     }
 
     /// Topic `index`'s chat goes on as that of conversation `key`, which the
@@ -1446,4 +1492,13 @@ impl Router {
 /// The process a host agent's key names, on whichever worker.
 fn process_of(key: &str) -> Option<(&str, &str, u32, &str)> {
     vendetta_protocol::process_identity(vendetta_protocol::on_its_worker(key))
+}
+
+/// Whether two keys name one conversation at two computers.
+fn moved(one: &str, other: &str) -> bool {
+    let own = |key: &str| {
+        let own = vendetta_protocol::worker_identity(key).map_or(key, |(_, own)| own);
+        vendetta_protocol::conversation_identity(own).map(|_| own.to_owned())
+    };
+    one != other && own(one).is_some_and(|key| own(other) == Some(key))
 }

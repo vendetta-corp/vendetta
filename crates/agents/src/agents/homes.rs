@@ -33,6 +33,8 @@ use vendetta_protocol::{
 };
 
 const WORD: Duration = Duration::from_secs(60);
+/// The least sleep of the computer after which that word is awaited again.
+const SLEPT_MS: i64 = 30_000;
 
 vendetta_instance::instance_local! {
     static HOMES: Store<Vec<ChatHome>> = Store::new(
@@ -75,9 +77,26 @@ impl Awaited {
 vendetta_instance::instance_local! {
     static AWAITED: Mutex<Option<Awaited>> = Mutex::new(Some(Awaited::now()));
 }
+vendetta_instance::instance_local! {
+    /// The clock that stands still while the computer sleeps, and the one that does not, as last seen.
+    static CLOCKS: Mutex<Option<(Instant, i64)>> = Mutex::new(None);
+}
 
 fn awaited() -> MutexGuard<'static, Option<Awaited>> {
-    AWAITED.lock().unwrap_or_else(|poison| poison.into_inner())
+    let mut awaited = AWAITED.lock().unwrap_or_else(|poison| poison.into_inner());
+    let now = (Instant::now(), chrono::Utc::now().timestamp_millis());
+    let mut clocks = CLOCKS.lock().unwrap_or_else(|poison| poison.into_inner());
+    // A chat may have moved meanwhile, and the link may not know yet that it is gone.
+    if clocks.replace(now).is_some_and(|last| slept(last, now)) {
+        *awaited = Some(Awaited::now());
+    }
+    awaited
+}
+
+/// Whether the computer slept between two looks at both clocks.
+fn slept(last: (Instant, i64), now: (Instant, i64)) -> bool {
+    let awake = i64::try_from((now.0 - last.0).as_millis()).unwrap_or(i64::MAX);
+    now.1.saturating_sub(last.1).saturating_sub(awake) >= SLEPT_MS
 }
 
 /// The worker starts: it waits from now on, not from its first message on.
@@ -390,6 +409,22 @@ mod tests {
             state,
             past: past.iter().map(|id| (*id).to_owned()).collect(),
         }
+    }
+
+    #[test]
+    fn the_word_is_awaited_again_after_a_sleep_alone() {
+        let last = (Instant::now(), 1_000_000);
+        let after = |awake: u64, passed: i64| {
+            slept(
+                last,
+                (last.0 + Duration::from_secs(awake), last.1 + passed * 1000),
+            )
+        };
+        assert!(after(1, 60) && after(3600, 3700));
+        assert!(!after(3600, 3600) && !after(1, 20) && !after(10, -500));
+        *awaited() = None;
+        *CLOCKS.lock().unwrap() = Some((Instant::now(), last.1));
+        assert!(awaited().is_some());
     }
 
     #[test]

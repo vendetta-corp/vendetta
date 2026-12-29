@@ -772,13 +772,35 @@ fn shown_clone(url: &str, mut at: Value) -> Value {
     at
 }
 
+vendetta_instance::instance_local! {
+    /// The job that clones into each folder, by the folder: the last one begun.
+    static CLONES: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+}
+
 /// `git clone URL INTO` with the owner's own credentials, as a job; the
 /// folder filed as the project's checkout once it is there, and nothing left
-/// of a clone that failed.
+/// of a clone that failed. It clones beside the folder, so that one cut off
+/// halfway doesn't pass for a checkout. Asked again meanwhile, it is one job.
 fn clone_on_host(record: &ProjectRecord, url: &str, into: &Path) -> Result<Value> {
     use vendetta_people::people::admin::jobs;
-    if let Some(parent) = into.parent() {
-        std::fs::create_dir_all(parent).with_context(|| format!("Making {}", parent.display()))?;
+    let mut clones = CLONES.lock().unwrap();
+    if let Some(job) = clones
+        .get(into)
+        .and_then(|id| jobs::list().into_iter().find(|job| job.id == *id))
+        && job.state == vendetta_protocol::rpc::people::JobState::Running
+    {
+        return Ok(serde_json::to_value(job)?);
+    }
+    let parent = into.parent().context("A clone lies in a folder")?;
+    std::fs::create_dir_all(parent).with_context(|| format!("Making {}", parent.display()))?;
+    let name = into.file_name().context("A clone has a name")?;
+    let part = parent.join(format!(".{}.cloning", name.to_string_lossy()));
+    match std::fs::remove_dir_all(&part) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(error).with_context(|| format!("Removing {}", part.display()));
+        }
+        _ => {}
     }
     let argv: Vec<OsString> = vec![
         "git".into(),
@@ -786,14 +808,15 @@ fn clone_on_host(record: &ProjectRecord, url: &str, into: &Path) -> Result<Value
         "--quiet".into(),
         "--".into(),
         url.into(),
-        into.into(),
+        part.clone().into(),
     ];
     let job = jobs::begin(jobs::Kind::ProjectClone, None, &record.name, &["clone"])?;
+    clones.insert(into.to_path_buf(), job.id.clone());
     let folder = into.to_path_buf();
     let expected = record.id.clone();
     jobs::run(&job.id, argv, CLONE, move |ok| {
-        if !ok {
-            let _ = std::fs::remove_dir_all(&folder);
+        if !ok || folder.exists() || std::fs::rename(&part, &folder).is_err() {
+            let _ = std::fs::remove_dir_all(&part);
             return None;
         }
         let located = super::registry::locate(&folder.display().to_string());

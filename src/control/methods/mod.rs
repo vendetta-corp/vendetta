@@ -39,7 +39,7 @@ pub(in crate::control::methods) use agent_ops::idle_activity_key;
 pub(in crate::control::methods) use agent_ops::{AgentProcess, CLOSE_EXIT, idle_state};
 pub(in crate::control::methods) use auth::claimed_origin;
 pub(crate) use auth::{CalledBy, ancestors, decode_image};
-pub(crate) use conversation::inbox::{forget_moved, save_moved, start as start_inbox};
+pub(crate) use conversation::inbox::{forget_moved, hand_on, save_moved, start as start_inbox};
 pub(in crate::control::methods) use deletion_ops::{
     ArchiveKey, process_gone, replaced_process_exited,
 };
@@ -49,6 +49,7 @@ pub(in crate::control::methods) use discovery_ops::{SessionIdentity, TmuxSession
 #[cfg(test)]
 pub(in crate::control::methods) use handoff::MAX_AGENT_NAME;
 pub(in crate::control::methods) use handoff::{Handoff, name_arguments};
+pub(crate) use moves::last_run;
 #[cfg(test)]
 pub(crate) use scan::scan_generation_for_test;
 pub(in crate::control::methods) use scan::{

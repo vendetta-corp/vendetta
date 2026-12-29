@@ -798,6 +798,7 @@ mod tests {
             "bind_session_profile",
             "chat_people",
             "chat_stands",
+            "take_waiting",
             "confirm_master_start",
             "focus_agent",
             "focus_sandbox_agent",

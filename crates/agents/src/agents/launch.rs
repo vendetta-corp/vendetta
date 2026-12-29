@@ -448,31 +448,44 @@ pub fn of_ended(entry: &crate::agents::history::Entry) -> Result<ChatLaunch> {
 }
 
 /// Has the conversation of `entry`, which moves here, go on with the model and effort of `launch`,
-/// and nothing else of it: whatever the other computer said, no other argument is taken.
+/// and nothing else of it: whatever the other computer said, no other argument is taken. What it was
+/// started with here before stays, beside those two.
 pub fn came_with(entry: &crate::agents::history::Entry, launch: &ChatLaunch) -> Result<()> {
     let provider = vendetta_base::harnesses::id_of(&entry.provider)
         .with_context(|| format!("Unknown provider: {}", entry.provider))?;
-    let (choice, _) = ChoiceFlags::of(provider)?.split(&launch.choice);
-    let program = crate::agents::harnesses::program(provider, Path::new(&entry.cwd))?;
-    let saved = SavedLaunch {
-        provider: entry.provider.clone(),
-        cwd: entry.cwd.clone(),
-        command: program.into_iter().chain(choice.clone()).collect(),
-        own: Some(choice),
-        session: Some(entry.session_id.clone()),
-        resumed: None,
-        launched_by: None,
-        scheduled_by: None,
-        logins: Vec::new(),
-        login: None,
+    let flags = ChoiceFlags::of(provider)?;
+    let (choice, _) = flags.split(&launch.choice);
+    let path = process_launch_path(&entry.server, entry.pid, &entry.process_start)?;
+    let saved = match read_private_json::<SavedLaunch>(&path)? {
+        // A session profile keeps its own.
+        Some(saved) if saved.profile_marker().is_some() => return Ok(()),
+        Some(mut saved) => {
+            let configured = crate::agents::harnesses::policy(provider)?.arguments;
+            let own = saved.own(&configured, &flags, &[]);
+            saved.own = Some(rechosen(&own, &choice, flags));
+            saved
+        }
+        None => {
+            let program = crate::agents::harnesses::program(provider, Path::new(&entry.cwd))?;
+            SavedLaunch {
+                provider: entry.provider.clone(),
+                cwd: entry.cwd.clone(),
+                command: program.into_iter().chain(choice.clone()).collect(),
+                own: Some(choice),
+                session: Some(entry.session_id.clone()),
+                resumed: None,
+                launched_by: None,
+                scheduled_by: None,
+                logins: Vec::new(),
+                login: None,
+            }
+        }
     };
-    for path in [
-        process_launch_path(&entry.server, entry.pid, &entry.process_start)?,
-        conversation_launch_path(&entry.provider, &entry.session_id)?,
-    ] {
-        save_launch_value(&path, &saved)?;
-    }
-    Ok(())
+    save_launch_value(&path, &saved)?;
+    save_launch_value(
+        &conversation_launch_path(&entry.provider, &entry.session_id)?,
+        &saved,
+    )
 }
 
 /// Records what launched what `receipt` started.
