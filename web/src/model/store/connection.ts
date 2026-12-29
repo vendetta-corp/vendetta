@@ -79,13 +79,7 @@ export class ConnectionSlice {
         this.changed();
       },
       // A worker linked or dropped off: its chats' rows and screens read it.
-      onWorkers: (workers) => {
-        if (!this.takeWorkers(workers)) return;
-        this.log.refresh();
-        this.changed();
-        // What waited for a computer now linked goes.
-        this.sendAllWaiting();
-      },
+      onWorkers: (workers) => this.workersChanged(workers),
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
       liveDiffs: () => this.showLiveDiffs,
@@ -147,6 +141,18 @@ export class ConnectionSlice {
     this.workerList = workers;
     writeHere("workerList", workers.length ? workers : null);
     return true;
+  }
+
+  /** Handles a `workers` update from the session: refreshes launch options once when an offline worker links again. */
+  workersChanged(this: AppStore, workers: readonly WorkerAddress[]) {
+    const wasLinked = new Set(this.workerList.filter((w) => w.state === "linked").map((w) => w.id));
+    if (!this.takeWorkers(workers)) return;
+    const cameBack = workers.some((w) => w.state === "linked" && !wasLinked.has(w.id));
+    this.log.refresh();
+    this.changed();
+    // What waited for a computer now linked goes.
+    this.sendAllWaiting();
+    if (cameBack && this.link.kind === "online") void this.refreshLaunchOptions();
   }
 
   onUnpair(this: AppStore, forget: () => void) {

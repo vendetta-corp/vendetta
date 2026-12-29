@@ -733,6 +733,7 @@ const KEPT: &[(&str, &[Event])] = &[
     ("list_sandboxes", &[Event::Sandboxes, Event::Agents]),
     ("list_projects", &[Event::Projects]),
     ("project_files", &[Event::ProjectFiles]),
+    ("launch_options", &[Event::Workers]),
 ];
 /// How long a kept answer serves at most: past an event lost on the way.
 const KEPT_FOR: Duration = Duration::from_secs(10);
@@ -2455,6 +2456,26 @@ mod tests {
         // A link's change forgets everything; calls by handle are never kept.
         forget_kept(None);
         assert!(kept("read_agent", &args).is_none());
+
+        // launch_options is kept until Event::Workers invalidates it.
+        let Some((key, Err(gen1))) = kept("launch_options", &json!({})) else {
+            panic!("launch_options should be kept");
+        };
+        keep(key, gen1, &answer);
+        assert!(matches!(
+            kept("launch_options", &json!({})),
+            Some((_, Ok(_)))
+        ));
+        forget_kept(Some(&Event::Agents));
+        assert!(matches!(
+            kept("launch_options", &json!({})),
+            Some((_, Ok(_)))
+        ));
+        forget_kept(Some(&Event::Workers));
+        assert!(matches!(
+            kept("launch_options", &json!({})),
+            Some((_, Err(_)))
+        ));
     }
 
     fn worker(id: &str, name: &str, linked: bool) -> Unanswered {

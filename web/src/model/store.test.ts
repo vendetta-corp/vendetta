@@ -2072,4 +2072,46 @@ describe("moving chats", () => {
     expect(store.movingChats.size).toBe(0);
     expect(store.movePollers.size).toBe(0);
   });
+
+  it("refreshes launchOptions once when an offline worker comes back online, not on repeated or offline events", () => {
+    const { store } = connected();
+    const refresh = vi.spyOn(store, "refreshLaunchOptions").mockResolvedValue();
+    const worker = (id: string, name: string, state: "linked" | "unreachable") => ({
+      id,
+      name,
+      os: "macos",
+      state,
+    });
+    const link = (kind: "online" | "connecting") =>
+      (store as unknown as { linkChanged: (s: { kind: string }) => void }).linkChanged({ kind });
+    const workers = (list: ReturnType<typeof worker>[]) =>
+      (store as unknown as { workersChanged: (w: ReturnType<typeof worker>[]) => void }).workersChanged(list);
+
+    // Initial welcome/snapshot arrives before online: online triggers one refresh via linkChanged.
+    workers([worker("w1", "desk", "linked"), worker("w2", "mac", "unreachable")]);
+    expect(refresh).not.toHaveBeenCalled();
+    link("online");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    refresh.mockClear();
+
+    // Repeated unchanged workers event does not refresh.
+    workers([worker("w1", "desk", "linked"), worker("w2", "mac", "unreachable")]);
+    expect(refresh).not.toHaveBeenCalled();
+
+    // mac comes back linked: refreshes once.
+    workers([worker("w1", "desk", "linked"), worker("w2", "mac", "linked")]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    // Another event with mac still linked does not refresh again.
+    workers([worker("w1", "desk", "linked"), worker("w2", "mac", "linked")]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    // A worker going offline does not refresh.
+    workers([worker("w1", "desk", "linked"), worker("w2", "mac", "unreachable")]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    // Coming back again refreshes once more.
+    workers([worker("w1", "desk", "linked"), worker("w2", "mac", "linked")]);
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
 });
