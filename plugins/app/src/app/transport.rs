@@ -278,6 +278,9 @@ pub(super) struct Content {
     secret: Option<wire::SecretCard>,
     /// The tool call a card asks for, by its key.
     call: Option<String>,
+    /// An approval's Always allow, and whether its Deny takes words.
+    always: Option<wire::AlwaysAllow>,
+    deny_words: bool,
 }
 
 impl Content {
@@ -294,6 +297,8 @@ impl Content {
             message.sources = self.sources;
             message.said = self.said;
         }
+        message.always = self.always;
+        message.deny_words = self.deny_words;
         if self.call.is_some() {
             message.call = self.call;
         }
@@ -406,6 +411,11 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .transpose()
             .context("Invalid secret card")?,
         call: payload["call"].as_str().map(str::to_owned),
+        always: parse("always")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("Invalid approval rule")?,
+        deny_words: payload["deny_words"] == true,
     })
 }
 

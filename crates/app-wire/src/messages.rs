@@ -79,6 +79,12 @@ pub struct Message {
     /// `call`. Absent where the harness names no call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<String>,
+    /// The approval's Always allow, beside its buttons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<AlwaysAllow>,
+    /// The approval's Deny takes the owner's words as its press's `value`, as a plan's Reject does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deny_words: bool,
     /// The agent waits for a typed reply to this message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply_prompt: bool,
@@ -484,6 +490,8 @@ impl Message {
             approval: None,
             secret: None,
             call: None,
+            always: None,
+            deny_words: false,
             reply_prompt: false,
             reply_to: None,
             blobs: Vec::new(),

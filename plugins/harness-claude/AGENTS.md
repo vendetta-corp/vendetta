@@ -151,6 +151,8 @@ plan or other dialog, or close a panel.
 
 - Claude holds both its pipes, so it outlives its keeper. Half a line written to it ends it.
 - Refuse what it can't do with a sentence; decline what Claude asks that nobody can answer.
+- A form can't be read again by the next keeper, which shows it to be declined: note ids, never words.
+- Always allow sends only the rules its text tells whole; a mode or folder offered beside them stays out.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
 - Never start a Claude on a conversation another one has.
 

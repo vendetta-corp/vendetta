@@ -201,7 +201,7 @@ pub(super) fn answer_agent_approval(
     control.require_owner_decision(name)?;
     let args: AnswerAgentApproval = serde_json::from_value(arguments)?;
     if let Some(words) = &args.words {
-        ensure!(!args.allow, "Words go only with a plan's rejection");
+        ensure!(!args.allow, "Words go only with a refusal");
         ensure!(
             words.chars().count() <= vendetta_protocol::relayed::MAX_PLAN_WORDS,
             "The words are too long"
@@ -233,6 +233,7 @@ pub(super) fn answer_agent_approval(
         &args.approval_id,
         args.allow,
         args.words.as_deref(),
+        args.always,
     ) {
         Ok(()) => Ok(serde_json::to_value(ApprovalAnswered {
             id: args.id.clone(),
@@ -250,7 +251,7 @@ pub(super) fn answer_agent_approval(
 
 pub(super) fn answer_agent_question(
     control: &mut Control,
-    _name: &str,
+    name: &str,
     arguments: Value,
 ) -> Result<Value> {
     let args: AnswerAgentQuestion = serde_json::from_value(arguments)?;
@@ -272,6 +273,13 @@ pub(super) fn answer_agent_question(
         .get(&args.id)
         .context("Agent identity unavailable")?
         .start;
+    // An MCP server's form, which names no call: the owner's alone, as in a terminal's dialog.
+    if agent.headless
+        && vendetta_agents::agents::interactive::inspect(&agent, start)?
+            .is_some_and(|open| open.question.is_some() && open.question_call.is_none())
+    {
+        control.require_owner_decision(name)?;
+    }
     match vendetta_agents::agents::interactive::answer(
         &agent,
         start,

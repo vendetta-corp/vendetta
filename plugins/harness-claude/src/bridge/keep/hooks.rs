@@ -8,5 +8,12 @@ use serde_json::Value;
 pub(super) struct Hooks {}
 
 impl Hooks {
+    /// For the next keeper ([`super`]).
+    pub(super) fn noted(&self) -> Value {
+        Value::Null
+    }
+    pub(super) fn restore(&mut self, _desk: &mut Desk, _noted: &Value) {}
+    pub(super) fn rejoined(&mut self, _desk: &mut Desk, _claude: &Value) {}
+
     pub(super) fn heard(&mut self, _desk: &mut Desk, _line: &Value) {}
 }

@@ -30,6 +30,8 @@ pub(super) fn plain(uuid: &str) -> String {
 pub(super) struct Turns {
     /// The messages given to this Claude, by command id, oldest first, and what became of each.
     given: VecDeque<(String, Delivery)>,
+    /// Those of them Claude has not said it has.
+    unsure: Vec<String>,
     /// The ids its transcript has from before this process: one given then is not given again.
     earlier: HashSet<u128>,
     /// The commands Claude said it takes, without their slash.
@@ -44,6 +46,56 @@ impl Turns {
             earlier,
             ..Self::default()
         }
+    }
+
+    /// For the next keeper ([`super`]): the messages not read yet, and whether Claude has each.
+    pub(super) fn noted(&self) -> Value {
+        self.given
+            .iter()
+            .filter(|(_, fate)| *fate == Delivery::Waiting)
+            .map(|(id, _)| json!({"id": id, "sure": !self.unsure.contains(id)}))
+            .collect()
+    }
+
+    pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
+        for message in noted.as_array().into_iter().flatten() {
+            let Some(id) = message["id"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            if message["sure"] != true {
+                self.unsure.push(id.clone());
+            }
+            self.note(id.clone(), Delivery::Waiting);
+            if self.in_transcript(&id) {
+                self.read(desk, id);
+            }
+        }
+    }
+
+    pub(super) fn rejoined(&mut self, desk: &mut Desk, claude: &Value) {
+        // One Claude never said it has may not have reached it: the worker's next try gives it
+        // again, under the id Claude would know it by.
+        let unsure = std::mem::take(&mut self.unsure);
+        self.given.retain(|(id, _)| !unsure.contains(id));
+        // At rest it holds no message, so those it had are read.
+        if claude["session_state"] == "idle" {
+            let waiting = self.given.iter().filter(|(_, f)| *f == Delivery::Waiting);
+            for id in waiting.map(|(id, _)| id.clone()).collect::<Vec<_>>() {
+                self.read(desk, id);
+            }
+        }
+    }
+
+    fn read(&mut self, desk: &mut Desk, id: String) {
+        self.unsure.retain(|unsure| *unsure != id);
+        if let Some(fate) = self.fate(&id) {
+            *fate = Delivery::Read;
+        }
+        desk.host.report(id, Delivery::Read);
+    }
+
+    fn in_transcript(&self, id: &str) -> bool {
+        u128::from_str_radix(id, 16).is_ok_and(|id| self.earlier.contains(&id))
     }
 
     /// Claude's answer to the first request.
@@ -123,6 +175,7 @@ impl Turns {
             Some("cancelled") => Delivery::Cancelled,
             _ => return,
         };
+        self.unsure.retain(|unsure| *unsure != id);
         let Some(fate) = self.fate(&id) else { return };
         // Claude may say `queued` once more of one it began.
         if *fate != Delivery::Waiting {
@@ -188,7 +241,7 @@ impl Turns {
         }
         let uuid = dashed(&id);
         let session = desk.host.identity.session_id.clone();
-        if u128::from_str_radix(&id, 16).is_ok_and(|id| self.earlier.contains(&id)) {
+        if self.in_transcript(&id) {
             self.note(id, Delivery::Read);
             return desk
                 .host
@@ -213,6 +266,7 @@ impl Turns {
             "uuid": uuid,
         }));
         // Settled once Claude says it has it.
+        self.unsure.push(id.clone());
         self.note(id, Delivery::Waiting);
     }
 

@@ -49,6 +49,36 @@ pub(super) struct Asked {
 }
 
 impl Asked {
+    /// For the next keeper ([`super`]): the forms open, by request, which Claude does not say
+    /// again, and the mode planning goes back to.
+    pub(super) fn noted(&self) -> Value {
+        let forms = self.open.iter().filter(|open| match &open.asks {
+            Asks::Card(card) => card.is_form(),
+            Asks::Call(..) => false,
+        });
+        let forms: Vec<_> = forms.map(|open| &open.request).collect();
+        json!({"forms": forms, "before": self.before})
+    }
+
+    /// What such a form asked is gone, so the owner can only decline it.
+    pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
+        self.before = noted["before"].as_str().map(str::to_owned);
+        for form in noted["forms"].as_array().into_iter().flatten() {
+            self.form(desk, form.as_str().unwrap_or_default(), &Value::Null);
+        }
+    }
+
+    pub(super) fn rejoined(&mut self, desk: &mut Desk, claude: &Value) {
+        if let Some(mode) = claude["current_permission_mode"].as_str() {
+            self.now(desk, mode);
+        }
+        // Its turn is over, and what it waited on with it.
+        if claude["session_state"] == "idle" {
+            self.open.clear();
+            self.show(desk);
+        }
+    }
+
     /// A line from Claude. Gives the `/plan` command that Claude has taken, with what follows it as
     /// its text.
     pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) -> Option<Value> {
@@ -163,10 +193,14 @@ impl Asked {
         self.show(desk);
     }
 
+    fn has(&self, request_id: &str) -> bool {
+        self.open.iter().any(|open| open.request == request_id)
+    }
+
     /// Claude asks whether a tool may run.
     pub(super) fn tool(&mut self, desk: &mut Desk, request_id: &str, request: &Value) {
-        // A keeper that takes over is told of it twice.
-        if self.open.iter().any(|open| open.request == request_id) {
+        // Said again to a new keeper that read it already.
+        if self.has(request_id) {
             return;
         }
         let tool = request["tool_name"].as_str().unwrap_or_default();
@@ -211,6 +245,9 @@ impl Asked {
 
     /// An MCP server asks for a form.
     pub(super) fn form(&mut self, desk: &mut Desk, request_id: &str, request: &Value) {
+        if self.has(request_id) {
+            return;
+        }
         let card = Asks::Card(forms::form(request_id, request));
         self.opens(desk, request_id, &Value::Null, card);
     }

@@ -1598,6 +1598,9 @@ than the topic's now is not drawn, but an open card.
   the call's row has `failed`, whatever it says, or a `decision` row has that `call`: the first covers
   an answer nobody here knows of. With no row of the call held, a closed one does not show while there
   are older rows to load, and else goes as a piece whose row never comes.
+- **An approval's message** may have `always`, `{says, data}`: `data` pressed allows the call and saves
+  the rules `says` tells of, so an app that offers it shows `says` with it. With `deny_words`, the press
+  of its Deny takes the owner's words as `value`, as a plan's Reject does. An older app shows neither.
 - **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
   `{call?, allowed, by}`, `by` `owner`, `rule`, or a word to say nothing of. What the call was given is
   on its own row. Claude Code's and omp's have them; a call a rule allowed with no dialog has none. Of

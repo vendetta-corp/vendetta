@@ -8,7 +8,7 @@ use vendetta_harness::native::Delivery;
 
 const MESSAGE: &str = "2b6cf5a6c0e447d4982e1d7e64ad2116";
 const UUID: &str = "2b6cf5a6-c0e4-47d4-982e-1d7e64ad2116";
-const ASKS: &str = r#"{"type":"control_request","request_id":"279a1c1b-c7d5-4b3b-bb99-02e50447440c","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"touch made.txt && echo hi","description":"Make"},"description":"Make","permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}],"tool_use_id":"toolu_52ce9e9c07174ecfb0de"}}"#;
+const ASKS: &str = r#"{"type":"control_request","request_id":"279a1c1b-c7d5-4b3b-bb99-02e50447440c","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"touch made.txt && echo hi","description":"Make"},"description":"Make","permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch made.txt && echo hi"}],"behavior":"allow","destination":"localSettings"},{"type":"setMode","mode":"acceptEdits","destination":"session"}],"tool_use_id":"toolu_52ce9e9c07174ecfb0de"}}"#;
 
 /// A keeper whose Claude answered the first request, and nothing on its way.
 fn keeper() -> (Keeper, tempfile::TempDir) {
@@ -153,7 +153,7 @@ fn what_it_cannot_take_is_refused_in_a_sentence() {
     }
     let (mut keeper, _folder) = keeper();
     for command in [
-        json!({"op": "answer"}),
+        json!({"op": "alone"}),
         json!({"op": "interrupt", "held": true}),
     ] {
         let said = answered(ask(&mut keeper, command)).unwrap();
@@ -220,27 +220,334 @@ fn a_prompt_claude_takes_back_is_shown_no_more() {
     assert!(keeper.desk.out.is_empty());
 }
 
+const QUESTION: &str = r#"{"type":"control_request","request_id":"0b1a8949-34d0-4ad2-84dc-b5a26c5d6c93","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","display_name":"AskUserQuestion","input":{"questions":[{"question":"Which?","header":"H","options":[{"label":"A","description":"a"},{"label":"B","description":"b"}],"multiSelect":false},{"question":"Which more?","header":"M","options":[{"label":"C","description":"c"},{"label":"D","description":"d"}],"multiSelect":true}]},"tool_use_id":"toolu_e8a517fad4734049aa90","requires_user_interaction":true}}"#;
+const PLAN: &str = r##"{"type":"control_request","request_id":"34747494-e6d4-4844-a013-cbf55b6e9616","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","display_name":"ExitPlanMode","input":{"plan":"# the plan","planFilePath":"/p/plans/hello.md","allowedPrompts":[{"tool":"Bash","prompt":"run tests"}]},"tool_use_id":"toolu_7949058cab7f4f02b1a4","auto_mode_offered":true,"requires_user_interaction":true}}"##;
+
+fn snapshot(keeper: &Keeper) -> &Snapshot {
+    keeper.desk.host.snapshot.as_ref().unwrap()
+}
+
+/// What Claude was answered last.
+fn replied(keeper: &mut Keeper) -> Value {
+    keeper.desk.out.pop().unwrap()["response"]["response"].take()
+}
+
+fn asks(keeper: &mut Keeper, request: Value) {
+    keeper.heard(&json!({"type": "control_request",
+        "request_id": "fa6fc72b-14a5-41c9-b4dc-867e349eefcc", "request": request}));
+}
+
+fn form(keeper: &mut Keeper, properties: Value, required: Value) {
+    asks(
+        keeper,
+        json!({"subtype": "elicitation", "mcp_server_name": "el", "message": "It asks",
+        "mode": "form", "requested_schema":
+            {"type": "object", "properties": properties, "required": required}}),
+    );
+}
+
+/// The owner's answers to the card, item by item: a pick, or words of their own.
+fn gives(keeper: &mut Keeper, answers: &[Value]) -> String {
+    let id = snapshot(keeper).question.as_ref().unwrap().id.clone();
+    let answers: Vec<_> = answers
+        .iter()
+        .enumerate()
+        .map(|(at, given)| match given {
+            Value::Array(picked) => json!({"id": at.to_string(), "selected_options": picked}),
+            own => json!({"id": at.to_string(), "selected_options": [], "custom_input": own}),
+        })
+        .collect();
+    let command = json!({"op": "answer", "question_id": id, "answers": answers, "cancel": false});
+    answered(ask(keeper, command)).unwrap()
+}
+
 #[test]
-fn no_turn_waits_for_what_nobody_can_answer() {
+fn questions_are_answered_with_picks_words_and_a_note() {
     let (mut keeper, _folder) = keeper();
+    runs(&mut keeper, "running");
+    hears(&mut keeper, QUESTION);
+    assert_eq!(state(&keeper), State::Input);
+    assert!(snapshot(&keeper).question_call.is_some() && keeper.desk.out.is_empty());
+    let id = "0b1a894934d04ad284dcb5a26c5d6c93";
+    let command = json!({"op": "answer", "question_id": id, "cancel": false, "answers": [
+        {"id": "1", "selected_options": ["C", "D"], "custom_input": "and E"},
+        {"id": "0", "selected_options": ["B"], "note": "my note"}]});
+    let said = answered(ask(&mut keeper, command.clone())).unwrap();
+    assert!(said.contains("\"ok\":true"), "{said}");
+    let answer = replied(&mut keeper);
+    assert_eq!(answer["behavior"], "allow");
+    let input = &answer["updatedInput"];
+    assert_eq!(
+        input["answers"],
+        json!({"Which?": "B", "Which more?": "C, D, and E"})
+    );
+    assert_eq!(
+        input["annotations"],
+        json!({"Which?": {"notes": "my note"}})
+    );
+    assert_eq!(input["questions"][0]["header"], "H");
+    assert_eq!(state(&keeper), State::Running);
+    // Answered once.
+    let said = answered(ask(&mut keeper, command)).unwrap();
+    assert!(said.contains("no longer open") && keeper.desk.out.is_empty());
+}
+
+#[test]
+fn a_question_dismissed_ends_the_turn_and_one_taken_back_is_gone() {
+    let (mut keeper, _folder) = keeper();
+    hears(&mut keeper, QUESTION);
+    let id = snapshot(&keeper).question.as_ref().unwrap().id.clone();
+    let cancel = json!({"op": "answer", "question_id": id, "answers": [], "cancel": true});
+    answered(ask(&mut keeper, cancel)).unwrap();
+    let answer = replied(&mut keeper);
+    assert!(answer["behavior"] == "deny" && answer["interrupt"] == true);
+    hears(&mut keeper, QUESTION);
+    hears(
+        &mut keeper,
+        r#"{"type":"control_cancel_request","request_id":"0b1a8949-34d0-4ad2-84dc-b5a26c5d6c93"}"#,
+    );
+    assert!(snapshot(&keeper).question.is_none() && keeper.desk.out.is_empty());
+}
+
+#[test]
+fn a_plan_is_shown_whole_and_approved_without_what_its_card_leaves_out() {
+    let (mut keeper, _folder) = keeper();
+    let id = "34747494e6d44844a013cbf55b6e9616";
+    hears(&mut keeper, PLAN);
+    assert_eq!(
+        snapshot(&keeper).approvals[0].plan.as_deref(),
+        Some("# the plan")
+    );
+    answered(ask(
+        &mut keeper,
+        json!({"op": "approve", "approval_id": id, "allow": true}),
+    ));
+    let answer = replied(&mut keeper);
+    assert_eq!(
+        answer["updatedInput"],
+        json!({"plan": "# the plan", "planFilePath": "/p/plans/hello.md"})
+    );
+    hears(&mut keeper, PLAN);
+    let words = json!({"op": "approve", "approval_id": id, "allow": false, "words": "Smaller"});
+    answered(ask(&mut keeper, words));
+    let answer = replied(&mut keeper);
+    assert_eq!(answer["behavior"], "deny");
+    assert!(answer["message"].as_str().unwrap().ends_with("\n\nSmaller"));
+}
+
+#[test]
+fn always_allow_saves_only_the_rule_it_tells_of() {
+    let (mut keeper, _folder) = keeper();
+    hears(&mut keeper, ASKS);
+    let shown = snapshot(&keeper).approvals[0].clone();
+    assert_eq!(
+        shown.always.as_deref(),
+        Some(
+            "Bash(touch made.txt && echo hi) in this project, saved in .claude/settings.local.json"
+        )
+    );
+    let always = json!({"op": "approve", "approval_id": shown.id, "allow": true, "always": true});
+    answered(ask(&mut keeper, always));
+    let answer = replied(&mut keeper);
+    assert_eq!(
+        answer["updatedPermissions"],
+        json!([{"type": "addRules", "behavior": "allow", "destination": "localSettings",
+            "rules": [{"toolName": "Bash", "ruleContent": "touch made.txt && echo hi"}]}])
+    );
+    // One that can't be told whole is not offered.
+    for rule in [json!("touch\nmade"), json!("x".repeat(700)), json!(7)] {
+        let mut asked: Value = serde_json::from_str(ASKS).unwrap();
+        asked["request"]["permission_suggestions"][0]["rules"][0]["ruleContent"] = rule;
+        keeper.heard(&asked);
+        assert!(keeper.asks_nothing_for_good());
+        keeper.asks = Default::default();
+    }
+}
+
+impl Keeper {
+    fn asks_nothing_for_good(&self) -> bool {
+        let [shown] = &snapshot(self).approvals[..] else {
+            return false;
+        };
+        shown.always.is_none()
+    }
+}
+
+#[test]
+fn a_subagents_prompt_names_its_task_and_takes_words() {
+    let (mut keeper, _folder) = keeper();
+    keeper.heard(&json!({"type": "system", "subtype": "task_started",
+        "task_id": "a4d0e2d57cb862ae0", "description": "Look around"}));
+    let mut asked: Value = serde_json::from_str(ASKS).unwrap();
+    asked["request"]["agent_id"] = json!("a4d0e2d57cb862ae0");
+    keeper.heard(&asked);
+    let shown = snapshot(&keeper).approvals[0].clone();
+    assert!(shown.agent.as_deref() == Some("Look around") && shown.words);
+    let no = json!({"op": "approve", "approval_id": shown.id, "allow": false, "words": "use y"});
+    answered(ask(&mut keeper, no));
+    let message = replied(&mut keeper)["message"].take();
+    assert!(message.as_str().unwrap().ends_with("They say:\n\nuse y"));
+}
+
+#[test]
+fn a_form_is_filled_in_as_its_fields_take_it() {
+    let (mut keeper, _folder) = keeper();
+    let fields = json!({
+        "a": {"type": "string", "oneOf": [{"const": "x", "title": "Ex"}, {"const": "y", "title": "Why"}]},
+        "mail": {"type": "string", "format": "email", "maxLength": 5},
+        "n": {"type": "integer", "minimum": 1, "maximum": 5},
+        "tags": {"type": "array", "items": {"enum": ["p", "q"]}},
+        "yes": {"type": "boolean", "default": true}});
+    form(&mut keeper, fields, json!(["a", "n"]));
+    assert_eq!(state(&keeper), State::Input);
+    let question = snapshot(&keeper).question.clone().unwrap();
+    assert!(question.questions[0].question.starts_with("It asks\n\na"));
+    assert!(question.questions[4].recommended == Some(0));
+    // A form names no call: the worker lets only the owner answer it.
+    assert!(snapshot(&keeper).question_call.is_none());
+    let empty = json!(["Leave empty"]);
+    let (why, both, yes) = (json!(["Why"]), json!(["p", "q"]), json!(["No"]));
+    // Not what the field takes: it stays open.
+    for (mail, number) in [("toolong", "3"), ("a@b", "9"), ("a@b", "2.5"), ("a@b", "x")] {
+        let given = [
+            why.clone(),
+            json!(mail),
+            json!(number),
+            both.clone(),
+            yes.clone(),
+        ];
+        let said = gives(&mut keeper, &given);
+        assert!(said.contains("invalid_answer"), "{said}");
+        assert!(keeper.desk.out.is_empty() && state(&keeper) == State::Input);
+    }
+    gives(&mut keeper, &[why, empty, json!("3"), both, yes]);
+    assert_eq!(
+        replied(&mut keeper),
+        json!({"action": "accept", "content": {"a": "y", "n": 3, "tags": ["p", "q"], "yes": false}})
+    );
+}
+
+#[test]
+fn a_form_is_accepted_declined_or_only_declined_by_the_owner() {
+    let (mut keeper, _folder) = keeper();
+    for (pick, action) in [("Accept", "accept"), ("Decline", "decline")] {
+        form(&mut keeper, json!({}), Value::Null);
+        gives(&mut keeper, &[json!([pick])]);
+        assert_eq!(replied(&mut keeper)["action"], action);
+    }
+    form(&mut keeper, json!({"o": {"type": "object"}}), Value::Null);
+    let question = snapshot(&keeper).question.clone().unwrap();
+    let [item] = &question.questions[..] else {
+        panic!("one item")
+    };
+    assert!(item.question.contains("can't show this form") && !item.custom);
+    assert_eq!(item.options.len(), 1);
+    gives(&mut keeper, &[json!(["Decline"])]);
+    assert_eq!(replied(&mut keeper)["action"], "decline");
+}
+
+#[test]
+fn a_form_open_as_the_keeper_changes_can_be_declined() {
+    let (mut was, _folder) = keeper();
+    form(&mut was, json!({"name": {"type": "string"}}), Value::Null);
+    let noted = was.noted().to_string();
+    assert!(!noted.contains("It asks"), "{noted}");
+    let (mut keeper, _folder) = next(&was, Default::default(), "requires_action", json!([]));
+    assert_eq!(state(&keeper), State::Input);
+    gives(&mut keeper, &[json!(["Decline"])]);
+    let reply = keeper.desk.out.pop().unwrap();
+    assert_eq!(
+        reply["response"]["request_id"],
+        "fa6fc72b-14a5-41c9-b4dc-867e349eefcc"
+    );
+    // Over by now, it is asked no more.
+    let (keeper, _folder) = next(&was, Default::default(), "idle", json!([]));
+    assert_eq!(state(&keeper), State::Idle);
+}
+
+#[test]
+fn what_cannot_be_shown_is_refused_with_the_reason() {
+    let (mut keeper, _folder) = keeper();
+    let tool = |name: &str, input: Value| json!({"subtype": "can_use_tool", "tool_name": name, "input": input});
+    let odd = json!({"questions": [{"question": "Q?", "kind": "drawing", "options": []}]});
     for (request, says) in [
         (
-            json!({"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {}}),
-            "deny",
+            tool("AskUserQuestion", json!({})),
+            "can't show the owner this question",
+        ),
+        (tool("AskUserQuestion", odd), "drawing"),
+        (
+            tool("ExitPlanMode", json!({})),
+            "can't show the owner this plan",
         ),
         (
-            json!({"subtype": "can_use_tool", "tool_name": "ExitPlanMode", "input": {}}),
-            "deny",
+            tool("ExitPlanMode", json!({"plan": "x".repeat(50_000)})),
+            "over 48 KB",
         ),
-        (json!({"subtype": "elicitation"}), "decline"),
-        (json!({"subtype": "unheard_of"}), "does not answer"),
     ] {
-        keeper
-            .heard(&json!({"type": "control_request", "request_id": "asked", "request": request}));
-        let reply = keeper.desk.out.pop().unwrap();
-        assert_eq!(reply["response"]["request_id"], "asked");
-        assert!(reply.to_string().contains(says), "{reply}");
+        asks(&mut keeper, request);
+        let answer = replied(&mut keeper);
+        assert_eq!(answer["behavior"], "deny");
+        assert!(
+            answer["message"].as_str().unwrap().contains(says),
+            "{answer}"
+        );
         assert_eq!(state(&keeper), State::Idle);
+    }
+    asks(&mut keeper, json!({"subtype": "unheard_of"}));
+    let reply = keeper.desk.out.pop().unwrap().to_string();
+    assert!(reply.contains("does not answer"), "{reply}");
+}
+
+/// Claude's answer to the mode asked for last.
+fn takes_mode(keeper: &mut Keeper, asked: &Value, subtype: &str) {
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": subtype,
+        "request_id": asked["request_id"], "response": {"mode": asked["request"]["mode"]}}}),
+    );
+}
+
+#[test]
+fn plan_mode_comes_before_the_message_it_is_for() {
+    let (mut keeper, _folder) = keeper();
+    keeper.heard(&json!({"type": "system", "subtype": "init", "permissionMode": "acceptEdits"}));
+    let worker = submit(&mut keeper, "/plan the shop");
+    let asked = keeper.desk.out.pop().unwrap();
+    assert_eq!(
+        asked["request"],
+        json!({"subtype": "set_permission_mode", "mode": "plan"})
+    );
+    assert!(keeper.desk.out.is_empty());
+    takes_mode(&mut keeper, &asked, "success");
+    assert_eq!(snapshot(&keeper).permission_mode.as_deref(), Some("plan"));
+    let message = keeper.desk.out.pop().unwrap();
+    assert_eq!(message["message"]["content"], "the shop");
+    lifecycle(&mut keeper, "queued");
+    assert!(answered(worker).unwrap().contains("\"ok\":true"));
+    // The same one again changes nothing.
+    answered(submit(&mut keeper, "/plan the shop")).unwrap();
+    assert!(keeper.desk.out.is_empty());
+    let off = json!({"op": "submit", "id": "a".repeat(32), "text": "/plan off"});
+    let worker = ask(&mut keeper, off);
+    let asked = keeper.desk.out.pop().unwrap();
+    assert_eq!(asked["request"]["mode"], "acceptEdits");
+    takes_mode(&mut keeper, &asked, "success");
+    assert!(answered(worker).unwrap().contains("\"ok\":true"));
+    assert!(keeper.desk.out.is_empty());
+}
+
+#[test]
+fn a_message_stays_out_when_plan_mode_did_not_come_in_time() {
+    for late in [true, false] {
+        let (mut keeper, _folder) = keeper();
+        let worker = submit(&mut keeper, "/plan the shop");
+        let asked = keeper.desk.out.pop().unwrap();
+        if late {
+            keeper.desk.host.expire();
+        }
+        takes_mode(&mut keeper, &asked, if late { "success" } else { "error" });
+        assert!(keeper.desk.out.is_empty());
+        assert!(answered(worker).unwrap().contains("\"ok\":false"));
     }
 }
 
@@ -438,4 +745,98 @@ fn a_message_of_an_earlier_process_is_not_given_again() {
     let worker = submit(&mut keeper, "hello");
     assert!(keeper.desk.out.is_empty());
     assert!(answered(worker).unwrap().contains("\"read\""));
+}
+
+/// The keeper after `was`, which ended with nothing said: Claude answered it with `state` and `open`.
+fn next(
+    was: &Keeper,
+    before: HashSet<u128>,
+    state: &str,
+    open: Value,
+) -> (Keeper, tempfile::TempDir) {
+    let folder = tempfile::tempdir().unwrap();
+    let was_of = &was.desk.host.identity;
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: was_of.pid,
+        process_start: was_of.process_start.clone(),
+        session_id: was_of.session_id.clone(),
+    };
+    let host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    let mut keeper = Keeper::over(host, before, &was.noted()).unwrap();
+    let id = keeper.desk.out[0]["request_id"].clone();
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": id, "pending_permission_requests": open,
+        "response": {"claude_code_version": "2.1.358", "commands": [], "session_state": state}}}),
+    );
+    keeper.desk.out.clear();
+    (keeper, folder)
+}
+
+#[test]
+fn the_next_keeper_shows_an_open_prompt_again_and_answers_it() {
+    let (mut was, _folder) = keeper();
+    runs(&mut was, "running");
+    hears(&mut was, ASKS);
+    let asks: Value = serde_json::from_str(ASKS).unwrap();
+    let (mut keeper, _folder) = next(&was, Default::default(), "requires_action", json!([asks]));
+    assert_eq!(state(&keeper), State::Approval);
+    let approval = |keeper: &Keeper| {
+        let snapshot = keeper.desk.host.snapshot.as_ref().unwrap();
+        let [open] = &snapshot.approvals[..] else {
+            panic!("one prompt")
+        };
+        open.id.clone()
+    };
+    assert_eq!(approval(&keeper), approval(&was));
+    // Said twice, it is one.
+    keeper.heard(&asks);
+    let id = approval(&keeper);
+    let _worker = ask(
+        &mut keeper,
+        json!({"op": "approve", "approval_id": id, "allow": true}),
+    );
+    let [answer] = &keeper.desk.out[..] else {
+        panic!("one answer")
+    };
+    assert_eq!(answer["response"]["request_id"], asks["request_id"]);
+    assert_eq!(state(&keeper), State::Running);
+}
+
+#[test]
+fn the_next_keeper_knows_what_became_of_a_message() {
+    let fate = |keeper: &mut Keeper| {
+        let again = submit(keeper, "hello");
+        (answered(again), keeper.desk.out.len())
+    };
+    let given = |sure: bool| {
+        let (mut was, folder) = keeper();
+        runs(&mut was, "running");
+        let worker = submit(&mut was, "hello");
+        if sure {
+            lifecycle(&mut was, "queued");
+        }
+        drop((worker, folder));
+        was
+    };
+    // It has it, and has not read it.
+    let (mut keeper, _folder) = next(&given(true), Default::default(), "running", json!([]));
+    let (said, sent) = fate(&mut keeper);
+    assert!(said.unwrap().contains("waiting") && sent == 0);
+    lifecycle(&mut keeper, "started");
+    assert!(fate(&mut keeper).0.unwrap().contains("read"));
+    // At rest, it read it.
+    let (mut keeper, _folder) = next(&given(true), Default::default(), "idle", json!([]));
+    assert!(fate(&mut keeper).0.unwrap().contains("read"));
+    // Claude never said it has it: given again, under the same id.
+    let (mut keeper, _folder) = next(&given(false), Default::default(), "running", json!([]));
+    let (said, sent) = fate(&mut keeper);
+    assert!(said.is_none() && sent == 1);
+    assert_eq!(keeper.desk.out[0]["uuid"], UUID);
+    // Unless its transcript has it.
+    let before = HashSet::from([u128::from_str_radix(MESSAGE, 16).unwrap()]);
+    let (mut keeper, _folder) = next(&given(false), before, "running", json!([]));
+    let (said, sent) = fate(&mut keeper);
+    assert!(said.unwrap().contains("read") && sent == 0);
 }
