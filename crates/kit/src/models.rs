@@ -755,6 +755,8 @@ impl Message {
                 name: origin.name.filter(|name| !name.trim().is_empty()),
                 topic: origin.topic.filter(|topic| !topic.is_empty()),
                 via: origin.via,
+                computer: None,
+                target: None,
             });
             shown.delivery = None;
             shown.receipt = None;
@@ -775,12 +777,14 @@ impl Message {
                 wire::OriginKind::Process | wire::OriginKind::Plugin
             )
         {
-            // A root-chat alert or timer names what sounded it; no chat to open.
+            // A root-chat alert or timer names what sounded it, its computer, and what a tap opens.
             shown.origin = Some(wire::Origin {
                 kind: origin.kind,
                 name: origin.name.filter(|name| !name.trim().is_empty()),
                 topic: None,
                 via: None,
+                computer: origin.computer.filter(|name| !name.trim().is_empty()),
+                target: origin.target.filter(|t| !t.kind.trim().is_empty()),
             });
         }
         shown
@@ -1556,5 +1560,7 @@ pub fn origin(kind: &str, name: Option<String>) -> wire::Origin {
         name,
         topic: None,
         via: None,
+        computer: None,
+        target: None,
     }
 }

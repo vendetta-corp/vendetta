@@ -110,6 +110,16 @@ impl WebChatEngine {
         waiting.iter().map(|message| message.id.clone()).collect()
     }
 
+    /// The Notices screen's waiting decisions, alerts, and bell badge, as JSON.
+    #[wasm_bindgen(js_name = notices)]
+    pub fn notices(&self) -> String {
+        let root = self.chat.state.messages.get("");
+        json(&crate::notices::notices(
+            root.map_or(&[], Vec::as_slice),
+            self.chat.state.root_read,
+        ))
+    }
+
     /// A message's Markdown: its text, or a running turn's responses.
     #[wasm_bindgen(js_name = commandMarkdown)]
     pub fn command_markdown(&self, topic: Option<String>, id: &str) -> String {

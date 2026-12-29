@@ -48,6 +48,14 @@ impl ChatEngine {
         })
     }
 
+    /// The Notices screen's waiting decisions, alerts, and bell badge.
+    pub fn notices(&self) -> crate::notices::KitNotices {
+        self.with(|chat| {
+            let root = chat.state.messages.get("");
+            crate::notices::notices(root.map_or(&[], Vec::as_slice), chat.state.root_read)
+        })
+    }
+
     /// A message's agent lines, as its Markdown writes them.
     pub fn command_agent_lines(&self, topic: Option<String>, id: String) -> Vec<AgentLine> {
         self.with(|chat| {
