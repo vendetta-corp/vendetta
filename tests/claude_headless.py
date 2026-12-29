@@ -44,7 +44,7 @@ PROGRAMS = ('vendetta', 'vendetta-harness-claude', 'vendetta-terminal-tmux')
 KEY = 'sk-ant-api03-' + 'x' * 80
 CALLS = {word: {'command': f'echo {word} >> owned-runs.txt', 'description': 'Owned fixture file'}
          for word in ('DECLINE', 'APPROVE', 'ACROSS', 'KILLED')}
-CALLS['BACKGROUND'] = {'command': 'sleep 6', 'description': 'Owned background', 'run_in_background': True}
+CALLS['BACKGROUND'] = {'command': 'until [ -e owned-go ]; do sleep 0.1; done >> owned-go.txt', 'description': 'Owned background', 'run_in_background': True}
 HOLD = threading.Event()
 ASKED = []
 
@@ -206,7 +206,8 @@ def main():
             def approve(word, allow):
                 wait(lambda: agent('approval'), now)
                 [open_] = rpc.call('read_agent_approval', {'id': agent()['id']})['approvals']
-                assert open_['tool'] == 'Bash' and open_['full'] == CALLS[word] and open_['whole'] is True, open_
+                full = {name: 'true' if value is True else value for name, value in CALLS[word].items()}
+                assert open_['tool'] == 'Bash' and open_['full'] == full and open_['whole'] is True, open_
                 refused = owned_worker.call_without_terminal(
                     env, 'answer_agent_approval', {'approval_id': open_['id'], 'allow': True},
                     process_key=agent()['process_key']).get('error') or ''
@@ -365,7 +366,7 @@ def main():
                 # In the queue for it before the keeper goes, so that no next one is first.
                 queue = threading.Thread(target=fcntl.flock, args=(lock, fcntl.LOCK_EX), daemon=True)
                 queue.start()
-                time.sleep(0.2)
+                time.sleep(0.2)  # sleep-ok: nothing shows that a thread waits for a lock
                 os.kill(kept[1], signal.SIGKILL)
                 queue.join(30)
                 assert not queue.is_alive(), 'The keeper kept the lock'
@@ -394,6 +395,7 @@ def main():
             resumed('running')
             waits = rpc.call('send_message', {'id': agent()['id'], 'text': 'WORD QUEUED'})
             assert waits.get('submitted') is True, waits
+            wait(lambda: any(json.loads(path.read_text())['unread'] for path in keep.glob('*.json')), now)
             os.kill(kept[0], signal.SIGKILL)
             wait(lambda: any('in the middle of its turn' in note for note in notes()), notes)
             assert notes()[-1].endswith('What waited for it goes with your next message.'), notes()
@@ -432,9 +434,13 @@ def main():
                 return rpc.call('idle_agent_status', {'id': agent()['id']})
 
             send('BACKGROUND')
+            wait(lambda: agent('approval'), now)
+            approve('BACKGROUND', True)
             answered('BACKGROUND')
             wait(lambda: agent('idle'), now)
-            assert idle_status()['eligible'] is False and 'goes on' in idle_status()['reason'], idle_status()
+            wait(lambda: 'goes on' in idle_status()['reason'], idle_status)
+            assert idle_status()['eligible'] is False, idle_status()
+            (project / 'owned-go').touch()
             wait(lambda: idle_status()['eligible'], lambda: f'{idle_status()}\n{now()}')
             ended = rpc.call('close_idle_agent', {'id': agent()['id'], 'activity_key': idle_status()['activity_key']})
             assert ended.get('terminated') is True, ended

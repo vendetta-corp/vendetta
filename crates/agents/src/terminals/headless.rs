@@ -162,7 +162,7 @@ fn adopt(kept: &Kept) -> Result<()> {
 
 /// Says in the chat of `kept`, which ended, what of its work went with it. One that Vendetta ended
 /// was meant to.
-fn tell_lost(kept: &Kept) {
+pub(crate) fn tell_lost(kept: &Kept) {
     let boot = vendetta_protocol_rt::process::boot_id();
     let (id, pid, start) = (&*kept.provider, kept.pid, &*kept.start);
     let process = vendetta_protocol::process_key(boot, id, pid, start);
@@ -182,12 +182,21 @@ fn tell_lost(kept: &Kept) {
         (_, true) => "Claude ended in the middle of its turn.",
         _ => return,
     };
-    let waits = match kept.unread.is_empty() {
+    let waits = match kept.unread.is_empty() && !waits_here(kept) {
         false => " What waited for it goes with your next message.",
         true => "",
     };
     let chat = vendetta_protocol::conversation_key(boot, id, pid, start, &kept.session);
     crate::agents::annotations::worker_note(&chat, &format!("{lost}{waits}"));
+}
+
+/// Whether a message for the chat of `kept` was taken and not given to it yet.
+fn waits_here(kept: &Kept) -> bool {
+    let waiting = message_log::inbox::unsettled().unwrap_or_default();
+    waiting.iter().any(|message| {
+        message.state == vendetta_message_log::State::Waiting
+            && (&message.harness, &message.session) == (&kept.provider, &kept.session)
+    })
 }
 
 /// The program that keeps what `command` starts, where one may run.
