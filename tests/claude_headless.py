@@ -437,9 +437,8 @@ def main():
             wait(lambda: agent('approval'), now)
             approve('BACKGROUND', True)
             answered('BACKGROUND')
-            wait(lambda: agent('idle'), now)
-            wait(lambda: 'goes on' in idle_status()['reason'], idle_status)
-            assert idle_status()['eligible'] is False, idle_status()
+            wait(lambda: (agent() or {}).get('background', {}).get('jobs') == 1, now)
+            assert agent()['state'] == 'running' and idle_status()['eligible'] is False, (agent(), idle_status())
             stays = rpc.call('restart_agent', {'id': agent()['id']}, timeout=90)
             assert stays.get('rejected') is True and 'background' in stays['reason'], stays
             (project / 'owned-go').touch()

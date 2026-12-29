@@ -106,21 +106,22 @@ pub(super) struct HeaderEffort {
     cap: Option<String>,
 }
 impl HeaderEffort {
-    /// Of a Claude without a terminal, by the name it shows for the model.
-    pub(super) fn named(model: String, level: Option<String>) -> Self {
-        Self {
+    /// Of a Claude without a terminal, by the name it shows for the model: `level` is `None` when
+    /// the effort is not known yet, `Some(None)` when Claude names none (the model's default), or
+    /// `Some(Some(level))`.
+    pub(super) fn named(model: String, level: Option<Option<String>>) -> Option<Self> {
+        let (unknown, level) = match level {
+            None => (true, None),
+            Some(level) => (false, level.filter(|l| EFFORTS.contains(&l.as_str()))),
+        };
+        let effort = Self {
             model,
-            unknown: level.is_none(),
+            unknown,
             level,
             wanted: None,
             cap: None,
-        }
-    }
-    pub(super) fn is_of(&self, model: &str) -> bool {
-        self.model == model
-    }
-    pub(super) fn at(&self, level: Option<String>) -> Self {
-        Self::named(self.model.clone(), level)
+        };
+        effort.valid().then_some(effort)
     }
     fn valid(&self) -> bool {
         !self.model.is_empty()

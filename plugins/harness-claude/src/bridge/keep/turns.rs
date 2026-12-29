@@ -1,13 +1,12 @@
 //! Turns and messages: what is given to a headless Claude, under which id, and what became of it.
 
 use super::super::MAX_FATES;
-use super::super::wire::{HeaderEffort, Settlement, transcript};
+use super::super::wire::{Settlement, transcript};
 use super::{Desk, answer};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 use vendetta_harness::native::{Delivery, ModelSwitch, StoredRow};
-use vendetta_harness::usage::model_name;
 use vendetta_harness::wire::{MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name};
 use vendetta_harness_claude::{Switch, only_in_terminal, switch_said};
 use vendetta_protocol::prompt_lines::plan_command;
@@ -235,7 +234,7 @@ impl Turns {
         desk.host.commands = Some(shown.take(MAX_COMMANDS).collect());
     }
 
-    pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) {
+    pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) -> Option<Switch> {
         let mut asked = self.asked.iter();
         if let Some(at) = asked.position(|asked| answer(line, Some(&asked.request)).is_some()) {
             let asked = self.asked.remove(at);
@@ -250,7 +249,7 @@ impl Turns {
                 let id = plain(uuid);
                 if self.fate(&id).is_none() {
                     self.earlier.extend(u128::from_str_radix(&id, 16));
-                    return;
+                    return None;
                 }
                 let rows = &mut desk.host.rows;
                 if !rows.iter().any(|row| row.id == id) {
@@ -273,11 +272,12 @@ impl Turns {
             "result" => {
                 self.in_turn = false;
                 if self.now.is_some() && line["num_turns"] == 0 {
-                    self.answered(desk, line["result"].as_str().unwrap_or_default());
+                    return self.answered(desk, line["result"].as_str().unwrap_or_default());
                 }
             }
             _ => {}
         }
+        None
     }
 
     fn system(&mut self, desk: &mut Desk, line: &Value) {
@@ -295,17 +295,7 @@ impl Turns {
                 }
             }
             // Each turn begins with it.
-            "init" => {
-                (self.in_turn, self.joined) = (true, false);
-                if let Some(model) = line["model"].as_str() {
-                    let model = model_name(model);
-                    let known = desk.snapshot().effort.take();
-                    let same = known.filter(|known| known.is_of(&model));
-                    desk.snapshot().effort =
-                        Some(same.unwrap_or_else(|| HeaderEffort::named(model, None)));
-                    desk.host.note_header();
-                }
-            }
+            "init" => (self.in_turn, self.joined) = (true, false),
             "status" => compacting(desk, line["status"] == "compacting"),
             "commands_changed" => self.takes(desk, &line["commands"]),
             "session_title_changed" => {
@@ -325,25 +315,15 @@ impl Turns {
     }
 
     /// What the command under way answered, which no turn of the model's did.
-    fn answered(&mut self, desk: &mut Desk, said: &str) {
-        let known = desk.snapshot().effort.take();
-        let header = match (switch_said(said), &known) {
-            (Some(Switch::Model(name)), _) => Some(HeaderEffort::named(name, None)),
-            (Some(Switch::Effort(level)), Some(known)) => Some(known.at(level)),
-            _ => None,
-        };
-        let changed = header.is_some();
-        desk.snapshot().effort = header.or(known);
-        if changed {
-            desk.host.note_header();
-        }
+    fn answered(&mut self, desk: &mut Desk, said: &str) -> Option<Switch> {
+        let switched = switch_said(said);
         let slash = self
             .slashes
             .iter()
             .find(|s| Some(&s.id) == self.now.as_ref());
         let sets = slash.and_then(|slash| slash.sets.clone());
         // Claude says it otherwise than any other effort.
-        let kept = sets.is_some() && switch_said(said).is_none() && !said.starts_with("Ultracode ");
+        let kept = sets.is_some() && switched.is_none() && !said.starts_with("Ultracode ");
         if let Some(switch) = &mut desk.snapshot().switch
             && Some(&switch.id) == self.now.as_ref()
         {
@@ -360,6 +340,7 @@ impl Turns {
             let said = Some(said.to_owned());
             desk.host.finish(status, Some(Delivery::Read), said);
         }
+        switched
     }
 
     /// Claude answered what it was `asked` with `line`.

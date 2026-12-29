@@ -589,14 +589,16 @@ pub fn live_limits(usage: &vendetta_harness::native::Usage) -> Vec<Limit> {
             if resets.is_some_and(|resets| resets <= now) {
                 return None;
             }
-            let minutes = match limit.kind.as_str() {
-                "five_hour" => Some(300),
-                "seven_day" => Some(10080),
-                _ => None,
+            let (minutes, scope) = match limit.kind.as_str() {
+                "five_hour" => (Some(300), None),
+                "seven_day" => (Some(10080), None),
+                "seven_day_opus" => (Some(10080), Some("Opus")),
+                "seven_day_sonnet" => (Some(10080), Some("Sonnet")),
+                _ => (None, None),
             };
             Some(Limit {
                 name: minutes.map_or_else(|| limit.kind.replace('_', " "), info::window_name),
-                scope: None,
+                scope: scope.map(str::to_owned),
                 used_percent: limit.used_percent,
                 window_minutes: minutes,
                 resets_at_ms: resets,
@@ -812,6 +814,8 @@ mod live_tests {
             "limits":[
                 {"kind":"five_hour","used_percent":12.5,"resets_at":later,"at_ms":1793556969290_i64},
                 {"kind":"seven_day","used_percent":60.0,"resets_at":"2020-01-01T00:00:00Z","at_ms":null},
+                {"kind":"seven_day_opus","used_percent":25.0,"resets_at":later,"at_ms":null},
+                {"kind":"seven_day_sonnet","used_percent":10.0,"resets_at":later,"at_ms":null},
                 {"kind":"spend_limit","used_percent":101.0,"resets_at":null,"at_ms":null},
             ],
             "cost_usd":null,
@@ -823,6 +827,7 @@ mod live_tests {
             .map(|limit| {
                 (
                     limit.name.as_str(),
+                    limit.scope.as_deref(),
                     limit.used_percent,
                     limit.window_minutes,
                     limit.as_of_ms,
@@ -832,10 +837,12 @@ mod live_tests {
         assert_eq!(
             shown,
             [
-                ("5-hour", 12.5, Some(300), Some(1793556969290)),
-                ("spend limit", 101.0, None, None),
+                ("5-hour", None, 12.5, Some(300), Some(1793556969290)),
+                ("weekly", Some("Opus"), 25.0, Some(10080), None),
+                ("weekly", Some("Sonnet"), 10.0, Some(10080), None),
+                ("spend limit", None, 101.0, None, None),
             ]
         );
-        assert!(limits[0].resets_at_ms.is_some() && limits[1].resets_at_ms.is_none());
+        assert!(limits[0].resets_at_ms.is_some() && limits[3].resets_at_ms.is_none());
     }
 }

@@ -208,6 +208,8 @@ impl Keeper {
                     self.turns.opened(desk, response);
                     if std::mem::take(&mut self.joining) {
                         self.rejoin(line);
+                    } else {
+                        self.work.opened(desk, response);
                     }
                 }
                 Err(why) => self.unfit = Some(why),
@@ -217,7 +219,9 @@ impl Keeper {
         if let Some(command) = self.asks.heard(desk, line) {
             self.turns.planned(desk, &command);
         }
-        self.turns.heard(desk, line);
+        if let Some(switch) = self.turns.heard(desk, line) {
+            self.work.switched(desk, switch);
+        }
         self.work.heard(desk, line);
         self.hooks.heard(desk, line);
         self.live.heard(desk, line);
@@ -263,11 +267,13 @@ impl Keeper {
     /// The state the record tells, from what the parts know.
     fn settle(&mut self) {
         let desk = &mut self.desk;
+        self.work.settle(desk);
         let (running, open) = (desk.running, self.opening.is_some());
         let asks = self.asks.questions();
-        let snapshot = desk.snapshot();
         // One it has and has not begun starts a turn at any moment.
-        snapshot.goes_on = self.work.goes_on() || self.turns.waits();
+        let goes_on = self.work.goes_on(desk) || self.turns.waits();
+        let snapshot = desk.snapshot();
+        snapshot.goes_on = goes_on;
         snapshot.state = if !snapshot.approvals.is_empty() {
             State::Approval
         } else if asks {
@@ -542,7 +548,9 @@ fn keep(
             if !vendetta_protocol_rt::process::suspended(root) {
                 keeper.desk.host.healthy = Some(now);
             }
-            keeper.desk.host.judge_servers(now);
+            if keeper.desk.host.judge_servers(now) {
+                keeper.settle();
+            }
             let rests = held.pipes.rests()
                 && keeper.desk.rests()
                 && keeper.opening.is_none()

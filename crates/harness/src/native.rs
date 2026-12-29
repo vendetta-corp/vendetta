@@ -188,10 +188,12 @@ pub enum Holds {
 
 /// The account's rate-limit windows as Claude's responses reported them, each
 /// as of when its value last changed, and what the session has cost so far.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Usage {
     pub limits: Vec<RateLimit>,
     pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<crate::usage::ContextUse>,
 }
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct RateLimit {
@@ -219,6 +221,10 @@ impl Usage {
             && self
                 .cost_usd
                 .is_none_or(|cost| cost.is_finite() && cost >= 0.0)
+            && self
+                .context
+                .as_ref()
+                .is_none_or(|context| context.window.is_none_or(|window| window > 0))
     }
 }
 /// The model a session's next prompt runs on, as its harness shows it, and the
@@ -232,7 +238,7 @@ impl Running {
     /// Completes what the session's records say, which name no effort between a
     /// switch and the reply after it. A record's own effort stands.
     pub fn complete(self, model: &mut crate::usage::Model) {
-        if model.effort.is_none() && model.name == self.model {
+        if model.effort.is_none() && (model.name == self.model || model.id == self.model) {
             model.effort = self.effort;
         }
     }
@@ -943,6 +949,7 @@ mod tests {
                 at_ms: Some(1),
             }],
             cost_usd,
+            context: None,
         };
         assert!(usage(42.0, Some(0.5)).valid());
         assert!(!usage(f64::NAN, None).valid());
