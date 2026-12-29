@@ -1108,3 +1108,196 @@ fn a_chat_stays_whatever_another_version_says_it_lacks() {
         assert_eq!(topic.lacks.is_some(), known, "{field} {word}");
     }
 }
+
+fn text(reset: bool, blocks: Value) -> Value {
+    json!({"type": "reply_text", "topic": "t1", "reset": reset, "blocks": blocks})
+}
+
+#[test]
+fn a_reply_shows_as_it_is_written_and_nothing_of_it_stays() {
+    let (mut chat, mut book) = (Chat::new(), LogBook::default());
+    let mut snap = snapshot(Some("c"), json!([line(0, 7)]), json!([]));
+    assert!(
+        chat.live_text_frame(TOPIC).is_none(),
+        "the server has not said that it tells any"
+    );
+    snap["features"] = json!({"personal_hub": false, "narration": false, "narration_rewrite": false,
+        "voice_max_seconds": 0, "live_text": true});
+    chat.apply(&snap);
+    assert_eq!(
+        chat.live_text_frame(TOPIC),
+        Some(json!({"type": "live_text", "topic": "t1"}))
+    );
+    read(&mut book, &json!([]));
+    let unread = chat.unread(TOPIC);
+    chat.take_changes();
+    let mut told = |chat: &mut Chat, reset, blocks| {
+        chat.apply(&text(reset, blocks));
+        // The app draws the chats that changed again.
+        let is_told = chat.take_changes().messages.contains_key("t1");
+        chat.draw_logged("t1", &mut book, 1);
+        let drawn = chat.drawn("t1").iter().filter(|m| m.writing);
+        (is_told, drawn.map(|m| m.text.clone()).collect::<Vec<_>>())
+    };
+    let says = |all: &[&str]| {
+        all.iter()
+            .map(|text| (*text).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let hello = json!([{"block": "k.1", "at": 0, "text": "Héll"}]);
+    assert_eq!(told(&mut chat, true, hello), (true, says(&["Héll"])));
+    let more =
+        json!([{"block": "k.1", "at": 5, "text": "o"}, {"block": "k.9", "at": 4, "text": "?"}]);
+    assert_eq!(
+        told(&mut chat, false, more.clone()),
+        (true, says(&["Héllo"]))
+    );
+    assert!(
+        !told(&mut chat, false, json!([])).0,
+        "nothing new draws nothing"
+    );
+    // Told again from a place before, as the server starts over in the middle.
+    let again = json!([{"block": "k.1", "at": 1, "text": "i"}]);
+    assert_eq!(told(&mut chat, false, again).1, says(&["Hi"]));
+    let whole = json!([{"block": "k.1", "at": 2, "text": "", "source": "s1"},
+        {"block": "k.2", "at": 0, "text": "Next"}]);
+    assert_eq!(told(&mut chat, false, whole).1, says(&["Hi", "Next"]));
+    // Starting over leaves what is a row; taken back, that goes too.
+    assert_eq!(told(&mut chat, true, json!([])).1, says(&["Hi"]));
+    let gone = json!([{"block": "k.1", "at": 0, "text": "", "gone": true}]);
+    assert_eq!(told(&mut chat, false, gone).1, says(&[]));
+
+    // It is not saved, copied, or counted.
+    assert_eq!(
+        told(
+            &mut chat,
+            false,
+            json!([{"block": "k.3", "at": 0, "text": "Secret"}])
+        )
+        .1
+        .len(),
+        1
+    );
+    assert!(!chat.save_meta().contains("Secret") && !chat.save_chat("t1").contains("Secret"));
+    assert!(
+        chat.copied().state.written.is_empty() && chat.state.messages.values().all(Vec::is_empty)
+    );
+    assert_eq!(chat.unread(TOPIC), unread);
+    // The link goes; it comes back; the chat is another conversation: nothing of it is left.
+    let ends: [&dyn Fn(&mut Chat); 3] = [
+        &|chat| chat.unlinked(),
+        &|chat| drop(chat.apply(&snap)),
+        &|chat| {
+            let mut topic = snap["topics"][0].clone();
+            topic["log"]["chat"] = json!("another");
+            chat.apply(&event(2, "topic", json!({"topic": topic})));
+        },
+    ];
+    for end in ends {
+        assert_eq!(
+            told(
+                &mut chat,
+                true,
+                json!([{"block": "k.4", "at": 0, "text": "Open"}])
+            )
+            .1
+            .len(),
+            1
+        );
+        end(&mut chat);
+        assert!(chat.take_changes().messages.contains_key("t1"));
+        assert!(chat.state.written.is_empty());
+    }
+}
+
+#[test]
+fn text_that_comes_before_the_chats_rows_or_its_log_is_drawn_with_them() {
+    let hello = json!([{"block": "k.1", "at": 0, "text": "Hel"}]);
+    let more = json!([{"block": "k.1", "at": 3, "text": "lo"}]);
+    // The chat is opened: its text is here before its first page.
+    let (mut chat, mut book) = (Chat::new(), LogBook::default());
+    let snap = snapshot(Some("c"), json!([line(0, 7)]), json!([]));
+    chat.apply(&snap);
+    chat.apply(&text(true, hello.clone()));
+    chat.draw_logged("t1", &mut book, 1);
+    assert!(chat.drawn("t1").iter().all(|m| !m.writing));
+    chat.apply(&text(false, more.clone()));
+    chat.draw_logged("t1", &mut book, 2);
+    read(&mut book, &json!([]));
+    chat.draw_logged("t1", &mut book, 3);
+    assert_eq!(chat.drawn("t1").last().unwrap().text, "Hello");
+
+    // A new chat has no log yet as its first reply begins.
+    let (mut chat, mut book) = (Chat::new(), LogBook::default());
+    chat.apply(&snapshot(None, json!([line(0, 7)]), json!([])));
+    chat.apply(&text(true, hello));
+    chat.draw_logged("t1", &mut book, 1);
+    chat.apply(&event(2, "topic", json!({"topic": snap["topics"][0]})));
+    read(&mut book, &json!([]));
+    chat.apply(&text(false, more));
+    chat.draw_logged("t1", &mut book, 2);
+    assert_eq!(chat.drawn("t1").last().unwrap().text, "Hello");
+
+    // A piece is missing: the name is taken still, by which its row takes the place.
+    let last = json!([{"block": "k.1", "at": 9, "text": "!", "source": "s1"}]);
+    chat.apply(&text(false, last));
+    assert_eq!(chat.state.written["t1"][0].source.as_deref(), Some("s1"));
+}
+
+/// The log's rows are `rows` as of `rev`: `book` hears of it, and asks.
+fn changes(book: &mut LogBook, rev: u64, rows: &[Value]) {
+    book.connected();
+    book.open("w", "c");
+    let at = json!({"epoch": "l", "rev": rev, "seen": rev});
+    let rows = rows.iter().cloned().map(|mut row| {
+        row["rev"] = json!(rev);
+        row
+    });
+    let rows: Vec<Value> = rows.collect();
+    for _ in 0..10 {
+        for ask in book.asks() {
+            let answer = match ask.action {
+                "computers" => json!({"computers": [{"worker": "w", "name": "W", "at": at}]}),
+                "chats" => json!({"chats": []}),
+                "page" | "changes" => json!({"rows": rows, "at": at}),
+                other => panic!("{other}"),
+            };
+            book.answered(&ask.id, &answer.to_string());
+        }
+    }
+}
+
+#[test]
+fn the_fixture_of_a_reply_being_written_draws_as_it_says() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../fixtures/kit/written.json")).unwrap();
+    let (mut chat, mut book) = (Chat::new(), LogBook::default());
+    chat.apply(&snapshot(Some("c"), json!([line(0, 7)]), json!([])));
+    // After the page's, which has `rev` 9.
+    let mut rev = 9;
+    for step in fixture["steps"].as_array().unwrap() {
+        if let Some(rows) = step["rows"].as_array() {
+            if book.stand("w", "c").read {
+                rev += 1;
+                changes(&mut book, rev, rows);
+            } else {
+                read(&mut book, &step["rows"]);
+            }
+        } else if step["unlinked"] == true {
+            chat.unlinked();
+        } else {
+            chat.apply(&step["frame"]);
+        }
+        chat.draw_logged("t1", &mut book, 5_000);
+        let drawn = chat.drawn("t1").iter().map(|m| {
+            let mut drawn = json!({"id": m.id, "text": m.text});
+            if m.writing {
+                drawn["writing"] = json!(true);
+                assert!(!m.may_be_spoken(), "{}", step["what"]);
+            }
+            drawn
+        });
+        let drawn: Vec<Value> = drawn.collect();
+        assert_eq!(json!(drawn), step["draws"], "{}", step["what"]);
+    }
+}
