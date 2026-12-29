@@ -1200,10 +1200,24 @@ fn a_waiting_move_can_be_given_up_leaving_the_agent_running() {
     );
     // Turning idle now does NOT stop or move the agent.
     agent.set("idle", json!([]));
-    thread::sleep(Duration::from_millis(300));
+    wait(
+        || "a lists the agent as idle after give-up".into(),
+        || {
+            let agents = desk.a.call("list_agents", json!({}))["agents"].clone();
+            agents
+                .as_array()?
+                .iter()
+                .find(|e| e["conversation_key"] == key() && e["state"] == "idle")
+                .map(|_| ())
+        },
+    );
     assert!(
         !agent.exited(&desk),
         "agent stays running when idle after give-up"
+    );
+    assert_eq!(
+        desk.stands().home.map(|h| h.state),
+        Some(HomeState::Settled)
     );
 }
 
@@ -1380,7 +1394,17 @@ fn an_unknown_state_agent_waits_for_when_done_until_idle() {
     let agent = LiveCarried::start(&desk, "unknown", json!([]));
     let moved = desk.move_to("b");
     assert_eq!(moved["state"], "waiting", "{moved}");
-    thread::sleep(Duration::from_millis(300));
+    wait(
+        || format!("a reports waiting on unknown agent: {:?}", desk.stands()),
+        || {
+            let s = desk.stands();
+            (s.home
+                .as_ref()
+                .is_some_and(|h| h.state == HomeState::Waiting)
+                && s.waiting == Some(vendetta_protocol::rpc::homes::MoveWaiting::Turn))
+            .then_some(())
+        },
+    );
     assert!(
         !agent.exited(&desk),
         "unknown-state agent must wait under when_done"

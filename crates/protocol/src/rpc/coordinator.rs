@@ -25,9 +25,9 @@ use serde_json::Value;
 /// harnesses a worker can start (`harnesses`). 14: where the chats live that were
 /// moved (`homes`). 15: chats that move (`home_move`). 16: what goes along with one
 /// (`home_about`'s `marks` and `launch`), and the messages that waited for it (`take_waiting`).
-/// 17: running agents move (`waiting` state, `home_ready`, `home_waiting`).
+/// 18: running agents move (`waiting` state, `home_ready`, `home_waiting`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 17;
+pub const LINK_PROTOCOL: u32 = 18;
 /// The oldest link protocol a worker sends its coordinator calls to other
 /// workers over.
 pub const CALLS_PROTOCOL: u32 = 8;
@@ -375,7 +375,7 @@ pub const HARNESSES_PROTOCOL: u32 = 13;
 /// ([`super::homes`]).
 pub const HOMES_PROTOCOL: u32 = 15;
 /// The first by which a chat moves: both computers and the coordinator speak it, or it stays.
-pub const MOVES_PROTOCOL: u32 = 17;
+pub const MOVES_PROTOCOL: u32 = 18;
 
 /// A harness of a worker's, and why no agent of it starts on its host now: the
 /// program is missing, a placement rule denies it, or it is signed out.

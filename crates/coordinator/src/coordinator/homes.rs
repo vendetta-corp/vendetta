@@ -608,15 +608,10 @@ impl Homes {
         self.change(|list| {
             for one in list.iter_mut() {
                 let active = one.state != HomeState::Settled;
-                if active && one.home == id {
+                let leaves = one.past.last().is_some_and(|from| from == id);
+                if (active && one.home == id) || (one.state == HomeState::Waiting && leaves) {
                     give_up(one);
-                } else if one.state == HomeState::Waiting
-                    && one.past.last().is_some_and(|from| from == id)
-                {
-                    give_up(one);
-                } else if one.state == HomeState::Moving
-                    && one.past.last().is_some_and(|from| from == id)
-                {
+                } else if one.state == HomeState::Moving && leaves {
                     continue;
                 }
                 one.past.retain(|past| past != id);
