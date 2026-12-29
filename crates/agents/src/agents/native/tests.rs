@@ -60,6 +60,7 @@ fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat
             question_call: None,
             model_moved: None,
             approval_ms: None,
+            title: None,
         },
         known,
         replaced: false,

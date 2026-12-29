@@ -348,7 +348,7 @@ fn said(
                 command: false,
                 unshown: !shown,
                 given: provider.is_given(value),
-                name: None,
+                name: provider.given_name(value),
             },
             OtherForm::Told(text) => LogSaid::Notice {
                 what: Noted::Told,

@@ -336,14 +336,19 @@ impl Reconciler {
         let without = vendetta_agents::terminals::headless::Headless(&host);
         let terminal: &dyn vendetta_agents::terminals::terminal::Terminal =
             if headless { &without } else { &*host };
-        let receipt = vendetta_agents::agents::launch::declared(
-            terminal,
-            &spec.provider,
-            &declared.cwd,
-            project,
-            choice,
-            session,
-        )
+        let conversation = declared.conversation_key.clone().unwrap_or_else(|| {
+            vendetta_protocol::conversation_key("", spec.provider.as_str(), 0, "", session)
+        });
+        let receipt = resume_headless_workflows(headless, spec, project, &conversation, || {
+            vendetta_agents::agents::launch::declared(
+                terminal,
+                &spec.provider,
+                &declared.cwd,
+                project,
+                choice,
+                session,
+            )
+        })
         .map_err(|error| {
             if error.is::<vendetta_scheduler::DispatchUncertain>() {
                 Failed::Uncertain(error)
@@ -961,4 +966,30 @@ pub(super) fn await_listed(
         );
         thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// Runs a declared agent's resume with its headless workflow instructions (using its
+/// declared manager/member/named role alongside any team memberships).
+fn resume_headless_workflows<T>(
+    headless: bool,
+    spec: &file::Agent,
+    project: &str,
+    conversation: &str,
+    start: impl FnOnce() -> T,
+) -> T {
+    use vendetta_protocol::rpc::workflows::Role;
+    let mut roles = crate::workflows::launch::roles_of(conversation);
+    if spec.manager && !roles.contains(&Role::Manager) {
+        roles.retain(|role| *role != Role::Agent);
+        roles.push(Role::Manager);
+    }
+    if spec.managed_by.is_some() && !roles.contains(&Role::Member) {
+        roles.retain(|role| *role != Role::Agent);
+        roles.push(Role::Member);
+    }
+    let named = spec
+        .role
+        .clone()
+        .or_else(|| crate::workflows::assigned::of(conversation, ""));
+    crate::workflows::launch::with_headless(headless, project, &roles, named.as_deref(), start)
 }

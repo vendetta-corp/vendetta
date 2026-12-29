@@ -36,7 +36,7 @@ fn installation(link: &Path) -> &Path {
 /// Helper `helper` serves harness `id`'s root `root`, started at `start`:
 /// its exact direct child, or of one without a terminal the keeper holding the pipe it reads;
 /// this user's, running that harness's helper program. Descendants and other installed copies are not trusted.
-pub(crate) fn verify_helper(id: &str, helper: u32, root: u32, start: &str) -> Result<()> {
+pub fn verify_helper(id: &str, helper: u32, root: u32, start: &str) -> Result<()> {
     verify_root(id, root, start)?;
     let helper_start = process_start(helper);
     ensure!(!helper_start.is_empty(), "Missing helper lifetime");

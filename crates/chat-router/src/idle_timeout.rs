@@ -262,6 +262,9 @@ impl Router {
         if self.is_master(agent) {
             return Some("excluded: configured Master is protected");
         }
+        if agent.team_working {
+            return Some("excluded: team is working");
+        }
         let Some(topic) = self.state.topics.iter().find(|topic| {
             topic.conversation_key == agent.conversation_key
                 && topic.process_key == agent.process_key

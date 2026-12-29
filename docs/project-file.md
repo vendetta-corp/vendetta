@@ -134,8 +134,8 @@ again.
   them takes its manager's team choices, else its workflows' `[team]`.
 - **`headless`** (`true` or `false`) starts the declared agent headless (without a terminal)
   or regular (in a terminal), overriding its workflows' `[team]` and `[harnesses.PROVIDER] headless`.
-  Refused on managers and on harnesses that cannot run headless. A changed `headless`
-  counts from the agent's next fresh start.
+  Refused on harnesses that cannot run headless. A changed `headless` counts from the
+  agent's next fresh start.
 - **`provider`** or **`cwd`** changed, or the agent removed from the file: the
   running conversation is left running as an ordinary agent, marked superseded, and
   a changed agent starts fresh.

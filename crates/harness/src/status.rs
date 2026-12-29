@@ -96,6 +96,11 @@ pub struct HookRecord {
     /// It runs without a terminal, under a keeper of its harness's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub headless: bool,
+    /// The conversation's display name as its keeper knows it (from `--name` or
+    /// `session_title_changed`), shown while the transcript has no title yet and
+    /// below the owner's own rename.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// A resumed conversation's move to another provider's model. Models are
@@ -357,6 +362,7 @@ mod tests {
             choice_ms: None,
             compacting_ms: None,
             headless: false,
+            title: None,
             turn: None,
             unseen: None,
             model_moved: None,
@@ -401,6 +407,7 @@ mod tests {
             choice_ms: None,
             compacting_ms: None,
             headless: false,
+            title: None,
             auth_failed: None,
             policy_wait: false,
             background_since_ms: None,

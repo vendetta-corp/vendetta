@@ -41,6 +41,15 @@ impl vendetta_agents::agents::above::Above for Areas {
         )
     }
 
+    fn headless_instructions(&self, project: &str, conversation: &str) -> Option<String> {
+        let named = crate::workflows::assigned::of(conversation, "");
+        crate::workflows::launch::text(
+            project,
+            &crate::workflows::launch::roles_of(conversation),
+            named.as_deref(),
+        )
+    }
+
     fn carried(&self, conversation: &str, digest: &str) {
         crate::workflows::launch::carried(conversation, digest);
     }

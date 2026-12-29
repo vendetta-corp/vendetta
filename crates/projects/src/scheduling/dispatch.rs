@@ -1409,15 +1409,16 @@ fn dispatch_target(
     } else {
         let without = vendetta_agents::terminals::headless::Headless(host);
         let terminal: &dyn Terminal = if headless { &without } else { &**host };
+        let args: Vec<&str> = arguments.iter().map(String::as_str).collect();
         terminal.schedule_launch(
             provider,
             &schedule.cwd,
             &schedule.tmux_session,
-            &arguments.iter().map(String::as_str).collect::<Vec<_>>(),
+            &args,
             schedule.session_id.as_deref(),
         )
-    }
-    .map_err(|error| match error.is::<NotYet>() {
+    };
+    let launch = launch.map_err(|error| match error.is::<NotYet>() {
         true => error,
         false => uncertain(error, startup_receipt.clone()),
     })?;
