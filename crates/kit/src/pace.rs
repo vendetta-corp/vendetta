@@ -190,10 +190,7 @@ fn is_incomplete_fence_or_divider(line: &str, fence: u8) -> bool {
         }
     }
     // Potential table divider or setext underline.
-    if is_divider_or_underline(rest) {
-        return true;
-    }
-    false
+    is_divider_or_underline(rest)
 }
 
 /// Scans leading block marks on `line` (quotes `> `, headings `#… `, list markers
@@ -630,13 +627,13 @@ fn tokenize(window: &str, p: usize, initial_fence: u8, finishing: bool) -> Vec<T
         let spans = complete_inline_spans(content);
         let mut effective_end = line_end_no_nl;
         let mut held_back = false;
-        if is_last && !finishing {
-            if let Some(open_rel) = find_open_inline(content, &spans) {
-                if lead_end + open_rel >= p {
-                    effective_end = lead_end + open_rel;
-                    held_back = true;
-                }
-            }
+        if is_last
+            && !finishing
+            && let Some(open_rel) = find_open_inline(content, &spans)
+            && lead_end + open_rel >= p
+        {
+            effective_end = lead_end + open_rel;
+            held_back = true;
         }
         let mut span_idx = 0usize;
         let mut pos = lead_end;
@@ -909,7 +906,7 @@ mod tests {
                     shown = next;
                     last_advance = t;
                 }
-                if chunks_arrived >= 5 && chunks_arrived <= 18 {
+                if (5..=18).contains(&chunks_arrived) {
                     let backlog = held_len - shown;
                     lags_ms.push(backlog as f64 / cps as f64 * 1000.0);
                 }
