@@ -74,6 +74,7 @@ vendetta-instance = { path = "crates/instance" }
 vendetta-library = { path = "crates/library" }
 vendetta-base = { path = "crates/base" }
 vendetta-agents = { path = "crates/agents" }
+vendetta-message-log = { path = "crates/message-log" }
 vendetta-people = { path = "crates/people" }
 vendetta-projects = { path = "crates/projects" }
 vendetta-coordinator = { path = "crates/coordinator" }
@@ -120,7 +121,6 @@ jsonschema = { version = "0.66.1", default-features = false }
 [dev-dependencies]
 vt100.workspace = true
 vendetta-layers-testing = { path = "crates/layers-testing" }
-vendetta-message-log = { path = "crates/message-log" }
 rustix.workspace = true
 # World's in-process sandboxes and coordinator (`docs/dev/instances.md`).
 vendetta-provision = { path = "crates/provision", features = ["test-hooks"] }

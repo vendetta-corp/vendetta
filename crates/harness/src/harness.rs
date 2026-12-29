@@ -77,6 +77,11 @@ pub trait Harness: Send + Sync {
     fn project_files(&self, _project: &ProjectRef) -> Result<Option<ProjectFiles>> {
         unsupported("project_files")
     }
+    /// Puts the files of a conversation fetched from another computer where the harness looks for
+    /// them, and answers its transcript there. Asked again, it does the same.
+    fn place_session(&self, _placed: &SessionPlaced) -> Result<std::path::PathBuf> {
+        unsupported("place_session")
+    }
     /// Whether anybody said anything to the conversation after a time, whoever: false only when
     /// every record since is known to be nobody's words, an error when that can't be told.
     fn said_since(&self, _since: &SaidSince) -> Result<bool> {

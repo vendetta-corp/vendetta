@@ -17,20 +17,30 @@ pub(super) fn listings<'a>(live: &'a Value, history: &'a Value) -> Vec<&'a Value
         .collect()
 }
 
-/// The first of `keys` neither the live agents nor the history has. One they
-/// have whose state reads `unknown` (its process restarted, its status not
-/// yet heard) is known by its conversation all the same.
-pub(super) fn unlisted<'a>(
-    keys: &'a [String],
-    live: &Value,
-    history: &Value,
-) -> Option<&'a String> {
+/// The entry of conversation `key`, else of the one that had `key` as its
+/// process key before its provider named it.
+fn entry_of<'a>(key: &str, listed: &[&'a Value]) -> Option<&'a Value> {
+    let early = |value: &&&Value| {
+        let mut keys = value["early_keys"].as_array().into_iter().flatten();
+        keys.any(|early| early == key)
+    };
+    let named = listed.iter().find(|value| value["conversation_key"] == key);
+    named.or_else(|| listed.iter().find(early)).copied()
+}
+
+/// The conversations `keys` name now; refuses one neither the live agents nor
+/// the history has. One they have whose state reads `unknown` (its process
+/// restarted, its status not yet heard) is known by its conversation all the same.
+pub(super) fn conversations(keys: &[String], live: &Value, history: &Value) -> Result<Vec<String>> {
     let listed = listings(live, history);
-    keys.iter().find(|key| {
-        !listed
-            .iter()
-            .any(|value| value["conversation_key"] == key.as_str())
-    })
+    keys.iter()
+        .map(|key| {
+            entry_of(key, &listed)
+                .and_then(|entry| entry["conversation_key"].as_str())
+                .map(str::to_owned)
+                .with_context(|| format!("Unknown agent conversation {key}"))
+        })
+        .collect()
 }
 
 /// Each conversation as a manager's brief lists it, from `list_agents` and
@@ -43,9 +53,7 @@ pub(super) fn known(
     let known = listings(live, history);
     keys.iter()
         .map(|key| {
-            let found = known
-                .iter()
-                .find(|value| value["conversation_key"] == key.as_str());
+            let found = entry_of(key, &known);
             let text = |name: &str| {
                 found
                     .and_then(|found| found[name].as_str())
@@ -135,6 +143,11 @@ pub(super) fn place(
     value["kept"] = json!(keys.iter().any(|key| kept.contains(key)));
 }
 
+/// The key of each.
+pub(super) fn keys_of(listed: &[vendetta_agents::agents::teams::Listed]) -> Vec<String> {
+    listed.iter().map(|agent| agent.key.clone()).collect()
+}
+
 /// Why several were not told, as one line.
 fn joined_reasons(errors: &[String]) -> Value {
     let errors: Vec<&str> = errors
@@ -186,7 +199,7 @@ impl Control {
     }
 
     /// Each conversation as a manager's brief lists it, from the live agents
-    /// and the history; refuses one Vendetta does not know.
+    /// and the history, by its key now; refuses one Vendetta does not know.
     pub(super) fn listed(
         &mut self,
         keys: &[String],
@@ -198,20 +211,24 @@ impl Control {
                 control.listed_with_fleet("list_history", json!({"limit": 2000}))?,
             ))
         })?;
-        if let Some(unknown) = unlisted(keys, &live, &history) {
-            bail!("Unknown agent conversation {unknown}");
-        }
-        Ok(known(keys, &live, &history))
+        let keys = conversations(keys, &live, &history)?;
+        Ok(known(&keys, &live, &history))
     }
 
-    /// [`Self::check_team_call`] then [`Self::listed`], on one scan.
+    /// [`Self::check_team_call`] then [`Self::listed`], on one scan. The
+    /// caller goes on with the keys it gives.
     pub(super) fn checked_listed(
         &mut self,
         keys: &[String],
     ) -> Result<Vec<vendetta_agents::agents::teams::Listed>> {
         self.one_moment(|control| {
             control.check_team_call(keys)?;
-            control.listed(keys)
+            let listed = control.listed(keys)?;
+            let now = keys_of(&listed);
+            if now != keys {
+                control.check_team_call(&now)?;
+            }
+            Ok(listed)
         })
     }
 
@@ -343,6 +360,8 @@ impl Control {
         let mut everyone = vec![manager.to_owned()];
         everyone.extend(members.iter().cloned());
         let listed = self.checked_listed(&everyone)?;
+        let everyone = keys_of(&listed);
+        let (manager, members) = (everyone[0].as_str(), &everyone[1..]);
         let change =
             vendetta_agents::agents::teams::update(|teams| teams.assign(manager, members))?;
         self.joined(manager, listed, &change, caller)
@@ -608,7 +627,8 @@ impl Control {
         everyone.extend(managers.iter().cloned());
         let mut listed = self.checked_listed(&everyone)?;
         let member = listed.remove(0);
-        let agent = vec![agent.to_owned()];
+        let agent = vec![member.key.clone()];
+        let managers = keys_of(&listed);
         let own_alone = self.own_alone();
         let (added, removed, changes) = vendetta_agents::agents::teams::update(|teams| {
             let had: Vec<String> = teams

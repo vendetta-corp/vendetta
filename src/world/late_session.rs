@@ -134,3 +134,44 @@ fn a_clear_while_the_worker_is_down_leaves_an_early_link_naming_nothing() {
     let agent = listed(&worker, pid).unwrap();
     assert_eq!(agent["process_key_spent"], true, "{agent}");
 }
+
+/// The owner may have the key an agent was listed by before its session: a
+/// team takes it for its conversation, and none that came after a `/clear`.
+#[test]
+fn a_team_takes_the_key_from_before_the_session_for_its_conversation() {
+    let worker = Worker::start("late-team", "");
+    let lead = worker.start_agent(&worker.dir, "lead");
+    let starting = worker.agents_dir().join("starting");
+    std::fs::write(&starting, "").unwrap();
+    let pid = worker.start_unnamed_agent(&worker.dir, "first");
+    early_link(&worker, pid);
+    let key = |pid: u32, field: &str| listed(&worker, pid).unwrap()[field].clone();
+    let early = key(pid, "process_key");
+    std::fs::remove_file(&starting).unwrap();
+    let _agent = worker.agent_at(pid);
+    named(&worker, pid, "first");
+    named(&worker, lead.pid, "lead");
+
+    let (lead, first) = (
+        key(lead.pid, "conversation_key"),
+        key(pid, "conversation_key"),
+    );
+    assert_ne!(early, first);
+    let team = json!({"manager": lead, "members": [early]});
+    let joined = worker.call("assign_agents", team.clone()).unwrap();
+    assert_eq!(joined["members"], json!([first]), "{joined}");
+    let set = json!({"agent": early, "managers": []});
+    let left = worker
+        .as_agent(&worker.owner(), "set_managers", set)
+        .unwrap();
+    assert_eq!((&left["agent"], &left["removed"]), (&first, &json!([lead])));
+    let twice = json!({"manager": lead, "members": [early, first]});
+    let twice = worker.call("assign_agents", twice).unwrap_err();
+    assert!(twice.to_string().contains("named twice"), "{twice:#}");
+
+    goes_on_in(&worker, pid, "second");
+    named(&worker, pid, "second");
+    // The first is in no listing now; the second is never taken for it.
+    let gone = worker.call("assign_agents", team).unwrap_err();
+    assert!(gone.to_string().contains("Unknown agent"), "{gone:#}");
+}

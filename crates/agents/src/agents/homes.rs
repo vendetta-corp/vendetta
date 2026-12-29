@@ -22,7 +22,7 @@ use anyhow::{Result, bail, ensure};
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use vendetta_base::enrollment::worker_id;
@@ -105,7 +105,38 @@ pub(super) fn received(mut homes: Vec<ChatHome>) {
     }
     *awaited() = None;
     sweep_soon();
+    word_came();
     inbox::changed();
+}
+
+vendetta_instance::instance_local! {
+    /// How often the coordinator told where the chats live, for whoever waits for that.
+    static CAME: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+}
+
+fn word_came() {
+    let (times, changed) = &*CAME;
+    *times.lock().unwrap_or_else(|poison| poison.into_inner()) += 1;
+    changed.notify_all();
+}
+
+/// Waits until the coordinator says more than it had `seen` times, at most for `rests`; how often it
+/// did by now.
+pub fn rest(seen: u64, rests: Duration) -> u64 {
+    let (times, changed) = &*CAME;
+    let times = times.lock().unwrap_or_else(|poison| poison.into_inner());
+    let waited = changed.wait_timeout_while(times, rests, |times| *times == seen);
+    *waited.unwrap_or_else(|poison| poison.into_inner()).0
+}
+
+/// The conversations that move here now.
+pub fn coming() -> Vec<ChatHome> {
+    let Some(own) = worker_id() else {
+        return Vec::new();
+    };
+    let homes = known().unwrap_or_default();
+    let coming = homes.iter().filter(|home| moves_here(home, &own));
+    coming.cloned().collect()
 }
 
 /// Keeps `before`'s word that a chat is not here where the coordinator says less: it never forgets a
@@ -263,12 +294,14 @@ pub fn awaits() -> Option<Duration> {
 
 /// How long a message for `key` that came at `at_ms` still waits, whatever its agent does.
 pub fn holds(key: &str, at_ms: i64) -> Option<Duration> {
+    // First: once the word came, what it said is known below.
+    let left = awaits();
+    let since_ms = awaited().as_ref().map(|awaited| awaited.since_ms);
     // It is looked at again as soon as the coordinator says more.
     if unknown() || elsewhere(key).is_some() {
         return Some(WORD);
     }
-    let left = awaits()?;
-    (at_ms < awaited().as_ref()?.since_ms).then_some(left)
+    left.filter(|_| since_ms.is_some_and(|since| at_ms < since))
 }
 
 #[cfg(test)]

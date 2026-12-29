@@ -39,7 +39,7 @@ pub(in crate::control::methods) use agent_ops::idle_activity_key;
 pub(in crate::control::methods) use agent_ops::{AgentProcess, CLOSE_EXIT, idle_state};
 pub(in crate::control::methods) use auth::claimed_origin;
 pub(crate) use auth::{CalledBy, ancestors, decode_image};
-pub(crate) use conversation::inbox::start as start_inbox;
+pub(crate) use conversation::inbox::{forget_moved, save_moved, start as start_inbox};
 pub(in crate::control::methods) use deletion_ops::{
     ArchiveKey, process_gone, replaced_process_exited,
 };
@@ -60,7 +60,7 @@ pub(in crate::control::methods) use scan::{RELAYED_READ, Scans, launch_generatio
 pub(crate) use scan::{agents_launched, invalidate_scans};
 pub(in crate::control::methods) use team_ops::{MAX_TEAM_CALL, conversation_of, pins_view, place};
 #[cfg(test)]
-pub(in crate::control::methods) use team_ops::{known, pinned_conversation, unlisted};
+pub(in crate::control::methods) use team_ops::{conversations, known, pinned_conversation};
 pub(crate) use vendetta_protocol::reach::{changes_nothing, reads_recent_scan};
 
 pub(crate) struct Control {
@@ -535,6 +535,7 @@ mod schedules;
 mod teams;
 pub(crate) use teams::{ListPart, ListReading, list_order_of};
 mod library;
+mod moves;
 mod uploads;
 mod workflows;
 

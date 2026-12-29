@@ -131,7 +131,7 @@ impl Copies<'_> {
     }
 
     /// Every session file in the copy of worker `id`.
-    fn sessions(&self, id: &str) -> Option<Vec<Vec<u8>>> {
+    pub(super) fn sessions(&self, id: &str) -> Option<Vec<Vec<u8>>> {
         let copy = taken(&self.folder().join(id));
         let copy = Copied::open(copy.path(), ROOM).ok()?;
         let mut all = Vec::new();

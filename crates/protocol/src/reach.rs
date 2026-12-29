@@ -123,6 +123,7 @@ pub const OF_THE_OWNER: &[&str] = &[
     "host_stop",
     "host_update",
     "keep_agents",
+    "move_agent",
     "people_add",
     "people_connect",
     "people_master",
@@ -225,6 +226,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "agent_notes",
             "alerts",
             "fleet_resources",
+            "harness_limits",
             "launch_options",
             "list_agents",
             "list_history",
@@ -298,6 +300,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "create_agent",
             "delete_agent",
             "master_feed",
+            "move_agent",
             "plugin_prompt",
             "read_final",
             "run_schedule",
@@ -480,6 +483,7 @@ const TABLE: &[(Reach, &[&str])] = &[
         Here("a sandbox's host or the coordinator asks it over its link"),
         &[
             "agent_known",
+            "chat_stands",
             "claude_push",
             "claude_sync",
             "delete_bound_chats",
@@ -634,6 +638,7 @@ pub fn is_read_method(name: &str) -> bool {
                 | "deletions_list"
                 | "expose_targets"
                 | "fleet_resources"
+                | "harness_limits"
                 | "harness_logo"
                 | "harnesses"
                 | "launch_options"
@@ -791,6 +796,7 @@ mod tests {
             "alert",
             "bind_session_profile",
             "chat_people",
+            "chat_stands",
             "confirm_master_start",
             "focus_agent",
             "focus_sandbox_agent",
@@ -813,6 +819,7 @@ mod tests {
             "create_agent",
             "delete_agent",
             "list_history",
+            "move_agent",
             "mute_agents",
             "plugin_prompt",
             "prompts",

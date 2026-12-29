@@ -459,7 +459,7 @@ const ANY_PLUGIN: &str = "
     agent_info agent_instructions agent_key agent_known agent_location agent_note
     agent_notes agent_order agent_place agent_plan alert alerts annotate_agents
     answer_agent_question app_address assign_agents auto_delete_plan bind_session_profile
-    caller_identity cancel_alert cancel_prompt canvas_color chat_people check_links
+    caller_identity cancel_alert cancel_prompt canvas_color chat_people chat_stands check_links
     check_project_file chooser_focus_master chooser_shown claude_login claude_push
     claude_sync close_agent close_idle_agent command_feed_take command_mode config_reload
     confirm_master_start conversation_unsaved coordinator_status
@@ -468,7 +468,7 @@ const ANY_PLUGIN: &str = "
     deliver_notifications dictation_state disable_schedule edit_prompt enable_schedule
     expose_public expose_report expose_sync expose_targets fleet_resources focus_agent
     focus_sandbox_agent focus_window git_login git_report git_targets harness_call
-    harness_logo harnesses hear_prompt hello hold_alerts host_calls host_list host_options host_reply
+    harness_limits harness_logo harnesses hear_prompt hello hold_alerts host_calls host_list host_options host_reply
     host_take idle_agent_status interrupt_agent jobs kill_agent launch_options lease_fence
     leave_share list_agents list_history list_order list_projects list_releases
     list_sandboxes list_schedules list_tmux_sessions list_workers live live_end live_set
@@ -1502,7 +1502,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 184);
+    assert_eq!(seen.len(), 187);
 }
 
 #[test]
@@ -1658,14 +1658,10 @@ fn an_agent_whose_status_reads_unknown_is_still_known_by_its_conversation() {
     let live = json!({"agents": [{"conversation_key": "restarted", "state": "unknown"}]});
     let history = json!({"entries": [{"conversation_key": "past", "exited": true}]});
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        unlisted(&keys(&["restarted", "past"]), &live, &history),
-        None
-    );
-    assert_eq!(
-        unlisted(&keys(&["restarted", "nowhere"]), &live, &history).map(String::as_str),
-        Some("nowhere")
-    );
+    let both = keys(&["restarted", "past"]);
+    assert_eq!(conversations(&both, &live, &history).unwrap(), both);
+    let unknown = conversations(&keys(&["restarted", "nowhere"]), &live, &history).unwrap_err();
+    assert_eq!(unknown.to_string(), "Unknown agent conversation nowhere");
     let listed = known(&keys(&["restarted"]), &live, &history);
     assert_eq!(listed[0].state, "unknown");
 }

@@ -5,16 +5,18 @@
 //! or prints tokens, credentials, email addresses, or prompts.
 
 mod accounts;
+mod agy;
 mod caches;
 #[cfg(test)]
 mod tests;
 
 pub use accounts::merge_local_caches;
+pub use agy::{Elsewhere, logins as agy_logins};
 
 use crate::format;
 use crate::model::{
-    AccountKey, AccountSource, AgyTier, AgyUsage, CodexUsage, LimitWindow, OmpAccount, SourceState,
-    UsageSnapshot,
+    AccountKey, AccountSource, AgyReading, AgyTier, AgyUsage, CodexUsage, LimitWindow, OmpAccount,
+    SourceState, UsageSnapshot,
 };
 use accounts::{
     AccountReading, add_harness, group_claude_accounts, merge_plan, merge_standalone_omp,
@@ -112,6 +114,11 @@ fn agy_from_limits(limits: Vec<LimitWindow>, harnesses: Vec<String>) -> AgyUsage
             })
             .collect(),
     }
+}
+
+/// The other computer an agent runs on.
+fn computer_of(entry: &Value) -> Option<&str> {
+    entry["worker"].as_str().filter(|name| !name.is_empty())
 }
 
 fn info_cache_key<'a>(conv_key: &'a str, live_id: Option<&'a str>) -> &'a str {
@@ -294,7 +301,8 @@ fn assemble_inner(
         if !matches!(provider, "claude" | "codex" | "omp" | "agy") {
             continue;
         }
-        if provider == "agy" && !agy.tiers.is_empty() {
+        // Another computer's limits are asked of it (`Elsewhere`).
+        if provider == "agy" && (!agy.tiers.is_empty() || computer_of(entry).is_some()) {
             continue;
         }
         let person = entry["person"]
@@ -325,6 +333,7 @@ fn assemble_inner(
     let mut claude_readings: Vec<AccountReading> = Vec::new();
     let mut codex = CodexUsage::default();
     let mut agy_fallback_limits: Vec<LimitWindow> = Vec::new();
+    let mut agy_elsewhere: Vec<AgyReading> = Vec::new();
     let mut omp_accounts: Vec<OmpAccount> = Vec::new();
     let mut host_omp_claude_source: Option<AccountSource> = None;
 
@@ -410,6 +419,14 @@ fn assemble_inner(
                 &mut codex.harnesses,
                 if provider == "omp" { "omp" } else { "Codex" },
             );
+        } else if is_agy && let Some(computer) = computer_of(entry) {
+            if !limits.is_empty() {
+                agy_elsewhere.push(AgyReading {
+                    computer: computer.to_owned(),
+                    harness: "omp".to_owned(),
+                    limits,
+                });
+            }
         } else if is_agy && (!limits.is_empty() || plan.is_some()) {
             add_harness(
                 &mut agy.harnesses,
@@ -449,6 +466,8 @@ fn assemble_inner(
             as_of_ms: now_ms,
             claude_accounts,
             agy,
+            computer: String::new(),
+            agy_elsewhere,
             codex,
             omp_accounts,
         },

@@ -876,6 +876,12 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// Where a file of conversation `id` that [`Self::session_files`] named so on another computer
+    /// goes on this one, whose first session root is `root`; none for a name that is not its own.
+    fn session_place(&self, _root: &Path, _name: &Path, _id: &str) -> Option<PathBuf> {
+        None
+    }
+
     /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes
     /// only when all its later records are: one that may not be is not.
     fn quiet(&self, _value: &Value) -> bool {

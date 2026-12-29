@@ -35,10 +35,14 @@ use vendetta_protocol::{
 };
 use vendetta_protocol_rt::deadline;
 
+/// The listing asked of the owner's own computers alone, no host one of them made.
+pub const HARNESS_LIMITS: &str = "harness_limits";
+
 /// The listings a worker may ask the fleet's of, beside those the coordinator
 /// has copies of (`Joined::others`). Of `list_history` these are the
 /// conversations named by key.
 pub(crate) const LISTINGS: &[&str] = &[
+    HARNESS_LIMITS,
     "list_agents",
     "list_history",
     "list_sandboxes",
@@ -314,6 +318,9 @@ impl Router {
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         let mut others = self.others(caller);
         others.retain(|(id, _, _)| self.registry.current(id).is_ok());
+        if method == HARNESS_LIMITS {
+            others.retain(|(id, _, _)| self.registry.is_owner_worker(id));
+        }
         let within = match method.as_str() {
             SECRET_REQUESTS => cards_time(),
             _ => LISTING_TIME * 2,
