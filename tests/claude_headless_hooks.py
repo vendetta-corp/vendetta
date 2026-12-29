@@ -276,28 +276,24 @@ def main():
             wait(lambda: idle()['eligible'], idle)
             print('PASS headless manager is never ended for idleness while its team works', flush=True)
 
-            # 7. Promoting a running headless agent to manager delivers the new >20,000-char
-            #    workflow text whole via UserPromptSubmit on the next prompt, and not again after.
-            assigned = rpc.call(
-                'assign_agents',
-                {'manager': sub_h['id'], 'members': [sub_r['id']]},
-            )
-            assert assigned, assigned
+            # 7. Promoting a running headless agent to manager gives it the new >20,000-char
+            #    workflow text whole, once, with its next prompt (the brief on its team).
             SEEN.clear()
             LAST_TURN.clear()
-            got = rpc.call('send_message', {'id': sub_h['id'], 'text': 'WORD CHECK_UPDATED_WF'})
-            assert got.get('submitted') is True, got
-            wait(lambda: any('SYNTHETIC REPLY CHECK_UPDATED_WF' in t for t in history_texts(sub_h['id'])), tail)
-            latest = LAST_TURN[-1]
-            for marker in ('BIG_ALL_START', 'BIG_ALL_END', 'BIG_MGR_START', 'BIG_MGR_END'):
-                assert marker in latest, f'Updated workflow marker {marker} missing from request'
-            assert len(all_body) + len(mgr_body) > 20_000
-            assert 'all-rule-line-01234' in latest and 'mgr-rule-line-01234' in latest
-            LAST_TURN.clear()
-            got = rpc.call('send_message', {'id': sub_h['id'], 'text': 'WORD CHECK_NO_REPEAT'})
-            assert got.get('submitted') is True, got
-            wait(lambda: any('SYNTHETIC REPLY CHECK_NO_REPEAT' in t for t in history_texts(sub_h['id'])), tail)
-            assert 'BIG_MGR_START' not in LAST_TURN[-1], 'Unchanged workflow was re-sent on next prompt'
+            assigned = rpc.call(
+                'assign_agents',
+                {'manager': sub_h['conversation_key'], 'members': [sub_r['conversation_key']]},
+            )
+            assert assigned, assigned
+            for word in ('CHECK_UPDATED_WF', 'CHECK_NO_REPEAT'):
+                got = rpc.call('send_message', {'id': sub_h['id'], 'text': f'WORD {word}'})
+                assert got.get('submitted') is True, got
+                wait(lambda: any(f'SYNTHETIC REPLY {word}' in t for t in history_texts(sub_h['id'])), tail)
+            carrying = [turn for turn in LAST_TURN if 'BIG_MGR_START' in turn]
+            assert len(carrying) == 1, [turn[:300] for turn in LAST_TURN]
+            for marker in ('BIG_ALL_START', 'BIG_ALL_END', 'BIG_MGR_END'):
+                assert marker in carrying[0], f'{marker} missing from the changed workflow'
+            assert carrying[0].count('all-rule-line-01234') == 500 and carrying[0].count('mgr-rule-line-01234') == 520
             print('PASS updated >20,000-char workflow arrives whole on next prompt and does not repeat', flush=True)
     finally:
         HOLD.set()
