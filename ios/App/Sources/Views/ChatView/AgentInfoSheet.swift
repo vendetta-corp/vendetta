@@ -26,8 +26,8 @@ struct AgentInfoSheet: View {
     @State private var typedModel = TypedModel()
     @State private var subagent: String?
     @State private var changes = false
-    /// The place a new agent of its project starts at, picked from its host's menu.
-    @State private var starting: String?
+    /// The computer picked from Details → Host, awaiting confirmation to move.
+    @State private var moveTarget: KitHostOption?
     @State private var said = InfoWords()
     @State private var everyone = false
     @State private var confirmStop = false
@@ -93,10 +93,8 @@ struct AgentInfoSheet: View {
             SubagentSheet(feed: feed, id: ref.id)
         }
         .fullScreenCover(isPresented: $changes) { ChangesScreen(topic: topic).environment(model) }
-        .fullScreenCover(isPresented: Binding { starting != nil } set: { if !$0 { starting = nil } }) {
-            if let info = feed.topic {
-                NewChatScreen(project: model.listing.projectName(info), started: { dismiss() }, opensAt: starting).environment(model)
-            }
+        .sheet(item: $moveTarget) { target in
+            MoveChatSheet(topic: topic, target: target).environment(model)
         }
         .modifier(LimitClock(topic: topic))
         .modifier(StopDialogs(topic: topic, info: feed.topic, confirmStop: $confirmStop, confirmForceStop: $confirmForceStop))
@@ -209,17 +207,23 @@ struct AgentInfoSheet: View {
         if host != nil || sandbox != nil || info.group != nil || info.checkout != nil {
             InfoGroup {
                 if let host {
-                    if model.names(host, info) {
+                    if canMove(info) {
                         FactRow(label: "Host", control: true) { self.host(host, info) }
                     } else {
-                        // Nothing to do there yet.
                         FactRow(label: "Host") {
                             if let run = host.run {
                                 RunMark(run: run, size: 13).accessibilityHidden(true)
+                            } else if let icon = model.hostIcon(info) {
+                                WorkerGlyph(icon: icon, size: 13).accessibilityHidden(true)
                             } else if let icon = model.workers.first(where: { $0.name == host.text }).flatMap({ model.listedWorkerIcon($0.id) }) {
                                 WorkerGlyph(icon: icon, size: 13).accessibilityHidden(true)
                             }
                             Text(host.text).lineLimit(1)
+                            if host.down {
+                                Text("Unreachable").foregroundStyle(Quiet.alarmInk)
+                            } else if let system = model.hostSystem(info) {
+                                Text(system).foregroundStyle(Quiet.muted)
+                            }
                         }
                     }
                 }
@@ -257,52 +261,90 @@ struct AgentInfoSheet: View {
         }
     }
 
-    /// The host as a menu: another agent of its project there, and the agents it runs.
+    private func canMove(_ info: Topic) -> Bool {
+        ChatMove.canMoveChat(
+            workers: model.workers,
+            harnesses: model.harnesses,
+            provider: info.provider,
+            master: info.master,
+            hasSandbox: info.sandbox != nil,
+            declared: info.declared != nil,
+            shared: info.shared != nil,
+            starting: info.start != nil,
+            moveUnsupported: model.moveUnsupported,
+            moving: model.movingChats[topic] != nil)
+    }
+
+    /// The host as a dropdown for moving this chat to another of the owner's computers.
     @ViewBuilder private func host(_ host: PlacePart, _ info: Topic) -> some View {
+        let moving = model.movingChats[topic]
+        let shownName = moving?.to ?? host.text
+        let shownIcon: String? = if let moving {
+            model.workers.first(where: { $0.name == moving.to }).map { VendettaKit.workerIcon(os: $0.os ?? "", icon: $0.icon) }
+                ?? model.hostIcon(info)
+        } else {
+            model.hostIcon(info)
+        }
         InfoPick {
-            if let icon = model.hostIcon(info) { WorkerGlyph(icon: icon, run: host.run, size: 13).accessibilityHidden(true) }
-            Text(host.text)
+            if let shownIcon { WorkerGlyph(icon: shownIcon, run: moving == nil ? host.run : nil, size: 13).accessibilityHidden(true) }
+            Text(shownName)
         }
         .accessibilityHidden(true)
         .overlay {
-            MenuAsOpened(label: host.text, hint: "Shows what runs there", identifier: "agent-info-host") { there(host, info) }
+            MenuAsOpened(label: shownName, hint: "Changes host", identifier: "agent-info-host") { hostMenu(info) }
         }
-        if host.down {
+        if let moving {
+            Text(ChatMove.hostStatus(state: moving.state, waiting: moving.waiting)).foregroundStyle(Quiet.muted)
+        } else if host.down {
             Text("Unreachable").foregroundStyle(Quiet.alarmInk)
         } else if let system = model.hostSystem(info) {
             Text(system).foregroundStyle(Quiet.muted)
         }
     }
 
-    /// What its host's menu holds as it opens.
-    private func there(_ host: PlacePart, _ info: Topic) -> [UIMenuElement] {
+    /// Computers listed in Details → Host, with the current one checked and any unavailable one disabled.
+    private func hostMenu(_ info: Topic) -> [UIMenuElement] {
+        let moving = model.movingChats[topic]
+        let projectPlaces: [WireProjectPlace]? = {
+            guard info.group != nil, info.shared == nil else { return nil }
+            let name = model.listing.projectName(info)
+            guard let project = model.projects.first(where: { $0.group == nil && $0.name == name }),
+                !project.isChats, !project.places.isEmpty
+            else { return nil }
+            return project.places
+        }()
+        let opts = ChatMove.hostOptions(
+            workers: model.workers,
+            topicWorkerId: info.worker?.id,
+            selfWorker: model.pairedWorker,
+            movingTo: moving?.to,
+            projectPlaces: projectPlaces)
         var items: [UIMenuElement] = []
-        if !host.down, let beside = model.beside(info) {
-            let sandbox = beside.place.sandboxName.map { ", sandbox \($0)" } ?? ""
-            items.append(
-                UIAction(
-                    title: "New \(beside.project.name) agent on \(host.text)\(sandbox)", subtitle: beside.place.starts ? nil : beside.place.status,
-                    image: UIImage(systemName: "plus"), attributes: beside.place.starts ? [] : .disabled
-                ) { _ in starting = beside.place.place })
-        }
-        let worker = info.worker?.id
-        let others = model.listing.topics.values
-            .filter { $0.id != topic && $0.state != .exited && $0.worker?.id == worker }
-            .sorted { model.listing.lastActive($0) > model.listing.lastActive($1) }
-        if !others.isEmpty {
+        if let moving {
+            let label = moving.from.map { "Stay on \($0)" } ?? "Cancel move"
             items.append(
                 UIMenu(
-                    title: "On \(host.text)", options: .displayInline,
-                    children: others.map { agent in
-                        UIAction(
-                            title: agent.master ? "Master" : agent.title,
-                            subtitle: agent.group == nil ? nil : model.listing.projectName(agent),
-                            image: MenuGlyph.image(agent, state: model.headState(agent), dark: colorScheme == .dark)
-                        ) { _ in open(.topic(agent.id)) }
-                    }))
-        } else if items.isEmpty {
-            items.append(UIAction(title: "Nothing else runs on \(host.text)", attributes: .disabled) { _ in })
+                    options: .displayInline,
+                    children: [
+                        UIAction(title: label, attributes: moving.busy ? .disabled : []) { _ in
+                            Task { await model.giveUpMove(topic: topic) }
+                        }
+                    ]))
         }
+        let hostActions = opts.map { opt in
+            let icon = VendettaKit.workerIcon(os: opt.os, icon: opt.icon)
+            let image = WorkerGlyph.symbol(icon).flatMap { UIImage(systemName: $0) }
+            return UIAction(
+                title: opt.name,
+                subtitle: opt.reason,
+                image: image,
+                attributes: opt.reason != nil ? .disabled : [],
+                state: opt.current ? .on : .off
+            ) { _ in
+                if !opt.current, opt.reason == nil { moveTarget = opt }
+            }
+        }
+        items.append(contentsOf: hostActions)
         return items
     }
 

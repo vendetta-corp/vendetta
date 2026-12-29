@@ -47,7 +47,6 @@ struct ChatView: View {
     @State private var restartAsking: RestartAsk?
     @State private var confirmDelete = false
     @State private var renaming = false
-    @State private var moving = false
     @State private var picturing = false
     /// What of the agent's info sheet is open.
     @State private var inspecting: AgentInfoPage?
@@ -304,9 +303,6 @@ struct ChatView: View {
         }
         .onChange(of: finds) { finding = finding ?? "" }
         .sheet(isPresented: $photos) { ChatPhotos(items: chatMedia.filter(\.blob.isMedia)) }
-        .sheet(isPresented: $moving) {
-            if let topic { MoveChatSheet(topic: topic).environment(model) }
-        }
         .task(id: "\(topic ?? ""):\(model.isOnline):\(model.state.epoch ?? "")") {
             guard model.isOnline, let topic, let info, !model.moveUnsupported else { return }
             let hostAway = model.unreachableWorker(info) != nil
@@ -375,7 +371,7 @@ struct ChatView: View {
                 ChatTitle(topic: topic, title: title, width: room.width, middle: room.middle) {
                     ChatBarMenu(
                         model: model, topic: topic, title: title, photos: $photos, refreshes: $refreshes, finds: $finds,
-                        inspecting: $inspecting, mode: $modeSetting, changes: $viewingChanges, renaming: $renaming, moving: $moving, choosingManagers: $choosingManagers,
+                        inspecting: $inspecting, mode: $modeSetting, changes: $viewingChanges, renaming: $renaming, choosingManagers: $choosingManagers,
                         choosingTeam: $choosingTeam, addingToTeam: $addingToTeam, picturing: $picturing,
                         confirmStop: $confirmStop, confirmForceStop: $confirmForceStop, restartAsking: $restartAsking,
                         confirmDelete: $confirmDelete).items()

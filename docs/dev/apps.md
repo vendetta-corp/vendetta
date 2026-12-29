@@ -37,6 +37,10 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 - Harness logos are the SVGs in each provider crate's `logo/`, fetched as blobs; missing or loading shows the generic `cpu` icon. Trademarks, shown only to name the harness: never redraw them. Sources: Claude claude.ai/favicon.svg (#D97757); Codex OpenAI's mark (path: Simple Icons, CC0); OMP oh-my-pi `assets/icon.svg` (MIT); OpenCode opencode.ai/favicon-v3.svg without its tile (MIT).
 - Web mock: `web/mock/server.ts`, state in `mock/world.ts`, one file per request area. iOS mock knobs are `MUX_*` environment variables.
 
+## Behavior to preserve
+
+- "The move should be in the dropdown where the host is shown with a confirmation after a different host is selected. Showing other agents on that host is useless so just change this to changing hosts." (owner, 2026-12-29): on web and iOS, **Details → Host** is the single place to move a chat (checked current computer, greyed unavailable computers with reason under their name, plain text without an arrow where a chat cannot move, confirmation dialog on picking another host, target + status and `Stay on NAME` while waiting/moving); `"Move to another computer…"` stays only in the terminal app's chat menu.
+
 ## Validation
 
 - On a Mac, `cargo test` runs all tests in one process: a test's switch (stand-in converter, polled folder) belongs to its thread or fixture, never the process; a test waiting on frames runs under a whole-test limit (`page_state.rs`'s `limited`).

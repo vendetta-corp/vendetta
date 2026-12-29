@@ -477,43 +477,23 @@ final class VendettaUITests: XCTestCase {
         screenshot(app, "call-strip")
     }
 
-    func testAHostsMenuOffersANewAgentThere() {
+    func testDetailsHostDropdownMovesToAnotherComputer() {
         let app = launch()
         app.launchEnvironment["MUX_FLEET_WORKER"] = "1"
-        app.launch()
-        openChat(app, "topic-t-thinking")
-        XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 10))
-        app.buttons["chat-title"].tap()
-        app.buttons["Details"].tap()
-        let state = app.descendants(matching: .any).matching(identifier: "agent-info-state").firstMatch
-        XCTAssertTrue(state.waitForExistence(timeout: 5))
-        XCTAssertTrue(state.label.contains("Working"), state.label)
-        XCTAssertTrue(app.buttons["agent-info-stop"].label == "Stop agent")
-        app.buttons["agent-info-host"].tap()
-        let new = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New shop agent on desk'")).firstMatch
-        XCTAssertTrue(new.waitForExistence(timeout: 5))
-        screenshot(app, "host-menu")
-        XCTAssertTrue(new.isEnabled)
-        new.tap()
-        XCTAssertTrue(app.buttons["new-chat-project"].waitForExistence(timeout: 5))
-        screenshot(app, "host-new-agent")
-    }
-
-    func testAHostThatTakesNoAgentSaysSoInItsMenu() {
-        let app = launch()
-        app.launchEnvironment["MUX_FLEET"] = "1"
-        app.launchEnvironment["MUX_VM_REFUSES"] = "1"
         app.launch()
         openChat(app, "topic-t-running")
         XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 10))
         app.buttons["chat-title"].tap()
         app.buttons["Details"].tap()
-        XCTAssertTrue(app.buttons["agent-info-host"].waitForExistence(timeout: 5))
-        app.buttons["agent-info-host"].tap()
-        let new = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New vendetta agent on'")).firstMatch
-        XCTAssertTrue(new.waitForExistence(timeout: 5))
-        XCTAssertFalse(new.isEnabled)
-        screenshot(app, "host-refused")
+        let host = app.buttons["agent-info-host"]
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        host.tap()
+        let other = app.buttons["desk"]
+        XCTAssertTrue(other.waitForExistence(timeout: 5))
+        screenshot(app, "host-menu")
+        other.tap()
+        XCTAssertTrue(app.buttons["move-confirm"].waitForExistence(timeout: 5))
+        screenshot(app, "host-move-confirm")
     }
 
     func testAPluginsDiffFollowsWrapLines() {
@@ -1002,44 +982,6 @@ final class VendettaUITests: XCTestCase {
 
     /// An agent's window starts another of its project on its own host, not the project's
     /// default; another project picked there starts on its own.
-    func testAnotherAgentStartsOnTheHostOfTheOneItWasOpenedFrom() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-UITestScenario", "paired"]
-        app.launchEnvironment["MUX_GROUPING"] = "projects"
-        app.launchEnvironment["MUX_FLEET_WORKER"] = "1"
-        app.launch()
-        launched = app
-        let chat = app.buttons["topic-t-media"]
-        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
-        XCTAssertTrue(scroll(app) { onScreen(app, chat) && chat.isHittable })
-        chat.tap()
-        let title = app.buttons["chat-title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
-        title.tap()
-        app.buttons["Details"].tap()
-        let host = app.buttons["agent-info-host"]
-        XCTAssertTrue(host.waitForExistence(timeout: 5))
-        host.tap()
-        let another = app.buttons["New shop agent on desk"]
-        XCTAssertTrue(another.waitForExistence(timeout: 5))
-        another.tap()
-        let place = app.buttons["new-chat-place"]
-        XCTAssertTrue(place.waitForExistence(timeout: 5))
-        XCTAssertEqual(place.value as? String, "desk")
-        app.buttons["new-chat-project"].tap()
-        let coach = app.buttons["new-chat-project-peak-coach"]
-        XCTAssertTrue(coach.waitForExistence(timeout: 5))
-        XCTAssertTrue(coach.label.contains("mac-mini"), "its row says where it starts")
-        coach.tap()
-        expectation(for: NSPredicate(format: "value == 'mac-mini'"), evaluatedWith: place)
-        waitForExpectations(timeout: 5)
-        // It cannot start there: Start waits, with why.
-        newChatText(app).typeText("Plan a run")
-        XCTAssertFalse(app.buttons["start-agent"].isEnabled)
-        XCTAssertTrue(app.staticTexts["new-chat-place-note"].exists)
-        screenshot(app, "new-agent-other-host")
-    }
-
     /// The phone's places are tabs that stay on screen: Inbox, Tasks, Voice, More; More lists the rest and History opens from it.
     func testTheTabBarStaysAndMoreListsTheRest() {
         let app = launch("paired", ["-homeGrouping", "state"])

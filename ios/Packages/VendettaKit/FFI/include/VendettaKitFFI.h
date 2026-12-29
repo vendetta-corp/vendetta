@@ -1652,6 +1652,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_chat_menu(RustBuffer kind, RustBuffer cha
 RustBuffer uniffi_vendetta_kit_fn_func_chat_move_banner(RustBuffer to, RustBuffer from, RustBuffer state, RustBuffer waiting, RustBuffer trouble, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_CAN_MOVE_CHAT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_CAN_MOVE_CHAT
+int8_t uniffi_vendetta_kit_fn_func_chat_move_can_move_chat(RustBuffer workers_json, RustBuffer harnesses_json, RustBuffer provider, int8_t master, int8_t has_sandbox, int8_t declared, int8_t shared, int8_t starting, int8_t move_unsupported, int8_t moving, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_CONFIRM_SENTENCE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_CONFIRM_SENTENCE
 RustBuffer uniffi_vendetta_kit_fn_func_chat_move_confirm_sentence(RustBuffer to, int8_t in_turn, RustCallStatus *_Nonnull out_status
@@ -1670,6 +1675,16 @@ RustBuffer uniffi_vendetta_kit_fn_func_chat_move_decide(RustBuffer reason, RustB
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HARNESS_MOVES
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HARNESS_MOVES
 int8_t uniffi_vendetta_kit_fn_func_chat_move_harness_moves(RustBuffer provider, RustBuffer harnesses_json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HOST_OPTIONS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HOST_OPTIONS
+RustBuffer uniffi_vendetta_kit_fn_func_chat_move_host_options(RustBuffer workers_json, RustBuffer topic_worker_id, RustBuffer self_worker, RustBuffer moving_to, RustBuffer project_places_json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HOST_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HOST_STATUS
+RustBuffer uniffi_vendetta_kit_fn_func_chat_move_host_status(RustBuffer state, RustBuffer waiting, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_TARGETS
@@ -2388,11 +2403,6 @@ RustBuffer uniffi_vendetta_kit_fn_func_place_line(RustBuffer json, RustCallStatu
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_SHORT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_SHORT
 RustBuffer uniffi_vendetta_kit_fn_func_place_short(RustBuffer worker, RustBuffer sandbox, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACEMENT_OF_CHAT
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACEMENT_OF_CHAT
-RustBuffer uniffi_vendetta_kit_fn_func_placement_of_chat(RustBuffer places, RustBuffer chat, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PROJECT_COLOR_NAME
@@ -3469,6 +3479,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_chat_move_banner(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_CAN_MOVE_CHAT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_CAN_MOVE_CHAT
+uint16_t uniffi_vendetta_kit_checksum_func_chat_move_can_move_chat(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_CONFIRM_SENTENCE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_CONFIRM_SENTENCE
 uint16_t uniffi_vendetta_kit_checksum_func_chat_move_confirm_sentence(void
@@ -3490,6 +3506,18 @@ uint16_t uniffi_vendetta_kit_checksum_func_chat_move_decide(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_HARNESS_MOVES
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_HARNESS_MOVES
 uint16_t uniffi_vendetta_kit_checksum_func_chat_move_harness_moves(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_HOST_OPTIONS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_HOST_OPTIONS
+uint16_t uniffi_vendetta_kit_checksum_func_chat_move_host_options(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_HOST_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_HOST_STATUS
+uint16_t uniffi_vendetta_kit_checksum_func_chat_move_host_status(void
     
 );
 #endif
@@ -4336,12 +4364,6 @@ uint16_t uniffi_vendetta_kit_checksum_func_place_line(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_SHORT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_SHORT
 uint16_t uniffi_vendetta_kit_checksum_func_place_short(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACEMENT_OF_CHAT
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACEMENT_OF_CHAT
-uint16_t uniffi_vendetta_kit_checksum_func_placement_of_chat(void
     
 );
 #endif

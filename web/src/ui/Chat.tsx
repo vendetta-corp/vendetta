@@ -20,7 +20,6 @@ import { ChatPictureDialog } from "./ChatPicture";
 import { Composer, prepareFiles } from "./Composer";
 import { ChatPhotos } from "./Media";
 import { MessageRow, RoutineRunRow } from "./MessageRow";
-import { MoveDialog } from "./MoveDialog";
 import { NewChat } from "./NewChat";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
@@ -132,7 +131,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const [teamChoices, setTeamChoices] = useState(false);
   /** A new agent in this manager's team, its screen open. */
   const [addingToTeam, setAddingToTeam] = useState(false);
-  const [movingDialog, setMovingDialog] = useState(false);
   const movingHere = useApp((s) => (topic ? s.movingChats.get(topic) : undefined));
   const moveUnsupported = useApp((s) => s.moveUnsupported);
   const linkOnline = useApp((s) => s.link.kind === "online");
@@ -315,7 +313,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     onTeamChoices: () => setTeamChoices(true),
     onNewInTeam: () => setAddingToTeam(true),
     onPicture: () => setPicture(true),
-    onMove: () => setMovingDialog(true),
     onConfirm: setConfirm,
   });
 
@@ -594,7 +591,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
       {snoozing && topic && <SnoozeDialog topic={topic} onClose={() => setSnoozing(false)} />}
       {addingToTeam && topic && <NewChat project={project} inTeam={topic} onClose={() => setAddingToTeam(false)} />}
-      {movingDialog && topic && info && <MoveDialog topic={topic} info={info} onClose={() => setMovingDialog(false)} />}
       {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>

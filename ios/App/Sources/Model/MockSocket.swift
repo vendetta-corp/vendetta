@@ -334,7 +334,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
          "capabilities": ["launch", "transcripts", "native_images", "native_interaction", "delivers_now", "changes_model_live", "session_profiles"],
          "efforts": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
         ["id": "claude", "name": "Claude", "logo": logo("claude", dark: false),
-         "capabilities": ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "sandboxes", "headless"],
+         "capabilities": ["launch", "transcripts", "transcript_cwd", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "sandboxes", "headless"],
          "efforts": ["low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
         ["id": "opencode", "name": "OpenCode", "logo": logo("opencode", dark: true), "capabilities": ["launch", "native_images", "native_interaction"],
          "efforts": [], "launchable": true, "running": true],

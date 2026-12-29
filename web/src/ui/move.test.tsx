@@ -1,8 +1,9 @@
-// Moving a chat to another computer: title menu eligibility (including mid-turn),
-// computer picker, confirmation of what stays behind (with "Move now" mid-turn),
-// copy_unclear/project_unknown refusals, waiting & moving banners, and "Stay on NAME".
+// Moving a chat to another computer from Details → Host: dropdown eligibility,
+// checked current host, greyed unavailable hosts with reasons, confirmation dialog
+// ("Move to NAME?", "Move" / "Move when this turn ends" + "Move now"), copy_unclear/
+// project_unknown refusals, waiting & moving states, and "Stay on NAME".
 import { afterEach, expect, test, vi } from "vitest";
-import { chatTitle, mock, openApp, screen, waitFor, within } from "../test/app";
+import { chatTitle, mock, openAbout, openApp, screen, waitFor, within } from "../test/app";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -16,20 +17,76 @@ async function openFleet(topic: string) {
     },
   });
   await waitFor(() => expect(ctx.store.workerList.length).toBeGreaterThan(1));
-  // Ensure the chat's harness declares transcript_cwd so it can move.
   ctx.store.harnesses = ctx.store.harnesses.map((h) => (h.capabilities.includes("transcript_cwd") ? h : { ...h, capabilities: [...h.capabilities, "transcript_cwd"] }));
   ctx.store.changed();
   return ctx;
 }
 
-test("the title menu hides Move without another computer, for a sandbox, or without transcript_cwd", async () => {
-  const { user } = await openApp("#/topic/t4");
+test("Move is absent from the chat menu, and Details → Host is plain text where a chat cannot move", async () => {
+  const { user, store } = await openFleet("t9");
+  // Chat menu no longer offers "Move to another computer…".
   await user.click(chatTitle());
   await screen.findByRole("menu");
   expect(screen.queryByRole("menuitem", { name: /Move/ })).toBeNull();
+  await user.keyboard("{Escape}");
+
+  // t9 runs in a sandbox: Details → Host is plain text with no dropdown button.
+  const dialog = within(await openAbout(user, "Pantry sync"));
+  expect(dialog.queryByRole("button", { name: "desk" })).toBeNull();
+  expect(dialog.getByText("desk")).toBeInTheDocument();
+
+  // Without another computer, even a normal chat shows plain text.
+  store.workerList = store.workerList.slice(0, 1);
+  store.changed();
 });
 
-test("the title menu offers Move mid-turn, shows Move when done / Move now, and displays the waiting banner", async () => {
+test("Details → Host lists computers with current checked and unavailable ones grey with their reason", async () => {
+  const { user, store } = await openFleet("t4");
+  store.workerList = [
+    { id: "w-desk", name: "desk", os: "linux", state: "linked" },
+    { id: "w-vm", name: "vm", os: "linux", state: "linked" },
+    { id: "w-away", name: "away", os: "macos", state: "unreachable" },
+    { id: "w-old", name: "old", os: "linux", state: "linked", needs_update: true },
+    { id: "w-none", name: "other", os: "linux", state: "linked" },
+  ];
+  // t4's topic worker id is w-vm in the mock; align with workerList.
+  const vmId = store.state.topics.t4.worker!.id;
+  store.workerList[1].id = vmId;
+  store.projects = [
+    {
+      id: "p-acme",
+      name: store.state.groups[store.state.topics.t4.group!]!.name,
+      cwd: "/tmp/acme",
+      places: [
+        { place: "desk", os: "linux", tags: [], checkout: "/tmp/acme", clonable: true },
+        { place: "vm", os: "linux", tags: [], checkout: "/tmp/acme", clonable: true },
+      ],
+    },
+  ];
+  store.changed();
+
+  const about = within(await openAbout(user, "Checkout copy"));
+  await user.click(about.getByRole("button", { name: "vm" }));
+  const menu = within(await screen.findByRole("menu", { name: "Host" }));
+
+  const current = menu.getByRole("menuitemradio", { name: "vm" });
+  expect(current).toHaveAttribute("aria-checked", "true");
+  expect(menu.getByRole("menuitemradio", { name: "desk" })).toBeEnabled();
+
+  const offline = menu.getByRole("menuitemradio", { name: /^away/ });
+  expect(offline).toBeDisabled();
+  expect(offline).toHaveTextContent("Offline");
+
+  const needsUpdate = menu.getByRole("menuitemradio", { name: /^old/ });
+  expect(needsUpdate).toBeDisabled();
+  expect(needsUpdate).toHaveTextContent("Needs an update");
+
+  const unknownProj = menu.getByRole("menuitemradio", { name: /^other/ });
+  expect(unknownProj).toBeDisabled();
+  expect(unknownProj).toHaveTextContent("Project unknown there");
+});
+
+test("mid-turn Details → Host asks Move to NAME? with Move when this turn ends / Move now, and shows waiting state with Stay on", async () => {
   const { user, store } = await openFleet("t1");
   const calls: Record<string, unknown>[] = [];
   const origCall = store.call.bind(store);
@@ -44,26 +101,39 @@ test("the title menu offers Move mid-turn, shows Move when done / Move now, and 
     return origCall(kind, action, args, wait);
   });
 
-  await user.click(chatTitle());
-  const midTurn = await screen.findByRole("menuitem", { name: "Move to another computer…" });
-  expect(midTurn).not.toBeDisabled();
-  await user.click(midTurn);
+  const about = within(await openAbout(user, store.state.topics.t1.title));
+  await user.click(about.getByRole("button", { name: "desk" }));
+  const menu = within(await screen.findByRole("menu", { name: "Host" }));
+  await user.click(menu.getByRole("menuitemradio", { name: "vm" }));
 
-  const dialog = await screen.findByRole("dialog", { name: "Move to another computer" });
-  await user.click(within(dialog).getByRole("button", { name: "vm" }));
-  await waitFor(() => expect(dialog).toHaveTextContent("Moves to vm when this turn ends."));
+  const dialog = await screen.findByRole("dialog", { name: "Move to vm?" });
+  expect(dialog).toHaveTextContent("Moves to vm when this turn ends.");
   expect(within(dialog).getByRole("button", { name: "Move now" })).toBeInTheDocument();
-  await user.click(within(dialog).getByRole("button", { name: "Move when done" }));
+  // Cancel leaves the dropdown as it was.
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Move to vm?" })).toBeNull());
+  expect(about.getByRole("button", { name: "desk" })).toBeInTheDocument();
 
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Move to another computer" })).toBeNull());
-  await screen.findByText("Moves to vm when this turn ends");
-  await user.click(screen.getByRole("button", { name: "Stay on desk" }));
-  await waitFor(() => expect(screen.queryByText("Moves to vm when this turn ends")).toBeNull());
+  // Pick vm again and confirm "Move when this turn ends".
+  await user.click(about.getByRole("button", { name: "desk" }));
+  await user.click(within(await screen.findByRole("menu", { name: "Host" })).getByRole("menuitemradio", { name: "vm" }));
+  const confirm = await screen.findByRole("dialog", { name: "Move to vm?" });
+  await user.click(within(confirm).getByRole("button", { name: "Move when this turn ends" }));
+
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Move to vm?" })).toBeNull());
+  // Details → Host row shows vm with "when this turn ends", and dropdown offers "Stay on desk".
+  expect(about.getByRole("button", { name: "vm" })).toBeInTheDocument();
+  expect(about.getByText("when this turn ends")).toBeInTheDocument();
+  await user.click(about.getByRole("button", { name: "vm" }));
+  const waitingMenu = within(await screen.findByRole("menu", { name: "Host" }));
+  await user.click(waitingMenu.getByRole("menuitem", { name: "Stay on desk" }));
+
+  await waitFor(() => expect(about.queryByText("when this turn ends")).toBeNull());
   expect(calls.some((c) => c.to === "vm")).toBe(true);
   expect(calls.some((c) => c.to === "desk" && c.only_moving === true)).toBe(true);
 });
 
-test("picking a computer confirms what stays behind, handles copy_unclear/project_unknown, and shows the moving banner with Stay on", async () => {
+test("idle Details → Host confirms Move to desk?, handles copy_unclear/project_unknown, and shows Moving… with Stay on", async () => {
   const { user, store } = await openFleet("t4");
   const calls: { action: string; args: Record<string, unknown> }[] = [];
   const origCall = store.call.bind(store);
@@ -88,37 +158,31 @@ test("picking a computer confirms what stays behind, handles copy_unclear/projec
     return origCall(kind, action, args, wait);
   });
 
-  // Ensure owner projects are present for the project_unknown step.
   store.projects = [{ id: "p-vendetta", name: "vendetta", cwd: "/tmp/v" }];
   store.changed();
 
-  await user.click(chatTitle());
-  await user.click(await screen.findByRole("menuitem", { name: "Move to another computer…" }));
-  const dialog = await screen.findByRole("dialog", { name: "Move to another computer" });
-  // t4 is on vm, so desk is offered and vm is not.
-  expect(within(dialog).queryByRole("button", { name: "vm" })).toBeNull();
-  await user.click(within(dialog).getByRole("button", { name: "desk" }));
+  const about = within(await openAbout(user, "Checkout copy"));
+  await user.click(about.getByRole("button", { name: "vm" }));
+  await user.click(within(await screen.findByRole("menu", { name: "Host" })).getByRole("menuitemradio", { name: "desk" }));
 
-  // Confirmation says what stays behind with one Move button.
+  const dialog = await screen.findByRole("dialog", { name: "Move to desk?" });
   await waitFor(() => expect(dialog).toHaveTextContent("Work that was not pushed and what runs in the background stay behind."));
   await user.click(within(dialog).getByRole("button", { name: "Move" }));
 
-  // copy_unclear shows server sentence with Move anyway and Cancel.
   await waitFor(() => expect(dialog).toHaveTextContent("Whether the copy of this chat is whole can't be told"));
   await user.click(within(dialog).getByRole("button", { name: "Move anyway" }));
 
-  // project_unknown offers the owner's projects.
   await waitFor(() => expect(dialog).toHaveTextContent("Which project this chat is of can't be told: name it"));
   await user.click(within(dialog).getByRole("button", { name: "vendetta" }));
 
-  // Dialog closes and the moving banner shows "Moving to desk…", trouble, and "Stay on vm".
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Move to another computer" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Move to desk?" })).toBeNull());
+  expect(about.getByRole("button", { name: "desk" })).toBeInTheDocument();
+  expect(about.getByText("Moving…")).toBeInTheDocument();
   const status = await screen.findByRole("status");
   expect(status).toHaveTextContent("Moving to desk…");
   expect(status).toHaveTextContent("desk is away");
   await user.click(within(status).getByRole("button", { name: "Stay on vm" }));
 
-  // Giving up moves back to vm with only_moving: true and clears the banner once settled.
   await waitFor(() => expect(screen.queryByText("Moving to desk…")).toBeNull());
   const moveCalls = calls.filter((c) => c.args.to);
   expect(moveCalls.map((c) => c.args)).toEqual([

@@ -2,7 +2,9 @@
 //! it, whether a harness supports it, what the confirmation and banner say, and
 //! how refusals (`copy_lacks`, `copy_unclear`, `project_unknown`) are handled.
 use serde::{Deserialize, Serialize};
-use vendetta_app_wire::{Harness, WorkerAddress, WorkerState};
+use vendetta_app_wire::{
+    Harness, PlaceKind, ProjectPlace, ProjectRefusal, WorkerAddress, WorkerState,
+};
 
 /// Delay between status polls while a chat is waiting to move or moving.
 pub const MOVE_POLL_MS: u32 = 2_000;
@@ -16,6 +18,22 @@ pub struct Target {
     pub os: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+}
+
+/// One computer entry in the Details → Host dropdown.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostOption {
+    pub id: String,
+    pub name: String,
+    pub os: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Checked: the computer the chat is on (or moving to while a move is under way).
+    pub current: bool,
+    /// When set, the computer stands grey with this reason under its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The banner shown in a chat while it waits to move or moves to another computer.
@@ -85,6 +103,119 @@ pub fn harness_moves(provider: Option<&str>, harnesses: &[Harness]) -> bool {
     harnesses
         .iter()
         .any(|h| h.id == provider && h.capabilities.iter().any(|c| c == "transcript_cwd"))
+}
+
+/// Whether the Details → Host row offers the move dropdown rather than plain text.
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+pub fn can_move_chat(
+    workers: &[WorkerAddress],
+    harnesses: &[Harness],
+    provider: Option<&str>,
+    master: bool,
+    has_sandbox: bool,
+    declared: bool,
+    shared: bool,
+    starting: bool,
+    move_unsupported: bool,
+    moving: bool,
+) -> bool {
+    if master || has_sandbox || declared || shared || starting || move_unsupported {
+        return false;
+    }
+    if !harness_moves(provider, harnesses) {
+        return false;
+    }
+    moving || workers.iter().filter(|w| w.run.is_none()).count() > 1
+}
+
+/// Computers listed in Details → Host, with the current one checked and any
+/// computer that cannot take the chat disabled with the reason under its name.
+pub fn host_options(
+    workers: &[WorkerAddress],
+    topic_worker_id: Option<&str>,
+    self_worker: Option<&str>,
+    moving_to: Option<&str>,
+    project_places: Option<&[ProjectPlace]>,
+) -> Vec<HostOption> {
+    let here = topic_worker_id.or(self_worker);
+    workers
+        .iter()
+        .filter(|w| w.run.is_none())
+        .map(|w| {
+            let current = match moving_to {
+                Some(to) => w.name == to,
+                None => here.is_some_and(|id| w.id == id),
+            };
+            let reason = if current {
+                None
+            } else if moving_to.is_some() {
+                Some("Move in progress".to_owned())
+            } else if w.state != WorkerState::Linked {
+                Some("Offline".to_owned())
+            } else if w.needs_update {
+                Some("Needs an update".to_owned())
+            } else if let Some(places) = project_places {
+                if worker_has_project(places, w, self_worker) {
+                    None
+                } else {
+                    Some("Project unknown there".to_owned())
+                }
+            } else {
+                None
+            };
+            HostOption {
+                id: w.id.clone(),
+                name: w.name.clone(),
+                os: w.os.clone(),
+                icon: w.icon.clone(),
+                current,
+                reason,
+            }
+        })
+        .collect()
+}
+
+fn worker_has_project(
+    places: &[ProjectPlace],
+    worker: &WorkerAddress,
+    self_worker: Option<&str>,
+) -> bool {
+    let own = self_worker.is_some_and(|id| id == worker.id);
+    places.iter().any(|p| {
+        if p.kind == Some(PlaceKind::Sandbox) {
+            return false;
+        }
+        let matches_worker = p.place == worker.name
+            || p.place == worker.id
+            || (own && p.place == crate::launch::HOST);
+        if !matches_worker {
+            return false;
+        }
+        if matches!(
+            p.refused,
+            Some(
+                ProjectRefusal::ProjectNoCheckout
+                    | ProjectRefusal::ProjectUnknown
+                    | ProjectRefusal::PlaceUnknown
+            )
+        ) {
+            return false;
+        }
+        p.checkout.is_some() || p.clonable
+    })
+}
+
+/// The short status shown beside the target computer on the Details → Host row
+/// while a move waits or runs.
+pub fn host_status(state: Option<&str>, waiting: Option<&str>) -> String {
+    if state == Some("waiting") {
+        match waiting {
+            Some("background") => "when background work ends".to_owned(),
+            _ => "when this turn ends".to_owned(),
+        }
+    } else {
+        "Moving…".to_owned()
+    }
 }
 
 /// What the confirmation step says stays behind before moving to `to`.
@@ -293,5 +424,171 @@ mod tests {
                 cancel: "Stay on desk".into(),
             }
         );
+        assert_eq!(
+            host_status(Some("waiting"), Some("turn")),
+            "when this turn ends"
+        );
+        assert_eq!(
+            host_status(Some("waiting"), Some("background")),
+            "when background work ends"
+        );
+        assert_eq!(host_status(Some("moving"), None), "Moving…");
+    }
+
+    #[test]
+    fn host_options_mark_current_and_disable_unavailable_computers() {
+        let mut old = worker("w4", "old", WorkerState::Linked, false);
+        old.needs_update = true;
+        let workers = vec![
+            worker("w1", "desk", WorkerState::Linked, false),
+            worker("w2", "mini", WorkerState::Linked, false),
+            worker("w3", "away", WorkerState::Unreachable, false),
+            old,
+            worker("w5", "no-proj", WorkerState::Linked, false),
+            worker("w6", "run-1", WorkerState::Linked, true),
+        ];
+        let places = vec![
+            ProjectPlace {
+                place: "host".into(),
+                kind: Some(PlaceKind::Host),
+                on: None,
+                os: "linux".into(),
+                tags: vec![],
+                checkout: Some("/repo".into()),
+                clonable: true,
+                refused: None,
+                reason: None,
+            },
+            ProjectPlace {
+                place: "mini".into(),
+                kind: Some(PlaceKind::Host),
+                on: None,
+                os: "macos".into(),
+                tags: vec![],
+                checkout: None,
+                clonable: true,
+                refused: None,
+                reason: None,
+            },
+        ];
+        let opts = host_options(&workers, Some("w1"), Some("w1"), None, Some(&places));
+        assert_eq!(opts.len(), 5);
+        assert!(opts[0].current && opts[0].reason.is_none());
+        assert!(!opts[1].current && opts[1].reason.is_none());
+        assert_eq!(opts[2].reason.as_deref(), Some("Offline"));
+        assert_eq!(opts[3].reason.as_deref(), Some("Needs an update"));
+        assert_eq!(opts[4].reason.as_deref(), Some("Project unknown there"));
+
+        let moving = host_options(
+            &workers,
+            Some("w1"),
+            Some("w1"),
+            Some("mini"),
+            Some(&places),
+        );
+        assert!(!moving[0].current && moving[0].reason.is_some());
+        assert!(moving[1].current && moving[1].reason.is_none());
+    }
+
+    #[test]
+    fn can_move_chat_excludes_ineligible_chats_and_single_host() {
+        let harnesses = vec![Harness {
+            id: "claude".into(),
+            name: "Claude".into(),
+            logo: None,
+            capabilities: vec!["transcript_cwd".into()],
+            efforts: vec![],
+            launchable: true,
+            running: true,
+        }];
+        let one = vec![worker("w1", "desk", WorkerState::Linked, false)];
+        let two = vec![
+            worker("w1", "desk", WorkerState::Linked, false),
+            worker("w2", "away", WorkerState::Unreachable, false),
+        ];
+        assert!(!can_move_chat(
+            &one,
+            &harnesses,
+            Some("claude"),
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(can_move_chat(
+            &two,
+            &harnesses,
+            Some("claude"),
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!can_move_chat(
+            &two,
+            &harnesses,
+            Some("claude"),
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!can_move_chat(
+            &two,
+            &harnesses,
+            Some("claude"),
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!can_move_chat(
+            &two,
+            &harnesses,
+            Some("claude"),
+            false,
+            false,
+            true,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!can_move_chat(
+            &two,
+            &harnesses,
+            Some("claude"),
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            false
+        ));
+        assert!(!can_move_chat(
+            &two,
+            &harnesses,
+            Some("codex"),
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
     }
 }

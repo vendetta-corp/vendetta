@@ -1,24 +1,24 @@
 // What there is to know of a chat's agent, opened from Details in its title's menu: what it is at, where it runs, what it runs on and
 // how much of it is used, who helps it, and whom it works for. A window under the title; on a phone, a sheet.
-import { ChevronDown, Copy, GitPullRequest, Plus } from "lucide-react";
+import { ChevronDown, Copy, GitPullRequest } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { restartOffered } from "../../kit/chatMenu";
+import { type MoveTarget, canMoveChat, hostMoveStatus, hostOptions } from "../../kit/chatMove";
 import * as chat from "../../kit/chatState";
 import { shortPath } from "../../kit/launch";
 import { chatNotes, permissionModeLabel } from "../../kit/rust";
 import { type Topic, sandboxDown, stateLabel } from "../../kit/models";
-import { placeOfChat, placeViews } from "../../kit/places";
 import { outOfReach } from "../../kit/rowLook";
 import { groupTitle } from "../../kit/sharing";
 import { managersOf, teamOrder } from "../../kit/teams";
 import { contextLine, percentOf, providerName, recordedAgo, tokens } from "../../kit/usage";
 import { ago, staleFor } from "../../kit/words";
-import { osName } from "../../kit/workers";
+import { osName, workerIcon } from "../../kit/workers";
 import { store, useApp } from "../../model/store";
 import { Button, ChatPicture, type Confirmation, Dialog, Menu, type MenuItem, ProviderIcon, SANDBOX_DOWN, Spinner, StateGlyph, TopicGlyph, WorkerGlyph, cx, separator, useMenu, useShown } from "../common";
 import { ModelPicks } from "../ModelPicks";
-import { NewChat } from "../NewChat";
+import { MoveDialog } from "../MoveDialog";
 import { StartStatus } from "../Start";
 import { SubagentList } from "../Subagents";
 import { Limits, Meter, limitsTitle, useAgentInfo } from "../Usage";
@@ -55,38 +55,83 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The host it runs on, and what can be done there: another agent of its project, and the agents already there. */
+/** The host it runs on; where the chat can move, a dropdown of the owner's computers. */
 function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean }) {
   const menu = useMenu();
   const button = useRef<HTMLButtonElement>(null);
-  // As it was when the menu opened: the chats change all the time, a menu open does not.
   const [items, setItems] = useState<MenuItem[]>([]);
-  const [starting, setStarting] = useState(false);
+  const [moveTarget, setMoveTarget] = useState<MoveTarget | null>(null);
   const { id } = info.worker!;
   const name = useApp((s) => s.workerNameOf(info.worker));
   const icon = useApp((s) => s.listedWorkerIconOf(id));
   const run = useApp((s) => s.runOf(id));
+  const workers = useApp((s) => s.workerList);
+  const pairedWorker = useApp((s) => s.pairedWorker);
+  const harnesses = useApp((s) => s.harnesses);
+  const moveUnsupported = useApp((s) => s.moveUnsupported);
+  const moving = useApp((s) => s.movingChats.get(topic));
   const os = useApp((s) => osName(s.workerList.find((w) => w.id === id)?.os));
   const project = useApp((s) => (info.group && !info.shared ? s.state.groups[info.group]?.name : undefined));
   const record = useApp((s) => (project ? s.projectRecord(project) : undefined));
-  const own = useApp((s) => id === s.pairedWorker);
-  // Another agent beside this one starts in the same sandbox.
-  const here = record && placeOfChat(record, { worker: { id, name: name ?? id }, own, sandbox: info.sandbox?.name });
+  const movable = useMemo(
+    () =>
+      canMoveChat(workers, harnesses, {
+        provider: info.provider,
+        master: info.master,
+        hasSandbox: !!info.sandbox,
+        declared: !!info.declared,
+        shared: !!info.shared,
+        starting: !!info.start,
+        moveUnsupported,
+        moving: !!moving,
+      }),
+    [workers, harnesses, info.provider, info.master, info.sandbox, info.declared, info.shared, info.start, moveUnsupported, moving],
+  );
   useEffect(() => {
-    if (!store.projects) void store.refreshProjects();
-  }, []);
+    if (movable && !store.projects) void store.refreshProjects();
+  }, [movable]);
+  if (!movable) {
+    return (
+      <>
+        {icon && <WorkerGlyph icon={icon} run={run} size={14} />}
+        <span>{name}</span>
+        {away ? <span className="about__down">Unreachable</span> : os && <span className="about__aside">{os}</span>}
+      </>
+    );
+  }
+  const shownName = moving ? moving.to : name;
+  const shownWorker = moving ? workers.find((w) => w.name === moving.to) : undefined;
+  const shownIcon = moving ? (shownWorker ? workerIcon(shownWorker) : icon) : icon;
   const offered = (): MenuItem[] => {
-    const agents = Object.values(store.state.topics)
-      .filter((t) => t.worker?.id === id && t.id !== topic && t.state !== "exited")
-      .sort((a, b) => chat.activity(store.state, b) - chat.activity(store.state, a));
-    const view = here && record && placeViews(record).find((v) => v.place === here.place);
-    const refused = view && !view.starts ? view.status : undefined;
-    const where = view?.sandbox_name ? `${name}, sandbox ${view.sandbox_name}` : name;
+    const projectPlaces = record && !record.chats && record.places?.length ? record.places : undefined;
+    const opts = hostOptions(workers, {
+      topicWorkerId: id,
+      selfWorker: pairedWorker,
+      movingTo: moving?.to,
+      projectPlaces,
+    });
+    const stay: MenuItem[] = moving
+      ? [
+          {
+            label: moving.from ? `Stay on ${moving.from}` : "Cancel move",
+            disabled: !!moving.busy,
+            onSelect: () => void store.giveUpMove(topic),
+          },
+          separator,
+        ]
+      : [];
     return [
-      ...(here && !away ? [{ label: `New ${project} agent on ${where}`, icon: <Plus size={15} />, disabled: !!refused, detail: refused, onSelect: () => setStarting(true) }] : []),
-      ...(here && !away && agents.length ? [separator] : []),
-      ...agents.map((t): MenuItem => ({ label: t.master ? "Master" : t.title, icon: <TopicGlyph topic={t} size={14} />, detail: t.group && store.state.groups[t.group] ? groupTitle(store.state.groups[t.group]) : undefined, onSelect: () => store.show({ kind: "topic", topic: t.id }) })),
-      ...(!agents.length && (!here || away) ? [{ label: `Nothing else runs on ${name}`, disabled: true }] : []),
+      ...stay,
+      ...opts.map((opt): MenuItem => ({
+        label: opt.name,
+        icon: <WorkerGlyph icon={workerIcon(opt)} size={14} />,
+        selected: opt.current,
+        disabled: !!opt.reason,
+        detail: opt.reason,
+        onSelect: () => {
+          if (!opt.current && !opt.reason) setMoveTarget(opt);
+        },
+      })),
     ];
   };
   return (
@@ -100,15 +145,21 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
           menu.fromButton(event);
         }}
         aria-haspopup="menu"
-        title={`What runs on ${name}`}
+        title="Change host"
       >
-        {icon && <WorkerGlyph icon={icon} run={run} size={14} />}
-        {name}
+        {shownIcon && <WorkerGlyph icon={shownIcon} run={moving ? undefined : run} size={14} />}
+        {shownName}
         <ChevronDown size={13} aria-hidden />
       </button>
-      {away ? <span className="about__down">Unreachable</span> : os && <span className="about__aside">{os}</span>}
-      {menu.at && <Menu items={items} at={menu.at} within={button.current?.closest("dialog")} onClose={menu.close} title={`On ${name}`} />}
-      {starting && <NewChat project={project} place={here?.place} onClose={() => setStarting(false)} />}
+      {moving ? (
+        <span className="about__aside">{hostMoveStatus(moving.state, moving.waiting)}</span>
+      ) : away ? (
+        <span className="about__down">Unreachable</span>
+      ) : (
+        os && <span className="about__aside">{os}</span>
+      )}
+      {menu.at && <Menu items={items} at={menu.at} within={button.current?.closest("dialog")} onClose={menu.close} title="Host" />}
+      {moveTarget && <MoveDialog topic={topic} info={info} target={moveTarget} onClose={() => setMoveTarget(null)} />}
     </>
   );
 }

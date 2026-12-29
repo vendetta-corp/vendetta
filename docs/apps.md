@@ -117,19 +117,22 @@ this device: agents, team members, and project headers. Chats keep their size.
 ### In a chat
 
 - **Its title** opens the chat's menu, which begins with the whole title, its project and whom it
-  works for. A **1** on the title's arrow is an update that waits for a restart.
-  With another linked computer of yours and a harness that can move, **Move to another computer…**
-  works whether the agent is idle, running a turn, or ended: after confirming what stays behind, an
-  idle agent is stopped and moved in one step, and a working one moves when its turn or background
-  work ends (or right away with **Move now**). While it waits or moves, the chat shows **Moves to
-  NAME when this turn ends** (or **when background work ends**) or **Moving to NAME…**, with any
-  trouble below and **Stay on NAME** to give it up.
+  works for. A **1** on the title's arrow is an update that waits for a restart. (On the terminal
+  app, which has no Details sheet, **Move to another computer…** stays in this menu.)
 - **Details**, first in that menu, shows what there is to know about the agent: its state and since
-  when; its host (a menu: a new agent there, and the agents it runs), sandbox, project, branch,
-  changes and folder; its harness, and its model and effort, changed right there; how much of its
-  context and of each plan limit is used, and when that resets; its subagents, managers and team,
-  each a tap from its chat; and whether it is muted, kept, shared, or declared in a file. **Usage
-  details**, **Restart** and **Stop agent** are at its foot.
+  when; its **Host**, sandbox, project, branch, changes and folder; its harness, and its model and
+  effort, changed right there; how much of its context and of each plan limit is used, and when that
+  resets; its subagents, managers and team, each a tap from its chat; and whether it is muted, kept,
+  shared, or declared in a file. **Usage details**, **Restart** and **Stop agent** are at its foot.
+- **Details → Host** moves a chat to another of your computers on the web and the iPhone. It lists
+  your computers with the one it is on checked; any computer that cannot take it stands grey with
+  the reason under its name (offline, needs an update, project unknown there). Where the chat cannot
+  move at all (Master, sandbox, declared, shared, a harness that cannot, or a single computer), the
+  host is plain text without an arrow. Picking another computer asks once (**Move to NAME?**) with
+  what stays behind and **Move** (idle) or **Move when this turn ends** and **Move now** (in a
+  turn). While it waits or moves, the Host row shows the new computer with **when this turn ends**
+  (or **when background work ends**) or **Moving…**, with **Stay on NAME** in the dropdown, and the
+  chat shows the same banner with any trouble below.
 - **Reply · Normal · All** sets how much of the work shows, per device: a switch at the top on the
   web, in the title's menu on a phone. Reply shows your prompts, final replies, questions and
   approvals. Normal folds the work between two pieces of text into one line, "Worked 9m" with how

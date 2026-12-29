@@ -1,11 +1,57 @@
 import Foundation
 
+extension KitHostOption: Identifiable {}
+
 /// Moving a chat to another computer, as the kit decides it (`crates/kit/src/chat_move.rs`).
 public enum ChatMove {
     public static let movePollNs: UInt64 = 2_000_000_000
 
     private static func json<T: Encodable>(_ value: T) -> String {
         (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    }
+
+    public static func canMoveChat(
+        workers: [WireWorkerAddress],
+        harnesses: [WireHarness],
+        provider: String?,
+        master: Bool,
+        hasSandbox: Bool,
+        declared: Bool,
+        shared: Bool,
+        starting: Bool,
+        moveUnsupported: Bool,
+        moving: Bool
+    ) -> Bool {
+        chatMoveCanMoveChat(
+            workersJson: json(workers),
+            harnessesJson: json(harnesses),
+            provider: provider,
+            master: master,
+            hasSandbox: hasSandbox,
+            declared: declared,
+            shared: shared,
+            starting: starting,
+            moveUnsupported: moveUnsupported,
+            moving: moving)
+    }
+
+    public static func hostOptions(
+        workers: [WireWorkerAddress],
+        topicWorkerId: String?,
+        selfWorker: String?,
+        movingTo: String?,
+        projectPlaces: [WireProjectPlace]?
+    ) -> [KitHostOption] {
+        chatMoveHostOptions(
+            workersJson: json(workers),
+            topicWorkerId: topicWorkerId,
+            selfWorker: selfWorker,
+            movingTo: movingTo,
+            projectPlacesJson: projectPlaces.map { json($0) })
+    }
+
+    public static func hostStatus(state: String?, waiting: String?) -> String {
+        chatMoveHostStatus(state: state, waiting: waiting)
     }
 
     public static func targets(workers: [WireWorkerAddress], topicWorkerId: String?, selfWorker: String?) -> [KitMoveTarget] {

@@ -293,15 +293,6 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
             ?? places.first { $0.place == defaultPlace } ?? places.first
     }
 
-    /// The place a chat runs on, by its worker (`own`: the one the app talks
-    /// to) and sandbox; nil when the project has none there.
-    public func place(ofChat worker: WireTopicWorker?, own: Bool, sandbox: String?) -> WireProjectPlace? {
-        guard let json = try? JSONEncoder().encode(places) else { return nil }
-        let chat = KitChatPlace(worker: worker?.id, name: worker?.name, own: own, sandbox: sandbox)
-        let place = placementOfChat(places: String(decoding: json, as: UTF8.self), chat: chat)
-        return places.first { $0.place == place }
-    }
-
     /// The projects a new agent can start in: Chats first, then the server's,
     /// as a fresh Vendetta has none of the first until an agent starts in one,
     /// then those of `groups` other people share while their Vendetta answers, by title.

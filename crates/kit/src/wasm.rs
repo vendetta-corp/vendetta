@@ -798,14 +798,6 @@ pub fn chat_next_waiting(chats: &str, current: Option<String>, forward: bool) ->
     crate::waiting::next(&chats, current.as_deref(), forward).map(str::to_owned)
 }
 
-/// The one of a project's `places` (JSON) a chat runs on (`KitChatPlace` JSON),
-/// by its name; none when the project has no place there (`placement::place_of_chat`).
-#[wasm_bindgen(js_name = placementOfChat)]
-pub fn placement_of_chat(places: &str, chat: &str) -> Option<String> {
-    let places: Vec<vendetta_app_wire::ProjectPlace> = serde_json::from_str(places).ok()?;
-    crate::placement::place_of_chat(&places, &serde_json::from_str(chat).ok()?)
-}
-
 /// The list a server sends, for a test server (the web's mock):
 /// `{chats: [{id, group?, master, managers, createdMs, declared, exited}],
 /// groups: [[id, title]], order, pinned, projects, empty: [[id, title]],

@@ -16,7 +16,6 @@ struct ChatBarMenu {
     @Binding var mode: String
     @Binding var changes: Bool
     @Binding var renaming: Bool
-    @Binding var moving: Bool
     @Binding var choosingManagers: Bool
     @Binding var choosingTeam: Bool
     @Binding var addingToTeam: Bool
@@ -37,14 +36,10 @@ struct ChatBarMenu {
                 + (model.keeping.contains(topic) ? [.keep] : []) + (model.restarting.contains(topic) ? [.restart] : [])
                 + (model.takingBack.contains(topic) ? [.takeBack] : [])
         } ?? []
-        let canMove = topic.map { !model.movingChats.keys.contains($0) } == true
-            && !model.moveUnsupported
-            && ChatMove.harnessMoves(provider: info?.provider, harnesses: model.harnesses)
-            && !ChatMove.targets(workers: model.workers, topicWorkerId: info?.worker?.id, selfWorker: model.pairedWorker).isEmpty
         let sections = ChatAction.items(
             .bar, for: chat, voiceMode: model.voiceModeOn, unread: topic.map { model.hasUnread(chats: [$0]) } ?? false,
             unreachable: model.outOfReach(info) != nil, hostAway: model.unreachableWorker(info) != nil, pinned: topic.map { model.pins.pinned(agent: $0) } ?? false,
-            pending: pending, canMove: canMove,
+            pending: pending,
             harnessHeadless: info?.headless == true || (info?.provider.flatMap { model.launchOptions?.canHeadless(on: info?.worker?.name, own: model.ownWorkerName, provider: $0) } ?? false),
             restartHeadless: model.listing.restartHeadless)
         var head = [UIAction("Copy title", symbol: "doc.on.doc") { UIPasteboard.general.string = title }]
@@ -139,7 +134,6 @@ struct ChatBarMenu {
         case .usage: inspecting = .usage
         case .agents: model.send(text: "/agents", topic: nil)
         case .rename: renaming = true
-        case .move: moving = true
         case .managers: choosingManagers = true
         case .teamChoices: choosingTeam = true
         case .newInTeam: addingToTeam = true
