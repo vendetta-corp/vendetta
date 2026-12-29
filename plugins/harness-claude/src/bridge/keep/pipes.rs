@@ -215,10 +215,13 @@ mod tests {
         assert!(!pipes.may_break(), "it goes whole or not at all");
         pipes.flush().unwrap();
         assert!(!pipes.may_break() && pipes.rests());
+        let mut taken = [0; 256];
+        assert_eq!(input.read(&mut taken).unwrap(), "\"short\"\n".len());
+        // Linux gives room by whole pages: into an empty pipe, the 3 bytes past them go last.
         pipes.say(&json!("x".repeat(512 * 1024))).unwrap();
+        assert_eq!(pipes.unsent.len() % 4096, 3);
         assert!(pipes.may_break());
         pipes.flush().unwrap();
-        let mut taken = [0; 256];
         while pipes.unsent.len() > WHOLE {
             assert!(input.read(&mut taken).unwrap() > 0);
             pipes.flush().unwrap();
