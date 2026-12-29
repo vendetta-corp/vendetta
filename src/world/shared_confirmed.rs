@@ -282,3 +282,115 @@ fn confirmed_path_address_and_plugin_program_wait_for_owner_and_ask_anew() {
     let err = format!("{:#}", bad.unwrap_err());
     assert!(!err.contains("raw-secret-value"), "{err}");
 }
+
+#[test]
+fn leave_copies_in_force_shared_settings_into_config_and_leaves_nothing_half_done_on_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let coordinator = Coordinator::start_with(
+        "coordinator-leave",
+        "[[placement]]\ndeny = 'omp'\n\
+         [[shared]]\n\
+         settings.icons = 'nerd'\n\
+         settings.auto_delete.after = '3d'\n\
+         settings.vms.dir = '/srv/vms-keep'\n",
+        &[("VENDETTA_TEST_COORDINATOR_POLL_MS", "100")],
+    );
+    let reconfigure = |toml: &str| {
+        let path = coordinator.run(vendetta_base::settings::coordinator_file::config_path);
+        let listen = coordinator.url();
+        let listen = listen.strip_prefix("http://").unwrap();
+        std::fs::write(
+            &path,
+            format!("[coordinator]\nlisten = \"{listen}\"\n{toml}\n"),
+        )
+        .unwrap();
+    };
+
+    let worker = super::worker::Worker::start(
+        "leaver",
+        "# keep my comment\n[auto_delete]\nafter = '1d'  # keep inline comment\n",
+    );
+    worker.join(&coordinator, "leaver").unwrap();
+
+    // Confirm vms.dir so it is in force in shared.toml.
+    let state = || worker.call("owner_agents", json!({})).unwrap();
+    wait("vms.dir waits for owner", || state()["shared"].is_object());
+    let owner = worker.owner();
+    let hash = state()["shared"]["hash"].clone();
+    worker
+        .as_agent(
+            &owner,
+            "owner_agents_confirm",
+            json!({"agents_may": [], "shared": hash}),
+        )
+        .unwrap();
+    wait("vms.dir in force", || {
+        effective(&worker)
+            .get("vms")
+            .and_then(|v| v.get("dir"))
+            .and_then(toml::Value::as_str)
+            == Some("/srv/vms-keep")
+    });
+
+    // Add a second Confirmed key that stays unconfirmed.
+    reconfigure(
+        "[[placement]]\ndeny = 'omp'\n\
+         [[shared]]\n\
+         settings.icons = 'nerd'\n\
+         settings.auto_delete.after = '3d'\n\
+         settings.vms.dir = '/srv/vms-keep'\n\
+         settings.launch.window = ['kitty']\n",
+    );
+    wait("unconfirmed launch.window waits", || {
+        state()["shared"]["changes"]
+            .to_string()
+            .contains("launch.window")
+    });
+
+    let config_path = worker.config().to_owned();
+    let shared_path = vendetta_protocol::config::shared_path(&config_path);
+    let config_dir = config_path.parent().unwrap().to_owned();
+    assert!(shared_path.exists());
+
+    // Failure case: unwritable config directory leaves shared.toml and [coordinator] in place.
+    let orig_mode = std::fs::metadata(&config_dir).unwrap().permissions().mode();
+    std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let failed = worker.run(|| crate::worker::coordinator::leave(Some(config_path.clone())));
+    std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(orig_mode)).unwrap();
+    assert!(
+        failed.is_err(),
+        "leave should fail when config.toml cannot be written"
+    );
+    assert!(
+        shared_path.exists(),
+        "shared.toml must stay in place when leave fails"
+    );
+    assert!(
+        std::fs::read_to_string(&config_path)
+            .unwrap()
+            .contains("[coordinator]"),
+        "[coordinator] must stay in place when leave fails"
+    );
+
+    // Success case: real leave copies in-force settings into config.toml and deletes shared.toml.
+    worker
+        .run(|| crate::worker::coordinator::leave(Some(config_path.clone())))
+        .unwrap();
+    assert!(
+        !shared_path.exists(),
+        "shared.toml must be removed on leave"
+    );
+    let final_raw = std::fs::read_to_string(&config_path).unwrap();
+    assert!(final_raw.contains("# keep my comment"), "{final_raw}");
+    assert!(final_raw.contains("# keep inline comment"), "{final_raw}");
+    assert!(!final_raw.contains("[coordinator]"), "{final_raw}");
+    assert!(!final_raw.contains("placement"), "{final_raw}");
+    assert!(!final_raw.contains("kitty"), "{final_raw}");
+
+    let loaded = worker.run(|| vendetta_base::config::Config::load(Some(config_path)).unwrap());
+    assert_eq!(loaded.icons, vendetta_protocol::Icons::Nerd);
+    assert_eq!(loaded.auto_delete.after, "1d");
+    assert_eq!(loaded.vms.dir, "/srv/vms-keep");
+    assert!(loaded.placement.is_empty());
+}

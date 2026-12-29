@@ -297,12 +297,13 @@ def main():
                 show(worker, 'schedules.keep_finished')
         print('PASS with the coordinator down each worker keeps its shared.toml')
 
-        # Leaving deletes it.
+        # Leaving copies the shared settings in force into config.toml and deletes shared.toml.
         left = coordinated.cli(b['env'], b['config'], 'coordinator', 'leave')
         assert left.returncode == 0, left
         waiting.wait(lambda: not b['shared'].exists(), 'B kept shared.toml after leaving', 30)
-        assert show(b, 'schedules.keep_finished').endswith('# default'), show(b, 'schedules.keep_finished')
-        print('PASS leaving the coordinator deletes shared.toml')
+        assert show(b, 'schedules.keep_finished') == 'schedules.keep_finished = 7  # this worker', \
+            show(b, 'schedules.keep_finished')
+        print('PASS leaving the coordinator copies in-force shared settings into config.toml and deletes shared.toml')
 
 
 if __name__ == '__main__':

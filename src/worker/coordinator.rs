@@ -1388,6 +1388,22 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
         url.is_some() || enrolled.is_some(),
         "This worker has joined no coordinator"
     );
+    let had_coordinator = raw
+        .lines()
+        .any(|line| line.trim_start().starts_with("[coordinator"));
+    let without = if had_coordinator {
+        without_table(&raw)
+    } else {
+        raw.clone()
+    };
+    let after = super::shared_settings::copy_into_config(&without, &path).context(
+        "Copy the shared settings in force into config.toml; shared.toml stays in place",
+    )?;
+    if after != raw {
+        write_config_atomic(&path, &after).context(
+            "Write config.toml with the shared settings in force; shared.toml stays in place",
+        )?;
+    }
     let told = match (&url, &enrolled) {
         (Some(url), Some(enrolled)) => one_exchange(
             url,
@@ -1403,13 +1419,6 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
         }),
         _ => Err(anyhow::anyhow!("no enrollment to revoke")),
     };
-    if raw
-        .lines()
-        .any(|line| line.trim_start().starts_with("[coordinator"))
-    {
-        std::fs::write(&path, without_table(&raw))
-            .with_context(|| format!("Write {}", path.display()))?;
-    }
     forget_coordinator(&directory());
     // The coordinator's shared settings go with it.
     if let Err(error) = super::shared_settings::forget(&path) {
@@ -1432,6 +1441,33 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
         ),
     }
     Ok(())
+}
+
+/// Replaces `path` atomically with `text`, preserving its permissions when it
+/// already exists. On failure, `path` is untouched and any staged file removed.
+fn write_config_atomic(path: &Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    let permissions = std::fs::metadata(path).ok().map(|m| m.permissions());
+    let staged = path.with_file_name(format!(".config.toml.leave.{}", std::process::id()));
+    let written = (|| -> Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&staged)
+            .with_context(|| format!("Write {}", staged.display()))?;
+        if let Some(permissions) = permissions {
+            let _ = file.set_permissions(permissions);
+        }
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+            .with_context(|| format!("Write {}", staged.display()))?;
+        std::fs::rename(&staged, path).with_context(|| format!("Write {}", path.display()))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    written
 }
 
 /// Runs this install's `vendetta --config PATH ARGUMENTS` apart from the

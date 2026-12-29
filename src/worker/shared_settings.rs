@@ -291,6 +291,74 @@ fn stage(staged: &Path, text: &str) -> Result<()> {
         .with_context(|| format!("Write {}", staged.display()))
 }
 
+/// Copies every shared setting currently in force (`shared.toml`, excluding
+/// `[[placement]]` and any unconfirmed settings which are never in `shared.toml`)
+/// into `raw` (`config.toml`), preserving comments and leaving every value `raw`
+/// already sets untouched.
+pub(crate) fn copy_into_config(raw: &str, config: &Path) -> Result<String> {
+    let path = vendetta_protocol::config::shared_path(config);
+    let shared_text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(raw.to_owned()),
+        Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
+    };
+    let mut shared: toml::Table = shared_text
+        .parse()
+        .with_context(|| format!("Parse {}", path.display()))?;
+    for key in vendetta_protocol::config::ENFORCED {
+        shared.remove(*key);
+    }
+    let mut shared = vendetta_protocol_rt::config::shareable(shared);
+    let own: toml::Table =
+        vendetta_base::config::table(raw).with_context(|| format!("Parse {}", config.display()))?;
+    // A plugin table only the shared layer gave without `enabled` stayed off
+    // while joined: keep it off once copied into config.toml.
+    if let Some(plugins) = shared
+        .get_mut("plugins")
+        .and_then(toml::Value::as_table_mut)
+    {
+        let own_plugins = own.get("plugins").and_then(toml::Value::as_table);
+        for (name, table) in plugins.iter_mut() {
+            if name.starts_with("harness-") || own_plugins.is_some_and(|own| own.contains_key(name))
+            {
+                continue;
+            }
+            if let Some(table) = table.as_table_mut() {
+                table
+                    .entry("enabled")
+                    .or_insert(toml::Value::Boolean(false));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    vendetta_protocol::shared_keys::leaves(&shared, &mut Vec::new(), &mut found);
+    found.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let mut out = raw.to_owned();
+    for (parts, value) in found {
+        if own_sets(&own, &parts) {
+            continue;
+        }
+        out = crate::worker::config_edit::set_text(&out, &parts, value)?;
+    }
+    Ok(out)
+}
+
+/// Whether `own` already sets `path` (or a non-table value at any of its ancestors).
+fn own_sets(own: &toml::Table, path: &[String]) -> bool {
+    let Some((last, parents)) = path.split_last() else {
+        return false;
+    };
+    let mut at = own;
+    for part in parents {
+        match at.get(part) {
+            Some(toml::Value::Table(inner)) => at = inner,
+            Some(_) => return true,
+            None => return false,
+        }
+    }
+    at.contains_key(last)
+}
+
 /// Leaving the coordinator: its layer goes, and what was confirmed of it.
 pub(crate) fn forget(config: &Path) -> Result<()> {
     shared_confirmed::forget()?;
