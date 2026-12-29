@@ -86,8 +86,14 @@ pub enum Command {
         #[arg(long = "tag")]
         tags: Vec<String>,
     },
-    /// Leave this worker's coordinator: its token is revoked, and it works alone.
-    Leave,
+    /// Leave this worker's coordinator: its token is revoked, its shared settings go with it,
+    /// and it works alone. Pass `--keep-settings` to copy the shared settings in force into
+    /// config.toml first.
+    Leave {
+        /// Copy the shared settings in force into config.toml before removing shared.toml.
+        #[arg(long)]
+        keep_settings: bool,
+    },
     /// Pair a device with the coordinator's app: a one-time code, as `vendetta app pair`.
     Pair {
         /// Print JSON.
@@ -154,7 +160,7 @@ pub fn command(command: Command) -> Result<()> {
         Command::Releases => rollout::releases_command(),
         Command::Rollout { revision, json } => rollout::rollout_command(revision, json),
         // The worker's own: `main` runs them.
-        Command::Join { .. } | Command::Leave => unreachable!("main runs join and leave"),
+        Command::Join { .. } | Command::Leave { .. } => unreachable!("main runs join and leave"),
         Command::Pair { json } => plugins::pair(json),
         Command::Status { json } => status::command(json),
         Command::Devices => plugins::devices(),

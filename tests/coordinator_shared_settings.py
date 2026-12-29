@@ -241,7 +241,8 @@ def main():
         for name, worker in workers.items():
             waiting.wait(lambda: bound(worker) == {'M-d'},
                          lambda: f'{name}: {bound(worker)}\n{logged(name)[-3000:]}', 30)
-            assert logged(name).count(refused) == 1, logged(name)[-3000:]
+            after_restart = logged(name).rsplit('Plugin terminal-tmux: config changed; restarted', 1)[-1]
+            assert after_restart.count(refused) == 1, logged(name)[-3000:]
         # A changed one is bound by the running plugin.
         coordinator_config.write_text(coordinator_config.read_text().replace('"alt+d"', '"alt+g"'))
         for name, worker in workers.items():
@@ -297,13 +298,22 @@ def main():
                 show(worker, 'schedules.keep_finished')
         print('PASS with the coordinator down each worker keeps its shared.toml')
 
-        # Leaving copies the shared settings in force into config.toml and deletes shared.toml.
+        # Leaving without --keep-settings deletes shared.toml and drops its settings.
         left = coordinated.cli(b['env'], b['config'], 'coordinator', 'leave')
         assert left.returncode == 0, left
+        assert '--keep-settings' in left.stdout, left.stdout
         waiting.wait(lambda: not b['shared'].exists(), 'B kept shared.toml after leaving', 30)
-        assert show(b, 'schedules.keep_finished') == 'schedules.keep_finished = 7  # this worker', \
-            show(b, 'schedules.keep_finished')
-        print('PASS leaving the coordinator copies in-force shared settings into config.toml and deletes shared.toml')
+        assert show(b, 'schedules.keep_finished').endswith('# default'), show(b, 'schedules.keep_finished')
+
+        # Leaving with --keep-settings copies the shared settings in force into config.toml first.
+        kept_leave = coordinated.cli(a['env'], a['config'], 'coordinator', 'leave', '--keep-settings')
+        assert kept_leave.returncode == 0, kept_leave
+        waiting.wait(lambda: not a['shared'].exists(), 'A kept shared.toml after leaving', 30)
+        assert show(a, 'schedules.keep_finished') == 'schedules.keep_finished = 7  # this worker', \
+            show(a, 'schedules.keep_finished')
+        assert show(a, 'auto_delete.after') == 'auto_delete.after = "1h"  # this worker', \
+            show(a, 'auto_delete.after')
+        print('PASS leaving drops shared settings by default, and --keep-settings copies those in force into config.toml')
 
 
 if __name__ == '__main__':

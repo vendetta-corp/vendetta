@@ -181,10 +181,9 @@ vendetta coordinator leave             # on the worker: revoke its token and wor
 A worker on another commit than the coordinator reads `outdated`; a build from a checkout with
 changes has no commit, so its build is compared instead, and that differs on every platform.
 
-`leave` copies the shared settings in force into this worker's `config.toml` (keeping its own
-values and comments, without unconfirmed settings or `[[placement]]`), removes the
-`[coordinator]` table, `shared.toml`, and the enrollment, and keeps the rest of the config. If
-the copy cannot be written, `leave` fails and leaves `shared.toml` and the link in place. When
+`leave` removes `[coordinator]`, `shared.toml`, and the enrollment, keeping the rest of the
+config; pass `--keep-settings` to copy the shared settings in force into `config.toml` first
+(keeping your own values and comments, without unconfirmed settings or `[[placement]]`). When
 the coordinator can't be reached, the worker still leaves, and `leave` tells you to run
 `remove` on the coordinator, unless the worker joins again.
 
@@ -561,8 +560,9 @@ settings.harnesses.claude.env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS
 
 Entries apply in order; a later matching entry wins per key. Each worker gets those that match
 it when it links and whenever the file or its tags change, and writes them to
-`~/.config/vendetta/shared.toml`. It keeps that file while the coordinator is down; leaving
-copies the settings in force into `config.toml` and deletes `shared.toml`. Edits to `shared.toml` are overwritten. A [host](/running/hosts/) a worker
+`~/.config/vendetta/shared.toml`. It keeps that file while the coordinator is down and
+deletes it when it leaves (unless `leave --keep-settings` copies the settings in force into
+`config.toml` first). Edits to `shared.toml` are overwritten. A [host](/running/hosts/) a worker
 made matches by the tags it joined with.
 
 A worker's own `config.toml` wins over a shared value: tables merge key by key, and a list is

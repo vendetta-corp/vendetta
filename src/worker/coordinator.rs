@@ -1379,7 +1379,7 @@ fn forget_coordinator(directory: &Path) {
 }
 
 /// `vendetta coordinator leave`.
-pub fn leave(config: Option<PathBuf>) -> Result<()> {
+pub fn leave(config: Option<PathBuf>, keep_settings: bool) -> Result<()> {
     let path = config_file(config)?;
     let raw = std::fs::read_to_string(&path).unwrap_or_default();
     let url = settings(&path).map(|settings| settings.url);
@@ -1388,6 +1388,7 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
         url.is_some() || enrolled.is_some(),
         "This worker has joined no coordinator"
     );
+    let had_shared = vendetta_protocol::config::shared_path(&path).exists();
     let had_coordinator = raw
         .lines()
         .any(|line| line.trim_start().starts_with("[coordinator"));
@@ -1396,13 +1397,20 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
     } else {
         raw.clone()
     };
-    let after = super::shared_settings::copy_into_config(&without, &path).context(
-        "Copy the shared settings in force into config.toml; shared.toml stays in place",
-    )?;
+    let after = if keep_settings {
+        super::shared_settings::copy_into_config(&without, &path).context(
+            "Copy the shared settings in force into config.toml; shared.toml stays in place",
+        )?
+    } else {
+        without
+    };
     if after != raw {
-        write_config_atomic(&path, &after).context(
-            "Write config.toml with the shared settings in force; shared.toml stays in place",
-        )?;
+        let context = if keep_settings {
+            "Write config.toml with the shared settings in force; shared.toml stays in place"
+        } else {
+            "Write config.toml"
+        };
+        write_config_atomic(&path, &after).context(context)?;
     }
     let told = match (&url, &enrolled) {
         (Some(url), Some(enrolled)) => one_exchange(
@@ -1421,8 +1429,16 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
     };
     forget_coordinator(&directory());
     // The coordinator's shared settings go with it.
-    if let Err(error) = super::shared_settings::forget(&path) {
-        println!("Its shared settings stay in place ({error:#}): remove that file by hand.");
+    match super::shared_settings::forget(&path) {
+        Ok(()) if !keep_settings && had_shared => {
+            println!(
+                "The coordinator's shared settings went with it; pass --keep-settings to keep them in config.toml."
+            );
+        }
+        Ok(()) => {}
+        Err(error) => {
+            println!("Its shared settings stay in place ({error:#}): remove that file by hand.");
+        }
     }
     // The schedules this worker ran are its own again; the others' go.
     if let Some(enrolled) = &enrolled

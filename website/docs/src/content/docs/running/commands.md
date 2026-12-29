@@ -4069,10 +4069,15 @@ Options:
 
 ### `vendetta coordinator leave`
 
-Leave this worker's coordinator: its token is revoked, and it works alone
+Leave this worker's coordinator: its token is revoked, its shared settings go with it, and it works alone. Pass `--keep-settings` to copy the shared settings in force into config.toml first
 
 ```text
 vendetta coordinator leave [OPTIONS]
+```
+
+```text
+Options:
+      --keep-settings    Copy the shared settings in force into config.toml before removing shared.toml
 ```
 
 ### `vendetta coordinator pair`

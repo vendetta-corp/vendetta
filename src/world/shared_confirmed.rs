@@ -356,11 +356,11 @@ fn leave_copies_in_force_shared_settings_into_config_and_leaves_nothing_half_don
     // Failure case: unwritable config directory leaves shared.toml and [coordinator] in place.
     let orig_mode = std::fs::metadata(&config_dir).unwrap().permissions().mode();
     std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let failed = worker.run(|| crate::worker::coordinator::leave(Some(config_path.clone())));
+    let failed = worker.run(|| crate::worker::coordinator::leave(Some(config_path.clone()), true));
     std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(orig_mode)).unwrap();
     assert!(
         failed.is_err(),
-        "leave should fail when config.toml cannot be written"
+        "leave --keep-settings should fail when config.toml cannot be written"
     );
     assert!(
         shared_path.exists(),
@@ -373,9 +373,9 @@ fn leave_copies_in_force_shared_settings_into_config_and_leaves_nothing_half_don
         "[coordinator] must stay in place when leave fails"
     );
 
-    // Success case: real leave copies in-force settings into config.toml and deletes shared.toml.
+    // Success case: real leave --keep-settings copies in-force settings into config.toml and deletes shared.toml.
     worker
-        .run(|| crate::worker::coordinator::leave(Some(config_path.clone())))
+        .run(|| crate::worker::coordinator::leave(Some(config_path.clone()), true))
         .unwrap();
     assert!(
         !shared_path.exists(),
@@ -393,4 +393,36 @@ fn leave_copies_in_force_shared_settings_into_config_and_leaves_nothing_half_don
     assert_eq!(loaded.auto_delete.after, "1d");
     assert_eq!(loaded.vms.dir, "/srv/vms-keep");
     assert!(loaded.placement.is_empty());
+}
+
+#[test]
+fn leave_without_keep_settings_drops_shared_settings() {
+    let coordinator = Coordinator::start_with(
+        "coordinator-leave-default",
+        "[[shared]]\nsettings.icons = 'nerd'\nsettings.auto_delete.after = '3d'\n",
+        &[("VENDETTA_TEST_COORDINATOR_POLL_MS", "100")],
+    );
+    let worker = super::worker::Worker::start("leaver-default", "# own comment\n");
+    worker.join(&coordinator, "leaver-default").unwrap();
+    let config_path = worker.config().to_owned();
+    let shared_path = vendetta_protocol::config::shared_path(&config_path);
+    wait("shared.toml written", || {
+        std::fs::read_to_string(&shared_path)
+            .unwrap_or_default()
+            .contains("nerd")
+    });
+
+    worker
+        .run(|| crate::worker::coordinator::leave(Some(config_path.clone()), false))
+        .unwrap();
+    assert!(
+        !shared_path.exists(),
+        "shared.toml must be removed on leave"
+    );
+    let final_raw = std::fs::read_to_string(&config_path).unwrap();
+    assert!(final_raw.contains("# own comment"), "{final_raw}");
+    assert!(!final_raw.contains("nerd"), "{final_raw}");
+    assert!(!final_raw.contains("3d"), "{final_raw}");
+    let loaded = worker.run(|| vendetta_base::config::Config::load(Some(config_path)).unwrap());
+    assert_eq!(loaded.icons, vendetta_protocol::Icons::Auto);
 }
