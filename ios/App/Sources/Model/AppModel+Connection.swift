@@ -786,7 +786,7 @@ extension AppModel {
         }
         // Runs when a previously offline worker comes back online, unless `.connected`
         // already refreshed launch options in this same batch.
-        if workerCameBack, !changes.effects.contains(where: { if case .connected = $0 { return true }; return false }) {
+        if workerCameBack, !effects.contains(where: { if case .connected = $0 { return true }; return false }) {
             Task { await refreshLaunchOptions() }
         }
         // Sends a restart lost go again on this connection.
