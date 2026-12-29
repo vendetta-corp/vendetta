@@ -55,6 +55,8 @@ struct UiScope {
     var now: Date
     var setFilter: (UiFilter) -> Void
     var cardActions: CardActions
+    /// Section key to open and scroll to once loaded (e.g. `"host:mac"` from a low-disk notice).
+    var focusSection: String? = nil
 
     /// The keys a layout draws, as the kit laid the page out: those that
     /// exist, are drawable, show at this width, pass the filter, and are no
@@ -119,6 +121,8 @@ struct PluginPageScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     var plugin: String
     var page: String
+    /// Optional section key to open and scroll to once loaded.
+    var section: String? = nil
     /// Drawn as the wide layout's home: no back to go to.
     var home = false
     @State private var width: CGFloat = 0
@@ -266,7 +270,8 @@ struct PluginPageScreen: View {
                     let scope = UiScope(
                         plugin: plugin, pageID: page, page: data, layout: layout, filter: filter.wrappedValue,
                         wide: wide, now: context.date, setFilter: { next in withAnimation(.dashboardMove) { filter.wrappedValue = next } },
-                        cardActions: CardActions(stop: { stopping = $0 }, resume: { resuming = $0 }))
+                        cardActions: CardActions(stop: { stopping = $0 }, resume: { resuming = $0 }),
+                        focusSection: section)
                     if layout.lanes != nil {
                         // Lanes fill the screen and scroll on their own.
                         UiNodeView(key: data.root, scope: scope)

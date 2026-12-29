@@ -31,8 +31,8 @@ enum Route: Hashable {
     case history
     /// A chat read from the message log.
     case log(LogName)
-    /// A plugin's page, such as the dashboard plugin's Overview.
-    case plugin(plugin: String, page: String)
+    /// A plugin's page, such as the dashboard plugin's Overview, optionally scrolled to a section.
+    case plugin(plugin: String, page: String, section: String? = nil)
 
     /// A compact form for scene storage and links: `topic/<id>`, `root`, `tasks`, `settings`.
     var path: String {
@@ -52,7 +52,9 @@ enum Route: Hashable {
         case .bottomBar: return "bottom-bar"
         case .history: return "history"
         case .log(let name): return "log/\(Self.quoted(name.worker))/\(Self.quoted(name.chat))"
-        case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
+        case .plugin(let plugin, let page, let section):
+            if let section { return "p/\(plugin)/\(page)/\(Self.quoted(section))" }
+            return "p/\(plugin)/\(page)"
         }
     }
 
@@ -80,9 +82,10 @@ enum Route: Hashable {
             self = .log(LogName(worker: rest[0], chat: rest[1]))
         // `p/…` as the app keeps it, `page/…` as chats link it (`vendetta://page/PLUGIN/PAGE`).
         case "p" where parts.count == 2, "page" where parts.count == 2:
-            let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
-            guard rest.count == 2, !rest[0].isEmpty, !rest[1].isEmpty else { return nil }
-            self = .plugin(plugin: rest[0], page: rest[1])
+            let rest = parts[1].split(separator: "/", maxSplits: 2).map(String.init)
+            guard rest.count >= 2, !rest[0].isEmpty, !rest[1].isEmpty else { return nil }
+            let section = rest.count == 3 && !rest[2].isEmpty ? (rest[2].removingPercentEncoding ?? rest[2]) : nil
+            self = .plugin(plugin: rest[0], page: rest[1], section: section)
         default: return nil
         }
     }

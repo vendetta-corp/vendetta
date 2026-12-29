@@ -39,6 +39,7 @@ struct UiDocumentView: View {
     /// The bar has the page's title, search and icons.
     var barred: Bool
     @State private var doc: DiffDocument
+    @State private var scrolledSection: String?
 
     static let noteBox = "page-note-box"
 
@@ -105,6 +106,14 @@ struct UiDocumentView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                 guard doc.editing != nil else { return }
                 withAnimation(.snappy) { proxy.scrollTo(Self.noteBox, anchor: .bottom) }
+            }
+            .onAppear {
+                guard let target = scope.focusSection, scrolledSection != target else { return }
+                guard let match = blocks.first(where: { $0.id == target || $0.id == "head:\(target)" || $0.id == "title:\(target)" }) else { return }
+                scrolledSection = target
+                DispatchQueue.main.async {
+                    withAnimation(.quietMotion) { proxy.scrollTo(match.id, anchor: .top) }
+                }
             }
         }
         .safeAreaInset(edge: .bottom) {

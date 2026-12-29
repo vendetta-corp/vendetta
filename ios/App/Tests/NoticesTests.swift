@@ -35,6 +35,14 @@ final class NoticesTests: XCTestCase {
         XCTAssertEqual(Route(path: "root"), .notices(nil))
         XCTAssertEqual(Route.notices(nil).path, "notices")
         XCTAssertEqual(Route.notices("42").path, "notices/42")
+        XCTAssertEqual(
+            Route(path: "p/resources/resources/host%3Amac"),
+            .plugin(plugin: "resources", page: "resources", section: "host:mac")
+        )
+        XCTAssertEqual(
+            Route.plugin(plugin: "resources", page: "resources", section: "host:mac").path,
+            "p/resources/resources/host%3Amac"
+        )
     }
 
     func testRootPushOpensNoticesAtMessage() async throws {
@@ -45,6 +53,9 @@ final class NoticesTests: XCTestCase {
 
         model.openPush(PushTarget(["message": "28"]))
         XCTAssertEqual(model.current, .notices("28"))
+
+        model.open(topic: nil)
+        XCTAssertEqual(model.current, .notices(nil))
     }
 
     func testNoticesProjectsAlertsTargetsAndUnreadMark() async throws {
@@ -61,8 +72,9 @@ final class NoticesTests: XCTestCase {
         XCTAssertEqual(disk?.target, KitNoticeTarget(kind: "resources", name: "mac"))
         XCTAssertFalse(disk?.unknownTarget ?? true)
 
-        // Marking root read clears unread alerts when no waiting card remains.
-        model.markRead(nil)
+        // Mark all as read also clears unread notices.
+        model.markAllRead()
+        XCTAssertTrue(model.notices.items.allSatisfy { !$0.unread })
         if model.notices.waiting.isEmpty {
             XCTAssertFalse(model.notices.hasMark)
         }

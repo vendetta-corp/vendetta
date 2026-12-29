@@ -333,9 +333,10 @@ extension AppModel {
     }
 
 
-    /// Whether a chat of the home list can be marked read, for its menu.
+    /// Whether a chat of the home list or Notices can be marked read, for its menu.
     func findUnread() {
         let any = homeListing.topics.keys.contains { feeds[$0]?.homeMarkable == true }
+            || notices.items.contains(where: \.unread)
         if hasHomeUnreadChats != any { hasHomeUnreadChats = any }
     }
 
@@ -430,8 +431,13 @@ extension AppModel {
             let own = chat.waitingCards()
             if own != ownCards { ownCards = own }
         }
-        let nextNotices = chat.notices()
-        if nextNotices != notices { notices = nextNotices }
+        if every || changes.chats.contains(ChatState.rootKey) || changes.topics.contains(ChatState.rootKey) {
+            let nextNotices = chat.notices()
+            if nextNotices != notices {
+                notices = nextNotices
+                marked = true
+            }
+        }
         // Every screen's rows, a pushed project's too: their unread is the home list's (`homeUnread`).
         refreshLooks(updated)
         if !changes.topics.isEmpty || changes.groups || changes.list { covers = [:] }

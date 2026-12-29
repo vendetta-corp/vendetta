@@ -8,11 +8,16 @@ struct NoticesView: View {
     @Environment(AppModel.self) private var model
     var focus: String?
     @State private var expanded: Set<String> = []
+    @State private var askedOlderAt = -1
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 14
+    @ScaledMetric(relativeTo: .body) private var iconCircle: CGFloat = 32
+
+    private var rootFeed: ChatFeed {
+        model.feed(nil)
+    }
 
     private var rootMessages: [String: Message] {
-        Dictionary(
-            uniqueKeysWithValues: (model.state.messages[ChatState.rootKey] ?? []).map { ($0.id, $0) }
-        )
+        Dictionary(uniqueKeysWithValues: rootFeed.messages.map { ($0.id, $0) })
     }
 
     private var waitingMessages: [Message] {
@@ -77,6 +82,15 @@ struct NoticesView: View {
                                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                                             .strokeBorder(Quiet.rule, lineWidth: 1)
                                     )
+                                    if rootFeed.hasOlder {
+                                        Button("Show earlier") {
+                                            model.loadOlder(nil)
+                                        }
+                                        .font(Quiet.Fonts.meta.weight(.medium))
+                                        .foregroundStyle(Quiet.ink2)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.top, 6)
+                                    }
                                 }
                             }
                         }
@@ -87,8 +101,9 @@ struct NoticesView: View {
                 }
             }
             .onAppear {
-                model.markRead(nil)
-                if let focus {
+                if model.isViewing(nil) { model.markRead(nil) }
+                loadOlderIfNeeded()
+                if let focus, rootMessages[focus] != nil {
                     expanded.insert(focus)
                     DispatchQueue.main.async {
                         withAnimation(.quietMotion) { proxy.scrollTo(focus, anchor: .center) }
@@ -96,7 +111,17 @@ struct NoticesView: View {
                 }
             }
             .onChange(of: model.notices.unread) { _, _ in
-                model.markRead(nil)
+                if model.isViewing(nil) { model.markRead(nil) }
+            }
+            .onChange(of: rootFeed.messages.count) { _, _ in
+                if let focus, rootMessages[focus] != nil {
+                    expanded.insert(focus)
+                    DispatchQueue.main.async {
+                        withAnimation(.quietMotion) { proxy.scrollTo(focus, anchor: .center) }
+                    }
+                } else {
+                    loadOlderIfNeeded()
+                }
             }
         }
         .navigationTitle("Notices")
@@ -104,11 +129,23 @@ struct NoticesView: View {
         .accessibilityIdentifier("notices-screen")
     }
 
+    private func loadOlderIfNeeded() {
+        guard let focus, rootMessages[focus] == nil, rootFeed.hasOlder else { return }
+        let count = rootFeed.messages.count
+        guard askedOlderAt != count else { return }
+        askedOlderAt = count
+        model.loadOlder(nil)
+    }
+
     @ViewBuilder
     private func noticeRow(_ item: KitNoticeItem, message: Message?) -> some View {
         if item.settledSecret, let message, let card = message.secret {
             SecretCardView(card: card, message: message)
                 .padding(10)
+                .overlay(focusRing(for: item.id))
+        } else if let message, let timer = message.timer {
+            TimerCard(message: message, timer: timer)
+                .padding(12)
                 .overlay(focusRing(for: item.id))
         } else if item.unknownTarget {
             rowContent(item, tappable: false)
@@ -142,9 +179,9 @@ struct NoticesView: View {
 
         return HStack(alignment: .top, spacing: 12) {
             Image(systemName: isTimer ? "clock" : (isAlarm ? "bell.badge" : "bell"))
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: iconSize, weight: .medium))
                 .foregroundStyle(isAlarm ? Quiet.alarm : Quiet.ink2)
-                .frame(width: 32, height: 32)
+                .frame(width: iconCircle, height: iconCircle)
                 .background(Quiet.paper3, in: Circle())
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -194,7 +231,7 @@ struct NoticesView: View {
     private func open(_ target: KitNoticeTarget) {
         switch target.kind {
         case "resources":
-            model.show(.plugin(plugin: "resources", page: "resources"))
+            model.show(.plugin(plugin: "resources", page: "resources", section: target.name.map { "host:\($0)" }))
         case "project":
             if let name = target.name { model.show(.project(name)) }
         case "topic":
