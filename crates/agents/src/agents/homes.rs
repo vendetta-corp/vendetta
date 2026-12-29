@@ -122,8 +122,15 @@ pub(super) fn received(mut homes: Vec<ChatHome>) {
     }
     let homes = Arc::new(homes);
     *told() = Some(homes.clone());
+    // Keep `Waiting` in memory only: never written to disk so an older worker can still read its
+    // file and an older coordinator that forgot a wait does not lock the chat.
+    let saved: Vec<ChatHome> = homes
+        .iter()
+        .filter(|home| home.state != HomeState::Waiting)
+        .cloned()
+        .collect();
     // What it said is not known here after a restart, but is asked for then.
-    if let Err(error) = HOMES.replace(&homes) {
+    if let Err(error) = HOMES.replace(&saved) {
         eprintln!("Coordinator link: saving where the chats live: {error:#}");
     }
     *awaited() = None;
@@ -146,6 +153,11 @@ fn word_came() {
 /// How many times the coordinator has told where the chats live (or an agent changed).
 pub fn seen() -> u64 {
     *CAME.0.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Wakes the moving-chats loop immediately.
+pub fn wake() {
+    word_came();
 }
 
 /// Waits until the coordinator says more than it had `seen` times, at most for `rests`; how often it
@@ -192,7 +204,8 @@ pub fn agent_changed() {
 /// chat that moved, nor goes back a term, unless its own file was lost or is an older one.
 fn keep(homes: &mut Vec<ChatHome>, before: &[ChatHome], own: &str) {
     let mut kept = 0;
-    let left = |home: &&ChatHome| home.is_not_at(own) && !home.deleted;
+    let left =
+        |home: &&ChatHome| home.state != HomeState::Waiting && home.is_not_at(own) && !home.deleted;
     for home in before.iter().filter(left) {
         let at = (homes.iter()).position(|told| told.conversation == home.conversation);
         match at {
@@ -446,6 +459,7 @@ mod tests {
         ChatHome {
             deleted: false,
             now: false,
+            for_manager: false,
             conversation: key(session),
             home: home.into(),
             term: 2,
@@ -578,6 +592,30 @@ mod tests {
             home("left", OWN, HomeState::Settled, &[OTHER]),
         )]);
         assert!(here("left"));
+    }
+
+    #[test]
+    fn waiting_moves_stay_in_memory_only() {
+        let (_dir, instance) = desk("homes-waiting-memory");
+        let _entered = instance.enter();
+        let wait = home("wait", OTHER, HomeState::Waiting, &[OWN]);
+        let left = home("left", OTHER, HomeState::Settled, &[OWN]);
+        received(vec![wait.clone(), left.clone()]);
+        assert_eq!(elsewhere(&key("wait")), Some(wait));
+        // Disk file omits `Waiting` so an older worker can always read it.
+        assert_eq!(*HOMES.checked().unwrap(), std::slice::from_ref(&left));
+        // An older coordinator that forgot `Waiting` does not lock the chat via `keep()`.
+        received(vec![left.clone()]);
+        assert_eq!(elsewhere(&key("wait")), None);
+        assert!(ensure_here(&key("wait")).is_ok());
+        // After a worker restart (memory cleared), `Waiting` is gone until told again.
+        received(vec![
+            home("wait", OTHER, HomeState::Waiting, &[OWN]),
+            left.clone(),
+        ]);
+        *told() = None;
+        assert_eq!(elsewhere(&key("wait")), None);
+        assert_eq!(elsewhere(&key("left")), Some(left));
     }
 
     #[test]

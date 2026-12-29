@@ -300,6 +300,7 @@ impl Homes {
         term: i64,
         now: bool,
         knowing: Option<CopyKnown>,
+        for_manager: bool,
     ) -> Result<ChatHome> {
         let mut saved = self.lock();
         let mut next = saved.clone();
@@ -316,18 +317,19 @@ impl Homes {
         if now {
             one.now = true;
         }
+        if !for_manager {
+            one.for_manager = false;
+        }
         let result = one.clone();
+        let entry = next.leaving.entry(conversation.to_owned()).or_default();
         if let Some(knowing) = knowing {
-            next.leaving
-                .entry(conversation.to_owned())
-                .or_default()
-                .knowing = Some(knowing);
+            entry.knowing = Some(knowing);
         }
         if now {
-            next.leaving
-                .entry(conversation.to_owned())
-                .or_default()
-                .waiting = None;
+            entry.waiting = None;
+        }
+        if !for_manager {
+            entry.for_manager = false;
         }
         next.version += 1;
         self.save(&mut saved, next)?;
@@ -347,6 +349,7 @@ impl Homes {
                 .context("chat_moved: The chat is not waiting to leave this computer")?;
             one.state = HomeState::Moving;
             one.now = false;
+            one.for_manager = false;
             Ok(one.clone())
         })?;
         self.clear_trouble(conversation);
@@ -542,6 +545,7 @@ impl Homes {
         leaves: Leaving,
     ) -> Result<ChatHome> {
         let (state, now) = start;
+        let for_manager = leaves.for_manager;
         self.change_with(Some((conversation, leaves)), |list| {
             let at = match list.iter().position(|one| one.conversation == conversation) {
                 Some(at) => at,
@@ -555,6 +559,7 @@ impl Homes {
                         past: Vec::new(),
                         deleted: false,
                         now: false,
+                        for_manager: false,
                     });
                     list.len() - 1
                 }
@@ -585,6 +590,7 @@ impl Homes {
             one.state = state;
             one.deleted = false;
             one.now = state == HomeState::Waiting && now;
+            one.for_manager = state == HomeState::Waiting && for_manager;
             Ok(one.clone())
         })
     }
@@ -638,6 +644,7 @@ fn give_up(one: &mut ChatHome) {
     }
     one.state = HomeState::Settled;
     one.now = false;
+    one.for_manager = false;
 }
 
 /// How long `ready_move` waits after stopping an agent for its last writes to reach the
@@ -680,19 +687,15 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
         let want_now = stop == MoveStop::Now;
         let want_knowing = asked.knowing.is_some();
         if want_now || want_knowing {
-            let prior_for_manager = coordinator
-                .homes
-                .lock()
-                .leaving
-                .get(conversation)
-                .is_some_and(|l| l.for_manager);
+            // An owner sending `--now` or `--knowing` on a move a manager began is judged as the
+            // owner.
             let stood = stood(coordinator, &home, conversation)?;
             may(
                 coordinator,
                 &home,
                 conversation,
                 stood.as_ref(),
-                asked.for_manager || prior_for_manager,
+                asked.for_manager,
             )?;
             let updated = coordinator.homes.update_waiting(
                 conversation,
@@ -700,6 +703,7 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
                 one.term,
                 want_now,
                 asked.knowing,
+                asked.for_manager,
             )?;
             coordinator.homes.clear_trouble(conversation);
             follow(coordinator)?;
@@ -1085,7 +1089,8 @@ fn ready_move(coordinator: &Coordinator, id: &str, params: Value) -> Result<Valu
         Ok(moved) => Ok(serde_json::to_value(moved)?),
         Err(error) => {
             // The agent has already exited: clear `waiting` so apps don't keep saying
-            // "when this turn ends", and note the refusal so the owner sees the ways out.
+            // "when this turn ends". Keep `copy_lacks` quiet on the coordinator so the worker can
+            // retry slow uploads and report `home_trouble` only if it persists.
             let _ = coordinator.homes.set_waiting(
                 id,
                 &HomeWaiting {
@@ -1094,7 +1099,10 @@ fn ready_move(coordinator: &Coordinator, id: &str, params: Value) -> Result<Valu
                     waiting: None,
                 },
             );
-            coordinator.homes.noted(&one, &format!("{error:#}"));
+            let why = format!("{error:#}");
+            if !why.contains("copy_lacks:") {
+                coordinator.homes.noted(&one, &why);
+            }
             Err(error)
         }
     }

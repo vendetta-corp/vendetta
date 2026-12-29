@@ -59,6 +59,9 @@ pub struct ChatHome {
     /// While `waiting`: stop the agent immediately even if in a turn or running background work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub now: bool,
+    /// While `waiting`: the move was asked for a manager (refuse if the owner keeps the chat).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_manager: bool,
 }
 
 impl ChatHome {

@@ -1022,6 +1022,10 @@ impl LiveCarried {
     }
 
     fn set(&self, state: &str, background: Value) {
+        self.set_with(state, background, None);
+    }
+
+    fn set_with(&self, state: &str, background: Value, compacting_ms: Option<i64>) {
         let now_ms = chrono::Utc::now().timestamp_millis();
         let body = json!({
             "provider": CARRIED,
@@ -1033,6 +1037,7 @@ impl LiveCarried {
             "detail": "Carried fixture",
             "updated_ms": now_ms,
             "background": background,
+            "compacting_ms": compacting_ms,
         });
         let tmp = self.record.with_extension("tmp");
         std::fs::write(&tmp, body.to_string()).unwrap();
@@ -1467,4 +1472,246 @@ fn a_waiting_move_refused_for_copy_lacks_after_stop_completes_with_knowing() {
     );
     desk.settled_at_b();
     let _ = std::fs::set_permissions(&unread, std::fs::Permissions::from_mode(0o600));
+}
+
+/// Point 1: a chat not yet in the message log (during the 30 s `early` window after start) is read
+/// and its files queued immediately by `sync_now(conversation)` so the move settles.
+#[test]
+fn a_chat_not_yet_in_the_log_syncs_and_moves_during_early_window() {
+    let mut desk = desk();
+    // Restart `a` with a 60 s `MESSAGE_LOG_FIRST` window so `Keeper::early` is active.
+    let next = desk.a.0.leave(&[]).unwrap();
+    next.set_var("VENDETTA_TEST_MESSAGE_LOG_FIRST_MS", "60000");
+    desk.a.0.come_back(next).unwrap();
+    wait(
+        || "a is linked again".into(),
+        || desk.a.try_owner("move_agent", json!({"agent": key()})).ok(),
+    );
+
+    // Create a brand-new `carried` chat on `a` that is not in `message-log` yet.
+    let fresh_session = "fresh-early";
+    let fresh_key = key_of(fresh_session);
+    let folder = carried(&desk.a).join("work-at-a");
+    let file = folder.join(format!("{fresh_session}.jsonl"));
+    let cwd = desk.a.0.run(|| history::recorded(&key()).remove(0).cwd);
+    let header = json!({"type": "session", "id": fresh_session, "cwd": cwd});
+    std::fs::write(&file, format!("{header}\n{SAID}")).unwrap();
+    desk.a.0.run(|| {
+        history::note_moved(&fresh_key, fresh_session, ("", &cwd), &file).unwrap();
+    });
+    // Start a live idle agent for `fresh-early` and move it while `early` is still active.
+    let exe = desk._programs.path().join("carried-early");
+    let pid_file = desk._programs.path().join("carried-early.pid");
+    let _ = std::fs::remove_file(&pid_file);
+    std::fs::write(
+        &exe,
+        format!(
+            "#!/usr/bin/env python3\nimport os, signal, sys, time\n\
+             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n\
+             open({:?}, 'w').write(str(os.getpid()))\n\
+             while True:\n    time.sleep(0.5)\n",
+            pid_file.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tmux = desk.a.tmux_socket().to_path_buf();
+    let xdg_state = desk
+        .a
+        .0
+        .run(|| vendetta_protocol_rt::dirs::var_os("XDG_STATE_HOME").unwrap());
+    let state_env = format!("XDG_STATE_HOME={}", xdg_state.to_string_lossy());
+    let out = desk.a.0.run(|| {
+        vendetta_instance::command("tmux")
+            .arg("-S")
+            .arg(&tmux)
+            .args(["new-session", "-d", "-c", &cwd, "-e", &state_env])
+            .arg(&exe)
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .output()
+            .unwrap()
+    });
+    assert!(out.status.success());
+    let pid: u32 = wait(
+        || "fresh-early pid".into(),
+        || std::fs::read_to_string(&pid_file).ok()?.trim().parse().ok(),
+    );
+    let start = wait(
+        || "fresh-early start".into(),
+        || {
+            let s = vendetta_protocol_rt::process::process_start(pid);
+            (!s.is_empty()).then_some(s)
+        },
+    );
+    let hooks = desk.a.0.run(vendetta_agents::agents::hooks::directory);
+    let record = hooks.join(format!("{pid}.json"));
+    let body = json!({
+        "provider": CARRIED,
+        "pid": pid,
+        "process_start": start,
+        "session_id": fresh_session,
+        "cwd": cwd,
+        "state": "idle",
+        "detail": "Carried early fixture",
+        "updated_ms": chrono::Utc::now().timestamp_millis(),
+        "background": [],
+    });
+    std::fs::write(&record, body.to_string()).unwrap();
+    wait(|| "fresh-early listed".into(), || live(&desk.a, &fresh_key));
+
+    let moved = desk.a.owner(
+        "move_agent",
+        json!({"agent": fresh_key, "to": "b", "project": "chats", "knowing": "copy_unclear"}),
+    );
+    assert!(
+        matches!(moved["state"].as_str(), Some("waiting" | "moving")),
+        "{moved}"
+    );
+    wait(
+        || "fresh-early settled at b during early window".into(),
+        || {
+            let s = desk
+                .a
+                .try_owner("move_agent", json!({"agent": fresh_key}))
+                .ok()?;
+            (s["state"] == "settled" && s["computer"] == "b").then_some(())
+        },
+    );
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGKILL);
+    }
+}
+
+/// Point 2: `copy_lacks:` is not a permanent refusal — once the slow upload finishes, the move
+/// retries on its own and settles without needing `--knowing`.
+#[test]
+fn copy_lacks_retries_and_settles_once_upload_finishes() {
+    use std::os::unix::fs::PermissionsExt;
+    timers(&[("CHAT_MOVES_COPY_WAIT", "200")]);
+    let desk = desk();
+    let agent = LiveCarried::start(&desk, "running", json!([]));
+    let moved = desk
+        .a
+        .owner("move_agent", json!({"agent": key(), "to": "b"}));
+    assert_eq!(moved["state"], "waiting", "{moved}");
+
+    // Block copying of a session file so the first `home_ready` hits `copy_lacks:`.
+    let unread = carried(&desk.a)
+        .join("work-at-a")
+        .join(SESSION)
+        .join("slow.txt");
+    std::fs::write(&unread, "slow upload").unwrap();
+    std::fs::set_permissions(&unread, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    agent.set("idle", json!([]));
+    wait(
+        || format!("stopped and hit copy_lacks: {:?}", desk.stands()),
+        || {
+            let s = desk.stands();
+            let home = s.home?;
+            (home.state == HomeState::Waiting && s.waiting.is_none() && agent.exited(&desk))
+                .then_some(())
+        },
+    );
+
+    // Unblock the file: without passing `--knowing`, the worker retries and settles on `b`.
+    std::fs::set_permissions(&unread, std::fs::Permissions::from_mode(0o600)).unwrap();
+    desk.settled_at_b();
+}
+
+/// Point 3: a message sent while a running chat is `Waiting` gets `starts` so if the move is given
+/// up after the agent stops, the message resumes the agent on its original computer.
+#[test]
+fn a_message_sent_while_waiting_starts_agent_when_given_up_after_stop() {
+    let desk = desk_with(None, &[SESSION], false);
+    let agent = LiveCarried::start(&desk, "running", json!([]));
+    let moved = desk.move_to("b");
+    assert_eq!(moved["state"], "waiting", "{moved}");
+
+    // Send a message while the running agent is `Waiting` to leave.
+    let entries = desk.a.call("list_agents", json!({}))["agents"].clone();
+    let its = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["conversation_key"] == key())
+        .unwrap();
+    let sent = desk.a.call(
+        "send_message",
+        json!({"id": its["id"], "text": "resume after give-up", "request": "waiting-giveup"}),
+    );
+    assert_eq!(sent["delivery"], "waiting", "{sent}");
+
+    // Take `b` offline so the move stops `a` and pauses in `Moving`, then give up back to `a`.
+    let _next_b = desk.b.0.leave(&[]).unwrap();
+    agent.set("idle", json!([]));
+    wait(
+        || format!("a stopped agent and entered moving: {:?}", desk.stands()),
+        || {
+            let home = desk.stands().home?;
+            (home.state == HomeState::Moving && agent.exited(&desk)).then_some(())
+        },
+    );
+    let stayed = desk.a.owner(
+        "move_agent",
+        json!({"agent": key(), "to": "a", "only_moving": true}),
+    );
+    assert_eq!(stayed["state"], "settled", "{stayed}");
+
+    // The message sent while waiting must resume the agent on `a`.
+    wait(
+        || {
+            format!(
+                "a resumed agent for waiting-giveup: {:?}",
+                at(&desk.a, "waiting-giveup").map(|m| m.state)
+            )
+        },
+        || {
+            let started = std::fs::read_to_string(&desk.starts).ok()?;
+            started.ends_with('\n').then_some(started)
+        },
+    );
+}
+
+/// Point 5: a compacting agent (even with `state: "idle"`) waits under `when_done` until
+/// compaction ends, then stops and moves.
+#[test]
+fn a_compacting_agent_waits_for_when_done_until_idle() {
+    let desk = desk();
+    let agent = LiveCarried::start(&desk, "idle", json!([]));
+    agent.set_with("idle", json!([]), Some(1));
+    wait(
+        || "a lists the agent as compacting".into(),
+        || {
+            let agents = desk.a.call("list_agents", json!({}))["agents"].clone();
+            agents
+                .as_array()?
+                .iter()
+                .find(|e| e["conversation_key"] == key() && !e["compacting_ms"].is_null())
+                .map(|_| ())
+        },
+    );
+    let moved = desk.move_to("b");
+    assert_eq!(moved["state"], "waiting", "{moved}");
+    wait(
+        || format!("a reports waiting on compacting agent: {:?}", desk.stands()),
+        || {
+            let s = desk.stands();
+            (s.home
+                .as_ref()
+                .is_some_and(|h| h.state == HomeState::Waiting)
+                && s.waiting == Some(vendetta_protocol::rpc::homes::MoveWaiting::Turn))
+            .then_some(())
+        },
+    );
+    assert!(
+        !agent.exited(&desk),
+        "compacting agent must wait under when_done"
+    );
+
+    agent.set_with("idle", json!([]), None);
+    desk.settled_at_b();
+    assert!(agent.exited(&desk));
 }

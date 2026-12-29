@@ -519,7 +519,7 @@ impl Control {
     /// withdrawn so it never runs twice, after the one a refused login failed;
     /// and how many more wait in the inbox, which gives them itself. An error when
     /// one of those could not be noted: it is given again where it was.
-    fn withdraw_for_restart(
+    pub(super) fn withdraw_for_restart(
         &mut self,
         id: &str,
         failed_since: Option<i64>,

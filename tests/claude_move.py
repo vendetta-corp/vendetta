@@ -177,13 +177,13 @@ def main():
             key = a.agent()['conversation_key']
             # Wait until both workers have linked, then move the live idle agent in one step.
             answer = moved(a, key, 'b')
-            assert answer['computer'] == 'b' and answer['state'] == 'moving', answer
-            assert a.agent() is None, a.agent()
+            assert answer['computer'] == 'b' and answer['state'] in ('waiting', 'moving'), answer
+            wait(lambda: a.agent() is None, a.why, SOON)
             left = a.transcripts()[0].read_bytes()
             # Sent by its key at a while it moves, it is given at b.
             a.cli('agent', 'send', key, 'SECONDWORD')
             b.killed()
-            wait(lambda: b.transcripts(), b.why, SOON)
+            wait(lambda: b.transcripts(), lambda: f'{a.cli("agent", "move", key)}\n{b.why()}\n{a.why()}', SOON)
             b.killed()
             wait(lambda: json.loads(a.cli('agent', 'move', key))['state'] == 'settled', b.why, SOON)
             b.killed()

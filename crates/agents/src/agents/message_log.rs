@@ -193,10 +193,12 @@ fn rest(time: Duration, idle: bool) {
     drop(NOTED.1.wait_timeout_while(noted(), time, rests));
 }
 
-/// Wakes the message-log reader and the coordinator copier for both log rows and session files
-/// right away.
-pub fn sync_now() {
-    wake();
+/// Wakes the message-log reader for `conversation` (even in the first 30 s after a start) and
+/// the coordinator copier for both log rows and session files right away.
+pub fn sync_now(conversation: &str) {
+    if let Some((provider, id)) = vendetta_protocol::conversation_identity(conversation) {
+        said(provider, id);
+    }
     copier::changed(true);
     copier::files_changed();
 }

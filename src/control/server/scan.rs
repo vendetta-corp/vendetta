@@ -680,13 +680,23 @@ pub(super) fn scan_agents(
             let mut woke = false;
             let mut current = HashMap::with_capacity(leaving.len());
             for home in &leaving {
-                let entries: Vec<&Value> = own_agents
+                let relevant: Vec<Value> = own_agents
                     .iter()
                     .filter(|agent| {
                         agent["conversation_key"].as_str() == Some(home.conversation.as_str())
                     })
+                    .map(|agent| {
+                        json!([
+                            &agent["process_key"],
+                            &agent["session_id"],
+                            &agent["state"],
+                            &agent["question_pending"],
+                            &agent["background"],
+                            &agent["compacting_ms"],
+                        ])
+                    })
                     .collect();
-                let fp = fingerprint(&serde_json::to_string(&entries).unwrap_or_default());
+                let fp = fingerprint(&serde_json::to_string(&relevant).unwrap_or_default());
                 if observed.leaving_agents.get(&home.conversation) != Some(&fp) {
                     woke = true;
                 }

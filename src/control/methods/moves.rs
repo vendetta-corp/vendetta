@@ -106,7 +106,7 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
     );
     let ChatStands { agent } = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(chat_stands_local(
-        control, &agent, None,
+        control, &agent, None, false,
     )?)?)
 }
 
@@ -116,11 +116,45 @@ pub(crate) fn chat_stands_local(
     control: &mut Control,
     agent: &str,
     stop: Option<MoveStop>,
+    for_manager: bool,
 ) -> Result<ChatStood> {
     // An agent missing from a list that is not whole yet would pass for one that ended.
     crate::control::server::ensure_listed()?;
     let (mut waiting, running) = live_waiting(control, agent)?;
+    // When nothing is to be stopped yet, return early without scanning files or history.
+    if stop == Some(MoveStop::WhenDone) && waiting.is_some() {
+        return Ok(ChatStood {
+            files: Vec::new(),
+            launch: None,
+            kept: false,
+            declared: false,
+            master: false,
+            runs: true,
+            waiting,
+        });
+    }
+    let kept_now = || -> Result<bool> {
+        let kept = vendetta_agents::agents::kept::checked().map_err(anyhow::Error::msg)?;
+        let runs_recorded = history::recorded(agent);
+        Ok(kept.contains(agent)
+            || runs_recorded
+                .iter()
+                .any(|run| kept.contains(&run.process())))
+    };
+    let declared = vendetta_agents::agents::bindings::is_declared(agent, "");
+    let master = control.master_conversation(agent)?;
+    let kept = kept_now()?;
     if let Some(stop) = stop {
+        // Check `master`, `declared`, and `kept` (with who began the move) BEFORE stopping.
+        ensure!(!master, "The Master is never moved");
+        ensure!(
+            !declared,
+            "declared: its project's vendetta.toml says where it runs"
+        );
+        ensure!(
+            !for_manager || !kept,
+            "owner_only: The owner keeps this chat, so only they move it"
+        );
         let should_stop = match stop {
             MoveStop::Now => true,
             MoveStop::WhenDone => waiting.is_none(),
@@ -130,16 +164,10 @@ pub(crate) fn chat_stands_local(
         }
         waiting = live_waiting(control, agent)?.0;
     }
-    let kept = vendetta_agents::agents::kept::checked().map_err(anyhow::Error::msg)?;
-    let runs_recorded = history::recorded(agent);
-    let kept = kept.contains(agent)
-        || runs_recorded
-            .iter()
-            .any(|run| kept.contains(&run.process()));
     // Call `files_now` before `sync_now` so both the log reader and file copier wake in order.
     let files = vendetta_agents::agents::message_log::files_now(agent)?;
     if stop.is_some() {
-        vendetta_agents::agents::message_log::sync_now();
+        vendetta_agents::agents::message_log::sync_now(agent);
     }
     let last = last_run(agent);
     let launch = last.map(|run| vendetta_agents::agents::launch::of_ended(&run));
@@ -157,8 +185,8 @@ pub(crate) fn chat_stands_local(
             None
         }),
         kept,
-        declared: vendetta_agents::agents::bindings::is_declared(agent, ""),
-        master: control.master_conversation(agent)?,
+        declared,
+        master,
         runs,
         waiting: if runs { waiting } else { None },
     })
