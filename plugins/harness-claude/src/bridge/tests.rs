@@ -703,6 +703,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
                     approval_id: approval_id.into(),
                     allow,
                     words: words.map(Into::into),
+                    always: false,
                 },
             },
             &mut host.response(),
