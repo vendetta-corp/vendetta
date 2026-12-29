@@ -38,7 +38,8 @@ def make_reply():
         if 'PROMPT cut' in said:
             seen['cut'] += 1
             return slowly([pieces(f'TRY{seen["cut"]}')], EVERY, cut=5 if seen['cut'] == 1 else None)
-        if 'PROMPT escape' in said:
+        # After an interrupted turn that stored nothing, Claude joins the next prompt to its own.
+        if 'PROMPT escape' in said and 'PROMPT plain' not in said:
             return slowly([pieces('ESCAPED', 200)], EVERY)
         if 'PROMPT unread' in said:
             return slowly([pieces('UNREAD')], .02)
