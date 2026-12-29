@@ -79,6 +79,9 @@ const SCHEDULE: Service = Service {
 /// Enables and starts this computer's worker services (`vendetta-notify` and
 /// `vendetta-schedule`); `None` without a user service manager.
 pub fn start_worker_services() -> Result<Option<Vec<String>>> {
+    if vendetta_instance::var("VENDETTA_TEST_NO_SERVICE").is_ok() {
+        return Ok(None);
+    }
     let mut started = Vec::new();
     for service in [&NOTIFY, &SCHEDULE] {
         match service.start()? {
@@ -120,6 +123,9 @@ pub fn web_stop() -> Result<()> {
 impl Service {
     /// Ends the service and has it start no more; its file stays. Nothing without that file here.
     fn stop(&self) -> Result<()> {
+        if vendetta_instance::var("VENDETTA_TEST_NO_SERVICE").is_ok() {
+            return Ok(());
+        }
         if cfg!(target_os = "macos") {
             let (plist, _, service) = self.agent()?;
             if plist.exists() {

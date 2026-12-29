@@ -27,8 +27,16 @@ def main():
         runtime = temp / 'r'
         runtime.mkdir()
         runtime.chmod(0o700)
+        # Failing stand-ins first on PATH so this test can never reach launchd or systemd.
+        fake_bin = temp / 'fake-bin'
+        fake_bin.mkdir()
+        for tool in ('launchctl', 'systemctl'):
+            stub = fake_bin / tool
+            stub.write_text(f'#!/bin/sh\necho "TEST BUG: {tool} called: $*" >&2\nexit 99\n')
+            stub.chmod(0o755)
         base_env = {k: v for k, v in os.environ.items() if k not in ('TMUX', 'TMUX_PANE')}
         base_env.update(
+            PATH=f'{fake_bin}{os.pathsep}{base_env["PATH"]}',
             XDG_RUNTIME_DIR=str(runtime),
             VENDETTA_TEST_NO_SERVICE='1',
             VENDETTA_TEST_LEASE_TTL_MS='3000',

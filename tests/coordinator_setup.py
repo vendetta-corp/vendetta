@@ -28,6 +28,7 @@ exit 0
 
 
 def main():
+    assert sys.platform == 'linux', 'Linux only: stand-in replaces systemctl, not macOS launchd'
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     with tempfile.TemporaryDirectory(prefix='vt-cs-') as temporary, \
             contextlib.ExitStack() as stack:
