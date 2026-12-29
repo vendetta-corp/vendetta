@@ -6,11 +6,16 @@
 //! a second time, so one cut off anywhere is done again from the start, and nothing waits for a
 //! call to arrive. The first message is saved before the chat lives here, held until then: it goes
 //! once, whatever ends in between.
+//!
+//! Each chat goes on in a thread of its own, so none waits for another's clone. What waits here for a
+//! chat that left is handed on, and what a move that was given up left here is removed.
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use vendetta_agents::agents::{folders, harness, harnesses, history, homes};
@@ -22,7 +27,7 @@ use vendetta_protocol::{
     conversation_identity,
     prompt_lines::Own,
     rpc::{
-        homes::{ChatHome, HomeAbout},
+        homes::{ChatHome, HomeAbout, HomeState},
         people::JobState,
         projects::HOST,
     },
@@ -40,21 +45,23 @@ pub fn start() -> std::io::Result<()> {
         .spawn(|| {
             let heartbeat = Heartbeat::new("Moving chats", Duration::from_secs(180));
             let mut seen = 0;
+            let under_way: Arc<Mutex<BTreeSet<String>>> = Arc::default();
             loop {
                 heartbeat.beat();
                 if let Err(error) = crate::control::methods::forget_moved() {
                     eprintln!("Moving chats: a first message stays: {error:#}");
                 }
+                if let Err(error) = crate::control::methods::hand_on(&|| heartbeat.beat()) {
+                    eprintln!("Moving chats: a message for one that left waits here: {error:#}");
+                }
+                if let Err(error) = remove_left(&under_way.lock().unwrap()) {
+                    eprintln!("Moving chats: files of one that did not come stay: {error:#}");
+                }
+                if let Err(error) = drop_marks() {
+                    eprintln!("Moving chats: marks of one that left stay: {error:#}");
+                }
                 for home in homes::coming() {
-                    if let Err(error) = come(&home, &heartbeat) {
-                        eprintln!("Moving chats: one does not go on for now");
-                        // Where the coordinator can't be told, its link is what is missing.
-                        let _ = ask(
-                            "home_trouble",
-                            json!({"conversation": home.conversation, "term": home.term,
-                                "why": format!("{error:#}")}),
-                        );
-                    }
+                    go_on(home, &under_way);
                 }
                 let rests = vendetta_protocol::timer("CHAT_MOVES_AGAIN", AGAIN);
                 seen = homes::rest(seen, rests);
@@ -63,8 +70,127 @@ pub fn start() -> std::io::Result<()> {
     Ok(())
 }
 
+/// What its owner set for a chat that another computer has now holds there: an old mark would keep
+/// what is left here from being deleted with it.
+fn drop_marks() -> Result<()> {
+    use vendetta_agents::agents::kept::{self, EPHEMERAL, KEPT};
+    let left =
+        |key: &str| homes::elsewhere(key).is_some_and(|home| home.state == HomeState::Settled);
+    for store in [&KEPT, &EPHEMERAL] {
+        if store.current().iter().any(|key| left(key)) {
+            store.update(|kept| Ok(kept::forget(kept, left)))?;
+        }
+    }
+    Ok(())
+}
+
+/// Goes on with one move, unless that is under way.
+fn go_on(mut home: ChatHome, under_way: &Arc<Mutex<BTreeSet<String>>>) {
+    let key = home.conversation.clone();
+    if !under_way.lock().unwrap().insert(key.clone()) {
+        return;
+    }
+    let done = Done(key, under_way.clone());
+    let spawned = vendetta_instance::Builder::new()
+        .name("moving chat".into())
+        .spawn(move || {
+            let _done = done;
+            let heartbeat = Heartbeat::new("Moving a chat", Duration::from_secs(180));
+            while let Err(error) = come(&home, &heartbeat) {
+                let newer = homes::coming().into_iter();
+                let mut newer = newer.filter(|one| one.conversation == home.conversation);
+                // Given up and begun again meanwhile.
+                if let Some(newer) = newer.find(|one| one.term > home.term) {
+                    home = newer;
+                    continue;
+                }
+                eprintln!("Moving chats: one does not go on for now");
+                // Where the coordinator can't be told, its link is what is missing.
+                let _ = ask(
+                    "home_trouble",
+                    json!({"conversation": home.conversation, "term": home.term,
+                        "why": format!("{error:#}")}),
+                );
+                break;
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("Moving chats: one does not go on for now: {error}");
+    }
+}
+
+/// Its move is under way no more once this goes.
+struct Done(String, Arc<Mutex<BTreeSet<String>>>);
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        let under_way = self.1.lock();
+        under_way
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&self.0);
+    }
+}
+
+/// The notes of chats whose files were put here by a move, where there were none before.
+fn notes() -> PathBuf {
+    vendetta_protocol_rt::state_directory().join("moves-placed")
+}
+
+fn note_of(key: &str) -> PathBuf {
+    notes().join(vendetta_message_log::hash(key.as_bytes()))
+}
+
+pub(crate) fn note_placed(key: &str) -> Result<()> {
+    vendetta_protocol_rt::private_state_directory(&notes())?;
+    vendetta_protocol_rt::write_private(&note_of(key), key.as_bytes())
+}
+
+/// Removes what a move put here of a chat that lives elsewhere after all, and never ran here.
+pub(crate) fn remove_left(under_way: &BTreeSet<String>) -> Result<()> {
+    #[cfg(test)]
+    stays_broken()?;
+    let coming = homes::coming();
+    for note in std::fs::read_dir(notes()).into_iter().flatten() {
+        let note = note?.path();
+        let key = std::fs::read_to_string(&note)?;
+        if under_way.contains(&key) || coming.iter().any(|home| home.conversation == key) {
+            continue;
+        }
+        let (provider, session) =
+            conversation_identity(&key).context("A note names no conversation")?;
+        let elsewhere = homes::elsewhere(&key);
+        // While it moves on from here, this is still where all of it is.
+        if (elsewhere.as_ref()).is_some_and(|home| home.state == HomeState::Moving) {
+            continue;
+        }
+        if elsewhere.is_some() && history::forget_moved(&key)? {
+            if let Some(found) = harness::sessions::locate(provider, session, None)? {
+                let beside = found.path.with_extension("");
+                if beside.is_dir() {
+                    std::fs::remove_dir_all(beside)?;
+                }
+                std::fs::remove_file(found.path)?;
+            }
+            folders::forget(&[key]);
+        }
+        std::fs::remove_file(note)?;
+    }
+    Ok(())
+}
+
 fn ask(method: &str, params: Value) -> Result<Value> {
     vendetta_base::link::ask_coordinator(method, params, ANSWER)
+}
+
+/// Refuses a move that the coordinator is too old for.
+pub(crate) fn ensure_coordinator_moves() -> Result<()> {
+    use vendetta_protocol::rpc::coordinator::MOVES_PROTOCOL;
+    ensure!(
+        vendetta_base::link::link().is_none_or(|link| link.protocol() >= MOVES_PROTOCOL),
+        "coordinator_unreachable: Update Vendetta on the coordinator's computer first: no chat moves \
+         through one this old"
+    );
+    Ok(())
 }
 
 /// Whether a chat of this harness can go on at another computer.
@@ -82,6 +208,7 @@ fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
         "unsupported: a {provider} chat can't go on on another computer yet"
     );
     harnesses::launchable(Some(provider))?;
+    ensure_coordinator_moves()?;
     let of = json!({"conversation": key, "term": home.term});
     let about: HomeAbout = serde_json::from_value(ask("home_about", of.clone())?)?;
     let mut piece = |method: &str, params: Value| {
@@ -111,6 +238,11 @@ fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
             .unwrap_or_else(|| PathBuf::from(&cwd)),
     };
     heartbeat.beat();
+    if history::recorded(key).is_empty()
+        && harness::sessions::locate(provider, session, None)?.is_none()
+    {
+        note_placed(key)?;
+    }
     let transcript = vendetta_agents::agents::harness_link::held(provider)?
         .get()
         .place_session(&placed)?;
@@ -120,8 +252,10 @@ fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
     drop(place);
     history::note_moved(key, &title, (&project, &cwd), &transcript)?;
     reached("noted")?;
+    let options = as_there(key, &about)?;
     let request = request(home);
-    crate::control::methods::save_moved(key, &request, &first(&about, &cwd, &whole))?;
+    let first = first(&about, &cwd, &whole, options);
+    crate::control::methods::save_moved(key, &request, &first)?;
     reached("said")?;
     ask("home_settle", of)?;
     Ok(())
@@ -157,6 +291,34 @@ fn reached(step: &'static str) -> Result<()> {
         ensure!(breaks.0 != Some(step), "It breaks off after: {step}");
     }
     Ok(())
+}
+
+/// Has the chat keep what its owner set for it where it was, and its model and effort. What of its
+/// options stayed there, as its agent is told.
+fn as_there(key: &str, about: &HomeAbout) -> Result<&'static str> {
+    use vendetta_agents::agents::{kept, launch, names};
+    if let Some(marks) = &about.marks {
+        if let Some(name) = &marks.name {
+            names::set(key, name)?;
+        }
+        let keys = [key.to_owned()];
+        kept::update(|kept| kept::set(kept, &keys, marks.kept))?;
+        kept::EPHEMERAL.update(|kept| kept::set(kept, &keys, marks.ephemeral))?;
+    }
+    let Some(options) = &about.launch else {
+        return Ok(
+            "Which model and options it was started with there could not be asked: it has this \
+             computer's, unless it ran here before.",
+        );
+    };
+    let run = crate::control::methods::last_run(key).context("The chat is not listed here")?;
+    launch::came_with(&run, options)?;
+    Ok(match options.others {
+        true => {
+            "It keeps its model and effort. The other options it was started with there stayed."
+        }
+        false => "",
+    })
 }
 
 /// The first message's id: one for each move of a conversation.
@@ -217,7 +379,7 @@ fn cloned(answer: &Value, heartbeat: &Heartbeat) -> Result<()> {
 }
 
 /// What the agent is told first. It has all that was said, which speaks of another computer.
-fn first(about: &HomeAbout, cwd: &str, whole: &Whole) -> String {
+fn first(about: &HomeAbout, cwd: &str, whole: &Whole, options: &str) -> String {
     let system = match std::env::consts::OS {
         "macos" => "macOS",
         "linux" => "Linux",
@@ -238,12 +400,16 @@ fn first(about: &HomeAbout, cwd: &str, whole: &Whole) -> String {
                 .to_owned()
         }
     };
+    let options = match options {
+        "" => String::new(),
+        options => format!("\n{options}"),
+    };
     format!(
         "{} it was on {from}, and goes on here, on {here} ({system}), in {cwd}.\n\
          Paths, processes and background work named above were on {from}: none of it is here, \
          though large outputs and the plan came along under this computer's folder of the same \
          name. Work that was not pushed stays on {from}, and what ran there may still be running. \
-         Look at the folder and its branch before you change anything.{lacks}\n\
+         Look at the folder and its branch before you change anything.{options}{lacks}\n\
          Say in one line that you are here, and wait for what comes next.",
         Own::Moved.line(),
         from = about.from,

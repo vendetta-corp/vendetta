@@ -99,6 +99,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::schedules::CreateSchedule>(),
         typed::<rpc::teams::DeleteAgent>(),
         typed::<rpc::homes::ChatStands>(),
+        typed::<rpc::homes::TakeWaiting>(),
         typed::<rpc::homes::MoveAgent>(),
         typed::<rpc::schedules::DeleteSchedule>(),
         typed::<rpc::deletions::DeletionsList>(),

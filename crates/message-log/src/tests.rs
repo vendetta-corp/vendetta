@@ -188,6 +188,20 @@ fn sending_twice_adds_nothing() {
 }
 
 #[test]
+fn a_cancelled_message_can_be_taken_again_under_its_request() {
+    let (_folder, mut log) = log();
+    let first = log.accept("a", &message("one")).unwrap();
+    assert!(log.accept_again("a", first.key, &message("one")).is_err());
+    log.settle("a", first.key, State::Cancelled, Some("why"))
+        .unwrap();
+    let again = log.accept_again("a", first.key, &message("one")).unwrap();
+    assert_ne!(again.key, first.key);
+    assert_eq!(again.state, Some(State::Waiting));
+    assert_eq!(log.sent("one").unwrap(), Some(again.clone()));
+    assert_eq!(log.unsettled().unwrap(), [again]);
+}
+
+#[test]
 fn states_go_one_way_but_the_session_has_the_last_word() {
     use State::*;
     let (_folder, mut log) = log();

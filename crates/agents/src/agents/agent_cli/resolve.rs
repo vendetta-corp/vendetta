@@ -61,6 +61,22 @@ pub(super) fn named<'a>(
     }
 }
 
+/// Whether `reference` is a key of the listed `entry`: one of now, or one that its conversation had at
+/// another computer before it moved.
+fn names(entry: &Value, reference: &str) -> bool {
+    let conversation = |key: &str| {
+        let own = vendetta_protocol::worker_identity(key).map_or(key, |(_, own)| own);
+        vendetta_protocol::conversation_identity(own).is_some()
+    };
+    let earlier = || {
+        let mut early = entry["early_keys"].as_array().into_iter().flatten();
+        early.any(|key| key == reference)
+    };
+    entry["process_key"] == reference
+        || entry["conversation_key"] == reference
+        || (conversation(reference) && earlier())
+}
+
 /// The handle, valid on this connection only, of the one agent or history
 /// entry whose process_key or conversation_key is `reference`.
 pub(super) fn resolve(client: &Client, reference: &str, scope: Scope) -> Result<Value> {
@@ -99,9 +115,7 @@ fn resolve_listed(client: &Client, reference: &str, scope: Scope) -> Result<Valu
             .into_iter()
             .flatten()
             .filter(|entry| !exited_only || entry["exited"] == true)
-            .filter(|entry| {
-                entry["process_key"] == reference || entry["conversation_key"] == reference
-            })
+            .filter(|entry| names(entry, reference))
             .filter(|entry| entry.get("id").is_some())
             .cloned()
             .collect()
@@ -168,9 +182,7 @@ pub(super) fn live_or_exited(client: &Client, reference: &str) -> Result<Target>
             .into_iter()
             .flatten()
             .filter(|entry| entry["exited"] == true)
-            .filter(|entry| {
-                entry["process_key"] == reference || entry["conversation_key"] == reference
-            })
+            .filter(|entry| names(entry, reference))
             .cloned()
             .collect()
     };
@@ -466,7 +478,7 @@ pub(super) fn conversation(client: &Client, reference: &str) -> Result<String> {
         .into_iter()
         .flatten()
         .chain(history["entries"].as_array().into_iter().flatten())
-        .filter(|entry| entry["process_key"] == reference || entry["conversation_key"] == reference)
+        .filter(|entry| names(entry, reference))
         .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
         .collect();
     if found.is_empty() && in_team(&client.call("teams", json!({}))?, reference) {

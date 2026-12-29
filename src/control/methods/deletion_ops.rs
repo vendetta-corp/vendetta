@@ -203,10 +203,14 @@ impl Control {
             if deleted.deleted {
                 crate::worker::fleet::deleted_elsewhere();
             }
-            // Its conversation as this worker names it: one of that worker's.
+            // Its conversation as this worker names it: one of that worker's, or of the one it
+            // moved to.
             deleted.agent = match vendetta_protocol::worker_identity(&deleted.agent) {
                 None => vendetta_protocol::worker_key(worker, &deleted.agent),
-                Some((named, _)) => (named == worker).then(|| deleted.agent.clone()),
+                Some((named, own)) => {
+                    let asked = vendetta_protocol::worker_identity(key).map(|(_, asked)| asked);
+                    (named == worker || asked == Some(own)).then(|| deleted.agent.clone())
+                }
             }
             .context("The agent's worker did not say which conversation it deleted")?;
             // Its chats on this worker's own plugins are this worker's to

@@ -846,6 +846,11 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                         for event in [Event::Deletions, Event::Agents, Event::History] {
                             publish(&event);
                         }
+                    } else if store == vendetta_agents::agents::shared::HOMES {
+                        // A list shows a chat that moved once, where it is.
+                        for event in [Event::Agents, Event::History] {
+                            publish(&event);
+                        }
                     } else {
                         // Teams and mutes show in every listing.
                         for event in [Event::Teams, Event::Agents] {

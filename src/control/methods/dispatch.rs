@@ -125,6 +125,13 @@ impl Control {
                 "owner_only: only the owner has a conversation go on in another folder"
             );
         }
+        // A caller's own call follows a chat that moved; over a link the coordinator had it follow.
+        if self.depth == 0 && !self.local_only && !self.coordinator_link {
+            vendetta_protocol::rpc::homes::redirect(
+                &mut arguments,
+                vendetta_agents::agents::homes::present,
+            );
+        }
         // Only a caller's own call: one the worker makes while serving another stays here.
         if self.depth == 0 && self.own_alone {
             if let Some(mut result) = crate::worker::fleet::own_alone(self, name, &arguments)? {
