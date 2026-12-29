@@ -279,14 +279,22 @@ pub(super) fn notify_as(state: &mut State, message: &wire::Message, alerting: bo
     if !state.master_chat(topic.as_deref()) {
         except.extend(state.command_devices());
     }
-    // A root-chat alert or timer is titled with what sounded it.
-    let (title, subtitle) = match message
-        .origin
-        .as_ref()
-        .and_then(|origin| origin.name.clone())
-    {
-        Some(name) if topic.is_none() && (message.alert.is_some() || message.timer.is_some()) => {
-            (format!("From {name}"), None)
+    // A root-chat alert or timer is titled with its computer or what sounded it.
+    let (title, subtitle) = match (message.origin.as_ref(), message.notice.as_ref()) {
+        (origin, notice)
+            if topic.is_none()
+                && (message.alert.is_some() || message.timer.is_some())
+                && (origin.is_some() || notice.is_some()) =>
+        {
+            let name = origin.and_then(|o| o.name.as_deref());
+            let computer = notice.and_then(|n| n.computer.as_deref());
+            let label = match (name, computer) {
+                (Some("vendetta"), Some(computer)) | (None, Some(computer)) => computer.to_owned(),
+                (Some(name), Some(computer)) => format!("{name} · {computer}"),
+                (Some(name), None) => format!("From {name}"),
+                (None, None) => "Notices".to_owned(),
+            };
+            (label, None)
         }
         _ => titled(state, topic.as_deref()),
     };

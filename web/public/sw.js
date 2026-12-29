@@ -171,6 +171,7 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const topic = event.notification.data?.topic ?? null;
   const fleetKey = event.notification.data?.fleetKey ?? null;
+  const message = event.notification.data?.message ?? null;
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -179,12 +180,13 @@ self.addEventListener("notificationclick", (event) => {
       const windows = own.length ? own : all;
       const client = windows.find((candidate) => candidate.focused) ?? windows[0];
       if (client) {
-        client.postMessage({ type: "vendetta-open", topic, fleetKey });
+        client.postMessage({ type: "vendetta-open", topic, fleetKey, message });
         // The browser may refuse focus; the chat opens either way.
         await client.focus().catch(() => {});
         return;
       }
-      await self.clients.openWindow(new URL(route(topic, fleetKey), self.registration.scope).href);
+      const target = route(topic, fleetKey) + (!topic && message ? `?m=${encodeURIComponent(message)}` : "");
+      await self.clients.openWindow(new URL(target, self.registration.scope).href);
     })(),
   );
 });

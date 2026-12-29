@@ -97,7 +97,7 @@ impl Reconciler {
             {
                 if self.waiting.insert(key.clone()) {
                     (self.alert)(
-                        "Vendetta",
+                        &project,
                         &format!(
                             "{} in {project} waits for a place: none matches on = {{ {} }}",
                             spec.name.as_deref().unwrap_or(&spec.id),
@@ -197,7 +197,7 @@ impl Reconciler {
                 if run.quick >= CRASH_LOOP {
                     fail(declared, "crash_loop")?;
                     (self.alert)(
-                        "Vendetta",
+                        &project,
                         &format!(
                             "{} in {} keeps exiting; it is stopped until you start it again",
                             spec.name.as_deref().unwrap_or(&spec.id),

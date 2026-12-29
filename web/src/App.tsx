@@ -11,6 +11,7 @@ import { PluginScreen } from "./ui/plugin/PluginPage";
 import { pageAbove, useCameFrom } from "./ui/plugin/page/context";
 import { Chat } from "./ui/Chat";
 import { Home } from "./ui/Home";
+import { Notices } from "./ui/Notices";
 import { cx } from "./ui/common";
 import { InspectionDialog, Inspector } from "./ui/Inspector";
 import { ManagersDialog } from "./ui/ManagersDialog";
@@ -131,6 +132,9 @@ export function App() {
     case "topic":
       screen = <Chat key={route.topic ?? "root"} topic={route.topic} inspector={inspector} inspectorRoom={inspectorRoom} />;
       break;
+    case "notices":
+      screen = <Notices focus={route.focus} />;
+      break;
     case "project":
       screen = <Project key={route.project} project={route.project} />;
       break;
@@ -150,7 +154,7 @@ export function App() {
       screen = <PageScreen key={`${route.preview ? "preview" : "view"}/${route.page}`} name={route.page} preview={route.preview} chatHint={route.topic} narrow={narrow} />;
       break;
     case "plugin":
-      screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? "Page"} />;
+      screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} section={route.section} narrow={narrow} label={pageLabel ?? "Page"} />;
       break;
     case "log":
       screen = <LogChat key={logKey(route.worker, route.chat)} worker={route.worker} chat={route.chat} />;

@@ -34,13 +34,24 @@ pub(crate) enum State {
 
 pub use vendetta_protocol::rpc::alerts::{Origin, OriginKind};
 
-/// An origin's name as one line, empty as none.
-pub fn origin_name(origin: &Origin) -> Option<String> {
-    let name = origin.name.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!name.is_empty()).then_some(name)
+/// Clean one-line text, bounded to `max` characters, empty as none.
+fn clean_line(text: &str, max: usize) -> Option<String> {
+    let stripped: String = text
+        .chars()
+        .filter(|c| !vendetta_kit::secret_card::hidden(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let line = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = line.chars().take(max).collect();
+    (!cut.is_empty()).then_some(cut)
 }
 
-/// What a root-chat alert or timer carries: a plugin or process, named.
+/// An origin's name as one line, empty as none.
+pub fn origin_name(origin: &Origin) -> Option<String> {
+    clean_line(&origin.name, 128)
+}
+
+/// What a root-chat alert or timer carries in `origin`: a plugin or process, named.
 pub fn shown_origin(origin: &Origin) -> Option<crate::app_wire::Origin> {
     let kind = match origin.kind {
         OriginKind::Plugin => crate::app_wire::OriginKind::Plugin,
@@ -53,6 +64,30 @@ pub fn shown_origin(origin: &Origin) -> Option<crate::app_wire::Origin> {
         topic: None,
         via: None,
     })
+}
+
+/// Extra root-chat notice metadata (`Message::notice`): the computer (preferring
+/// the coordinator-listed `worker_name` for fleet alerts, except `"Coordinator"`
+/// set over the coordinator's link) and what a tap opens.
+pub fn shown_notice(origin: &Origin, worker_name: Option<&str>) -> Option<crate::app_wire::Notice> {
+    if origin.kind == OriginKind::Agent {
+        return None;
+    }
+    let origin_computer = origin.computer.as_deref().and_then(|s| clean_line(s, 64));
+    let worker_computer = worker_name.and_then(|s| clean_line(s, 64));
+    let computer = match (origin_computer.as_deref(), worker_computer) {
+        (Some("Coordinator"), _) => origin_computer,
+        (_, Some(listed)) => Some(listed),
+        _ => origin_computer,
+    };
+    let target = origin.target.as_ref().and_then(|target| {
+        let kind = clean_line(&target.kind, 32)?;
+        Some(crate::app_wire::NoticeTarget {
+            kind,
+            name: target.name.as_deref().and_then(|s| clean_line(s, 128)),
+        })
+    });
+    (computer.is_some() || target.is_some()).then_some(crate::app_wire::Notice { computer, target })
 }
 
 #[derive(Deserialize)]
@@ -116,15 +151,29 @@ impl Router {
             })
             .collect();
         let mut over = Vec::new();
-        if !unlisted.is_empty() {
-            let fleet = self.call("list_workers", json!({})).ok();
-            let fleet = fleet.as_ref().and_then(|told| told["workers"].as_array());
-            for (id, state, worker) in unlisted {
-                if fleet.is_some_and(|fleet| fleet.iter().all(|known| known["id"] != *worker)) {
-                    over.extend((state == State::Pending).then_some(id));
-                } else {
-                    current.insert(id, (state, Some(worker)));
+        let mut worker_names: HashMap<String, String> = HashMap::new();
+        let needs_workers = !unlisted.is_empty()
+            || listed
+                .iter()
+                .any(|alert| alert.worker.is_some() && alert.conversation_key.is_none());
+        let fleet_reply = needs_workers
+            .then(|| self.call("list_workers", json!({})).ok())
+            .flatten();
+        let fleet = fleet_reply
+            .as_ref()
+            .and_then(|told| told["workers"].as_array());
+        if let Some(fleet) = fleet {
+            for known in fleet {
+                if let (Some(id), Some(name)) = (known["id"].as_str(), known["name"].as_str()) {
+                    worker_names.insert(id.to_owned(), name.to_owned());
                 }
+            }
+        }
+        for (id, state, worker) in unlisted {
+            if fleet.is_some_and(|fleet| fleet.iter().all(|known| known["id"] != *worker)) {
+                over.extend((state == State::Pending).then_some(id));
+            } else {
+                current.insert(id, (state, Some(worker)));
             }
         }
         self.alerts.seen = Some(current);
@@ -164,11 +213,25 @@ impl Router {
             });
             let destination = destination.as_ref();
             // An agent's alert is its chat's; only the root chat names its source.
+            let worker_name = alert
+                .worker
+                .as_deref()
+                .and_then(|id| worker_names.get(id).map(String::as_str));
             let origin = destination
                 .is_none()
                 .then(|| alert.origin.as_ref().and_then(shown_origin))
                 .flatten();
+            let notice = destination
+                .is_none()
+                .then(|| {
+                    alert
+                        .origin
+                        .as_ref()
+                        .and_then(|origin| shown_notice(origin, worker_name))
+                })
+                .flatten();
             let origin = origin.as_ref();
+            let notice = notice.as_ref();
             if !self.commit_or_skip() {
                 return;
             }
@@ -190,6 +253,7 @@ impl Router {
                         alert.at_ms,
                         alert.sound,
                         origin,
+                        notice,
                     )
                 }
                 State::Pending => Ok(()),
@@ -199,6 +263,7 @@ impl Router {
                     &alert.text,
                     alert.sound,
                     origin,
+                    notice,
                 ),
                 State::Cancelled => self
                     .transport
@@ -223,6 +288,22 @@ mod tests {
         entry.origin.as_ref().and_then(shown_origin)
     }
 
+    fn notice(
+        value: serde_json::Value,
+        worker_name: Option<&str>,
+    ) -> Option<crate::app_wire::Notice> {
+        #[derive(Deserialize)]
+        struct Entry {
+            #[serde(default, deserialize_with = "vendetta_protocol::rpc::lenient")]
+            origin: Option<Origin>,
+        }
+        let entry: Entry = serde_json::from_value(json!({ "origin": value })).unwrap();
+        entry
+            .origin
+            .as_ref()
+            .and_then(|o| shown_notice(o, worker_name))
+    }
+
     /// An origin this build cannot read is left out, never the whole listing.
     #[test]
     fn only_a_named_plugin_or_process_is_shown_in_the_root_chat() {
@@ -234,6 +315,38 @@ mod tests {
                 topic: None,
                 via: None,
             })
+        );
+        // Coordinator-listed worker name wins over raw OS hostname, except for "Coordinator".
+        assert_eq!(
+            notice(
+                json!({
+                    "kind": "process",
+                    "name": "vendetta",
+                    "computer": "raw-hostname",
+                    "target": {"kind": "resources"}
+                }),
+                Some("mac"),
+            ),
+            Some(crate::app_wire::Notice {
+                computer: Some("mac".into()),
+                target: Some(crate::app_wire::NoticeTarget {
+                    kind: "resources".into(),
+                    name: None,
+                }),
+            })
+        );
+        assert_eq!(
+            notice(
+                json!({
+                    "kind": "process",
+                    "name": "vendetta",
+                    "computer": "Coordinator",
+                    "target": {"kind": "resources"}
+                }),
+                Some("mac"),
+            )
+            .and_then(|n| n.computer),
+            Some("Coordinator".into()),
         );
         assert_eq!(
             origin(json!({"kind": "plugin", "name": "github"})).map(|shown| shown.kind),

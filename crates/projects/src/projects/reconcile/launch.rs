@@ -166,7 +166,7 @@ impl Reconciler {
                     )),
                 )?;
                 (self.alert)(
-                    "Vendetta",
+                    project,
                     &format!(
                         "{} in {project} may have started; check it, then start it again",
                         spec.name.as_deref().unwrap_or(&spec.id)
@@ -177,7 +177,7 @@ impl Reconciler {
                 eprintln!("Project files: {folder} {id}: conversation gone: {error:#}");
                 bindings::conversation_gone(&folder, &id, claimed, &format!("{error:#}"))?;
                 (self.alert)(
-                    "Vendetta",
+                    project,
                     &format!(
                         "{}'s conversation in {project} is gone from its sandbox; start it again for a fresh one",
                         spec.name.as_deref().unwrap_or(&spec.id)
@@ -212,7 +212,7 @@ impl Reconciler {
                 if run.quick >= CRASH_LOOP {
                     fail_keys(&folder, &id, "crash_loop", run.note.clone())?;
                     (self.alert)(
-                        "Vendetta",
+                        project,
                         &format!(
                             "{} in {project} keeps failing to start; it is stopped until you start it again",
                             spec.name.as_deref().unwrap_or(&spec.id)

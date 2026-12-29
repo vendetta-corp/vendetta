@@ -182,7 +182,7 @@ test("an alert push's click opens the agent's chat, and a root-chat alert's the 
   await expect(page).toHaveURL(/#\/topic\/t7$/);
   await expect(page.getByRole("main", { name: "Settings" })).toBeHidden();
   expect(await click({ title: "bambu-watch-p1p", body: "P1P: the print finished.", topic: null, message: "202", question: false, alert: "bell" })).toEqual({ title: "bambu-watch-p1p", data: { topic: null, fleetKey: null, message: "202" }, interaction: false });
-  await expect(page).toHaveURL(/#\/root$/);
+  await expect(page).toHaveURL(/#\/notices\/202$/);
 });
 
 /** Shows `notice` as the worker would, then clicks it. */

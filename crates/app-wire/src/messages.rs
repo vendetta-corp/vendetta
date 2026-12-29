@@ -158,6 +158,10 @@ pub struct Message {
     /// owner sent it, or it is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// Extra metadata on a root-chat notice: the computer that raised it and
+    /// what a tap opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Notice>,
     /// The message's revision: 0 when sent, greater with each change, and
     /// greater across restarts. A `progress` event applies to the revision
     /// it names as its `base`.
@@ -338,6 +342,28 @@ pub struct MessageCopy {
     pub message: Option<Message>,
 }
 
+/// What tapping a root-chat notice opens (`Notice::target`). `kind` is
+/// `"resources"` (Resources), `"project"` (`name` the project), or `"topic"`
+/// (`name` the chat); any other `kind` shows the text without a tap.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct NoticeTarget {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Extra metadata on a root-chat notice (`Message::notice`): the computer that
+/// raised it and what a tap opens.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Notice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<NoticeTarget>,
+}
+
 /// Who sent an owner-side message in the owner's place, or what sounded a
 /// root-chat alert or timer (`plugin` or `process`).
 #[typeshare]
@@ -510,6 +536,7 @@ impl Message {
             anchor: None,
             refs: Vec::new(),
             origin: None,
+            notice: None,
             rev: 0,
             marks: Vec::new(),
             marked: Vec::new(),

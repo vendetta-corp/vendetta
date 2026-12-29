@@ -1,9 +1,9 @@
 // The top of the chat list: its name, which opens the ways to show it and what is done to all of it, then
 // Mark all as read while something is unread, Search, and New agent.
-import { ArrowLeft, CheckCheck, ChevronDown, Folder, History, Inbox, Search, SquareCheck, SquarePen } from "lucide-react";
+import { ArrowLeft, Bell, CheckCheck, ChevronDown, Folder, History, Inbox, Search, SquareCheck, SquarePen } from "lucide-react";
 import type { ReactNode } from "react";
 import type { BindingId } from "../kit/keymap";
-import { Menu, separator, useMenu } from "./common";
+import { Menu, cx, separator, useMenu } from "./common";
 import { ActionHint, Hinted, useActionKey } from "./shortcuts";
 import { usePhone } from "./viewport";
 
@@ -21,17 +21,22 @@ function HeadButton({ action, label, children, onClick }: { action: BindingId; l
   );
 }
 
-export function ListHead({ history, by, unread, onBy, onChats, onHistory, onSelect, onMarkAll, onSearch, onNewAgent }: {
+export function ListHead({ history, by, unread, noticesMark, noticesCurrent, onBy, onChats, onHistory, onSelect, onMarkAll, onNotices, onSearch, onNewAgent }: {
   /** It shows History, not the chats. */
   history: boolean;
   by: ListBy;
   /** Chats with something unread. */
   unread: number;
+  /** Whether Notices has something unread or waiting for a decision. */
+  noticesMark?: boolean;
+  /** Whether Notices is the open screen. */
+  noticesCurrent?: boolean;
   onBy: (by: ListBy) => void;
   onChats: () => void;
   onHistory: () => void;
   onSelect: () => void;
   onMarkAll: () => void;
+  onNotices: () => void;
   onSearch: () => void;
   onNewAgent: () => void;
 }) {
@@ -67,6 +72,17 @@ export function ListHead({ history, by, unread, onBy, onChats, onHistory, onSele
             <CheckCheck size={size} aria-hidden />
           </HeadButton>
         )}
+        <button
+          type="button"
+          className={cx("icon-button list-head__bell", noticesCurrent && "is-current")}
+          aria-label={noticesMark ? "Notices, unread" : "Notices"}
+          aria-current={noticesCurrent ? "page" : undefined}
+          title="Notices"
+          onClick={onNotices}
+        >
+          <Bell size={size} aria-hidden />
+          {noticesMark && <span className="list-head__dot" aria-hidden />}
+        </button>
         <HeadButton action="searchChats" label="Search chats" onClick={onSearch}>
           <Search size={size} aria-hidden />
         </HeadButton>

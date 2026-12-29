@@ -22,7 +22,7 @@ import { PageHead } from "./page/SectionsAndLayout";
 export { toneClass };
 
 /** A plugin page as a screen; `label` names it until it arrives (its contribution's). */
-export function PluginScreen({ plugin, page: pageId, narrow, label, embedded }: { plugin: string; page: string; narrow: boolean; label: string; embedded?: boolean }) {
+export function PluginScreen({ plugin, page: pageId, section, narrow, label, embedded }: { plugin: string; page: string; section?: string; narrow: boolean; label: string; embedded?: boolean }) {
   useEffect(() => {
     store.openUiPage(plugin, pageId);
     return () => store.closeUiPage(plugin, pageId);
@@ -147,6 +147,18 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, embedded }: 
 
   const order = lanes.length ? `${narrow}|${lanes.map((l) => `${l.key}:${l.cards.join(",")}`).join("|")}` : "";
   useFlip(root, layer, order);
+
+  // When opened for a specific section (e.g. a computer on Resources), expand and scroll to it once loaded.
+  const scrolledSection = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!section || !page || scrolledSection.current === section) return;
+    const el = root.current?.querySelector<HTMLElement>(`[data-section="${CSS.escape(section)}"]`);
+    if (!el) return;
+    scrolledSection.current = section;
+    const toggle = el.querySelector<HTMLButtonElement>(".ui-section__toggle[aria-expanded='false']");
+    if (toggle) toggle.click();
+    el.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  }, [section, page]);
 
   // The keyboard: lanes and cards with the arrows, Enter to open, t for the terminal, / to search, and answers.
   const lanesRef = useRef(lanes);

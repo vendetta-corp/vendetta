@@ -1000,6 +1000,31 @@ public struct WireOrigin: Codable, Equatable, Sendable {
 	}
 }
 
+/// What tapping a root-chat notice opens (`Notice::target`). `kind` is
+/// `"resources"` (Resources), `"project"` (`name` the project), or `"topic"`
+/// (`name` the chat); any other `kind` shows the text without a tap.
+public struct WireNoticeTarget: Codable, Equatable, Sendable {
+	public let kind: String
+	public let name: String?
+
+	public init(kind: String, name: String?) {
+		self.kind = kind
+		self.name = name
+	}
+}
+
+/// Extra metadata on a root-chat notice (`Message::notice`): the computer that
+/// raised it and what a tap opens.
+public struct WireNotice: Codable, Equatable, Sendable {
+	public let computer: String?
+	public let target: WireNoticeTarget?
+
+	public init(computer: String?, target: WireNoticeTarget?) {
+		self.computer = computer
+		self.target = target
+	}
+}
+
 /// A spoken note on a marked send, or its spoken text.
 public struct WireSpoken: Codable, Equatable, Sendable {
 	/// The mark it is the note of; absent for the message's own text.
@@ -1152,6 +1177,9 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// Who sent an owner-side message the owner did not; absent when the
 	/// owner sent it, or it is unknown.
 	public let origin: WireOrigin?
+	/// Extra metadata on a root-chat notice: the computer that raised it and
+	/// what a tap opens.
+	public let notice: WireNotice?
 	/// The message's revision: 0 when sent, greater with each change, and
 	/// greater across restarts. A `progress` event applies to the revision
 	/// it names as its `base`.
@@ -1171,7 +1199,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, log_chat: String?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, always: WireAlwaysAllow?, deny_words: Bool?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, log_chat: String?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, always: WireAlwaysAllow?, deny_words: Bool?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, notice: WireNotice?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -1220,6 +1248,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.anchor = anchor
 		self.refs = refs
 		self.origin = origin
+		self.notice = notice
 		self.rev = rev
 		self.marks = marks
 		self.marked = marked

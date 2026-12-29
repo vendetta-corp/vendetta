@@ -13,6 +13,11 @@ extension ChatState {
         return ids.compactMap { id in root.first { $0.id == id } }
     }
 
+    /// The Notices screen's waiting decisions, alerts, and bell mark (`crates/kit/src/notices.rs`).
+    public func notices() -> KitNotices {
+        engine.engine.notices()
+    }
+
     /// A message's agent lines, as its Markdown writes them: shown as rows in command mode.
     public func agentLines(_ message: Message) -> [AgentLine] {
         engine.engine.commandAgentLines(topic: message.topic, id: message.id)

@@ -263,7 +263,8 @@ struct SearchSheet: View {
             resuming = entry
         case .hit(let hit):
             dismiss()
-            model.show(.topic(hit.topic))
+            if let topic = hit.topic { model.show(.topic(topic)) }
+            else { model.show(.notices(hit.id)) }
         case .choice(let choice):
             dismiss()
             switch choice.kind {

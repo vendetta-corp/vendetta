@@ -436,7 +436,15 @@ fn alert(link: Arc<Link>, text: String, then: impl FnOnce() + Send + 'static) {
         .name("coordinator alert".into())
         .spawn(move || {
             let alerted = link.lease().and_then(|mut lease| {
-                lease.call("alert", json!({ "text": text }), Duration::from_secs(20))
+                lease.call(
+                    "alert",
+                    json!({
+                        "text": text,
+                        "computer": "Coordinator",
+                        "target": { "kind": "resources" },
+                    }),
+                    Duration::from_secs(20),
+                )
             });
             match alerted {
                 Ok(_) => then(),

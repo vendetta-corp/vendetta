@@ -567,6 +567,25 @@ export interface Origin {
 	via?: OriginVia;
 }
 
+/**
+ * What tapping a root-chat notice opens (`Notice::target`). `kind` is
+ * `"resources"` (Resources), `"project"` (`name` the project), or `"topic"`
+ * (`name` the chat); any other `kind` shows the text without a tap.
+ */
+export interface NoticeTarget {
+	kind: string;
+	name?: string;
+}
+
+/**
+ * Extra metadata on a root-chat notice (`Message::notice`): the computer that
+ * raised it and what a tap opens.
+ */
+export interface Notice {
+	computer?: string;
+	target?: NoticeTarget;
+}
+
 /** A spoken note on a marked send, or its spoken text. */
 export interface Spoken {
 	/** The mark it is the note of; absent for the message's own text. */
@@ -736,6 +755,11 @@ export interface Message {
 	 * owner sent it, or it is unknown.
 	 */
 	origin?: Origin;
+	/**
+	 * Extra metadata on a root-chat notice: the computer that raised it and
+	 * what a tap opens.
+	 */
+	notice?: Notice;
 	/**
 	 * The message's revision: 0 when sent, greater with each change, and
 	 * greater across restarts. A `progress` event applies to the revision

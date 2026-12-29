@@ -484,14 +484,15 @@ test("an alert sounds in another chat and, while the tab is hidden, notifies; Se
   await waitFor(() => expect(seen.tones).toHaveLength(12));
 });
 
-test("a root-chat alert or timer names what sounded it, with no link; an agent's own alert names nothing and is titled after its chat", async () => {
+test("a root-chat alert or timer names what sounded it in Notices, with no link; an agent's own alert names nothing and is titled after its chat", async () => {
   const { user } = await openApp("#/root");
-  const source = (text: string) => alertCard(text)?.querySelector(".alert-source");
-  await waitFor(() => expect(source("P1P: the print finished.")).toHaveTextContent(/^From bambu-watch-p1p$/));
-  expect(source("P1P: the print finished.")).not.toHaveAttribute("href");
-  expect(within(alertCard("P1P: the print finished.")!).queryByRole("link")).toBeNull();
-  expect(source("Deploy hook: the staging deploy failed.")).toHaveTextContent(/^From webhooks$/);
-  expect(source("Filament dryer")).toHaveTextContent(/^From dryer-timer$/);
+  const notices = () => screen.getByRole("main", { name: "Notices" });
+  const rowOf = (text: string) => within(notices()).getByText(text).closest(".notice-row")!;
+  await waitFor(() => expect(rowOf("P1P: the print finished.").querySelector(".notice-row__meta")).toHaveTextContent(/^bambu-watch-p1p/));
+  expect(within(rowOf("P1P: the print finished.") as HTMLElement).queryByRole("link")).toBeNull();
+  expect(rowOf("Deploy hook: the staging deploy failed.").querySelector(".notice-row__meta")).toHaveTextContent(/^webhooks/);
+  const timerCard = within(notices()).getByText("Filament dryer").closest("[data-notice]")!;
+  expect(timerCard.querySelector(".alert-source")).toHaveTextContent(/^From dryer-timer$/);
   // A root-chat alert's banner and notification carry its source's name.
   go("#/topic/t4");
   await screen.findByRole("main", { name: "Checkout copy" });
@@ -499,10 +500,10 @@ test("a root-chat alert or timer names what sounded it, with no link; an agent's
   await fireAlert("", "Bed cooled down", { sound: "chime", origin: { kind: "process", name: "bambu-watch-p1p" } });
   await waitFor(() => expect(banner()).toHaveAccessibleName("Alert, From bambu-watch-p1p: Bed cooled down"));
   expect(banner()!.querySelector(".alert-banner__chat")).toHaveTextContent(/^From bambu-watch-p1p$/);
-  // Its tap opens the root chat, where the alert is.
+  // Its tap opens Notices at that notice.
   await user.click(banner()!);
-  await waitFor(() => expect(location.hash).toBe("#/root"));
-  await waitFor(() => expect(source("Bed cooled down")).toHaveTextContent(/^From bambu-watch-p1p$/));
+  await waitFor(() => expect(location.hash).toMatch(/^#\/notices\//));
+  await waitFor(() => expect(rowOf("Bed cooled down").querySelector(".notice-row__meta")).toHaveTextContent(/^bambu-watch-p1p/));
   // An agent's alert banner names its chat, and its tap opens that chat.
   await fireAlert("t7", "Next set", { sound: "chime" });
   await waitFor(() => expect(banner()).toHaveAccessibleName("Alert from Training coach: Next set"));
@@ -517,7 +518,7 @@ test("a root-chat alert or timer names what sounded it, with no link; an agent's
   // In an agent's chat the chat is the source.
   go("#/topic/t7");
   await waitFor(() => expect(alertCard("Rest is over: start set 3 of squats.")).toBeDefined());
-  expect(source("Rest is over: start set 3 of squats.")).toBeNull();
+  expect(alertCard("Rest is over: start set 3 of squats.")?.querySelector(".alert-source")).toBeNull();
 });
 
 /** An agent starts a timer that rings after `seconds`, or with `done` one that rang before the next snapshot. */

@@ -142,9 +142,8 @@ test("puts Interrupt right after Details in an agent chat's menu, usable only mi
   await expect(menu.getByRole("menuitem").nth(1)).toHaveText("Interrupt");
   await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
   await page.keyboard.press("Escape");
-  // Vendetta's own chat has no agent to interrupt.
+  // #/root opens Notices, which has no agent or chat title menu.
   await page.goto("/#/root");
-  await chatTitle(page).click();
-  await expect(menu.getByRole("menuitem").first()).toHaveText("Voice mode");
-  await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toHaveCount(0);
+  await expect(page.getByRole("main", { name: "Notices" })).toBeVisible();
+  await expect(page.locator(".chat-title")).toHaveCount(0);
 });

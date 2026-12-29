@@ -175,7 +175,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let body = content.body
         return await MainActor.run {
             Self.model?.presentPush(
-                topic: target.topic, fleetKey: target.fleetKey, sender: target.sender, title: title, body: body, alert: alert) ?? [.banner, .list, .sound]
+                topic: target.topic, fleetKey: target.fleetKey, message: target.message, sender: target.sender, title: title, body: body, alert: alert) ?? [.banner, .list, .sound]
         }
     }
 

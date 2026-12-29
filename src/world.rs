@@ -592,7 +592,7 @@ impl World {
         vendetta_projects::projects::reconcile::start(
             self.socket.clone(),
             server.agent_watcher(),
-            server.owner_alert(),
+            server.owner_project_alert(),
             Some(server.scans()),
         )
         .unwrap();
