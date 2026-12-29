@@ -416,7 +416,7 @@ fn preamble_for_entry(
         let instructions = vendetta_projects::workflows::host::instructions(key, role.as_deref());
         (instructions.text, instructions.digest)
     } else {
-        let (_, _, effective) = compose(control, &entry);
+        let (_, _, effective) = compose(control, entry);
         (effective.text, effective.digest)
     };
     if text.is_empty() {
