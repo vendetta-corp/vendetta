@@ -185,7 +185,7 @@ impl Keeper {
                     let snapshot = desk.snapshot();
                     snapshot.keeps_ids = true;
                     snapshot.can_submit = true;
-                    self.turns.opened(response);
+                    self.turns.opened(desk, response);
                     if std::mem::take(&mut self.joining) {
                         self.rejoin(line);
                     }
@@ -226,13 +226,9 @@ impl Keeper {
         let desk = &mut self.desk;
         match command["op"].as_str().unwrap_or_default() {
             "submit" => self.turns.submit(desk, command),
-            "interrupt" if command["held"] != true => self.turns.interrupt(desk),
-            "interrupt" => desk.refuse(
-                "An agent without a terminal has no Send now yet. The message goes with its turn.",
-            ),
+            "interrupt" => self.turns.interrupt(desk, command),
             "approve" => self.asks.approve(desk, command),
-            // The worker says it is already with the agent, as it is.
-            "withdraw" => desk.host.finish(Settlement::Rejected, None, None),
+            "withdraw" => self.turns.withdraw(desk, command),
             _ => desk.refuse("An agent without a terminal can't do this yet."),
         }
         self.settle();
@@ -272,10 +268,12 @@ impl Keeper {
             }
         }
         let waited = |pending: &super::wire::Pending| Instant::now() >= pending.deadline;
-        if self.desk.host.pending.as_ref().is_some_and(waited) {
+        if self.desk.host.pending.as_ref().is_some_and(waited)
+            && !self.turns.overdue(&mut self.desk)
+        {
             self.desk.host.expire();
         }
-        Ok(())
+        self.desk.host.settle_switch()
     }
 }
 

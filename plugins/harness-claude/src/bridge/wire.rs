@@ -106,6 +106,22 @@ pub(super) struct HeaderEffort {
     cap: Option<String>,
 }
 impl HeaderEffort {
+    /// Of a Claude without a terminal, by the name it shows for the model.
+    pub(super) fn named(model: String, level: Option<String>) -> Self {
+        Self {
+            model,
+            unknown: level.is_none(),
+            level,
+            wanted: None,
+            cap: None,
+        }
+    }
+    pub(super) fn is_of(&self, model: &str) -> bool {
+        self.model == model
+    }
+    pub(super) fn at(&self, level: Option<String>) -> Self {
+        Self::named(self.model.clone(), level)
+    }
     fn valid(&self) -> bool {
         !self.model.is_empty()
             && self.model.len() <= 128

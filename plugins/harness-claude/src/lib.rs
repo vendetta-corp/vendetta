@@ -13,7 +13,7 @@ mod titles;
 mod tools;
 mod usage;
 
-pub use usage::{EFFORTS, Switch, compacted_since, effort_of, switches};
+pub use usage::{EFFORTS, Switch, compacted_since, effort_of, switch_said, switches};
 
 pub use usage::{cached_account, config_root, live_limits, merge_limits};
 
@@ -441,7 +441,16 @@ impl Plugin for Claude {
         )
     }
 
+    /// A message that joined a turn of a Claude without a terminal has a row of its own id, which
+    /// nobody is told: the one it was given under names it.
     fn record_id<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        let joined = &value["attachment"];
+        if value["entrypoint"] == "sdk-cli"
+            && queued_prompt(joined)
+            && let Some(given) = joined["source_uuid"].as_str()
+        {
+            return Some(given);
+        }
         value["uuid"].as_str()
     }
 

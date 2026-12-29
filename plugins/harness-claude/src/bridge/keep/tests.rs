@@ -33,6 +33,11 @@ fn keeper() -> (Keeper, tempfile::TempDir) {
         "response": {"claude_code_version": "2.1.358",
             "commands": [{"name": "compact", "aliases": []}, {"name": "clear", "aliases": ["reset", "new"]}]}}}),
     );
+    // It has a name, so that none is asked for.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"session_title_changed","title":"Given"}"#,
+    );
     keeper.desk.out.clear();
     assert!(keeper.unfit.is_none());
     assert_eq!(state(&keeper), State::Idle);
@@ -105,12 +110,17 @@ fn a_message_goes_under_its_id_and_is_given_then_read() {
     assert!(keeper.desk.host.pending.is_some());
     runs(&mut keeper, "running");
     lifecycle(&mut keeper, "queued");
-    let said = answered(worker).unwrap();
-    assert!(said.contains("\"ok\":true"), "{said}");
+    // At rest it begins at once, and is told as read.
+    assert!(keeper.desk.host.pending.is_some());
     let fate = |keeper: &Keeper| keeper.desk.host.deliveries.back().cloned().unwrap().1;
     assert_eq!(fate(&keeper), Delivery::Waiting);
     lifecycle(&mut keeper, "started");
     assert_eq!(fate(&keeper), Delivery::Read);
+    let said = answered(worker).unwrap();
+    assert!(
+        said.contains("\"ok\":true") && said.contains("read"),
+        "{said}"
+    );
     // Claude may say `queued` again of one it began.
     lifecycle(&mut keeper, "queued");
     assert_eq!(fate(&keeper), Delivery::Read);
@@ -132,18 +142,13 @@ fn a_message_goes_under_its_id_and_is_given_then_read() {
 
 #[test]
 fn what_it_cannot_take_is_refused_in_a_sentence() {
-    for (text, running, why) in [
-        ("!ls", false, "`!`"),
-        ("/clear", false, "/clear"),
-        ("/new", false, "/new"),
-        ("/model opus", false, "/model"),
-        ("/memory", false, "no /memory"),
-        ("/compact", true, "middle of a turn"),
+    for (text, why) in [
+        ("!ls", "`!`"),
+        ("/clear", "another conversation"),
+        ("/new", "another conversation"),
+        ("/memory", "no /memory"),
     ] {
         let (mut keeper, _folder) = keeper();
-        if running {
-            runs(&mut keeper, "running");
-        }
         let said = answered(submit(&mut keeper, text)).unwrap();
         assert!(
             said.contains("\"rejected\":true") && said.contains(why),
@@ -152,13 +157,8 @@ fn what_it_cannot_take_is_refused_in_a_sentence() {
         assert!(keeper.desk.out.is_empty(), "{text}");
     }
     let (mut keeper, _folder) = keeper();
-    for command in [
-        json!({"op": "answer"}),
-        json!({"op": "interrupt", "held": true}),
-    ] {
-        let said = answered(ask(&mut keeper, command)).unwrap();
-        assert!(said.contains("without a terminal"), "{said}");
-    }
+    let said = answered(ask(&mut keeper, json!({"op": "answer"}))).unwrap();
+    assert!(said.contains("without a terminal"), "{said}");
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn a_late_answer_settles_no_other_command() {
         keeper.heard(&json!({"type": "control_response", "response": {
             "subtype": subtype, "request_id": asked["request_id"], "error": "too late"}}));
         assert!(keeper.desk.host.pending.is_some(), "{subtype}");
-        lifecycle(&mut keeper, "queued");
+        lifecycle(&mut keeper, "started");
         assert!(answered(second).unwrap().contains(MESSAGE), "{subtype}");
     }
 }
@@ -463,7 +463,8 @@ fn next(
         "request_id": id, "pending_permission_requests": open,
         "response": {"claude_code_version": "2.1.358", "commands": [], "session_state": state}}}),
     );
-    keeper.desk.out.clear();
+    // But for that, and what Claude was asked since.
+    keeper.desk.out.remove(0);
     (keeper, folder)
 }
 
@@ -532,4 +533,277 @@ fn the_next_keeper_knows_what_became_of_a_message() {
     let (mut keeper, _folder) = next(&given(false), before, "running", json!([]));
     let (said, sent) = fate(&mut keeper);
     assert!(said.unwrap().contains("read") && sent == 0);
+}
+
+/// A turn began, whose tool still runs.
+fn in_a_turn(keeper: &mut Keeper) {
+    runs(keeper, "running");
+    keeper.heard(&json!({"type": "system", "subtype": "init", "model": "claude-sonnet-5-6"}));
+}
+
+/// Claude's answer to the last thing it was asked.
+fn answers(keeper: &mut Keeper, subtype: &str, response: Value) {
+    let asked = keeper.desk.out.pop().unwrap();
+    assert_eq!(asked["request"]["subtype"], subtype);
+    keeper.heard(&json!({"type": "control_response", "response": {
+        "subtype": "success", "request_id": asked["request_id"], "response": response}}));
+}
+
+fn fate(keeper: &Keeper) -> Delivery {
+    keeper.desk.host.deliveries.back().unwrap().1
+}
+
+#[test]
+fn a_message_waits_in_a_turn_and_is_taken_back_only_until_it_is_read() {
+    let withdraw = || json!({"op": "withdraw", "prompt": MESSAGE});
+    let waits = || {
+        let (mut keeper, folder) = keeper();
+        in_a_turn(&mut keeper);
+        let worker = submit(&mut keeper, "wait");
+        lifecycle(&mut keeper, "queued");
+        assert!(answered(worker).unwrap().contains("waiting"));
+        (keeper, folder)
+    };
+    let (mut keeper, _folder) = waits();
+    let worker = ask(&mut keeper, withdraw());
+    assert_eq!(
+        keeper.desk.out.last().unwrap()["request"]["message_uuid"],
+        UUID
+    );
+    answers(
+        &mut keeper,
+        "cancel_async_message",
+        json!({"cancelled": true}),
+    );
+    assert!(answered(worker).unwrap().contains("\"ok\":true"));
+    assert_eq!(fate(&keeper), Delivery::Cancelled);
+    // Claude took it meanwhile.
+    let (mut keeper, _folder) = waits();
+    let worker = ask(&mut keeper, withdraw());
+    lifecycle(&mut keeper, "started");
+    answers(
+        &mut keeper,
+        "cancel_async_message",
+        json!({"cancelled": false}),
+    );
+    assert!(answered(worker).unwrap().contains("\"rejected\":true"));
+    assert_eq!(fate(&keeper), Delivery::Read);
+    // Read, it is not asked for.
+    keeper.desk.out.clear();
+    let worker = ask(&mut keeper, withdraw());
+    assert!(answered(worker).unwrap().contains("\"rejected\":true"));
+    assert!(keeper.desk.out.is_empty());
+    // The keeper went before the answer: the next one asks again.
+    let (mut was, _folder) = waits();
+    let _worker = ask(&mut was, withdraw());
+    for state in ["running", "idle"] {
+        let (mut keeper, _folder) = next(&was, Default::default(), state, json!([]));
+        assert_eq!(keeper.turns.noted()["messages"][0]["back"], true, "{state}");
+        answers(
+            &mut keeper,
+            "cancel_async_message",
+            json!({"cancelled": false}),
+        );
+        assert_eq!(fate(&keeper), Delivery::Cancelled, "{state}");
+    }
+}
+
+#[test]
+fn send_now_ends_a_turn_only_for_a_message_that_waits_and_that_took_no_other() {
+    let now = || json!({"op": "interrupt", "held": true, "prompt": MESSAGE});
+    let (mut keeper, _folder) = keeper();
+    in_a_turn(&mut keeper);
+    let worker = submit(&mut keeper, "wait");
+    lifecycle(&mut keeper, "queued");
+    assert!(answered(worker).is_some());
+    let worker = ask(&mut keeper, now());
+    answers(&mut keeper, "interrupt", json!({"still_queued": [UUID]}));
+    assert!(answered(worker).unwrap().contains("\"ok\":true"));
+    // The turn took it before it ended.
+    let worker = ask(&mut keeper, now());
+    answers(&mut keeper, "interrupt", json!({"still_queued": []}));
+    assert!(answered(worker).unwrap().contains("taken"));
+    keeper.desk.out.clear();
+    lifecycle(&mut keeper, "started");
+    let worker = ask(&mut keeper, now());
+    assert!(answered(worker).unwrap().contains("taken"));
+    // One that comes after it waits for that turn's end.
+    let other = "3".repeat(32);
+    let _worker = ask(
+        &mut keeper,
+        json!({"op": "submit", "id": other, "text": "later"}),
+    );
+    keeper.desk.out.clear();
+    let worker = ask(
+        &mut keeper,
+        json!({"op": "interrupt", "held": true, "prompt": other}),
+    );
+    assert!(answered(worker).unwrap().contains("after_turn"));
+    assert!(keeper.desk.out.is_empty());
+    // A plain interrupt always goes, and the next turn has taken none.
+    let _worker = ask(&mut keeper, json!({"op": "interrupt"}));
+    answers(&mut keeper, "interrupt", json!({"still_queued": []}));
+    keeper.heard(&json!({"type": "result", "num_turns": 1, "result": ""}));
+    in_a_turn(&mut keeper);
+    let _worker = ask(
+        &mut keeper,
+        json!({"op": "interrupt", "held": true, "prompt": other}),
+    );
+    assert_eq!(keeper.desk.out[0]["request"]["subtype"], "interrupt");
+}
+
+/// A command that Claude carries out by itself, given at rest, and what it answers.
+fn command(keeper: &mut Keeper, text: &str, said: &str) -> String {
+    let worker = submit(keeper, text);
+    runs(keeper, "running");
+    lifecycle(keeper, "queued");
+    lifecycle(keeper, "started");
+    keeper.heard(&json!({"type": "system", "subtype": "init", "model": "claude-sonnet-5-6"}));
+    assert!(keeper.desk.host.pending.is_some(), "its answer is awaited");
+    keeper.heard(&json!({"type": "result", "num_turns": 0, "result": said}));
+    lifecycle(keeper, "completed");
+    runs(keeper, "idle");
+    answered(worker).unwrap()
+}
+
+#[test]
+fn a_command_tells_its_answer_and_a_switch_the_model_and_effort() {
+    let list = json!({"type": "system", "subtype": "commands_changed", "commands": [
+        {"name": "model", "builtin": true}, {"name": "effort", "builtin": true},
+        {"name": "compact", "builtin": true}, {"name": "login", "builtin": true},
+        {"name": "bad name"},
+        {"name": "fresh", "description": "fresh one (user)", "descriptionEnding": " (user)", "source": "user"}]});
+    let runs_on = |keeper: &Keeper| {
+        let snapshot = keeper.desk.host.snapshot.as_ref().unwrap();
+        let now = snapshot.effort.as_ref().unwrap().running(None);
+        (now.model, now.effort)
+    };
+    for (text, said, shows) in [
+        (
+            "/model opus",
+            "Set model to `Opus 5.6` for this session only",
+            ("Opus 5.6", None),
+        ),
+        (
+            "/effort high",
+            "Set effort level to high (this session only): much",
+            ("Sonnet 5.6", Some("high")),
+        ),
+        ("/compact", "", ("Sonnet 5.6", None)),
+    ] {
+        let (mut keeper, _folder) = keeper();
+        keeper.heard(&list);
+        let told = command(&mut keeper, text, said);
+        assert!(
+            told.contains("\"ok\":true") && told.contains(said),
+            "{told}"
+        );
+        let shows = (shows.0.to_owned(), shows.1.map(str::to_owned));
+        assert_eq!(runs_on(&keeper), shows, "{text}");
+        // The next turn runs on it: nothing is new.
+        if shows.0 == "Sonnet 5.6" {
+            in_a_turn(&mut keeper);
+            assert_eq!(runs_on(&keeper), shows, "{text}");
+        }
+    }
+    let (mut keeper, _folder) = keeper();
+    keeper.heard(&list);
+    let listed = keeper.desk.host.commands.as_ref().unwrap();
+    assert_eq!(listed.len(), 5);
+    assert_eq!(listed[4].description, "fresh one");
+    let said = command(
+        &mut keeper,
+        "/login",
+        "/login isn't available in this environment.",
+    );
+    assert!(
+        said.contains("\"rejected\":true") && said.contains("isn't available"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_command_waits_for_its_turn_and_compacting_is_shown() {
+    let (mut keeper, _folder) = keeper();
+    in_a_turn(&mut keeper);
+    let worker = submit(&mut keeper, "/compact");
+    lifecycle(&mut keeper, "queued");
+    assert!(answered(worker).unwrap().contains("waiting"));
+    let compacts = |keeper: &Keeper| keeper.desk.host.snapshot.as_ref().unwrap().compacting;
+    let status = |keeper: &mut Keeper, now: Value| {
+        keeper.heard(&json!({"type": "system", "subtype": "status", "status": now}))
+    };
+    lifecycle(&mut keeper, "started");
+    assert_eq!(fate(&keeper), Delivery::Read);
+    status(&mut keeper, json!("compacting"));
+    assert!(compacts(&keeper));
+    status(&mut keeper, Value::Null);
+    assert!(!compacts(&keeper));
+}
+
+#[test]
+fn a_message_claude_has_is_never_told_as_uncertain() {
+    let (mut keeper, _folder) = keeper();
+    let worker = submit(&mut keeper, "hello");
+    assert!(!keeper.turns.overdue(&mut keeper.desk), "Claude never said");
+    lifecycle(&mut keeper, "queued");
+    assert!(keeper.turns.overdue(&mut keeper.desk));
+    assert!(answered(worker).unwrap().contains("waiting"));
+}
+
+#[test]
+fn a_conversation_is_named_once_from_what_its_owner_asked() {
+    let give = |keeper: &mut Keeper, id: &str, naming: Value| {
+        let _worker = ask(
+            keeper,
+            json!({"op": "submit", "id": id.repeat(32), "text": "Fix it. Now!", "naming": naming}),
+        );
+        let asks = |line: &Value| line["request"]["subtype"] == "generate_session_title";
+        let at = keeper.desk.out.iter().position(asks);
+        at.map(|at| keeper.desk.out.remove(at))
+    };
+    let (mut keeper, _folder) = self::keeper();
+    keeper.turns = Default::default();
+    // A brief names nobody, and what comes after the first only when it is the owner's request.
+    assert!(give(&mut keeper, "1", json!("none")).is_none());
+    assert!(give(&mut keeper, "2", Value::Null).is_none());
+    let asked = give(&mut keeper, "3", json!({"from": "Mend the shop. Soon."})).unwrap();
+    assert_eq!(asked["request"]["description"], "Mend the shop. Soon.");
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": asked["request_id"], "response": {"title": null}}}),
+    );
+    let named = keeper.desk.out.last().unwrap();
+    assert_eq!(
+        named["request"],
+        json!({"subtype": "rename_session", "title": "Mend the shop."})
+    );
+    assert!(give(&mut keeper, "4", json!({"from": "Other"})).is_none());
+    // One that has a name keeps it.
+    let (mut keeper, _folder) = self::keeper();
+    assert!(give(&mut keeper, "1", Value::Null).is_none());
+}
+
+#[test]
+fn a_line_longer_than_the_pipe_arrives_whole_and_in_order() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().canonicalize().unwrap();
+    let mut pipes = Pipes::make(&folder.join("keep"), "long").unwrap();
+    let (mut input, _output) = pipes.ends().unwrap();
+    let long = json!({"text": "x".repeat(300_000)});
+    pipes.say(&long).unwrap();
+    pipes.say(&json!({"text": "after"})).unwrap();
+    let mut read = Vec::new();
+    let mut chunk = [0; 32 * 1024];
+    while read.iter().filter(|byte| **byte == b'\n').count() < 2 {
+        pipes.flush().unwrap();
+        let more = input.read(&mut chunk).unwrap();
+        read.extend_from_slice(&chunk[..more]);
+    }
+    let lines: Vec<Value> = read
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect();
+    assert_eq!(lines, [long, json!({"text": "after"})]);
 }

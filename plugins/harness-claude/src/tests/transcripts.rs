@@ -2479,3 +2479,13 @@ fn what_is_shown_live_names_its_row_in_the_log() {
     assert_eq!(shown, rows);
     assert_eq!(rows.len(), 6);
 }
+
+/// Only of a Claude without a terminal: any other's rows keep the ids the log has them by.
+#[test]
+fn a_joined_message_goes_by_the_id_it_was_given_under() {
+    let mut row = json!({"type": "attachment", "uuid": "own", "entrypoint": "sdk-cli",
+        "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "hi", "source_uuid": "given"}});
+    assert_eq!(crate::Claude.record_id(&row), Some("given"));
+    row["entrypoint"] = json!("cli");
+    assert_eq!(crate::Claude.record_id(&row), Some("own"));
+}
