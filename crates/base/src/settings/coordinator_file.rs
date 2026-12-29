@@ -19,18 +19,9 @@ pub fn config_path() -> PathBuf {
 /// The most `[[shared]]` entries.
 pub const MAX_SHARED: usize = 64;
 
-/// The plugins a coordinator may run.
-const PLUGINS: &[&str] = &[
-    "app",
-    "ntfy",
-    "claude-proxy",
-    "git-proxy",
-    "tools",
-    "local-secrets",
-    "webhooks",
-    // The owner's own program, that picks the computer of a launch on Auto.
-    PLACES,
-];
+/// The plugins a coordinator's own process serves. Every other `[plugins.NAME]`
+/// table in `coordinator.toml` runs on the worker of the coordinator's computer.
+pub use vendetta_protocol::config::{COORDINATOR_PLUGINS as PLUGINS, is_coordinator_plugin};
 
 /// The coordinator itself: where it listens and how workers reach it.
 #[derive(Clone, Debug, Deserialize, PartialEq, schemars::JsonSchema)]
@@ -59,8 +50,9 @@ impl Default for Settings {
 }
 
 /// `coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,
-/// `[[placement]]`, and `[plugins.*]` for [`PLUGINS`] only. Any other section
-/// is refused.
+/// `[[placement]]`, and `[plugins.*]` (the eight the coordinator's process
+/// runs itself, and any other plugin for the worker on the coordinator's
+/// computer). Any other top-level section is refused.
 #[derive(Clone, Debug, Default, PartialEq, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct Config {
@@ -68,7 +60,10 @@ pub struct Config {
     ///
     /// Guide: [The coordinator's config](coordinator.md#the-coordinators-config)
     pub coordinator: Settings,
-    /// The plugins the coordinator runs, each `enabled` and its own keys.
+    /// Plugins on the coordinator's computer: the eight the coordinator's
+    /// process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`,
+    /// `tools`, `local-secrets`, `webhooks`, `places`), and every other
+    /// plugin, which runs on the worker of the coordinator's computer.
     ///
     /// Guide: [Plugins](plugins.md)
     #[schemars(schema_with = "plugin_tables")]
@@ -84,16 +79,47 @@ pub struct Config {
     pub shared: Vec<crate::settings::shared::Entry>,
 }
 
-/// `[plugins.NAME]`, NAME one of [`PLUGINS`].
+/// `[plugins.NAME]`, any valid plugin table.
 fn plugin_tables(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "object",
-        "propertyNames": {"enum": PLUGINS},
         "additionalProperties": {"type": "object"},
     })
 }
 
 impl Config {
+    /// The `[plugins.*]` tables served by the coordinator's own process.
+    pub fn coordinator_plugins(&self) -> toml::Table {
+        self.plugins
+            .iter()
+            .filter(|(name, _)| is_coordinator_plugin(name))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect()
+    }
+
+    /// The `[plugins.*]` tables handed on to the worker on the coordinator's
+    /// computer (every plugin outside [`PLUGINS`]).
+    pub fn worker_plugins(&self) -> toml::Table {
+        self.plugins
+            .iter()
+            .filter(|(name, _)| !is_coordinator_plugin(name))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect()
+    }
+
+    /// Whether `coordinator.toml` has any enabled plugin table that runs on the
+    /// worker of the coordinator's computer.
+    pub fn has_enabled_worker_plugins(&self) -> bool {
+        self.plugins.iter().any(|(name, value)| {
+            !is_coordinator_plugin(name)
+                && value
+                    .as_table()
+                    .and_then(|table| table.get("enabled"))
+                    .and_then(toml::Value::as_bool)
+                    != Some(false)
+        })
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         match std::fs::read_to_string(path) {
             Ok(raw) => Self::parse(&raw).with_context(|| format!("Read {}", path.display())),
@@ -138,13 +164,11 @@ impl Config {
                 "A coordinator's config takes [coordinator], [[shared]], [[placement]], and [plugins] only, not {other}"
             );
         }
-        for name in plugins.keys() {
-            ensure!(
-                PLUGINS.contains(&name.as_str()),
-                "A coordinator runs the {} plugins only, not {name}",
-                PLUGINS.join(", ")
-            );
-        }
+        // Validate every [plugins.NAME] table as config.toml does.
+        let parsed_plugins: vendetta_plugins::Plugins = toml::Value::Table(plugins.clone())
+            .try_into()
+            .context("[plugins]")?;
+        vendetta_plugins::validate(&parsed_plugins, false)?;
         // The owner's own program: Vendetta ships none to run without a command.
         if let Some(toml::Value::Table(places)) = plugins.get(PLACES) {
             let off = places.get("enabled").and_then(toml::Value::as_bool) == Some(false);

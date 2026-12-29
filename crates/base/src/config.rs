@@ -273,6 +273,16 @@ pub fn layered_with_unknown(
     if loads(&own, &toml::Table::new()).is_err() {
         return Err(own_error());
     }
+    let coord = vendetta_protocol_rt::config::local_coordinator_plugins(path, &own)?;
+    if let Some(coord_table) = &coord {
+        let merged = vendetta_protocol_rt::config::layered_with_coordinator(
+            own.clone(),
+            Some(coord_table.clone()),
+            None,
+        );
+        let coord_path = vendetta_protocol::config::coordinator_path(path);
+        Config::parse(&toml::to_string(&merged)?, &coord_path)?;
+    }
     let shared_path = vendetta_protocol::config::shared_path(path);
     let shared = match std::fs::read_to_string(&shared_path) {
         Ok(shared) => shared
@@ -283,14 +293,22 @@ pub fn layered_with_unknown(
             return Err(error).with_context(|| format!("Read {}", shared_path.display()));
         }
     };
-    let (kept, ignored) = fitting(&own, vendetta_protocol_rt::config::shareable(shared));
+    let (kept, ignored) = fitting_with_coordinator(
+        &own,
+        coord.as_ref(),
+        vendetta_protocol_rt::config::shareable(shared),
+    );
     for reason in ignored {
         eprintln!(
             "{}: a shared setting ignored: {reason}",
             shared_path.display()
         );
     }
-    let text = toml::to_string(&vendetta_protocol_rt::config::layered(own, Some(kept)))?;
+    let text = toml::to_string(&vendetta_protocol_rt::config::layered_with_coordinator(
+        own,
+        coord,
+        Some(kept),
+    ))?;
     let (config, unknown) = Config::parse_with_unknown(&text, path)?;
     Ok((text, config, unknown))
 }
@@ -298,7 +316,15 @@ pub fn layered_with_unknown(
 /// What of the shared `layer` the config `own`, which loads alone, loads under,
 /// and why each other setting was left out ([`vendetta_protocol_rt::config::fitting`]).
 pub fn fitting(own: &toml::Table, layer: toml::Table) -> (toml::Table, Vec<String>) {
-    if loads(own, &layer).is_ok() {
+    fitting_with_coordinator(own, None, layer)
+}
+
+fn fitting_with_coordinator(
+    own: &toml::Table,
+    coord: Option<&toml::Table>,
+    layer: toml::Table,
+) -> (toml::Table, Vec<String>) {
+    if loads_with_coordinator(own, coord, &layer).is_ok() {
         return (layer, Vec::new());
     }
     let mut found = Vec::new();
@@ -307,13 +333,27 @@ pub fn fitting(own: &toml::Table, layer: toml::Table) -> (toml::Table, Vec<Strin
         .into_iter()
         .map(|(path, value)| (path, value.clone()))
         .collect();
-    vendetta_protocol_rt::config::fitting(toml::Table::new(), found, |layer| loads(own, layer))
-        .unwrap_or_default()
+    vendetta_protocol_rt::config::fitting(toml::Table::new(), found, |layer| {
+        loads_with_coordinator(own, coord, layer)
+    })
+    .unwrap_or_default()
 }
 
 /// Whether the config `own` loads under the shared `layer`.
 pub fn loads(own: &toml::Table, layer: &toml::Table) -> Result<()> {
-    let merged = vendetta_protocol_rt::config::layered(own.clone(), Some(layer.clone()));
+    loads_with_coordinator(own, None, layer)
+}
+
+fn loads_with_coordinator(
+    own: &toml::Table,
+    coord: Option<&toml::Table>,
+    layer: &toml::Table,
+) -> Result<()> {
+    let merged = vendetta_protocol_rt::config::layered_with_coordinator(
+        own.clone(),
+        coord.cloned(),
+        Some(layer.clone()),
+    );
     Config::parse(
         &toml::to_string(&merged)?,
         std::path::Path::new(vendetta_protocol::config::SHARED_FILE),
@@ -463,6 +503,8 @@ struct CachedConfig {
     path: PathBuf,
     own: Option<FileStamp>,
     shared: Option<FileStamp>,
+    same_host: bool,
+    coordinator: Option<FileStamp>,
     config: Config,
 }
 
@@ -471,12 +513,17 @@ vendetta_instance::instance_local! {
 }
 
 /// The configuration the worker and its commands run with now, cached until
-/// `config.toml` or `shared.toml` changes.
+/// `config.toml`, `shared.toml`, or (on the coordinator's computer)
+/// `coordinator.toml` changes.
 pub fn load_current() -> Result<Config> {
     let explicit = running().map(ToOwned::to_owned);
     let path = explicit.clone().unwrap_or_else(default_path);
     let own = file_stamp(&path);
     let shared = file_stamp(&vendetta_protocol::config::shared_path(&path));
+    let same_host = vendetta_protocol_rt::config::same_host_coordinator();
+    let coordinator = same_host
+        .then(|| file_stamp(&vendetta_protocol::config::coordinator_path(&path)))
+        .flatten();
     if let Some(cached) = CURRENT_CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -484,6 +531,8 @@ pub fn load_current() -> Result<Config> {
         && cached.path == path
         && cached.own == own
         && cached.shared == shared
+        && cached.same_host == same_host
+        && cached.coordinator == coordinator
     {
         return Ok(cached.config.clone());
     }
@@ -494,6 +543,8 @@ pub fn load_current() -> Result<Config> {
         path,
         own,
         shared,
+        same_host,
+        coordinator,
         config: config.clone(),
     });
     Ok(config)
