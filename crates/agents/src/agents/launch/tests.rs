@@ -823,6 +823,7 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
     let said = |choice: &[&str], others| ChatLaunch {
         choice: strings(choice),
         others,
+        headless: false,
     };
     came_with(&entry, &said(&["--model", "large", "--unsafe"], true)).unwrap();
     let there = of_ended(&entry).unwrap();
@@ -836,4 +837,75 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
     let saved = read_private_json::<SavedLaunch>(&path).unwrap().unwrap();
     assert_eq!(saved.own, Some(strings(&["--verbose", "--model", "small"])));
     assert!(of_ended(&entry).unwrap().others);
+    // Without a terminal there, it starts without one here, and says so when it goes on.
+    assert!(!is_headless(&entry));
+    let without = ChatLaunch {
+        headless: true,
+        ..said(&[], false)
+    };
+    came_with(&entry, &without).unwrap();
+    assert!(is_headless(&entry) && of_ended(&entry).unwrap().headless);
+    assert!(ran_headless("fixture", "one"));
+    set_headless(&entry, false).unwrap();
+    assert!(!is_headless(&entry) && !ran_headless("fixture", "one"));
+}
+
+#[test]
+fn the_newest_start_alone_says_whether_a_chat_has_a_terminal() {
+    vendetta_layers_testing::serve();
+    let desk = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("newest-start");
+    instance.set_var("XDG_STATE_HOME", desk.path());
+    let program = desk.path().join("fixture");
+    std::fs::write(&program, "#!/bin/sh\n").unwrap();
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&program, runs).unwrap();
+    instance.set_var("PATH", desk.path());
+    let _entered = instance.enter();
+    let boot = vendetta_protocol_rt::process::boot_id();
+    let own = std::process::id();
+    let start = crate::agents::discovery::process_start(own);
+    let began = crate::agents::history::started_ms(boot, &start).unwrap();
+    let without = crate::terminals::headless::server();
+    let folder = crate::agents::history::directory();
+    std::fs::create_dir_all(&folder).unwrap();
+    let ran = |server: &str, pid: u32, updated_ms: i64| {
+        let entry = serde_json::json!({
+            "boot": boot, "server": server, "pane": "", "tmux_session": "x", "provider": "fixture",
+            "pid": pid, "process_start": "7", "session_id": "one", "cwd": desk.path(),
+            "state": "idle", "updated_ms": updated_ms, "title": "", "project": "x", "tab": "",
+        });
+        let file = folder.join(format!("observed-{pid}.json"));
+        std::fs::write(file, serde_json::json!([entry]).to_string()).unwrap();
+        serde_json::from_value::<crate::agents::history::Entry>(entry).unwrap()
+    };
+    let headless = || ran_headless("fixture", "one");
+    assert!(!headless(), "it never ran");
+    let first = ran(&without, 1, began - 3000);
+    set_headless(&first, true).unwrap();
+    assert!(headless());
+    // By hand, in a terminal: no launch of it is saved.
+    ran("", 2, began - 2000);
+    assert!(!headless(), "it has a terminal since");
+    let third = ran(&without, 3, began - 1000);
+    assert!(headless());
+    set_headless(&third, false).unwrap();
+    assert!(!headless(), "it was told to change");
+    // Started a moment ago, and in no record yet.
+    let path = resume_store()
+        .unwrap()
+        .join(format!("{}.json", launch_key(&["fixture", "one"])));
+    let receipt = crate::agents::master_start::Receipt {
+        target: String::new(),
+        server: without,
+        pane_pid: own,
+        pane_start: start,
+    };
+    let intent = ResumeIntent {
+        receipt: Some(receipt),
+    };
+    save_launch_value(&path, &intent).unwrap();
+    assert!(headless());
+    ran("", 4, began + 60_000);
+    assert!(!headless(), "that start is older");
 }

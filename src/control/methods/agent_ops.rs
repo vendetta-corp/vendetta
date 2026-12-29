@@ -510,16 +510,22 @@ impl Control {
         recent: bool,
     ) -> Result<(history::Entry, String)> {
         let (pane, agent, panes) = self.controllable_from(id, recent)?;
-        let pane = pane.context(InputBlockReason::NoTerminal)?;
-        ensure!(pane.managed_project.is_some(), "unmanaged agent");
+        // One without a terminal is always Vendetta's, and never the Master.
         ensure!(
-            !vendetta_agents::agents::master_start::is_master(
-                vendetta_agents::agents::master_start::project(self.terminals.socket())?,
-                pane.project(),
-                &agent.cwd,
-            ),
-            "protected master"
+            agent.headless || pane.is_some(),
+            InputBlockReason::NoTerminal
         );
+        if let Some(pane) = &pane {
+            ensure!(pane.managed_project.is_some(), "unmanaged agent");
+            ensure!(
+                !vendetta_agents::agents::master_start::is_master(
+                    vendetta_agents::agents::master_start::project(self.terminals.socket())?,
+                    pane.project(),
+                    &agent.cwd,
+                ),
+                "protected master"
+            );
+        }
         ensure!(
             vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).transcripts,
             "unsupported provider"
@@ -572,8 +578,16 @@ impl Control {
                     .is_some_and(|inspection| inspection.can_submit == Some(true)),
             "native bridge is not ready"
         );
-        self.composer_empty(&agent, &pane, stale)?;
-        let mut entry = history::live_entry(Some(&pane), &agent, &identity.start)
+        ensure!(
+            !inspection.is_some_and(|inspection| inspection.goes_on),
+            "something it started goes on"
+        );
+        // Its keeper tells what else would show on a screen: a stale one can't.
+        ensure!(!(stale && agent.headless), "native bridge is not ready");
+        if let Some(pane) = &pane {
+            self.composer_empty(&agent, pane, stale)?;
+        }
+        let mut entry = history::live_entry(pane.as_ref(), &agent, &identity.start)
             .context("missing exact history identity")?;
         let hint = history::session_file(
             &identity.boot,
@@ -596,7 +610,7 @@ impl Control {
             &identity.pane_start,
             false,
         )?;
-        let key = self.idle_activity_key(&identity, &pane, &file)?;
+        let key = self.idle_activity_key(&identity, pane.as_ref(), &file)?;
         Ok((entry, key))
     }
 
@@ -623,16 +637,19 @@ impl Control {
     pub(super) fn idle_activity_key(
         &self,
         identity: &Identity,
-        pane: &Pane,
+        pane: Option<&Pane>,
         path: &Path,
     ) -> Result<String> {
         // Typing, and who shows the pane: visibility is window/pane-local, so
         // an attached project shell must not hold its hidden background
         // agents, and a forgotten terminal showing an agent must not hold it
         // forever.
-        let input = self
-            .terminals
-            .input_activity(&identity.server, &identity.pane, pane)?;
+        let input = match pane {
+            Some(pane) => {
+                (self.terminals).input_activity(&identity.server, &identity.pane, pane)?
+            }
+            None => String::new(),
+        };
         // Clients take an activity key only on one line.
         ensure!(
             !input.contains(char::is_control),
@@ -742,6 +759,7 @@ impl Control {
         match vendetta_agents::agents::interactive::inspect(&inspected, start) {
             Ok(Some(inspection))
                 if inspection.question.is_some()
+                    || inspection.goes_on
                     || (vendetta_agents::agents::harness::capabilities(
                         inspected.provider.as_str(),
                     )
@@ -761,9 +779,13 @@ impl Control {
             Err(_) if !stale => return Ok(rejected()),
             _ => {}
         }
+        // Its keeper alone tells what else goes on.
+        if stale && inspected.headless {
+            return Ok(rejected());
+        }
         // Refresh after native IPC and transcript/profile I/O, then check the
         // revision one final time immediately before the exact pidfd signal.
-        let Ok((Some(pane), agent)) = self.controllable(id) else {
+        let Ok((pane, agent)) = self.controllable(id) else {
             return Ok(rejected());
         };
         let identity = self.agents.get(id).context("missing identity")?;
@@ -778,14 +800,16 @@ impl Control {
             &stopped.start,
         );
         let (state, question, stale) = idle_state(&agent, &stopped.start);
-        if pane.managed_project.is_none()
+        let unfit = |pane: &Pane| {
+            pane.managed_project.is_none() || self.composer_empty(&agent, pane, stale).is_err()
+        };
+        if pane.as_ref().map_or(!agent.headless || stale, unfit)
             || !matches!(state, State::Idle | State::Input)
             || question
-            || self.composer_empty(&agent, &pane, stale).is_err()
             || self
                 .idle_activity_key(
                     self.agents.get(id).context("missing identity")?,
-                    &pane,
+                    pane.as_ref(),
                     Path::new(&current.session_file),
                 )
                 .ok()

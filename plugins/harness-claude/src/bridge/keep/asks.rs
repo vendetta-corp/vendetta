@@ -30,6 +30,13 @@ pub(super) struct Asks {
 }
 
 impl Asks {
+    /// For the next keeper ([`super`]): nothing, as Claude itself says again what is open.
+    pub(super) fn noted(&self) -> Value {
+        Value::Null
+    }
+    pub(super) fn restore(&mut self, _desk: &mut Desk, _noted: &Value) {}
+    pub(super) fn rejoined(&mut self, _desk: &mut Desk, _claude: &Value) {}
+
     pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) {
         // Answered another way, or its turn was interrupted.
         if line["type"] == "control_cancel_request" {
@@ -51,6 +58,10 @@ impl Asks {
 
     /// Claude asks whether a tool may run.
     pub(super) fn tool(&mut self, desk: &mut Desk, request_id: &str, request: &Value) {
+        // Said again to a new keeper that read it already.
+        if self.open.iter().any(|open| open.request == request_id) {
+            return;
+        }
         let tool = request["tool_name"].as_str().unwrap_or_default();
         let no = match tool {
             "AskUserQuestion" => Some(NO_QUESTION),

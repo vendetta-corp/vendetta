@@ -15,11 +15,14 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+use vendetta_harness::native::{clear_kept, keep_lock};
 
 /// The longest line read, pictures in a tool's result included; a longer one is passed over.
 const LINE_LIMIT: usize = 64 * 1024 * 1024;
 /// The most read at once, so that a flood keeps no command and no heartbeat waiting.
 const READ_LIMIT: usize = 1024 * 1024;
+/// What a pipe takes whole or not at all, on every system.
+const WHOLE: usize = 512;
 
 pub(super) struct Pipes {
     paths: [PathBuf; 2],
@@ -31,6 +34,10 @@ pub(super) struct Pipes {
     skipping: bool,
     /// What Claude has not taken yet: the rest of a line, and whole ones after it.
     unsent: Vec<u8>,
+    /// What it took last ended within a line.
+    mid_line: bool,
+    /// While this is held, no other keeper has them.
+    _lock: File,
 }
 
 fn both_ways(path: &Path) -> std::io::Result<File> {
@@ -51,11 +58,22 @@ impl Pipes {
     pub(super) fn make(folder: &Path, nonce: &str) -> Result<Self> {
         private_dir(folder)?;
         let paths = ["in", "out"].map(|end| folder.join(format!("{nonce}.{end}")));
+        let lock = keep_lock(&paths[0]).context("The keeper has no lock")?;
         for path in &paths {
             make(path)?;
         }
         // A pipe opens without waiting only once its other end is.
         let _open = (both_ways(&paths[0])?, both_ways(&paths[1])?);
+        Self::open(paths, lock)
+    }
+
+    /// Those of the Claude that reads `input`, which holds both, when they have no keeper.
+    pub(super) fn of(input: &Path) -> Result<Self> {
+        let lock = keep_lock(input).context("It has a keeper")?;
+        Self::open(["in", "out"].map(|end| input.with_extension(end)), lock)
+    }
+
+    fn open(paths: [PathBuf; 2], lock: File) -> Result<Self> {
         Ok(Self {
             input: OpenOptions::new()
                 .write(true)
@@ -69,7 +87,24 @@ impl Pipes {
             line: Vec::new(),
             skipping: false,
             unsent: Vec::new(),
+            mid_line: false,
+            _lock: lock,
         })
+    }
+
+    /// Where its keeper notes what it knows.
+    pub(super) fn notes(&self) -> PathBuf {
+        self.paths[0].with_extension("json")
+    }
+
+    /// Whether a keeper that ends now may leave half a line to Claude.
+    pub(super) fn may_break(&self) -> bool {
+        self.mid_line || self.unsent.len() > WHOLE
+    }
+
+    /// Whether nothing is half read or half written, so that another keeper can go on.
+    pub(super) fn rests(&self) -> bool {
+        self.unsent.is_empty() && self.line.is_empty() && !self.skipping
     }
 
     /// Claude's own ends: its input, and its output.
@@ -122,7 +157,11 @@ impl Pipes {
     pub(super) fn flush(&mut self) -> Result<()> {
         while !self.unsent.is_empty() {
             match self.input.write(&self.unsent) {
-                Ok(written) => drop(self.unsent.drain(..written)),
+                Ok(written) => {
+                    if let Some(last) = self.unsent.drain(..written).next_back() {
+                        self.mid_line = last != b'\n';
+                    }
+                }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) => return Err(error.into()),
@@ -158,8 +197,41 @@ impl Pipes {
     }
 
     pub(super) fn remove(&self) {
-        for path in &self.paths {
-            let _ = std::fs::remove_file(path);
+        clear_kept(&self.paths[0]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_line_claude_has_in_part_may_break_until_its_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut pipes = Pipes::make(&folder.path().join("keep"), "one").unwrap();
+        let (mut input, _output) = pipes.ends().unwrap();
+        pipes.say(&json!("short")).unwrap();
+        assert!(!pipes.may_break(), "it goes whole or not at all");
+        pipes.flush().unwrap();
+        assert!(!pipes.may_break() && pipes.rests());
+        let mut taken = [0; 256];
+        assert_eq!(input.read(&mut taken).unwrap(), "\"short\"\n".len());
+        // Linux gives room by whole pages: into an empty pipe, the 3 bytes past them go last.
+        pipes.say(&json!("x".repeat(512 * 1024))).unwrap();
+        assert_eq!(pipes.unsent.len() % 4096, 3);
+        assert!(pipes.may_break());
+        pipes.flush().unwrap();
+        while pipes.unsent.len() > WHOLE {
+            assert!(input.read(&mut taken).unwrap() > 0);
+            pipes.flush().unwrap();
         }
+        // The rest is short, and still the end of a line Claude has in part.
+        assert!(!pipes.unsent.is_empty() && pipes.may_break());
+        while !pipes.unsent.is_empty() {
+            assert!(input.read(&mut taken).unwrap() > 0);
+            pipes.flush().unwrap();
+        }
+        assert!(!pipes.may_break() && pipes.rests());
     }
 }
