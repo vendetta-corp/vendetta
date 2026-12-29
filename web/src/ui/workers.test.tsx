@@ -1,5 +1,5 @@
 // Workers (docs/app-protocol.md, "Workers"): every chat names its worker on its row and header, and its
-// info window lists what else runs there; on a worker's own pairing other workers' chats stay listed and readable
+// info window says where it runs; on a worker's own pairing other workers' chats stay listed and readable
 // but read-only.
 import { expect, test } from "vitest";
 import { all, mock, openAbout, openApp, row, screen, sentFrames, strip, waitFor, within } from "../test/app";
@@ -8,7 +8,7 @@ const DESK = "00112233aabbccdd";
 
 const host = (el: ParentNode) => el.querySelector<HTMLElement>(".place__part.is-host");
 
-test("on a fleet each chat's row and header name its worker, and its info window opens what runs there", async () => {
+test("on a fleet each chat's row and header name its worker, and its info window says where it runs", async () => {
   const { user } = await openApp("#/", {
     before: async () => {
       await mock("/fleet?on");
@@ -21,19 +21,12 @@ test("on a fleet each chat's row and header name its worker, and its info window
   expect(row("Pantry sync").querySelector(".row__place")).toHaveTextContent(/^desk · groceries$/);
   await user.click(row("Checkout copy").querySelector<HTMLElement>(".row__link")!);
   await waitFor(() => expect(host(document.querySelector(".chat__head")!)).toHaveTextContent(/^vm$/));
-  // The host's menu: another agent of the project there, then the agents already on it, none of another host.
+  // vm is a Mac; the chat cannot move, so the Host row is plain text with no menu.
   const about = within(await openAbout(user, "Checkout copy"));
-  const button = about.getByRole("button", { name: "vm" });
-  // vm is a Mac.
-  expect(button.closest("dd")).toHaveTextContent("macOS");
-  await user.click(button);
-  const items = () => screen.getAllByRole("menuitem").map((el) => el.textContent ?? "");
-  await waitFor(() => expect(items().length).toBeGreaterThan(0));
-  expect(items().some((t) => t.includes("Product photos"))).toBe(false);
-  await user.keyboard("{Escape}");
-  // Escape closes the menu alone, then the window, and the title has the focus again.
-  await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
-  expect(screen.getByRole("dialog", { name: "About Checkout copy" })).toBeInTheDocument();
+  const hostRow = about.getByText("vm").closest("dd")!;
+  expect(hostRow).toHaveTextContent("macOS");
+  expect(about.queryByRole("button", { name: "vm" })).toBeNull();
+  expect(screen.queryByRole("menu", { name: "Host" })).toBeNull();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "About Checkout copy" })).toBeNull());
   expect(document.querySelector(".chat__about")).toHaveFocus();

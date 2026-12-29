@@ -585,8 +585,9 @@ test("the panel of a chat on a run draws its mark, and of one starting says so a
   go("#/topic/t2");
   await screen.findByRole("main", { name: "Fix the HUD resize" });
   const about = await openAbout(user, "Fix the HUD resize");
-  const host = within(about).getByRole("button", { name: "github-login" });
+  const host = within(about).getByText("github-login").closest("dd")!;
   expect(host.querySelector(".run-mark")).not.toBeNull();
+  expect(within(about).queryByRole("button", { name: "github-login" })).toBeNull();
   await user.keyboard("{Escape}");
 
   const infos = agentsSent("info");
