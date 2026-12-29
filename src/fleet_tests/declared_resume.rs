@@ -61,6 +61,9 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
         ("PROJECT_FETCH", "500"),
         ("SANDBOX_GONE", "300"),
     ]);
+    // It starts more often than four times in a minute.
+    // SAFETY: as in `timers`.
+    unsafe { std::env::set_var("VENDETTA_TEST_FAST_RESTARTS", "1") };
     let forge = Forge::new();
     let url = forge.repo("team/shop", &[("vendetta.toml", FILE)]);
     let coordinator = Coordinator::start("");

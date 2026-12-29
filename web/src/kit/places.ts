@@ -29,7 +29,7 @@ export interface PlaceView {
   run: string | null;
   /** It can be its project's default. */
   can_be_default: boolean;
-  glyph: "sandbox" | "laptop" | "desktop";
+  glyph: "auto" | "sandbox" | "laptop" | "desktop";
 }
 
 /** The kinds of run as the kit words them; their marks stay here. */

@@ -407,6 +407,48 @@ pub struct PickedPlace {
     pub checks: bool,
 }
 
+/// The coordinator's plugin that picks for Auto, its service too, and its method.
+pub const PLACES: &str = "places";
+pub const PICK_PLACE: &str = "pick_place";
+
+/// Asks that plugin for the computer of a launch: one of the `candidates`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickOf {
+    pub harness: String,
+    /// None for a chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<PickProject>,
+    /// The next in turn first.
+    pub candidates: Vec<PickCandidate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickProject {
+    pub id: String,
+    pub name: String,
+}
+
+/// A computer the launch may run on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickCandidate {
+    /// Its worker's name.
+    pub computer: String,
+    /// `linux` or `macos`.
+    pub os: String,
+    pub tags: Vec<String>,
+    /// How many agents it lists.
+    pub agents: usize,
+    /// It has the project; else it clones it first.
+    pub has_project: bool,
+}
+
+/// What the plugin answers: a candidate's `computer`, or none for the next in turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickNamed {
+    #[serde(default)]
+    pub computer: Option<String>,
+}
+
 // Plugins installed where they are enabled (docs/coordinator.md, "Fleet installs").
 
 /// A plugin a worker has: its name, where from (`shipped`, `index`, or a

@@ -278,6 +278,11 @@ mod tests {
             "[plugins.webhooks.hooks.pr]\nschedule = \"s\"\nsecret = { secret = \"pass://V/I\" }\n",
         )
         .unwrap();
+        // The owner's own program picks for Auto: Vendetta ships none.
+        for good in ["command = [\"/x\"]", "enabled = false"] {
+            let config = Config::parse(&format!("[plugins.places]\n{good}\n")).unwrap();
+            assert!(plugins::plugins(&config).is_ok(), "{good}");
+        }
         for bad in [
             "[master]\nenabled = true\n",
             "[plugins.telegram]\nenabled = true\n",
@@ -285,6 +290,8 @@ mod tests {
             "[coordinator]\nlisten = \"0.0.0.0:8760\"\n",
             "[coordinator]\nupdates = \"never\"\n",
             "[coordinator]\nother = 1\n",
+            "[plugins.places]\n",
+            "[plugins.places]\nenabled = true\n",
             "[coordinator]\npublic_url = \"ftp://x\"\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");

@@ -205,7 +205,7 @@ it waits, says so, and goes by itself when the server answers, however long that
 notes too, each chat's in the order written. If the app ends, the server restarts, or an answer is lost, it goes
 again and still runs only once. **Cancel** takes back one that waits; **Retry** is for one Vendetta refused. The app
 has to be open for it to go. A message reads "Not confirmed" only when Vendetta can no longer say whether it
-arrived, as after many days or a new pairing: check the chat, as Retry may then run it twice. Stop and Interrupt go
+arrived, as after many days, a new pairing, or when its agent ended just as it got the message: check the chat, as Retry may then run it twice. Stop and Interrupt go
 once more on reconnect. When a message's chat is no longer listed, the iPhone app says so over the list, where
 you put the message in another chat or discard it.
 
@@ -266,7 +266,8 @@ videos, or a voice note. Under it are the choices, each its own menu, in the ord
 - the project: Chats, or the project you came from. Projects others share with you are listed under
   your own, each with who shares it; a manager starts only in your own;
 - the host it starts on, by its computer's name, with its sandbox if it runs in one
-  ([places](projects.md#starting-an-agent)). It always shows, as plain words when there is only one.
+  ([places](projects.md#starting-an-agent)). With several computers it is **Auto**, each in turn, unless
+  the project's settings name one. It always shows, as plain words when there is only one.
   **New GitHub run** makes a [runner](hosts.md#github-actions) first, by the name you type or the project's;
   the name of a run already going puts the agent on it;
 - the harness, and its login where it has several ("Claude on desk", "Codex on the coordinator",

@@ -18,12 +18,16 @@ fn named_in(harnesses: &[&'static Harness], name: &str) -> Option<&'static Harne
 }
 
 /// A process named `name` is identified by its command line: a runtime
-/// running a harness's script, a harness whose services share its name, or
+/// running a harness's script, a harness whose services or another program
+/// share its name, or
 /// an executable named by its version, which goes by the name it was started as.
 pub fn needs_command_line(name: &str) -> bool {
     Runtime::of(name).is_some()
         || detect::versioned(name)
-        || named(name).is_some_and(|harness| harness.declaration.detect.services.is_some())
+        || named(name).is_some_and(|harness| {
+            let detect = &harness.declaration.detect;
+            detect.services.is_some() || detect.folders.contains_key(name)
+        })
 }
 
 /// Match executable identities, never agent names buried in prompts or shell arguments.
@@ -38,7 +42,8 @@ pub(super) fn harness_in(
 ) -> Option<&'static Harness> {
     let name = detect::started_as(name, command_line);
     if let Some(harness) = named_in(harnesses, name) {
-        return (!is_service(harness, command_line)).then_some(harness);
+        return detect::identifies(&harness.declaration.detect, name, command_line)
+            .then_some(harness);
     }
     let runtime = Runtime::of(name)?;
     let entry = detect::entry(runtime, command_line)?;

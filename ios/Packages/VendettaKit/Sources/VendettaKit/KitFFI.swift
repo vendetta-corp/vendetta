@@ -609,9 +609,10 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func addOutgoing(clientId: String, outgoing: String)  -> KitReport
     
     /**
-     * The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
+     * The owner sends a failed message again, as `new_id` where it goes anew; it still shows failed
+     * when too little is kept (`Chat::again`).
      */
-    func again(clientId: String, nowMs: Int64)  -> KitReport
+    func again(clientId: String, newId: String, nowMs: Int64)  -> KitReport
     
     /**
      * How long ago a message was first written, for its `send` (`Chat::ago`).
@@ -701,6 +702,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      * A message that waited goes now, or fails: this device then keeps it no longer (`Chat::go`).
      */
     func go(clientId: String, nowMs: Int64)  -> KitReport
+    
+    /**
+     * Whether Send again sends a message as a new one (`Chat::goes_anew`).
+     */
+    func goesAnew(clientId: String)  -> Bool
     
     /**
      * Whether the server holds older messages of the chat than those held.
@@ -1013,12 +1019,14 @@ open func addOutgoing(clientId: String, outgoing: String) -> KitReport  {
 }
     
     /**
-     * The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
+     * The owner sends a failed message again, as `new_id` where it goes anew; it still shows failed
+     * when too little is kept (`Chat::again`).
      */
-open func again(clientId: String, nowMs: Int64) -> KitReport  {
+open func again(clientId: String, newId: String, nowMs: Int64) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_again(self.uniffiClonePointer(),
         FfiConverterString.lower(clientId),
+        FfiConverterString.lower(newId),
         FfiConverterInt64.lower(nowMs),$0
     )
 })
@@ -1224,6 +1232,17 @@ open func go(clientId: String, nowMs: Int64) -> KitReport  {
     uniffi_vendetta_kit_fn_method_chatengine_go(self.uniffiClonePointer(),
         FfiConverterString.lower(clientId),
         FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * Whether Send again sends a message as a new one (`Chat::goes_anew`).
+     */
+open func goesAnew(clientId: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_goes_anew(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),$0
     )
 })
 }
@@ -20336,7 +20355,7 @@ public struct PlaceView {
      */
     public var canBeDefault: Bool
     /**
-     * Its icon: `sandbox`, `laptop` (a Mac), or `desktop`.
+     * Its icon: `auto`, `sandbox`, `laptop` (a Mac), or `desktop`.
      */
     public var glyph: String
 
@@ -20375,7 +20394,7 @@ public struct PlaceView {
          * It can be its project's default: a new run is asked for each time.
          */canBeDefault: Bool, 
         /**
-         * Its icon: `sandbox`, `laptop` (a Mac), or `desktop`.
+         * Its icon: `auto`, `sandbox`, `laptop` (a Mac), or `desktop`.
          */glyph: String) {
         self.place = place
         self.title = title
@@ -34158,7 +34177,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_add_outgoing() != 56586) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_again() != 18652) {
+    if (uniffi_vendetta_kit_checksum_method_chatengine_again() != 38803) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_ago() != 62312) {
@@ -34213,6 +34232,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_go() != 23901) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_goes_anew() != 10530) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_has_older() != 36002) {

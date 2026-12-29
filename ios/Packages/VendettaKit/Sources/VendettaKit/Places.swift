@@ -12,10 +12,11 @@ public enum ProjectPlace {
     /// a sandbox as "build on vm"; on a direct pairing the worker's own as "This computer".
     public static func title(_ place: String) -> String { launchPlaceTitle(place: place) }
 
-    /// An SF Symbol: a laptop for a Mac, a desktop for another host, a box for a sandbox, a rack for a run, which has its own mark.
+    /// An SF Symbol: turning arrows for Auto, a laptop for a Mac, a desktop for another host, a box for a sandbox, a rack for a run, which has its own mark.
     public static func symbol(_ view: PlaceView) -> String {
         if view.run != nil { return "server.rack" }
         return switch view.glyph {
+        case "auto": "arrow.triangle.2.circlepath"
         case "sandbox": "shippingbox"
         case "laptop": "laptopcomputer"
         default: "desktopcomputer"

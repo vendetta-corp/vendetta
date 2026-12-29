@@ -69,6 +69,7 @@ const MAX_FATES: usize = 64;
 
 mod host;
 mod limit;
+mod pipe;
 mod transport;
 mod wire;
 
@@ -78,7 +79,7 @@ use transport::{DeadlineReader, Socket, http, read_line, respond_http};
 use transport::{SocketOwner, lifetime_gone, readable, reclaim_socket};
 #[cfg(test)]
 use wire::*;
-use wire::{Bootstrap, Identity};
+use wire::{Asked, Bootstrap, Identity};
 
 /// How long the wait is told, at most: Claude retries the fetch for less.
 pub(super) const POLICY_WAIT_FOR: Duration = Duration::from_secs(120);
@@ -344,6 +345,7 @@ pub(super) fn wait_listeners(
     control: &UnixListener,
     external: &UnixListener,
     held: Option<&UnixStream>,
+    pipe: Option<i32>,
     deadline: Instant,
 ) -> std::io::Result<()> {
     #[repr(C)]
@@ -369,6 +371,11 @@ pub(super) fn wait_listeners(
         // Closed by Claude; poll skips a negative descriptor.
         PollFd {
             fd: held.map_or(-1, AsRawFd::as_raw_fd),
+            events: 1,
+            revents: 0,
+        },
+        PollFd {
+            fd: pipe.unwrap_or(-1),
             events: 1,
             revents: 0,
         },
@@ -478,6 +485,13 @@ pub(crate) fn note() -> Result<()> {
     Ok(())
 }
 
+/// The Mod is gone, or takes nothing any more: one still there starts the next helper.
+fn end(host: &mut Host) -> Result<()> {
+    host.invalidate();
+    let _ = host.persist();
+    Ok(())
+}
+
 pub(crate) fn run() -> Result<()> {
     let root = parent(std::process::id())?;
     let start = vendetta_protocol_rt::process::process_start(root);
@@ -485,11 +499,12 @@ pub(crate) fn run() -> Result<()> {
     // Duplicate the inherited descriptor without closing or buffering the caller's stdin.
     let stdin = unsafe { std::os::fd::BorrowedFd::borrow_raw(0) }.try_clone_to_owned()?;
     let mut stdin = fs::File::from(stdin);
+    // Byte by byte: what follows the first line is the pipe's.
     let bootstrap_bytes = read_line(
-        &mut std::io::BufReader::new(DeadlineReader {
+        &mut DeadlineReader {
             reader: &mut stdin,
             deadline: Instant::now() + Duration::from_secs(3),
-        }),
+        },
         16 * 1024,
     )?;
     let bootstrap: Bootstrap = serde_json::from_slice(&bootstrap_bytes)
@@ -555,6 +570,7 @@ pub(crate) fn run() -> Result<()> {
         shells: Vec::new(),
         policy_wait: None,
         held: None,
+        out: Vec::new(),
         header: None,
         switching: None,
         compacted: None,
@@ -578,11 +594,10 @@ pub(crate) fn run() -> Result<()> {
     let mut prune_deadline = Instant::now() + prune_every;
     // A session named at launch keeps its name; the mod never retitles it.
     let named = vendetta_protocol_rt::process::command_line(root).is_some_and(|args| named(&args));
-    println!(
-        "{}",
-        json!({"v":1,"control_socket":control.path,"identity":host.identity,"named":named})
-    );
-    std::io::stdout().flush()?;
+    let stdout = unsafe { std::os::fd::BorrowedFd::borrow_raw(1) }.try_clone_to_owned()?;
+    let mut pipe = pipe::Pipe::new(stdin, fs::File::from(stdout))?;
+    // `pipe`: it reads events here. A Mod of the release before posts them to the socket.
+    pipe.send(&json!({"v":1,"control_socket":control.path,"identity":host.identity,"named":named,"pipe":true}))?;
     let executable = Executable::current()?;
     let mut health_deadline = Instant::now();
     loop {
@@ -595,9 +610,7 @@ pub(crate) fn run() -> Result<()> {
                 return Ok(());
             }
             if verify_self(root, &start).is_err() {
-                host.invalidate();
-                let _ = host.persist();
-                return Ok(());
+                return end(&mut host);
             }
             health_deadline = Instant::now() + Duration::from_secs(1);
             if vendetta_protocol_rt::process::suspended(root) {
@@ -638,12 +651,24 @@ pub(crate) fn run() -> Result<()> {
                     Ok((reply, holds))
                 })();
                 match result {
-                    Ok((_, Some(poll))) => host.hold(stream, &poll),
+                    Ok((_, Some(poll))) => host.hold(Asked::Http(stream), &poll),
                     result => respond_http(&mut stream, result.map(|(reply, _)| reply)),
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
             Err(e) => return Err(e.into()),
+        }
+        let Ok(lines) = pipe.lines() else {
+            return end(&mut host);
+        };
+        if !lines.is_empty() && native::verify_root(root, &start, is_claude).is_ok() {
+            for line in lines {
+                // One of no use to this helper is passed over, as a newer Mod's may be.
+                let _ = host.heard(&line);
+            }
+        }
+        if pipe.waits_on().is_none() {
+            host.closed();
         }
         match external.listener.accept() {
             Ok((stream, _)) => {
@@ -654,10 +679,19 @@ pub(crate) fn run() -> Result<()> {
         }
         host.settle_switch()?;
         host.release();
+        for line in std::mem::take(&mut host.out) {
+            if pipe.send(&line).is_err() {
+                return end(&mut host);
+            }
+        }
         wait_listeners(
             &control.listener,
             &external.listener,
-            host.held.as_ref().map(|held| &held.stream),
+            host.held.as_ref().and_then(|held| match &held.asked {
+                Asked::Http(stream) => Some(stream),
+                Asked::Pipe(_) => None,
+            }),
+            pipe.waits_on(),
             wake_deadline(&host, health_deadline),
         )?;
     }

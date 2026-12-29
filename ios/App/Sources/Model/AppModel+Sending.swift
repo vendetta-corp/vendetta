@@ -371,8 +371,9 @@ extension AppModel {
     }
 
     /// Sends a failed or refused message again. A failed one goes under its
-    /// own client ID, as it first went, so Vendetta runs it at most once: one
-    /// whose attachments are gone stays as it was, never dropped. A refused
+    /// own client ID, as it first went, so Vendetta runs it at most once, or
+    /// as a new one in its place where it may have arrived: one whose
+    /// attachments are gone stays as it was, never dropped. A refused
     /// one stays as it was and goes as a new message.
     func resend(_ message: Message) {
         // One refused for its sandbox says why instead.
@@ -397,16 +398,20 @@ extension AppModel {
         }
     }
 
-    /// Sends a failed message again under its own client ID, as it first went, with what this device kept of it.
-    /// Nil once it goes, else why not.
-    private func sendAgain(_ message: Message, client: String) -> String? {
+    /// Sends a failed message again, as it first went, with what this device kept of it. Nil once it goes, else why not.
+    private func sendAgain(_ message: Message, client old: String) -> String? {
         if message.marks != nil {
-            guard keptMarks(message, client: client) != nil else { return Self.marksGone }
-        } else if !message.blobs.isEmpty, localUploads[client] == nil, savedAttachments(message) == nil {
+            guard keptMarks(message, client: old) != nil else { return Self.marksGone }
+        } else if !message.blobs.isEmpty, localUploads[old] == nil, savedAttachments(message) == nil {
             return "Its attachments are no longer on this iPhone."
         }
-        change { $0.again(clientId: client) }
+        let client = state.goesAnew(clientId: old) ? UUID().uuidString : old
+        change { $0.again(clientId: old, as: client) }
         guard state.keeps(clientId: client) else { return "Send the marks again from their page." }
+        if client != old {
+            move(message, from: old, to: client, topic: message.topic)
+            keep(old)
+        }
         if uploadSends[client]?.cancelled == true {
             uploadSends[client]?.cancelled = nil
             saveUploadSends()
@@ -564,6 +569,17 @@ extension AppModel {
     func place(_ message: Message, in topic: String) {
         guard let client = message.clientId else { return }
         let next = UUID().uuidString
+        move(message, from: client, to: next, topic: topic)
+        change { $0.place(clientId: client, in: topic, as: next) }
+        keep(next)
+        keep(client)
+        scheduleSave()
+        sendWaiting()
+        push(.topic(topic))
+    }
+
+    /// What this device keeps of a message is another one's from now on, in `topic`.
+    private func move(_ message: Message, from client: String, to next: String, topic: String?) {
         for index in message.blobs.indices { rename("local-\(client)-\(index)", "local-\(next)-\(index)") }
         if var send = markSends.removeValue(forKey: client) {
             for index in 0..<MarkDraft.maxPictures + 2 { rename("local-\(client)-m\(index)", "local-\(next)-m\(index)") }
@@ -578,12 +594,6 @@ extension AppModel {
             saveUploadSends()
         }
         localUploads[client] = nil
-        change { $0.place(clientId: client, in: topic, as: next) }
-        keep(next)
-        keep(client)
-        scheduleSave()
-        sendWaiting()
-        push(.topic(topic))
     }
 
     /// Keeps a file this device holds under another name.

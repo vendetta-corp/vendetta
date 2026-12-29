@@ -256,6 +256,8 @@ extension MockSocket {
         var name: String
         var color: Int
         var defaultPlace = "host"
+        /// The owner set `defaultPlace`.
+        var pinned = false
         var places: [MockPlace]
         var checkouts: [(path: String, name: String)]
     }
@@ -267,6 +269,9 @@ extension MockSocket {
     /// `MUX_PROJECTS_FAIL=N`: the first N projects reads are refused.
     nonisolated(unsafe) static var projectsFailing = Int(ProcessInfo.processInfo.environment["MUX_PROJECTS_FAIL"] ?? "") ?? 0
     nonisolated(unsafe) static var projectReads = 0
+
+    /// Auto is offered, as by a coordinator's worker; it picks gpu-box.
+    nonisolated(unsafe) static var autoPlaces = false
 
     static let worktree = (path: "/home/me/projects/vendetta-wt/places", name: "places")
     /// Chats in vendetta's worktree under `MUX_CHECKOUTS=1`.
@@ -368,7 +373,8 @@ extension MockSocket {
         [
             "projects": .array(records.map { record in
                 [
-                    "id": .string(record.id), "name": .string(record.name),
+                    "auto": autoPlaces ? ["place": "auto", "kind": "host", "os": "", "tags": [], "clonable": true] : .null,
+                    "pinned": .bool(record.pinned), "id": .string(record.id), "name": .string(record.name),
                     "color": .number(Double(projectColors[record.name].map(Int.init) ?? record.color)),
                     "default_place": .string(record.defaultPlace), "chats": .bool(record.id == "chats"), "agents": 0,
                     "places": .array(record.places.map(\.json)),
@@ -394,7 +400,9 @@ extension MockSocket {
             record.name = name
         }
         if let color = args["color"].number { record.color = Int(color) }
-        if let place = args["default_place"].string {
+        if args["default_place"].string == "auto" {
+            record.pinned = false
+        } else if let place = args["default_place"].string {
             guard let at = record.places.firstIndex(where: { $0.place == place }) else {
                 return (false, "place_unknown: no place is named \(place)", nil)
             }
@@ -402,6 +410,7 @@ extension MockSocket {
             let chosen = record.places.remove(at: at)
             record.places.insert(chosen, at: 0)
             record.defaultPlace = place
+            record.pinned = true
         }
         Self.records[index] = record
         return (true, nil, old == record.name ? nil : (old, record.name))

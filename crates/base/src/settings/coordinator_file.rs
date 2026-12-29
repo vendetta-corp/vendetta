@@ -9,6 +9,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
 };
+use vendetta_protocol::rpc::coordinator::PLACES;
 
 /// `$XDG_CONFIG_HOME/vendetta/coordinator.toml`.
 pub fn config_path() -> PathBuf {
@@ -27,6 +28,8 @@ const PLUGINS: &[&str] = &[
     "tools",
     "local-secrets",
     "webhooks",
+    // The owner's own program, that picks the computer of a launch on Auto.
+    PLACES,
 ];
 
 /// The coordinator itself: where it listens and how workers reach it.
@@ -140,6 +143,14 @@ impl Config {
                 PLUGINS.contains(&name.as_str()),
                 "A coordinator runs the {} plugins only, not {name}",
                 PLUGINS.join(", ")
+            );
+        }
+        // The owner's own program: Vendetta ships none to run without a command.
+        if let Some(toml::Value::Table(places)) = plugins.get(PLACES) {
+            let off = places.get("enabled").and_then(toml::Value::as_bool) == Some(false);
+            ensure!(
+                off || places.contains_key("command"),
+                "plugins.{PLACES}.command is required: it is a program of your own"
             );
         }
         ensure!(

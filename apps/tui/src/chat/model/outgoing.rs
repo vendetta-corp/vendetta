@@ -146,7 +146,8 @@ impl Model {
 
     /// Send again on the owner's failed or refused message, as the apps' menu
     /// offers it: its words, reply, files, and what it named. A failed one
-    /// goes under its own client ID, which Vendetta runs once; a refused one goes anew. Files are kept while the
+    /// goes under its own client ID, which Vendetta runs once, or as a new one in its place where it may
+    /// have arrived; a refused one goes anew. Files are kept while the
     /// chooser runs; what it named comes from this run, else from the
     /// references block Vendetta kept with it.
     pub(crate) fn send_again(&mut self, message: &models::Message) {
@@ -168,7 +169,19 @@ impl Model {
         if message.delivery == Some(models::Delivery::Failed)
             && let Some(id) = message.client_id.clone()
         {
-            if self.chat.again(&id, super::now_ms()) {
+            let old = id;
+            let id = match self.chat.goes_anew(&old) {
+                true => self.next_id("tui"),
+                false => old.clone(),
+            };
+            if self.chat.again(&old, &id, super::now_ms()) {
+                if id != old {
+                    self.settled(&old);
+                    for (kept, _) in self.resendable.iter_mut().filter(|(kept, _)| *kept == old) {
+                        kept.clone_from(&id);
+                    }
+                    self.waiting.forget(&old);
+                }
                 let files = self.files_of(&id);
                 self.note_files(&id, &files);
                 self.keep_here(&id);
