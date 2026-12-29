@@ -147,15 +147,14 @@ plan or other dialog, or close a panel.
 
 - Claude holds both its pipes open itself, so it outlives its keeper; the keeper has a session of its own,
   and on Linux a scope, so both outlive the worker.
-- Each line from Claude is handed to every part in `Keeper::heard`, and nowhere else.
+- `Keeper::heard` alone hands Claude's lines to the parts.
 - Give whole lines only: half a line with another after it ends Claude.
 - A message goes under our id as its `uuid`; `command_lifecycle` alone says it was given and read.
-- What it can't do yet is refused with a sentence for the owner, never dropped; what Claude asks that
-  nobody can answer is declined, so no turn waits for it.
+- What it can't do yet is refused with a sentence for the owner; what Claude asks that nobody can
+  answer is declined, so no turn waits.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: Claude sets it, and it decides what an account may use.
 - Never start a Claude on a conversation another one has: neither refuses, and both write its transcript.
-- Its approvals rest on `--permission-prompt-tool stdio`, in no help text: `tests/claude_headless.py`
-  tries it on the real Claude.
+- `--permission-prompt-tool stdio` is undocumented: `tests/claude_headless.py` watches it.
 
 ## Validation
 
