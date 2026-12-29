@@ -42,6 +42,7 @@ pub(super) fn load() -> HashMap<u32, Vec<HookRecord>> {
     if worker {
         journal(observed);
         crate::agents::native::forward_failures();
+        crate::terminals::headless::tend();
     }
     agents
 }

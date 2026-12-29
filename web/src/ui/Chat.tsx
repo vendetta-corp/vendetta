@@ -186,6 +186,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     for (const m of messages) {
       const run = drawn.routine.get(m.id);
       for (const part of run ? run.messages : [m]) {
+        if (part.writing) continue;
         if (!fold(part.text + "\n" + (part.transcript ?? "") + asked(part)).includes(needle) || ids.includes(part.id)) continue;
         ids.push(part.id);
         if (run) runs.set(part.id, run.id);
@@ -206,6 +207,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     store.sendPresence();
     return () => store.clearToolDetails();
   }, [topic, setReplyTo]);
+
+  useEffect(() => (topic ? store.showLiveText(topic) : undefined), [topic]);
 
   const lastId = messages[messages.length - 1]?.id;
   // The newest question still waiting takes 1–9 and Ctrl+Enter, whatever came after it.

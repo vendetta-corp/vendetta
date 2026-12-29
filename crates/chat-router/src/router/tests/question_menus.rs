@@ -306,6 +306,45 @@ fn a_plan_is_approved_or_rejected_with_words_where_it_is_shown_whole() {
 }
 
 #[test]
+fn an_approval_that_offers_a_rule_is_allowed_for_good_and_refused_with_words() {
+    for (press, words, asked) in [
+        ("always", None, json!([true, true, null])),
+        ("allow", None, json!([true, null, null])),
+        ("deny", Some("Use y"), json!([false, null, "Use y"])),
+    ] {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().approval_buttons = true;
+        router.tick().unwrap();
+        open_approval(&harness, &"a".repeat(32));
+        let rule = "Bash(make *) until this agent ends";
+        for open in &mut harness.lock().approvals {
+            open["always"] = json!(rule);
+            open["words"] = json!(true);
+        }
+        router.tick().unwrap();
+        let card = harness.lock().sent.last().unwrap().clone();
+        assert_eq!(card["always"]["says"], rule);
+        assert_eq!(card["deny_words"], true);
+        // Beside the card, as an app that doesn't know them shows it as ever.
+        assert!(card["approval"].get("always").is_none());
+        let shown = card["reply_markup"]["inline_keyboard"][0].as_array();
+        assert_eq!(shown.unwrap().len(), 2);
+        let data = card["always"]["data"].as_str().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        click(&harness, 1, destination, &data.replace("always", press));
+        if let Some(update) = harness.lock().rich_updates.last_mut() {
+            update.secret_value =
+                words.map(|words| vendetta_protocol::secrets::SecretValue::new(words.into()));
+        }
+        router.tick().unwrap();
+        let calls = approval_calls(&harness);
+        assert_eq!(calls.len(), 1);
+        let call = &calls[0];
+        assert_eq!(json!([call["allow"], call["always"], call["words"]]), asked);
+    }
+}
+
+#[test]
 fn a_plan_that_changed_has_a_card_of_its_own_and_the_old_ones_answer_does_nothing() {
     let (_directory, harness, mut router) = fixture("idle");
     harness.lock().approval_buttons = true;

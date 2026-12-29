@@ -5,7 +5,7 @@ elicitation, never a real one.
 `elicit_mcp.py LOG`: each tool asks with its form (`ask_choice` one choice field,
 `ask_text` one text field, `ask_check` one required boolean field,
 `ask_check_on` and `ask_check_off` one boolean field ticked or not by default,
-`ask_number` one number field, `ask_confirm` no fields) and returns what the person
+`ask_number` one number field, `ask_many` several, `ask_confirm` no fields) and returns what the person
 answered as `ELICITED <result>`; LOG gets one JSON line per answer.
 """
 import json
@@ -25,6 +25,12 @@ FORMS = {
         'checked': {'type': 'boolean', 'title': 'I checked it', 'default': False}}},
     'ask_number': {'type': 'object', 'required': ['count'], 'properties': {
         'count': {'type': 'number', 'title': 'Count'}}},
+    'ask_many': {'type': 'object', 'required': ['size'], 'properties': {
+        'size': {'type': 'string', 'title': 'Size', 'oneOf': [
+            {'const': 's', 'title': 'Small'}, {'const': 'l', 'title': 'Large'}]},
+        'tags': {'type': 'array', 'title': 'Tags', 'items': {'type': 'string', 'enum': ['new', 'sale']}},
+        'count': {'type': 'integer', 'title': 'Count', 'minimum': 1, 'maximum': 5},
+        'note': {'type': 'string', 'title': 'Note'}}},
 }
 
 

@@ -130,6 +130,7 @@ struct MessageRow: View, Equatable {
             Spacer(minLength: 0)
         }
         .contextMenu {
+            if !message.writing {
             // A note is between people: the agent never saw it, so nothing replies to it.
             if let reply, message.note == nil {
                 Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
@@ -178,6 +179,7 @@ struct MessageRow: View, Equatable {
             }
             if message.delivery == .failed {
                 Button(role: .destructive) { model.discard(message) } label: { Label("Discard", systemImage: "trash") }
+            }
             }
         }
         // A container: on iOS 27 an identifier on a group replaces its parts' own (option-1…).

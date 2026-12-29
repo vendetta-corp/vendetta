@@ -149,3 +149,104 @@ fn the_owners_own_apps_answer_a_dialog_wherever_its_agent_runs() {
         assert_eq!(passed["rejected"], true, "{name}: {passed}");
     }
 }
+
+/// Of an agent without a terminal, an MCP server's form (a question no call asks) is answered by the
+/// owner alone, and its planning ended by them alone, whichever computer they or another ask from.
+#[test]
+fn a_form_and_the_end_of_planning_are_the_owners_wherever_the_agent_runs() {
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+    let project = b.0.dir.join("headless-project");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    let agent = b.0.start_agent(&project, "headless");
+    let question = b.0.agents_dir().join(format!("question-{}", agent.pid));
+    let shown = "a".repeat(32);
+    let open = |call: Option<&str>| {
+        let item = json!({"id": "0", "question": "It asks", "options": [{"label": "Accept"}]});
+        let card = json!({"question": {"id": shown, "questions": [item]}, "call": call});
+        std::fs::write(&question, card.to_string()).unwrap();
+        b.0.status(&agent, json!({"state": "input", "headless": true}));
+    };
+    let idle = || {
+        b.0.status(&agent, json!({"state": "idle", "headless": true}))
+    };
+    let (from_a, from_b) = (
+        a.0.start_agent(&a.0.dir, "a-caller"),
+        b.0.start_agent(&b.0.dir, "b-caller"),
+    );
+    // Where its calls are made, its own agent there, and the agent by the name it has there.
+    let sides: Vec<_> = [("a", &a, &from_a), ("b", &b, &from_b)]
+        .into_iter()
+        .map(|(name, worker, caller)| {
+            idle();
+            let id = wait(
+                || format!("{name} lists the agent as one without a terminal"),
+                || {
+                    let listed = worker.call("list_agents", json!({}));
+                    let mut agents = listed["agents"].as_array().unwrap().iter();
+                    let seen = agents
+                        .find(|one| one["pid"] == agent.pid || one["worker"]["pid"] == agent.pid);
+                    let seen = seen.filter(|one| one["headless"] == true);
+                    seen.map(|one| one["conversation_key"].clone())
+                },
+            );
+            (name, worker, caller, id)
+        })
+        .collect();
+    for (name, worker, caller, id) in &sides {
+        let params = json!({"id": id, "question_id": shown,
+            "answers": [{"id": "0", "selected_options": ["Accept"]}]});
+        let answers = || {
+            worker
+                .0
+                .as_agent(caller, "answer_agent_question", params.clone())
+        };
+        open(None);
+        let refused = format!("{:#}", answers().unwrap_err());
+        assert!(refused.contains("owner_only: "), "{name}: {refused}");
+        assert!(question.exists(), "{name}: it stays open");
+        let answered = worker.owner("answer_agent_question", params.clone());
+        assert_eq!(answered["submitted"], true, "{name}: {answered}");
+        // One a call asks, a manager answers too.
+        open(Some("call"));
+        let answered = answers().unwrap();
+        assert_eq!(answered["submitted"], true, "{name}: {answered}");
+        assert!(!question.exists(), "{name}: it reached the agent");
+        // None is open any more: nothing says whose it was.
+        let refused = format!("{:#}", answers().unwrap_err());
+        assert!(refused.contains("owner_only: "), "{name}: {refused}");
+
+        idle();
+        let says = |text: &str| json!({"id": id, "text": text});
+        let off = says("/plan off");
+        for (what, sent, owners) in [
+            (
+                "ends it",
+                worker.0.as_agent(caller, "send_message", off.clone()),
+                true,
+            ),
+            (
+                "begins it",
+                worker.0.as_agent(caller, "send_message", says("/plan")),
+                false,
+            ),
+            (
+                "the owner ends it",
+                worker.try_owner("send_message", off),
+                false,
+            ),
+        ] {
+            // This one takes no command, whoever sends it: only why it was refused differs.
+            let sent = sent.unwrap();
+            assert_eq!(sent["submitted"], false, "{name}, {what}: {sent}");
+            let said = sent["message"].as_str().unwrap_or_default();
+            assert_eq!(
+                said.starts_with("owner_only: "),
+                owners,
+                "{name}, {what}: {sent}"
+            );
+        }
+    }
+}

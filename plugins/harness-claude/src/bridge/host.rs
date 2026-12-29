@@ -331,6 +331,7 @@ impl Host {
                     Settlement::Stopped => "stopped",
                     Settlement::Busy => "typing",
                     Settlement::Taken => "taken",
+                    Settlement::ReadAndStopped => "read_and_stopped",
                     Settlement::AfterTurn => "after_turn",
                     _ => "uncertain",
                 });
@@ -429,7 +430,7 @@ impl Host {
         servers
     }
     /// Notes a model or effort the header newly names.
-    fn note_header(&mut self) {
+    pub(super) fn note_header(&mut self) {
         let Some(now) = self.snapshot.as_ref().and_then(|s| s.effort.clone()) else {
             return;
         };
@@ -454,7 +455,7 @@ impl Host {
         };
     }
     /// Notes that the compaction last told of is over, as this state says.
-    fn note_compacted(&mut self) {
+    pub(super) fn note_compacted(&mut self) {
         let session = &self.identity.session_id;
         let was = self.observed.as_ref().filter(|was| was.session == *session);
         let compacts = self.snapshot.as_ref().is_some_and(|s| s.compacting);
@@ -1106,6 +1107,7 @@ impl Host {
                 };
                 if let Some(snapshot) = self.snapshot.as_ref().filter(|_| self.fresh()) {
                     response["keeps_ids"] = json!(snapshot.keeps_ids);
+                    response["goes_on"] = json!(snapshot.goes_on);
                     if let Some(dialog) = &snapshot.dialog {
                         response["dialog"] = json!(dialog);
                     }
@@ -1276,6 +1278,7 @@ impl Host {
                 approval_id,
                 allow,
                 words,
+                always,
             } => {
                 // The Mod repeats these guards against its own open dialog.
                 ensure!(
@@ -1289,12 +1292,19 @@ impl Host {
                     .context("That permission dialog is not open")?;
                 ensure!(!approval.terminal, "The terminal's approval");
                 ensure!(
-                    words.is_none() || approval.plan.is_some() && !allow,
-                    "Words for no rejected plan"
+                    words.is_none() || (approval.plan.is_some() || approval.words) && !allow,
+                    "Words it does not take"
+                );
+                ensure!(
+                    !always || allow && approval.always.is_some(),
+                    "No rule is offered"
                 );
                 let mut command = json!({"op":"approve","approval_id":approval_id,"allow":allow});
                 if let Some(words) = words {
                     command["words"] = json!(words);
+                }
+                if always {
+                    command["always"] = json!(true);
                 }
                 Ok(Some(command))
             }

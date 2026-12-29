@@ -508,6 +508,10 @@ pub struct RestartAgent {
     pub id: String,
     #[serde(default)]
     pub force: bool,
+    /// Bring it back without a terminal, or with one (`false`), whichever it had: absent, as it
+    /// was. For a harness that can run without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
 }
 
 request!(RestartAgent = "restart_agent" => Restarted);

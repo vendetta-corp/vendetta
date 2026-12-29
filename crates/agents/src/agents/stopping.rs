@@ -145,6 +145,13 @@ fn note_closed(
     Ok(true)
 }
 
+/// Whether someone closed run `process`.
+pub fn closed(process: &str) -> bool {
+    let dir = vendetta_protocol_rt::state_directory();
+    let runs: Vec<Closed> = super::bindings::load(&dir, CLOSED).unwrap_or_default();
+    runs.iter().any(|run| run.process == process)
+}
+
 /// Marks each of a history's `entries` whose last run someone closed.
 pub fn mark_closed(entries: &mut [serde_json::Value]) {
     let runs: Vec<Closed> =
