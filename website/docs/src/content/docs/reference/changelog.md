@@ -9,6 +9,16 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- New agent offers Regular or Headless for Claude Code. A headless agent runs without a terminal and is used from the apps like a regular one: messages, commands, pictures, questions, plans, approvals, background work, context use and limits. Regular stays the default.
+- Change a running Claude chat to headless, or back to a terminal, from its menu or with `H` in the chooser. Its conversation goes on.
+- Headless can be set per computer, team, declared agent and schedule, or with `vendetta agent create --headless`. Such an agent follows your workflows and can manage a team.
+- Claude's replies show while they are written, on the web, the iPhone and in the terminal app.
+- Approval cards can offer "Always allow", with the exact rule it saves shown first, and Deny can take a few words on why.
+- A Claude Code chat can go on at another of your computers: `vendetta agent move KEY COMPUTER`. Its name, team, schedules, model and effort go along, and its links open it there.
+- "After this turn" keeps its messages over restarts, for every agent. One that may have reached the agent says Not confirmed, with Send again. What you write while a new agent starts waits on your device and goes once it is ready.
+- An agent that ended soon after it started can always be resumed, and a project file's agent on another computer waits for that computer instead of being started on this one.
+- `vendetta agent wait` and `send` find a chat by the process key it had before a message started it again.
+- App protocol: the `messages` event and `copy_of` are gone; every message comes as `message`, and a chat's rows from its log.
 - A message you sent that waits, was refused or cancelled, or may not have arrived says so, instead of showing as accepted.
 - Send again on a message that may have arrived sends it as a new one, after a warning, instead of doing nothing.
 - A message put into another chat after its own was gone shows there, with Send again.
