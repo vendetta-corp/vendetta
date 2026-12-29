@@ -1876,6 +1876,9 @@ fn move_agent_forwards_moves_and_every_refusal() {
                 "owner_only: The owner keeps this chat, so only they move it".into(),
             )),
             Some("away") => Some(Err("worker_unreachable: no computer is named away".into())),
+            Some("cut") => Some(Err(
+                "worker_uncertain: The link to mini ended; it may have run".into(),
+            )),
             Some("unsup") => Some(Err(
                 "unsupported: a foo chat can't go on on another computer yet".into(),
             )),
@@ -1973,6 +1976,16 @@ fn move_agent_forwards_moves_and_every_refusal() {
         assert_eq!(reply["reason"], reason, "{to}: {reply}");
         assert_eq!(reply["message"], sentence, "{to}: {reply}");
     }
+
+    // A link that ended meanwhile is no refusal: the move may have begun.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"cut","action":"move","args":{"topic":thread,"to":"cut"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["uncertain"], true, "{reply}");
+    assert_eq!(reply["message"], "The link to mini ended; it may have run");
 
     // Another person's chat is refused before reaching the worker.
     write(

@@ -28,9 +28,9 @@ impl Lane {
 }
 
 /// Runs one request's `work` off the connection thread and answers that
-/// connection alone with `{kind}_result`. An error marked
-/// `vendetta_protocol_rt::Uncertain` reached the core with an unknown outcome:
-/// it is reported as uncertain and never retried. A change names its `lane`.
+/// connection alone with `{kind}_result`. An error whose call may have run
+/// ([`vendetta_protocol_rt::may_have_run`]) is reported as uncertain and never
+/// retried. A change names its `lane`.
 pub(in super::super) fn spawn_request(
     shared: &Arc<Shared>,
     connection: u64,
@@ -98,9 +98,7 @@ fn request_reply(
             result.value = Some(value);
         }
         Err(error) => {
-            let uncertain = error
-                .downcast_ref::<vendetta_protocol_rt::Uncertain>()
-                .is_some();
+            let uncertain = vendetta_protocol_rt::may_have_run(&error);
             let (reason, message) = explain(&error);
             result.uncertain = Some(uncertain);
             result.reason = reason;
@@ -111,9 +109,13 @@ fn request_reply(
 }
 
 /// A failure's `reason` and `message`: for a sandbox refusal its reason with
-/// the worker's sentence as the message, else no reason.
+/// the worker's sentence as the message, else no reason. An unknown outcome is
+/// told by its sentence alone.
 pub(in super::super) fn explain(error: &anyhow::Error) -> (Option<wire::Refusal>, String) {
     let text = error.to_string();
+    if let Some(sentence) = text.strip_prefix("worker_uncertain: ") {
+        return (None, sentence.to_owned());
+    }
     match wire::Refusal::parse(&text) {
         Some((reason, sentence)) => (Some(reason), sentence.to_owned()),
         None => (None, text),

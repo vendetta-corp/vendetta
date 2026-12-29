@@ -12875,7 +12875,7 @@ public func FfiConverterTypeKitMoveBanner_lower(_ value: KitMoveBanner) -> RustB
  */
 public struct KitMoveDecision {
     /**
-     * `retry`, `confirmCopy`, `pickProject`, or `failed`.
+     * `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
      */
     public var kind: String
     public var knowing: String?
@@ -12885,7 +12885,7 @@ public struct KitMoveDecision {
     // declare one manually.
     public init(
         /**
-         * `retry`, `confirmCopy`, `pickProject`, or `failed`.
+         * `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
          */kind: String, knowing: String?, message: String) {
         self.kind = kind
         self.knowing = knowing
