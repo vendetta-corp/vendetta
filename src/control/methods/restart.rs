@@ -43,6 +43,9 @@ pub(crate) const BUSY: &str = "busy: It is in a turn, or a question or approval 
 /// is offered.
 const MAYBE_BUSY: &str = "busy: What it is doing is not known, so a turn, a question or an \
      approval may be open; nothing was restarted. Force restarts it anyway.";
+/// As [`BUSY`], of one at rest.
+const GOES_ON: &str = "busy: Something it started runs in the background, or wakes it later; \
+     nothing was restarted. Force restarts it anyway.";
 
 impl Control {
     /// Restarts agent `id` for who asks ([`RestartBy`]), as it ran or, where given, `headless` or
@@ -333,7 +336,8 @@ impl Control {
         })
     }
 
-    /// Why agent `id` is not restarted unless forced: it is, or may be, in a turn.
+    /// Why agent `id` is not restarted unless forced: it is, or may be, in a turn, or
+    /// something it started goes on.
     fn at_work(
         &mut self,
         id: &str,
@@ -349,7 +353,15 @@ impl Control {
         let rests = matches!(state, State::Idle | State::Input | State::Limited)
             && !question
             && self.shutdown_target(id, true).is_ok();
-        (!rests).then_some(BUSY)
+        if !rests {
+            return Some(BUSY);
+        }
+        // Of one without a terminal only its keeper says this.
+        match vendetta_agents::agents::interactive::inspect(agent, start) {
+            Ok(Some(inspection)) if inspection.goes_on => Some(GOES_ON),
+            Ok(Some(_)) => None,
+            _ => agent.headless.then_some(MAYBE_BUSY),
+        }
     }
 
     /// Whether an agent whose bridge no longer says what it does has nothing

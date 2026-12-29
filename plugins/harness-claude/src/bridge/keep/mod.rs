@@ -253,6 +253,8 @@ impl Keeper {
         let (running, open) = (desk.running, self.opening.is_some());
         let asks = self.asks.questions();
         let snapshot = desk.snapshot();
+        // One it has and has not begun starts a turn at any moment.
+        snapshot.goes_on = self.work.goes_on() || self.turns.waits();
         snapshot.state = if !snapshot.approvals.is_empty() {
             State::Approval
         } else if asks {
