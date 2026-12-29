@@ -170,9 +170,9 @@ impl Host {
             bail!("Invalid live read");
         };
         if request.v != 1 || request.identity != self.identity {
-            response["ok"] = json!(false);
-            response["error"] = json!("stale_identity");
-            response["rejected"] = json!(true);
+            // By the identity it asked for, which is how it knows the answer for its own.
+            response["identity"] = json!(request.identity);
+            super::reads::stale(&mut response);
         } else if !self.live() {
             response["supported"] = json!(false);
         } else {

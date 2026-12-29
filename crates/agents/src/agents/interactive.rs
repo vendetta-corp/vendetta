@@ -1,6 +1,6 @@
 //! Exact-process native question and image IPC (with `crates/harness/integrations/interactive.ts`).
 
-use crate::agents::{message_log::Sending, prompts::Delivery};
+use crate::agents::{listed::Stale, message_log::Sending, prompts::Delivery};
 use crate::{
     agents::discovery::Agent, agents::harness::commands::Reported, agents::transcripts::ToolCall,
 };
@@ -41,6 +41,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const REPLACED: Duration = Duration::from_secs(2);
 /// How soon at most a bridge that failed a live read is asked again.
 const UNREAD: Duration = Duration::from_secs(1);
+/// How often a bridge without its socket is looked for.
+const AWAY: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Inspection {
@@ -1028,11 +1030,23 @@ impl Client {
                 });
             }
             Err(error) if refused_as_unsupported(&error) => return Ok(AgentLive::default()),
+            // The process is in another conversation by now.
+            Err(error) if refusal_of(&error).is_some() => bail!(Stale),
             Ok(None) | Err(_) => {}
         }
-        // Its helper is being replaced, or is one of before that hangs up on what it doesn't know.
-        self.current_process()?;
-        let supported = matches!(self.inspect(), Ok(Some(bridge)) if bridge.live);
+        // Its helper is being replaced, or is one of before that hangs up on what it doesn't know:
+        // the next one says which. One read before had text, so that it is only away: "none" is
+        // for a helper that says so, or an agent that never showed one.
+        let until = since + if after.is_some() { wait } else { REPLACED };
+        let supported = loop {
+            self.current_process()?;
+            match self.inspect() {
+                Ok(Some(bridge)) => break bridge.live,
+                Err(error) if refusal_of(&error).is_some() => bail!(Stale),
+                _ if Instant::now() >= until => break after.is_some(),
+                _ => std::thread::sleep(AWAY),
+            }
+        };
         if supported {
             // Not at once again: something is wrong there for a moment.
             std::thread::sleep(UNREAD.min(wait).saturating_sub(since.elapsed()));

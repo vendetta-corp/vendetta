@@ -1,11 +1,22 @@
 //! The reply of an agent on another worker read as it is written: its worker answers, waiting, and
 //! one of a release before is told as having none, not as an error.
 
+use super::app_delete::{BRIDGE, connect};
 use super::*;
 
 #[test]
 fn another_workers_reply_is_read_as_it_is_written_and_an_older_worker_has_none() {
-    let coordinator = Coordinator::start("");
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (bridge, socket) = (
+        scratch.path().join("bridge.py"),
+        scratch.path().join("app.sock"),
+    );
+    std::fs::write(&bridge, BRIDGE).unwrap();
+    let coordinator = Coordinator::start(&format!(
+        "master_worker = \"a\"\n[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        bridge.to_str().unwrap(),
+        socket.to_str().unwrap()
+    ));
     let a = Worker::start("a", "");
     a.join(&coordinator, "a");
     let other = StandIn::join(&coordinator, "other");
@@ -58,4 +69,18 @@ fn another_workers_reply_is_read_as_it_is_written_and_an_older_worker_has_none()
     assert_eq!(asked["wait_ms"], 5000, "{asked}");
     old.store(true, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(read(), json!({"id": id, "supported": false}));
+    // The coordinator's own app asks that worker itself.
+    let app = connect(&socket);
+    let id = wait(
+        || "the coordinator's app lists the agent".into(),
+        || {
+            let listed = app.call("list_agents", json!({})).ok()?;
+            let mut agents = listed["agents"].as_array()?.iter();
+            Some(agents.find(|agent| agent["name"] == "far")?["id"].clone())
+        },
+    );
+    let read = || app.call("read_agent_live", json!({"id": id})).unwrap();
+    assert_eq!(read(), json!({"id": id, "supported": false}));
+    old.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(read()["blocks"][0]["text"], "lo");
 }

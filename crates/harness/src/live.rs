@@ -25,6 +25,8 @@ const BLOCKS: usize = 16;
 struct Block {
     number: u64,
     text: String,
+    /// How much of `text` its writer told since it last began over, which repeats what is here.
+    told: usize,
     source: Option<String>,
     gone: bool,
     /// The change that touched it last.
@@ -39,6 +41,8 @@ pub struct Live {
     /// Starts over since: what an earlier cursor held is not known any more.
     cleared: u64,
     changes: u64,
+    /// The last change of a block no longer kept: one who hasn't read it can't be told of it.
+    dropped: u64,
     blocks: VecDeque<Block>,
 }
 
@@ -70,6 +74,7 @@ impl Live {
             keeper,
             cleared: 0,
             changes: 0,
+            dropped: 0,
             blocks: VecDeque::new(),
         }
     }
@@ -89,24 +94,35 @@ impl Live {
                 return;
             }
             if self.blocks.len() == BLOCKS {
-                self.blocks.pop_front();
+                let oldest = self.blocks.pop_front();
+                self.dropped = self.dropped.max(oldest.map_or(0, |block| block.changed));
             }
             self.blocks.push_back(Block {
                 number,
                 text: String::new(),
+                told: 0,
                 source: None,
                 gone: false,
                 changed: 0,
             });
         }
-        let Some(block) = self.change(number) else {
+        let Some(block) = self.blocks.iter_mut().find(|b| b.number == number) else {
             return;
         };
         if whole {
-            block.text.clear();
+            block.told = 0;
         }
-        if block.text.len() + text.len() <= BLOCK_TEXT {
+        // Told again, as after a send that failed, it takes nothing back meanwhile.
+        if !block.text[block.told..].starts_with(text) {
+            if block.told + text.len() > BLOCK_TEXT {
+                return;
+            }
+            block.text.truncate(block.told);
             block.text.push_str(text);
+            block.told = block.text.len();
+            self.change(number);
+        } else {
+            block.told += text.len();
         }
     }
 
@@ -122,6 +138,7 @@ impl Live {
         if let Some(block) = self.change(number) {
             block.gone = true;
             block.text.clear();
+            block.told = 0;
         }
     }
 
@@ -142,7 +159,8 @@ impl Live {
             block: parts.next()?.parse().ok()?,
             length: parts.next()?.parse().ok()?,
         };
-        (known && parts.next().is_none() && cursor.changes <= self.changes).then_some(cursor)
+        let kept = (self.dropped..=self.changes).contains(&cursor.changes);
+        (known && parts.next().is_none() && kept).then_some(cursor)
     }
 
     /// What is new past `after`; without one, or with one of before, the block being written.
@@ -309,6 +327,34 @@ mod tests {
         live.take_back(7);
         live.write(7, "tail", false);
         assert!(!reader.reads(&live));
+    }
+
+    #[test]
+    fn text_told_again_in_parts_takes_nothing_back_meanwhile() {
+        let (mut live, mut reader) = (live(), Reader::default());
+        live.write(1, "One two", true);
+        reader.reads(&live);
+        live.write(1, "One", true);
+        assert!(!reader.reads(&live));
+        live.write(1, " two three", false);
+        assert!(reader.reads(&live));
+        assert_eq!(reader.texts(), [("One two three", None)]);
+    }
+
+    #[test]
+    fn one_who_missed_the_end_of_a_block_no_longer_kept_starts_over() {
+        let (mut live, mut slow, mut quick) = (live(), Reader::default(), Reader::default());
+        live.write(1, "First", true);
+        slow.reads(&live);
+        live.stored(1, "one");
+        quick.reads(&live);
+        for number in 2..=BLOCKS as u64 + 1 {
+            live.write(number, "Next", true);
+        }
+        assert!(!live.read(quick.cursor.as_deref()).reset);
+        assert!(live.read(slow.cursor.as_deref()).reset);
+        slow.reads(&live);
+        assert!(slow.texts().iter().all(|(text, _)| *text == "Next"));
     }
 
     #[test]

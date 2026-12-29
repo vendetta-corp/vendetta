@@ -147,7 +147,7 @@ def handler(answer, usage=(1, 1), headers=None):
             try:
                 self.wfile.write(start.split(b'event: content_block_start')[0])
                 for wait, sent in said.events():
-                    time.sleep(wait)
+                    time.sleep(wait)  # sleep-ok: the model's own pace, which the test asks for
                     self.wfile.write(sent)
                     self.wfile.flush()
                 self.wfile.write(end)

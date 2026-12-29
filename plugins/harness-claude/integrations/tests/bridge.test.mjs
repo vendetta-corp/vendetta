@@ -5520,6 +5520,65 @@ test('a line the pipe refuses is told whole later; a long text goes in parts tha
   for (const line of seen.lines) assert.ok(JSON.stringify(line).length < 200000 && line.every(({ text }) => text.isWellFormed()));
 });
 
+test('blocks a refused line held go again before newer ones, as the helper takes them', async () => {
+  const { reply, seen, text, engine, row } = alongside();
+  reply.begins({});
+  text('Short'); engine(); row('one'); engine();
+  text('y'.repeat(40000));
+  seen.fails = true;
+  await seen.tick();
+  seen.fails = false;
+  assert.deepEqual(await seen.all(), [['Short', 'one'], ['y'.repeat(40000), undefined]]);
+  assert.equal(seen.lines[0][0].text, 'Short');
+});
+
+test('half a character at the end of a block holds up neither the timer nor its row, and a block has an end', async () => {
+  const { reply, seen, text, engine, row } = alongside();
+  reply.begins({});
+  text('Hi \ud83d');
+  assert.deepEqual(await seen.all(), [['Hi ', undefined]]);
+  text('\ude00 there \ud83d'); engine(); row('row');
+  assert.deepEqual(await seen.all(), [['Hi 😀 there ', 'row']]);
+  engine(); text('z'.repeat(300000)); text('more');
+  const [, [long]] = await seen.all();
+  assert.equal(long.length, 256 * 1024);
+});
+
+test('as another conversation begins, nothing of the one before is told on', { timeout: 4000 }, async () => {
+  for (const refused of [false, true]) {
+    const { reply, seen, text, engine, row } = alongside();
+    reply.begins({});
+    text('Before'); engine(); row('before'); engine();
+    text('Still');
+    seen.fails = refused;
+    // The line is on its way, or gathers yet, as the conversation ends.
+    const sending = refused ? seen.tick() : null;
+    reply.clear();
+    await sending;
+    seen.fails = false;
+    text(' said');
+    row('late');
+    reply.sentBack();
+    assert.deepEqual(await seen.all(), []);
+    reply.begins({});
+    text('After');
+    assert.deepEqual(await seen.all(), [['After', undefined]]);
+  }
+
+  // `/clear` is one, in the session itself.
+  let session = 'session';
+  const harness = await nativeHookHarness({ sessionId: async () => session });
+  const cleared = LiveReply.prototype.clear;
+  let clears = 0;
+  LiveReply.prototype.clear = function () { clears++; return cleared.call(this); };
+  try {
+    await idle(harness);
+    clears = 0;
+    await harness.invoke('session.end', { reason: 'clear', sessionId: 'session' }, async () => { session = 'fresh'; return {}; });
+    assert.ok(clears >= 1);
+  } finally { LiveReply.prototype.clear = cleared; await harness.close(); }
+});
+
 test('with nobody reading along nothing is read or sent; who comes back gets the open block whole', { timeout: 4000 }, async () => {
   const { reply, seen, text } = alongside();
   reply.begins({});

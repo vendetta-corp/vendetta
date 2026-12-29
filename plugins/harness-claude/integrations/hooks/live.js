@@ -8,11 +8,16 @@ const AGAIN_MS = 1000;
 // The text of one line, under the helper's limit however JSON writes it.
 const LINE_TEXT = 32768;
 
+// More of a block than anyone reads as it comes: its row brings the rest.
+const BLOCK_TEXT = 256 * 1024;
+
 const highHalf = code => code >= 0xd800 && code < 0xdc00;
 
 export class LiveReply {
   /** Someone reads along: said by the helper, over again with it. */
   watched = false;
+  /** Whether the pieces of the response that goes on are read. */
+  reading = false;
   /** The block being written, until its row is known or it is lost. */
   open = null;
   /** The blocks of the newest response that became rows: a Stop hook may send them back. */
@@ -38,16 +43,27 @@ export class LiveReply {
     if (e.agentId !== undefined) return false;
     this.lost();
     this.stored = [];
-    return this.watched;
+    this.reading = this.watched;
+    return this.reading;
+  }
+  /** Another conversation begins: nothing of the one before is told on, nor what its response still
+   * says. */
+  clear() {
+    this.reading = false;
+    this.open = null;
+    this.stored = [];
+    this.untold = new Set();
   }
   /** One piece of it. After a block's text comes its end, and with that its row (`row`). A request
    * cut off and made again goes on in the same stream, from the first block, with no row for the
    * text before: anything more ahead of the row means that text is gone. */
   piece({ kind, text }) {
+    if (!this.reading) return;
     if (kind === 'text') {
       if (this.open?.over) this.lost();
       if (!this.open) this.open = { n: ++this.last, text: '', sent: 0, source: null, gone: false, over: false };
-      this.open.text += text;
+      if (this.open.text.length >= BLOCK_TEXT) return;
+      this.open.text = (this.open.text + text).slice(0, BLOCK_TEXT);
       this.changed(this.open);
     } else if (this.open?.over) this.lost();
     else if (this.open) this.open.over = true;
@@ -88,31 +104,37 @@ export class LiveReply {
     this.waiting = true;
     try { this.after(ms, () => void this.flush()); } catch { this.waiting = false; /* The next piece tries again. */ }
   }
-  /** Tells what is new, one line at a time. One not taken is told whole again. */
+  /** Tells what is new, one line at a time. One not taken is told whole again, in its order: the
+   * helper takes no block after a newer one. */
   async flush() {
+    const { untold } = this;
     const pieces = [];
     const told = [];
     let left = LINE_TEXT;
-    for (const block of this.watched ? this.untold : []) {
+    for (const block of this.watched ? untold : []) {
       if (left <= 0) break;
       const from = block.sent;
       let to = block.gone ? from : Math.min(block.text.length, from + left);
-      // Half a character is no text.
-      if (to > from && highHalf(block.text.charCodeAt(to - 1))) to--;
+      // Half a character is no text: its other half comes with the next piece, or never.
+      const half = to > from && highHalf(block.text.charCodeAt(to - 1));
       const all = block.gone || to === block.text.length;
-      if (to === from && !all) { if (left < LINE_TEXT) break; continue; }
+      if (half) to--;
+      if (to === from && !all) break;
+      if (all) untold.delete(block);
+      if (to === from && !block.gone && !block.source) continue;
       left -= to - from;
       pieces.push({ block: block.n, ...(from === 0 ? { whole: true } : {}), text: block.text.slice(from, to),
         ...(block.gone ? { gone: true } : all && block.source ? { source: block.source } : {}) });
       told.push(block);
       block.sent = to;
-      if (all) this.untold.delete(block);
     }
     let taken = true;
     try { if (pieces.length) await this.send(pieces); }
     catch {
       taken = false;
-      for (const block of told) { block.sent = 0; this.untold.add(block); }
+      for (const block of told) block.sent = 0;
+      // Another reader's, or another conversation's, by now.
+      if (this.untold === untold) this.untold = new Set([...told, ...untold]);
     }
     this.waiting = false;
     this.arm(taken ? GATHER_MS : AGAIN_MS);

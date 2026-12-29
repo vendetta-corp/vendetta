@@ -87,14 +87,26 @@ impl Reads {
         }
         self.until.is_some()
     }
-    /// Another conversation: nothing of the one before is told on.
+    /// Another conversation: nothing of the one before is told on, and whoever waits for that one
+    /// hears nothing of this.
     pub(super) fn clear(&mut self) {
         self.live.clear();
+        for mut read in self.waiting.drain(..) {
+            stale(&mut read.response);
+            respond_external(&mut read.stream, &read.response);
+        }
     }
     /// When [`Self::answer`] is next due, though nothing comes.
     pub(super) fn due(&self) -> Option<Instant> {
         (self.waiting.iter().map(|read| read.deadline).min()).or(self.until)
     }
+}
+
+/// Has `response` refuse a read of a conversation that is not this one.
+pub(super) fn stale(response: &mut Value) {
+    response["ok"] = json!(false);
+    response["error"] = json!("stale_identity");
+    response["rejected"] = json!(true);
 }
 
 fn respond(mut read: Read, answer: Answer) {

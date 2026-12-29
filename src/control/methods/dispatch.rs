@@ -101,17 +101,15 @@ impl Control {
         }
         let id = arguments["id"].as_str().unwrap_or_default().to_owned();
         self.call_reply_as_is(name, arguments).or_else(|error| {
-            let said = format!("{error:#}");
-            // The agent's computer or sharer is of a release before: it has none, which is no error.
-            let before = ["Unknown tool: read_agent_live", "peer_unsupported"];
-            if before.iter().any(|old| said.contains(old)) {
-                let none = vendetta_protocol::rpc::conversation::AgentLive {
-                    id,
-                    ..Default::default()
-                };
-                return Ok(Reply::Value(serde_json::to_value(none)?));
+            use vendetta_protocol::rpc::conversation::AgentLive;
+            if !AgentLive::unknown_there(&format!("{error:#}")) {
+                return Err(error);
             }
-            Err(error)
+            let none = AgentLive {
+                id,
+                ..Default::default()
+            };
+            Ok(Reply::Value(serde_json::to_value(none)?))
         })
     }
 

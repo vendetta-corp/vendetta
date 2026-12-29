@@ -1167,8 +1167,43 @@ fn a_live_read_says_what_is_new_and_a_bridge_without_one_is_not_asked_twice() {
     // A bridge that names it unsupported.
     let refused = json!({"ok":false,"error":"unsupported","rejected":true});
     assert!(!read(vec![line(refused)]).0.supported);
+    // The process is in another conversation.
+    let gone = json!({"ok":false,"error":"stale_identity","rejected":true});
+    let server = fixture.serve_bytes(vec![line(gone)]);
+    let error = (fixture.client).live(None, Duration::ZERO).unwrap_err();
+    assert!(error.is::<Stale>(), "{error:#}");
+    server.join().unwrap();
     // One replaced meanwhile goes on from the same cursor.
     let (live, _) = read(vec![Vec::new(), line(json!({"live":true}))]);
     assert!(live.supported && live.blocks.is_empty());
     assert_eq!(live.cursor.as_deref(), Some("k.0.1.1.3"));
+}
+
+#[test]
+fn a_bridge_away_as_it_is_replaced_reads_as_not_now() {
+    vendetta_layers_testing::serve();
+    let fixture = Fixture::new();
+    let path = fixture.client.socket_path();
+    let away = path.with_extension("away");
+    fs::rename(&path, &away).unwrap();
+    // Who read along goes on, however long it is away.
+    let read = |after: Option<&str>, wait| {
+        (fixture.client).live(after.map(str::to_owned), Duration::from_millis(wait))
+    };
+    let live = read(Some("k.0.1.1.3"), 60).unwrap();
+    assert!(live.supported && live.blocks.is_empty() && !live.reset);
+    assert_eq!(live.cursor.as_deref(), Some("k.0.1.1.3"));
+    // Who only comes then waits for the next one a moment.
+    let mut next = fixture.response(None, None);
+    next["live"] = json!(true);
+    next["supported"] = json!(true);
+    let server = fixture.serve(vec![next]);
+    let live = std::thread::scope(|scope| {
+        let live = scope.spawn(|| read(None, 0));
+        fs::rename(&away, &path).unwrap();
+        live.join().unwrap().unwrap()
+    });
+    // It came before the first look, or after.
+    assert!(live.supported);
+    assert_eq!(server.join().unwrap().len(), 1);
 }

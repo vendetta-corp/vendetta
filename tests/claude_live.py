@@ -166,7 +166,12 @@ def main():
                                 found[row['uuid']] = block['text']
                 return found
 
-            def turn(name, timeout=60):
+            def told(stored):
+                files = [str(path.relative_to(config)) for path in (config / 'projects').glob('**/*.jsonl')]
+                return f'{stored}; {claude()}; {files}; shown {reader and reader.shown[-3:]}\n{screen()}'
+
+            def turn(name, last, timeout=60):
+                """The new rows of a turn whose last one begins with `last`."""
                 before = set(rows()) if list((config / 'projects').glob('*/*.jsonl')) else set()
                 assert control.call('send_message', {'id': agent, 'text': f'PROMPT {name}'}).get('submitted') is True
                 wait(lambda: claude()['state'] == 'running', lambda: f'{name} did not start:\n{screen()}')
@@ -174,10 +179,17 @@ def main():
                     wait(lambda: any('ESCAPED-3' in text for text in reader.texts()), lambda: f'Nothing came: {reader.shown[-3:]}')
                     tmux('send-keys', '-t', 'live', 'Escape')
                 wait(idle, lambda: f'{name} did not end:\n{screen()}', timeout=timeout)
-                return {uuid: text for uuid, text in rows().items() if uuid not in before}
+                stored = {}
+
+                def new():
+                    # Claude may write its transcript just after its turn ended.
+                    stored.update((uuid, text) for uuid, text in rows().items() if uuid not in before)
+                    return any(text.startswith(last) for text in stored.values())
+                wait(new, lambda: f'{name} stored {told(stored)}')
+                return stored
 
             # Nobody reads along: the reply passes by, and one who comes then finds nothing of it.
-            turn('unread')
+            turn('unread', 'UNREAD')
             first = control.call('read_agent_live', {'id': agent})
             assert first['supported'] is True and not first.get('blocks'), first
             reader = Reader(along)
@@ -190,22 +202,22 @@ def main():
                 held = {source: text for text, source in reader.texts().items() if source in stored}
                 return held == stored and None not in reader.texts().values()
 
-            stored = turn('plain')
-            assert [text.split('-')[0] for text in stored.values()] == ['FIRST', 'SECOND'], stored
+            stored = turn('plain', 'SECOND')
+            assert [text.split('-')[0] for text in stored.values()] == ['FIRST', 'SECOND'], told(stored)
             wait(lambda: became(stored), lambda: f'{reader.texts()} is not {stored}')
             grew = {text for held in reader.shown for text, source in held if text.startswith('FIRST') and not source}
             assert len(grew) >= 4, grew
             print(f'PASS a reply is read while it is written, in {len(grew)} steps, and becomes its rows')
 
-            stored = turn('cut')
-            assert [text.split('-')[0] for text in stored.values()] == ['TRY2'], stored
+            stored = turn('cut', 'TRY2')
+            assert [text.split('-')[0] for text in stored.values()] == ['TRY2'], told(stored)
             wait(lambda: became(stored), lambda: f'{reader.texts()} is not {stored}')
             both = [held for held in reader.shown if sum(text.startswith('TRY') for text, _ in held) > 1]
             assert any(text.startswith('TRY1') for held in reader.shown for text, _ in held) and not both, both
             print('PASS the text of a request cut off in the middle goes as it is made again')
 
-            stored = turn('escape')
-            assert len(stored) == 1 and next(iter(stored.values())).startswith('ESCAPED-0'), stored
+            stored = turn('escape', 'ESCAPED')
+            assert len(stored) == 1 and next(iter(stored.values())).startswith('ESCAPED-0'), told(stored)
             wait(lambda: became(stored), lambda: f'{reader.texts()} is not {stored}')
             assert 'rejected' not in screen() and 'aborted' not in screen(), screen()
             print('PASS after Escape the text written so far is its row')
@@ -221,11 +233,28 @@ def main():
             assert not any(text.startswith('BROKENLINK') for text in reader.texts()), reader.texts()
             print('PASS a reply sent back for its links goes')
 
-            turn('agent')
+            turn('agent', 'AFTER')
             wait(lambda: any(text.startswith('AFTER') and source for text, source in reader.texts().items()),
                  lambda: f'{reader.texts()}')
             assert not any('CHILD' in text for held in reader.shown for text, _ in held)
             print("PASS a subagent's text is not the reply's")
+
+            # Another conversation in the same process: who waits for the first one's reply hears none of it.
+            tmux('send-keys', '-t', 'live', '-l', '/clear')
+            tmux('send-keys', '-t', 'live', 'Enter')
+            wait(lambda: reader.error, lambda: f'The reader still reads after /clear:\n{screen()}')
+            assert 'refresh list_agents' in str(reader.error), reader.error
+            agent = wait(lambda: (found := idle()) and found['id'] != agent and found['id'],
+                         lambda: f'No new conversation: {claude()}\n{screen()}')
+            reader = Reader(along)
+            reader.start()
+            wait(lambda: reader.cursor, lambda: f'No read was answered: {reader.error}')
+            time.sleep(1)  # sleep-ok: as above
+            assert control.call('send_message', {'id': agent, 'text': 'PROMPT plain'}).get('submitted') is True
+            wait(lambda: any(text.startswith('SECOND') and source for text, source in reader.texts().items()),
+                 lambda: f'{reader.shown[-3:]}\n{screen()}')
+            assert {text.split('-')[0] for held in reader.shown for text, _ in held} == {'FIRST', 'SECOND'}, reader.shown
+            print('PASS after /clear a waiting reader is refused, and a new one reads the new conversation alone')
 
             reader.over = True
             reader.join(5)

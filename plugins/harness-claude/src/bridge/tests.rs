@@ -3202,6 +3202,47 @@ fn the_mod_hears_that_someone_reads_along_and_that_nobody_does_and_its_text_answ
     assert_eq!(std::mem::take(&mut host.out), [with(3, told)]);
 }
 #[test]
+fn who_waits_as_another_conversation_begins_hears_nothing_of_it() {
+    let mut host = host();
+    let state = |host: &mut Host, seq: u64, session: &str| {
+        let state = json!({"v":1,"seq":seq,"session_id":session,"cwd":"/tmp","state":"running",
+            "can_submit":true,"live":true,"question":null,"todos":null,"todos_supported":false,"tools":[]});
+        host.control("/state", state.to_string().as_bytes())
+            .unwrap();
+    };
+    let text = |host: &mut Host, session: &str, block: u64, text: &str| {
+        let line = json!({"v":1,"event":"text","session_id":session,
+            "pieces":[{"block":block,"whole":true,"text":text}]});
+        host.heard(line.to_string().as_bytes()).unwrap();
+        host.serve_reads(Instant::now());
+    };
+    let first = reads_along(&mut host, None, 10_000);
+    text(&mut host, "session", 1, "Before");
+    let answer = told_live(first);
+    assert_eq!(answer["blocks"][0]["text"], "Before");
+    // One past that text, and one who has none of it yet.
+    state(&mut host, 2, "session");
+    let past = reads_along(&mut host, answer["cursor"].as_str(), 10_000);
+    state(&mut host, 3, "replacement");
+    let later = reads_along(&mut host, None, 10_000);
+    text(&mut host, "session", 2, "Late");
+    text(&mut host, "replacement", 3, "After");
+    let past = told_live(past);
+    assert_eq!(
+        (&past["error"], &past["rejected"], &past["blocks"]),
+        (&json!("stale_identity"), &json!(true), &Value::Null)
+    );
+    let later = told_live(later);
+    assert_eq!(later["identity"]["session_id"], "replacement");
+    assert_eq!(later["blocks"][0]["text"], "After");
+    // Also with no text before it.
+    host.reads.clear();
+    let empty = reads_along(&mut host, None, 10_000);
+    state(&mut host, 4, "third");
+    text(&mut host, "third", 4, "Third");
+    assert_eq!(told_live(empty)["error"], "stale_identity");
+}
+#[test]
 fn a_mod_that_sends_no_text_is_not_waited_on() {
     let mut host = host();
     let inspected = |host: &Host| {
@@ -3231,8 +3272,9 @@ fn a_mod_that_sends_no_text_is_not_waited_on() {
     let asked = json!({"v":1,"identity":identity,"op":"live","wait_ms":10_000});
     (&ours).write_all(format!("{asked}\n").as_bytes()).unwrap();
     host.external(theirs).unwrap();
+    let refused = told_live(std::io::BufReader::new(ours));
     assert_eq!(
-        told_live(std::io::BufReader::new(ours))["error"],
-        "stale_identity"
+        (&refused["error"], &refused["identity"]),
+        (&json!("stale_identity"), &identity)
     );
 }

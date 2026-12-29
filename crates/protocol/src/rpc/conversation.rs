@@ -685,6 +685,15 @@ pub struct AgentLive {
     pub blocks: Vec<LiveBlock>,
 }
 
+impl AgentLive {
+    /// Whether `error` of a read is that the computer or sharer it went to is of a release without
+    /// it: such an agent has none, which is no error.
+    pub fn unknown_there(error: &str) -> bool {
+        let before = ["Unknown tool: read_agent_live", "peer_unsupported"];
+        before.iter().any(|old| error.contains(old))
+    }
+}
+
 /// A block of the reply's text, and what is new of it. One the reader doesn't hold is passed over
 /// unless `at` is 0: it came and was stored before the reader did.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

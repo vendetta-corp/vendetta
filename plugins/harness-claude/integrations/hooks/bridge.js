@@ -758,6 +758,7 @@ export class NativeBridge {
     this.ending.clear();
     this.lastCalls.clear();
     this.tasks.reset();
+    this.reply.clear();
     this.pending = null;
     this.command = null;
     this.switched = null;
