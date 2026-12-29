@@ -15,6 +15,7 @@ import contextlib
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 import coordinator as coordinated
@@ -22,26 +23,29 @@ import owned_worker
 from fixtures import build, waiting
 
 BINARY = build.BIN / 'vendetta'
+THIS_OS = 'macos' if sys.platform == 'darwin' else 'linux'
+OTHER_OS = 'linux' if sys.platform == 'darwin' else 'macos'
 
-SHARED = '''
+SHARED = f'''
 # The fleet's settings.
 [[shared]]
 settings.auto_delete.after = "3d"
 settings.notifications.include_title = true
 
 [[shared]]
-on = { os = "linux" }
+on = {{ os = "{THIS_OS}" }}
 settings.schedules.keep_finished = 7
 
 [[shared]]
-on = { os = "macos" }
+on = {{ os = "{OTHER_OS}" }}
 settings.icons = "text"
 
 [[shared]]
-on = { worker = "b" }
+on = {{ worker = "b" }}
 settings.harnesses.resume_after_limit = true
 settings.harnesses.claude.args = ["--shared-flag"]
 settings.harnesses.claude.env.SHARED_SWITCH = "1"
+settings.vms.dir = "/srv/vms-b"
 
 [[shared]]
 settings.plugins.terminal-tmux.tab_label_width = 30
@@ -85,15 +89,18 @@ def main():
                                  'VENDETTA_CONFIG': str(temp / 'coordinator/c/vendetta/config.toml')},
                                  capture_output=True, text=True, timeout=60)
         assert checked.returncode == 0, checked
-        # A never-list key is refused whatever the plugin; a shipped plugin's undeclared one too.
-        for bad in ('settings.plugins.notes.sound_file = "/tmp/x"', 'settings.plugins.terminal-tmux.socket = "/tmp/x"'):
+        # Local tables and raw credentials are refused on the coordinator.
+        for bad, want in (
+            ('settings.worker.tags = ["x"]', 'never shared'),
+            ('settings.plugins.ntfy.token = "raw-secret"', 'credential'),
+        ):
             refused_env = environment(f'refused-{len(bad)}')
             refused_dir = Path(refused_env['XDG_CONFIG_HOME']) / 'vendetta'
             (refused_dir / 'coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:1"\n[[shared]]\n{bad}\n')
             refused = subprocess.run([str(BINARY), 'config', 'check'], env={**refused_env,
                                      'VENDETTA_CONFIG': str(refused_dir / 'config.toml')},
                                      capture_output=True, text=True, timeout=60)
-            assert refused.returncode != 0 and 'never shared' in refused.stderr, (bad, refused)
+            assert refused.returncode != 0 and want in refused.stderr, (bad, refused)
 
         log = open(temp / 'coordinator.log', 'ab')
         coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(coordinator_env),
@@ -164,14 +171,14 @@ def main():
         assert 'resume_after_limit = true' in shared(b) and 'resume_after_limit' not in shared(a), \
             (shared(a), shared(b))
         assert '"auto"' in show(a, 'icons') and '# default' in show(a, 'icons'), show(a, 'icons')
-        # A harness's launch settings wait for the owner on the worker they reach.
-        assert '--shared-flag' not in shared(b) and 'SHARED_SWITCH' not in shared(b), shared(b)
+        # Confirmed settings wait for the owner on the worker they reach.
+        assert '--shared-flag' not in shared(b) and 'SHARED_SWITCH' not in shared(b) and '/srv/vms-b' not in shared(b) and 'notes' not in shared(b), shared(b)
 
-        def confirm_launch(shows):
-            waiting.wait(lambda: b['control'].call('owner_agents').get('launch'),
-                         'b has no launch settings that wait', 30)
-            changes = b['control'].call('owner_agents')['launch']['changes']
-            assert all(any(text in change['detail'] for change in changes) for text in shows), changes
+        def confirm_shared(shows):
+            waiting.wait(lambda: b['control'].call('owner_agents').get('shared'),
+                         'b has no confirmed shared settings that wait', 30)
+            changes = b['control'].call('owner_agents')['shared']['changes']
+            assert all(any(text in change['detail'] or text in change['title'] for change in changes) for text in shows), changes
             # B raised the card itself, with those rows; another worker of the owner's shows it too.
             for worker in (a, b):
                 waiting.wait(lambda: [request for request in worker['control'].call('secret_requests')['requests']
@@ -180,15 +187,18 @@ def main():
                                       and changes[0] in request['confirm']['changes']],
                              lambda: worker['control'].call('secret_requests'), 30)
             state = b['control'].call('owner_agents_confirm', {
-                'agents_may': [], 'launch': b['control'].call('owner_agents')['launch']['hash']})
-            assert 'launch' not in state, state
+                'agents_may': [], 'shared': b['control'].call('owner_agents')['shared']['hash']})
+            assert 'shared' not in state, state
 
-        assert 'launch' not in a['control'].call('owner_agents'), a['control'].call('owner_agents')
-        confirm_launch(['--shared-flag', 'SHARED_SWITCH=1'])
-        launch = {'harnesses.claude.args': '["--shared-flag"]', 'harnesses.claude.env.SHARED_SWITCH': '"1"'}
-        for key, value in launch.items():
+        confirm_shared(['--shared-flag', 'SHARED_SWITCH', '/srv/vms-b'])
+        confirmed_keys = {
+            'harnesses.claude.args': '["--shared-flag"]',
+            'harnesses.claude.env.SHARED_SWITCH': '"1"',
+            'vms.dir': '"/srv/vms-b"',
+        }
+        for key, value in confirmed_keys.items():
             assert show(b, key) == f'{key} = {value}  # coordinator', show(b, key)
-        assert '--shared-flag' not in shared(a) and 'SHARED_SWITCH' not in shared(a), shared(a)
+        assert '--shared-flag' not in shared(a) and 'SHARED_SWITCH' not in shared(a) and '/srv/vms-b' not in shared(a), shared(a)
         print('PASS the untargeted entry reaches both workers, the Linux entry applies, the macOS one does not, '
               'and a worker selector picks B alone')
 
@@ -199,9 +209,9 @@ def main():
         assert 'theme = "dark"' in shared(a) and '\nwidth = 3' not in shared(a), shared(a)
         assert show(a, 'plugins.notes.theme') == 'plugins.notes.theme = "dark"  # coordinator', \
             show(a, 'plugins.notes.theme')
-        assert 'notes' not in shared(b), shared(b)
-        print('PASS a shipped plugin\'s declared key reaches both workers; an installed plugin\'s, '
-              'only where it is installed and only as its manifest declares')
+        assert 'width = 3' in shared(b), shared(b)
+        print('PASS a shipped plugin\'s declared key reaches both workers; an installed plugin\'s '
+              'declared key applies at once while undeclared keys wait for confirmation')
 
         # Shared `source`, `commit`, and `secret_approvals` reach plugins that refuse unknown
         # keys: pictures, which the same entry turns on, starts, and terminal-tmux keeps running.
@@ -258,15 +268,20 @@ def main():
                 show(workers[name], 'notifications.include_title')
         print('PASS a key removed from coordinator.toml leaves both workers')
 
-        # So do B's launch settings.
-        coordinator_config.write_text(''.join(line for line in coordinator_config.read_text().splitlines(True)
-                                              if not line.startswith('settings.harnesses.claude.')))
-        confirm_launch(['none'])
-        waiting.wait(lambda: '--shared-flag' not in shared(b) and 'SHARED_SWITCH' not in shared(b),
-                     lambda: f'b kept removed launch settings: {shared(b)!r}', 30)
-        for key in launch:
-            assert show(b, key) == f'{key} is unset', show(b, key)
-        print('PASS a harness\'s shared args and env reach B alone, and leave it once removed, '
+        # So do B's confirmed settings.
+        coordinator_config.write_text(''.join(
+            line for line in coordinator_config.read_text().splitlines(True)
+            if not line.startswith(('settings.harnesses.claude.', 'settings.vms.dir'))
+        ))
+        confirm_shared(['removed'])
+        waiting.wait(lambda: '--shared-flag' not in shared(b) and 'SHARED_SWITCH' not in shared(b) and '/srv/vms-b' not in shared(b),
+                     lambda: f'b kept removed confirmed settings: {shared(b)!r}', 30)
+        for key in confirmed_keys:
+            if key == 'vms.dir':
+                assert '# default' in show(b, key) or show(b, key) == f'{key} is unset', show(b, key)
+            else:
+                assert show(b, key) == f'{key} is unset', show(b, key)
+        print('PASS confirmed settings reach B alone, and leave it once removed, '
               'each time once the owner confirmed')
 
         # The coordinator down: each worker keeps its shared.toml and its values.

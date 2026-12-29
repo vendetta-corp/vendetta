@@ -240,7 +240,7 @@ fn a_worker_is_sent_only_the_shared_settings_that_select_it() {
         || format!("b has no shared settings: {}", layer()),
         || layer().contains("nerd").then_some(()),
     );
-    let waiting = || b.call("owner_agents", json!({}))["launch"].to_string();
+    let waiting = || b.call("owner_agents", json!({}))["shared"].to_string();
     assert!(!waiting().contains("gpu"));
     let config = std::fs::read_to_string(b.0.config()).unwrap();
     let config = config.split("\n[plugins.terminal-tmux]").next().unwrap();

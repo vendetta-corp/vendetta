@@ -39,6 +39,9 @@ fn retry() -> Duration {
 }
 /// Characters a title, vault, or name shows at most.
 const MAX_NAME: usize = 100;
+/// Characters a confirmation change's title (config key and status) shows at
+/// most: wider than [`MAX_NAME`] so long dotted keys are never cut off.
+const MAX_CHANGE_TITLE: usize = 512;
 /// Characters a reason or command shows at most.
 const MAX_WORDS: usize = 200;
 
@@ -878,7 +881,7 @@ fn push_card_text(
             text.push(&shown(&confirm.title, MAX_NAME));
             for change in &confirm.changes {
                 text.push("\n");
-                text.push(&shown(&change.title, MAX_NAME));
+                text.push(&shown(&change.title, MAX_CHANGE_TITLE));
                 text.push(": ");
                 text.push(&shown(&change.detail, MAX_WORDS));
             }
@@ -1056,7 +1059,7 @@ fn wire_card(
                 .changes
                 .iter()
                 .map(|change| wire::SecretChange {
-                    title: shown(&change.title, MAX_NAME),
+                    title: shown(&change.title, MAX_CHANGE_TITLE),
                     detail: shown(&change.detail, MAX_WORDS),
                 })
                 .collect(),

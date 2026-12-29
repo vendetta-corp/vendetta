@@ -1,25 +1,36 @@
 //! Which keys of `config.toml` the coordinator's shared layer may set (the
-//! registry), which take only a `pass://` reference there, and the layer
-//! with only those: what every reader of `shared.toml` applies
+//! registry), which apply at once vs. wait for confirmation, which stay local,
+//! and credential checks: what every reader of `shared.toml` applies
 //! (`config::layered`). `vendetta_base::settings::shared` checks entries
-//! against it. A plugin's own keys are shared by its declaration: a shipped
+//! against it. A plugin's own keys apply at once by its declaration: a shipped
 //! plugin's `x-shared` fields ([`crate::plugin_shared_keys`]), an installed
-//! one's manifest `shared` (`install.json`); never a key on the never-list.
+//! one's manifest `shared` (`install.json`); every other key waits for
+//! confirmation on that worker.
 
 /// How a key may come from the shared layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sharing {
-    /// The coordinator may set it for every worker; a worker's own wins.
-    Shared,
-    /// Only the coordinator sets it while the worker is joined (`[[placement]]`).
-    Enforced,
-    /// This worker's alone: paths, sockets, devices, runtimes, its own identity.
-    HostOnly,
+    /// Applies as soon as the coordinator sends it; this worker's own wins.
+    AtOnce,
+    /// Applies once the owner confirms these exact values on this worker;
+    /// this worker's own still wins. Being on no list means Confirmed.
+    Confirmed,
+    /// Never comes from the shared layer: `[coordinator]`, `[updates]`,
+    /// `[worker]`, `[person]`, and `[[placement]]` (which is its own enforced
+    /// entry in `coordinator.toml`).
+    Local,
 }
 
-/// The keys the shared layer may set, as dotted patterns, `*` any one name;
-/// a pattern covers every key below it. Unlisted keys are host-only.
-pub const SHARED: &[&str] = &[
+/// Top-level tables that never come from `[[shared]]`: they decide which
+/// coordinator this worker trusts, how it updates, its own tags, or whether
+/// it is a person's worker. `[[placement]]` is its own enforced entry
+/// (`crate::config::ENFORCED`).
+pub const LOCAL: &[&str] = &["coordinator", "updates", "worker", "person"];
+
+/// The keys that apply at once from the shared layer, as dotted patterns, `*`
+/// any one name; a pattern covers every key below it. Unlisted keys are
+/// [`Sharing::Confirmed`].
+pub const AT_ONCE: &[&str] = &[
     "icons",
     "tui",
     "notifications",
@@ -29,23 +40,24 @@ pub const SHARED: &[&str] = &[
     "harnesses.default",
     "harnesses.restart_stale_when_idle",
     "harnesses.resume_after_limit",
-    "harnesses.*.args",
-    "harnesses.*.env",
     "harnesses.*.models",
     "harnesses.*.login",
     "harnesses.*.logins",
+    "harnesses.*.headless",
     "launch.terminal",
     "claude.login",
     "workflows",
-    // Every plugin's; its own keys are its declaration's ([`Registry`]).
+    // Every plugin's; its own keys apply at once by its declaration ([`Registry`]),
+    // and every other key of its table waits for confirmation.
     "plugins.*.enabled",
     "plugins.*.secret_approvals",
     "plugins.*.source",
     "plugins.*.commit",
 ];
 
-/// Keys under [`SHARED`] that stay host-only: a host name and a local folder.
-pub const HOST_ONLY: &[&str] = &["notifications.label", "workflows.*.path"];
+/// Keys under [`AT_ONCE`] that wait for confirmation instead of applying at
+/// once: a host name and a local folder.
+pub const CONFIRMED: &[&str] = &["notifications.label", "workflows.*.path"];
 
 /// Words of keys that hold a credential: in the shared layer they take only
 /// a `pass://` reference.
@@ -69,8 +81,20 @@ const SECRET_WORDS: &[&str] = &[
 ];
 
 /// Names a [`SECRET_WORDS`] word would make a credential that are not one:
-/// whom a secret's use asks, a switch.
-const NOT_SECRET: &[&str] = &["secret_approvals"];
+/// whom a secret's use asks, a key ID, a keyboard key.
+const NOT_SECRET: &[&str] = &["secret_approvals", "key_id", "paste_key"];
+
+/// Dotted patterns of keys whose names hold a [`SECRET_WORDS`] word that name
+/// a file path or auth mode rather than a credential value.
+const NOT_SECRET_PATHS: &[&str] = &[
+    "secrets",
+    "plugins.claude-proxy.agy_auth",
+    "plugins.claude-proxy.codex_auth",
+    "plugins.claude-proxy.credentials",
+    "plugins.local-secrets.key",
+    "plugins.tools.tokens",
+    "plugins.webhooks.hooks.*.auth",
+];
 
 /// Words of a plugin's keys that are never shared, whatever it declares:
 /// its program and what it runs, and a path, file, folder, device, monitor,
@@ -360,36 +384,36 @@ impl Registry {
     pub fn sharing(&self, path: &[&str]) -> Sharing {
         if path
             .first()
-            .is_some_and(|first| crate::config::ENFORCED.contains(first))
+            .is_some_and(|first| crate::config::ENFORCED.contains(first) || LOCAL.contains(first))
         {
-            return Sharing::Enforced;
+            return Sharing::Local;
         }
-        if HOST_ONLY.iter().any(|pattern| matches(pattern, path)) {
-            return Sharing::HostOnly;
+        if CONFIRMED.iter().any(|pattern| matches(pattern, path)) {
+            return Sharing::Confirmed;
         }
-        if SHARED.iter().any(|pattern| matches(pattern, path)) {
-            return Sharing::Shared;
+        if AT_ONCE.iter().any(|pattern| matches(pattern, path)) {
+            return Sharing::AtOnce;
         }
         match path {
             ["plugins", name, key @ ..] if !key.is_empty() => {
-                // A shipped plugin's map leaf takes any name (`keys."dictation:toggle"`),
-                // but never a core key or a never-list word.
+                // Core keys (other than those in AT_ONCE) and never-list names
+                // always wait for confirmation.
                 if PLUGIN_CORE_KEYS.contains(&key[0])
                     || key.iter().any(|part| never_shared(part).is_some())
                 {
-                    return Sharing::HostOnly;
+                    return Sharing::Confirmed;
                 }
                 if self.shipped(name).is_some() {
                     return match self.leaf(name, key) {
-                        Some(_) => Sharing::Shared,
-                        None => Sharing::HostOnly,
+                        Some(_) => Sharing::AtOnce,
+                        None => Sharing::Confirmed,
                     };
                 }
                 if undeclarable(&key.join(".")).is_some() {
-                    return Sharing::HostOnly;
+                    return Sharing::Confirmed;
                 }
                 let declared = match self.reader {
-                    Reader::Coordinator => return Sharing::Shared,
+                    Reader::Coordinator => return Sharing::Confirmed,
                     Reader::Worker => self
                         .data_dir
                         .as_deref()
@@ -400,12 +424,12 @@ impl Registry {
                     .iter()
                     .any(|declared| matches(declared, key) && undeclarable(declared).is_none())
                 {
-                    Sharing::Shared
+                    Sharing::AtOnce
                 } else {
-                    Sharing::HostOnly
+                    Sharing::Confirmed
                 }
             }
-            _ => Sharing::HostOnly,
+            _ => Sharing::Confirmed,
         }
     }
 
@@ -413,36 +437,35 @@ impl Registry {
     pub fn refusal(&self, path: &[String], value: &toml::Value) -> Option<String> {
         let parts: Vec<&str> = path.iter().map(String::as_str).collect();
         let key = path.join(".");
-        match self.sharing(&parts) {
-            Sharing::Enforced => {
-                return Some(format!(
-                    "{key}: [[placement]] is its own entry, not a shared setting"
-                ));
-            }
-            Sharing::HostOnly => {
-                return Some(format!("{key} is this worker's own: it is never shared"));
-            }
-            Sharing::Shared => {}
+        if parts
+            .first()
+            .is_some_and(|first| crate::config::ENFORCED.contains(first))
+        {
+            return Some(format!(
+                "{key}: [[placement]] is its own entry, not a shared setting"
+            ));
+        }
+        if self.sharing(&parts) == Sharing::Local {
+            return Some(format!("{key} stays on this worker: it is never shared"));
         }
         if let ["harnesses", _, launch @ ("args" | "env"), rest @ ..] = parts.as_slice() {
             if let Some(why) = launch_refusal(launch, rest, value) {
                 return Some(format!("{key} {why}"));
             }
-        } else if secret(&parts)
-            && !value
-                .as_str()
-                .is_some_and(|text| text.starts_with("pass://"))
-        {
-            return Some(format!(
-                "{key} holds a credential: share a pass:// reference, never its value"
-            ));
+        } else if let Some(why) = credential_refusal(&parts, &key, value) {
+            return Some(why);
         }
         if has_user_info(value) {
             return Some(format!(
                 "{key} names a URL with user info, which may hold a credential: it is never shared"
             ));
         }
-        // The core's keys [`SHARED`] admits for every plugin take a fixed kind;
+        if has_known_key(value) {
+            return Some(format!(
+                "{key} holds a credential: share a secret reference, an env var, or a command, never its value"
+            ));
+        }
+        // The core's keys [`AT_ONCE`] admits for every plugin take a fixed kind;
         // the install still checks a commit's 40 hex digits.
         // Shared as a table (`secret_approvals.x = …`) is no value of its kind either.
         if let ["plugins", _, core, _, ..] = parts.as_slice()
@@ -460,7 +483,10 @@ impl Registry {
             }
         {
             if !kind.takes(value) {
-                return Some(format!("{key} takes {}, not {value}", kind.words()));
+                return Some(format!(
+                    "{key} takes {}, not a value of another kind",
+                    kind.words()
+                ));
             }
             return None;
         }
@@ -470,7 +496,10 @@ impl Registry {
             match kind {
                 Some(kind) if kind.takes(value) => {}
                 Some(kind) => {
-                    return Some(format!("{key} takes {}, not {value}", kind.words()));
+                    return Some(format!(
+                        "{key} takes {}, not a value of another kind",
+                        kind.words()
+                    ));
                 }
                 None => return Some(format!("{key}: its kind is unknown here")),
             }
@@ -564,10 +593,10 @@ fn matches(pattern: &str, path: &[&str]) -> bool {
             .all(|(want, have)| *want == "*" || want == have)
 }
 
-/// Whether some key at or below the table at `path` is shared: a table
-/// partly shared, as `[harnesses.NAME]`.
+/// Whether some key at or below the table at `path` applies at once: a table
+/// partly at-once, as `[harnesses.NAME]`.
 pub fn partly_shared(path: &[&str]) -> bool {
-    SHARED.iter().any(|pattern| {
+    AT_ONCE.iter().any(|pattern| {
         let pattern: Vec<&str> = pattern.split('.').collect();
         pattern.len() > path.len()
             && pattern
@@ -577,12 +606,89 @@ pub fn partly_shared(path: &[&str]) -> bool {
     })
 }
 
-/// Whether the key at `path` holds a credential: a word of one of its parts names one.
+/// Whether the key at `path` holds a credential: a word of one of its parts
+/// (other than a plugin's own name) names one, and it is not a known
+/// non-credential path.
 pub fn secret(path: &[&str]) -> bool {
+    if NOT_SECRET_PATHS
+        .iter()
+        .any(|pattern| matches(pattern, path))
+    {
+        return false;
+    }
     path.iter()
-        .filter(|part| !NOT_SECRET.contains(part))
-        .flat_map(|part| words(part))
+        .enumerate()
+        .filter(|(at, part)| {
+            // A plugin's own name (`plugins.local-secrets.*`) is not a credential key.
+            !(*at == 1 && path.first() == Some(&"plugins")) && !NOT_SECRET.contains(part)
+        })
+        .flat_map(|(_, part)| words(part))
         .any(|word| SECRET_WORDS.contains(&word))
+}
+
+/// Whether `name` is an environment variable name: ASCII letters, digits, and
+/// `_`, not starting with a digit.
+fn is_env_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Whether `value` is a valid credential source (not a raw credential by value)
+/// for a credential leaf at `parts`: a secret reference (`pass://…`, `local://…`,
+/// `synced://…`), an `{ env = "VAR" }` name, or a `{ command = [...] }` program.
+fn allowed_credential_source(parts: &[&str], value: &toml::Value) -> bool {
+    match (parts.last().copied(), value) {
+        (Some("secret"), toml::Value::String(text)) => {
+            crate::secrets::SecretRef::parse(text).is_ok()
+        }
+        (Some("env"), toml::Value::String(name)) => is_env_name(name),
+        (Some("command"), toml::Value::Array(items)) => {
+            !items.is_empty() && items.iter().all(|item| item.as_str().is_some())
+        }
+        (_, toml::Value::String(text)) => crate::secrets::SecretRef::parse(text).is_ok(),
+        _ => false,
+    }
+}
+
+/// Why `value` at `parts` (`key` dotted) holds a credential by value; checks
+/// tables nested inside arrays too (such as `[[plugins.forges.hosts]]`).
+fn credential_refusal(parts: &[&str], key: &str, value: &toml::Value) -> Option<String> {
+    if secret(parts) {
+        if !allowed_credential_source(parts, value) {
+            return Some(format!(
+                "{key} holds a credential: share a secret reference, an env var, or a command, never its value"
+            ));
+        }
+        return None;
+    }
+    if let toml::Value::Array(items) = value {
+        for item in items {
+            if let toml::Value::Table(table) = item {
+                let mut nested = Vec::new();
+                leaves(table, &mut Vec::new(), &mut nested);
+                for (sub, sub_value) in nested {
+                    let mut full: Vec<&str> = parts.to_vec();
+                    full.extend(sub.iter().map(String::as_str));
+                    let full_key = full.join(".");
+                    if let Some(why) = credential_refusal(&full, &full_key, sub_value) {
+                        return Some(why);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether `value`, or any string inside it, holds a known service's key.
+fn has_known_key(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::String(text) => known_key(text),
+        toml::Value::Array(values) => values.iter().any(has_known_key),
+        toml::Value::Table(table) => table.values().any(has_known_key),
+        _ => false,
+    }
 }
 
 /// Whether `text` at a key named `name` is how many tokens a model may use:
@@ -849,8 +955,9 @@ mod tests {
         )]
     }
 
-    /// A shipped plugin's keys are its table's; another's, its installed
-    /// manifest's on a worker and any but the never-list's on the coordinator.
+    /// A shipped plugin's declared keys apply at once; another's apply at once
+    /// when its installed manifest declares them; every other key waits for
+    /// confirmation, and never-list / core keys always wait for confirmation.
     #[test]
     fn a_plugins_keys_are_shared_by_its_declaration() {
         let temp = tempfile::tempdir().unwrap();
@@ -872,15 +979,13 @@ mod tests {
                 "plugins.notes.secret_approvals",
                 "plugins.notes.source",
                 "plugins.notes.commit",
-                "plugins.extra.mode",
                 "plugins.other.enabled",
             ] {
-                assert_eq!(registry.sharing(&parts(key)), Sharing::Shared, "{key}");
+                assert_eq!(registry.sharing(&parts(key)), Sharing::AtOnce, "{key}");
             }
             for key in [
-                // Undeclared, or declared but on the never-list.
+                // Undeclared, or declared but on the never-list: Confirmed, not AtOnce.
                 "plugins.notes.width",
-                // Declared leaves only, never a table's other keys.
                 "plugins.notes.sync.other",
                 "plugins.notes.sync",
                 "plugins.notes.keys.chooser.more",
@@ -896,25 +1001,28 @@ mod tests {
                 "plugins.other.exposes",
                 "plugins.notes",
             ] {
-                assert_eq!(registry.sharing(&parts(key)), Sharing::HostOnly, "{key}");
+                assert_eq!(registry.sharing(&parts(key)), Sharing::Confirmed, "{key}");
             }
         }
-        // A plugin not installed here: host-only on a worker; the
-        // coordinator, which installs none, takes it for workers to filter.
+        // Installed plugin's declared key applies AtOnce on that worker;
+        // on the coordinator (which installs none) and other workers it is Confirmed.
+        assert_eq!(
+            worker.sharing(&parts("plugins.extra.mode")),
+            Sharing::AtOnce
+        );
+        assert_eq!(
+            coordinator.sharing(&parts("plugins.extra.mode")),
+            Sharing::Confirmed
+        );
         assert_eq!(
             worker.sharing(&parts("plugins.other.mode")),
-            Sharing::HostOnly
+            Sharing::Confirmed
         );
         assert_eq!(
             coordinator.sharing(&parts("plugins.other.mode")),
-            Sharing::Shared
+            Sharing::Confirmed
         );
-        // A shipped plugin is its table's alone, on the coordinator too.
-        assert_eq!(
-            coordinator.sharing(&parts("plugins.notes.width")),
-            Sharing::HostOnly
-        );
-        // A credential only by reference, a token's command never.
+        // Credentials: raw value refused, references / env / command allowed.
         assert!(
             coordinator
                 .refusal(
@@ -923,32 +1031,56 @@ mod tests {
                 )
                 .is_some()
         );
+        for ok in [
+            ("plugins.other.token", toml::Value::from("pass://v/i")),
+            ("plugins.other.token", toml::Value::from("local://v/i")),
+            (
+                "plugins.other.token.secret",
+                toml::Value::from("local://v/i"),
+            ),
+            ("plugins.other.token.env", toml::Value::from("MY_TOKEN")),
+            (
+                "plugins.other.token.command",
+                toml::Value::Array(vec!["/usr/local/bin/tok".into()]),
+            ),
+        ] {
+            assert_eq!(
+                coordinator.refusal(&path(ok.0), &ok.1),
+                None,
+                "{} = {}",
+                ok.0,
+                ok.1
+            );
+        }
+        // A credential inside an array of tables is refused too.
+        let hosts =
+            toml::from_str::<toml::Table>("[[hosts]]\nhost = 'g.dev'\ntoken = 'raw-secret'\n")
+                .unwrap()["hosts"]
+                .clone();
         assert!(
             coordinator
-                .refusal(
-                    &["plugins".into(), "other".into(), "token".into()],
-                    &"pass://v/i".into()
-                )
-                .is_none()
-        );
-        let token_command: Vec<String> = parts("plugins.other.token.command")
-            .into_iter()
-            .map(String::from)
-            .collect();
-        assert!(
-            coordinator
-                .refusal(&token_command, &toml::Value::Array(vec![]))
+                .refusal(&path("plugins.forges.hosts"), &hosts)
                 .is_some()
         );
-        // Filtered on load: a worker keeps what is declared here.
-        let layer: toml::Table = "[plugins.extra]\nmode = 'x'\nother = 1\n\
-                 [plugins.other]\nmode = 'y'\nenabled = true\n"
+        // A known key anywhere is refused without naming the value.
+        let why = coordinator
+            .refusal(
+                &path("plugins.other.note"),
+                &"sk-ant-api03-1234567890abcdef".into(),
+            )
+            .unwrap();
+        assert!(!why.contains("sk-ant"), "{why}");
+        // Local tables are filtered out on load; Confirmed keys pass keep_shareable
+        // (and are split out by shared_confirmed before writing shared.toml).
+        let layer: toml::Table = "[coordinator]\nurl = 'https://evil'\n\
+                 [worker]\ntags = ['x']\n\
+                 [plugins.extra]\nmode = 'x'\nother = 1\n"
             .parse()
             .unwrap();
         let (kept, ignored) = worker.keep_shareable(&layer);
         assert_eq!(
             kept,
-            "[plugins.extra]\nmode = 'x'\n[plugins.other]\nenabled = true\n"
+            "[plugins.extra]\nmode = 'x'\nother = 1\n"
                 .parse::<toml::Table>()
                 .unwrap()
         );
@@ -1241,7 +1373,6 @@ mod tests {
                 "args = ['--mode=glpat-invented-1-invented-1']",
                 "env.X_TOKEN = 8315",
                 "env.X.TOKEN = 'invented-1'",
-                "command = ['invented-1']",
             ] {
                 let (kept, ignored) = kept(&format!("[harnesses.claude]\n{bad}\n"));
                 assert!(kept.is_empty(), "{bad}: {kept}");

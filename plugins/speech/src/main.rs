@@ -20,6 +20,34 @@ use vendetta_plugin_rt::{control_socket, plugin_table};
 use vendetta_protocol::{Event, ServiceCall, Topic, services::SPEECH};
 use vendetta_protocol_rt::{Client, Heartbeat};
 
+/// Marks the synthesized `provider` tag of a `oneOf` enum (possibly inside
+/// `Option`'s `anyOf`) as `x-shared`.
+fn mark_provider_shared(schema: &mut schemars::Schema) {
+    fn walk(map: &mut serde_json::Map<String, serde_json::Value>) {
+        if let Some(variants) = map.get_mut("oneOf").and_then(|v| v.as_array_mut()) {
+            for variant in variants {
+                if let Some(provider) = variant
+                    .get_mut("properties")
+                    .and_then(|p| p.get_mut("provider"))
+                    .and_then(|p| p.as_object_mut())
+                {
+                    provider.insert("x-shared".into(), serde_json::Value::Bool(true));
+                }
+            }
+        }
+        if let Some(choices) = map.get_mut("anyOf").and_then(|v| v.as_array_mut()) {
+            for choice in choices {
+                if let Some(inner) = choice.as_object_mut() {
+                    walk(inner);
+                }
+            }
+        }
+    }
+    if let Some(map) = schema.as_object_mut() {
+        walk(map);
+    }
+}
+
 /// Transcription of voice notes and dictation, and the voice that reads replies
 /// aloud, for the other plugins.
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -30,8 +58,10 @@ struct Settings {
     #[schemars(skip)]
     _enabled: Option<bool>,
     /// Speech to text: `provider` picks the service, the other keys are its.
+    #[schemars(transform = mark_provider_shared)]
     transcription: Option<vendetta_transcription::Settings>,
     /// The voice that reads replies aloud.
+    #[schemars(transform = mark_provider_shared)]
     narration: Option<NarrationSettings>,
 }
 
@@ -53,12 +83,15 @@ struct ElevenLabsTable {
     /// An ElevenLabs API key, read at the start of each reading.
     token: TokenSource,
     /// The ElevenLabs voice ID.
+    #[schemars(extend("x-shared" = true))]
     voice: String,
     /// The ElevenLabs text-to-speech model.
     #[serde(default = "vendetta_voice::default_model")]
+    #[schemars(extend("x-shared" = true))]
     model: String,
     /// How long each piece may take, in seconds, 5 to 300.
     #[serde(default = "vendetta_voice::default_timeout")]
+    #[schemars(extend("x-shared" = true))]
     timeout_seconds: u64,
     /// For tests only: a stand-in voice service at an `http://` loopback address.
     endpoint: Option<String>,

@@ -1,5 +1,5 @@
 //! `vendetta owner`: what agents may do in the owner's place
-//! (`[owner] agents_may`), the coordinator's shared launch settings that
+//! (`[owner] agents_may`), the coordinator's confirmed shared settings that
 //! wait, and the owner's confirm of both.
 
 use super::delegated::{NEVER, does};
@@ -12,15 +12,15 @@ use vendetta_protocol_rt::Client;
 #[derive(clap::Subcommand, Debug)]
 pub enum Command {
     /// [owner] agents_may: what each name lets agents do, what is in force, and what waits for
-    /// you, changed shared launch settings included
+    /// you, confirmed shared settings from the coordinator included
     Status {
         /// Print JSON.
         #[arg(long)]
         json: bool,
     },
-    /// Review and confirm [owner] agents_may as it stands, and changed launch settings the
-    /// coordinator shares (a harness's args and env). From an agent, waits for the owner's
-    /// answer on their card; exits 75 with the request while they have not answered.
+    /// Review and confirm [owner] agents_may as it stands, and confirmed settings the
+    /// coordinator shares. From an agent, waits for the owner's answer on their card;
+    /// exits 75 with the request while they have not answered.
     Confirm {
         /// Confirm without asking, after reviewing `vendetta owner status`.
         #[arg(long)]
@@ -107,9 +107,9 @@ pub(crate) fn text(state: &OwnerAgentsState) -> String {
     if !unnamed.is_empty() {
         out.push_str(&format!("It may also name: {}\n", unnamed.join(", ")));
     }
-    if let Some(launch) = &state.launch {
-        out.push_str("\nThe coordinator's shared launch settings changed:\n");
-        for change in &launch.changes {
+    if let Some(shared) = &state.shared {
+        out.push_str("\nThe coordinator's confirmed shared settings changed:\n");
+        for change in &shared.changes {
             out.push_str(&format!("  {}: {}\n", change.title, change.detail));
         }
     }
@@ -119,8 +119,8 @@ pub(crate) fn text(state: &OwnerAgentsState) -> String {
 /// What waits for the owner, in a few words; nothing, empty.
 fn waits(state: &OwnerAgentsState) -> String {
     let mut waiting = state.pending.clone();
-    if state.launch.is_some() {
-        waiting.push("the shared launch settings".into());
+    if state.shared.is_some() {
+        waiting.push("confirmed shared settings".into());
     }
     waiting.join(", ")
 }
@@ -217,18 +217,18 @@ pub fn run(command: Command) -> Result<()> {
                 println!("Not confirmed.");
                 return Ok(());
             }
-            let launch = state.launch.map(|launch| launch.hash);
-            let confirmed_launch = launch.is_some();
+            let shared = state.shared.map(|shared| shared.hash);
+            let confirmed_shared = shared.is_some();
             let state = client.request(&OwnerAgentsConfirm {
                 agents_may: state.configured,
-                launch,
+                shared,
             })?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&state)?);
             } else {
                 println!("Confirmed. In force: {}.", list(&state.effective));
-                if confirmed_launch {
-                    println!("Agents started from now on take the shared launch settings.");
+                if confirmed_shared {
+                    println!("Confirmed shared settings now apply on this computer.");
                 }
             }
         }

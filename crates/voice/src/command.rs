@@ -30,6 +30,7 @@ pub struct CommandSettings {
     pub command: Vec<String>,
     /// How long each piece may take, in seconds, 5 to 300.
     #[serde(default = "crate::default_timeout")]
+    #[schemars(extend("x-shared" = true))]
     pub timeout_seconds: u64,
 }
 
