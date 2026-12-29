@@ -16,7 +16,7 @@ use std::{
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
-use vendetta_harness::native::{Kept, keep_lock};
+use vendetta_harness::native::{self, Kept, keep_lock};
 use vendetta_protocol::rpc::agents::EndedBy;
 
 /// The kind its server identities start with.
@@ -145,16 +145,18 @@ pub(crate) fn tend() {
     let tried = tried.get_or_insert_with(HashMap::new);
     let kept = Kept::all();
     tried.retain(|path, _| kept.iter().any(|(other, _)| other == path));
+    native::clear_unnoted();
     for (path, kept) in kept {
-        if keep_lock(&path).is_none() {
+        let Some(lock) = keep_lock(&path) else {
             tried.remove(&path);
-        } else if !kept.runs() {
+            continue;
+        };
+        if !kept.runs() {
             // As its keeper left it, which may have ended since it was read.
             let last = std::fs::read(&path).ok();
             let last = last.and_then(|last| serde_json::from_slice(&last).ok());
-            tell_lost(&last.unwrap_or(kept));
-            for end in ["in", "out", "json", "lock"] {
-                let _ = std::fs::remove_file(path.with_extension(end));
+            if tell_lost(&last.unwrap_or(kept)) {
+                native::clear_kept(&path);
             }
         } else if tried.get(&path).is_none_or(|(_, at)| Instant::now() >= *at) {
             let times = tried.get(&path).map_or(0, |(times, _)| *times);
@@ -162,6 +164,8 @@ pub(crate) fn tend() {
                 path,
                 (times + 1, Instant::now() + AGAIN * (1 << times.min(6))),
             );
+            // The next keeper takes it.
+            drop(lock);
             if let Err(error) = adopt(&kept) {
                 eprintln!("Agent {} has no keeper: {error:#}", kept.pid);
             }
@@ -184,33 +188,49 @@ fn adopt(kept: &Kept) -> Result<()> {
 }
 
 /// Says in the chat of `kept`, which ended, what of its work went with it. One that Vendetta ended
-/// was meant to.
-pub(crate) fn tell_lost(kept: &Kept) {
+/// was meant to. False, and nothing is said, while the message log can't hear of what waits.
+pub(crate) fn tell_lost(kept: &Kept) -> bool {
     let boot = vendetta_protocol_rt::process::boot_id();
     let (id, pid, start) = (&*kept.provider, kept.pid, &*kept.start);
     let process = vendetta_protocol::process_key(boot, id, pid, start);
     let ended = stopping::ended(&process);
     if ended == Some(EndedBy::Stopped) || stopping::closed(&process) {
-        return;
+        return true;
+    }
+    if message_log::inbox::hidden() {
+        return false;
     }
     // Claude says of each when it reads it, so these it never did.
-    for unread in &kept.unread {
-        message_log::waits_again((id.to_owned(), kept.session.clone()), unread.clone());
+    let chat = (id.to_owned(), kept.session.clone());
+    let again = |unread: &String| message_log::waits_again(chat.clone(), unread.clone());
+    let heard = kept.unread.iter().all(again);
+    if !heard && message_log::inbox::is_kept() && !message_log::inbox::never_opens() {
+        return false;
     }
     if ended.is_some() {
-        return;
+        return true;
     }
     let lost = match (kept.half, kept.running) {
         (true, _) => "Claude ended while a message was being handed over.",
         (_, true) => "Claude ended in the middle of its turn.",
-        _ => return,
+        _ => return true,
     };
-    let waits = match kept.unread.is_empty() && !waits_here(kept) {
-        false => " What waited for it goes with your next message.",
-        true => "",
+    let waits = match heard && !kept.unread.is_empty() || waits_here(kept) {
+        true => " What waited for it goes with your next message.",
+        false => "",
     };
     let chat = vendetta_protocol::conversation_key(boot, id, pid, start, &kept.session);
     crate::agents::annotations::worker_note(&chat, &format!("{lost}{waits}"));
+    true
+}
+
+/// Whether what a keeper noted of an agent that ended is still there: of the process `to`, or, where
+/// that is not known, of one that had the conversation `key`.
+pub(crate) fn is_noted(key: &(String, String), to: Option<(u32, &str)>) -> bool {
+    Kept::all().iter().any(|(_, kept)| match to {
+        Some((pid, start)) => kept.pid == pid && kept.start == start,
+        None => (&kept.provider, &kept.session) == (&key.0, &key.1) && !kept.runs(),
+    })
 }
 
 /// Whether a message for the chat of `kept` was taken and not given to it yet.
@@ -330,10 +350,8 @@ mod tests {
         );
         assert_eq!(
             said(kept(12, true, true, &["one"])),
-            [
-                "Claude ended while a message was being handed over. What waited for it goes with \
-              your next message."
-            ]
+            ["Claude ended while a message was being handed over."],
+            "with no log, nothing waits"
         );
         assert!(said(kept(13, false, false, &[])).is_empty(), "at rest");
         for (pid, by) in [(14, EndedBy::Stopped), (15, EndedBy::Restarted)] {

@@ -64,6 +64,11 @@ impl Turns {
         unread.map(|(id, _)| id.clone()).collect()
     }
 
+    /// Whether Claude has a message it has not begun.
+    pub(super) fn waits(&self) -> bool {
+        self.unread().iter().any(|id| !self.unsure.contains(id))
+    }
+
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
         for message in noted.as_array().into_iter().flatten() {
             let Some(id) = message["id"].as_str().map(str::to_owned) else {

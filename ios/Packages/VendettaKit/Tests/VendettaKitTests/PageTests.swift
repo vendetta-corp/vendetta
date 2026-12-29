@@ -181,7 +181,7 @@ final class PageTests: XCTestCase {
         var history = fields
         history["id"] = "11"
         history["history"] = true
-        XCTAssertEqual(state.apply(["type": "messages", "seq": 2, "messages": [wire(history)]]), [])
+        XCTAssertEqual(state.apply(["type": "message", "seq": 2, "message": wire(history)]), [])
         var live = fields
         live["id"] = "12"
         let effects = state.apply(messageEvent(3, live))
@@ -311,7 +311,7 @@ final class TimerTests: XCTestCase {
                 "type": "snapshot", "epoch": "e1", "seq": 1, "groups": [], "topics": [topic("t1", "coach", "idle")],
                 "messages": [wire(timer("100", "done", ends: ends, alert: "bell"))], "root_read": "0", "queues": [],
             ]), [.connected, .resynced])
-        XCTAssertEqual(state.apply(["type": "messages", "seq": 2, "messages": [wire(timer("101", "done", ends: ends, alert: "bell", history: true))]]), [])
+        XCTAssertEqual(state.apply(["type": "message", "seq": 2, "message": wire(timer("101", "done", ends: ends, alert: "bell", history: true))]), [])
         // A catch-up batch keeps a new timer's first place with its last content.
         let batch = state.apply(["type": "events", "seq": 4, "events": [messageEvent(3, timer("102", "done", ends: ends, alert: "bell"))]])
         XCTAssertEqual(batch.count, 2)

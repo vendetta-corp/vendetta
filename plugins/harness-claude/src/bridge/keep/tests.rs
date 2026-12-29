@@ -109,7 +109,9 @@ fn a_message_goes_under_its_id_and_is_given_then_read() {
     assert!(said.contains("\"ok\":true"), "{said}");
     let fate = |keeper: &Keeper| keeper.desk.host.deliveries.back().cloned().unwrap().1;
     assert_eq!(fate(&keeper), Delivery::Waiting);
+    assert!(keeper.desk.snapshot().goes_on, "it begins at any moment");
     lifecycle(&mut keeper, "started");
+    assert!(!keeper.desk.snapshot().goes_on);
     assert_eq!(fate(&keeper), Delivery::Read);
     // Claude may say `queued` again of one it began.
     lifecycle(&mut keeper, "queued");

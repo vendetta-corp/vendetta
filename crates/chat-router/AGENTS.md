@@ -7,7 +7,6 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 - `src/transport.rs`: platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
 - `src/router.rs`: owner input runs `src/input.rs`'s stages in order, guards before submission; areas are `#[path]` files beside it.
 - `src/effects.rs`: when saves reach disk; read it before adding an effect.
-- `src/router/harness.rs`: scripted worker and fake transport, also for plugins' tests.
 
 ## Behavior to preserve
 
@@ -16,7 +15,7 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 - The router beats its 90 s watch before each bounded step; none blocks past 60 s; long work (transcription, read-aloud) runs on its own threads.
 - Route every provider by exact identity.
 - Preserve topic IDs, cursors, owner pinning, private metadata, uncertain-delivery checkpoints, existing bindings, and process-only provider promotion. Never merge distinct conversations by project/title.
-- A load repairs or drops each inconsistent topic, logged; never reject the whole state. A state that can't load alerts the owner.
+- A state that can't load alerts the owner.
 - Create OMP/Codex/Claude topics only once a conversation ID is known: no orphan or duplicate topics.
 - Private-chat topic archive/resume is local routing state: never call Telegram's supergroup-only close/reopen.
 - Telegram topic names lead with a status symbol from observed state, not terminal titles; completion changes it with no extra message. Discord channel names never change after creation.
@@ -38,8 +37,6 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 - Deletion is authorized only by: an owner-confirmed /delete in its bound topic; a local Vendetta confirmation listing affected conversations and topics; `delete_agent` (an app's confirmed Delete, or a manager's of its own member, never a kept agent or one working, asking, or awaiting approval: one SIGTERM once idle, confirmed exit, then the same path); enabled `[auto_delete]` for exited conversations' history, chats, topics, and channels (never ends a process, touches a file, or authorizes anything else); removing a sandbox project, whose plan lists its conversations, once the sandbox is gone; another worker's word that it deleted the conversation, or the coordinator's that the owner removed that worker (`list_history`'s `deleted`).
 - Without asking, the router also deletes a chat of a conversation proven never saved, once its process shows another that has a chat, and the stale one of two chats of one conversation: the listed one stays, else the one written to last. A chat with a reply or waiting input is never dropped as unsaved.
 - Telegram /delete's Yes/No binds to the exact owner, destination, conversation, and process; resolved controls are disabled; a stale one never touches a replacement agent. Pin the process with pidfd and revalidate before its one SIGTERM. Keep unrelated processes, shells, and conversation files (direct-exec panes may end).
-- An agent signaled by /stop or /delete that is slow to exit (`src/late_exit.rs`): messages sent to its chat wait, and only the proven exit of that exact process ends the pause, finishes the deletion, or sends what waited, to that conversation alone. A conversation running again is never deleted.
-- What waits for an agent whose process ends (`src/waiting.rs`): `process_gone`'s `ended` says how. A Stop from any chat, app or the chooser drops it, a voice note still transcribed included, and says so; a restart carries it to the new process, or, when that did not resume the conversation (`unresumed`), restores it; any other exit is said, and sends nothing on by itself. What is sent after a Stop restores the conversation once the process has exited; a process that outlives a Stop by 15 minutes runs on, gets what waited, and a new /stop signals it again.
 - /stop ends only the exact agent process, keeping conversation and topic. Exit, crash, or /stop leaves it restorable.
 - Never infer termination or deletion authority from Telegram errors, native topic deletion, or a process disappearing.
 - Keep tombstones and uncertain shutdown/delete intents across restarts; never recreate deleted topics or replay uncertain operations. A deleted conversation resumed by a new process (old one confirmed exited) gets a new topic in its binding's place.

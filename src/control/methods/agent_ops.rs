@@ -796,6 +796,7 @@ impl Control {
         match vendetta_agents::agents::interactive::inspect(&inspected, start) {
             Ok(Some(inspection))
                 if inspection.question.is_some()
+                    || inspection.goes_on
                     || (vendetta_agents::agents::harness::capabilities(
                         inspected.provider.as_str(),
                     )
@@ -814,6 +815,10 @@ impl Control {
             }
             Err(_) if !stale => return Ok(rejected()),
             _ => {}
+        }
+        // Its keeper alone tells what else goes on.
+        if stale && inspected.headless {
+            return Ok(rejected());
         }
         // Refresh after native IPC and transcript/profile I/O, then check the
         // revision one final time immediately before the exact pidfd signal.
@@ -835,7 +840,7 @@ impl Control {
         let unfit = |pane: &Pane| {
             pane.managed_project.is_none() || self.composer_empty(&agent, pane, stale).is_err()
         };
-        if pane.as_ref().map_or(!agent.headless, unfit)
+        if pane.as_ref().map_or(!agent.headless || stale, unfit)
             || !matches!(state, State::Idle | State::Input)
             || question
             || self

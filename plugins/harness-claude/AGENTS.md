@@ -15,8 +15,6 @@ The owner's rules: change only when asked; add new ones here.
   verified direct child of the exact native root process.
 - Root rendering never overwrites active turns or tools; stale state never grants input or
   shutdown. Acknowledgments need native effects, not helper dispatch.
-- A helper restart or stale Mod is never activity: an unknown record keeps the last state's
-  time, and the session's work the Mod last named.
 - Claude keeps a running Mod until its turn ends: the helper reads a Mod one release older or
   newer, ignoring unknown fields. A reloaded Mod's helper ends the one before it.
 - A Mod that lost the loop's state asks Claude (`askState`): only idle takes prompts.
@@ -27,11 +25,9 @@ The owner's rules: change only when asked; add new ones here.
   unread at its event; its two timers re-arm each other; one whose native call never settles
   is left behind. They slow down (`pace`) while the session is `quiet`, to a beat that only looks after what no
   event told of; what ends that calls `stir`, what may leave something untold `rouse`.
-- The Mod opens the helper (`$.process.open`) and talks over its input and output, one JSON
-  object a line (`src/bridge/pipe.rs`): whole events out, a numbered one answered under its
-  number; one without a number asks for no answer, and an unknown event is passed over. Never
-  `$.http.fetch`, which makes Claude read a file of every open session: it is there only for a
-  helper of the release before, as the control socket is for such a Mod.
+- The Mod talks to the helper over its pipes (`src/bridge/pipe.rs`), never `$.http.fetch` (which
+  makes Claude read a file of every open session; kept only for a helper of the release before,
+  as the control socket is for such a Mod).
 - Tell only what changed, and wait for commands on the one poll the helper leaves open (`HOLD`).
   That one never carries a command, only has the Mod ask for it: a Claude that hangs must not take
   one. While none is open, each heartbeat tells the state.
@@ -59,17 +55,14 @@ The owner's rules: change only when asked; add new ones here.
   owner hears it finished only then, managers at once (naming what runs) and not again. It
   still takes prompts. The helper adds background shells the Mod does not name.
   `vendetta_harness::status` alone judges it.
-- Servers do not count: a background shell whose command, or a process at most three levels
-  below, holds a listening TCP socket for 5 s (`vendetta_harness::serving`), never by command
-  text. Never exempt another kind without asking the owner.
+- Background servers do not count (`vendetta_harness::serving`), never by command text. Never
+  exempt another kind without asking the owner.
 - Subagents' calls join its tool calls as a shown line only; Claude's own forks never count;
   `subagents` are display only, never the session's state.
 - `/model` prints no effort, and Claude may change it with the model: a level chosen in the session
   stays, else the new model's saved level or default counts. Between a switch and its reply the
   effort is the one Claude's header names (the Mod's `Welcome` hook), else the catalog's default;
   never the earlier model's. `CLAUDE_CODE_EFFORT_LEVEL=auto` or a per-model cap leaves it unknown.
-- `choice_ms` moves when that header names another model or effort, once the transcript records
-  the switch or soon after without it: clients read `agent_info` on it, once.
 - Cost and account limits come only from the Mod's reading of Claude's status line.
 - StopFailure `rate_limit` reads limited, and `authentication_failed` or a /login request
   `auth_failed`, until the next turn; neither is continued. `login_renewed` compares the
@@ -147,15 +140,13 @@ plan or other dialog, or close a panel.
 
 ## Without a terminal
 
-`src/bridge/keep/`: `vendetta-harness-claude keep` starts `claude -p`; the Mod stays out.
+`src/bridge/keep/`: `… keep` starts `claude -p`, without the Mod.
 
-- Claude holds both its pipes, so it outlives its keeper. Half a line written to it ends it.
-- Refuse what it can't do with a sentence; decline what Claude asks that nobody can answer.
+- Claude holds its pipes and outlives its keeper. Half a line written ends it.
+- Refuse what it can't do in a sentence; decline what nobody can answer.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
 - Never start a Claude on a conversation another one has.
-- `Stop` (links) and `PostToolUse` (`vendetta.toml`) hooks are registered in `initialize` and
-  answered over the pipe; `appendSystemPrompt` carries `OWNER_NOTE` and workflows at start, and
-  a changed workflow or role goes once ahead of its next prompt.
+- Claude's `later` is for order behind a command only.
 
 ## Validation
 

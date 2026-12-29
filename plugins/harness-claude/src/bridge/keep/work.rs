@@ -19,14 +19,18 @@ impl Work {
         Value::Null
     }
     pub(super) fn restore(&mut self, _desk: &mut Desk, _noted: &Value) {}
-    pub(super) fn rejoined(&mut self, desk: &mut Desk, claude: &Value) {
+    pub(super) fn rejoined(&mut self, _desk: &mut Desk, claude: &Value) {
         let work = &claude["work_in_flight"];
         self.tasks = work["background_tasks"].as_u64() > Some(0);
         self.wakes = work["session_crons"].as_u64() > Some(0);
-        desk.snapshot().goes_on = self.tasks || self.wakes;
     }
 
-    pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) {
+    /// Whether something runs on, or wakes it.
+    pub(super) fn goes_on(&self) -> bool {
+        self.tasks || self.wakes
+    }
+
+    pub(super) fn heard(&mut self, _desk: &mut Desk, line: &Value) {
         if line["subtype"] == "background_tasks_changed" {
             self.tasks = line["tasks"]
                 .as_array()
@@ -42,6 +46,5 @@ impl Work {
                         Some("ScheduleWakeup" | "CronCreate")
                     )
                 });
-        desk.snapshot().goes_on = self.tasks || self.wakes;
     }
 }
