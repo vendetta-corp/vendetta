@@ -143,7 +143,7 @@ pub(super) fn restart_agent(
                 headless,
             }) {
                 Ok(reply) => reply,
-                Err(error) if !vendetta_protocol_rt::uncertain(&error) => {
+                Err(error) if !vendetta_protocol_rt::may_have_run(&error) => {
                     return Ok(Restarted::Failed(restart_rpc_refusal(
                         &name, &target, &error,
                     )));
