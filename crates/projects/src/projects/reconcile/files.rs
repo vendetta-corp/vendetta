@@ -108,21 +108,15 @@ impl Reconciler {
             }
         };
         let mut own: HashMap<String, Vec<String>> = HashMap::new();
-        let mut team_headless: HashMap<String, bool> = HashMap::new();
         for (folder, seen) in &self.files {
             let Some(applied) = seen.applied.as_ref().filter(|_| trust.trusts(folder)) else {
                 continue;
             };
-            let id = file::project_key(folder);
-            let named = id.as_deref().and_then(crate::projects::registry::name_of);
-            if let Some(headless) = applied.team_headless {
-                for project in std::iter::once(applied.project.clone()).chain(named.clone()) {
-                    team_headless.insert(project, headless);
-                }
-            }
             if applied.workflows.is_empty() {
                 continue;
             }
+            let id = file::project_key(folder);
+            let named = id.as_deref().and_then(crate::projects::registry::name_of);
             for project in std::iter::once(applied.project.clone()).chain(named) {
                 add(project, &applied.workflows);
             }
@@ -140,7 +134,6 @@ impl Reconciler {
             }
         }
         crate::workflows::resolve::set_project_files(projects);
-        crate::workflows::resolve::set_project_team_headless(team_headless);
         if !crate::projects::registry::coordinated() || !vendetta_base::link::linked() {
             return;
         }

@@ -746,6 +746,12 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      */
     func keeps(clientId: String)  -> Bool
     
+    /**
+     * The frame to send as this device begins to show the chat `topic`, or none any more, if the
+     * server takes it (`Chat::live_text_frame`).
+     */
+    func liveTextFrame(topic: String?)  -> String?
+    
     func loadChat(key: String, json: String)  -> Bool
     
     func loadMeta(json: String)  -> Bool
@@ -904,6 +910,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      * `seen_ms` (`models::turn_start`).
      */
     func turnStart(topic: String?, started: Int64?, seenMs: Int64)  -> Int64
+    
+    /**
+     * The link is gone (`Chat::unlinked`).
+     */
+    func unlinked() 
     
     /**
      * A chat's unread messages, as the badge counts them.
@@ -1325,6 +1336,18 @@ open func keeps(clientId: String) -> Bool  {
 })
 }
     
+    /**
+     * The frame to send as this device begins to show the chat `topic`, or none any more, if the
+     * server takes it (`Chat::live_text_frame`).
+     */
+open func liveTextFrame(topic: String?) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_live_text_frame(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),$0
+    )
+})
+}
+    
 open func loadChat(key: String, json: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_load_chat(self.uniffiClonePointer(),
@@ -1695,6 +1718,15 @@ open func turnStart(topic: String?, started: Int64?, seenMs: Int64) -> Int64  {
         FfiConverterInt64.lower(seenMs),$0
     )
 })
+}
+    
+    /**
+     * The link is gone (`Chat::unlinked`).
+     */
+open func unlinked()  {try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_unlinked(self.uniffiClonePointer(),$0
+    )
+}
 }
     
     /**
@@ -34378,6 +34410,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_keeps() != 34019) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_live_text_frame() != 53029) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_chatengine_load_chat() != 23874) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -34469,6 +34504,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_turn_start() != 37686) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_unlinked() != 61166) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_unread() != 61715) {

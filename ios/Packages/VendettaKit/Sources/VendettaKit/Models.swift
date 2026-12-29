@@ -805,6 +805,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var row: String?
     /// Said in a chat of the message log, which never got it.
     public var unlogged = false
+    /// Its agent writes it now: nothing can be done with it yet.
+    public var writing = false
     /// What a reply to it names.
     public var replyID: String { row ?? id }
     public var isHistory: Bool { history == true }

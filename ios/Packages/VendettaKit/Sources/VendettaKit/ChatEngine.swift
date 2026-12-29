@@ -561,6 +561,7 @@ struct Pack {
         message.isBlank = bool()
         message.row = ostr()
         message.unlogged = bool()
+        message.writing = bool()
         return message
     }
 }

@@ -502,16 +502,18 @@ fn project_file_headless_parses_and_refuses_invalid_combinations() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
 
-    // [team] headless parses; [agents.ID] headless = false parses for any resumable provider.
+    // [agents.ID] headless = false parses for any resumable provider.
     let parsed = check(
         &root,
-        "[team]\nheadless = true\n[agents.worker]\nprovider = \"fixture\"\nheadless = false\n",
+        "[agents.worker]\nprovider = \"fixture\"\nheadless = false\n",
         None,
         Some("shop"),
     )
     .unwrap();
-    assert_eq!(parsed.team_headless, Some(true));
     assert_eq!(parsed.agents[0].headless, Some(false));
+
+    // [team] belongs to workflows, not vendetta.toml.
+    assert!(check(&root, "[team]\nheadless = true\n", None, Some("shop")).is_err());
 
     // A non-headless harness refuses headless = true on an agent and on a schedule.
     let err = check(

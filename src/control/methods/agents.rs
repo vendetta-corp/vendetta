@@ -433,10 +433,11 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     }
     mark_master(&mut agents, master, moved);
     place_in_teams(&mut agents);
-    let process_keys = agents
-        .iter()
-        .filter_map(|agent| agent["process_key"].as_str());
-    history::sight(process_keys, &panes, &unplaced);
+    let sighted = agents.iter().filter_map(|agent| {
+        let session = agent["session_id"].as_str().unwrap_or_default();
+        Some((agent["process_key"].as_str()?, session))
+    });
+    history::sight(sighted, &panes, &unplaced);
     mark_created(&mut agents, live_created);
     let working: std::collections::HashSet<String> = agents
         .iter()

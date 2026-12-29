@@ -20,9 +20,6 @@ workflows = ["careful-teams"] # optional: installed workflows for this project; 
 [defaults]                    # optional: what every agent takes unless it says otherwise
 idle_stop = true              # stop agents idle for 6 hours; a prompt starts them again
 
-[team]                        # optional: defaults for agents started in a team in this project
-headless = true               # start team agents headless (without a terminal) by default
-
 [agents.lead]
 name = "Lead"
 provider = "claude"           # a harness Vendetta resumes; default: [harnesses] default
@@ -143,10 +140,9 @@ again.
 - **`model`** and **`effort`** apply from its next start or resume. A member without
   them takes its manager's team choices, else its workflows' `[team]`.
 - **`headless`** (`true` or `false`) starts the declared agent headless (without a terminal)
-  or regular (in a terminal), overriding `[team]` and `[harnesses.PROVIDER] headless`.
-  Refused on managers and on harnesses that cannot run headless. `[team]` takes `headless`
-  too as the default for agents started in a team in this project, under any workflow
-  scoped to the project and over `[harnesses.PROVIDER] headless`.
+  or regular (in a terminal), overriding its workflows' `[team]` and `[harnesses.PROVIDER] headless`.
+  Refused on managers and on harnesses that cannot run headless. A changed `headless`
+  counts from the agent's next fresh start.
 - **`provider`** or **`cwd`** changed, or the agent removed from the file: the
   running conversation is left running as an ordinary agent, marked superseded, and
   a changed agent starts fresh.

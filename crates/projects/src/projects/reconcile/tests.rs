@@ -493,12 +493,34 @@ fn a_start_elsewhere_is_claimed_only_once_its_history_was_read() {
     assert_eq!(bindings::store().unwrap().agents[0].failed, None);
 }
 
+/// Its worker left the fleet and joined again: until the fleet names it, the agent waits there.
+#[test]
+fn a_conversation_another_worker_has_is_never_resumed_here() {
+    let mut declared = bound("/a/shop", Some("s1"));
+    let inner = vendetta_protocol::conversation_key("boot", "omp", 7, "11", "s1");
+    declared.conversation_key = vendetta_protocol::worker_key("ffeeddccbbaa9988", &inner);
+    let placed = |place: &str| {
+        Some(bindings::Placed {
+            place: place.into(),
+            root: "/b/shop".into(),
+            ..Default::default()
+        })
+    };
+    declared.place = placed("b");
+    let reconciler = Reconciler::new(PathBuf::new(), Arc::new(|_, _| {}), None);
+    assert!(reconciler.fleet.is_empty());
+    assert_eq!(reconciler.away(&declared), Some(("b".into(), false)));
+    // This worker's own runs here.
+    declared.conversation_key = Some(inner);
+    declared.place = placed("host");
+    assert_eq!(reconciler.away(&declared), None);
+}
+
 fn checked_one(folder: &str, id: &str, provider: &str) -> Checked {
     Checked {
         folder: folder.into(),
         project: "shop".into(),
         note: None,
-        team_headless: None,
         agents: vec![file::Agent {
             id: id.into(),
             name: None,

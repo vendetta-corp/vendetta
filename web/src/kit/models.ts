@@ -415,6 +415,8 @@ export interface Message {
   row?: string;
   /** Said in a chat of the message log, which never got it. */
   unlogged?: boolean;
+  /** Its agent writes it now: nothing can be done with it yet. */
+  writing?: boolean;
   /** Web links in the text. */
   links?: string[];
   /** The server's revision of the message, which `progress` events build on. */

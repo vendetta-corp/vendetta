@@ -357,6 +357,43 @@ pub struct Presence {
     pub topic: Option<String>,
 }
 
+/// `live_text`: the chat whose reply this connection shows as it is written, from its beginning
+/// again; without one, none any more. Only to a server with `features.live_text`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct LiveText {
+    #[serde(default)]
+    pub topic: Option<String>,
+}
+
+/// `reply_text`: what is new of the reply the chat's agent writes, to the connections that asked for
+/// it alone. Never replayed, and kept nowhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReplyText {
+    pub topic: String,
+    /// What is held of a reply being written goes first, but the blocks with a `source`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset: bool,
+    /// In the order they were written.
+    #[serde(default)]
+    pub blocks: Vec<TextBlock>,
+}
+
+/// A block of that reply, and what is new of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TextBlock {
+    pub block: String,
+    /// Where `text` goes, in UTF-8 bytes of the block so far, in place of what is held past it. A
+    /// block not held is passed over unless this is 0.
+    pub at: u32,
+    pub text: String,
+    /// The block is whole, and is the row of this `source`: it goes as that is held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// It is no part of the reply after all, also after its `source`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
 /// `push_token`: the device's APNs token.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PushToken {

@@ -1557,6 +1557,12 @@ impl State {
         self.release_list();
     }
 
+    /// The conversation of the chat `topic`, and the process that runs it, as last listed.
+    pub(crate) fn runs(&self, topic: &str) -> Option<(String, Option<String>)> {
+        let key = self.conversation_keys.get(topic)?;
+        Some((key.clone(), self.processes.get(key).cloned()))
+    }
+
     /// Takes each listed conversation's process: a stopped chat another
     /// process runs is stopped no more.
     pub(crate) fn set_processes(&mut self, processes: HashMap<String, String>) {

@@ -21,21 +21,12 @@ pub(super) struct Raw {
     #[serde(default)]
     pub(super) defaults: RawDefaults,
     #[serde(default)]
-    pub(super) team: RawTeam,
-    #[serde(default)]
     pub(super) agents: BTreeMap<String, RawAgent>,
     #[serde(default)]
     pub(super) schedules: BTreeMap<String, RawSchedule>,
     /// Workflows installed in the owner's config, by name, for this project.
     #[serde(default)]
     pub(super) workflows: Vec<String>,
-}
-
-/// What agents started in a team in this project run with, unless named.
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct RawTeam {
-    pub(super) headless: Option<bool>,
 }
 
 /// What each agent takes unless it says otherwise.
@@ -96,8 +87,6 @@ pub(in crate::projects) struct Checked {
     pub(in crate::projects) project: String,
     /// What the owner should know of how it reads, such as an ignored `project`.
     pub(in crate::projects) note: Option<String>,
-    /// `[team] headless`: what agents started in a team in this project default to.
-    pub(in crate::projects) team_headless: Option<bool>,
     /// Managers before their members.
     pub(in crate::projects) agents: Vec<Agent>,
     pub(in crate::projects) schedules: Vec<vendetta_scheduler::Schedule>,
@@ -631,7 +620,6 @@ pub(super) fn check_raw(
         folder: folder_text.to_owned(),
         project,
         note,
-        team_headless: raw.team.headless,
         agents,
         schedules,
         workflows,
