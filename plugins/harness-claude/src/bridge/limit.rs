@@ -148,6 +148,7 @@ mod tests {
                 })
                 .collect(),
             cost_usd: None,
+            context: None,
         }
     }
     fn at(text: &str) -> i64 {

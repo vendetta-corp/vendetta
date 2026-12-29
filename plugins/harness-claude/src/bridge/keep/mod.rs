@@ -192,6 +192,8 @@ impl Keeper {
                     self.turns.opened(response);
                     if std::mem::take(&mut self.joining) {
                         self.rejoin(line);
+                    } else {
+                        self.work.opened(desk, response);
                     }
                 }
                 Err(why) => self.unfit = Some(why),
@@ -245,6 +247,7 @@ impl Keeper {
     /// The state the record tells, from what the parts know.
     fn settle(&mut self) {
         let desk = &mut self.desk;
+        self.work.settle(desk);
         let (running, open) = (desk.running, self.opening.is_some());
         let snapshot = desk.snapshot();
         snapshot.state = if !snapshot.approvals.is_empty() {
@@ -475,7 +478,9 @@ fn keep(
             if !vendetta_protocol_rt::process::suspended(root) {
                 keeper.desk.host.healthy = Some(Instant::now());
             }
-            keeper.desk.host.judge_servers(Instant::now());
+            if keeper.desk.host.judge_servers(Instant::now()) {
+                keeper.settle();
+            }
             let rests = held.pipes.rests() && keeper.desk.rests() && keeper.opening.is_none();
             if held.told && rests && executable.replaced() {
                 // The worker starts the next one; what was last told stands meanwhile.

@@ -538,3 +538,473 @@ fn the_next_keeper_knows_what_became_of_a_message() {
     let (said, sent) = fate(&mut keeper);
     assert!(said.unwrap().contains("read") && sent == 0);
 }
+
+#[test]
+fn background_tasks_and_servers_set_background_and_goes_on() {
+    let (mut keeper, folder) = keeper();
+    // Recorded line from t6.jsonl, plus an ambient entry which must be ignored.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bbtxauqeg","run_id":"0my81fotq-761346ce","task_type":"local_bash","description":"x","start_time":1798508350574},{"task_id":"amb1","task_type":"local_bash","description":"housekeeping","ambient":true}],"uuid":"2b0c8dd8-2cbb-4054-a0a4-97058b14dc59","session_id":"10b59270-44a8-4c5d-a5a0-d1cd1909caa8"}"#,
+    );
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert_eq!(snap.background.len(), 1);
+    assert_eq!(snap.background[0].id, "bbtxauqeg");
+    assert_eq!(
+        snap.background[0].kind,
+        vendetta_harness::status::BackgroundKind::Shell
+    );
+    assert!(snap.goes_on);
+
+    // Written record shows the agent working on background work while idle.
+    keeper.desk.host.healthy = Some(Instant::now());
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    let shown = record.hook.background_shown();
+    assert_eq!(shown.state, State::Running);
+    assert_eq!(shown.background_jobs(), 1);
+
+    // Once judged a steady server (listening for 5 s), it no longer keeps the agent working.
+    let start = Instant::now();
+    let judge = keeper
+        .desk
+        .host
+        .serving
+        .entry("bbtxauqeg".into())
+        .or_default();
+    let listeners = HashSet::from([8080]);
+    judge.read(&listeners, start);
+    judge.read(&listeners, start + Duration::from_secs(6));
+    assert!(judge.serving());
+    keeper.settle();
+    assert!(!keeper.desk.host.snapshot.as_ref().unwrap().goes_on);
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    let shown = record.hook.background_shown();
+    assert_eq!(shown.state, State::Idle);
+    assert_eq!(shown.background_jobs(), 0);
+    assert!(shown.background[0].serving);
+
+    // Recorded empty list clears background tasks.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#,
+    );
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert!(snap.background.is_empty());
+    assert!(!snap.goes_on);
+}
+
+#[test]
+fn subagents_track_description_kind_model_activity_tools_and_waiting() {
+    let (mut keeper, _folder) = keeper();
+    // Recorded lines from t6.jsonl: a sub-agent starts, runs Bash, reports progress, then finishes.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a103508e8d853a604","run_id":"0my81fr2b-be8806ed","task_type":"local_agent","subagent_type":"general-purpose","description":"sub","start_time":1798508353475}]}"#,
+    );
+    hears(
+        &mut keeper,
+        r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_10d6f20b62b14db4987c","type":"tool_result","content":[]}]},"parent_tool_use_id":null,"tool_use_result":{"isAsync":true,"status":"async_launched","agentId":"a103508e8d853a604","description":"sub","resolvedModel":"claude-sonnet-5-6"}}"#,
+    );
+    hears(
+        &mut keeper,
+        r#"{"type":"assistant","message":{"id":"msg_stand_in_6","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_a08313467ab64fdd98f7","name":"Bash","input":{"command":"sleep 1","description":"y"}}]},"parent_tool_use_id":"toolu_10d6f20b62b14db4987c","agent_id":"a103508e8d853a604","subagent_type":"general-purpose","task_description":"sub"}"#,
+    );
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"task_progress","task_id":"a103508e8d853a604","description":"Running y","subagent_type":"general-purpose","last_tool_name":"Bash"}"#,
+    );
+    // Sub-agent asks for permission -> Waiting.
+    hears(
+        &mut keeper,
+        r#"{"type":"control_request","request_id":"11111111-2222-3333-4444-555555555555","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"touch sub"},"tool_use_id":"toolu_sub_ask","agent_id":"a103508e8d853a604"}}"#,
+    );
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert_eq!(snap.subagents.len(), 1);
+    let sub = &snap.subagents[0];
+    assert_eq!(sub.id, "a103508e8d853a604");
+    assert_eq!(sub.description, "sub");
+    assert_eq!(sub.kind.as_deref(), Some("general-purpose"));
+    assert_eq!(sub.model.as_deref(), Some("Sonnet 5.6"));
+    assert_eq!(sub.activity.as_deref(), Some("Running y"));
+    assert_eq!(sub.status, native::SubagentStatus::Waiting);
+    assert_eq!(sub.tools.len(), 1);
+    assert_eq!(sub.tools[0].name, "Bash");
+    assert!(!sub.tools[0].done);
+    assert_eq!(snap.shown.len(), 1);
+
+    // Answering the approval returns the sub-agent to Running.
+    let approval_id = snap.approvals[0].id.clone();
+    let _ = ask(
+        &mut keeper,
+        json!({"op": "approve", "approval_id": approval_id, "allow": true}),
+    );
+    assert_eq!(
+        keeper.desk.host.snapshot.as_ref().unwrap().subagents[0].status,
+        native::SubagentStatus::Running
+    );
+
+    // Tool finishes -> done: true.
+    hears(
+        &mut keeper,
+        r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_a08313467ab64fdd98f7","type":"tool_result","content":"ok","is_error":false}]},"parent_tool_use_id":"toolu_10d6f20b62b14db4987c","agent_id":"a103508e8d853a604"}"#,
+    );
+    assert!(keeper.desk.host.snapshot.as_ref().unwrap().subagents[0].tools[0].done);
+
+    // Sub-agent finishes -> removed from subagents.
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"task_notification","task_id":"a103508e8d853a604","status":"completed"}"#,
+    );
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#,
+    );
+    assert!(
+        keeper
+            .desk
+            .host
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .subagents
+            .is_empty()
+    );
+}
+
+#[test]
+fn wakeups_come_from_stop_hook_session_crons_and_rejoin() {
+    let (mut was, _folder) = keeper();
+    // Root Stop hook_callback with one scheduled session cron (StopHookInput).
+    was.work.heard(
+        &mut was.desk,
+        &json!({
+            "type": "control_request",
+            "request_id": "hook-1",
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": "stop",
+                "input": {
+                    "hook_event_name": "Stop",
+                    "stop_hook_active": false,
+                    "session_crons": [{
+                        "id": "cron-1",
+                        "schedule": "*/5 * * * *",
+                        "recurring": false,
+                        "prompt": "SECRET_WAKEUP_PROMPT"
+                    }]
+                }
+            }
+        }),
+    );
+    was.settle();
+    assert!(was.desk.host.snapshot.as_ref().unwrap().goes_on);
+    // Work answers nothing for hook_callback (4b answers it).
+    assert!(was.desk.out.is_empty());
+    // Nothing of the prompt goes into noted().
+    let noted = was.noted().to_string();
+    assert!(!noted.contains("SECRET_WAKEUP_PROMPT"), "{noted}");
+    assert_eq!(was.noted()["work"]["wakeups"], 1);
+
+    // A subagent Stop hook (with agent_id) does not overwrite root wakeups.
+    was.work.heard(
+        &mut was.desk,
+        &json!({
+            "type": "control_request",
+            "request_id": "hook-sub",
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": "stop",
+                "input": {
+                    "hook_event_name": "Stop",
+                    "agent_id": "sub-1",
+                    "stop_hook_active": false,
+                    "session_crons": []
+                }
+            }
+        }),
+    );
+    was.settle();
+    assert!(was.desk.host.snapshot.as_ref().unwrap().goes_on);
+
+    // New keeper rejoins with work_in_flight.session_crons == 1 -> stays goes_on.
+    let folder = tempfile::tempdir().unwrap();
+    let was_of = &was.desk.host.identity;
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: was_of.pid,
+        process_start: was_of.process_start.clone(),
+        session_id: was_of.session_id.clone(),
+    };
+    let host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    let mut rejoined = Keeper::over(host, Default::default(), &was.noted()).unwrap();
+    let id = rejoined.desk.out[0]["request_id"].clone();
+    rejoined.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": id,
+            "response": {
+                "claude_code_version": "2.1.358",
+                "commands": [],
+                "session_state": "idle",
+                "work_in_flight": {"background_tasks": 0, "session_crons": 1}
+            }
+        }
+    }));
+    assert!(rejoined.desk.host.snapshot.as_ref().unwrap().goes_on);
+
+    // Next Stop hook reports empty session_crons -> wake-up is over.
+    rejoined.work.heard(
+        &mut rejoined.desk,
+        &json!({
+            "type": "control_request",
+            "request_id": "hook-2",
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": "stop",
+                "input": {
+                    "hook_event_name": "Stop",
+                    "stop_hook_active": false,
+                    "session_crons": []
+                }
+            }
+        }),
+    );
+    rejoined.settle();
+    assert!(!rejoined.desk.host.snapshot.as_ref().unwrap().goes_on);
+}
+
+#[test]
+fn context_cost_model_and_effort_refresh_on_change_not_timer() {
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: "f1bc30ff-acfd-4994-8c05-43957680a635".into(),
+    };
+    let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    host.headless = true;
+    let mut keeper = Keeper::new(host, Default::default()).unwrap();
+    let init_id = keeper.desk.out[0]["request_id"].clone();
+    keeper.desk.out.clear();
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": init_id,
+            "response": {"claude_code_version": "2.1.358", "commands": []}
+        }
+    }));
+
+    // After initialize, keeper asks get_settings, get_usage, get_context_usage once.
+    let find_req = |out: &[Value], subtype: &str| {
+        out.iter()
+            .find(|m| m["request"]["subtype"] == subtype)
+            .map(|m| m["request_id"].as_str().unwrap().to_owned())
+    };
+    let settings_id = find_req(&keeper.desk.out, "get_settings").unwrap();
+    let usage_id = find_req(&keeper.desk.out, "get_usage").unwrap();
+    let context_id = find_req(&keeper.desk.out, "get_context_usage").unwrap();
+    keeper.desk.out.clear();
+
+    // Feed recorded/documented responses (SDKControlGetUsageResponse: percentage 0-100, 4 windows).
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": context_id,
+            "response": {"totalTokens": 17994, "maxTokens": 400000, "rawMaxTokens": 400000, "percentage": 4}
+        }
+    }));
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": usage_id,
+            "response": {
+                "session": {"total_cost_usd": 0.0105},
+                "rate_limits": {
+                    "five_hour": {"utilization": 0.5, "resets_at": "2026-12-30T10:00:00Z"},
+                    "seven_day": {"utilization": 12.0, "resets_at": "2027-01-05T00:00:00Z"},
+                    "seven_day_oauth_apps": {"utilization": 50.0, "resets_at": "2027-01-05T00:00:00Z"},
+                    "extra_usage": {"is_enabled": true, "utilization": 80.0},
+                    "model_scoped": [{"display_name": "Fable", "utilization": 20.0, "resets_at": null}]
+                }
+            }
+        }
+    }));
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": settings_id,
+            "response": {"applied": {"model": "claude-sonnet-5-6", "effort": "medium"}}
+        }
+    }));
+
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    let usage = snap.usage.as_ref().unwrap();
+    assert_eq!(usage.cost_usd, Some(0.0105));
+    // 0.5% stays 0.5% (not 50%); only the four named windows are kept.
+    assert_eq!(usage.limits.len(), 2);
+    assert_eq!(usage.limits[0].kind, "five_hour");
+    assert_eq!(usage.limits[0].used_percent, 0.5);
+    assert_eq!(usage.limits[1].kind, "seven_day");
+    assert_eq!(usage.limits[1].used_percent, 12.0);
+    let ctx = usage.context.as_ref().unwrap();
+    assert_eq!((ctx.used, ctx.window), (17994, Some(400000)));
+    let running = snap.effort.as_ref().unwrap().running(None);
+    assert_eq!(running.model, "Sonnet 5.6");
+    assert_eq!(running.effort.as_deref(), Some("medium"));
+    assert!(keeper.desk.host.choice_ms.is_none());
+
+    // A result updates cost immediately and asks for fresh context & usage.
+    hears(
+        &mut keeper,
+        r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.021,"modelUsage":{"claude-sonnet-5-6":{"contextWindow":1000000}}}"#,
+    );
+    assert_eq!(
+        keeper
+            .desk
+            .host
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .usage
+            .as_ref()
+            .unwrap()
+            .cost_usd,
+        Some(0.021)
+    );
+    assert!(find_req(&keeper.desk.out, "get_context_usage").is_some());
+    assert!(find_req(&keeper.desk.out, "get_usage").is_some());
+    keeper.desk.out.clear();
+
+    // Model switch triggers get_settings and bumps choice_ms when applied model changes.
+    hears(
+        &mut keeper,
+        r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `opus (claude-opus-5-6)`</local-command-stdout>"},"parent_tool_use_id":null}"#,
+    );
+    let next_settings = find_req(&keeper.desk.out, "get_settings").unwrap();
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": next_settings,
+            "response": {"applied": {"model": "claude-opus-5-6", "effort": "high"}}
+        }
+    }));
+    let running = keeper
+        .desk
+        .host
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .effort
+        .as_ref()
+        .unwrap()
+        .running(None);
+    assert_eq!(running.model, "Opus 5.6");
+    assert_eq!(running.effort.as_deref(), Some("high"));
+    assert!(keeper.desk.host.choice_ms.is_some());
+}
+
+#[test]
+fn rate_limits_and_auth_failure_set_record_and_clear_on_next_turn() {
+    let (mut keeper, folder) = keeper();
+    let future = chrono::Utc::now() + chrono::Duration::hours(2);
+    let future_secs = future.timestamp();
+    let future_ms = future_secs * 1000;
+
+    // SDKRateLimitEvent: utilization is a fraction (0.87 -> 87%), resetsAt is unix seconds.
+    keeper.heard(&json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "allowed_warning",
+            "rateLimitType": "five_hour",
+            "resetsAt": future_secs,
+            "utilization": 0.87
+        }
+    }));
+    let limits = &keeper
+        .desk
+        .host
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .usage
+        .as_ref()
+        .unwrap()
+        .limits;
+    assert_eq!(limits[0].used_percent, 87.0);
+    assert!(keeper.desk.host.snapshot.as_ref().unwrap().limit.is_none());
+
+    // Rejected rate_limit_event sets snapshot.limit and Host::write records State::Limited + limit_resets_ms.
+    keeper.heard(&json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "rejected",
+            "rateLimitType": "five_hour",
+            "resetsAt": future_secs,
+            "utilization": 1.0
+        }
+    }));
+    keeper.desk.host.healthy = Some(Instant::now());
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    assert_eq!(record.hook.state, State::Limited);
+    assert_eq!(record.hook.limit_resets_ms, Some(future_ms));
+
+    // Starting a new turn clears the limit.
+    runs(&mut keeper, "running");
+    assert!(keeper.desk.host.snapshot.as_ref().unwrap().limit.is_none());
+
+    // SDKAPIRetryMessage with usage_limit sets limit_resets_ms too.
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "api_retry",
+        "attempt": 1,
+        "max_retries": 3,
+        "retry_delay_ms": 1000,
+        "error_status": 429,
+        "error": "rate_limit",
+        "usage_limit": {
+            "rate_limit_type": "seven_day",
+            "resets_at": future_secs
+        }
+    }));
+    runs(&mut keeper, "idle");
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    assert_eq!(record.hook.state, State::Limited);
+    assert_eq!(record.hook.limit_resets_ms, Some(future_ms));
+
+    // New turn clears it, then authentication_failed sets auth_failed.
+    runs(&mut keeper, "running");
+    hears(
+        &mut keeper,
+        r#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":3,"retry_delay_ms":1000,"error":"authentication_failed","error_status":401}"#,
+    );
+    runs(&mut keeper, "idle");
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    assert!(record.hook.auth_failed.is_some());
+
+    // Preserved across keeper restart via noted().
+    let (mut rejoined, _folder2) = next(&keeper, Default::default(), "idle", json!([]));
+    assert!(rejoined.desk.host.snapshot.as_ref().unwrap().auth_failed);
+
+    // Cleared on next turn.
+    runs(&mut rejoined, "running");
+    assert!(!rejoined.desk.host.snapshot.as_ref().unwrap().auth_failed);
+
+    // Unknown line is skipped silently.
+    hears(
+        &mut rejoined,
+        r#"{"type":"future_event","subtype":"unheard_of","payload":{"x":1}}"#,
+    );
+    assert_eq!(state(&rejoined), State::Running);
+}

@@ -106,6 +106,16 @@ pub(super) struct HeaderEffort {
     cap: Option<String>,
 }
 impl HeaderEffort {
+    pub(super) fn from_applied(model: String, level: Option<String>) -> Option<Self> {
+        let effort = Self {
+            model,
+            unknown: false,
+            level: level.filter(|level| EFFORTS.contains(&level.as_str())),
+            wanted: None,
+            cap: None,
+        };
+        effort.valid().then_some(effort)
+    }
     fn valid(&self) -> bool {
         !self.model.is_empty()
             && self.model.len() <= 128
