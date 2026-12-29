@@ -171,6 +171,17 @@ pub fn written(origin: &Origin, text: &str) -> String {
     written
 }
 
+/// What follows `/plan` in `text`, the command that begins or ends planning; none for any other text.
+pub fn plan_command(text: &str) -> Option<&str> {
+    let words = text.trim().strip_prefix("/plan")?;
+    (words.is_empty() || words.starts_with(char::is_whitespace)).then(|| words.trim())
+}
+
+/// Whether `text` ends planning, which is the owner's to do.
+pub fn ends_planning(text: &str) -> bool {
+    plan_command(text) == Some("off")
+}
+
 /// Whether `origin` may write `line`, its prompt's `first` or a later one.
 fn may_write(origin: &Origin, line: &str, first: bool) -> bool {
     match origin.kind {

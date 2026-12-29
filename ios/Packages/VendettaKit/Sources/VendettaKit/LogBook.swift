@@ -205,6 +205,14 @@ extension ChatState {
 
     /// The messages it draws that have attachments.
     public func drawnMedia(_ topic: String) -> [Message] { Pack.messages(engine.engine.drawnMedia(topic: topic)) }
+
+    /// The `live_text` frame to send as this device begins to show `topic`, or none any more; nil when the server does not take it.
+    public func liveTextFrame(_ topic: String?) -> JSON? {
+        engine.engine.liveTextFrame(topic: topic).flatMap { try? JSON.parse($0) }
+    }
+
+    /// The link is gone: what was being written is not followed any more.
+    public func unlinked() { engine.engine.unlinked() }
 }
 
 /// A stored file of the log, as an attachment's ID names it.

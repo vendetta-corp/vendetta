@@ -305,6 +305,7 @@ extension AppModel {
     func setForeground(_ value: Bool) {
         foreground = value
         sendPresence()
+        log.syncLiveText()
         presenceRenewal?.cancel()
         presenceRenewal = nil
         if value {
