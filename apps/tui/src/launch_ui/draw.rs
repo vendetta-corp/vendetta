@@ -252,7 +252,7 @@ impl Dialog {
         };
         let headless_at = inputs.iter().position(|input| *input == Input::Headless);
         let headless_note = headless_at
-            .and_then(|_| form.headless.as_ref())
+            .and(form.headless.as_ref())
             .map(|choice| choice.note.as_str());
         let field_height = fields.len() as u16 + u16::from(headless_note.is_some());
         let inner = dialog::modal(
