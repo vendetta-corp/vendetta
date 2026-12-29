@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs,
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -293,9 +293,10 @@ impl NativeRecord {
         }
         serde_json::from_slice(&fs::read(path).ok()?).ok()
     }
-    /// A known state a replaced helper left at most [`HANDOVER`] before `now_ms`.
+    /// A known state a replaced helper, or a keeper, left at most [`HANDOVER`] before `now_ms`.
     pub fn handing_over(&self, now_ms: i64) -> bool {
-        self.replaced
+        // One without a terminal goes on without its keeper, however that ended.
+        (self.replaced || self.hook.headless)
             && self.hook.state != State::Unknown
             && now_ms
                 .checked_sub(self.hook.heartbeat_ms)
@@ -388,6 +389,58 @@ pub fn kept_input(root: u32) -> Option<PathBuf> {
     let folder = fs::canonicalize(keep_directory()).ok()?;
     (input.parent() == Some(&folder) && input.extension().is_some_and(|end| end == "in"))
         .then_some(input)
+}
+
+/// What a keeper notes of its root, beside the pipes it holds it by: for the next keeper, and for
+/// the worker once both are gone. Ids and states, never anyone's words. Whoever keeps the root
+/// holds the lock of the file beside it that ends in `.lock`.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Kept {
+    pub provider: String,
+    pub pid: u32,
+    pub start: String,
+    pub session: String,
+    /// It is in a turn.
+    pub running: bool,
+    /// The messages it has and has not read, by command id.
+    pub unread: Vec<String>,
+    /// A line on its way to it may not be whole.
+    pub half: bool,
+    /// What its keeper's parts know of it.
+    #[serde(default)]
+    pub parts: serde_json::Value,
+}
+
+impl Kept {
+    /// Every one a keeper noted, by its file.
+    pub fn all() -> Vec<(PathBuf, Self)> {
+        let files = fs::read_dir(keep_directory()).into_iter().flatten();
+        files
+            .flatten()
+            .map(|file| file.path())
+            .filter(|path| path.extension().is_some_and(|kind| kind == "json"))
+            .filter_map(|path| {
+                let kept = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+                Some((path, kept))
+            })
+            .collect()
+    }
+    pub fn runs(&self) -> bool {
+        vendetta_protocol_rt::process::process_start(self.pid) == self.start
+            && !vendetta_protocol_rt::process::zombie(self.pid)
+    }
+}
+
+/// The lock of what is kept at `path`, any of its files: none while a keeper has it.
+pub fn keep_lock(path: &Path) -> Option<fs::File> {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path.with_extension("lock"))
+        .ok()?;
+    file.try_lock().is_ok().then_some(file)
 }
 
 /// Whether a keeper started `root`, which reads and writes its pipes, whatever became of the keeper

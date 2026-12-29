@@ -177,6 +177,9 @@ pub struct ChatLaunch {
     pub choice: Vec<String>,
     /// It has others too, which another computer can't take over.
     pub others: bool,
+    /// It runs without a terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headless: bool,
 }
 
 /// `home_trouble {conversation, term, why}`: the asking worker can't go on with the move for now, and

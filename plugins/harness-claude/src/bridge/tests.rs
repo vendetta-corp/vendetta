@@ -62,6 +62,7 @@ fn host() -> Host {
             cwd: "/tmp".into(),
             state: State::Idle,
             can_submit: true,
+            goes_on: false,
             keeps_ids: false,
             live: true,
             question: None,

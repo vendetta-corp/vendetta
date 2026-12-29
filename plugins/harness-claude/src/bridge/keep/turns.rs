@@ -30,7 +30,8 @@ pub(super) fn plain(uuid: &str) -> String {
 pub(super) struct Turns {
     /// The messages given to this Claude, by command id, oldest first, and what became of each.
     given: VecDeque<(String, Delivery)>,
-    /// Those of them Claude has not said it has.
+    /// Those of them Claude has not said it has: given again when they come again, as Claude runs
+    /// one it knows by its id only once.
     unsure: Vec<String>,
     /// The ids its transcript has from before this process: one given then is not given again.
     earlier: HashSet<u128>,
@@ -50,11 +51,17 @@ impl Turns {
 
     /// For the next keeper ([`super`]): the messages not read yet, and whether Claude has each.
     pub(super) fn noted(&self) -> Value {
-        self.given
-            .iter()
-            .filter(|(_, fate)| *fate == Delivery::Waiting)
-            .map(|(id, _)| json!({"id": id, "sure": !self.unsure.contains(id)}))
+        let unread = self.unread().into_iter();
+        unread
+            .map(|id| json!({"id": id, "sure": !self.unsure.contains(&id)}))
             .collect()
+    }
+
+    /// The messages given and not read.
+    pub(super) fn unread(&self) -> Vec<String> {
+        let unread = self.given.iter();
+        let unread = unread.filter(|(_, fate)| *fate == Delivery::Waiting);
+        unread.map(|(id, _)| id.clone()).collect()
     }
 
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
@@ -73,15 +80,13 @@ impl Turns {
     }
 
     pub(super) fn rejoined(&mut self, desk: &mut Desk, claude: &Value) {
-        // One Claude never said it has may not have reached it: the worker's next try gives it
-        // again, under the id Claude would know it by.
-        let unsure = std::mem::take(&mut self.unsure);
-        self.given.retain(|(id, _)| !unsure.contains(id));
-        // At rest it holds no message, so those it had are read.
+        // At rest it holds no message, so those it had are read. One it never said it has may not
+        // have reached it.
         if claude["session_state"] == "idle" {
-            let waiting = self.given.iter().filter(|(_, f)| *f == Delivery::Waiting);
-            for id in waiting.map(|(id, _)| id.clone()).collect::<Vec<_>>() {
-                self.read(desk, id);
+            for id in self.unread() {
+                if !self.unsure.contains(&id) {
+                    self.read(desk, id);
+                }
             }
         }
     }
@@ -235,7 +240,8 @@ impl Turns {
         let id = command["id"].as_str().unwrap_or_default().to_owned();
         let text = command["text"].as_str().unwrap_or_default();
         // One that comes again is told how it stands, never run.
-        if let Some(fate) = self.fate(&id).map(|fate| *fate) {
+        let known = self.fate(&id).map(|fate| *fate);
+        if let Some(fate) = known.filter(|_| !self.unsure.contains(&id)) {
             return desk.host.finish(Settlement::Accepted, Some(fate), None);
         }
         let uuid = dashed(&id);
@@ -247,7 +253,9 @@ impl Turns {
                 .finish(Settlement::Accepted, Some(Delivery::Read), None);
         }
         let text = text.trim_start();
-        if let Some(why) = self.refuses(text, desk.running) {
+        if known.is_none()
+            && let Some(why) = self.refuses(text, desk.running)
+        {
             return desk.refuse(&why);
         }
         let word = text.split_whitespace().next().unwrap_or_default();
@@ -265,8 +273,10 @@ impl Turns {
             "uuid": uuid,
         }));
         // Settled once Claude says it has it.
-        self.unsure.push(id.clone());
-        self.note(id, Delivery::Waiting);
+        if known.is_none() {
+            self.unsure.push(id.clone());
+            self.note(id, Delivery::Waiting);
+        }
     }
 
     pub(super) fn interrupt(&mut self, desk: &mut Desk) {

@@ -26,7 +26,7 @@ mod work;
 use super::host::Host;
 use super::transport::Socket;
 use super::wire::{Identity, Settlement, Snapshot};
-use super::{ID, earlier, is_claude, nonce, private_dir, prune};
+use super::{Executable, ID, earlier, is_claude, nonce, private_dir, prune};
 use anyhow::{Result, bail, ensure};
 use pipes::Pipes;
 use serde_json::{Value, json};
@@ -70,6 +70,10 @@ impl Desk {
         self.out
             .push(json!({"type": "control_response", "response": {
             "subtype": "success", "request_id": request_id, "response": response}}));
+    }
+    /// Whether nothing is on its way to Claude or the worker.
+    fn rests(&self) -> bool {
+        self.out.is_empty() && self.host.pending.is_none()
     }
     /// Tells the worker that its command was not carried out, and why in a sentence for the owner.
     fn refuse(&mut self, why: &str) {
@@ -287,6 +291,18 @@ impl Keeper {
     }
 }
 
+/// Runs as the next keeper of the Claude `pid`: nothing is told, as nobody waits for it.
+fn adopt(pid: u32) -> Result<()> {
+    let (mut held, noted) = adopt::take(pid)?;
+    let before = turns::earlier(&noted.session);
+    keep(
+        &noted.session.clone(),
+        before,
+        Some(&noted.parts),
+        &mut held,
+    )
+}
+
 /// Runs as the keeper of a new Claude: one line on stdout says it runs, `{pid, start}`; an error
 /// before that says why none does, and none runs then.
 pub(crate) fn run(arguments: &[String]) -> Result<()> {
@@ -296,6 +312,20 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
         unsafe { libc::setsid() } != -1,
         "The keeper has no session of its own"
     );
+    if let [flag, pid] = arguments
+        && flag == "--adopt"
+    {
+        // Nobody reads what it says.
+        return adopt(pid.parse()?).inspect_err(|error| {
+            let state = vendetta_protocol_rt::state_directory();
+            native::record_failure(&state, ID, &format!("Keeper of {pid}: {error:#}"));
+        });
+    }
+    if let [flag, command @ ..] = arguments
+        && flag == "--check"
+    {
+        return start::Launch::read(command)?.check();
+    }
     let launch = start::Launch::read(arguments)?;
     adopt::alone(&launch.session)?;
     let before = match launch.resumed {
@@ -310,12 +340,8 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
             return Err(error);
         }
     };
-    let mut held = Held {
-        claude,
-        pipes,
-        told: false,
-    };
-    let kept = keep(&launch, before, &mut held);
+    let mut held = Held::started(claude, pipes);
+    let kept = keep(&launch.session, before, None, &mut held);
     let ended = !held.told && !held.runs();
     // Before the error is told: with it, nothing runs.
     drop(held);
@@ -331,17 +357,42 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
 }
 
 /// A Claude and its pipes. Its end alone decides what becomes of them, however the keeper stops:
-/// one nobody was told of is ended, and one that is known goes on, with its pipes.
+/// one nobody was told of is ended, and one that is known goes on, with its pipes and what is
+/// noted of it, which the worker looks after then.
 struct Held {
-    claude: Child,
+    /// None of one another keeper started.
+    child: Option<Child>,
+    pid: u32,
+    start: String,
     pipes: Pipes,
     /// Whoever started this knows that it runs.
     told: bool,
+    /// Claude may have half a line, which the next one ends it with.
+    half: bool,
+    /// As last written.
+    noted: Vec<u8>,
 }
 
 impl Held {
+    fn started(claude: Child, pipes: Pipes) -> Self {
+        Self {
+            pid: claude.id(),
+            start: vendetta_protocol_rt::process::process_start(claude.id()),
+            child: Some(claude),
+            told: false,
+            half: false,
+            noted: Vec::new(),
+            pipes,
+        }
+    }
     fn runs(&mut self) -> bool {
-        !matches!(self.claude.try_wait(), Ok(Some(_)))
+        match &mut self.child {
+            Some(child) => !matches!(child.try_wait(), Ok(Some(_))),
+            None => {
+                vendetta_protocol_rt::process::process_start(self.pid) == self.start
+                    && !vendetta_protocol_rt::process::zombie(self.pid)
+            }
+        }
     }
 }
 
@@ -350,18 +401,25 @@ impl Drop for Held {
         if !self.told && self.runs() {
             // With what it started, such as Claude itself under a wrapper: it leads its group.
             // SAFETY: its own child, not reaped yet, so the group is still its.
-            unsafe { libc::kill(-(self.claude.id() as libc::pid_t), libc::SIGKILL) };
-            let _ = self.claude.wait();
+            unsafe { libc::kill(-(self.pid as libc::pid_t), libc::SIGKILL) };
+            let _ = self.child.as_mut().map(Child::wait);
         }
-        if !self.runs() {
+        if !self.told && !self.runs() {
             self.pipes.remove();
         }
     }
 }
 
-fn keep(launch: &start::Launch, before: HashSet<u128>, held: &mut Held) -> Result<()> {
-    let root = held.claude.id();
-    let start = vendetta_protocol_rt::process::process_start(root);
+/// Keeps the Claude `held` until it ends, or a newer build of this program is to; `noted` by the
+/// keeper before, if there was one.
+fn keep(
+    session: &str,
+    before: HashSet<u128>,
+    noted: Option<&Value>,
+    held: &mut Held,
+) -> Result<()> {
+    let (root, start) = (held.pid, held.start.clone());
+    let executable = Executable::current()?;
     let becomes = Instant::now() + BECOMES;
     while native::verify_root(root, &start, is_claude).is_err() {
         ensure!(held.runs(), "Claude ended as it started");
@@ -392,12 +450,15 @@ fn keep(launch: &start::Launch, before: HashSet<u128>, held: &mut Held) -> Resul
         provider: ID.to_string(),
         pid: root,
         process_start: start.clone(),
-        session_id: launch.session.clone(),
+        session_id: session.to_owned(),
     };
     let mut host = Host::new(identity, record, &prior)?;
     host.headless = true;
-    prune(&prior);
-    let mut keeper = Keeper::new(host, before)?;
+    let mut keeper = match noted {
+        Some(noted) => Keeper::over(host, before, noted)?,
+        None => Keeper::new(host, before)?,
+    };
+    let mut prior = Some(prior);
     let first_answer = Instant::now() + FIRST_ANSWER;
     let mut tick = Instant::now();
     loop {
@@ -406,6 +467,7 @@ fn keep(launch: &start::Launch, before: HashSet<u128>, held: &mut Held) -> Resul
             keeper.heard(&line);
         }
         if ended {
+            held.note(&keeper)?;
             keeper.desk.host.invalidate();
             let _ = keeper.desk.host.persist();
             ensure!(held.told, "Claude ended as it started");
@@ -422,11 +484,26 @@ fn keep(launch: &start::Launch, before: HashSet<u128>, held: &mut Held) -> Resul
                 keeper.desk.host.healthy = Some(Instant::now());
             }
             keeper.desk.host.judge_servers(Instant::now());
+            let rests = held.pipes.rests() && keeper.desk.rests() && keeper.opening.is_none();
+            if held.told && rests && executable.replaced() {
+                // The worker starts the next one; what was last told stands meanwhile.
+                held.note(&keeper)?;
+                return keeper.desk.host.write(true);
+            }
         }
-        keeper.desk.host.persist()?;
+        // What the keeper before told stands until Claude answered this one.
+        if !keeper.joining || Instant::now() >= first_answer {
+            keeper.desk.host.persist()?;
+            if let Some(prior) = prior.take() {
+                prune(&prior);
+            }
+        }
         for line in keeper.desk.out.drain(..) {
             held.pipes.say(&line)?;
         }
+        // Noted before Claude gets it. One it answered had no half line.
+        held.half = held.pipes.may_break() || held.half && keeper.opening.is_some();
+        held.note(&keeper)?;
         held.pipes.flush()?;
         if !held.told && (keeper.opening.is_none() || Instant::now() >= first_answer) {
             let mut starter = std::io::stdout();

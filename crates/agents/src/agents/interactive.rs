@@ -59,6 +59,9 @@ pub struct Inspection {
     /// The bridge knows a message that comes again by its id, and never runs it twice.
     #[serde(default)]
     pub keeps_ids: bool,
+    /// Something its session started runs on or wakes it, though its turn ended.
+    #[serde(default)]
+    pub goes_on: bool,
     /// A bridge without a Mod takes a message's id and names the record it became: one that runs on
     /// from before takes none, and would refuse the message for it.
     #[serde(default)]
@@ -133,6 +136,8 @@ struct Response {
     can_submit: Option<bool>,
     #[serde(default)]
     keeps_ids: bool,
+    #[serde(default)]
+    goes_on: bool,
     #[serde(default)]
     takes_ids: bool,
     #[serde(default)]
@@ -1004,6 +1009,7 @@ impl Client {
             images_supported: response.images_supported,
             can_submit: response.can_submit,
             keeps_ids: response.keeps_ids,
+            goes_on: response.goes_on,
             takes_ids: response.takes_ids,
             text_supported: response.text_supported,
             choice_supported: response.choice_supported,

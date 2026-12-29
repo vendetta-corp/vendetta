@@ -15,11 +15,14 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+use vendetta_harness::native::keep_lock;
 
 /// The longest line read, pictures in a tool's result included; a longer one is passed over.
 const LINE_LIMIT: usize = 64 * 1024 * 1024;
 /// The most read at once, so that a flood keeps no command and no heartbeat waiting.
 const READ_LIMIT: usize = 1024 * 1024;
+/// What a pipe takes whole or not at all, on every system.
+const WHOLE: usize = 512;
 
 pub(super) struct Pipes {
     paths: [PathBuf; 2],
@@ -31,6 +34,8 @@ pub(super) struct Pipes {
     skipping: bool,
     /// What Claude has not taken yet: the rest of a line, and whole ones after it.
     unsent: Vec<u8>,
+    /// While this is held, no other keeper has them.
+    _lock: File,
 }
 
 fn both_ways(path: &Path) -> std::io::Result<File> {
@@ -51,11 +56,22 @@ impl Pipes {
     pub(super) fn make(folder: &Path, nonce: &str) -> Result<Self> {
         private_dir(folder)?;
         let paths = ["in", "out"].map(|end| folder.join(format!("{nonce}.{end}")));
+        let lock = keep_lock(&paths[0]).context("The keeper has no lock")?;
         for path in &paths {
             make(path)?;
         }
         // A pipe opens without waiting only once its other end is.
         let _open = (both_ways(&paths[0])?, both_ways(&paths[1])?);
+        Self::open(paths, lock)
+    }
+
+    /// Those of the Claude that reads `input`, which holds both, when they have no keeper.
+    pub(super) fn of(input: &Path) -> Result<Self> {
+        let lock = keep_lock(input).context("It has a keeper")?;
+        Self::open(["in", "out"].map(|end| input.with_extension(end)), lock)
+    }
+
+    fn open(paths: [PathBuf; 2], lock: File) -> Result<Self> {
         Ok(Self {
             input: OpenOptions::new()
                 .write(true)
@@ -69,7 +85,23 @@ impl Pipes {
             line: Vec::new(),
             skipping: false,
             unsent: Vec::new(),
+            _lock: lock,
         })
+    }
+
+    /// Where its keeper notes what it knows.
+    pub(super) fn notes(&self) -> PathBuf {
+        self.paths[0].with_extension("json")
+    }
+
+    /// Whether a keeper that ends now may leave half a line to Claude.
+    pub(super) fn may_break(&self) -> bool {
+        self.unsent.len() > WHOLE
+    }
+
+    /// Whether nothing is half read or half written, so that another keeper can go on.
+    pub(super) fn rests(&self) -> bool {
+        self.unsent.is_empty() && self.line.is_empty() && !self.skipping
     }
 
     /// Claude's own ends: its input, and its output.
@@ -158,8 +190,8 @@ impl Pipes {
     }
 
     pub(super) fn remove(&self) {
-        for path in &self.paths {
-            let _ = std::fs::remove_file(path);
+        for end in ["in", "out", "json", "lock"] {
+            let _ = std::fs::remove_file(self.paths[0].with_extension(end));
         }
     }
 }

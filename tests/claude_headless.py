@@ -14,11 +14,16 @@ Linux, a process group elsewhere) that ends with everything in it, as an update 
 - No second Claude starts on the conversation.
 - Restarted, or stopped and resumed, nothing of the old one runs on, and the new one has no
   terminal either and knows the conversation.
-- Its keeper killed, Claude goes on; a message waits until a forced restart, and is given once.
-- With its keeper and its record gone it is still listed, and Stop ends it.
+- Its keeper killed with a turn, a message or a prompt open, or replaced by a new build, it goes on
+  with another, and the chat says nothing.
+- Ended by half a line, or killed in its turn, the chat says so, and what waited is given once.
+- It changes to a terminal and back in one conversation, while idle.
+- Opened by hand, no second one starts on it.
+- Idle it can be ended, unless something runs in the background, and a message starts it again.
 
 Run after the itest build: python3 tests/claude_headless.py"""
 import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -28,18 +33,20 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures import anthropic_model, build, git_env, tmux_end  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = build.BIN / 'vendetta'
-HARNESS = BINARY.with_name('vendetta-harness-claude')
+PROGRAMS = ('vendetta', 'vendetta-harness-claude', 'vendetta-terminal-tmux')
 KEY = 'sk-ant-api03-' + 'x' * 80
 CALLS = {word: {'command': f'echo {word} >> owned-runs.txt', 'description': 'Owned fixture file'}
-         for word in ('DECLINE', 'APPROVE', 'ACROSS')}
+         for word in ('DECLINE', 'APPROVE', 'ACROSS', 'KILLED')}
+CALLS['BACKGROUND'] = {'command': 'sleep 6', 'description': 'Owned background', 'run_in_background': True}
 HOLD = threading.Event()
+ASKED = []
 
 # The worker as a service: what ends it ends all that is in it.
 SERVICE = r'''#!{python}
@@ -87,23 +94,22 @@ def reply(text, request):
             for turn in request['messages'] if turn['role'] == 'user'
             for block in ([turn['content']] if isinstance(turn['content'], str) else turn['content'])]
     words = [(at, word) for at, block in enumerate(said)
-             for word in ('FIRST', 'HOLD', 'AGAIN', 'LAST', 'LATER', *CALLS) if f'WORD {word}' in block]
+             for word in ('FIRST', 'HOLD', 'HELD', 'LATER', 'QUEUED', 'AFTER', 'REGULAR', 'BACK', 'FINAL', 'BYHAND', 'LAST', *CALLS) if f'WORD {word}' in block]
     if not words:
         return 'ok'
     at, word = words[-1]
+    ASKED.append(word)
     if word in CALLS and not any('tool_result' in block for block in said[at + 1:]):
         return anthropic_model.tool(f'toolu_owned_{word}', 'Bash', CALLS[word])
-    if word == 'HOLD':
-        return anthropic_model.held('SYNTHETIC REPLY HOLD', HOLD)
+    if word in ('HOLD', 'HELD'):
+        return anthropic_model.held(f'SYNTHETIC REPLY {word}', HOLD)
     return f'SYNTHETIC REPLY {word}'
 
 
 def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+    """Whether it runs: one that ended and waits for its parent to notice does not."""
+    said = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(said) and not said.startswith('Z')
 
 
 def main():
@@ -111,6 +117,11 @@ def main():
         print('SKIP claude is not installed')
         return
     root = Path(tempfile.mkdtemp(prefix='vh-')).resolve()
+    # Its own copies: one is replaced, as a deploy does.
+    (root / 'bin').mkdir()
+    for name in PROGRAMS:
+        shutil.copy2(build.BIN / name, root / 'bin' / name)
+    BINARY, HARNESS = (root / 'bin' / name for name in PROGRAMS[:2])
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     systemd = subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True).returncode == 0 \
@@ -134,7 +145,7 @@ def main():
             service.chmod(0o755)
             (root / 'run').mkdir(mode=0o700)
             env = {key: value for key, value in os.environ.items()
-                   if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'VENDETTA_AGENT'))}
+                   if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'VENDETTA_AGENT', 'VENDETTA_CHAT', 'VENDETTA_SESSION'))}
             # Never override HOME; Claude's sessions and the Mod stay in the owned config.
             env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=server.base_url,
                        XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(worker_config),
@@ -290,27 +301,176 @@ def main():
             answered('FIRST')
             print('PASS stopped, nothing of it runs; resumed, it has no terminal again', flush=True)
 
+            def notes():
+                return [note['text'] for note in rpc.call('agent_notes')['notes']]
+
+            def replaced(old, how):
+                """The Claude goes on, with another keeper than `old`."""
+                wait(lambda: not alive(old), f'The keeper stays after {how}')
+                wait(lambda: keepers(kept[0]), lambda: f'No keeper came after {how}: {now()}')
+                kept[1] = keepers(kept[0])[0]
+                assert alive(kept[0]) and kept[1] != old, (kept, old)
+
+            def keepers(pid):
+                """Who holds the lock beside its pipes, but Claude itself."""
+                [lock] = [path.with_suffix('.lock') for path in keep.glob('*.json')
+                          if json.loads(path.read_text())['pid'] == pid]
+                said = subprocess.run(['lsof', '-t', str(lock)], capture_output=True, text=True).stdout
+                return [int(one) for one in said.split() if int(one) != os.getpid()]
+
+            def held_turn(word):
+                """A turn that writes until HOLD is set."""
+                HOLD.clear()
+                ASKED.clear()
+                send(word)
+                wait(lambda: agent('running'), now)
+                wait(lambda: word in ASKED, now)
+
+            keep = owned_worker.native_records(env) / 'keep'
+            held_turn('HOLD')
             os.kill(kept[1], signal.SIGKILL)
-            wait(lambda: not alive(kept[1]), 'The keeper still runs')
+            replaced(kept[1], 'kill -9 in a turn')
             waits = rpc.call('send_message', {'id': agent()['id'], 'text': 'WORD LATER'})
-            assert waits.get('delivery') == 'waiting' and alive(kept[0]), waits
-            restarted = rpc.call('restart_agent', {'id': agent()['id'], 'force': True}, timeout=90)
-            assert restarted.get('restarted') is True and not alive(kept[0]), restarted
-            last = wait(lambda: agent('idle'), now)
-            kept[:] = [last['pid'], keeper(last['pid'])]
+            assert waits.get('submitted') is True, waits
+            os.kill(kept[1], signal.SIGKILL)
+            replaced(kept[1], 'kill -9 with a message waiting')
+            assert agent()['state'] == 'running', now()
+            HOLD.set()
             answered('LATER')
-            print('PASS it outlives its keeper; a message waits, and a forced restart gives it once', flush=True)
+            assert sum('SYNTHETIC REPLY HOLD' in row for row in said()) == 1, said()
+            print('PASS its keeper killed in a turn, twice, it goes on; a waiting message is given once', flush=True)
+
+            send('KILLED')
+            wait(lambda: agent('approval'), now)
+            os.kill(kept[1], signal.SIGKILL)
+            replaced(kept[1], 'kill -9 with a prompt open')
+            approve('KILLED', True)
+            answered('KILLED')
+            assert ran() == ['APPROVE', 'ACROSS', 'KILLED'], ran()
+            print('PASS an open prompt outlives the keeper, and is answered once', flush=True)
+
+            held_turn('HELD')
+            was = kept[1]
+            shutil.copy2(HARNESS, HARNESS.with_suffix('.new'))
+            os.replace(HARNESS.with_suffix('.new'), HARNESS)
+            replaced(was, 'a deploy')
+            HOLD.set()
+            answered('HELD')
+            assert agent()['pid'] == kept[0] and notes() == [], notes()
+            print('PASS a new build takes over in a turn, and the chat says nothing', flush=True)
 
             wait(lambda: agent('idle'), now)
-            os.kill(kept[1], signal.SIGKILL)
-            for record in owned_worker.native_records(env).glob(f'claude-native-{kept[0]}-*.json'):
-                record.unlink()
-            left = wait(lambda: agent('unknown'), now)
-            assert left['pid'] == kept[0] and left['headless'] is True, left
-            closed = rpc.call('close_agent', {'id': agent()['id']})
-            assert closed.get('terminated') is True, closed
+            [noted] = [path for path in keep.glob('*.json') if json.loads(path.read_text())['pid'] == kept[0]]
+            with open(noted.with_suffix('.lock'), 'r+') as lock:
+                # In the queue for it before the keeper goes, so that no next one is first.
+                queue = threading.Thread(target=fcntl.flock, args=(lock, fcntl.LOCK_EX), daemon=True)
+                queue.start()
+                time.sleep(0.2)
+                os.kill(kept[1], signal.SIGKILL)
+                queue.join(30)
+                assert not queue.is_alive(), 'The keeper kept the lock'
+                noted.write_text(json.dumps({**json.loads(noted.read_text()), 'half': True}))
+                pipe = os.open(noted.with_suffix('.in'), os.O_WRONLY)
+                os.write(pipe, b'{"type":"user","message":{"role":"us')
+                os.close(pipe)
+            wait(lambda: not alive(kept[0]), 'Claude outlived half a line')
+            wait(lambda: any('while a message was being handed over' in note for note in notes()), notes)
+            print('PASS ended by half a line, the chat says so', flush=True)
+
+            def resumed(state='idle'):
+                back = wait(lambda: agent(state), now)
+                wait(lambda: keepers(back['pid']), now)
+                kept[:] = [back['pid'], *keepers(back['pid'])[:1]]
+                assert back['headless'] is True and back['conversation_key'] == key, back
+
+            def send_ended(word):
+                got = subprocess.run([str(BINARY), '--config', str(worker_config), 'agent', 'send', key,
+                                      f'WORD {word}'], env=env, capture_output=True, text=True, timeout=120)
+                assert got.returncode == 0 and json.loads(got.stdout).get('submitted') is True, got
+
+            wait(lambda: agent() is None, now)
+            HOLD.clear()
+            send_ended('HOLD')
+            resumed('running')
+            waits = rpc.call('send_message', {'id': agent()['id'], 'text': 'WORD QUEUED'})
+            assert waits.get('submitted') is True, waits
+            os.kill(kept[0], signal.SIGKILL)
+            wait(lambda: any('in the middle of its turn' in note for note in notes()), notes)
+            assert notes()[-1].endswith('What waited for it goes with your next message.'), notes()
+            HOLD.set()
+            wait(lambda: agent() is None, now)
+            send_ended('AFTER')
+            resumed()
+            answered('QUEUED')
+            answered('AFTER')
+            assert len(notes()) == 2, notes()
+            print('PASS killed in its turn, the chat says so; what waited goes with the next message, once', flush=True)
+
+            wait(lambda: agent('idle'), now)
+            held_turn('HELD')
+            busy = rpc.call('restart_agent', {'id': agent()['id'], 'headless': False}, timeout=90)
+            assert busy.get('rejected') is True and busy['reason'].startswith('busy'), busy
+            HOLD.set()
+            wait(lambda: agent('idle'), now)
+            for headless in (False, True):
+                before = agent()['pid']
+                switch = subprocess.run([str(BINARY), '--config', str(worker_config), 'agent', 'restart', key,
+                                         '--headless' if headless else '--regular'],
+                                        env=env, capture_output=True, text=True, timeout=120)
+                assert switch.returncode == 0 and json.loads(switch.stdout).get('restarted') is True, switch
+                assert not alive(before), 'Both ran'
+                there = wait(lambda: agent('idle'), now)
+                assert there.get('headless', False) is headless and bool(there.get('pane')) is not headless, there
+                assert there['conversation_key'] == key and there['pid'] != before, there
+                word = 'BACK' if headless else 'REGULAR'
+                send(word)
+                answered(word)
+            resumed()
+            print('PASS idle, it changes to a terminal and back, in one conversation; busy, it refuses', flush=True)
+
+            def idle_status():
+                return rpc.call('idle_agent_status', {'id': agent()['id']})
+
+            send('BACKGROUND')
+            answered('BACKGROUND')
+            wait(lambda: agent('idle'), now)
+            assert idle_status()['eligible'] is False and 'goes on' in idle_status()['reason'], idle_status()
+            wait(lambda: idle_status()['eligible'], lambda: f'{idle_status()}\n{now()}')
+            ended = rpc.call('close_idle_agent', {'id': agent()['id'], 'activity_key': idle_status()['activity_key']})
+            assert ended.get('terminated') is True, ended
             wait(lambda: not any(map(alive, kept)), f'{kept} still run')
-            print('PASS with its keeper and its record gone it is still listed, and Stop ends it', flush=True)
+            wait(lambda: not list(keep.iterdir()), lambda: f'Left behind: {list(keep.iterdir())}')
+            send_ended('FINAL')
+            resumed()
+            answered('FINAL')
+            assert len(notes()) == 2, notes()
+            print('PASS idle it can be ended, but not while something runs in the background; a message starts it', flush=True)
+
+            os.kill(kept[1], signal.SIGSTOP)
+            closed = rpc.call('close_agent', {'id': agent()['id']}, timeout=60)
+            assert closed.get('terminated') is True, closed
+            os.kill(kept[1], signal.SIGCONT)
+            wait(lambda: not any(map(alive, kept)), f'{kept} still run')
+            assert len(notes()) == 2, notes()
+            print('PASS stopped while its keeper hangs, it ends, and the chat says nothing', flush=True)
+
+            ended = wait(lambda: next((one for one in rpc.call('list_history')['entries']
+                                       if one['conversation_key'] == key and one['exited']), None), tail)
+            tmux('new-window', '-d', '-t', 'owner:', '-n', 'by-hand', '-c', str(project), 'claude', '--resume',
+                 ended['session_id'])
+            by_hand = wait(lambda: agent('idle'), now)
+            kept[:] = [by_hand['pid']]
+            assert by_hand.get('headless', False) is False and by_hand['conversation_key'] == key, by_hand
+            listed = next(one for one in rpc.call('list_history')['entries'] if one['conversation_key'] == key)
+            started = rpc.frame('resume_agent', {'id': listed['id']})
+            assert 'already running' in json.dumps(started) and agent()['pid'] == by_hand['pid'], started
+            second = subprocess.run([str(HARNESS), 'keep', '--', 'claude', '--resume', ended['session_id']],
+                                    cwd=project, env=env, capture_output=True, text=True, timeout=30)
+            assert 'has this conversation open' in second.stdout + second.stderr, second
+            send_ended('BYHAND')
+            answered('BYHAND')
+            assert agent()['pid'] == by_hand['pid'], now()
+            print('PASS opened by hand, no second Claude starts on it, and a message goes there', flush=True)
     finally:
         HOLD.set()
         for pid in kept:

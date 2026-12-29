@@ -475,7 +475,8 @@ impl Control {
             detail: agent.detail.clone(),
             tmux_session_id: String::new(),
             tmux_session_name: String::new(),
-            managed: false,
+            // Vendetta started it, as nobody else can.
+            managed: agent.headless,
             launch_token: carried.profile,
             chat: carried.chat,
             server_key: identity.server.clone(),
