@@ -80,10 +80,10 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         #endif
     }
 
-    func show(_ row: ChatBubble.Row, actions: ChatBubble.Actions?) {
+    func show(_ row: ChatBubble.Row, actions: ChatBubble.Actions?, streaming: Bool = false) {
         self.row = row
         self.actions = actions
-        content = ChatBubble.content(row)
+        content = ChatBubble.content(row, caching: !streaming)
         holder.accessibilityIdentifier = "message-\(row.message.id)"
         placed = nil
         UIView.performWithoutAnimation { place() }

@@ -1,0 +1,157 @@
+import QuartzCore
+import UIKit
+import VendettaKit
+import XCTest
+
+@testable import Vendetta
+
+@MainActor
+final class WritingPacerTests: XCTestCase {
+    private func bubbleRow(
+        id: String = "written~b.1",
+        text: String,
+        writing: Bool = true,
+        settled: UInt32 = 0,
+        done: Bool = false
+    ) throws -> ChatBubble.Row {
+        var message = Message(id: id, topic: "t1", from: .agent, ts: 1, kind: .text, text: text, format: .markdown)
+        message.writing = writing
+        message.writingSettled = settled
+        message.writingDone = done
+        return try XCTUnwrap(ChatBubble.Row(
+            message: message, look: kitLooks([message])[id]!, day: nil, collapsed: false, active: false,
+            hidesToolCalls: false, sender: nil))
+    }
+
+    func testHistoryAndWholeRepliesShowAtOnceWithoutTimer() throws {
+        let pacer = WritingPacer()
+        pacer.reduceMotion = { false }
+        pacer.isActive = { true }
+
+        let row = try bubbleRow(id: "c.1", text: "Already whole reply.", writing: false)
+        let (paced, streaming) = pacer.sync(row)
+        XCTAssertEqual(paced.message.text, "Already whole reply.")
+        XCTAssertFalse(streaming)
+        XCTAssertFalse(pacer.isRunning)
+    }
+
+    func testOpeningMidReplyShowsSettledTextAtOnceThenPacesNewText() throws {
+        let pacer = WritingPacer()
+        pacer.reduceMotion = { false }
+        pacer.isActive = { true }
+
+        let initial = "Already written before opening."
+        let first = try bubbleRow(text: initial, writing: true, settled: UInt32(initial.utf8.count))
+        let (paced1, streaming1) = pacer.sync(first)
+        XCTAssertEqual(paced1.message.text, initial)
+        XCTAssertTrue(streaming1)
+        XCTAssertFalse(pacer.isRunning, "no timer when caught up to settled text")
+
+        let full = initial + " Now new words arrive smoothly."
+        let second = try bubbleRow(text: full, writing: true, settled: UInt32(initial.utf8.count))
+        let (paced2, _) = pacer.sync(second)
+        XCTAssertEqual(paced2.message.text, initial)
+        XCTAssertTrue(pacer.isRunning)
+
+        var t: CFTimeInterval = 1.0
+        var lengths: [Int] = []
+        for _ in 0..<40 where pacer.isRunning {
+            t += 1.0 / 60.0
+            let advanced = pacer.step(at: t)
+            if !advanced.isEmpty {
+                lengths.append(pacer.paced(second).row.message.text.utf8.count)
+            }
+        }
+        XCTAssertGreaterThan(lengths.count, 3)
+        XCTAssertLessThan(lengths.first ?? full.utf8.count, full.utf8.count)
+        XCTAssertEqual(pacer.paced(second).row.message.text, full)
+        XCTAssertFalse(pacer.isRunning, "timer stops once caught up")
+    }
+
+    func testFinishingDrainsQuicklyWithoutJumpingAndNeverSplitsGraphemes() throws {
+        let pacer = WritingPacer()
+        pacer.reduceMotion = { false }
+        pacer.isActive = { true }
+
+        let text = "Smooth emoji 👨‍👩‍👧‍👦🇧🇬👋🏽 e\u{0301} streaming reply that finishes cleanly."
+        let writingRow = try bubbleRow(text: text, writing: true, settled: 0)
+        _ = pacer.sync(writingRow)
+        _ = pacer.step(at: 1.0)
+        let partial = pacer.paced(writingRow).row.message.text
+        XCTAssertFalse(partial.isEmpty)
+        XCTAssertLessThan(partial.utf8.count, text.utf8.count)
+
+        // Log row replaces writing block under the same ID (`writing: false`).
+        let finalRow = try bubbleRow(text: text, writing: false)
+        let (pacedAfterReplace, streamingAfterReplace) = pacer.sync(finalRow)
+        XCTAssertEqual(pacedAfterReplace.message.text, partial, "must not jump when row arrives")
+        XCTAssertTrue(streamingAfterReplace)
+
+        var t: CFTimeInterval = 1.0
+        var steps = 0
+        while pacer.isRunning && steps < 30 {
+            t += 1.0 / 60.0
+            _ = pacer.step(at: t)
+            let shown = pacer.paced(finalRow).row.message.text
+            XCTAssertTrue(text.hasPrefix(shown), "never split a grapheme or scalar")
+            steps += 1
+        }
+        XCTAssertEqual(pacer.paced(finalRow).row.message.text, text)
+        XCTAssertGreaterThanOrEqual(steps, 2)
+        XCTAssertLessThanOrEqual(steps, 18)
+        XCTAssertFalse(pacer.isRunning)
+    }
+
+    func testReduceMotionAndBackgroundBehavior() throws {
+        var reduced = true
+        var active = true
+        let pacer = WritingPacer()
+        pacer.reduceMotion = { reduced }
+        pacer.isActive = { active }
+
+        let row = try bubbleRow(text: "Instant under reduce motion.", writing: true, settled: 0)
+        let (paced, _) = pacer.sync(row)
+        XCTAssertEqual(paced.message.text, "Instant under reduce motion.")
+        XCTAssertFalse(pacer.isRunning)
+
+        // Turn off reduce motion and stream a new block, then background and return.
+        reduced = false
+        let row2 = try bubbleRow(id: "written~b.2", text: "Streaming when user backgrounds the app.", writing: true, settled: 0)
+        _ = pacer.sync(row2)
+        XCTAssertTrue(pacer.isRunning)
+        _ = pacer.step(at: 1.0)
+        XCTAssertLessThan(pacer.paced(row2).row.message.text.utf8.count, row2.message.text.utf8.count)
+
+        active = false
+        pacer.pauseForBackground()
+        XCTAssertFalse(pacer.isRunning, "no timer while backgrounded")
+
+        var notified: [String] = []
+        pacer.onTick = { notified = $0 }
+        active = true
+        pacer.snapAllAndNotify()
+        XCTAssertEqual(notified, ["written~b.2"])
+        XCTAssertEqual(pacer.paced(row2).row.message.text, row2.message.text)
+        XCTAssertFalse(pacer.isRunning)
+    }
+
+    func testTwentyThousandCharRichMarkdownFitsInAFrame() throws {
+        let rich = try String(contentsOf: TestFiles.url("markdown/rich.md"), encoding: .utf8)
+        let big = String((rich + "\n\n" + rich).prefix(20_000))
+        let row = try bubbleRow(id: "written~big", text: big, writing: true, settled: 0)
+        // Warm once, then measure 5 streaming updates near 20,000 chars (uncached).
+        _ = ChatBubble.height(row, width: 390, caching: false)
+        var times: [Double] = []
+        for i in 0..<5 {
+            let cut = String(big.prefix(19_900 + i * 20))
+            let r = try bubbleRow(id: "written~big", text: cut, writing: true, settled: 0)
+            let start = DispatchTime.now().uptimeNanoseconds
+            _ = ChatBubble.height(r, width: 390, caching: false)
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+            times.append(ms)
+        }
+        let median = times.sorted()[times.count / 2]
+        print("IOS_MARKDOWN_20K_MS", String(format: "%.2f", median), "all:", times.map { String(format: "%.2f", $0) })
+        XCTAssertLessThan(median, 16.0, "20,000-char rich Markdown streaming update must fit within a 60 Hz frame")
+    }
+}

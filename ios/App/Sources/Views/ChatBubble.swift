@@ -89,6 +89,15 @@ enum ChatBubble {
         var plan: Bool { message.format == .progressCard }
         /// Its thinking, on three lines until opened, under thinking's violet mark.
         var thinking: Bool { message.isThinking == true && message.origin == nil }
+
+        /// A copy with `text` substituted for smooth per-frame streaming.
+        func withText(_ text: String) -> Row {
+            var copy = message
+            copy.text = text
+            return Row(
+                message: copy, look: look, day: day, collapsed: collapsed, active: false,
+                hidesToolCalls: hidesToolCalls, dark: dark, sender: sender, replies: replies, names: names) ?? self
+        }
     }
 
     /// What the chat does for a row's taps and menus.
@@ -217,8 +226,65 @@ enum ChatBubble {
         return cache
     }()
 
+    /// Cached parsed+built parts for the finished prefix of a long streaming Markdown reply,
+    /// so each frame only parses and builds the last growing block.
+    private struct StreamingPrefix {
+        let id: String
+        let prefix: String
+        let dark: Bool
+        let hidesToolCalls: Bool
+        let size: String
+        let parts: [Part]
+    }
+    private static var lastStreaming: StreamingPrefix?
+
+    /// Splits `text` at the last blank-line boundary (`\n\n`) outside any open code fence.
+    /// Returns nil when `text` is short or has no safe top-level split point.
+    private static func splitStreaming(_ text: String) -> (prefix: String, tail: String)? {
+        guard text.utf8.count > 1024 else { return nil }
+        var fence: (char: UInt8, count: Int)?
+        var splitIndex: String.Index?
+        var idx = text.startIndex
+        var prevBlank = false
+        while idx < text.endIndex {
+            let lineEnd = text[idx...].firstIndex(of: "\n") ?? text.endIndex
+            let raw = text[idx..<lineEnd]
+            let trimmed = raw.drop { $0 == " " || $0 == "\t" }
+            let firstByte = trimmed.utf8.first
+            if let open = fence {
+                if firstByte == open.char {
+                    let run = trimmed.utf8.prefix(while: { $0 == open.char }).count
+                    let rest = trimmed.utf8.dropFirst(run)
+                    if run >= open.count && rest.allSatisfy({ $0 == 32 || $0 == 9 || $0 == 13 }) {
+                        fence = nil
+                    }
+                }
+                prevBlank = false
+            } else {
+                if firstByte == 96 || firstByte == 126 { // ` or ~
+                    let run = trimmed.utf8.prefix(while: { $0 == firstByte }).count
+                    if run >= 3 { fence = (firstByte!, run) }
+                    prevBlank = false
+                } else {
+                    let isBlank = trimmed.utf8.allSatisfy { $0 == 13 }
+                    if isBlank {
+                        prevBlank = true
+                    } else {
+                        if prevBlank { splitIndex = idx }
+                        prevBlank = false
+                    }
+                }
+            }
+            idx = lineEnd < text.endIndex ? text.index(after: lineEnd) : text.endIndex
+        }
+        guard let splitIndex, splitIndex > text.startIndex, splitIndex < text.endIndex else { return nil }
+        return (String(text[..<splitIndex]), String(text[splitIndex...]))
+    }
+
     /// A row's content as it draws now, in this text size, scheme, and accent.
-    @MainActor static func content(_ row: Row) -> Content {
+    /// Set `caching: false` for streaming prefixes so they don't evict earlier rows.
+    @MainActor static func content(_ row: Row, caching: Bool = true) -> Content {
+        if !caching { return make(row, streaming: true) }
         let size = UIApplication.shared.preferredContentSizeCategory.rawValue
         let message = row.message
         let key = """
@@ -226,7 +292,7 @@ enum ChatBubble {
             \(message.delivery?.rawValue ?? "")|\(row.look.quoteFrom ?? "")|\(row.look.quote ?? "")|\(row.sender ?? "")|\(row.replies.sorted())|\(row.names.sorted { $0.key < $1.key }.map(\.value))|\(size)|\(row.dark)
             """ as NSString
         if let hit = contents.object(forKey: key) { return hit }
-        let content = make(row)
+        let content = make(row, streaming: false)
         contents.setObject(content, forKey: key)
         return content
     }
@@ -249,7 +315,7 @@ enum ChatBubble {
         UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
     }
 
-    @MainActor private static func make(_ row: Row) -> Content {
+    @MainActor private static func make(_ row: Row, streaming: Bool = false) -> Content {
         let message = row.message
         let dark = row.dark
         let quote = row.look.quote.map { text in
@@ -284,7 +350,7 @@ enum ChatBubble {
         case .progressUpdate:
             return Content(quote: quote, label: nil, parts: changes(message.progressUpdate!, dark: dark), more: nil, footer: footer)
         case .markdown:
-            return Content(quote: quote, label: nil, parts: markdown(row, cut: row.look.collapse), more: nil, footer: footer)
+            return Content(quote: quote, label: nil, parts: markdown(row, cut: row.look.collapse, streaming: streaming), more: nil, footer: footer)
         case .progress:
             var parts: [Part] = [.kicker(NSAttributedString(string: "Activity", attributes: [.font: kickerFont, .foregroundColor: Quiet.mutedUI]))]
             if !message.text.isEmpty { parts += markdown(row, cut: row.look.collapse) }
@@ -307,7 +373,30 @@ enum ChatBubble {
     }
 
     /// Markdown as `MarkdownView` draws it, its start (or end) with Show more once it is long.
-    @MainActor private static func markdown(_ row: Row, cut: Collapse?) -> [Part] {
+    @MainActor private static func markdown(_ row: Row, cut: Collapse?, streaming: Bool = false) -> [Part] {
+        if streaming, !row.collapsed, let (prefix, tail) = splitStreaming(row.message.text) {
+            let size = UIApplication.shared.preferredContentSizeCategory.rawValue
+            let prefixParts: [Part]
+            if let hit = lastStreaming, hit.id == row.message.id, hit.prefix == prefix,
+                hit.dark == row.dark, hit.hidesToolCalls == row.hidesToolCalls, hit.size == size
+            {
+                prefixParts = hit.parts
+            } else {
+                let parsed = RenderedMarkdown.of(prefix)
+                var built: [Part] = []
+                var nest = Nest()
+                add(parsed.blocks[...], to: &built, nest: &nest, secondary: false, row)
+                lastStreaming = StreamingPrefix(
+                    id: row.message.id, prefix: prefix, dark: row.dark,
+                    hidesToolCalls: row.hidesToolCalls, size: size, parts: built)
+                prefixParts = built
+            }
+            let tailParsed = RenderedMarkdown.of(tail)
+            var parts = prefixParts
+            var nest = Nest()
+            add(tailParsed.blocks[...], to: &parts, nest: &nest, secondary: false, row)
+            return parts
+        }
         let rendered = RenderedMarkdown.of(row.message.text)
         let range = rendered.cut(cut)
         let collapsible = range != nil
@@ -646,7 +735,7 @@ enum ChatBubble {
     }
 
     /// A row's height at the list's width, as its cell draws it.
-    @MainActor static func height(_ row: Row, width: CGFloat) -> CGFloat {
-        content(row).layout(row, width: width).height
+    @MainActor static func height(_ row: Row, width: CGFloat, caching: Bool = true) -> CGFloat {
+        content(row, caching: caching).layout(row, width: width).height
     }
 }

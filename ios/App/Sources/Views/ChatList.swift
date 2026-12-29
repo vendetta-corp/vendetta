@@ -149,6 +149,11 @@ final class ChatScroll: NSObject {
     /// The entries whose cells UIKit drew when last configured: one moving between UIKit
     /// and SwiftUI is drawn anew in a cell of the other kind, never reconfigured in place.
     @ObservationIgnored private var bubbles = Set<String>()
+    @ObservationIgnored lazy var pacer: WritingPacer = {
+        let p = WritingPacer()
+        p.onTick = { [weak self] ids in self?.paceTick(ids) }
+        return p
+    }()
     @ObservationIgnored private var environment = EnvironmentValues()
     /// What the environment last drew with that cells take from it.
     @ObservationIgnored private var drawnWith: (ColorScheme, DynamicTypeSize, Bool)?
@@ -391,11 +396,45 @@ final class ChatScroll: NSObject {
         busyPass = true
         bubbles.insert(id)
         cell.id = id
-        if !current(id, key(id)) {
+        let (paced, streaming) = pacer.sync(row)
+        if streaming || !current(id, key(id)) {
             dirty.insert(id)
             relayout()
         }
-        cell.show(row, actions: actions)
+        cell.show(paced, actions: actions, streaming: streaming)
+    }
+
+    /// Updates only the streaming `ChatBubbleCell`s whose paced text advanced on this frame,
+    /// resizing and pinning the end smoothly without redrawing the list or other rows.
+    private func paceTick(_ ids: [String]) {
+        guard let view, view.bounds.width > 0 else { return }
+        var heightChanged = false
+        for id in ids {
+            guard let row = bubble(id) else { continue }
+            let (paced, streaming) = pacer.paced(row)
+            var measured: CGFloat?
+            for case let cell as ChatBubbleCell in view.visibleCells where cell.id == id {
+                cell.show(paced, actions: actions, streaming: streaming)
+                measured = cell.drawnHeight
+            }
+            let height = measured ?? ChatBubble.height(paced, width: view.bounds.width, caching: !streaming)
+            if layout.set(height, for: id, above: aboveTop(id)) {
+                heightChanged = true
+            }
+        }
+        if heightChanged {
+            let wasInLayout = inLayout
+            inLayout = true
+            defer { inLayout = wasInLayout }
+            UIView.performWithoutAnimation {
+                layout.invalidateLayout()
+                layout.prepare()
+                if view.contentSize != layout.collectionViewContentSize { view.contentSize = layout.collectionViewContentSize }
+                if pinsEnd { pin() }
+                view.layoutIfNeeded()
+            }
+            metrics()
+        }
     }
 
     /// The chat's entries as it now draws them, the safe area around them, and its environment;
@@ -490,6 +529,7 @@ final class ChatScroll: NSObject {
             for id in kept { drawnHeights.removeValue(forKey: id) }
         #endif
         bubbles = bubbles.filter { entries[$0] != nil }
+        pacer.prune(keeping: seen)
         let switched = kept.filter { id in entries[id].map { native($0) != nil } != bubbles.contains(id) }
         if !switched.isEmpty { snapshot.reloadItems(switched) }
         let reconfigured = kept.filter { !switched.contains($0) }
@@ -609,8 +649,11 @@ final class ChatScroll: NSObject {
             let sameKey = current(id, key)
             if !fresh, sameKey { continue }
             let height: CGFloat
+            var cacheable = true
             if let row = native(item) {
-                height = ChatBubble.height(row, width: view.bounds.width)
+                let (paced, streaming) = pacer.sync(row)
+                cacheable = !streaming
+                height = ChatBubble.height(paced, width: view.bounds.width, caching: !streaming)
             } else if let cell {
                 height = cell.fittingHeight(width: view.bounds.width)
                 #if DEBUG
@@ -623,7 +666,7 @@ final class ChatScroll: NSObject {
             measuredKeys[id] = key
             // The height it last measured, a card it opened included: one that draws
             // otherwise later says so (`resized`).
-            if !(sameKey && Date.now < growing.until) { cache.set(height, for: key) }
+            if cacheable && !(sameKey && Date.now < growing.until) { cache.set(height, for: key) }
             let above = aboveTop(id)
             let was = layout.height(of: id)
             if layout.set(height, for: id, above: false) {
@@ -653,8 +696,9 @@ final class ChatScroll: NSObject {
         guard let view else { return layout.height(of: item.id) }
         if let row = native(item) {
             // Laid out by UIKit as its cell lays it out: nothing to draw ahead.
-            let height = ChatBubble.height(row, width: view.bounds.width)
-            cache.set(height, for: key)
+            let (paced, streaming) = pacer.sync(row)
+            let height = ChatBubble.height(paced, width: view.bounds.width, caching: !streaming)
+            if !streaming { cache.set(height, for: key) }
             return height
         }
         let built = ChatCell.build(content(item))
