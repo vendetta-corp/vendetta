@@ -534,6 +534,9 @@ fn plan_mode_comes_before_the_message_it_is_for() {
     takes_mode(&mut keeper, &asked, "success");
     assert!(answered(worker).unwrap().contains("\"ok\":true"));
     assert!(keeper.desk.out.is_empty());
+    // The worker's next message waits for this.
+    let told = keeper.desk.host.deliveries.back().cloned();
+    assert_eq!(told, Some(("a".repeat(32), Delivery::Read)));
 }
 
 #[test]

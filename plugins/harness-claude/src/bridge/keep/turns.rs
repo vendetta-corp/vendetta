@@ -224,12 +224,11 @@ impl Turns {
         if command["text"] != "" {
             return self.submit(desk, command);
         }
-        self.note(
-            command["id"].as_str().unwrap_or_default().into(),
-            Delivery::Read,
-        );
+        let id = command["id"].as_str().unwrap_or_default().to_owned();
+        self.note(id.clone(), Delivery::Read);
         desk.host
             .finish(Settlement::Accepted, Some(Delivery::Read), None);
+        desk.host.report(id, Delivery::Read);
     }
 
     pub(super) fn submit(&mut self, desk: &mut Desk, command: &Value) {

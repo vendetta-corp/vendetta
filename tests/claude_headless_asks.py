@@ -64,7 +64,9 @@ while True:
     asked = json.loads(request.read_text())
     request.unlink()
     control = owned_worker.Control(env, "owner")
-    answer = control.frame(asked["method"], asked["arguments"])
+    # An agent's id is its connection's own.
+    [agent] = [one for one in control.call("list_agents")["agents"] if one["provider"] == "claude"]
+    answer = control.frame(asked["method"], {"id": agent["id"], **asked["arguments"]})
     control.close()
     (directory / "response.tmp").write_text(json.dumps(answer))
     (directory / "response.tmp").replace(directory / "response.json")
@@ -157,8 +159,7 @@ def main():
                 return f"{agent()}\n{log.read_text(errors='replace')[-3000:]}"
 
             def owns(method, **arguments):
-                (owner / 'request.tmp').write_text(
-                    json.dumps({'method': method, 'arguments': {'id': agent()['id'], **arguments}}))
+                (owner / 'request.tmp').write_text(json.dumps({'method': method, 'arguments': arguments}))
                 (owner / 'request.tmp').replace(owner / 'request.json')
                 response = owner / 'response.json'
                 answer = wait(lambda: response.exists() and json.loads(response.read_text()), 'No answer was given')
@@ -238,15 +239,14 @@ def main():
             shown = question()
             assert [one['question'].split('\n')[-1] for one in shown['questions']] == \
                 ['Size', 'Tags', '(a whole number from 1 up to 5)', 'Note'], shown
-            filled = {'id': agent()['id'], 'question_id': shown['id'], 'cancel': False, 'answers': [
+            filled = {'question_id': shown['id'], 'cancel': False, 'answers': [
                 {'id': '0', 'selected_options': ['Large']}, {'id': '1', 'selected_options': ['new', 'sale']},
                 {'id': '2', 'selected_options': [], 'custom_input': '3'},
                 {'id': '3', 'selected_options': ['Leave empty']}]}
             refused = owned_worker.call_without_terminal(
-                env, 'answer_agent_question', {key: value for key, value in filled.items() if key != 'id'},
-                process_key=agent()['process_key']).get('error') or ''
+                env, 'answer_agent_question', filled, process_key=agent()['process_key']).get('error') or ''
             assert 'owner_only' in refused, refused
-            took = owns('answer_agent_question', **{key: value for key, value in filled.items() if key != 'id'})
+            took = owns('answer_agent_question', **filled)
             assert took.get('submitted') is True, took
             ended('FORM')
             assert json.loads(answers.read_text().splitlines()[-1]) == {
