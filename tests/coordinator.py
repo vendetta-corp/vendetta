@@ -333,8 +333,10 @@ def main():
         waiting.wait(lambda: any(agent['title'] == 'Named from A'
                                  for agent in b['control'].call('list_agents')['agents']),
                      'The rename did not reach B', 30)
-        history = a['control'].call('list_history')['entries']
-        assert any((entry.get('worker') or {}).get('id') == b['id'] for entry in history), history
+        # B tells its agents at once, its history up to half a second later.
+        waiting.wait(lambda: any((entry.get('worker') or {}).get('id') == b['id']
+                                 for entry in a['control'].call('list_history')['entries']),
+                     'A does not have B\'s agent in its history', 30)
         print('PASS from A, B\'s agent lists with a worker: key, and a prompt and a rename reach B through the coordinator')
 
         # A second agent on B, stopped from A.
