@@ -108,6 +108,15 @@ fn say(word: Word) -> bool {
     true
 }
 
+/// The conversation `key` ended without reading the message given as `id`: it waits for the next run.
+pub fn waits_again(key: Key, id: String) {
+    say(Word::Refused {
+        key,
+        id,
+        waits: true,
+    });
+}
+
 /// Whether a send just said that the message given as `given` waits again.
 fn said_to_wait(given: &str) -> bool {
     let words = words();

@@ -525,6 +525,12 @@ pub enum Command {
         /// Even mid-turn, or with a question or approval open.
         #[arg(long)]
         force: bool,
+        /// Without any terminal from now on.
+        #[arg(long, hide = true, conflicts_with = "regular")]
+        headless: bool,
+        /// In a terminal from now on.
+        #[arg(long, hide = true)]
+        regular: bool,
     },
     /// Delete a member of your team you no longer need, its task done: stops
     /// it if live and idle, then deletes its conversation from Vendetta with

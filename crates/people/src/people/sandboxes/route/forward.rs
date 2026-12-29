@@ -27,6 +27,10 @@ fn inner_id(lease: &mut Lease, target: &Target) -> Result<String> {
 /// the sandbox's own, the answer's keys wrapped and handle the caller's.
 pub(super) fn forward(links: &Links, target: &Target, method: &str, args: Value) -> Result<Value> {
     let mut args = args;
+    ensure!(
+        method != "restart_agent" || args["headless"] != true,
+        "sandbox_unsupported: a sandbox's agents can't run without a terminal yet"
+    );
     WRAPPING.unwrap_prompts(&target.sandbox, method, &mut args);
     let mut result = forward_raw(links, target, method, args)?;
     WRAPPING.wrap_answer(&target.sandbox, method, &mut result);

@@ -823,6 +823,7 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
     let said = |choice: &[&str], others| ChatLaunch {
         choice: strings(choice),
         others,
+        headless: false,
     };
     came_with(&entry, &said(&["--model", "large", "--unsafe"], true)).unwrap();
     let there = of_ended(&entry).unwrap();
@@ -836,4 +837,15 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
     let saved = read_private_json::<SavedLaunch>(&path).unwrap().unwrap();
     assert_eq!(saved.own, Some(strings(&["--verbose", "--model", "small"])));
     assert!(of_ended(&entry).unwrap().others);
+    // Without a terminal there, it starts without one here, and says so when it goes on.
+    assert!(!is_headless(&entry));
+    let without = ChatLaunch {
+        headless: true,
+        ..said(&[], false)
+    };
+    came_with(&entry, &without).unwrap();
+    assert!(is_headless(&entry) && of_ended(&entry).unwrap().headless);
+    assert!(ran_headless("fixture", "one"));
+    set_headless(&entry, false).unwrap();
+    assert!(!is_headless(&entry) && !ran_headless("fixture", "one"));
 }
