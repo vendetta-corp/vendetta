@@ -59,16 +59,65 @@ fn lost() -> ConfigChange {
 }
 
 fn path() -> PathBuf {
-    vendetta_protocol_rt::state_directory().join("shared-confirmed.json")
+    vendetta_protocol_rt::state_directory().join("shared-launch.json")
+}
+
+/// Moves legacy `shared-launch.json` entries (where `confirmed` and `told`
+/// were keyed directly by harness name, `{ "claude": { "args": ..., "env": ... } }`)
+/// under `harnesses.<name>` so confirmations survive upgrading from the older
+/// version. No top-level table of `config.toml` has direct `args` or `env` keys.
+fn normalize_legacy(table: &mut Table) {
+    let legacy: Vec<String> = table
+        .iter()
+        .filter(|(key, value)| {
+            key.as_str() != "harnesses"
+                && value.as_table().is_some_and(|inner| {
+                    !inner.is_empty() && inner.keys().all(|k| matches!(k.as_str(), "args" | "env"))
+                })
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    if legacy.is_empty() {
+        return;
+    }
+    let moved: Vec<(String, Table)> = legacy
+        .into_iter()
+        .filter_map(|name| match table.remove(&name) {
+            Some(Value::Table(entry)) => Some((name, entry)),
+            _ => None,
+        })
+        .collect();
+    let Some(harnesses) = table
+        .entry("harnesses")
+        .or_insert_with(|| Value::Table(Table::new()))
+        .as_table_mut()
+    else {
+        return;
+    };
+    for (name, entry) in moved {
+        if let Some(target) = harnesses
+            .entry(name)
+            .or_insert_with(|| Value::Table(Table::new()))
+            .as_table_mut()
+        {
+            vendetta_protocol::config::merge(target, entry);
+        }
+    }
 }
 
 impl Held {
     /// As kept; with none, or one that doesn't read, nothing is confirmed.
     pub fn read() -> Self {
-        vendetta_protocol_rt::load_json(&path(), MAX_BYTES).unwrap_or_else(|error| {
-            eprintln!("Coordinator: no confirmed shared settings count as confirmed: {error:#}");
-            Self::default()
-        })
+        let mut held: Self =
+            vendetta_protocol_rt::load_json(&path(), MAX_BYTES).unwrap_or_else(|error| {
+                eprintln!(
+                    "Coordinator: no confirmed shared settings count as confirmed: {error:#}"
+                );
+                Self::default()
+            });
+        normalize_legacy(&mut held.confirmed);
+        normalize_legacy(&mut held.told);
+        held
     }
 
     pub fn write(&self) -> Result<()> {
