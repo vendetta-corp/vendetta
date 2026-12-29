@@ -2566,3 +2566,40 @@ fn a_joined_message_goes_by_the_id_it_was_given_under() {
     assert_eq!(crate::Claude.record_id(&row), Some("own"));
     assert!(!crate::Claude.is_given(&row) && !crate::Claude.is_given(&first));
 }
+
+#[test]
+fn headless_continuation_is_hidden_like_mods_and_empty_source_uuid_falls_back() {
+    let cont = json!({
+        "type": "user",
+        "uuid": "c1",
+        "entrypoint": "sdk-cli",
+        "promptSource": "sdk",
+        "isSidechain": false,
+        "sessionId": "s",
+        "message": {"role": "user", "content": crate::CONTINUE}
+    });
+    assert!(crate::Claude.is_continuation(&cont));
+    assert!(!crate::Claude.is_user_input(&cont));
+    assert!(!crate::Claude.is_given(&cont));
+
+    let empty_source = json!({
+        "type": "attachment",
+        "uuid": "own",
+        "entrypoint": "sdk-cli",
+        "isSidechain": false,
+        "sessionId": "s",
+        "attachment": {"type": "queued_command", "source_uuid": ""}
+    });
+    assert_eq!(crate::Claude.record_id(&empty_source), Some("own"));
+    assert!(!crate::Claude.is_given(&empty_source));
+
+    let synthetic_stop = json!({
+        "type": "user",
+        "uuid": "s1",
+        "isSidechain": false,
+        "sessionId": "s",
+        "isSynthetic": true,
+        "message": {"role": "user", "content": [{"type": "text", "text": "Stop hook feedback: fix links"}]}
+    });
+    assert!(crate::quiet::quiet(&synthetic_stop));
+}

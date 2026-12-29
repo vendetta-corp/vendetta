@@ -4,6 +4,8 @@ import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import { type ChatAction, type ChatMenuItem, chatMenu } from "../../kit/chatMenu";
 import { harnessMoves, moveTargets } from "../../kit/chatMove";
 import { type ChatState } from "../../kit/chatState";
+import { canHeadlessOn } from "../../kit/launch";
+import { useOwnName } from "../newAgentForm";
 import { type Topic, unreachableWorker } from "../../kit/models";
 import { type ChatMode, store, useApp } from "../../model/store";
 import { type Confirmation, type MenuItem, separator, useMenu } from "../common";
@@ -128,6 +130,9 @@ export function useChatBarMenu({
     [movingThis, moveUnsupported, info?.provider, info?.worker?.id, harnesses, workers, pairedWorker],
   );
   const restartHeadless = useApp((s) => s.state.restartHeadless);
+  const launchOptions = useApp((s) => s.launchOptions);
+  const ownName = useOwnName();
+  const harnessHeadless = !!info?.headless || canHeadlessOn(launchOptions, info?.worker?.name, ownName, info?.provider);
   const updateLabel = useUpdateLabel(info);
   const pluginItems = useChatMenuItems(topic, info ? info.state !== "exited" : true);
   const agentPinned = useApp((s) => !!topic && s.state.pinned.agents.includes(topic));
@@ -231,8 +236,8 @@ export function useChatBarMenu({
   const barPendingKey = barPending.join(" ");
   // Worked out again only when what it reads changes, not on each frame that redraws the chat.
   const barSections = useMemo(
-    () => chatMenu(info, { voiceMode: voiceOn, unread: barUnread, unreachable: away, hostAway, pinned: agentPinned, root: !topic, canMove, restartHeadless, pending: barPendingKey ? (barPendingKey.split(" ") as ChatAction[]) : [] }, {}, "bar"),
-    [info, voiceOn, barUnread, away, hostAway, agentPinned, topic, canMove, barPendingKey, restartHeadless, harnesses],
+    () => chatMenu(info, { voiceMode: voiceOn, unread: barUnread, unreachable: away, hostAway, pinned: agentPinned, root: !topic, canMove, harnessHeadless, restartHeadless, pending: barPendingKey ? (barPendingKey.split(" ") as ChatAction[]) : [] }, {}, "bar"),
+    [info, voiceOn, barUnread, away, hostAway, agentPinned, topic, canMove, barPendingKey, harnessHeadless, restartHeadless, harnesses],
   );
   // A waiting update, which leads the chat's actions, is counted on the title.
   const barBadge = barSections.some((section) => section.some((item) => item.badge));

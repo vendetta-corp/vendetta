@@ -112,7 +112,9 @@ impl HeaderEffort {
     pub(super) fn named(model: String, level: Option<Option<String>>) -> Option<Self> {
         let (unknown, level) = match level {
             None => (true, None),
-            Some(level) => (false, level.filter(|l| EFFORTS.contains(&l.as_str()))),
+            Some(None) => (false, None),
+            Some(Some(level)) if EFFORTS.contains(&level.as_str()) => (false, Some(level)),
+            Some(Some(_)) => (true, None),
         };
         let effort = Self {
             model,

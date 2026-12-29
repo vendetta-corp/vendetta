@@ -32,6 +32,8 @@ struct Range {
     least: Option<f64>,
     most: Option<f64>,
     step: Option<f64>,
+    /// JSON Schema `multipleOf` is relative to 0; `AskUserQuestion` `step` is relative to `least`.
+    from_zero: bool,
 }
 
 enum Asked {
@@ -74,6 +76,7 @@ impl Range {
             least: field[least].as_f64(),
             most: field[most].as_f64(),
             step: field[step].as_f64().filter(|step| *step > 0.0),
+            from_zero: step == "multipleOf",
         }
     }
 
@@ -95,7 +98,12 @@ impl Range {
 
     fn read(&self, said: &str) -> Option<Value> {
         let number: f64 = said.trim().parse().ok().filter(|n: &f64| n.is_finite())?;
-        let steps = (number - self.least.unwrap_or(0.0)) / self.step.unwrap_or(1.0);
+        let base = if self.from_zero {
+            0.0
+        } else {
+            self.least.unwrap_or(0.0)
+        };
+        let steps = (number - base) / self.step.unwrap_or(1.0);
         let fits = self.least.is_none_or(|least| number >= least)
             && self.most.is_none_or(|most| number <= most)
             && (self.step.is_none() || (steps - steps.round()).abs() < 1e-9)

@@ -92,6 +92,8 @@ pub(crate) struct About {
     pub moving_from: Option<String>,
     /// The server's `agents restart` takes `headless`.
     pub restart_headless: bool,
+    /// This computer's own worker ID when connected to its own app server.
+    pub own_worker: Option<String>,
 }
 
 /// The chat's entries, in the apps' order; `title_of` names another chat.
@@ -101,9 +103,16 @@ pub(crate) fn entries(
     contributions: &[Value],
     title_of: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<Entry> {
-    let harness_headless = topic.provider.as_deref().is_some_and(|provider| {
-        crate::harnesses::has(provider, vendetta_protocol::Capability::Headless)
-    });
+    let worker = topic
+        .worker
+        .as_ref()
+        .filter(|w| about.own_worker.as_deref() != Some(w.id.as_str()))
+        .map(|w| w.name.as_str());
+    let harness_headless = topic.headless
+        || topic
+            .provider
+            .as_deref()
+            .is_some_and(|provider| crate::launch_options::can_headless(worker, None, provider));
     let context = chat_menu::Context {
         interrupt: true,
         unread: about.unread,
@@ -280,6 +289,7 @@ impl ChatView {
             can_move,
             moving_from,
             restart_headless: self.model.chat.state.features.restart_headless,
+            own_worker: self.own_worker().map(str::to_owned),
         };
         let mut entries = entries(&topic, about, &self.model.contributions, &|id| {
             self.model.topic(id).map(|t| t.title.clone())

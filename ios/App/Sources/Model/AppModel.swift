@@ -313,7 +313,10 @@ final class AppModel {
     var pairedWorker: String? {
         didSet {
             forgetReach()
-            if pairedWorker != oldValue { refreshLooks(feeds.keys) }
+            if pairedWorker != oldValue {
+                refreshLooks(feeds.keys)
+                refreshMenus(feeds.keys)
+            }
         }
     }
     /// What the server says of its workers, the session's.

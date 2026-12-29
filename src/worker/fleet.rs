@@ -1024,6 +1024,47 @@ pub(crate) fn others_running() -> OthersRunning {
     }
 }
 
+/// Conversation keys of agents working (`teams::works`) on the linked workers
+/// named in `needed`, wrapped as `worker:<id>:...`. Returns `None` if any
+/// worker in `needed` could not be reached (fail safe: treat as working).
+pub(crate) fn working_elsewhere(
+    needed: &std::collections::HashSet<String>,
+) -> Option<std::collections::HashSet<String>> {
+    if needed.is_empty() {
+        return Some(std::collections::HashSet::new());
+    }
+    let link = link()?;
+    let Asked {
+        answered,
+        unanswered,
+    } = asked_to_act(&link, "list_agents", &json!({}));
+    if unanswered.iter().any(|worker| needed.contains(&worker.id)) {
+        return None;
+    }
+    let mut working = std::collections::HashSet::new();
+    for (id, _, listing) in answered {
+        if !needed.contains(&id) {
+            continue;
+        }
+        for agent in listing["agents"].as_array().into_iter().flatten() {
+            if !vendetta_agents::agents::teams::works(agent) {
+                continue;
+            }
+            for field in ["conversation_key", "process_key"] {
+                let Some(key) = agent[field].as_str().filter(|k| !k.is_empty()) else {
+                    continue;
+                };
+                if worker_identity(key).is_some() {
+                    working.insert(key.to_owned());
+                } else if let Some(wrapped) = vendetta_protocol::worker_key(&id, key) {
+                    working.insert(wrapped);
+                }
+            }
+        }
+    }
+    Some(working)
+}
+
 /// What a worker runs, as it names it itself: the coordinator hands its
 /// listing on with each key wrapped as that worker's.
 fn unwrapped(running: Vec<(String, String)>) -> Vec<(String, String)> {

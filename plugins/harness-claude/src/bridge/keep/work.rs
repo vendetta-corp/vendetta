@@ -8,6 +8,7 @@ use super::{Desk, answer};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 use vendetta_harness::native::{self, RateLimit, Subagent, SubagentStatus, Usage};
 use vendetta_harness::status::{Background, BackgroundKind, MAX_BACKGROUND};
 use vendetta_harness::usage::{ContextUse, model_name};
@@ -16,6 +17,13 @@ use vendetta_harness_claude::Switch;
 
 const MAX_LIMITS: usize = 8;
 const MAX_SHOWN_TOOLS: usize = 4;
+/// Delays before continuing a turn cut off by a transient API error (5 s, 30 s, 2 m),
+/// matching `integrations/hooks/continuation.js`.
+const CONTINUATION_DELAYS: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+    Duration::from_secs(120),
+];
 const USAGE_WINDOWS: [&str; 4] = [
     "five_hour",
     "seven_day",
@@ -54,6 +62,12 @@ pub(super) struct Work {
     limit_note: Option<(String, Option<String>)>,
     /// Login failure the last turn ended on, until the next turn starts.
     auth_failed: bool,
+    /// Current turn saw a transient Anthropic server error (`server_error` / `overloaded`).
+    transient_error: bool,
+    /// Consecutive automatic continuations attempted for transient API errors.
+    continuations: usize,
+    /// When the next automatic continuation should be sent.
+    continue_at: Option<Instant>,
 }
 
 struct AgentWork {
@@ -281,7 +295,50 @@ impl Work {
                     None => task.serving,
                 }
         };
-        self.rejoined_tasks || self.wakeups > 0 || self.tasks.iter().any(|task| !serves(task))
+        self.rejoined_tasks
+            || self.wakeups > 0
+            || self.continue_at.is_some()
+            || self.tasks.iter().any(|task| !serves(task))
+    }
+
+    pub(super) fn rests(&self) -> bool {
+        self.continue_at.is_none()
+    }
+
+    pub(super) fn continue_due(&self) -> Option<Instant> {
+        self.continue_at
+    }
+
+    pub(super) fn reset_continuation(&mut self) {
+        self.transient_error = false;
+        self.continuations = 0;
+        self.continue_at = None;
+    }
+
+    fn schedule_continuation(&mut self, now: Instant) {
+        if let Some(&delay) = CONTINUATION_DELAYS.get(self.continuations) {
+            self.continuations += 1;
+            self.continue_at = Some(now + delay);
+        } else {
+            self.continuations = 0;
+            self.continue_at = None;
+        }
+    }
+
+    pub(super) fn tick(&mut self, desk: &mut Desk, now: Instant, ready: bool) -> bool {
+        if !self.continue_at.is_some_and(|at| now >= at) {
+            return false;
+        }
+        self.continue_at = None;
+        if ready && !self.auth_failed && self.limit.is_none() {
+            desk.out.push(json!({
+                "type": "user",
+                "message": {"role": "user", "content": vendetta_harness_claude::CONTINUE},
+            }));
+            return true;
+        }
+        self.continuations = 0;
+        false
     }
 
     pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) {
@@ -343,8 +400,8 @@ impl Work {
             {
                 let window = resp["maxTokens"]
                     .as_u64()
-                    .or_else(|| resp["rawMaxTokens"].as_u64())
-                    .filter(|w| *w > 0);
+                    .filter(|w| *w > 0)
+                    .or_else(|| resp["rawMaxTokens"].as_u64().filter(|w| *w > 0));
                 desk.snapshot()
                     .usage
                     .get_or_insert_with(Usage::default)
@@ -398,7 +455,10 @@ impl Work {
                 let running = line["state"] != "idle";
                 if running && !self.was_running {
                     self.clear_turn_errors(desk);
+                    self.continue_at = None;
+                    self.transient_error = false;
                 } else if !running {
+                    self.compacting = false;
                     self.agents.retain(|_, agent| agent.background);
                 }
                 self.was_running = running;
@@ -597,6 +657,7 @@ impl Work {
                 Some("rate_limit") => {
                     self.set_limit_hit(desk, "Rate limit reached".into(), None, None);
                 }
+                Some("server_error" | "overloaded") => self.transient_error = true,
                 _ => {}
             }
             return;
@@ -677,18 +738,26 @@ impl Work {
                 .cost_usd = Some(cost);
         }
 
+        let transient = std::mem::take(&mut self.transient_error);
         if line["is_error"] == true {
             let status = line["api_error_status"].as_u64();
             let text = line["result"].as_str().unwrap_or_default();
             if status == Some(401) || is_auth_failure_text(text) {
                 self.set_auth_failed(desk);
+                self.reset_continuation();
             } else if status == Some(429) {
                 let message = clip(Some(text), 200).unwrap_or_else(|| "Rate limit reached".into());
                 self.set_limit_hit(desk, message, None, None);
+                self.reset_continuation();
+            } else if transient || status.is_some_and(|s| (500..600).contains(&s)) {
+                self.schedule_continuation(Instant::now());
+            } else {
+                self.reset_continuation();
             }
         } else {
             // It was refused in between, and went through.
             self.clear_turn_errors(desk);
+            self.reset_continuation();
         }
 
         self.ask_context(desk);

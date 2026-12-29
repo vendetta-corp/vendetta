@@ -755,8 +755,8 @@ extension AppModel {
                 Task { await refreshProjectFiles() }
                 reopenUiPages()
                 rewatchPages()
-                // The server's config may have changed: options read before are read again.
-                if launchOptions != nil { Task { await refreshLaunchOptions() } }
+                // Launch options tell which computers and harnesses support headless switching, and stay fresh across reconnects.
+                Task { await refreshLaunchOptions() }
             case .resynced:
                 refreshing.forEach { $0.resume(returning: true) }
                 refreshing = []

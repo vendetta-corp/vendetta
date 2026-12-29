@@ -287,8 +287,8 @@ export class ConnectionSlice {
       this.refreshSchedules();
       void this.refreshProjectFiles();
       if (this.state.personalHub || this.tasks) this.refreshTasks();
-      // The server's config may have changed: launch options read before are read again.
-      if (this.launchOptions) void this.refreshLaunchOptions();
+      // Launch options tell which computers and harnesses support headless switching, and stay fresh across reconnects.
+      void this.refreshLaunchOptions();
       this.colorsAt = 0;
       this.readColors();
       this.reopenUiPages();

@@ -750,6 +750,9 @@ fn dispatch_placed(
     if let Some(on_host) = &placement.on_host {
         ask["host"] = json!(on_host);
     }
+    if schedule.headless == Some(true) {
+        ask["placement"] = json!("headless");
+    }
     let check = || {
         let mut ask = ask.clone();
         ask["check_only"] = json!(true);

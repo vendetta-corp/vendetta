@@ -595,33 +595,58 @@ impl Control {
         );
         let teams = vendetta_agents::agents::teams::current();
         if teams.is_manager(&conversation) {
-            let working: std::collections::HashSet<String> = panes
+            let mut working: std::collections::HashSet<String> = panes
                 .iter()
+                .filter(|other| !other.dead)
                 .flat_map(|other| &other.agents)
                 .chain(self.unplaced.iter().map(|found| &found.agent))
-                .filter(|other| {
+                .filter_map(|other| {
                     let start = discovery::process_start(other.pid);
-                    let (state, question, _) = idle_state(other, &start);
-                    matches!(state, State::Running | State::Approval)
-                        || question
-                        || (state == State::Input
-                            && vendetta_protocol::history::asks(question, &other.detail))
-                })
-                .map(|other| {
-                    let start = discovery::process_start(other.pid);
-                    vendetta_protocol::conversation_key(
-                        &identity.boot,
-                        other.provider.as_str(),
-                        other.pid,
-                        &start,
-                        &other.session_id,
-                    )
+                    if start.is_empty() {
+                        return None;
+                    }
+                    let active = local_member_working(other, &start);
+                    active.then(|| {
+                        vendetta_protocol::conversation_key(
+                            &identity.boot,
+                            other.provider.as_str(),
+                            other.pid,
+                            &start,
+                            &other.session_id,
+                        )
+                    })
                 })
                 .collect();
             ensure!(
                 !teams.tree_works(&conversation, &working),
                 "its team is working"
             );
+            let descendants = teams.descendants(&conversation);
+            if descendants
+                .iter()
+                .any(|key| vendetta_protocol::sandbox_identity(key).is_some())
+            {
+                working.extend(vendetta_people::people::sandboxes::route::working_sandbox_agents());
+                ensure!(
+                    !teams.tree_works(&conversation, &working),
+                    "its team is working"
+                );
+            }
+            let needed_workers: std::collections::HashSet<String> = descendants
+                .iter()
+                .filter_map(|key| {
+                    vendetta_protocol::worker_identity(key).map(|(worker, _)| worker.to_owned())
+                })
+                .collect();
+            if !needed_workers.is_empty() {
+                let remote = crate::worker::fleet::working_elsewhere(&needed_workers)
+                    .context("its team is working")?;
+                working.extend(remote);
+                ensure!(
+                    !teams.tree_works(&conversation, &working),
+                    "its team is working"
+                );
+            }
         }
         // Its keeper tells what else would show on a screen: a stale one can't.
         ensure!(!(stale && agent.headless), "native bridge is not ready");
@@ -1156,9 +1181,64 @@ impl AgentProcess {
     }
 }
 
+/// Whether a local live team member counts as working for `idle_target`:
+/// running, needing approval, asking, or still starting.
+fn local_member_working(other: &Agent, start: &str) -> bool {
+    let (state, question, _) = idle_state(other, start);
+    matches!(state, State::Running | State::Approval)
+        || question
+        || (state == State::Input && vendetta_protocol::history::asks(question, &other.detail))
+        || discovery::starting(other.updated_ms, start)
+}
+
 #[cfg(test)]
 mod unread_tests {
     use super::*;
+
+    #[test]
+    fn a_starting_member_counts_as_working_for_idle_target() {
+        let _instance = vendetta_instance::Instance::new("starting-member").enter();
+        let mut agent: Agent = serde_json::from_value(serde_json::json!({
+            "provider": "claude",
+            "title": "",
+            "pid": std::process::id(),
+            "session_id": "",
+            "state": "unknown",
+            "question_pending": false,
+            "detail": "",
+            "updated_ms": 0,
+            "source": "",
+            "cwd": ""
+        }))
+        .unwrap();
+        let start = vendetta_ui_common::process::process_start(std::process::id());
+        // A process that just started (age < START_GRACE) counts as working;
+        // once updated_ms is non-zero, it is no longer starting.
+        assert_eq!(
+            local_member_working(&agent, &start),
+            discovery::starting(0, &start)
+        );
+        agent.state = State::Idle;
+        agent.updated_ms = 1;
+        assert!(!local_member_working(&agent, &start));
+        agent.state = State::Running;
+        assert!(local_member_working(&agent, &start));
+    }
+
+    #[test]
+    fn remote_working_fails_safe_when_unlinked() {
+        let _instance = vendetta_instance::Instance::new("remote-working-unlinked").enter();
+        assert_eq!(
+            crate::worker::fleet::working_elsewhere(&std::collections::HashSet::new()),
+            Some(std::collections::HashSet::new())
+        );
+        assert_eq!(
+            crate::worker::fleet::working_elsewhere(&std::collections::HashSet::from([
+                "w1".to_owned()
+            ])),
+            None
+        );
+    }
 
     #[test]
     fn a_terminal_that_stays_unread_is_noted_once_until_it_is_read() {

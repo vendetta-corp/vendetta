@@ -252,7 +252,11 @@ impl Keeper {
     /// A command of the worker's, checked by [`Host::operation`].
     fn asked(&mut self, command: &Value) {
         let desk = &mut self.desk;
-        match command["op"].as_str().unwrap_or_default() {
+        let op = command["op"].as_str().unwrap_or_default();
+        if matches!(op, "submit" | "interrupt") {
+            self.work.reset_continuation();
+        }
+        match op {
             "submit" if !self.turns.had(command) && self.asks.plans(desk, command) => {}
             "submit" => self.turns.submit(desk, command),
             "interrupt" => self.turns.interrupt(desk, command),
@@ -262,6 +266,20 @@ impl Keeper {
             _ => desk.refuse("An agent without a terminal can't do this yet."),
         }
         self.settle();
+    }
+
+    /// Runs timed keeper work (automatic continuation after a transient API error).
+    fn tick(&mut self, now: Instant) -> bool {
+        let ready = !self.desk.running
+            && self.opening.is_none()
+            && !self.asks.questions()
+            && self.desk.snapshot().approvals.is_empty()
+            && !self.turns.waits();
+        let changed = self.work.tick(&mut self.desk, now, ready);
+        if changed {
+            self.settle();
+        }
+        changed
     }
 
     /// The state the record tells, from what the parts know.
@@ -540,6 +558,7 @@ fn keep(
         changed |= keeper.hooks.drain(&mut keeper.desk);
         changed |= keeper.serve(&socket)?;
         let now = Instant::now();
+        changed |= keeper.tick(now);
         keeper.desk.host.serve_reads(now);
         let mut beat = false;
         if now >= tick {
@@ -554,7 +573,8 @@ fn keep(
             let rests = held.pipes.rests()
                 && keeper.desk.rests()
                 && keeper.opening.is_none()
-                && keeper.hooks.rests();
+                && keeper.hooks.rests()
+                && keeper.work.rests();
             if held.told && rests && executable.replaced() {
                 // The worker starts the next one; what was last told stands meanwhile.
                 held.note(&keeper)?;
@@ -592,6 +612,9 @@ fn keep(
             deadline = deadline.min(pending.deadline);
         }
         if let Some(due) = keeper.desk.host.reads.due() {
+            deadline = deadline.min(due);
+        }
+        if let Some(due) = keeper.work.continue_due() {
             deadline = deadline.min(due);
         }
         held.pipes

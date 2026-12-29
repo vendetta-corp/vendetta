@@ -404,6 +404,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             ],
             "mac": ["claude": ["reason": "Claude stays off the Mac"]],
         ],
+        "headless": [
+            "host": ["claude": false],
+        ],
     ]
     /// Where each agent the create action started takes its logins.
     nonisolated(unsafe) static var createdLogins: [String: JSON] = [:]

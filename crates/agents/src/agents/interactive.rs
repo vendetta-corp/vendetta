@@ -504,9 +504,10 @@ pub fn read_usage(agent: &Agent, start: &str) -> Result<Option<UsageReading>> {
         response.submitted.is_none() && response.question.is_none(),
         "Unexpected native usage acknowledgement"
     );
-    let Some(usage) = response.usage else {
+    if response.usage.is_none() && response.running.is_none() && response.config.is_none() {
         return Ok(None);
-    };
+    }
+    let usage = response.usage.unwrap_or_default();
     ensure!(usage.valid(), "Invalid native usage");
     Ok(Some(UsageReading {
         usage,

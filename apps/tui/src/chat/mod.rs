@@ -729,10 +729,17 @@ impl ChatView {
     }
 
     /// The open chat's terminal pane, for Ctrl+O.
-    pub(crate) fn terminal(&self) -> Outcome {
+    pub(crate) fn terminal(&mut self) -> Outcome {
         let Some(topic) = self.open() else {
             return Outcome::Stay;
         };
+        if topic.headless {
+            self.model.toast = Some((
+                "This agent runs headless, with no terminal to open.".into(),
+                true,
+            ));
+            return Outcome::Stay;
+        }
         Outcome::Terminal {
             chat: ChatName::of(topic),
             worker: match &topic.worker {

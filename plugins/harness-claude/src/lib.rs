@@ -1017,28 +1017,38 @@ fn from_keeper(value: &Value) -> bool {
     value["promptSource"] == "sdk" && value["origin"].is_null()
 }
 
+/// The prompt Vendetta sends to continue a turn cut off by a transient API error
+/// (`server_error` / `overloaded` / 5xx), matching `integrations/hooks/continuation.js`.
+pub const CONTINUE: &str = "Your previous response was cut off by a temporary API error. Continue where you left off, without repeating work you already finished.";
+
 /// The id under which a Claude without a terminal was given a message that joined a turn.
 fn joined(value: &Value) -> Option<&str> {
     let queued = &value["attachment"];
     let is = value["entrypoint"] == "sdk-cli" && root(value) && queued_prompt(queued);
-    queued["source_uuid"].as_str().filter(|_| is)
+    queued["source_uuid"]
+        .as_str()
+        .filter(|id| is && !id.is_empty())
 }
 
 fn sent_for_owner(origin: &Value) -> bool {
     origin["kind"] == "plugin" && origin["name"] == "vendetta" && origin["asUser"] == true
 }
 
-/// The mod's own prompt that continues such a turn; not the user's input, as the commands it
-/// passes on are.
+/// Vendetta's own prompt that continues a turn after a transient API error; not the user's input.
 fn continuation(value: &Value) -> bool {
+    if value["isMeta"] == true {
+        return false;
+    }
     let origin = &value["origin"];
-    origin["kind"] == "plugin"
+    let from_mod = origin["kind"] == "plugin"
         && origin["name"] == "vendetta"
         && origin["asUser"] != true
-        && value["isMeta"] != true
         && !value["message"]["content"]
             .as_str()
-            .is_some_and(|text| text.trim_start().starts_with('<'))
+            .is_some_and(|text| text.trim_start().starts_with('<'));
+    let from_keep =
+        from_keeper(value) && content_text(&value["message"]["content"]).trim() == CONTINUE;
+    from_mod || from_keep
 }
 
 fn tool_result(value: &Value) -> bool {

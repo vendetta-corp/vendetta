@@ -3622,3 +3622,165 @@ fn a_line_longer_than_the_pipe_arrives_whole_and_in_order() {
         .collect();
     assert_eq!(lines, [long, json!({"text": "after"})]);
 }
+
+#[test]
+fn transient_api_errors_auto_continue_up_to_three_times_and_cancel_on_input() {
+    let (mut keeper, _folder) = keeper();
+    // 1. Overloaded assistant error + error result schedules continuation after 5s.
+    keeper.heard(&json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "error": "overloaded",
+        "message": {"content": []}
+    }));
+    keeper.heard(&json!({"type": "result", "is_error": true}));
+    let due1 = keeper
+        .work
+        .continue_due()
+        .expect("first continuation scheduled");
+    assert!(snapshot(&keeper).goes_on);
+    assert!(!keeper.work.rests());
+
+    // Before due, nothing is sent.
+    assert!(!keeper.tick(due1 - Duration::from_secs(1)));
+    assert!(keeper.desk.out.iter().all(|m| m["type"] != "user"));
+
+    // At due, CONTINUE is sent over Claude's stdin pipe.
+    assert!(keeper.tick(due1));
+    let sent = keeper
+        .desk
+        .out
+        .iter()
+        .find(|m| m["type"] == "user")
+        .expect("continuation user prompt sent");
+    assert_eq!(
+        sent["message"]["content"],
+        vendetta_harness_claude::CONTINUE
+    );
+    assert!(keeper.work.continue_due().is_none());
+
+    // 2. 503 status on result without assistant error also schedules (2nd & 3rd attempts).
+    keeper.desk.out.clear();
+    keeper.heard(&json!({"type": "result", "is_error": true, "api_error_status": 503}));
+    let due2 = keeper
+        .work
+        .continue_due()
+        .expect("second continuation scheduled");
+    assert!(keeper.tick(due2));
+    keeper.heard(&json!({"type": "result", "is_error": true, "api_error_status": 500}));
+    let due3 = keeper
+        .work
+        .continue_due()
+        .expect("third continuation scheduled");
+    assert!(keeper.tick(due3));
+
+    // 4th consecutive transient error stops trying.
+    keeper.heard(&json!({"type": "result", "is_error": true, "api_error_status": 529}));
+    assert!(keeper.work.continue_due().is_none());
+
+    // 3. A successful turn resets attempts, and owner submit cancels a pending continuation.
+    keeper.heard(&json!({"type": "result", "is_error": false}));
+    keeper.heard(&json!({"type": "result", "is_error": true, "api_error_status": 502}));
+    assert!(keeper.work.continue_due().is_some());
+    keeper.asked(&json!({"op": "submit", "id": "a".repeat(32), "text": "hello"}));
+    assert!(keeper.work.continue_due().is_none());
+
+    // 4. 401 and 429 never auto-continue.
+    keeper.heard(&json!({"type": "result", "is_error": true, "api_error_status": 401}));
+    assert!(keeper.work.continue_due().is_none());
+    keeper.heard(&json!({"type": "result", "is_error": true, "api_error_status": 429}));
+    assert!(keeper.work.continue_due().is_none());
+}
+
+#[test]
+fn context_usage_falls_back_to_raw_max_tokens_when_max_tokens_is_zero() {
+    let (mut keeper, _folder) = keeper();
+    keeper.heard(&json!({"type": "result", "is_error": false}));
+    let req = keeper
+        .desk
+        .out
+        .iter()
+        .find(|m| m["request"]["subtype"] == "get_context_usage")
+        .expect("get_context_usage asked")["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": req,
+            "response": {"totalTokens": 1234, "maxTokens": 0, "rawMaxTokens": 200_000}
+        }
+    }));
+    let ctx = snapshot(&keeper)
+        .usage
+        .as_ref()
+        .and_then(|u| u.context.as_ref())
+        .expect("context usage set");
+    assert_eq!(ctx.used, 1234);
+    assert_eq!(ctx.window, Some(200_000));
+}
+
+#[test]
+fn naming_still_runs_after_a_leading_slash_command_and_parses_short_name_flags() {
+    let (mut keeper, _folder) = keeper();
+    keeper.turns.named = false;
+    // Send /model before the first regular prompt, and complete it.
+    let slash_id = "1".repeat(32);
+    keeper.asked(&json!({"op": "submit", "id": slash_id, "text": "/model sonnet"}));
+    keeper.heard(&json!({"type": "command_lifecycle", "state": "started", "uuid": slash_id}));
+    keeper.heard(&json!({"type": "result", "num_turns": 0, "result": "Set model to sonnet"}));
+    // Now send the first regular prompt: it should still request generate_session_title.
+    keeper.desk.out.clear();
+    let msg_id = "2".repeat(32);
+    keeper.asked(&json!({"op": "submit", "id": msg_id, "text": "Fix the build"}));
+    assert!(
+        keeper
+            .desk
+            .out
+            .iter()
+            .any(|m| m["request"]["subtype"] == "generate_session_title"),
+        "leading slash command must not suppress automatic naming"
+    );
+
+    // `-n` and `--name=` are recognized at launch.
+    let short = start::Launch::read(&["claude".into(), "-n".into(), "Short".into()]).unwrap();
+    assert_eq!(short.name.as_deref(), Some("Short"));
+    let eq = start::Launch::read(&["claude".into(), "--name=Equals".into()]).unwrap();
+    assert_eq!(eq.name.as_deref(), Some("Equals"));
+}
+
+#[test]
+fn mcp_form_multiple_of_is_relative_to_zero_not_minimum() {
+    let request = json!({
+        "mode": "form",
+        "mcp_server_name": "srv",
+        "message": "Pick an even count",
+        "requested_schema": {
+            "type": "object",
+            "properties": {
+                "n": {"type": "integer", "minimum": 1, "multipleOf": 2}
+            },
+            "required": ["n"]
+        }
+    });
+    let card = forms::form(&"a".repeat(32), &request);
+    let item_id = card.question.questions[0].id.clone();
+    let answer = |value: &str| vendetta_protocol::Answer {
+        id: item_id.clone(),
+        selected_options: Vec::new(),
+        custom_input: Some(value.into()),
+        note: None,
+    };
+    assert!(card.answered(&[answer("2")]).is_some());
+    assert!(card.answered(&[answer("3")]).is_none());
+}
+
+#[test]
+fn unknown_effort_name_marks_effort_unknown_instead_of_default() {
+    let effort =
+        super::super::wire::HeaderEffort::named("Sonnet 5.6".into(), Some(Some("turbo".into())))
+            .expect("valid header effort");
+    assert_eq!(effort.running(None).effort, None);
+}
