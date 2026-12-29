@@ -19,7 +19,7 @@ fn keeper() -> (Keeper, tempfile::TempDir) {
         process_start: "1".into(),
         session_id: "f1bc30ff-acfd-4994-8c05-43957680a635".into(),
     };
-    let mut host = Host::new(identity, folder.path().join("record.json"), &[]);
+    let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
     host.headless = true;
     let mut keeper = Keeper::new(host, Default::default()).unwrap();
     keeper.settle();

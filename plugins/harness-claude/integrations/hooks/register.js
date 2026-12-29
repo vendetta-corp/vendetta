@@ -267,6 +267,7 @@ export const register = on => {
     readiness.activity();
     bridge.activity++;
     bridge.turnOver = e.turnId;
+    bridge.reply.lost();
     bridge.approved.turnEnded(e.reason);
     await bind(api);
     const epoch = bridge.epoch;
@@ -392,6 +393,7 @@ export const register = on => {
     linksChecked = turn;
     const unresolved = await brokenLinks(nativeApi($), e.last_assistant_message);
     if (!unresolved.length) return result;
+    bridge.reply.sentBack();
     // Another hook's block, such as this repository's for uncommitted edits, goes with it.
     return { ...result, block: result.block ? `${result.block}\n\n${linksNotice(unresolved)}` : linksNotice(unresolved) };
   });
@@ -437,6 +439,11 @@ export const register = on => {
     bridge.commandRow(e);
     return next(e);
   });
+  // Observed: which row the block of the reply just written is.
+  on('session.append', { door: 'response' }, ($, e, next) => {
+    bridge.reply.row(e);
+    return next(e);
+  });
   on('session.append', { door: 'tool-result' }, ($, e, next) => bridge.deliverHeld(nativeApi($), e, next));
 
   // Claude listed the main loop's skills itself (with a typed prompt): the
@@ -449,15 +456,18 @@ export const register = on => {
 
   // An interrupted turn ends at its next step, with no request sent. A hook that
   // returns nothing leaves the stream beneath to Claude, so the reply's pieces pass
-  // the Mod by: they are read only while an approval waits to learn how it ended.
+  // the Mod by: they are read only while an approval waits to learn how it ended, or someone
+  // had the chat open as the response started.
   on('turn.step', async function* ($, e, next) {
     if (bridge.interruptsStep(e)) return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null };
     const approved = bridge.approvedIn(e.agentId);
+    const live = bridge.reply.begins(e);
     const stream = next(e);
-    if (!approved?.stepStarted()) return;
+    const waits = approved?.stepStarted();
+    if (!waits && !live) return;
     let stopReason = null;
-    const result = yield* watchStop(stream, reason => { stopReason = reason; });
-    await approved.stepAnswered(nativeApi($), stopReason);
+    const result = yield* watchStop(stream, reason => { stopReason = reason; }, live ? value => bridge.reply.piece(value) : undefined);
+    if (waits) await approved.stepAnswered(nativeApi($), stopReason);
     return result;
   });
 

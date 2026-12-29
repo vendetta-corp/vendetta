@@ -799,3 +799,41 @@ fn only_the_very_process_a_start_began_is_its() {
     // One started by hand beside it.
     assert!(!last.is_process(own + 1));
 }
+
+/// A chat that came from another computer runs with the model it had there, and with nothing else that
+/// one says; what it was started with here before stays.
+#[test]
+fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
+    vendetta_layers_testing::serve();
+    let desk = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("came-with");
+    instance.set_var("XDG_STATE_HOME", desk.path());
+    let program = desk.path().join("fixture");
+    std::fs::write(&program, "#!/bin/sh\n").unwrap();
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&program, runs).unwrap();
+    instance.set_var("PATH", desk.path());
+    let _entered = instance.enter();
+    let entry: crate::agents::history::Entry = serde_json::from_value(serde_json::json!({
+        "boot": "moved", "server": "", "pane": "", "tmux_session": "x", "provider": "fixture",
+        "pid": 1, "process_start": "7", "session_id": "one", "cwd": desk.path(), "state": "idle",
+        "updated_ms": 1, "title": "", "project": "x", "tab": "",
+    }))
+    .unwrap();
+    let said = |choice: &[&str], others| ChatLaunch {
+        choice: strings(choice),
+        others,
+    };
+    came_with(&entry, &said(&["--model", "large", "--unsafe"], true)).unwrap();
+    let there = of_ended(&entry).unwrap();
+    assert_eq!(there, said(&["--model", "large"], false));
+
+    let path = process_launch_path("", 1, "7").unwrap();
+    let mut saved = read_private_json::<SavedLaunch>(&path).unwrap().unwrap();
+    saved.own = Some(strings(&["--verbose", "--model", "large"]));
+    save_launch_value(&path, &saved).unwrap();
+    came_with(&entry, &said(&["--model", "small"], false)).unwrap();
+    let saved = read_private_json::<SavedLaunch>(&path).unwrap().unwrap();
+    assert_eq!(saved.own, Some(strings(&["--verbose", "--model", "small"])));
+    assert!(of_ended(&entry).unwrap().others);
+}

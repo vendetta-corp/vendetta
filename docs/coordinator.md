@@ -447,7 +447,8 @@ one worker:
   sandboxes; `host` or a sandbox, the worker you made it on; none, the Master's;
 - the Personal Hub's reminders run where the Personal Hub does;
 - a project file's schedules, on the worker that has the file;
-- one by folder (`--cwd`), on the worker where you made it.
+- one by folder (`--cwd`), on the worker where you made it;
+- one to a chat that [moved](agents.md#on-another-computer), where the chat is.
 
 ```sh
 vendetta schedule add --id review --cron '30 9 * * 1-5' \

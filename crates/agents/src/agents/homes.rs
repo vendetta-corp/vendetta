@@ -19,16 +19,22 @@ use super::{
     },
 };
 use anyhow::{Result, bail, ensure};
+use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use vendetta_base::enrollment::worker_id;
-use vendetta_protocol::rpc::homes::{CHAT_MOVED, ChatHome, HomeState};
+use vendetta_protocol::{
+    rpc::homes::{CHAT_MOVED, ChatHome, HomeState, note_early},
+    worker_identity, worker_key,
+};
 
 const WORD: Duration = Duration::from_secs(60);
+/// The least sleep of the computer after which that word is awaited again.
+const SLEPT_MS: i64 = 30_000;
 
 vendetta_instance::instance_local! {
     static HOMES: Store<Vec<ChatHome>> = Store::new(
@@ -71,9 +77,26 @@ impl Awaited {
 vendetta_instance::instance_local! {
     static AWAITED: Mutex<Option<Awaited>> = Mutex::new(Some(Awaited::now()));
 }
+vendetta_instance::instance_local! {
+    /// The clock that stands still while the computer sleeps, and the one that does not, as last seen.
+    static CLOCKS: Mutex<Option<(Instant, i64)>> = Mutex::new(None);
+}
 
 fn awaited() -> MutexGuard<'static, Option<Awaited>> {
-    AWAITED.lock().unwrap_or_else(|poison| poison.into_inner())
+    let mut awaited = AWAITED.lock().unwrap_or_else(|poison| poison.into_inner());
+    let now = (Instant::now(), chrono::Utc::now().timestamp_millis());
+    let mut clocks = CLOCKS.lock().unwrap_or_else(|poison| poison.into_inner());
+    // A chat may have moved meanwhile, and the link may not know yet that it is gone.
+    if clocks.replace(now).is_some_and(|last| slept(last, now)) {
+        *awaited = Some(Awaited::now());
+    }
+    awaited
+}
+
+/// Whether the computer slept between two looks at both clocks.
+fn slept(last: (Instant, i64), now: (Instant, i64)) -> bool {
+    let awake = i64::try_from((now.0 - last.0).as_millis()).unwrap_or(i64::MAX);
+    now.1.saturating_sub(last.1).saturating_sub(awake) >= SLEPT_MS
 }
 
 /// The worker starts: it waits from now on, not from its first message on.
@@ -143,7 +166,8 @@ pub fn coming() -> Vec<ChatHome> {
 /// chat that moved, nor goes back a term, unless its own file was lost or is an older one.
 fn keep(homes: &mut Vec<ChatHome>, before: &[ChatHome], own: &str) {
     let mut kept = 0;
-    for home in before.iter().filter(|home| home.is_not_at(own)) {
+    let left = |home: &&ChatHome| home.is_not_at(own) && !home.deleted;
+    for home in before.iter().filter(left) {
         let at = (homes.iter()).position(|told| told.conversation == home.conversation);
         match at {
             Some(at) if homes[at].term >= home.term => continue,
@@ -170,6 +194,46 @@ pub fn elsewhere(key: &str) -> Option<ChatHome> {
         .cloned()
 }
 
+/// What `key`, as this worker names agents, is of the computer that has its conversation now, as far
+/// as this one was told; none where it names that one.
+pub fn present(key: &str) -> Option<String> {
+    let own = worker_id()?;
+    let homes = known().ok()?;
+    let conversation = worker_identity(key).map_or(key, |(_, conversation)| conversation);
+    let home = homes
+        .iter()
+        .find(|home| home.conversation == conversation)?;
+    let now = match worker_identity(key) {
+        Some(_) => home.present(key)?,
+        None => home.present(&worker_key(&own, key)?)?,
+    };
+    let here = worker_identity(&now).filter(|(worker, _)| *worker == own);
+    Some(here.map_or_else(|| now.clone(), |(_, key)| key.to_owned()))
+}
+
+/// Leaves a chat that another computer has out of this worker's own list, unless each was `named`, and
+/// names those here by the keys they had elsewhere too.
+pub fn arrange(entries: &mut Vec<Value>, named: bool) {
+    let (Some(own), Ok(homes)) = (worker_id(), known()) else {
+        return;
+    };
+    let homes: HashMap<&str, &ChatHome> = homes
+        .iter()
+        .map(|home| (home.conversation.as_str(), home))
+        .collect();
+    entries.retain_mut(|entry| {
+        let key = entry["conversation_key"].as_str().unwrap_or_default();
+        let Some(home) = homes.get(key) else {
+            return true;
+        };
+        if home.place() != own {
+            return named;
+        }
+        note_early(entry, home.earlier());
+        true
+    });
+}
+
 /// Whether this worker can't tell of any chat where it lives, until the coordinator says it.
 fn unknown() -> bool {
     worker_id().is_some() && known().is_err()
@@ -189,6 +253,18 @@ pub fn ensure_here(key: &str) -> Result<()> {
         Some(HomeState::Settled) => {
             bail!("{CHAT_MOVED}: This chat goes on on another computer")
         }
+    }
+}
+
+/// Whether a message for `key` may be saved here: also for one that is leaving, which waits, and goes
+/// along with it, or is given here when it stays after all.
+pub fn ensure_takes(key: &str) -> Result<()> {
+    let leaves = |home: ChatHome| {
+        home.state == HomeState::Moving && worker_id().is_some_and(|own| home.place() == own)
+    };
+    match !unknown() && elsewhere(key).is_some_and(leaves) {
+        true => Ok(()),
+        false => ensure_here(key),
     }
 }
 
@@ -338,12 +414,29 @@ mod tests {
 
     fn home(session: &str, home: &str, state: HomeState, past: &[&str]) -> ChatHome {
         ChatHome {
+            deleted: false,
             conversation: key(session),
             home: home.into(),
             term: 2,
             state,
             past: past.iter().map(|id| (*id).to_owned()).collect(),
         }
+    }
+
+    #[test]
+    fn the_word_is_awaited_again_after_a_sleep_alone() {
+        let last = (Instant::now(), 1_000_000);
+        let after = |awake: u64, passed: i64| {
+            slept(
+                last,
+                (last.0 + Duration::from_secs(awake), last.1 + passed * 1000),
+            )
+        };
+        assert!(after(1, 60) && after(3600, 3700));
+        assert!(!after(3600, 3600) && !after(1, 20) && !after(10, -500));
+        *awaited() = None;
+        *CLOCKS.lock().unwrap() = Some((Instant::now(), last.1));
+        assert!(awaited().is_some());
     }
 
     #[test]

@@ -45,19 +45,32 @@ impl Log {
         self.disk.accepts()?;
         let folder = self.files.clone();
         let writing = self.begin()?;
-        let key = insert(
-            &writing,
-            &folder,
-            no,
-            &New {
-                kind: Kind::Message,
-                state: Some(State::Waiting),
-                why: message.why.as_deref(),
-                source: None,
-                request: Some(&message.request),
-                content: &message.content,
-            },
-        )?;
+        let key = insert(&writing, &folder, no, &waiting(message))?;
+        let row = by_key(&writing, no, key)?;
+        writing.commit()?;
+        Ok(row)
+    }
+
+    /// Takes the message of the cancelled row `key` again, as one that waits: that row stays, left
+    /// empty, and the request is the new one's.
+    pub fn accept_again(&mut self, chat: &str, key: i64, message: &Message) -> Result<Row> {
+        let no = chat_no(&self.db, chat)?;
+        let before = by_key(&self.db, no, key)?;
+        if before.state != Some(State::Cancelled) {
+            return Err(before.state.map_or(Error::NoRow, Error::Settled));
+        }
+        self.disk.accepts()?;
+        let folder = self.files.clone();
+        let writing = self.begin()?;
+        // First: a copy, which takes the rows in this order, has a request once too.
+        writing
+            .prepare_cached(
+                "UPDATE row SET why = NULL, rev = ?3, request = NULL, erased = 1, text = '',
+                     data = NULL
+                 WHERE chat = ?1 AND key = ?2",
+            )?
+            .execute(params![no, key, next_rev(&writing)?])?;
+        let key = insert(&writing, &folder, no, &waiting(message))?;
         let row = by_key(&writing, no, key)?;
         writing.commit()?;
         Ok(row)
@@ -423,6 +436,18 @@ struct New<'a> {
     source: Option<&'a Source>,
     request: Option<&'a str>,
     content: &'a Content,
+}
+
+/// The row of a message that waits.
+fn waiting(message: &Message) -> New<'_> {
+    New {
+        kind: Kind::Message,
+        state: Some(State::Waiting),
+        why: message.why.as_deref(),
+        source: None,
+        request: Some(&message.request),
+        content: &message.content,
+    }
 }
 
 fn insert(db: &Connection, folder: &Path, no: i64, new: &New) -> Result<i64> {

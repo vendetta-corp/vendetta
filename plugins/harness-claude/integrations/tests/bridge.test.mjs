@@ -4,6 +4,7 @@ import { webcrypto } from 'node:crypto';
 import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '../hooks/questions.js';
 import { TaskSnapshots } from '../hooks/tasks.js';
 import { NativeBridge, ComposerReadiness, approvalText, commandList, headerEffort, describeConfirmation, describeElicitation, heldBand, sharedPluginDirs, shownInput, shownUsage, skillDescription, skillsReminder, watchStop } from '../hooks/bridge.js';
+import { LiveReply } from '../hooks/live.js';
 import { register } from '../hooks/register.js';
 import { PLAN_LOOK_MS } from '../hooks/plans.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
@@ -476,6 +477,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
   if (wait) await ready.promise;
   return {
     $, hooks, invoke, helped, posted, get helpersClosed() { return helpersClosed; }, states, settled, settles, deliveries, polls, rows, decisions, store, pauses, clockNow, timers, ready,
+    answer: reply => answerPoll(reply),
     // The helper ends the poll it held; the Mod's next request takes the command.
     poll(command) { queued = command; if (held) answerPoll({ command: null, again: true }); else timers.get(500)(); },
     // The helper answers the held poll without a command.
@@ -5437,4 +5439,174 @@ test('a prompt that comes again under its id is only told how it stands', { time
   await send(5, 'five', next);
   assert.deepEqual(await last(), ['rejected', undefined]);
   assert.deepEqual(submitted, ['one', 'three', 'four']);
+});
+
+// The reply as whoever reads along holds it, from the lines sent, as the helper takes them.
+function alongside() {
+  const reply = new LiveReply();
+  const seen = { lines: [], blocks: new Map(), fails: false };
+  let due = null;
+  reply.watch(true, async pieces => {
+    if (seen.fails) throw new Error('too much waits on this pipe');
+    seen.lines.push(pieces);
+    for (const { block, whole, text, source, gone } of pieces) {
+      const held = seen.blocks.get(block);
+      assert.ok(whole || held, 'more of a block never begun');
+      if (gone) seen.blocks.delete(block);
+      else seen.blocks.set(block, { text: (whole ? '' : held.text) + text, source });
+    }
+  }, (_, run) => { assert.equal(due, null, 'one timer at a time'); due = run; });
+  seen.tick = async () => { const run = due; due = null; run?.(); await settle(); return Boolean(run); };
+  seen.all = async () => { while (await seen.tick()); return [...seen.blocks.values()].map(({ text, source }) => [text, source]); };
+  const text = said => reply.piece({ kind: 'text', index: 0, text: said });
+  const engine = () => reply.piece({ kind: 'engine', ref: 1 });
+  const row = (uuid, more = {}) => reply.row({ uuid, message: { content: [{ type: 'text', text: '' }] }, ...more });
+  return { reply, seen, text, engine, row };
+}
+
+test('what is written goes in one line each time, and each block becomes its row', async () => {
+  const { reply, seen, text, engine, row } = alongside();
+  assert.equal(reply.begins({ agentId: 'child' }), false);
+  assert.equal(reply.begins({}), true);
+  engine();
+  text('Hel'); text('lo');
+  assert.deepEqual(await seen.all(), [['Hello', undefined]]);
+  assert.equal(seen.lines.length, 1);
+  text(' you'); engine();
+  row('child-row', { agentId: 'child' });
+  reply.row({ uuid: 'thought', message: { content: [{ type: 'thinking' }] } });
+  row('row-1');
+  engine(); engine();
+  reply.piece({ kind: 'thinking', index: 1, text: 'hidden' });
+  text('Second'); engine(); row('row-2'); engine();
+  assert.deepEqual(await seen.all(), [['Hello you', 'row-1'], ['Second', 'row-2']]);
+  assert.equal(await seen.tick(), false, 'nothing is sent while nothing is new');
+});
+
+test('text a request cut off had goes as it is made again; after Escape it is its row; sent back by a Stop hook, its rows go', async () => {
+  const { reply, seen, text, engine, row } = alongside();
+  reply.begins({});
+  text('Cut'); engine();
+  assert.deepEqual(await seen.all(), [['Cut', undefined]]);
+  engine();
+  assert.deepEqual(await seen.all(), []);
+  text('Again'); engine(); row('row'); engine();
+  // The next response is cut off for good, and Claude makes a new one.
+  text('Lost');
+  assert.deepEqual(await seen.all(), [['Again', 'row'], ['Lost', undefined]]);
+  reply.begins({});
+  text('Sofar');
+  row('after-escape');
+  reply.lost();
+  assert.deepEqual(await seen.all(), [['Again', 'row'], ['Sofar', 'after-escape']]);
+  reply.sentBack();
+  assert.deepEqual(await seen.all(), [['Again', 'row']]);
+});
+
+test('a line the pipe refuses is told whole later; a long text goes in parts that split no character', async () => {
+  const { reply, seen, text, engine, row } = alongside();
+  reply.begins({});
+  text('One');
+  await seen.tick();
+  seen.fails = true;
+  text(' two');
+  await seen.tick();
+  seen.fails = false;
+  text(' three');
+  assert.deepEqual(await seen.all(), [['One two three', undefined]]);
+  const long = `x${'😀'.repeat(40000)}`;
+  text(long); engine(); row('row');
+  assert.deepEqual(await seen.all(), [[`One two three${long}`, 'row']]);
+  for (const line of seen.lines) assert.ok(JSON.stringify(line).length < 200000 && line.every(({ text }) => text.isWellFormed()));
+});
+
+test('blocks a refused line held go again before newer ones, as the helper takes them', async () => {
+  const { reply, seen, text, engine, row } = alongside();
+  reply.begins({});
+  text('Short'); engine(); row('one'); engine();
+  text('y'.repeat(40000));
+  seen.fails = true;
+  await seen.tick();
+  seen.fails = false;
+  assert.deepEqual(await seen.all(), [['Short', 'one'], ['y'.repeat(40000), undefined]]);
+  assert.equal(seen.lines[0][0].text, 'Short');
+});
+
+test('half a character at the end of a block holds up neither the timer nor its row, and a block has an end', async () => {
+  const { reply, seen, text, engine, row } = alongside();
+  reply.begins({});
+  text('Hi \ud83d');
+  assert.deepEqual(await seen.all(), [['Hi ', undefined]]);
+  text('\ude00 there \ud83d'); engine(); row('row');
+  assert.deepEqual(await seen.all(), [['Hi 😀 there ', 'row']]);
+  engine(); text('z'.repeat(300000)); text('more');
+  const [, [long]] = await seen.all();
+  assert.equal(long.length, 256 * 1024);
+});
+
+test('as another conversation begins, nothing of the one before is told on', { timeout: 4000 }, async () => {
+  for (const refused of [false, true]) {
+    const { reply, seen, text, engine, row } = alongside();
+    reply.begins({});
+    text('Before'); engine(); row('before'); engine();
+    text('Still');
+    seen.fails = refused;
+    // The line is on its way, or gathers yet, as the conversation ends.
+    const sending = refused ? seen.tick() : null;
+    reply.clear();
+    await sending;
+    seen.fails = false;
+    text(' said');
+    row('late');
+    reply.sentBack();
+    assert.deepEqual(await seen.all(), []);
+    reply.begins({});
+    text('After');
+    assert.deepEqual(await seen.all(), [['After', undefined]]);
+  }
+
+  // `/clear` is one, in the session itself.
+  let session = 'session';
+  const harness = await nativeHookHarness({ sessionId: async () => session });
+  const cleared = LiveReply.prototype.clear;
+  let clears = 0;
+  LiveReply.prototype.clear = function () { clears++; return cleared.call(this); };
+  try {
+    await idle(harness);
+    clears = 0;
+    await harness.invoke('session.end', { reason: 'clear', sessionId: 'session' }, async () => { session = 'fresh'; return {}; });
+    assert.ok(clears >= 1);
+  } finally { LiveReply.prototype.clear = cleared; await harness.close(); }
+});
+
+test('with nobody reading along nothing is read or sent; who comes back gets the open block whole', { timeout: 4000 }, async () => {
+  const { reply, seen, text } = alongside();
+  reply.begins({});
+  text('Open');
+  await seen.all();
+  const { send, after } = reply;
+  reply.watch(false);
+  text(' and on');
+  await seen.all();
+  assert.equal(seen.lines.length, 1);
+  reply.watch(true, send, after);
+  assert.deepEqual(await seen.all(), [['Open and on', undefined]]);
+  reply.watch(false);
+  assert.equal(reply.begins({}), false);
+
+  // In the session itself, by the helper's word with a poll's answer.
+  const harness = await nativeHookHarness();
+  try {
+    const passes = async () => { const seen = { passed: 0 }; await step(harness, Promise.resolve({ stopReason: 'end_turn' }), {}, seen); return seen.passed; };
+    const asked = async count => { while (harness.polls.length < count) await settle(); };
+    assert.equal(harness.states.at(-1).live, true);
+    assert.equal(await passes(), 0);
+    await asked(1);
+    harness.answer({ command: null, again: true, live: true });
+    await asked(2);
+    assert.equal(await passes(), 2);
+    harness.answer({ command: null, again: true });
+    await asked(3);
+    assert.equal(await passes(), 0);
+  } finally { await harness.close(); }
 });

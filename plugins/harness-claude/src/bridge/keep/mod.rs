@@ -103,6 +103,8 @@ impl Keeper {
             out: Vec::new(),
             running: false,
         };
+        // One with nothing in it yet, so that nothing is supposed of it.
+        desk.snapshot();
         let opening = Some(desk.ask(json!({"subtype": "initialize"}))?);
         Ok(Self {
             desk,
@@ -326,7 +328,7 @@ fn keep(launch: &start::Launch, before: HashSet<u128>, held: &mut Held) -> Resul
         process_start: start.clone(),
         session_id: launch.session.clone(),
     };
-    let mut host = Host::new(identity, record, &prior);
+    let mut host = Host::new(identity, record, &prior)?;
     host.headless = true;
     prune(&prior);
     let mut keeper = Keeper::new(host, before)?;

@@ -95,7 +95,25 @@ impl Control {
         self.call_reply(name, arguments)?.into_value()
     }
 
-    pub(crate) fn call_reply(&mut self, name: &str, mut arguments: Value) -> Result<Reply> {
+    pub(crate) fn call_reply(&mut self, name: &str, arguments: Value) -> Result<Reply> {
+        if self.depth > 0 || name != "read_agent_live" {
+            return self.call_reply_as_is(name, arguments);
+        }
+        let id = arguments["id"].as_str().unwrap_or_default().to_owned();
+        self.call_reply_as_is(name, arguments).or_else(|error| {
+            use vendetta_protocol::rpc::conversation::AgentLive;
+            if !AgentLive::unknown_there(&format!("{error:#}")) {
+                return Err(error);
+            }
+            let none = AgentLive {
+                id,
+                ..Default::default()
+            };
+            Ok(Reply::Value(serde_json::to_value(none)?))
+        })
+    }
+
+    fn call_reply_as_is(&mut self, name: &str, mut arguments: Value) -> Result<Reply> {
         if self.depth == 0
             && self.named_caller.is_none()
             && NAMES_CALLER.contains(&name)
@@ -123,6 +141,13 @@ impl Control {
             anyhow::ensure!(
                 self.goes_on_with_a_chat()?,
                 "owner_only: only the owner has a conversation go on in another folder"
+            );
+        }
+        // A caller's own call follows a chat that moved; over a link the coordinator had it follow.
+        if self.depth == 0 && !self.local_only && !self.coordinator_link {
+            vendetta_protocol::rpc::homes::redirect(
+                &mut arguments,
+                vendetta_agents::agents::homes::present,
             );
         }
         // Only a caller's own call: one the worker makes while serving another stays here.

@@ -70,6 +70,7 @@ mod host;
 mod keep;
 mod limit;
 mod pipe;
+mod reads;
 mod transport;
 mod wire;
 
@@ -433,6 +434,9 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
     if let Some(compacted) = &host.compacted {
         deadline = deadline.min(compacted.look);
     }
+    if let Some(due) = host.reads.due() {
+        deadline = deadline.min(due);
+    }
     if let Some(held) = &host.held {
         deadline = deadline.min(held.since + host.hold_for(held));
     } else if let Some(healthy) = host.healthy {
@@ -549,7 +553,7 @@ pub(crate) fn run() -> Result<()> {
         process_start: start.clone(),
         session_id: bootstrap.session_id,
     };
-    let mut host = Host::new(identity, hook, &prior);
+    let mut host = Host::new(identity, hook, &prior)?;
     host.persist()?;
     // The state a replaced helper left reads until this one's Mod reports;
     // the next prune takes it.
@@ -649,6 +653,7 @@ pub(crate) fn run() -> Result<()> {
             Err(e) => return Err(e.into()),
         }
         host.settle_switch()?;
+        host.serve_reads(Instant::now());
         host.release();
         for line in std::mem::take(&mut host.out) {
             if pipe.send(&line).is_err() {
