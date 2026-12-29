@@ -7,7 +7,7 @@
 use super::agents::Entry;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
-use vendetta_protocol::Event;
+use vendetta_protocol::{Event, Topic};
 
 /// The first link protocol that tells them.
 pub const PROTOCOL: u32 = 11;
@@ -15,8 +15,8 @@ pub const PROTOCOL: u32 = 11;
 pub struct List {
     /// The method that answers it.
     pub method: &'static str,
-    /// The events after which it may be another.
-    pub events: &'static [Event],
+    /// The event topics after which it may be another.
+    pub events: &'static [Topic],
     /// How long after its last answer it is looked at again at the soonest.
     pub least: Duration,
     /// The fields of the answer that hold entries, each a row.
@@ -25,7 +25,7 @@ pub struct List {
 
 const SOON: Duration = Duration::from_millis(500);
 
-const fn small(method: &'static str, events: &'static [Event]) -> List {
+const fn small(method: &'static str, events: &'static [Topic]) -> List {
     List {
         method,
         events,
@@ -37,41 +37,43 @@ const fn small(method: &'static str, events: &'static [Event]) -> List {
 pub const LISTS: &[List] = &[
     List {
         method: "list_history",
-        events: &[Event::History],
+        events: &[Topic::History],
         least: SOON,
         entries: &["entries"],
     },
     List {
         method: "overview",
         events: &[
-            Event::Agents,
-            Event::History,
-            Event::Alerts,
-            Event::Live,
-            Event::Tasks,
-            Event::Schedules,
+            Topic::Agents,
+            Topic::History,
+            Topic::Alerts,
+            Topic::Live,
+            Topic::Tasks,
+            Topic::Schedules,
         ],
         // As often as the app reads it.
         least: Duration::from_secs(2),
         entries: &["attention", "running", "ready", "ended"],
     },
-    small("list_projects", &[Event::Projects]),
-    small("project_files", &[Event::ProjectFiles]),
-    small("alerts", &[Event::Alerts]),
-    small("agent_notes", &[Event::Notes]),
-    small("live", &[Event::Live]),
-    small("notifications", &[Event::Notifications]),
+    small("list_projects", &[Topic::Projects]),
+    small("project_files", &[Topic::ProjectFiles]),
+    small("alerts", &[Topic::Alerts]),
+    small("agent_notes", &[Topic::Notes]),
+    small("live", &[Topic::Live]),
+    small("notifications", &[Topic::Notifications]),
     List {
         method: "pictures",
-        events: &[Event::History],
+        events: &[Topic::History],
         least: SOON,
         entries: &["pictures"],
     },
+    small("plugin_offers", &[Topic::Services, Topic::Ui]),
 ];
 
 /// Whether a list may be another after `event`.
 pub fn changes(event: &Event) -> bool {
-    LISTS.iter().any(|list| list.events.contains(event))
+    let topic = event.topic();
+    LISTS.iter().any(|list| list.events.contains(&topic))
 }
 
 pub fn list(method: &str) -> Option<&'static List> {

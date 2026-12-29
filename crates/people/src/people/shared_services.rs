@@ -119,6 +119,78 @@ vendetta_instance::instance_local! {
     static CALLS: LazyLock<Counts> = LazyLock::new(Counts::default);
 }
 
+/// Fleet-wide service listing hook installed by the worker so the admin offers
+/// people services running on any of the owner's linked computers.
+type FleetListing = Arc<dyn Fn() -> vendetta_protocol::rpc::plugins::ServiceList + Send + Sync>;
+/// Fleet-wide service call hook installed by the worker so the admin routes a
+/// person's call by the one fleet rule while keeping `serves` and `Counts` here.
+type FleetCall = Arc<
+    dyn Fn(&str, &str, Value, Option<&str>, Option<Duration>, &AtomicBool) -> Result<Value>
+        + Send
+        + Sync,
+>;
+
+fn fleet_hooks() -> &'static Mutex<Option<(FleetListing, FleetCall)>> {
+    vendetta_instance::instance_local! {
+        static HOOKS: OnceLock<Mutex<Option<(FleetListing, FleetCall)>>> = OnceLock::new();
+    }
+    HOOKS.get_or_init(Mutex::default)
+}
+
+/// Installs the worker's fleet listing and call hooks for people's services.
+pub fn install_fleet(
+    listing: impl Fn() -> vendetta_protocol::rpc::plugins::ServiceList + Send + Sync + 'static,
+    call: impl Fn(&str, &str, Value, Option<&str>, Option<Duration>, &AtomicBool) -> Result<Value>
+    + Send
+    + Sync
+    + 'static,
+) {
+    *fleet_hooks().lock().unwrap() = Some((Arc::new(listing), Arc::new(call)));
+}
+
+fn available_services() -> vendetta_protocol::rpc::plugins::ServiceList {
+    let listing = fleet_hooks()
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|(listing, _)| listing.clone());
+    if let Some(listing) = listing {
+        return listing();
+    }
+    vendetta_plugins::services::listing()
+}
+
+fn shared_listing() -> Value {
+    let mut services: Vec<Value> = available_services()
+        .services
+        .into_iter()
+        .filter_map(|service| {
+            let methods: Vec<Value> = service
+                .methods
+                .into_iter()
+                .filter_map(|method| {
+                    let people = method.people?;
+                    Some(json!({"name": method.name, "people": people}))
+                })
+                .collect();
+            (!methods.is_empty()).then(|| json!({"name": service.name, "methods": methods}))
+        })
+        .collect();
+    services.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    json!({ "services": services })
+}
+
+fn shared_people(service: &str, method: &str) -> Option<vendetta_protocol::PeopleDeclaration> {
+    available_services()
+        .services
+        .into_iter()
+        .find(|s| s.name == service)?
+        .methods
+        .into_iter()
+        .find(|m| m.name == method)?
+        .people
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PersonCall {
@@ -138,7 +210,7 @@ pub(super) fn serve(
     stop: &AtomicBool,
 ) -> Option<Result<Value>> {
     let result = match method {
-        "admin_services" => serves(person).map(|()| vendetta_plugins::services::shared()),
+        "admin_services" => serves(person).map(|()| shared_listing()),
         "admin_service_call" => serves(person).and_then(|()| call_for(person, params, stop)),
         _ => return None,
     };
@@ -152,7 +224,7 @@ fn call_for(
 ) -> Result<Value> {
     let call: PersonCall = serde_json::from_value(params)?;
     let (service, method) = (call.service.as_str(), call.method.as_str());
-    let people = vendetta_plugins::services::people(service, method)
+    let people = shared_people(service, method)
         .with_context(|| format!("service_unknown: the admin shares no {service} {method}"))?;
     let limit = people.max_args.unwrap_or(MAX_PEOPLE_ARGS);
     ensure!(
@@ -167,12 +239,28 @@ fn call_for(
                 people.each, people.all
             )
         })?;
+    let deadline = call.deadline_ms.map(Duration::from_millis);
+    let fleet_call = fleet_hooks()
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|(_, call)| call.clone());
+    if let Some(fleet_call) = fleet_call {
+        return fleet_call(
+            service,
+            method,
+            call.args,
+            Some(&person.name),
+            deadline,
+            stop,
+        );
+    }
     vendetta_plugins::services::call_as_worker(
         service,
         method,
         call.args,
         Some(&person.name),
-        call.deadline_ms.map(Duration::from_millis),
+        deadline,
         stop,
     )
 }
@@ -310,20 +398,9 @@ pub fn call(
 }
 
 /// A person's own answer, with the admin's for each top-level field it
-/// leaves null, false, or out.
+/// leaves null, false, or out: the same rule fleet routing uses.
 fn fill(own: Value, admin: Value) -> Value {
-    let (Value::Object(mut own), Value::Object(admin)) = (own.clone(), admin) else {
-        return own;
-    };
-    for (key, theirs) in admin {
-        let missing = own
-            .get(&key)
-            .is_none_or(|value| value.is_null() || *value == Value::Bool(false));
-        if missing {
-            own.insert(key, theirs);
-        }
-    }
-    Value::Object(own)
+    vendetta_base::link::offers::fill(own, admin)
 }
 
 /// The error a caller reads when neither this worker nor the admin serves a

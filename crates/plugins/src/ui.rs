@@ -617,9 +617,13 @@ pub fn set_contributions(
     let mut registry = registry().lock().unwrap();
     let published = published(&mut registry, connection, plugin);
     let changed = published.contributions != checked;
+    let offer_changed = changed || published.on_demand != prefixes;
     published.contributions = checked;
     published.on_demand = prefixes;
     published.fresh = fresh;
+    if offer_changed {
+        bump_offers_version();
+    }
     Ok(changed)
 }
 
@@ -678,6 +682,7 @@ pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
                     read: None,
                 },
             );
+            bump_offers_version();
             true
         }
     };
@@ -690,11 +695,15 @@ pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
 /// Removes one of a plugin's pages; whether it had it.
 pub fn remove_page(connection: u64, plugin: &str, page: &str) -> bool {
     let mut registry = registry().lock().unwrap();
-    registry
+    let removed = registry
         .plugins
         .get_mut(plugin)
         .filter(|published| published.connection == connection)
-        .is_some_and(|published| published.pages.remove(page).is_some())
+        .is_some_and(|published| published.pages.remove(page).is_some());
+    if removed {
+        bump_offers_version();
+    }
+    removed
 }
 
 /// A plugin's connection ended: what it published goes, and its calls fail.
@@ -710,7 +719,57 @@ pub fn forget(connection: u64) -> Option<String> {
         .find(|(_, published)| published.connection == connection)
         .map(|(plugin, _)| plugin.clone())?;
     registry.plugins.remove(&plugin);
+    bump_offers_version();
     Some(plugin)
+}
+
+vendetta_instance::instance_local! {
+    static OFFERS_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+}
+
+fn bump_offers_version() {
+    OFFERS_VERSION.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
+/// Monotonic counter bumped only when UI offers change (contributions, on-demand
+/// prefixes, or page names added/removed), never on page content updates.
+pub fn offers_version() -> u64 {
+    OFFERS_VERSION.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// One plugin's UI offer: contributions, published page names (never content),
+/// and on-demand page prefixes.
+pub struct UiOffer {
+    pub contributions: Vec<vendetta_protocol::rpc::ui::Contribution>,
+    pub pages: Vec<String>,
+    pub on_demand: Vec<String>,
+}
+
+/// Every plugin's UI offer: contributions, published page names (never content),
+/// and on-demand page prefixes.
+pub fn plugin_offers() -> BTreeMap<String, UiOffer> {
+    let registry = registry().lock().unwrap();
+    registry
+        .plugins
+        .iter()
+        .map(|(plugin, published)| {
+            let contributions = published
+                .contributions
+                .iter()
+                .filter_map(|c| serde_json::from_value(c.clone()).ok())
+                .collect();
+            let pages = published.pages.keys().cloned().collect();
+            let on_demand = published.on_demand.clone();
+            (
+                plugin.clone(),
+                UiOffer {
+                    contributions,
+                    pages,
+                    on_demand,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Every contribution, each with its plugin, by slot, order, plugin, id.

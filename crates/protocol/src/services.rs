@@ -192,6 +192,17 @@ pub struct MethodDeclaration {
     /// none means no other worker.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote: Vec<Remote>,
+    /// Another computer's copy fills in each top-level field this one leaves
+    /// null, false, or out: for what a service offers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fill: bool,
+    /// Field name carrying a session id in `args` and `result`: calls with
+    /// this key stay on the computer whose call returned it, never failing over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_key: Option<String>,
+    /// With `session_key`: this method ends the session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_end: bool,
 }
 
 /// A worker that may call another's copy of a method, one way only: a host

@@ -279,6 +279,7 @@ pub(crate) struct Looks {
 #[derive(Default)]
 struct Looking {
     lists: [Look; LISTS.len()],
+    ui_offers_version: u64,
     ended: bool,
 }
 
@@ -318,10 +319,30 @@ impl Looks {
 
     pub(crate) fn happened(&self, event: &Event) {
         let mut state = self.lock();
+        let topic = event.topic();
+        let ui_changed = if matches!(event, Event::Ui { .. }) {
+            let now = vendetta_plugins::ui::offers_version();
+            let changed = now != state.ui_offers_version;
+            if changed {
+                state.ui_offers_version = now;
+            }
+            changed
+        } else {
+            true
+        };
+        let mut woke = false;
         for (list, look) in LISTS.iter().zip(&mut state.lists) {
-            look.changed |= list.events.contains(event);
+            if list.method == "plugin_offers" && matches!(event, Event::Ui { .. }) && !ui_changed {
+                continue;
+            }
+            if list.events.contains(&topic) {
+                look.changed = true;
+                woke = true;
+            }
         }
-        self.woken.notify_all();
+        if woke {
+            self.woken.notify_all();
+        }
     }
 
     pub(crate) fn again(&self, method: &str) {

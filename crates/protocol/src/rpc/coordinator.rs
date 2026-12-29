@@ -25,8 +25,11 @@ use serde_json::Value;
 /// harnesses a worker can start (`harnesses`). 14: where the chats live that were
 /// moved (`homes`). 15: chats that move (`home_move`). 16: what goes along with one
 /// (`home_about`'s `marks` and `launch`), and the messages that waited for it (`take_waiting`).
+/// 17: a worker's `plugin_offers` list (services, UI contributions, page names).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 16;
+pub const LINK_PROTOCOL: u32 = 17;
+/// The first link protocol that tells a worker's `plugin_offers` list.
+pub const OFFERS_PROTOCOL: u32 = 17;
 /// The oldest link protocol a worker sends its coordinator calls to other
 /// workers over.
 pub const CALLS_PROTOCOL: u32 = 8;
@@ -79,6 +82,9 @@ pub struct FleetCall {
     /// decided it; without one the words are nobody's known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// Who asks, for a plugin or service call, as the asking worker decided it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<Value>,
     /// The worker that runs the call remembers its answer by this: asked
     /// again, it gives that and runs nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]

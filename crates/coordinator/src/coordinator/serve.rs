@@ -163,6 +163,10 @@ pub struct Coordinator {
     pub schedules: super::schedules::Schedules,
     /// The workers' lists joined here.
     pub joined: Arc<super::joined::Joined>,
+    /// Stateful service sessions pinned to the worker that started them.
+    pub sessions: vendetta_base::link::offers::Sessions,
+    /// Page-letter assignments for the coordinator's app's merged contributions.
+    pub page_letters: Mutex<super::app::PageLetters>,
     /// Its own plugins that hear events.
     pub(super) subscribers: Arc<Subscribers>,
     /// The coordinator stops, and its plugins ended: every link ends.
@@ -350,7 +354,13 @@ pub fn serve() -> Result<()> {
                 .get(vendetta_protocol::rpc::coordinator::PLACES)
                 .is_some_and(|places| places.enabled),
         )?,
-        joined: Arc::default(),
+        joined: Arc::new(super::joined::Joined::open(
+            state.join("plugin-offers.json"),
+        )?),
+        sessions: Default::default(),
+        page_letters: Mutex::new(super::app::PageLetters::open(
+            state.join("page-letters.json"),
+        )),
         subscribers: subscribers.clone(),
         delivering: Default::default(),
         master: super::master::Master::new(
@@ -537,6 +547,7 @@ pub fn serve() -> Result<()> {
         socket_path.display()
     );
     let heartbeat = vendetta_protocol_rt::Heartbeat::new("Coordinator", Duration::from_secs(60));
+    let mut awaited = coordinator.registry.awaited();
     let mut warned_missing_worker = false;
     loop {
         heartbeat.beat();
@@ -553,6 +564,20 @@ pub fn serve() -> Result<()> {
         }
         coordinator.master.refresh();
         coordinator.settings.refresh();
+        if !awaited.is_empty() {
+            let now_awaited = coordinator.registry.awaited();
+            if now_awaited != awaited {
+                let done = awaited.difference(&now_awaited).any(|id| {
+                    coordinator.registry.is_owner_worker(id)
+                        && !coordinator.registry.linked(id)
+                        && !coordinator.joined.offered_plugins(id).is_empty()
+                });
+                awaited = now_awaited;
+                if done {
+                    super::app::links_changed(&coordinator);
+                }
+            }
+        }
         harnesses.refresh();
         let needs_local_worker = coordinator.settings.has_enabled_worker_plugins()
             && super::local_worker(&coordinator.registry).is_none();
@@ -1048,8 +1073,10 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>, slot: Slot) -> Result
                 .and_then(|()| coordinator.leases.drop_worker(&worker_id))
                 .and_then(|()| drop_places(coordinator, &worker_id))
                 .and_then(|()| coordinator.credentials.drop_worker(&worker_id))
-                .and_then(|()| drop_shared(coordinator, &worker_id, made))
-            {
+                .and_then(|()| {
+                    coordinator.joined.forget(&worker_id);
+                    drop_shared(coordinator, &worker_id, made)
+                }) {
                 Ok(()) => Own::Left,
                 Err(error) => Own::Refused {
                     error: format!("{error:#}"),

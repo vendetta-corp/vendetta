@@ -47,6 +47,13 @@ struct Method {
     limits: std::collections::BTreeMap<String, u64>,
     /// Which other workers may call this worker's copy.
     remote: Vec<Remote>,
+    /// Another computer's copy fills in each top-level field this one leaves
+    /// null, false, or out.
+    fill: bool,
+    /// Field name carrying a session id in args/result.
+    session_key: Option<String>,
+    /// With `session_key`: this method ends the session.
+    session_end: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -92,6 +99,21 @@ fn publisher() -> &'static Mutex<Option<Publish>> {
         static PUBLISH: OnceLock<Mutex<Option<Publish>>> = OnceLock::new();
     }
     PUBLISH.get_or_init(Mutex::default)
+}
+
+/// Returns `(fill, session_key)` if `(service, method)` is currently served locally.
+pub fn local_method_flags(service: &str, method: &str) -> Option<(bool, Option<String>)> {
+    let registry = registry().lock().unwrap();
+    for (_, services) in registry.plugins.values() {
+        for s in services {
+            if s.name == service
+                && let Some(m) = s.methods.iter().find(|m| m.name == method)
+            {
+                return Some((m.fill, m.session_key.clone()));
+            }
+        }
+    }
+    None
 }
 
 /// Where the worker's own calls publish their events: its control server.
@@ -171,6 +193,19 @@ fn method(declared: &MethodDeclaration) -> Result<Method> {
         "service method {}: at most {MAX_LIMITS} limits, named in snake_case",
         declared.name
     );
+    if let Some(key) = &declared.session_key {
+        ensure!(
+            valid_service_name(key),
+            "service method {}: session_key {:?} is a lowercase name of up to 32",
+            declared.name,
+            key
+        );
+    }
+    ensure!(
+        !declared.session_end || declared.session_key.is_some(),
+        "service method {}: session_end requires session_key",
+        declared.name
+    );
     Ok(Method {
         name: declared.name.clone(),
         callers,
@@ -186,6 +221,9 @@ fn method(declared: &MethodDeclaration) -> Result<Method> {
             remote.dedup();
             remote
         },
+        fill: declared.fill || people.is_some_and(|p| p.fill),
+        session_key: declared.session_key.clone(),
+        session_end: declared.session_end,
     })
 }
 
@@ -321,13 +359,19 @@ pub fn listing() -> ServiceList {
                         people: method.people,
                         limits: method.limits.clone(),
                         remote: method.remote.clone(),
+                        fill: method.fill,
+                        session_key: method.session_key.clone(),
+                        session_end: method.session_end,
                     })
                     .collect(),
             })
         })
         .collect();
     services.sort_by(|a, b| a.name.cmp(&b.name));
-    ServiceList { services }
+    ServiceList {
+        services,
+        away: Vec::new(),
+    }
 }
 
 /// [`listing`] as JSON.

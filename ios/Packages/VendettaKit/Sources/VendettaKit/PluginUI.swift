@@ -64,13 +64,15 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
     public var order: Double
     /// `when.live`: only chats whose agent is live (true) or gone (false).
     public var live: Bool?
+    /// When the computer running this plugin is off (e.g. "Issues runs on laptop, which is off").
+    public var away: String?
     public var on: UiOn
 
     public var id: String { "\(plugin)/\(name)" }
 
     public init(
         plugin: String, name: String, slot: String, label: String, symbol: String? = nil, image: String? = nil, badge: Int = 0,
-        status: UiStatus? = nil, home: Bool = false, order: Double = 0, live: Bool? = nil, on: UiOn
+        status: UiStatus? = nil, home: Bool = false, order: Double = 0, live: Bool? = nil, away: String? = nil, on: UiOn
     ) {
         self.plugin = plugin
         self.name = name
@@ -82,6 +84,7 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
         self.home = home
         self.order = order
         self.live = live
+        self.away = away
         self.on = on
     }
 
@@ -95,7 +98,8 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
             return UiContribution(
                 plugin: plugin, name: name, slot: slot, label: label, symbol: item["icon"]["symbol"].string,
                 image: item["icon"]["image"].string, badge: item["badge"].int ?? 0, status: UiStatus(kit: item["status"]),
-                home: item["home"] == true, order: item["order"].number ?? 0, live: item["live"].bool, on: on)
+                home: item["home"] == true, order: item["order"].number ?? 0, live: item["live"].bool,
+                away: item["away"].string, on: on)
         }
     }
 

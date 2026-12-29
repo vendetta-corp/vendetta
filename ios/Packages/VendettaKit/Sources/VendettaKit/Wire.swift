@@ -2466,10 +2466,14 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	public let personal_hub: Bool
 	/// Replies can be read aloud.
 	public let narration: Bool
+	/// When the computer running narration is off: e.g. `"Voice runs on NAME, which is off"`.
+	public let narration_away: String?
 	/// Replies are rewritten for listening, so clients send them whole.
 	public let narration_rewrite: Bool
 	/// Voice can be transcribed, which spoken marks need.
 	public let transcription: Bool?
+	/// When the computer running transcription is off.
+	public let transcription_away: String?
 	/// The most voice one send carries, in seconds: one note, or all of a
 	/// marked send's clips together. Clients stop recording there and send.
 	public let voice_max_seconds: UInt32
@@ -2498,11 +2502,13 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
 	public let restart_headless: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?, restart_headless: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_away: String?, narration_rewrite: Bool, transcription: Bool?, transcription_away: String?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?, restart_headless: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
+		self.narration_away = narration_away
 		self.narration_rewrite = narration_rewrite
 		self.transcription = transcription
+		self.transcription_away = transcription_away
 		self.voice_max_seconds = voice_max_seconds
 		self.web_push_key = web_push_key
 		self.admin = admin

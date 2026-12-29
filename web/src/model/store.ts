@@ -464,6 +464,8 @@ export class AppStore {
     this.speaker.onChange = () => this.changed();
     this.alerts.listen();
     this.speaker.narrate = (text, part) => this.narrate(text, part);
+    this.speaker.away = () => this.state.narrationAway;
+    this.speaker.onAway = (message) => this.showToast(message, true);
     const stored = credentials.load();
     if (stored) {
       this.server = stored.server;

@@ -34,6 +34,9 @@ pub(super) fn service_declaration() -> Vec<ServiceDeclaration> {
             people: None,
             limits: Default::default(),
             remote: Vec::new(),
+            fill: false,
+            session_key: None,
+            session_end: false,
         }],
         events: Vec::new(),
     }]

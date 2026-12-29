@@ -25,6 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_base::conduit::{Conduit, Outgoing, Reply, respond};
+use vendetta_base::link::offers::{self, ServicePick, SessionPick, UiPick};
 use vendetta_people::people::remote::{
     Handles, SECTIONS, Target, Wrapping, add_named, keys_in, restore_id, run_time, sort_history,
     text,
@@ -34,9 +35,11 @@ use vendetta_protocol::{
     reach::{Reach, changes_nothing, reach},
     relayed_key,
     rpc::{
-        coordinator::{FleetCall, valid_worker_id},
+        coordinator::{FleetCall, OFFERS_PROTOCOL, valid_worker_id},
         homes::redirect,
         hosts::PROVISIONED_HOST,
+        plugins::CallService,
+        ui::{ContributionList, PluginContribution, UiPageKeys},
     },
     worker_identity, worker_key,
 };
@@ -56,6 +59,8 @@ const TOPICS: &[Topic] = &[
     Topic::Sandboxes,
     Topic::Prompts,
     Topic::Workers,
+    Topic::Ui,
+    Topic::Services,
     Topic::Resync,
 ];
 
@@ -368,10 +373,189 @@ impl App {
         if method == "cancel_alert" && self.cancel_later(id, &params)? {
             return Ok(None);
         }
+        if let Some(answer) = self.plugin_routed(method, &params)? {
+            return Ok(Some(answer));
+        }
         if let Some(answer) = self.direct(method, &params)? {
             return Ok(Some(answer));
         }
         self.pass(id, method, params)
+    }
+
+    /// Routes `ui_contributions`, `ui_page`, `ui_call`, `ui_page_keys`,
+    /// `services`, and `service_call` (without `at`) across all computers by
+    /// the one fleet offer rule (`vendetta_base::link::offers`). Falls back to
+    /// `Rest` only when older workers (`< OFFERS_PROTOCOL`) are linked and no
+    /// newer worker offers the target.
+    fn plugin_routed(&self, method: &str, params: &Value) -> Result<Option<Value>> {
+        if !matches!(
+            method,
+            "ui_contributions"
+                | "ui_page"
+                | "ui_call"
+                | "ui_page_keys"
+                | "services"
+                | "service_call"
+        ) {
+            return Ok(None);
+        }
+        if method == "service_call" && !params["at"].is_null() {
+            return Ok(None);
+        }
+        let coordinator = &self.coordinator;
+        let has_older = coordinator.router.all().iter().any(|(id, _, _)| {
+            coordinator.registry.is_owner_worker(id)
+                && coordinator.registry.current(id).is_ok()
+                && !coordinator.registry.speaks(id, OFFERS_PROTOCOL)
+        });
+        let has_newer = coordinator.router.all().iter().any(|(id, _, _)| {
+            coordinator.registry.is_owner_worker(id)
+                && coordinator.registry.current(id).is_ok()
+                && coordinator.registry.speaks(id, OFFERS_PROTOCOL)
+        });
+        let workers = coordinator.joined.plugin_offers(coordinator);
+        let any_known = workers.iter().any(|w| !w.plugins.is_empty());
+        if !has_newer && has_older && !any_known {
+            return Ok(None);
+        }
+        match method {
+            "ui_page_keys" => {
+                let args: UiPageKeys = serde_json::from_value(params.clone())?;
+                if coordinator
+                    .page_letters
+                    .lock()
+                    .unwrap()
+                    .set_taken(args.taken.into_iter().collect())
+                {
+                    coordinator.subscribers.publish(&Event::Ui {
+                        plugin: vendetta_plugins::ui::WORKER.to_owned(),
+                    });
+                }
+                Ok(Some(json!({})))
+            }
+            "ui_contributions" => {
+                let mut list = offers::merge_contributions(&workers);
+                coordinator.page_letters.lock().unwrap().give(&mut list);
+                Ok(Some(serde_json::to_value(list)?))
+            }
+            "services" => {
+                let list = offers::merge_services(&workers);
+                Ok(Some(serde_json::to_value(list)?))
+            }
+            "ui_page" | "ui_call" => {
+                let plugin = params["plugin"].as_str().unwrap_or_default();
+                let mut forward = params.clone();
+                let marked = forward["page"]
+                    .as_str()
+                    .and_then(offers::page_worker)
+                    .map(|(w, inner)| (w.to_owned(), inner.to_owned()));
+                let picked = if let Some((ref target_id, ref inner)) = marked {
+                    forward["page"] = json!(inner);
+                    offers::pick_ui_plugin_at(&workers, plugin, target_id)
+                } else {
+                    let chat_worker = offers::context_worker(&forward);
+                    offers::pick_ui_plugin_for_chat(&workers, plugin, chat_worker)
+                };
+                match picked {
+                    UiPick::Linked { worker_id, .. } => {
+                        let mut answer = ask(
+                            coordinator,
+                            &self.plugin,
+                            Direct::to(&worker_id, method, &forward),
+                        )?;
+                        let default_id = match offers::pick_ui_plugin(&workers, plugin) {
+                            UiPick::Linked { worker_id, .. } => Some(worker_id),
+                            _ => None,
+                        };
+                        if marked.is_some() || default_id.as_deref() != Some(worker_id.as_str()) {
+                            offers::mark_page_links(&mut answer, plugin, &worker_id);
+                        }
+                        Ok(Some(answer))
+                    }
+                    UiPick::Away { message, .. } => bail!("worker_unreachable: {message}"),
+                    UiPick::None if has_older && marked.is_none() => Ok(None),
+                    UiPick::None if method == "ui_page" => {
+                        let page = params["page"].as_str().unwrap_or_default();
+                        bail!("ui_page_unknown: {plugin} has no page {page}")
+                    }
+                    UiPick::None => bail!("ui_unknown: no plugin {plugin} publishes UI"),
+                }
+            }
+            "service_call" => {
+                let args: CallService = serde_json::from_value(params.clone())?;
+                let (service, call_method) = (args.service.as_str(), args.method.as_str());
+                let call_args = if args.args.is_null() {
+                    json!({})
+                } else {
+                    args.args.clone()
+                };
+                match offers::pick_service_with_session(
+                    &workers,
+                    &coordinator.sessions,
+                    service,
+                    call_method,
+                    &call_args,
+                ) {
+                    SessionPick::Pinned(target) => ask(
+                        coordinator,
+                        &self.plugin,
+                        Direct::to(&target.worker_id, "service_call", params),
+                    )
+                    .map(Some),
+                    SessionPick::Away { message, .. } => bail!("worker_unreachable: {message}"),
+                    SessionPick::Gone => bail!("service_gone: its plugin stopped"),
+                    SessionPick::Normal(ServicePick::Linked(targets)) => {
+                        if targets[0].method.fill && targets.len() > 1 {
+                            let mut merged: Option<Value> = None;
+                            let mut first_err: Option<anyhow::Error> = None;
+                            for target in &targets {
+                                match ask(
+                                    coordinator,
+                                    &self.plugin,
+                                    Direct::to(&target.worker_id, "service_call", params),
+                                ) {
+                                    Ok(answer) => {
+                                        merged = Some(match merged {
+                                            Some(acc) => offers::fill(acc, answer),
+                                            None => answer,
+                                        });
+                                    }
+                                    Err(err) if first_err.is_none() => first_err = Some(err),
+                                    Err(_) => {}
+                                }
+                            }
+                            match merged {
+                                Some(value) => Ok(Some(value)),
+                                None => Err(first_err.unwrap_or_else(|| {
+                                    anyhow::anyhow!("service_unknown: no service {service}")
+                                })),
+                            }
+                        } else {
+                            let target = &targets[0];
+                            let answer = ask(
+                                coordinator,
+                                &self.plugin,
+                                Direct::to(&target.worker_id, "service_call", params),
+                            )?;
+                            if let Some(id) =
+                                offers::session_id(&target.method, &call_args, &answer)
+                            {
+                                coordinator.sessions.pin(service, id, &target.worker_id);
+                            }
+                            Ok(Some(answer))
+                        }
+                    }
+                    SessionPick::Normal(ServicePick::Away { message, .. }) => {
+                        bail!("worker_unreachable: {message}")
+                    }
+                    SessionPick::Normal(ServicePick::None) if has_older => Ok(None),
+                    SessionPick::Normal(ServicePick::None) => {
+                        bail!("service_unknown: no service {service}")
+                    }
+                }
+            }
+            _ => Ok(None),
+        }
     }
 
     fn list(&mut self, method: &str, params: &Value) -> Value {
@@ -766,7 +950,21 @@ pub(super) fn heard(coordinator: &Coordinator, id: &str, event: &Event) {
         }
         Event::PersonNotes { conversation_key } => wrap(id, conversation_key)
             .map(|conversation_key| Event::PersonNotes { conversation_key }),
-        Event::Sandboxes | Event::Prompts => Some(event.clone()),
+        Event::Sandboxes | Event::Prompts | Event::Services => Some(event.clone()),
+        Event::Ui { plugin } if coordinator.registry.is_owner_worker(id) => {
+            let workers = coordinator.joined.plugin_offers(coordinator);
+            let ours = if offers::is_every_plugin(&workers, plugin) {
+                workers.iter().any(|w| {
+                    w.id == id && w.linked && w.plugins.iter().any(|o| o.plugin == *plugin)
+                })
+            } else {
+                match offers::pick_ui_plugin(&workers, plugin) {
+                    UiPick::Linked { worker_id, .. } => worker_id == id,
+                    _ => false,
+                }
+            };
+            ours.then(|| event.clone())
+        }
         _ => None,
     };
     if let Some(event) = event {
@@ -798,6 +996,23 @@ pub(super) fn list_told(coordinator: &Coordinator, method: &str) {
     }
 }
 
+/// A worker's `plugin_offers` list changed: refresh services only when services
+/// changed, and refresh UI only for the plugins whose offer changed.
+pub(super) fn offers_told(
+    coordinator: &Coordinator,
+    services_changed: bool,
+    ui_plugins: &[String],
+) {
+    if services_changed {
+        coordinator.subscribers.publish(&Event::Services);
+    }
+    for plugin in ui_plugins {
+        coordinator.subscribers.publish(&Event::Ui {
+            plugin: plugin.clone(),
+        });
+    }
+}
+
 /// A worker's link came or went: every list is another.
 pub(super) fn links_changed(coordinator: &Coordinator) {
     for event in [
@@ -811,8 +1026,106 @@ pub(super) fn links_changed(coordinator: &Coordinator) {
         Event::Notes,
         Event::Sandboxes,
         Event::Prompts,
+        Event::Services,
     ] {
         coordinator.subscribers.publish(&event);
+    }
+    let mut plugins: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for worker in coordinator.joined.plugin_offers(coordinator) {
+        for offer in worker.plugins {
+            plugins.insert(offer.plugin);
+        }
+    }
+    for plugin in plugins {
+        coordinator.subscribers.publish(&Event::Ui { plugin });
+    }
+}
+
+/// Page-letter assignments for the coordinator's app's merged contributions.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptLetters {
+    #[serde(default)]
+    letters: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    taken: Option<std::collections::BTreeSet<String>>,
+}
+
+#[derive(Default)]
+pub struct PageLetters {
+    path: Option<std::path::PathBuf>,
+    kept: KeptLetters,
+}
+
+impl PageLetters {
+    pub(super) fn open(path: std::path::PathBuf) -> Self {
+        let kept = vendetta_protocol_rt::load_json(&path, 64 * 1024).unwrap_or_default();
+        Self {
+            path: Some(path),
+            kept,
+        }
+    }
+
+    fn save(&self) {
+        if let Some(path) = &self.path
+            && let Ok(bytes) = serde_json::to_vec(&self.kept)
+        {
+            let _ = vendetta_protocol_rt::write_private(path, &bytes);
+        }
+    }
+
+    fn page_id(c: &PluginContribution) -> Option<String> {
+        let item = &c.contribution;
+        (item.slot == "nav" && !item.home && item.on["page"].is_string())
+            .then(|| format!("nav:{}/{}", c.plugin, item.id))
+    }
+
+    pub(super) fn give(&mut self, list: &mut ContributionList) {
+        use vendetta_kit::keymap::{NavEntry, Overrides, bound_letters, nav_letters};
+        let entries: Vec<NavEntry> = list
+            .contributions
+            .iter()
+            .filter_map(|c| {
+                Some(NavEntry {
+                    id: Self::page_id(c)?,
+                    title: c.contribution.label.clone(),
+                    key: c.contribution.key.clone(),
+                })
+            })
+            .collect();
+        let taken = self
+            .kept
+            .taken
+            .clone()
+            .unwrap_or_else(|| bound_letters(&Overrides::new(), false));
+        let given = nav_letters(&entries, &taken, &self.kept.letters);
+        let changed = given
+            .iter()
+            .any(|(id, l)| self.kept.letters.get(id) != Some(l));
+        self.kept.letters.extend(given.clone());
+        for c in &mut list.contributions {
+            if let Some(id) = Self::page_id(c) {
+                c.contribution.letter = given.get(&id).cloned();
+            }
+        }
+        if changed {
+            self.save();
+        }
+    }
+
+    pub(super) fn set_taken(&mut self, taken: std::collections::BTreeSet<String>) -> bool {
+        let taken: std::collections::BTreeSet<String> = taken
+            .into_iter()
+            .map(|l| l.to_lowercase())
+            .filter(|l| l.len() == 1 && l.chars().all(|c| c.is_ascii_lowercase()))
+            .collect();
+        if self.kept.taken.as_ref() == Some(&taken) {
+            return false;
+        }
+        self.kept.letters.retain(|_, l| !taken.contains(l));
+        self.kept.taken = Some(taken);
+        self.save();
+        true
     }
 }
 

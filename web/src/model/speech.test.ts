@@ -252,4 +252,22 @@ describe("Speaker and thinking", () => {
     await flush();
     expect(asked).toHaveLength(1);
   });
+
+  it("reports the away computer instead of falling back to browser voice", () => {
+    const speaker = new Speaker();
+    const notices: string[] = [];
+    speaker.away = () => "Voice runs on studio, which is off";
+    speaker.onAway = (message) => notices.push(message);
+    const speakSpy = vi.fn();
+    const synth = { speak: speakSpy, cancel: vi.fn(), pause: vi.fn(), resume: vi.fn(), getVoices: () => [], speaking: false, pending: false };
+    vi.stubGlobal("speechSynthesis", synth);
+    try {
+      speaker.speakText("m1", "t", "Hello world.");
+      expect(notices).toEqual(["Voice runs on studio, which is off"]);
+      expect(speakSpy).not.toHaveBeenCalled();
+      expect(speaker.current).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

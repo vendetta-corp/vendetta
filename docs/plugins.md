@@ -448,6 +448,10 @@ only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 ```toml
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log"]
+runs = "once"             # where it runs in a fleet: "once" (one computer for everyone;
+                          # coordinator's host, Master, then join order), "every" (every computer,
+                          # shown as one; Master, coordinator's host, then join order), or "local"
+                          # (default; only where used)
 host_only = true          # works on this host's terminals or desktop, or serves you alone:
                           # a person's Vendetta (docs/people.md) refuses to run it
 delivers_alerts = true    # it calls deliver_notifications: `vendetta notify test` fails

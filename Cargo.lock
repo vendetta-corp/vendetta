@@ -4883,6 +4883,7 @@ dependencies = [
  "vendetta-base",
  "vendetta-handover",
  "vendetta-instance",
+ "vendetta-kit",
  "vendetta-link",
  "vendetta-message-log",
  "vendetta-people",

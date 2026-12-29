@@ -32,8 +32,10 @@ pub fn key(topic: Option<&str>) -> String {
 pub struct Features {
     pub personal_hub: bool,
     pub narration: bool,
+    pub narration_away: Option<String>,
     pub narration_rewrite: bool,
     pub transcription: bool,
+    pub transcription_away: Option<String>,
     /// The most voice one send carries; none until the server said.
     pub voice_max_seconds: Option<u32>,
     pub web_push_key: Option<String>,
@@ -50,8 +52,10 @@ impl Features {
     pub(super) fn apply(&mut self, features: wire::Features) {
         self.personal_hub = features.personal_hub;
         self.narration = features.narration;
+        self.narration_away = features.narration_away;
         self.narration_rewrite = features.narration_rewrite;
         self.transcription = features.transcription;
+        self.transcription_away = features.transcription_away;
         if features.voice_max_seconds > 0 {
             self.voice_max_seconds = Some(features.voice_max_seconds);
         }

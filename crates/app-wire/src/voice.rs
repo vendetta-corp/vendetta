@@ -11,11 +11,17 @@ pub struct Features {
     pub personal_hub: bool,
     /// Replies can be read aloud.
     pub narration: bool,
+    /// When the computer running narration is off: e.g. `"Voice runs on NAME, which is off"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub narration_away: Option<String>,
     /// Replies are rewritten for listening, so clients send them whole.
     pub narration_rewrite: bool,
     /// Voice can be transcribed, which spoken marks need.
     #[serde(default)]
     pub transcription: bool,
+    /// When the computer running transcription is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcription_away: Option<String>,
     /// The most voice one send carries, in seconds: one note, or all of a
     /// marked send's clips together. Clients stop recording there and send.
     pub voice_max_seconds: u32,

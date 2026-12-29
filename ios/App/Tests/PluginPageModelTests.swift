@@ -378,4 +378,42 @@ extension AppModelTests {
         first.setUiFilter("dashboard", "overview", UiFilter())
         XCTAssertEqual(second.uiFilter("dashboard", "overview"), UiFilter(), "cleared, it keeps nothing")
     }
+
+    /// A plugin whose computer is away stays in nav and chat menus with its away message and refuses open/run with those words.
+    func testAnAwayPluginStaysListedAndRefusesOpenWithItsComputerName() async throws {
+        let model = try await pageModel()
+        let away = "Board runs on studio, which is off"
+        model.takeUi([
+            "type": "ui",
+            "contributions": [
+                [
+                    "plugin": "board", "id": "board", "slot": "nav", "label": "Board", "icon": "grid",
+                    "on": ["page": "board"], "away": .string(away),
+                ],
+                [
+                    "plugin": "board", "id": "send", "slot": "chat_menu", "label": "Send to board", "icon": "forward",
+                    "on": ["action": "send"], "away": .string(away),
+                ],
+            ],
+        ])
+        let nav = try XCTUnwrap(model.uiSlot("nav").first { $0.id == "board/board" })
+        XCTAssertEqual(nav.away, away)
+        let place = HomeTabID.plugin("board/board")
+        XCTAssertTrue(model.offers(place))
+        XCTAssertEqual(model.away(place), away)
+        XCTAssertTrue(model.acts(place), "tapping an away tab reports it instead of switching to an empty screen")
+
+        model.toast = nil
+        model.perform(place)
+        XCTAssertEqual(model.toast?.text, away)
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertNotEqual(model.current, .plugin(plugin: "board", page: "board"))
+
+        let menu = try XCTUnwrap(model.uiSlot("chat_menu").first { $0.id == "board/send" })
+        XCTAssertEqual(menu.away, away)
+        model.toast = nil
+        model.run(menu, context: ["topic": "t-running"])
+        XCTAssertEqual(model.toast?.text, away)
+        XCTAssertEqual(model.toast?.isError, true)
+    }
 }

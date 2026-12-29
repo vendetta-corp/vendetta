@@ -467,6 +467,12 @@ pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
                         (None, true) => *narrator = None,
                         _ => {}
                     }
+                    drop(narrator);
+                    let (n_away, t_away) =
+                        client.as_deref().map(speech_away).unwrap_or((None, None));
+                    *shared.narration_away.lock().unwrap() =
+                        if offered.is_none() { n_away } else { None };
+                    *shared.transcription_away.lock().unwrap() = t_away;
                 }
                 let features = shared.features();
                 let text = serde_json::to_string(&features).unwrap_or_default();
@@ -481,6 +487,38 @@ pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
             }
         })?;
     Ok(())
+}
+
+/// Whether the speech service's narration or transcription is on an offline
+/// computer, from `services`'s `away` list.
+fn speech_away(client: &vendetta_protocol_rt::Client) -> (Option<String>, Option<String>) {
+    let Ok(listed) = client.call_timeout("services", json!({}), CALL_TIMEOUT) else {
+        return (None, None);
+    };
+    let mut narration = None;
+    let mut transcription = None;
+    for entry in listed["away"].as_array().into_iter().flatten() {
+        if entry["service"] != vendetta_protocol::services::SPEECH {
+            continue;
+        }
+        let Some(message) = entry["message"].as_str() else {
+            continue;
+        };
+        let methods = entry["methods"].as_array();
+        let has = |name: &str| {
+            methods
+                .into_iter()
+                .flatten()
+                .any(|m| m.as_str() == Some(name))
+        };
+        if narration.is_none() && has("narrate_start") {
+            narration = Some(message.to_owned());
+        }
+        if transcription.is_none() && has("transcribe") {
+            transcription = Some(message.to_owned());
+        }
+    }
+    (narration, transcription)
 }
 
 /// Whether the worker says an install has replaced the binary it runs; a

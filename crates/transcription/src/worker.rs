@@ -72,7 +72,12 @@ pub fn availability(client: &Client) -> Result<Offer> {
                 Offer::Ready(provider, seconds)
             })),
         Err(error) if error.to_string().starts_with("service_starting") => Ok(Offer::Starting),
-        Err(error) if error.to_string().starts_with("service_unknown") => Ok(Offer::Missing),
+        Err(error)
+            if error.to_string().starts_with("service_unknown")
+                || error.to_string().starts_with("worker_unreachable") =>
+        {
+            Ok(Offer::Missing)
+        }
         Err(error) => Err(error),
     }
 }

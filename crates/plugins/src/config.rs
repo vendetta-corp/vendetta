@@ -1,6 +1,6 @@
 //! `[plugins.<name>]` table parsing, validation, discovery, and command/role resolution.
 
-use crate::manifest::{LEASES, Manifest, SHIPPED, shipped_manifest};
+use crate::manifest::{LEASES, Manifest, Runs, SHIPPED, shipped_manifest};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -32,6 +32,10 @@ pub struct Plugin {
     /// None for Vendetta's own, built at the core's commit.
     #[serde(default)]
     pub commit: Option<String>,
+    /// Manifest, for a plugin Vendetta does not ship: where it runs in a fleet
+    /// (`once`, `every`, or `local`).
+    #[serde(default)]
+    pub runs: Runs,
     /// Manifest, for a plugin Vendetta does not ship: it works on this host's
     /// terminals or desktop, or serves you alone; a person's Vendetta refuses it.
     #[serde(default)]
@@ -98,6 +102,8 @@ impl Plugin {
             };
         }
         shipped_manifest(name).unwrap_or(Manifest {
+            runs: self.runs,
+            label: None,
             host_only: self.host_only,
             delivers_alerts: self.delivers_alerts,
             exposes: self.exposes,
@@ -456,6 +462,7 @@ pub(crate) fn implicit() -> Plugin {
         enabled: true,
         source: None,
         commit: None,
+        runs: Runs::default(),
         host_only: false,
         delivers_alerts: false,
         exposes: false,

@@ -93,8 +93,10 @@ extension ChatState {
         if device != s.device { device = s.device }
         if personalHub != s.personalHub { personalHub = s.personalHub }
         if narration != s.narration { narration = s.narration }
+        if narrationAway != s.narrationAway { narrationAway = s.narrationAway }
         if narrationRewrite != s.narrationRewrite { narrationRewrite = s.narrationRewrite }
         if transcription != s.transcription { transcription = s.transcription }
+        if transcriptionAway != s.transcriptionAway { transcriptionAway = s.transcriptionAway }
         let voice = s.voiceMaxSeconds.map(Int.init)
         if voiceMaxSeconds != voice { voiceMaxSeconds = voice }
         if admin != s.admin { admin = s.admin }

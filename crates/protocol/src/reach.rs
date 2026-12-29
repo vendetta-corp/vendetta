@@ -243,6 +243,8 @@ const TABLE: &[(Reach, &[&str])] = &[
             "resources_snapshot",
             "schedule_history",
             "secret_requests",
+            "services",
+            "ui_contributions",
         ],
     ),
     // Records the coordinator keeps for every worker.
@@ -310,6 +312,8 @@ const TABLE: &[(Reach, &[&str])] = &[
             "service_call",
             "start_master",
             "trigger_schedule",
+            "ui_call",
+            "ui_page",
         ],
     ),
     (
@@ -432,6 +436,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "pictures",
             "picture_report",
             "picture_targets",
+            "plugin_offers",
             "plugin_secret_read",
             "plugin_secret_references",
             "plugin_secret_save",
@@ -451,7 +456,6 @@ const TABLE: &[(Reach, &[&str])] = &[
             "secret_confirmed",
             "service_reply",
             "service_take",
-            "services",
             "set_actions",
             "set_command_mode",
             "set_harness",
@@ -473,14 +477,12 @@ const TABLE: &[(Reach, &[&str])] = &[
         ],
     ),
     (
-        Here("each worker's plugins show and run their own"),
-        &[
-            "plugin_call",
-            "ui_call",
-            "ui_contributions",
-            "ui_page",
-            "ui_page_keys",
-        ],
+        Here("a plugin's own command runs on this machine or a sandbox's host"),
+        &["plugin_call"],
+    ),
+    (
+        Here("it sets the reserved keys for this server's own page-letter assignment"),
+        &["ui_page_keys"],
     ),
     (
         Here("a sandbox's host or the coordinator asks it over its link"),
@@ -654,6 +656,7 @@ pub fn is_read_method(name: &str) -> bool {
                 | "picture_targets"
                 | "pictures"
                 | "pins"
+                | "plugin_offers"
                 | "waiting_deletions"
                 | "preview_schedule"
                 | "read_page"

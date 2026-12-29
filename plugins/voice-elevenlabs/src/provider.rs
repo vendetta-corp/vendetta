@@ -18,17 +18,24 @@ pub(crate) const KIND: &str = "elevenlabs-websocket";
 
 /// The service's methods (docs/protocol.md, "Voice calls").
 pub(crate) fn declaration() -> Value {
-    let method = |name: &str, deadline_ms: u64, max_calls: u64| {
-        json!({"name": name, "callers": ["plugin"], "deadline_ms": deadline_ms,
-               "max_calls": max_calls})
+    let method = |name: &str, deadline_ms: u64, max_calls: u64, session: Option<bool>| {
+        let mut decl = json!({"name": name, "callers": ["plugin"], "deadline_ms": deadline_ms,
+               "max_calls": max_calls});
+        if let Some(end) = session {
+            decl["session_key"] = json!("call");
+            if end {
+                decl["session_end"] = json!(true);
+            }
+        }
+        decl
     };
     json!({"name": crate::PLUGIN, "methods": [
-        method("offer", 2000, 4),
-        method("start", 15000, 2),
-        method("client", 1000, 8),
-        method("say", 1000, 16),
-        method("speak", 1000, 4),
-        method("stop", 2000, 4),
+        method("offer", 2000, 4, None),
+        method("start", 15000, 2, Some(false)),
+        method("client", 1000, 8, Some(false)),
+        method("say", 1000, 16, Some(false)),
+        method("speak", 1000, 4, Some(false)),
+        method("stop", 2000, 4, Some(true)),
     ]})
 }
 

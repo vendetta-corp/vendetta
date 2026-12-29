@@ -34,6 +34,10 @@ export class Speaker {
   onFinish?: () => void;
   /** Reads text with the server's voice, handing each piece to `part` as it arrives with the server's estimate of the whole reading's seconds; resolves with their number once all came. */
   narrate?: (text: string, part: (index: number, audio: Blob, length?: number) => void) => Promise<number | undefined>;
+  /** When the computer running the voice service is off, its message: never falls back to browser speech. */
+  away?: () => string | undefined;
+  /** Called with the away message when a reading cannot run because its computer is off. */
+  onAway?: (message: string) => void;
 
   private pieces: Piece[] = [];
   /** Where the server's reading is, as the kit follows it. */
@@ -73,6 +77,12 @@ export class Speaker {
 
   speakText(id: string, topic: string | undefined, text: string, server = text) {
     this.stop(false);
+    const away = this.away?.();
+    if (away) {
+      this.onAway?.(away);
+      this.changed();
+      return;
+    }
     const attempt = ++this.generation;
     this.current = { id, topic, text };
     if (!this.narrate) {

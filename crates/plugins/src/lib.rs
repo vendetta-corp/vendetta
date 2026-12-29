@@ -29,7 +29,8 @@ pub use demand::{
     as_shipped, demand, hold, is_enabled, on_demand, release, secrets_plugin, secrets_plugins,
 };
 pub use manifest::{
-    APP, LEASES, Manifest, SPEECH, shipped_alert_plugins, shipped_manifest, shipped_with_settings,
+    APP, LEASES, Manifest, Runs, SPEECH, shipped_alert_plugins, shipped_manifest,
+    shipped_with_settings,
 };
 pub use supervision::{
     Elsewhere, HarnessHooks, LeaseGate, Supervised, Supervision, supervised_in_file,

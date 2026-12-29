@@ -11,6 +11,7 @@ mod calls;
 mod driver;
 mod forward;
 pub mod lists;
+pub mod offers;
 pub mod settled;
 #[cfg(test)]
 mod tests;

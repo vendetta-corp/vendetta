@@ -121,10 +121,14 @@ impl Speech {
             }),
             limits: Default::default(),
             remote: Vec::new(),
+            fill: false,
+            session_key: None,
+            session_end: false,
         };
         let configured = self.transcriber.is_some() || self.narration.is_some();
         let mut methods = vec![MethodDeclaration {
             max_calls: None,
+            fill: true,
             // What it offers is filled in from the admin's for what a person's own lacks.
             people: configured.then_some(PeopleDeclaration {
                 each: 2,
@@ -149,14 +153,20 @@ impl Speech {
         }
         if self.narration.is_some() {
             methods.extend([
-                method("narrate_start", PIECE_DEADLINE, PERSON_READINGS, 8),
+                MethodDeclaration {
+                    session_key: Some("reading".into()),
+                    ..method("narrate_start", PIECE_DEADLINE, PERSON_READINGS, 8)
+                },
                 MethodDeclaration {
                     max_result: Some(PIECE_RESULT),
                     limits: [("max_chars".to_owned(), CHUNK_CHARS as u64)].into(),
+                    session_key: Some("reading".into()),
                     ..method("narrate_piece", PIECE_DEADLINE, PERSON_READINGS, 8)
                 },
                 MethodDeclaration {
                     max_calls: None,
+                    session_key: Some("reading".into()),
+                    session_end: true,
                     ..method("narrate_end", Duration::from_secs(5), PERSON_READINGS, 4)
                 },
             ]);
