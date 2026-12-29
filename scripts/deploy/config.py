@@ -79,8 +79,15 @@ def load_layered_toml(config_path: Path) -> dict:
     shared_path = config_path.with_name("shared.toml")
     if not shared_path.is_file():
         return own
-    with shared_path.open("rb") as f:
-        shared = tomllib.load(f)
+    try:
+        with shared_path.open("rb") as f:
+            shared = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        print(
+            f"Warning: ignoring unreadable {shared_path}: {error}",
+            file=sys.stderr,
+        )
+        return own
     return _merge_tables(shared, own)
 
 

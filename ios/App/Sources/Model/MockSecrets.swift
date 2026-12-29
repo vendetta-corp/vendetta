@@ -96,9 +96,8 @@ extension MockSocket {
     /// What waits in two computers' own settings (MUX_SECRETS `computers`): in the root chat, as no agent asks.
     static let computersRequest = MockSecretRequest(id: "r-own", number: 101, minutes: 10, card: [
         "access": "confirm", "requester": ["name": "", "computers": ["mac", "box"]],
-        "confirm": ["title": "what agents may do", "changes": [
-            ["title": "claude args once confirmed", "detail": "\"--one\" \"--two\""],
-            ["title": "Never", "detail": "agents never approve permission prompts, secret requests and grants, change the secrets policy or vault settings, or confirm this list"],
+        "confirm": ["title": "settings from the coordinator", "changes": [
+            ["title": "harnesses.claude.args (new)", "detail": "\"[\\\"--one\\\", \\\"--two\\\"]\""],
         ]],
     ])
 
@@ -140,7 +139,7 @@ extension MockSocket {
         let text =
             switch access {
             case "ask": "Agent “Deploy” (omp, shop) asks you for “\(item.card["ask"]?["label"].string ?? "")”"
-            case "confirm" where own: "mac and box ask you to confirm what agents may do"
+            case "confirm" where own: "mac and box ask you to confirm settings from the coordinator"
             case "confirm": "Agent “Deploy” (omp, shop) asks you to confirm \(item.card["confirm"]?["title"].string ?? "")"
             case "save": "Agent “Deploy” (omp, shop) asks to save a secret\n\(title)"
             default: "Agent “Deploy” (omp, shop) asks for a secret\n\(title)"

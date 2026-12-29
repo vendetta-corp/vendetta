@@ -217,6 +217,20 @@ fn waiting(state: &OwnerAgentsState) -> Vec<ConfigChange> {
     lines
 }
 
+/// What the card names after "asks you to confirm", for `lines`.
+pub(crate) fn title(lines: &[ConfigChange]) -> &'static str {
+    let has_agents = lines.iter().any(|shown| {
+        shown.title == "Never"
+            || DELEGABLE.contains(&shown.title.strip_suffix(NEW).unwrap_or(&shown.title))
+    });
+    let has_shared = lines.iter().any(shared_confirmed::worded);
+    match (has_agents, has_shared) {
+        (false, true) => "settings from the coordinator",
+        (true, true) => "what agents may do and settings from the coordinator",
+        _ => vendetta_protocol::secrets::ConfirmSubject::OwnerAgents.title(),
+    }
+}
+
 /// Whether `lines` are ones a worker writes on this card: the fixed words of a
 /// name, or a confirmed shared setting's key and its formatted value.
 pub(crate) fn worded(lines: &[ConfigChange]) -> bool {
@@ -283,6 +297,10 @@ impl vendetta_secrets::OwnerAgents for Card {
 
     fn worker(&self) -> String {
         crate::worker::coordinator::own_name().unwrap_or_else(|| "This computer".into())
+    }
+
+    fn title(&self, changes: &[ConfigChange]) -> &'static str {
+        title(changes)
     }
 }
 
@@ -362,7 +380,7 @@ mod tests {
         let long = format!("\"{}\"", "x".repeat(150));
         for (title, detail) in [
             ("vms.dir (new)", "\"/srv/vms\""),
-            ("harnesses.claude.args (now)", "[\"--one\"]"),
+            ("harnesses.claude.args (now)", "\"[\\\"--one\\\"]\""),
             ("harnesses.claude.args (new, continued)", long.as_str()),
             ("harnesses.claude.env.A (removed)", "\"1\""),
             ("plugins.app.public_url (new)", "\"wss://mac.example/v1\""),

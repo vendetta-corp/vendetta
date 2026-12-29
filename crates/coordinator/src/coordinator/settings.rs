@@ -101,7 +101,7 @@ mod tests {
         // Mid-write or invalid: kept.
         std::fs::write(&path, "").unwrap();
         settings.refresh();
-        std::fs::write(&path, "[[shared]]\nsettings.launch.window = ['x']\n").unwrap();
+        std::fs::write(&path, "[[shared]]\nsettings.worker.tags = ['x']\n").unwrap();
         settings.refresh();
         assert_eq!(settings.version(), second);
         std::fs::write(&path, "[[placement]]\ndeny = '*'\n").unwrap();

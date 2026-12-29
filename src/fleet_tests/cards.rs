@@ -237,7 +237,7 @@ fn shared_launch_settings_are_confirmed_from_another_worker() {
         .iter()
         .map(|change| change["detail"].as_str().unwrap())
         .collect();
-    assert!(details.contains(&"[\"--one\"]"), "{details:?}");
+    assert!(details.contains(&"\"[\\\"--one\\\"]\""), "{details:?}");
     let whole: String = details.iter().map(|line| line.trim_matches('"')).collect();
     assert!(whole.contains(&long), "{whole}");
     assert!(taken(&b).is_empty());

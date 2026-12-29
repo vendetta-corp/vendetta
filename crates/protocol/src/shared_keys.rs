@@ -448,21 +448,28 @@ impl Registry {
         if self.sharing(&parts) == Sharing::Local {
             return Some(format!("{key} stays on this worker: it is never shared"));
         }
+        if let Some(kind) = unserializable(value) {
+            return Some(format!(
+                "{key} holds {kind}, which cannot be shared through the coordinator"
+            ));
+        }
         if let ["harnesses", _, launch @ ("args" | "env"), rest @ ..] = parts.as_slice() {
             if let Some(why) = launch_refusal(launch, rest, value) {
                 return Some(format!("{key} {why}"));
             }
-        } else if let Some(why) = credential_refusal(&parts, &key, value) {
-            return Some(why);
+        } else {
+            if let Some(why) = credential_refusal(&parts, &key, value) {
+                return Some(why);
+            }
+            if has_embedded_credential(value) {
+                return Some(format!(
+                    "{key} holds a credential: share a secret reference, an env var, or a command, never its value"
+                ));
+            }
         }
         if has_user_info(value) {
             return Some(format!(
                 "{key} names a URL with user info, which may hold a credential: it is never shared"
-            ));
-        }
-        if has_known_key(value) {
-            return Some(format!(
-                "{key} holds a credential: share a secret reference, an env var, or a command, never its value"
             ));
         }
         // The core's keys [`AT_ONCE`] admits for every plugin take a fixed kind;
@@ -606,8 +613,8 @@ pub fn partly_shared(path: &[&str]) -> bool {
     })
 }
 
-/// Whether the key at `path` holds a credential: a word of one of its parts
-/// (other than a plugin's own name) names one, and it is not a known
+/// Whether the key at `path` holds a credential: one of its parts (other than
+/// a plugin's own name) names one (`credential_name`), and it is not a known
 /// non-credential path.
 pub fn secret(path: &[&str]) -> bool {
     if NOT_SECRET_PATHS
@@ -622,8 +629,7 @@ pub fn secret(path: &[&str]) -> bool {
             // A plugin's own name (`plugins.local-secrets.*`) is not a credential key.
             !(*at == 1 && path.first() == Some(&"plugins")) && !NOT_SECRET.contains(part)
         })
-        .flat_map(|(_, part)| words(part))
-        .any(|word| SECRET_WORDS.contains(&word))
+        .any(|(_, part)| credential_name(part))
 }
 
 /// Whether `name` is an environment variable name: ASCII letters, digits, and
@@ -681,13 +687,55 @@ fn credential_refusal(parts: &[&str], key: &str, value: &toml::Value) -> Option<
     None
 }
 
-/// Whether `value`, or any string inside it, holds a known service's key.
-fn has_known_key(value: &toml::Value) -> bool {
+/// Strips the `pass://` secret-reference or vault-selector prefix so `pass:` is
+/// not misread as a `pass=VALUE` credential, while still inspecting the rest
+/// of the string.
+fn strip_pass_scheme(text: &str) -> &str {
+    if (crate::secrets::SecretRef::parse(text).is_ok()
+        || crate::secrets::VaultSelector::parse(text).is_ok())
+        && let Some(rest) = text.strip_prefix("pass://")
+    {
+        rest
+    } else {
+        text
+    }
+}
+
+/// Whether `value`, or any string or argument list inside it, carries a
+/// credential by value (a known service key, an inline `NAME=VALUE` /
+/// `NAME: VALUE` / `?token=VALUE`, or a `--token VALUE` flag pair).
+/// Secret references (`pass://…`, `local://…`, `synced://…`) are allowed.
+fn has_embedded_credential(value: &toml::Value) -> bool {
     match value {
-        toml::Value::String(text) => known_key(text),
-        toml::Value::Array(values) => values.iter().any(has_known_key),
-        toml::Value::Table(table) => table.values().any(has_known_key),
+        toml::Value::String(text) => {
+            let text = strip_pass_scheme(text);
+            known_key(text)
+                || gives_credential(text, false)
+                || flag_credential(&text.split_whitespace().collect::<Vec<_>>()).is_some()
+        }
+        toml::Value::Array(values) => {
+            let strings: Vec<&str> = values.iter().filter_map(toml::Value::as_str).collect();
+            if strings.len() == values.len() && !strings.is_empty() {
+                let checked: Vec<&str> = strings.iter().map(|s| strip_pass_scheme(s)).collect();
+                return argument_credential(&checked).is_some();
+            }
+            values.iter().any(has_embedded_credential)
+        }
+        toml::Value::Table(table) => table.values().any(has_embedded_credential),
         _ => false,
+    }
+}
+
+/// Whether `value`, or anything inside it, cannot be serialized to JSON
+/// (a TOML datetime or a non-finite float such as `nan` or `inf`), which
+/// `shared-confirmed.json` cannot hold.
+fn unserializable(value: &toml::Value) -> Option<&'static str> {
+    match value {
+        toml::Value::Datetime(_) => Some("a date or time"),
+        toml::Value::Float(n) if !n.is_finite() => Some("a non-finite number"),
+        toml::Value::Array(items) => items.iter().find_map(unserializable),
+        toml::Value::Table(table) => table.values().find_map(unserializable),
+        _ => None,
     }
 }
 
@@ -1396,6 +1444,50 @@ mod tests {
                 );
                 assert!(Kind::parse(kind).is_some(), "{name}.{key}: {kind}");
             }
+        }
+    }
+
+    #[test]
+    fn credentials_in_any_case_commands_urls_and_unserializable_values_are_refused() {
+        let registry = Registry::coordinator();
+        let kept = |text: &str| {
+            let table: toml::Table = toml::from_str(text).unwrap();
+            registry.keep_shareable(&table)
+        };
+        for bad in [
+            "[plugins.git-proxy.hosts.\"github.com\".env]\nGITHUB_TOKEN = 'invented-1'\n",
+            "[plugins.other]\napiKey = 'invented-1'\n",
+            "[plugins.other]\nAPI_KEY = 'invented-1'\n",
+            "[plugins.ntfy.token]\ncommand = ['curl', '-H', 'Authorization: Bearer invented-1', 'https://vault.example']\n",
+            "[master.start]\narguments = ['--api-key=invented-1']\n",
+            "[master.start]\narguments = ['--token', 'invented-1']\n",
+            "[plugins.ntfy]\nurl = 'https://ntfy.sh/t?token=invented-1'\n",
+        ] {
+            let (kept_table, ignored) = kept(bad);
+            assert!(kept_table.is_empty(), "{bad}: {kept_table}");
+            assert_eq!(ignored.len(), 1, "{bad}: {ignored:?}");
+            assert!(!ignored[0].contains("invented-1"), "{ignored:?}");
+        }
+        // Secret references and vault selectors are allowed.
+        for good in [
+            "[plugins.ntfy.token]\ncommand = ['pass-cli', 'show', 'pass://Vault/Item']\n",
+            "[secrets]\nagent_vaults = ['pass://Agents', 'pass://*']\n",
+        ] {
+            let (kept_table, ignored) = kept(good);
+            assert!(ignored.is_empty(), "{good}: {ignored:?}");
+            assert!(!kept_table.is_empty(), "{good}");
+        }
+
+        // TOML datetimes and non-finite floats cannot be stored in shared-confirmed.json.
+        for (bad, key_name) in [
+            ("[deploy]\nat = 2026-01-01T00:00:00Z\n", "deploy.at"),
+            ("[deploy]\nratio = nan\n", "deploy.ratio"),
+            ("[deploy]\nlimit = inf\n", "deploy.limit"),
+        ] {
+            let (kept_table, ignored) = kept(bad);
+            assert!(kept_table.is_empty(), "{bad}: {kept_table}");
+            assert_eq!(ignored.len(), 1, "{bad}: {ignored:?}");
+            assert!(ignored[0].contains(key_name), "{ignored:?}");
         }
     }
 }

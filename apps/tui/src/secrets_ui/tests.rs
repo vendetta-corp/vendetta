@@ -204,8 +204,8 @@ pub(crate) fn raised(others: Value) -> SecretRequest {
     serde_json::from_value(json!({"id": "r-own", "access": "confirm", "at_ms": 1000,
         "expires_ms": UNTIL_DECIDED_MS, "scopes": ["once"],
         "requester": {"kind": "worker", "name": "mac", "also": others},
-        "confirm": {"subject": "owner_agents", "title": "what agents may do", "hash": "h",
-            "changes": [{"title": "fixture args once confirmed", "detail": "\"--one\""}]}}))
+        "confirm": {"subject": "owner_agents", "title": "settings from the coordinator", "hash": "h",
+            "changes": [{"title": "harnesses.fixture.args (new)", "detail": "\"[\\\"--one\\\"]\""}]}}))
     .unwrap()
 }
 
@@ -215,9 +215,15 @@ fn what_waits_in_the_workers_settings_is_one_card_decided_on_each() {
     assert_eq!(computers(&two), "mac and box");
     let listed = [raised(json!([])), two.clone()];
     let one = &asks(&listed[..1], &HashMap::new(), &HashSet::new())["worker:r-own"];
-    assert_eq!(one.headline, "Asks you to confirm what agents may do");
+    assert_eq!(
+        one.headline,
+        "Asks you to confirm settings from the coordinator"
+    );
     let ask = &asks(&listed[1..], &HashMap::new(), &HashSet::new())["worker:r-own"];
-    assert_eq!(ask.headline, "Ask you to confirm what agents may do");
+    assert_eq!(
+        ask.headline,
+        "Ask you to confirm settings from the coordinator"
+    );
     assert_eq!(ask.answers, ["Read and confirm…", "Deny"]);
     assert_eq!(left(ask.expires_ms, 1000), "waits until you decide");
 
@@ -225,7 +231,7 @@ fn what_waits_in_the_workers_settings_is_one_card_decided_on_each() {
     let yes = Choice::Allow(Scope::Once);
     assert_eq!(
         decide(&call, &two, yes, None).unwrap(),
-        "Confirmed what agents may do."
+        "Confirmed settings from the coordinator."
     );
     assert_eq!(
         log.lock().unwrap()[0].1,
@@ -236,7 +242,7 @@ fn what_waits_in_the_workers_settings_is_one_card_decided_on_each() {
         {"request": "00112233aabbccdd.r-own", "why": "not linked now"}]})));
     assert_eq!(
         decide(&call, &two, yes, None).unwrap(),
-        "Confirmed what agents may do, but not on box: not linked now"
+        "Confirmed settings from the coordinator, but not on box: not linked now"
     );
 }
 

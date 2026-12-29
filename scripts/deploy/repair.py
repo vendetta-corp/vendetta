@@ -337,7 +337,7 @@ def look():
     free = no_updates() & all_read()
     keys = launch_settings()
     if keys is None:
-        print(f"NOT KNOWN whether {short(CONFIG)} shares launch settings: this Python reads no TOML")
+        print(f"NOT KNOWN whether {short(CONFIG)} shares settings the version before refuses: this Python reads no TOML")
     elif keys:
         print(f"first put these into each computer's own config.toml and take them out of {short(CONFIG)}, which the version before refuses whole: {', '.join(keys)}")
     free = free and keys == []
@@ -356,8 +356,100 @@ def look():
     return free
 
 
+OLD_SHARED_CORE = (
+    "icons",
+    "tui",
+    "notifications",
+    "schedules.keep_finished",
+    "auto_delete",
+    "teams",
+    "harnesses.default",
+    "harnesses.restart_stale_when_idle",
+    "harnesses.resume_after_limit",
+    "harnesses.*.models",
+    "harnesses.*.login",
+    "harnesses.*.logins",
+    "launch.terminal",
+    "claude.login",
+    "workflows",
+    "plugins.*.enabled",
+    "plugins.*.secret_approvals",
+    "plugins.*.source",
+    "plugins.*.commit",
+)
+OLD_HOST_ONLY_CORE = ("notifications.label", "workflows.*.path")
+OLD_SHIPPED_PLUGINS = {
+    "app": {"idle_timeout.enabled", "idle_timeout.timeout_secs", "progress.commentary", "progress.reasoning", "progress.separate_responses", "progress.tool_calls", "voice.brain", "voice.max_minutes", "voice.max_seconds", "voice.provider", "web_address", "web_push.preview"},
+    "apps": set(),
+    "claude-proxy": set(),
+    "dashboard": set(),
+    "desktop-alerts": set(),
+    "dictation": {"delivery", "recording.max_seconds"},
+    "diff": set(),
+    "discord": {"idle_timeout.enabled", "idle_timeout.timeout_secs", "progress.commentary", "progress.reasoning", "progress.separate_responses", "progress.tool_calls", "voice.max_seconds"},
+    "forges": set(),
+    "git-proxy": set(),
+    "github": set(),
+    "harness-agy": set(),
+    "harness-claude": set(),
+    "harness-codex": set(),
+    "harness-omp": set(),
+    "harness-opencode": set(),
+    "hud": {"collapse", "font_size", "layer", "opacity"},
+    "hud-kitty": {"font_family", "font_size", "max_agents"},
+    "local-secrets": set(),
+    "ntfy": {"app_links"},
+    "personal-hub": {"poll_seconds"},
+    "pictures": set(),
+    "proton-pass": set(),
+    "resources": set(),
+    "scopes": {"cpu_weight", "io_weight", "tasks_max"},
+    "shortcuts": {"keys.*"},
+    "speech": set(),
+    "tailscale": set(),
+    "telegram": {"idle_timeout.enabled", "idle_timeout.timeout_secs", "progress.commentary", "progress.reasoning", "progress.separate_responses", "progress.tool_calls", "voice.max_seconds"},
+    "telegram-group": set(),
+    "terminal-kitty": {"keys.agents", "keys.chooser", "keys.history", "keys.layout", "keys.master", "keys.overview", "keys.previous", "popup", "tab_labels"},
+    "terminal-tmux": {"keys.agents", "keys.chooser", "keys.history", "keys.layout", "keys.master", "keys.overview", "keys.previous", "program_status", "tab_label_width", "tab_labels"},
+    "tools": set(),
+    "usage": set(),
+    "voice-brain": {"effort", "model", "model_harness", "progress_seconds"},
+    "voice-elevenlabs": {"eagerness", "language", "model", "transcription", "voice"},
+    "webhooks": set(),
+}
+
+
+def _matches_prefix(pattern, parts):
+    pat = pattern.split(".")
+    return len(pat) <= len(parts) and all(p in ("*", part) for p, part in zip(pat, parts))
+
+
+def _matches_leaf(pattern, parts):
+    pat = pattern.split(".")
+    return len(pat) == len(parts) and all(p in ("*", part) for p, part in zip(pat, parts))
+
+
+def _old_coordinator_accepts(parts):
+    if any(_matches_prefix(p, parts) for p in OLD_HOST_ONLY_CORE):
+        return False
+    if any(_matches_prefix(p, parts) for p in OLD_SHARED_CORE):
+        return True
+    if len(parts) >= 3 and parts[0] == "plugins" and parts[1] in OLD_SHIPPED_PLUGINS:
+        return any(_matches_leaf(leaf, parts[2:]) for leaf in OLD_SHIPPED_PLUGINS[parts[1]])
+    return False
+
+
+def _leaves(table, prefix=()):
+    for key, value in table.items():
+        path = (*prefix, key)
+        if isinstance(value, dict) and value:
+            yield from _leaves(value, path)
+        else:
+            yield path
+
+
 def launch_settings():
-    """The launch settings the coordinator shares, which the version before knows nothing of; none known without a TOML reader."""
+    """The shared settings in coordinator.toml that the version before refuses whole; none known without a TOML reader."""
     if not CONFIG.exists():
         return []
     try:
@@ -366,9 +458,11 @@ def launch_settings():
         return None
     found = set()
     for entry in tomllib.loads(CONFIG.read_text()).get("shared", []):
-        for name, harness in entry.get("settings", {}).get("harnesses", {}).items():
-            if isinstance(harness, dict):
-                found |= {f"harnesses.{name}.{key}" for key in ("args", "env") if key in harness}
+        settings = entry.get("settings")
+        if isinstance(settings, dict):
+            for parts in _leaves(settings):
+                if not _old_coordinator_accepts(parts):
+                    found.add(".".join(parts))
     return sorted(found)
 
 

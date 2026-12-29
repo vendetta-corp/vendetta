@@ -448,18 +448,30 @@ def machines(asked, ssh_command=None):
         own = tomllib.loads(CONFIG.read_text())
         shared_path = CONFIG.with_name("shared.toml")
         if "coordinator" in own and shared_path.is_file():
-            def _merge(base, over):
-                out = dict(base)
-                for k, v in over.items():
-                    out[k] = _merge(out[k], v) if isinstance(out.get(k), dict) and isinstance(v, dict) else v
-                return out
-            raw = _merge(tomllib.loads(shared_path.read_text()), own)
+            try:
+                shared = tomllib.loads(shared_path.read_text())
+            except (OSError, tomllib.TOMLDecodeError) as error:
+                print(
+                    f"Warning: ignoring unreadable {shared_path}: {error}",
+                    file=sys.stderr,
+                )
+                raw = own
+            else:
+                def _merge(base, over):
+                    out = dict(base)
+                    for k, v in over.items():
+                        out[k] = _merge(out[k], v) if isinstance(out.get(k), dict) and isinstance(v, dict) else v
+                    return out
+                raw = _merge(shared, own)
         else:
             raw = own
         config = raw.get("deploy", {})
     else:
         config = {}
-    known = {name: host.get("ssh") for name, host in config.get("hosts", {}).items()}
+    known = {
+        name: None if host.get("role") == "local" else host.get("ssh")
+        for name, host in config.get("hosts", {}).items()
+    }
     chosen = known
     if asked:
         chosen = {}

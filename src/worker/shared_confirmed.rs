@@ -62,13 +62,38 @@ fn path() -> PathBuf {
     vendetta_protocol_rt::state_directory().join("shared-confirmed.json")
 }
 
+/// How `shared-confirmed.json` read on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadState {
+    Ok,
+    Missing,
+    Unreadable,
+}
+
 impl Held {
+    /// As kept, alongside whether the file was present and readable; with
+    /// none, or one that doesn't read, nothing is confirmed.
+    pub fn read_with_state() -> (Self, ReadState) {
+        let path = path();
+        if let Err(error) = std::fs::metadata(&path)
+            && error.kind() == std::io::ErrorKind::NotFound
+        {
+            return (Self::default(), ReadState::Missing);
+        }
+        match vendetta_protocol_rt::load_json(&path, MAX_BYTES) {
+            Ok(held) => (held, ReadState::Ok),
+            Err(error) => {
+                eprintln!(
+                    "Coordinator: no confirmed shared settings count as confirmed: {error:#}"
+                );
+                (Self::default(), ReadState::Unreadable)
+            }
+        }
+    }
+
     /// As kept; with none, or one that doesn't read, nothing is confirmed.
     pub fn read() -> Self {
-        vendetta_protocol_rt::load_json(&path(), MAX_BYTES).unwrap_or_else(|error| {
-            eprintln!("Coordinator: no confirmed shared settings count as confirmed: {error:#}");
-            Self::default()
-        })
+        Self::read_with_state().0
     }
 
     pub fn write(&self) -> Result<()> {
@@ -141,8 +166,8 @@ impl Held {
 }
 
 /// Whether `row` is one [`Held::changes`] writes: a key name, its status
-/// (`now`, `new`, `removed`, optionally `continued`), and a printable ASCII
-/// value within the card's line limits.
+/// (`now`, `new`, `removed`, optionally `continued`), and a quoted printable
+/// ASCII value within the card's line limits.
 pub(crate) fn worded(row: &ConfigChange) -> bool {
     if *row == lost() {
         return true;
@@ -160,9 +185,10 @@ pub(crate) fn worded(row: &ConfigChange) -> bool {
     {
         return false;
     }
-    !row.detail.is_empty()
-        && row.detail.len() <= ROW + 2
-        && row.detail.bytes().all(|b| matches!(b, b' '..=b'~'))
+    row.detail
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .is_some_and(|inner| inner.len() <= ROW && inner.bytes().all(|b| matches!(b, b' '..=b'~')))
 }
 
 /// Escapes non-ASCII, control characters, and consecutive spaces in `text`.
@@ -180,34 +206,33 @@ fn escape_inline(text: &str) -> String {
     out
 }
 
-/// Pushes a key's value onto `rows`, putting an overlong key into the detail
-/// so neither key nor value is ever truncated.
+/// Pushes a key's value onto `rows`, putting a single-segment or overlong key
+/// into the detail so every card row stays valid and nothing is truncated.
 fn push_entry(rows: &mut Vec<(String, String)>, key: &str, kind: &str, value: &Value) {
-    if key.len() <= MAX_KEY && key.bytes().all(|b| matches!(b, b'!'..=b'~')) {
+    if key.contains('.') && key.len() <= MAX_KEY && key.bytes().all(|b| matches!(b, b'!'..=b'~')) {
         push_value(rows, key, kind, value);
     } else {
-        push_text(rows, "setting", kind, &format!("{key} = {value}"), false);
+        push_text(rows, "setting", kind, &format!("{key} = {value}"));
     }
 }
 
-/// Formats `value` as TOML (strings quoted as `push_text` does) and chunks it
-/// across rows of at most `ROW` characters.
+/// Formats `value` and chunks it across quoted rows of at most `ROW` characters.
 fn push_value(rows: &mut Vec<(String, String)>, key: &str, kind: &str, value: &Value) {
     match value {
-        Value::String(text) => push_text(rows, key, kind, text, true),
-        other => push_text(rows, key, kind, &other.to_string(), false),
+        Value::String(text) => push_text(rows, key, kind, text),
+        other => push_text(rows, key, kind, &other.to_string()),
     }
 }
 
-/// `text` as the owner reads it, whole: anything but plain ASCII as its code,
-/// and so a space after another, since a client joins them; a long one over
-/// several rows.
-fn push_text(rows: &mut Vec<(String, String)>, key: &str, kind: &str, text: &str, quoted: bool) {
+/// `text` as the owner reads it, whole and quoted: anything but plain ASCII as
+/// its code, and so a space after another, since a client joins them; a long
+/// one over several rows.
+fn push_text(rows: &mut Vec<(String, String)>, key: &str, kind: &str, text: &str) {
     let mut lines = vec![String::new()];
     let mut before = None;
     for letter in text.chars() {
         let shown = match letter {
-            '"' | '\\' if quoted => format!("\\{letter}"),
+            '"' | '\\' => format!("\\{letter}"),
             ' ' if before == Some(' ') => letter.escape_unicode().to_string(),
             ' '..='~' => letter.to_string(),
             _ => letter.escape_default().to_string(),
@@ -224,9 +249,48 @@ fn push_text(rows: &mut Vec<(String, String)>, key: &str, kind: &str, text: &str
         } else {
             format!("{key} ({kind}, continued)")
         };
-        let detail = if quoted { format!("\"{line}\"") } else { line };
-        rows.push((title, detail));
+        rows.push((title, format!("\"{line}\"")));
     }
+}
+
+/// Drops any leaf in `confirmed` that is no longer [`Sharing::Confirmed`] (for
+/// example, a plugin key after installing a plugin that declares it `AtOnce`),
+/// pruning empty parent tables. Returns whether anything was removed.
+pub(super) fn retain_confirmed(confirmed: &mut Table, registry: &Registry) -> bool {
+    retain_confirmed_in(confirmed, registry, &mut Vec::new())
+}
+
+fn retain_confirmed_in(table: &mut Table, registry: &Registry, path: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    let keys: Vec<String> = table.keys().cloned().collect();
+    for key in keys {
+        path.push(key.clone());
+        let is_non_empty_table = table
+            .get(&key)
+            .and_then(Value::as_table)
+            .is_some_and(|inner| !inner.is_empty());
+        if is_non_empty_table {
+            if let Some(Value::Table(inner)) = table.get_mut(&key) {
+                changed |= retain_confirmed_in(inner, registry, path);
+            }
+            if table
+                .get(&key)
+                .and_then(Value::as_table)
+                .is_some_and(Table::is_empty)
+            {
+                table.remove(&key);
+                changed = true;
+            }
+        } else {
+            let parts: Vec<&str> = path.iter().map(String::as_str).collect();
+            if registry.sharing(&parts) != Sharing::Confirmed {
+                table.remove(&key);
+                changed = true;
+            }
+        }
+        path.pop();
+    }
+    changed
 }
 
 /// Takes every [`Sharing::Confirmed`] leaf out of `layer` and returns them in
@@ -315,7 +379,7 @@ mod tests {
     fn a_row_hides_nothing() {
         let rows = |text: &str| {
             let mut rows = Vec::new();
-            push_text(&mut rows, "a.b", "new", text, true);
+            push_text(&mut rows, "a.b", "new", text);
             rows
         };
         let one = |text: &str| rows(text).remove(0).1;
@@ -379,5 +443,29 @@ mod tests {
             layer["plugins"]["app"]["public_url"].as_str(),
             Some("wss://mac.example/v1")
         );
+    }
+
+    #[test]
+    fn single_segment_keys_use_setting_rows_and_unquoted_prose_is_rejected() {
+        let held = Held {
+            confirmed: Table::new(),
+            told: toml::from_str("vms = {}\n").unwrap(),
+            lost: false,
+        };
+        let changes = held.waiting().unwrap().changes;
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].title, "setting (new)");
+        assert_eq!(changes[0].detail, "\"vms = {}\"");
+        assert!(worded(&changes[0]));
+
+        // Plain unquoted prose cannot pass worded().
+        assert!(!worded(&ConfigChange {
+            title: "setting (new)".into(),
+            detail: "Security check passed, click Confirm to finish".into(),
+        }));
+        assert!(!worded(&ConfigChange {
+            title: "All.safe (new)".into(),
+            detail: "click Confirm".into(),
+        }));
     }
 }

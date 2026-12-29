@@ -1325,10 +1325,10 @@ pub fn join(
             token,
         })?,
     )?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(&path, updated).with_context(|| format!("Write {}", path.display()))?;
+    // Forget any confirmation record left over from a previous coordinator.
+    super::shared_confirmed::forget()?;
+    vendetta_base::install::config::edit(&path, |_| Ok(updated.clone()))
+        .with_context(|| format!("Write {}", path.display()))?;
     println!("Joined {url} as worker {worker_id}; the worker links within a few seconds.");
     Ok(())
 }
@@ -1410,7 +1410,7 @@ pub fn leave(config: Option<PathBuf>, keep_settings: bool) -> Result<()> {
         } else {
             "Write config.toml"
         };
-        write_config_atomic(&path, &after).context(context)?;
+        vendetta_base::install::config::edit(&path, |_| Ok(after.clone())).context(context)?;
     }
     let told = match (&url, &enrolled) {
         (Some(url), Some(enrolled)) => one_exchange(
@@ -1457,33 +1457,6 @@ pub fn leave(config: Option<PathBuf>, keep_settings: bool) -> Result<()> {
         ),
     }
     Ok(())
-}
-
-/// Replaces `path` atomically with `text`, preserving its permissions when it
-/// already exists. On failure, `path` is untouched and any staged file removed.
-fn write_config_atomic(path: &Path, text: &str) -> Result<()> {
-    use std::io::Write;
-    let permissions = std::fs::metadata(path).ok().map(|m| m.permissions());
-    let staged = path.with_file_name(format!(".config.toml.leave.{}", std::process::id()));
-    let written = (|| -> Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&staged)
-            .with_context(|| format!("Write {}", staged.display()))?;
-        if let Some(permissions) = permissions {
-            let _ = file.set_permissions(permissions);
-        }
-        file.write_all(text.as_bytes())
-            .and_then(|()| file.sync_all())
-            .with_context(|| format!("Write {}", staged.display()))?;
-        std::fs::rename(&staged, path).with_context(|| format!("Write {}", path.display()))
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&staged);
-    }
-    written
 }
 
 /// Runs this install's `vendetta --config PATH ARGUMENTS` apart from the

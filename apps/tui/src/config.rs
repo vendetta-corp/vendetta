@@ -129,8 +129,9 @@ impl Config {
         }
         let raw =
             std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
-        let text = vendetta_protocol_rt::config::layered_text(&path, &raw)?;
-        Self::parse_profile(&text, &path, profile)
+        vendetta_protocol_rt::config::read_plugin(&path, &raw, "", |text| {
+            Self::parse_profile(text, &path, profile)
+        })
     }
 
     #[cfg(test)]
@@ -634,6 +635,20 @@ mod tests {
         let loaded = Config::load(Some(config), None).unwrap();
         assert_eq!(loaded.icons, Icons::Nerd);
         assert_eq!(loaded.refresh_ms, 500);
+        assert!(!loaded.exit_on_jump);
+    }
+
+    #[test]
+    fn load_ignores_unknown_tui_key_in_shared_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
+        std::fs::write(
+            dir.path().join("shared.toml"),
+            "[tui]\nexit_on_jump = false\nfuture_unknown_option = true\n",
+        )
+        .unwrap();
+        let loaded = Config::load(Some(config), None).unwrap();
         assert!(!loaded.exit_on_jump);
     }
 }

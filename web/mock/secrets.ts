@@ -109,17 +109,16 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
     case "computers":
       // What waits in two computers' own settings: no agent asks, and it waits until it is decided.
       return {
-        text: "mac and box ask you to confirm what agents may do",
+        text: "mac and box ask you to confirm settings from the coordinator",
         secret: {
           ...base,
           expires_ms: undefined,
           access: "confirm",
           requester: { name: "", computers: ["mac", "box"] },
           confirm: {
-            title: "what agents may do",
+            title: "settings from the coordinator",
             changes: [
-              { title: "claude args once confirmed", detail: "\"--one\" \"--two\"" },
-              { title: "Never", detail: "agents never approve permission prompts, secret requests and grants, change the secrets policy or vault settings, or confirm this list" },
+              { title: "harnesses.claude.args (new)", detail: "\"[\\\"--one\\\", \\\"--two\\\"]\"" },
             ],
           },
           choices: [{ scope: "once", label: "Confirm", data: `s:${request}:scope:once` }],

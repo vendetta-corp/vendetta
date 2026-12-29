@@ -1005,7 +1005,7 @@ edited, its buttons new. A card
 pushes as an approval does, in a muted chat too; the push says only who asks and for
 what ("Agent “Release” asks for GitHub PAT", "Agent “Release” asks to save
 Cloudflare deploy", "Agent “Release” asks you for “GitHub 2FA code”", "Agent “Release”
-asks you to confirm config's secrets", "mac and box ask you to confirm what agents may do"), the agent's title and an ask's label quoted as
+asks you to confirm config's secrets", "mac and box ask you to confirm settings from the coordinator"), the agent's title and an ask's label quoted as
 its own words, never the reason or command. `secret`:
 
 - `request`, the worker's ID; `access` `read`, `save`, `ask`, or `confirm`; `expires_ms?`,
@@ -1021,7 +1021,8 @@ its own words, never the reason or command. `secret`:
 - `ask`, an ask's: `{label, origin?}`, `label` what the owner is asked to type, the
   agent's words; `origin` the page a browser tool types it into.
 - `confirm`, a confirmation's: `{title, changes: [{title, detail}]}`, `title` what it
-  confirms after "asks you to confirm" ("config's secrets", "what agents may do"), and
+  confirms after "asks you to confirm" ("config's secrets", "what agents may do",
+  "settings from the coordinator"), and
   `changes` everything confirming applies, in the server's words: config's
   secrets as `vendetta secret requests` lists them; `[owner] agents_may` a
   line per name saying what it lets agents do, new ones marked, and what agents never do;

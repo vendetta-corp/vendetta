@@ -226,6 +226,7 @@ fn raised(request: &SecretRequest, own: &str, name: &str) -> Option<SecretReques
         return None;
     }
     let subject = ConfirmSubject::OwnerAgents;
+    let title = crate::control::delegated::title(&changes).to_owned();
     let by = |name: Option<&str>| SecretRequest {
         id: request.id.clone(),
         access: Access::Confirm,
@@ -240,7 +241,7 @@ fn raised(request: &SecretRequest, own: &str, name: &str) -> Option<SecretReques
         ask: None,
         confirm: Some(ConfirmTarget {
             subject,
-            title: subject.title().to_owned(),
+            title: title.clone(),
             hash: hash.clone(),
             changes: changes.clone(),
         }),
@@ -466,11 +467,14 @@ mod tests {
         let changes: Vec<Value> = (rows.iter())
             .map(|(title, detail)| json!({"title": title, "detail": detail}))
             .collect();
-        let hash = changes_hash(&serde_json::from_value::<Vec<_>>(json!(changes)).unwrap());
+        let parsed: Vec<vendetta_protocol::secrets::ConfigChange> =
+            serde_json::from_value(json!(changes)).unwrap();
+        let hash = changes_hash(&parsed);
+        let title = crate::control::delegated::title(&parsed);
         json!({"id": format!("{WORKER}/{}", raised_request_id(&hash)), "access": "confirm",
             "at_ms": 1, "expires_ms": UNTIL_DECIDED_MS, "scopes": ["once"],
             "requester": {"kind": "worker"},
-            "confirm": {"subject": "owner_agents", "title": "what agents may do", "hash": hash,
+            "confirm": {"subject": "owner_agents", "title": title, "hash": hash,
                 "changes": changes}})
     }
 

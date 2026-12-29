@@ -426,3 +426,58 @@ fn leave_without_keep_settings_drops_shared_settings() {
     let loaded = worker.run(|| vendetta_base::config::Config::load(Some(config_path)).unwrap());
     assert_eq!(loaded.icons, vendetta_protocol::Icons::Auto);
 }
+
+#[test]
+fn coordinator_leave_keep_settings_follows_symlink_and_preserves_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dotfiles = temp.path().join("dotfiles");
+    std::fs::create_dir_all(&dotfiles).unwrap();
+    let real_config = dotfiles.join("config.toml");
+    std::fs::write(
+        &real_config,
+        "# symlinked\n[coordinator]\nurl = 'https://c.example'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&real_config, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+    let config_dir = temp.path().join("cfg/vendetta");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let link_config = config_dir.join("config.toml");
+    std::os::unix::fs::symlink(&real_config, &link_config).unwrap();
+
+    let worker = vendetta_instance::Instance::new("leave-symlink");
+    worker.set_var("XDG_CONFIG_HOME", temp.path().join("cfg"));
+    worker.set_var("XDG_STATE_HOME", temp.path().join("state"));
+    worker.set_var("XDG_DATA_HOME", temp.path().join("data"));
+
+    let entries = vendetta_base::settings::coordinator_file::Config::parse(
+        "[[shared]]\nsettings.icons = 'nerd'\n",
+    )
+    .unwrap()
+    .shared;
+    worker.run(|| {
+        vendetta_base::config::set_running(Some(link_config.clone()));
+        crate::worker::shared_settings::told("mac", &entries, &[]);
+        crate::worker::coordinator::leave(Some(link_config.clone()), true).unwrap();
+        vendetta_base::config::set_running(None);
+    });
+
+    assert!(
+        std::fs::symlink_metadata(&link_config)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "config.toml must remain a symlink"
+    );
+    let mode = std::fs::metadata(&real_config)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o640, "target file mode must be preserved");
+    let text = std::fs::read_to_string(&real_config).unwrap();
+    assert!(text.contains("# symlinked"), "{text}");
+    assert!(text.contains("icons = \"nerd\""), "{text}");
+}

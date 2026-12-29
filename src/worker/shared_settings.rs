@@ -9,7 +9,7 @@
 //! the owner, the last confirmed values in their place (`shared_confirmed`). A
 //! layer whose write failed is retried until it is written or the next arrives.
 
-use super::shared_confirmed::{self, Held};
+use super::shared_confirmed::{self, Held, ReadState};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -71,7 +71,9 @@ fn config() -> PathBuf {
 fn apply((name, entries, placement): &Told) -> bool {
     let _writing = WRITING.lock().unwrap();
     let config = config();
-    let mut held = Held::read();
+    let (mut held, state) = Held::read_with_state();
+    let registry = vendetta_protocol_rt::shared_keys::worker_registry();
+    let pruned = shared_confirmed::retain_confirmed(&mut held.confirmed, &registry);
     let os = std::env::consts::OS;
     let (text, confirmed_told) = match text(&config, name, os, entries, placement, &held.confirmed)
     {
@@ -81,8 +83,14 @@ fn apply((name, entries, placement): &Told) -> bool {
             return true;
         }
     };
-    // In force beside the config, and not among the confirmed.
-    let lost = held.lost || (held.confirmed.is_empty() && in_force(&config));
+    // Lost only when the record could not be read, or is missing while
+    // confirmed settings were already in force beside the config.
+    let lost = held.lost
+        || match state {
+            ReadState::Unreadable => true,
+            ReadState::Missing => in_force(&config),
+            ReadState::Ok => false,
+        };
     match put(&config, &text) {
         Ok(true) => {
             eprintln!("Coordinator: shared settings updated");
@@ -95,7 +103,7 @@ fn apply((name, entries, placement): &Told) -> bool {
         }
     }
     let lost = lost && !confirmed_told.is_empty();
-    if held.told == confirmed_told && held.lost == lost {
+    if !pruned && held.told == confirmed_told && held.lost == lost {
         return true;
     }
     (held.told, held.lost) = (confirmed_told, lost);
@@ -226,12 +234,13 @@ pub(crate) fn text(
     let own = measure(config);
     let layer = vendetta_base::settings::shared::resolve(entries, name, os, &tags);
     let registry = vendetta_protocol_rt::shared_keys::worker_registry();
-    let (kept, ignored) = registry.keep_shareable(&layer);
+    let (mut kept, ignored) = registry.keep_shareable(&layer);
     for reason in ignored {
         eprintln!("Coordinator: a shared setting ignored: {reason}");
     }
-    let mut kept = fit(&own, kept);
     let confirmed_told = shared_confirmed::split(&mut kept, &registry);
+    let kept = fit(&own, kept);
+    let confirmed_told = fit(&own, confirmed_told);
     // The rules by shape alone: a harness unknown here never matches.
     vendetta_base::settings::placement::shape(placement)?;
     let placement = (!placement.is_empty())
@@ -539,7 +548,7 @@ mod tests {
         assert_eq!(
             rows(),
             [
-                "harnesses.claude.args (new): [\"--one\"]",
+                "harnesses.claude.args (new): \"[\\\"--one\\\"]\"",
                 "harnesses.claude.env.A (new): \"1\"",
                 "harnesses.claude.env.B (new): \"2\"",
             ]
@@ -560,8 +569,8 @@ mod tests {
         assert_eq!(
             rows(),
             [
-                "harnesses.claude.args (now): [\"--one\"]",
-                "harnesses.claude.args (new): [\"--one\", \"--two\"]",
+                "harnesses.claude.args (now): \"[\\\"--one\\\"]\"",
+                "harnesses.claude.args (new): \"[\\\"--one\\\", \\\"--two\\\"]\"",
                 "harnesses.claude.env.A (now): \"1\"",
                 "harnesses.claude.env.A (new): \"3\"",
                 "harnesses.claude.env.B (removed): \"2\"",
@@ -867,5 +876,105 @@ mod tests {
         let loaded = vendetta_base::config::Config::load(Some(config)).unwrap();
         assert_eq!(loaded.icons, vendetta_protocol::Icons::Nerd);
         vendetta_base::config::set_running(None);
+    }
+
+    /// `split` runs before `fit`: an unconfirmed `workflows.*.path` never
+    /// drops a valid `AtOnce` `workflows.*.source` from the same workflow.
+    #[test]
+    fn unconfirmed_workflow_path_does_not_drop_at_once_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config.toml");
+        std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
+        let shared = entries(
+            "[[shared]]\nsettings.workflows.team.source = 'https://example.com/wf'\n\
+             [[shared]]\nsettings.workflows.team.path = '/srv/wf'\n",
+        );
+        let (written, confirmed_told) = text(
+            &config,
+            "box",
+            std::env::consts::OS,
+            &shared,
+            &[],
+            &toml::Table::new(),
+        )
+        .unwrap();
+        let layer: toml::Table = written.parse().unwrap();
+        assert_eq!(
+            layer["workflows"]["team"]["source"].as_str(),
+            Some("https://example.com/wf")
+        );
+        assert!(layer["workflows"]["team"].get("path").is_none());
+        assert_eq!(
+            confirmed_told["workflows"]["team"]["path"].as_str(),
+            Some("/srv/wf")
+        );
+    }
+
+    /// Moving a plugin key between Confirmed and AtOnce (installing or
+    /// uninstalling a plugin) neither overwrites new AtOnce values with stale
+    /// confirmed ones nor raises a false `lost` warning.
+    #[test]
+    fn plugin_install_and_uninstall_transition_cleanly() {
+        let temp = tempfile::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("plugin-transition");
+        instance.set_var("XDG_DATA_HOME", temp.path().join("data"));
+        instance.set_var("XDG_STATE_HOME", temp.path().join("state"));
+        instance.run(|| {
+            let config = temp.path().join("config.toml");
+            std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
+            vendetta_base::config::set_running(Some(config.clone()));
+
+            // 1. Plugin not installed yet: theme is Confirmed.
+            told(
+                "box",
+                &entries("[[shared]]\nsettings.plugins.notes.theme = 'dark'\n"),
+                &[],
+            );
+            let waiting = confirmed_waiting().unwrap();
+            confirm_shared(&waiting.hash).unwrap();
+            assert!(confirmed_waiting().is_none());
+
+            // 2. Plugin installed declaring theme AtOnce, coordinator updates to 'light'.
+            let folder = vendetta_protocol_rt::data_directory().join("plugins/notes");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("install.json"),
+                r#"{"name": "notes", "shared": ["theme"]}"#,
+            )
+            .unwrap();
+            told(
+                "box",
+                &entries("[[shared]]\nsettings.plugins.notes.theme = 'light'\n"),
+                &[],
+            );
+            assert!(
+                confirmed_waiting().is_none(),
+                "installing plugin should not raise a removal card"
+            );
+            let written: toml::Table =
+                std::fs::read_to_string(vendetta_protocol::config::shared_path(&config))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+            assert_eq!(written["plugins"]["notes"]["theme"].as_str(), Some("light"));
+
+            // 3. Plugin uninstalled: theme becomes Confirmed again, without false `lost`.
+            std::fs::remove_file(folder.join("install.json")).unwrap();
+            told(
+                "box",
+                &entries("[[shared]]\nsettings.plugins.notes.theme = 'light'\n"),
+                &[],
+            );
+            let waiting = confirmed_waiting().unwrap();
+            assert!(
+                !waiting
+                    .changes
+                    .iter()
+                    .any(|row| row.title == "Confirmed before"),
+                "valid empty Held must not trigger lost: {:?}",
+                waiting.changes
+            );
+            vendetta_base::config::set_running(None);
+        });
     }
 }
