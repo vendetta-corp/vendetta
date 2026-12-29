@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import * as chat from "../../kit/chatState";
 import type { ChatRows } from "../../kit/chatState";
 import { type ChatMode, store, useApp } from "../../model/store";
-import { answersIn, glideOurselves, scrollOurselves } from "../answerGuard";
+import { answersIn, glideOurselves, scrollOurselves, scrolledItself } from "../answerGuard";
 import { GROWING_TEXT, filling } from "../opening";
 import type { Logged } from "./useLogged";
 
@@ -249,14 +249,14 @@ export function useChatScroll({
   }, [follow, keep, hold, known]);
   // Scrolled up, what arrives, grows, or leaves the window above, and the
   // pinned strip coming and going, leave what shows where it was on screen.
-  // What gets shorter at the end has the browser scroll: followed here, and not said
-  // to be ours, as the guard and the pages see it themselves (`shifted`) and would
-  // take it for a second move at the next press.
+  // A row that folds at the end has the browser scroll: seen here at once, it
+  // is not the reader's.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (stood.current !== el.scrollTop && el.scrollHeight - el.scrollTop - el.clientHeight < 1 && bottom.current) {
-      followed.current = el.scrollTop;
+    if (stood.current !== el.scrollTop && el.scrollHeight - el.scrollTop - el.clientHeight < 1) {
+      scrolledItself(el, el.scrollTop - stood.current);
+      if (bottom.current) followed.current = el.scrollTop;
     }
     if (!bottom.current) hold();
     stood.current = el.scrollTop;

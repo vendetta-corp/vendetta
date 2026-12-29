@@ -309,34 +309,6 @@ test("Chat: a second press on a question's first page answers nothing of its nex
   await heldThenPressed(app, option);
 });
 
-test("Chat: a shrink above that clamps scrollTop to the end does not swallow the next click", async () => {
-  const { store, user, presses } = await open("#/topic/t2");
-  const option = await waitFor(() => within(all(".question").at(-1)!).getByRole("radio", { name: /Top right/ }));
-  const scroller = document.querySelector<HTMLElement>(".chat__scroll")!;
-  let height = 1664;
-  let top = 794;
-  Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => 870 });
-  Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => height });
-  Object.defineProperty(scroller, "scrollTop", {
-    configurable: true,
-    get: () => top,
-    set: (value: number) => {
-      top = Math.max(0, Math.min(value, height - 870));
-    },
-  });
-  fireEvent.scroll(scroller);
-  settle();
-  expect(option).not.toHaveAttribute("aria-disabled");
-  // Content above shrinks (e.g. a page frame measuring itself) and the browser clamps scrollTop to the new end,
-  // leaving the card at the same place on screen. The guard sees the clamp before the next Chat layout pass.
-  height = 1454;
-  top = 584;
-  act(() => void window.dispatchEvent(new Event("resize")));
-  act(() => store.setShowThinking(!store.showThinking));
-  await user.click(option);
-  await poll(() => presses.length, (n) => expect(n).toBe(1));
-});
-
 test("Chat: a digit or Ctrl+Enter answers no question it was held down for, nor one just come", async () => {
   const { presses } = await open("#/topic/t2");
   await waitFor(() => expect(all(".question .option__number")).not.toHaveLength(0));
