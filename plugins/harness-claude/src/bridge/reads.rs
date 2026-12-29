@@ -25,8 +25,6 @@ pub(super) struct Reads {
     waiting: Vec<Read>,
     /// Until when someone counts as reading along.
     until: Option<Instant>,
-    /// Whether the Mod was told that someone does.
-    pub(super) told: bool,
 }
 
 impl Reads {
@@ -35,8 +33,23 @@ impl Reads {
             live: Live::new(keeper),
             waiting: Vec::new(),
             until: None,
-            told: false,
         }
+    }
+    /// Whether anyone counts as reading along right now.
+    pub(super) fn reading(&self) -> bool {
+        self.until.is_some()
+    }
+    /// More of block `number`, or with `whole` all of it so far.
+    pub(super) fn write(&mut self, number: u64, text: &str, whole: bool) {
+        self.live.write(number, text, whole);
+    }
+    /// Block `number` is whole, and the transcript's record `source`.
+    pub(super) fn stored(&mut self, number: u64, source: &str) {
+        self.live.stored(number, source);
+    }
+    /// Block `number` is no part of the reply, stored or not.
+    pub(super) fn take_back(&mut self, number: u64) {
+        self.live.take_back(number);
     }
     pub(super) fn wait(
         &mut self,
