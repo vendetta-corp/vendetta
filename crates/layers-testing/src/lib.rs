@@ -63,6 +63,10 @@ pub const SCREENED: &str = "screened";
 /// approval, and a title with `ASKS` asks for the owner.
 pub const KEYED: &str = "keyed";
 
+/// The harness the tests of a conversation that goes on at another computer reach: its transcripts
+/// are `$FIXTURE_AGENT_DIR/carried/FOLDER/ID.jsonl`, and its messages are saved.
+pub const CARRIED: &str = "carried";
+
 /// The harness the tests of what the worker does for a harness whose record of a typed message
 /// names none (`matches_messages`, as agy) reach.
 pub const MATCHED: &str = "matched";
@@ -121,6 +125,7 @@ pub fn serve() {
             &Shared,
             &SelfShown,
             &Routed,
+            &Carried,
         ])
     });
 }
@@ -196,6 +201,79 @@ impl Plugin for Strict {
     }
     fn name_arguments(&self, name: &str) -> Vec<String> {
         vec!["--name".into(), name.into()]
+    }
+}
+
+struct Carried;
+
+impl Plugin for Carried {
+    fn id(&self) -> &'static str {
+        CARRIED
+    }
+    fn declaration(&self) -> Declaration {
+        serde_json::from_value(serde_json::json!({
+            "id": CARRIED,
+            "name": "Carried",
+            "icon": {"glyph": "C", "fallback": "Carried", "color": "#987654"},
+            "capabilities": ["launch", "transcripts", "transcript_cwd", "saves_messages"],
+            "detect": {"names": ["carried-agent"]},
+        }))
+        .unwrap()
+    }
+    fn keeps_log(&self) -> bool {
+        true
+    }
+    fn session_roots(&self, _: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+        let home = vendetta_instance::var_os("FIXTURE_AGENT_DIR");
+        let home = home.map(std::path::PathBuf::from);
+        home.map(|home| home.join("carried")).into_iter().collect()
+    }
+    fn session_layout(&self, id: &str) -> Option<vendetta_harness::SessionLayout> {
+        Some(vendetta_harness::SessionLayout {
+            suffix: format!("{id}.jsonl"),
+            exact_name: true,
+            max_depth: 2,
+            skip_directory: None,
+        })
+    }
+    fn session_header(
+        &self,
+        reader: &mut dyn std::io::BufRead,
+        id: &str,
+    ) -> Option<(String, String)> {
+        fixture::Fixture.session_header(reader, id)
+    }
+    fn session_files(
+        &self,
+        transcript: &std::path::Path,
+        id: &str,
+    ) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+        let folder = transcript.parent().unwrap();
+        (folder.parent().unwrap().into(), vec![folder.join(id)])
+    }
+    fn session_place(
+        &self,
+        root: &std::path::Path,
+        name: &std::path::Path,
+        id: &str,
+    ) -> Option<std::path::PathBuf> {
+        let its = name.file_stem().is_some_and(|stem| *stem == *id)
+            || name.iter().nth(1).is_some_and(|folder| *folder == *id);
+        its.then(|| root.join(name))
+    }
+    fn project_folder(
+        &self,
+        transcript: &std::path::Path,
+        project: &std::path::Path,
+    ) -> Option<std::path::PathBuf> {
+        let root = transcript.parent()?.parent()?;
+        Some(root.join("memory").join(project.file_name()?))
+    }
+    fn resume_arguments<'a>(
+        &self,
+        target: &vendetta_harness::ResumeTarget<'a>,
+    ) -> anyhow::Result<Vec<&'a str>> {
+        fixture::Fixture.resume_arguments(target)
     }
 }
 

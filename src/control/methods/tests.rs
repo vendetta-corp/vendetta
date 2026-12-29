@@ -459,7 +459,7 @@ const ANY_PLUGIN: &str = "
     agent_info agent_instructions agent_key agent_known agent_location agent_note
     agent_notes agent_order agent_place agent_plan alert alerts annotate_agents
     answer_agent_question app_address assign_agents auto_delete_plan bind_session_profile
-    caller_identity cancel_alert cancel_prompt canvas_color chat_people check_links
+    caller_identity cancel_alert cancel_prompt canvas_color chat_people chat_stands check_links
     check_project_file chooser_focus_master chooser_shown claude_login claude_push
     claude_sync close_agent close_idle_agent command_feed_take command_mode config_reload
     confirm_master_start conversation_unsaved coordinator_status
@@ -1502,7 +1502,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 185);
+    assert_eq!(seen.len(), 187);
 }
 
 #[test]

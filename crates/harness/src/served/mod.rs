@@ -323,6 +323,10 @@ impl Harness for Served {
         Ok(transcripts::project_files(self.transcripts()?, project))
     }
 
+    fn place_session(&self, placed: &SessionPlaced) -> Result<std::path::PathBuf> {
+        transcripts::place_session(self.transcripts()?, placed)
+    }
+
     fn said_since(&self, since: &SaidSince) -> Result<bool> {
         transcripts::said_since(self.transcripts()?, since)
     }

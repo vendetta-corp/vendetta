@@ -12,6 +12,7 @@ mod app_relay;
 mod auto;
 mod cards;
 mod chat_log;
+mod chat_moves;
 mod close_elsewhere;
 mod contained;
 mod contained_limits;

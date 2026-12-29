@@ -25,7 +25,7 @@ use vendetta_protocol::rpc::{
         ProjectsBindings, ProjectsSet, ProjectsSync, ProjectsSyncReply, ProjectsTrust,
         ProjectsWorkflows, Worker, WorkerPlace,
     },
-    projects::{AUTO, CHATS_ID, Checkout, HOST, ProjectRecord, refusals},
+    projects::{AUTO, CHATS_ID, Checkout, CheckoutState, HOST, ProjectRecord, refusals},
 };
 use vendetta_protocol_rt::write_private;
 
@@ -145,6 +145,45 @@ impl View<'_> {
 }
 
 impl Projects {
+    /// The id of the one project of this name; none where several have it, or none.
+    pub(super) fn id_of(&self, name: &str) -> Option<String> {
+        let file = self.file.lock().unwrap();
+        let mut named = file.projects.iter().filter(|record| record.name == name);
+        let found = match (named.next(), named.next()) {
+            (Some(one), None) => Some(one.id.clone()),
+            _ => None,
+        };
+        found.or_else(|| (name == vendetta_protocol::CHATS).then(|| CHATS_ID.to_owned()))
+    }
+
+    pub(super) fn has(&self, id: &str) -> bool {
+        id == CHATS_ID
+            || self
+                .file
+                .lock()
+                .unwrap()
+                .projects
+                .iter()
+                .any(|record| record.id == id)
+    }
+
+    /// Refuses a project worker `id` neither has nor can clone.
+    pub(super) fn can_start_at(&self, project: &str, id: &str) -> Result<()> {
+        let file = self.file.lock().unwrap();
+        let there = |record: &ProjectRecord| {
+            record.id == project
+                && record.checkouts.iter().any(|one| {
+                    one.worker == id && one.place == HOST && one.state == CheckoutState::Present
+                })
+        };
+        ensure!(
+            project == CHATS_ID || project.starts_with("git:") || file.projects.iter().any(there),
+            "{}: The chat's project has no remote to clone it from, and is not on that computer",
+            refusals::NO_CHECKOUT
+        );
+        Ok(())
+    }
+
     pub fn open(path: PathBuf) -> Result<Self> {
         let file = vendetta_protocol_rt::load_json::<File>(&path, super::MAX_STATE)?;
         Ok(Self {
@@ -587,6 +626,23 @@ mod tests {
             "places": [{"place": "host", "os": "linux", "tags": ["gpu"]}],
             "trust": {"git:git.example.dev/o/api": {"trusted_ms": 1}}
         })
+    }
+
+    #[test]
+    fn a_chat_starts_only_in_a_checkout_that_is_there_and_outside_a_sandbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = Projects::open(dir.path().join("projects.json")).unwrap();
+        for (place, state, starts) in [
+            (HOST, CheckoutState::Present, true),
+            (HOST, CheckoutState::Gone, false),
+            ("box", CheckoutState::Present, false),
+        ] {
+            let record = json!({"id": "local:api", "name": "api", "checkouts": [
+                {"worker": "a", "place": place, "path": "/src/api", "state": state, "seen_ms": 1}]});
+            projects.file.lock().unwrap().projects = vec![serde_json::from_value(record).unwrap()];
+            let can = projects.can_start_at("local:api", "a");
+            assert_eq!(can.is_ok(), starts, "{place} {state:?}");
+        }
     }
 
     #[test]

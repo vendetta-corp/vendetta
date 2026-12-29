@@ -44,6 +44,21 @@ fn slug(transcript: &Path) -> Option<String> {
     (!slug.is_empty() && slug.chars().all(plain)).then_some(slug)
 }
 
+/// Where a file of conversation `id` named so below another computer's folder goes below this one's,
+/// whose conversations are in `projects`. Its transcript keeps the folder it was in, as Claude finds
+/// one in any; a plan is only a plan.
+pub(crate) fn place(projects: &Path, name: &Path, id: &str) -> Option<PathBuf> {
+    let parts: Option<Vec<&str>> = name.iter().map(|part| part.to_str()).collect();
+    let its = match parts?.as_slice() {
+        ["projects", _, file] => file.strip_suffix(".jsonl") == Some(id),
+        ["projects", _, folder, _, ..] => *folder == id,
+        ["file-history" | "tasks" | "uploads", folder, _, ..] => *folder == id,
+        ["plans", plan] => plan.ends_with(".md"),
+        _ => false,
+    };
+    its.then(|| Some(projects.parent()?.join(name)))?
+}
+
 /// The folder of `project`'s memory.
 pub(crate) fn memory(root: &Path, project: &Path) -> Option<PathBuf> {
     let name = folder_name(project.to_str()?);
