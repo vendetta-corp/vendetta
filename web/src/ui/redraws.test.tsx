@@ -1,4 +1,5 @@
 // What a word from an agent draws again: its own row, and nothing of the list.
+import { act } from "@testing-library/react";
 import type { FunctionComponent } from "react";
 import { expect, test, vi } from "vitest";
 import { all, mock, openApp, waitFor } from "../test/app";
@@ -62,15 +63,17 @@ test("live text in an open logged chat works out nothing of the list and draws o
   const push = (frame: object) => mock(`/log/text?frame=${encodeURIComponent(JSON.stringify(frame))}`);
   await push({ type: "reply_text", topic: "t1", reset: true, blocks: [{ block: "r.1", at: 0, text: "Start" }] });
   await waitFor(() => expect(all(".chat__scroll [data-message]").at(-1)).toHaveTextContent("Start"));
+  // Drawn within `act`, so that nothing else of the app's start falls in between.
+  act(() => {});
   seen.rows.length = 0;
   seen.kit.length = 0;
   // Nothing else of the app hears of it: every other view draws on `changed`.
   const others = vi.fn();
   const stop = store.subscribe(others);
-  await push({ type: "reply_text", topic: "t1", blocks: [{ block: "r.1", at: 5, text: " growing" }] });
-  await waitFor(() => expect(all(".chat__scroll [data-message]").at(-1)).toHaveTextContent("Start growing"));
+  act(() => store.handle({ type: "reply_text", topic: "t1", blocks: [{ block: "r.1", at: 5, text: " growing" }] }));
+  stop();
+  expect(all(".chat__scroll [data-message]").at(-1)).toHaveTextContent("Start growing");
   expect(seen.rows).toEqual(["written~r.1"]);
   expect(seen.kit).toEqual([]);
   expect(others).not.toHaveBeenCalled();
-  stop();
 });
