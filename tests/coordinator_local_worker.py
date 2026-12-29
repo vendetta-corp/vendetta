@@ -296,6 +296,7 @@ with open(log, 'a') as f:
         import time
         crashes_then = len(crash_log.read_text().splitlines())
         remote_stops_then = sum(1 for e in events() if e[0] == 'stop' and e[1] == 'remote')
+        # sleep-ok: verify remote keeps the lease across a full TTL window with no further handovers
         time.sleep(3.5)
         assert len(crash_log.read_text().splitlines()) == crashes_then <= 3, \
             f'broken plugin kept crashing after backoff: {crash_log.read_text()}'
