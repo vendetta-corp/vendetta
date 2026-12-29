@@ -205,6 +205,14 @@ fn answer<T: serde::de::DeserializeOwned>(value: Value) -> anyhow::Result<T> {
     Ok(serde_json::from_value(value)?)
 }
 
+pub(super) fn hold_all() -> bool {
+    vendetta_instance::var_os("VENDETTA_TEST_HOLD_FILES").is_some_and(|value| value != "looked")
+}
+
+fn hold_looked() -> bool {
+    vendetta_instance::var_os("VENDETTA_TEST_HOLD_FILES").is_some_and(|value| value == "looked")
+}
+
 impl Files {
     /// The copy may be another, or behind: it is asked again.
     pub(super) fn ask_again(&mut self) {
@@ -231,7 +239,7 @@ impl Files {
     /// Sends what is new of the chats to be looked at.
     pub(super) fn copy<W: Way>(&mut self, way: &mut W) -> Result<(), W::Stop> {
         loop {
-            if vendetta_instance::var_os("VENDETTA_TEST_HOLD_FILES").is_some() {
+            if hold_all() {
                 return Ok(());
             }
             // New rows go before the next chat too, not only before its next piece.
@@ -239,7 +247,7 @@ impl Files {
             let Some((key, look)) = self.next() else {
                 return Ok(());
             };
-            if vendetta_instance::var_os("VENDETTA_TEST_HOLD_FILES").is_some() {
+            if hold_all() {
                 looks().entry(key).or_insert(look);
                 return Ok(());
             }
@@ -321,7 +329,7 @@ impl Files {
 
     /// Says how many files `chat` has and how many the copy has not, unless it knows.
     fn tell<W: Way>(&mut self, way: &mut W, chat: &str, now: (u64, u64)) -> Result<(), W::Stop> {
-        if !self.looks || self.looked.get(chat) == Some(&now) {
+        if hold_looked() || !self.looks || self.looked.get(chat) == Some(&now) {
             return Ok(());
         }
         let asked = json!({"chat": chat, "files": now.0, "left_out": now.1});

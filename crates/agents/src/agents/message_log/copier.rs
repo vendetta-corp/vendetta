@@ -203,8 +203,7 @@ fn run() {
         }
         // Files alone need no word of the log: the coordinator is not asked for nothing.
         let changed = log.again.is_some() || linked || woken.changed;
-        let due = (linked || own.due())
-            && vendetta_instance::var_os("VENDETTA_TEST_HOLD_FILES").is_none();
+        let due = (linked || own.due()) && !super::files::hold_all();
         let (copied, sent) = pass(&link, &mut files, &mut told_gone, changed, due);
         let closed = link.closed();
         log.went(

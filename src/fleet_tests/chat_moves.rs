@@ -1690,6 +1690,77 @@ fn copy_lacks_retries_and_settles_once_upload_finishes() {
     desk.settled_at_b();
 }
 
+/// `copy_unclear:` is not a permanent refusal — when the files are already copied and only the
+/// home's `log_session_looked` word arrives late, the move retries and settles without `--knowing`.
+#[test]
+fn copy_unclear_retries_and_settles_once_look_finishes() {
+    timers(&[("CHAT_MOVES_COPY_WAIT", "200")]);
+    let desk = desk();
+    let a_id = desk.a.0.run(vendetta_base::enrollment::worker_id).unwrap();
+
+    // Hold only `log_session_looked` on `a` so the new chat's file is copied while `left_out`
+    // remains `None` (`Standing::Unclear`).
+    desk.a
+        .0
+        .instance
+        .set_var("VENDETTA_TEST_HOLD_FILES", "looked");
+    let fresh_session = "late-look";
+    let fresh_key = key_of(fresh_session);
+    let folder = carried(&desk.a).join("work-at-a");
+    let file = folder.join(format!("{fresh_session}.jsonl"));
+    let cwd = desk.a.0.run(|| history::recorded(&key()).remove(0).cwd);
+    let header = json!({"type": "session", "id": fresh_session, "cwd": cwd});
+    let transcript = format!("{header}\n{SAID}");
+    std::fs::write(&file, &transcript).unwrap();
+    desk.a.0.run(|| {
+        history::note_moved(&fresh_key, fresh_session, ("", &cwd), &file).unwrap();
+    });
+
+    let agent = LiveCarried::start_for(&desk, fresh_session, "running", json!([]), false);
+    wait(
+        || "late-look file is copied while look is held".into(),
+        || {
+            let copied = super::message_logs::Copies(&desk.coordinator).sessions(&a_id)?;
+            copied
+                .iter()
+                .any(|bytes| bytes == transcript.as_bytes())
+                .then_some(())
+        },
+    );
+
+    let moved = desk.a.owner(
+        "move_agent",
+        json!({"agent": fresh_key, "to": "b", "project": "chats"}),
+    );
+    assert_eq!(moved["state"], "waiting", "{moved}");
+
+    let fresh_chat = vendetta_protocol::worker_key(&a_id, &fresh_key).unwrap();
+    let stands = || -> HomeStands {
+        let raw = ask(&desk.a, "home_stands", json!({"chat": fresh_chat})).unwrap();
+        serde_json::from_value(raw).unwrap()
+    };
+    agent.set("idle", json!([]));
+    wait(
+        || format!("stopped and hit copy_unclear: {:?}", stands()),
+        || {
+            let s = stands();
+            let home = s.home?;
+            (home.state == HomeState::Waiting && s.waiting.is_none() && agent.exited(&desk))
+                .then_some(())
+        },
+    );
+
+    // Release `log_session_looked`: without passing `--knowing`, the worker retries and settles on `b`.
+    desk.a.0.instance.remove_var("VENDETTA_TEST_HOLD_FILES");
+    wait(
+        || format!("late-look settled at b: {:?}", stands()),
+        || {
+            let home = stands().home?;
+            (home.home == desk.b_id && home.state == HomeState::Settled).then_some(())
+        },
+    );
+}
+
 /// Point 3: a message sent while a running chat is `Waiting` gets `starts` so if the move is given
 /// up after the agent stops, the message resumes the agent on its original computer.
 #[test]

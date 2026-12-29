@@ -826,7 +826,7 @@ fn files_caught_up(copy: &Whole, now: Option<&[ChatFile]>) -> bool {
 }
 
 /// Waits briefly after an agent stopped for its last writes to reach the coordinator's copy.
-/// Always waits for the files the stopped agent just wrote (`now`), even with `knowing: copy_lacks`.
+/// Always waits for the files the stopped agent just wrote (`now`), even with `knowing`.
 fn wait_for_copy(
     coordinator: &Coordinator,
     home: &str,
@@ -849,7 +849,7 @@ fn wait_for_copy(
                 Some(copy) if copy.files.is_empty() => true,
                 Some(copy) => match copy.standing() {
                     Standing::Whole => false,
-                    Standing::Unclear => false,
+                    Standing::Unclear => knowing != Some(CopyKnown::CopyUnclear),
                     Standing::Lacks { .. } => knowing != Some(CopyKnown::CopyLacks),
                 },
             }
@@ -1089,8 +1089,9 @@ fn ready_move(coordinator: &Coordinator, id: &str, params: Value) -> Result<Valu
         Ok(moved) => Ok(serde_json::to_value(moved)?),
         Err(error) => {
             // The agent has already exited: clear `waiting` so apps don't keep saying
-            // "when this turn ends". Keep `copy_lacks` quiet on the coordinator so the worker can
-            // retry slow uploads and report `home_trouble` only if it persists.
+            // "when this turn ends". Keep `copy_lacks` and `copy_unclear` quiet on the
+            // coordinator so the worker can retry slow uploads or a late look and report
+            // `home_trouble` only if it persists.
             let _ = coordinator.homes.set_waiting(
                 id,
                 &HomeWaiting {
@@ -1100,7 +1101,7 @@ fn ready_move(coordinator: &Coordinator, id: &str, params: Value) -> Result<Valu
                 },
             );
             let why = format!("{error:#}");
-            if !why.contains("copy_lacks:") {
+            if !why.contains("copy_lacks:") && !why.contains("copy_unclear:") {
                 coordinator.homes.noted(&one, &why);
             }
             Err(error)

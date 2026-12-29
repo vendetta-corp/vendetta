@@ -16,7 +16,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_agents::agents::{folders, harness, harnesses, history, homes};
 use vendetta_harness::wire::SessionPlaced;
@@ -36,8 +36,20 @@ use vendetta_protocol_rt::Heartbeat;
 
 /// When a move that could not go on is tried again, if the coordinator says nothing before.
 const AGAIN: Duration = Duration::from_secs(30);
+/// Short rests after a copy-not-ready refusal (`copy_lacks:` or `copy_unclear:`): first try again
+/// soon, then a bit later, before falling back to [`AGAIN`].
+const COPY_AGAIN_FIRST: Duration = Duration::from_secs(2);
+const COPY_AGAIN_SECOND: Duration = Duration::from_secs(5);
 /// How long one answer of the coordinator's may take: a piece of a file is up to 512 KB.
 const ANSWER: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+struct CopyRetry {
+    term: i64,
+    tries: u32,
+    until: Instant,
+    seen: u64,
+}
 
 pub fn start(
     tmux_socket: PathBuf,
@@ -50,7 +62,7 @@ pub fn start(
             let mut seen = 0;
             let under_way: Arc<Mutex<BTreeSet<String>>> = Arc::default();
             let stalled: Arc<Mutex<HashMap<String, (i64, u64)>>> = Arc::default();
-            let lacks_tries: Arc<Mutex<HashMap<String, (i64, u32)>>> = Arc::default();
+            let copy_tries: Arc<Mutex<HashMap<String, CopyRetry>>> = Arc::default();
             loop {
                 heartbeat.beat();
                 if let Err(error) = crate::control::methods::forget_moved() {
@@ -71,14 +83,25 @@ pub fn start(
                     .lock()
                     .unwrap()
                     .retain(|key, _| leaving.iter().any(|h| h.conversation == *key));
-                lacks_tries
+                copy_tries
                     .lock()
                     .unwrap()
                     .retain(|key, _| leaving.iter().any(|h| h.conversation == *key));
+                let mut earliest_retry: Option<Instant> = None;
+                let now = Instant::now();
                 for home in leaving {
                     if stalled.lock().unwrap().get(&home.conversation)
                         == Some(&(home.term, cur_seen))
                     {
+                        continue;
+                    }
+                    if let Some(retry) = copy_tries.lock().unwrap().get(&home.conversation)
+                        && retry.term == home.term
+                        && retry.seen == cur_seen
+                        && now < retry.until
+                    {
+                        earliest_retry =
+                            Some(earliest_retry.map_or(retry.until, |at| at.min(retry.until)));
                         continue;
                     }
                     leave(
@@ -86,7 +109,7 @@ pub fn start(
                         cur_seen,
                         &under_way,
                         &stalled,
-                        &lacks_tries,
+                        &copy_tries,
                         &tmux_socket,
                         scans.clone(),
                     );
@@ -95,6 +118,9 @@ pub fn start(
                     go_on(home, cur_seen, &under_way);
                 }
                 let rests = vendetta_protocol::timer("CHAT_MOVES_AGAIN", AGAIN);
+                let rests = earliest_retry
+                    .map(|at| at.saturating_duration_since(Instant::now()).min(rests))
+                    .unwrap_or(rests);
                 seen = homes::rest(seen, rests);
             }
         })?;
@@ -117,15 +143,29 @@ fn drop_marks() -> Result<()> {
 
 /// Whether a `home_ready` refusal cannot resolve on its own without the owner acting (giving up
 /// or passing `--knowing`): don't re-ask every 30s until the coordinator sends a new update.
-/// `copy_lacks:` is deliberately excluded: a slow upload may finish seconds later.
+/// `copy_lacks:` and `copy_unclear:` are deliberately excluded: a slow upload or late look may
+/// finish seconds later.
 fn permanent_refusal(message: &str) -> bool {
-    message.contains("copy_unclear:")
-        || message.contains("owner_only:")
-        || message.contains("declared:")
+    message.contains("owner_only:") || message.contains("declared:")
 }
 
-/// How many consecutive `copy_lacks:` retries before reporting `home_trouble`.
-const LACKS_TROUBLE_AFTER: u32 = 3;
+/// Whether a `home_ready` refusal may resolve on its own once an upload or the home's look ends.
+fn copy_not_ready(message: &str) -> bool {
+    message.contains("copy_lacks:") || message.contains("copy_unclear:")
+}
+
+fn copy_retry_delay(tries: u32) -> Duration {
+    let usual = vendetta_protocol::timer("CHAT_MOVES_AGAIN", AGAIN);
+    let short = match tries {
+        1 => vendetta_protocol::timer("CHAT_MOVES_COPY_AGAIN", COPY_AGAIN_FIRST),
+        2 => vendetta_protocol::timer("CHAT_MOVES_COPY_AGAIN_2", COPY_AGAIN_SECOND),
+        _ => return usual,
+    };
+    short.min(usual)
+}
+
+/// How many consecutive `copy_lacks:` / `copy_unclear:` retries before reporting `home_trouble`.
+const COPY_TROUBLE_AFTER: u32 = 3;
 
 /// Checks one chat waiting to leave this computer: once its turn and background work end (or
 /// immediately when idle or `home.now`), stops it and tells the coordinator (`home_ready`).
@@ -134,7 +174,7 @@ fn leave(
     start_seen: u64,
     under_way: &Arc<Mutex<BTreeSet<String>>>,
     stalled: &Arc<Mutex<HashMap<String, (i64, u64)>>>,
-    lacks_tries: &Arc<Mutex<HashMap<String, (i64, u32)>>>,
+    copy_tries: &Arc<Mutex<HashMap<String, CopyRetry>>>,
     tmux_socket: &Path,
     scans: Option<vendetta_agents::agents::handle::SharedScan>,
 ) {
@@ -144,39 +184,49 @@ fn leave(
     }
     let done = Done(key, start_seen, under_way.clone());
     let stalled = stalled.clone();
-    let lacks_tries = lacks_tries.clone();
+    let copy_tries = copy_tries.clone();
     let tmux_socket = tmux_socket.to_path_buf();
     let spawned = vendetta_instance::Builder::new()
         .name("leaving chat".into())
         .spawn(move || {
-            let _done = done;
+            let done = done;
             let heartbeat = Heartbeat::new("Leaving a chat", Duration::from_secs(180));
             match try_leave(&home, &heartbeat, &tmux_socket, scans) {
                 Ok(()) => {
-                    lacks_tries.lock().unwrap().remove(&home.conversation);
+                    copy_tries.lock().unwrap().remove(&home.conversation);
                 }
                 Err(error) => {
                     let why = format!("{error:#}");
                     eprintln!("Moving chats: waiting chat does not advance for now");
-                    if why.contains("copy_lacks:") {
+                    if copy_not_ready(&why) {
                         let count = {
-                            let mut map = lacks_tries.lock().unwrap();
-                            let entry = map.entry(home.conversation.clone()).or_insert((home.term, 0));
-                            if entry.0 != home.term {
-                                *entry = (home.term, 0);
+                            let mut map = copy_tries.lock().unwrap();
+                            let entry = map.entry(home.conversation.clone()).or_insert(CopyRetry {
+                                term: home.term,
+                                tries: 0,
+                                until: Instant::now(),
+                                seen: start_seen,
+                            });
+                            if entry.term != home.term {
+                                entry.term = home.term;
+                                entry.tries = 0;
                             }
-                            entry.1 = entry.1.saturating_add(1);
-                            entry.1
+                            entry.tries = entry.tries.saturating_add(1);
+                            entry.until = Instant::now() + copy_retry_delay(entry.tries);
+                            entry.seen = start_seen;
+                            entry.tries
                         };
-                        if count >= LACKS_TROUBLE_AFTER {
+                        if count >= COPY_TROUBLE_AFTER {
                             let _ = ask(
                                 "home_trouble",
                                 json!({"conversation": home.conversation, "term": home.term, "why": why}),
                             );
                         }
+                        drop(done);
+                        homes::wake();
                         return;
                     }
-                    lacks_tries.lock().unwrap().remove(&home.conversation);
+                    copy_tries.lock().unwrap().remove(&home.conversation);
                     if permanent_refusal(&why) {
                         stalled
                             .lock()
