@@ -51,6 +51,23 @@ impl Log {
         )
     }
 
+    /// Those of one chat, with the ones nobody can say arrived, in the order they came.
+    pub fn open_messages(&self, chat: &str) -> Result<Vec<Row>> {
+        let mut found = rows(
+            &self.db,
+            "WHERE chat.id = ?1 AND row.state = 'may_have_arrived' AND NOT row.erased
+                 AND row.request IS NOT NULL ORDER BY row.key",
+            [chat],
+        )?;
+        found.extend(rows(
+            &self.db,
+            "WHERE row.state IN ('waiting', 'given') AND row.request IS NOT NULL
+                 AND +chat.id = ?1 ORDER BY row.id",
+            [chat],
+        )?);
+        Ok(found)
+    }
+
     /// Whether a chat with this conversation of `harness` was deleted. Its session file may still be
     /// there: whoever reads old ones in leaves such a conversation out.
     pub fn was_deleted(&self, harness: &str, conversation: &str) -> Result<bool> {

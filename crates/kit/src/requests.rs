@@ -54,7 +54,7 @@ pub fn is_read(kind: &str, action: &str) -> bool {
 /// Requests that go once more, under the same ID, on the next connection
 /// when the last dropped unanswered: Vendetta runs each at most once.
 pub fn resent_on_reconnect(kind: &str, action: &str) -> bool {
-    kind == "agents" && matches!(action, "stop" | "interrupt")
+    kind == "queue" || kind == "agents" && matches!(action, "stop" | "interrupt")
 }
 
 /// The pause before a read refused as busy goes again, after `tries`

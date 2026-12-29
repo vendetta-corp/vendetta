@@ -114,7 +114,7 @@ pub(super) fn closing(
     target: &Target,
     close: impl FnOnce(&mut dyn Handle) -> Result<Value>,
 ) -> Result<Value> {
-    let Some(chat) = chat(links, target).filter(|chat| chat.saves && !chat.ended) else {
+    let Some(chat) = chat(links, target).filter(|chat| !chat.ended) else {
         return close(control);
     };
     let waited = control.stop_begins(&chat);
@@ -214,6 +214,20 @@ pub fn runs(key: &str) -> Runs {
         Side::Still => Runs::Ended,
         Side::Unknown => Runs::Unknown,
     }
+}
+
+/// Whether messages to the agent of the conversation `key` are saved here and given under their ids.
+pub fn is_given(key: &str) -> bool {
+    let (Some((name, inner)), Some(links)) = (sandbox_identity(key), links()) else {
+        return false;
+    };
+    links.get(name).is_some_and(|link| {
+        link.with_snapshot(|snapshot| {
+            let mut agents = snapshot.agents.iter();
+            let agent = agents.find(|entry| text(entry, "conversation_key") == inner);
+            agent.is_some_and(|agent| saves(&link, agent))
+        })
+    })
 }
 
 /// Whether the process with this pid and start, which ran the conversation `key`, surely ended.

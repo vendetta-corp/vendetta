@@ -12,7 +12,7 @@ chats under their groups, opens one by its digit, draws the Markdown reply (head
 list, fenced code, table), sends a typed message that reaches the agent once with the
 owner's bubble and receipt, and follows the agent going Working and a reply arriving
 without a key pressed. Alt+Q queues a message while the agent works, shown queued, and
-the app plugin sends it once the turn ends, once. A pasted path and one picked with Ctrl+F
+it goes once the turn ends, once. A pasted path and one picked with Ctrl+F
 (Tab completing it) become chips; ↑ ← Del and Backspace remove them; a file goes with a message
 and reaches the agent as its private copy, shows as its 📄 line, and Enter opens it through
 `VENDETTA_TUI_OPENER`, a 0600 copy fetched from the app. `/` filters the list by name and Esc
@@ -800,6 +800,7 @@ def main():
         pane.until(lambda text: 'Answered: water the beans later' in text and 'Queued ·' not in text,
                    lambda: f'The queued message did not go once the turn ended: {worker_log()}')
         assert inputs.read_bytes().count(b'water the beans later') == 1, inputs.read_bytes()
+        assert 'Deleted' not in pane.screen(), f'Its place in the queue is still told of:\n{pane.screen()}'
         print('PASS Alt+Q queues a message while the agent works, shown queued, and it goes once the turn ends, once')
 
         # Q: the queue dialog lists what waits; d removes one, and only the rest go.

@@ -412,7 +412,7 @@ extension AppModel {
         // Every chat has its feed before a view asks, so asking never reads the state.
         for id in chat.topics.keys where feeds[id] == nil { feeds[id] = ChatFeed(topic: id, state: chat) }
         if feeds[ChatState.rootKey] == nil { feeds[ChatState.rootKey] = ChatFeed(topic: nil, state: chat) }
-        let every = changes.queues || changes.dropped
+        let every = changes.queues
         var updated: [String] = []
         var marked = false
         for (key, feed) in feeds where every || changes.chats.contains(key) || changes.topics.contains(key) || key == ChatState.rootKey {

@@ -117,7 +117,7 @@ pub(super) fn handle(
             "narrate" => requests::handle_narrate(shared, connection, value),
             // Words only: no agent, chat, or store gets the recording or its text.
             "transcribe" => requests::handle_transcribe(shared, connection, value),
-            "queue" => requests::handle_queue(shared, device, value),
+            "queue" => requests::handle_queue(shared, connection, device, value),
             "timer" => {
                 cancel_timer(shared, connection, read_frame(value, "Invalid timer")?)?;
                 Ok(None)
@@ -182,25 +182,26 @@ pub(super) fn handle(
     match result {
         Ok(reply) => reply,
         // Busy ran nothing, so a client may ask again; any other refusal is final.
-        Err(error) => {
-            let (reason, message) = explain(&error);
-            Some(wire::tagged(
-                "error",
-                &wire::ErrorFrame {
-                    code: if error.is::<Busy>() {
-                        wire::ErrorCode::Busy
-                    } else {
-                        wire::ErrorCode::Request
-                    },
-                    request: Some(kind.to_owned()),
-                    // As sent, though the frame may not read as its type.
-                    id: Some(value["request"].clone()),
-                    reason,
-                    message,
-                },
-            ))
-        }
+        Err(error) => Some(refused(kind, value["request"].clone(), &error)),
     }
+}
+
+/// The answer to a request refused as `error` says; its `id` as sent, though the frame may not read
+/// as its type.
+fn refused(kind: &str, id: Value, error: &anyhow::Error) -> Value {
+    let (reason, message) = explain(error);
+    let code = match error.is::<Busy>() {
+        true => wire::ErrorCode::Busy,
+        false => wire::ErrorCode::Request,
+    };
+    let frame = wire::ErrorFrame {
+        code,
+        request: Some(kind.to_owned()),
+        id: Some(id),
+        reason,
+        message,
+    };
+    wire::tagged("error", &frame)
 }
 
 #[cfg(test)]

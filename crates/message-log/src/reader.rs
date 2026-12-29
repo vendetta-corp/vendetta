@@ -158,6 +158,11 @@ impl Copied {
         self.wherever(|log| log.said(chat, before, limit))
     }
 
+    /// As [`Log::open_messages`], of the newest copy: nothing is on its way in an earlier one.
+    pub fn open_messages(&self, chat: &str) -> Result<Vec<Row>> {
+        self.now.open_messages(chat)
+    }
+
     /// As [`Log::row`].
     pub fn row(&self, chat: &str, key: i64) -> Result<Option<Row>> {
         self.wherever(|log| log.row(chat, key))

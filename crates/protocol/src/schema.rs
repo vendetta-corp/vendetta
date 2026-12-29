@@ -80,6 +80,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::conversation::CancelPrompt>(),
         typed::<rpc::conversation::EditPrompt>(),
         typed::<rpc::conversation::HearPrompt>(),
+        typed::<rpc::conversation::QueuePrompt>(),
         typed::<rpc::overview::CanvasColor>(),
         typed::<rpc::chat_log::ChatLog>(),
         typed::<rpc::chat_log::ChatLogChanges>(),

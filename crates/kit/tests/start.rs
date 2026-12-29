@@ -95,28 +95,51 @@ fn a_start_names_where_its_agent_will_run() {
     }
 }
 
+/// The device keeps what the owner writes to a chat whose agent is still starting, in its order,
+/// and it goes once the agent is ready.
 #[test]
-fn a_send_refused_while_starting_says_starting_so_the_app_queues_it() {
+fn a_message_to_a_starting_chat_waits_here_until_its_agent_is_ready() {
     use vendetta_kit::chat::Effect;
-    let fixture = fixture();
+    use vendetta_kit::chat::STARTING;
+    let topic = |start: Value| {
+        json!({"id": "t9", "title": "New", "state": "running", "read": "0", "created_ms": 1,
+            "group": "g1", "master": false, "manager": false, "muted": false, "kept": false,
+            "ephemeral": false, "reload_pending": false, "start": start})
+    };
     let mut chat = Chat::new();
-    for frame in fixture["scenarios"][0]["frames"].as_array().unwrap() {
-        chat.apply(frame);
-    }
-    let effects = chat.apply(&json!({"type": "send_failed", "client_id": "c1",
-        "reason": "starting", "message": wire::Refusal::Starting.sentence()}));
-    assert!(
-        matches!(effects.as_slice(), [Effect::SendFailed { client_id, reason: Some(reason), .. }]
-            if client_id == "c1" && reason == "starting"),
-        "{effects:?}"
+    chat.apply(
+        &json!({"type": "snapshot", "epoch": "e", "seq": 1, "device": "d", "groups": [],
+        "topics": [topic(Value::Null)], "messages": [], "root_read": "0", "queues": []}),
     );
-    // Without a reason, none.
-    let effects = chat.apply(&json!({"type": "send_failed", "client_id": "c2", "message": "No"}));
+    let write = |chat: &mut Chat, id: &str, at: i64| {
+        let frame = json!({"type": "send", "client_id": id, "topic": "t9", "text": id});
+        chat.add_outgoing(id, &json!({"topic": "t9", "ts": at, "text": id}));
+        chat.keep_send(id, &frame);
+    };
+    // One went as the agent was replaced: refused, it waits.
+    write(&mut chat, "c1", 10);
+    chat.went_to("c1", 10);
+    let start = json!({"phase": "launching", "since_ms": 1});
+    chat.apply(&json!({"type": "topic", "seq": 2, "topic": topic(start)}));
+    let refused = json!({"type": "send_failed", "client_id": "c1", "reason": "starting",
+        "message": wire::Refusal::Starting.sentence()});
+    let effects = chat.apply(&refused);
     assert!(
-        matches!(
-            effects.as_slice(),
-            [Effect::SendFailed { reason: None, .. }]
-        ),
-        "{effects:?}"
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::SendFailed { .. }))
     );
+    write(&mut chat, "c2", 20);
+    assert!(chat.hold_behind("c2"));
+    let shown = chat.queued(Some("t9"), false, true).cards;
+    assert_eq!(shown.len(), 2);
+    assert!(shown.iter().all(|c| c.reason.as_deref() == Some(STARTING)));
+    assert_eq!(chat.held(), [], "nothing goes while it starts");
+    chat.apply(&json!({"type": "topic", "seq": 3, "topic": topic(Value::Null)}));
+    let goes: Vec<_> = chat.held().into_iter().map(|h| h.client_id).collect();
+    assert_eq!(goes, ["c1", "c2"]);
+    assert_eq!(chat.ago("c1", 30), None, "as if never written");
+    // Refused though nothing says it starts: the owner's to send again, never in a circle.
+    let effects = chat.apply(&refused);
+    assert!(matches!(&effects[..], [Effect::SendFailed { .. }]));
 }

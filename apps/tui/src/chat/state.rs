@@ -265,6 +265,22 @@ impl ChatView {
         }
     }
 
+    /// Puts refused words back in `topic`'s message box, before what was typed since.
+    pub(super) fn give_back(&mut self, topic: &str, text: String) {
+        let joined = |typed: &str| match typed.trim() {
+            "" => text.clone(),
+            _ => format!("{text}\n\n{typed}"),
+        };
+        if self.model.open.as_deref() == Some(topic) {
+            let words = joined(self.composer.text());
+            self.composer.set_text(&words);
+        } else {
+            let mut draft = self.drafts.get(topic).cloned().unwrap_or_default();
+            draft.text = joined(&draft.text);
+            self.drafts.set(topic, draft);
+        }
+    }
+
     /// Drops `topic`'s kept draft, as it went.
     pub(super) fn forget_draft(&mut self, topic: &str) {
         self.drafts.set(topic, drafts::Draft::default());

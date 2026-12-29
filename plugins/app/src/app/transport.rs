@@ -612,7 +612,6 @@ impl Transport for App {
         let mut deadline = Instant::now() + POLL_WAIT;
         // Read first: input or an event from here on ends the wait below.
         let seen = self.inbox.as_ref().map(|inbox| inbox.generation());
-        self.hub.dispatch_queued();
         let mut state = self.hub.lock();
         // After a restart, sends the router took are done and those lost with
         // the memory they waited in are forgotten.
@@ -736,18 +735,6 @@ impl Transport for App {
         message.reason = None;
         state
             .emit(json!({"type": "outcome", "topic": topic, "id": message_id, "outcome": outcome}));
-        if outcome == wire::Outcome::Rejected
-            && let Some(topic) = &topic
-            && state
-                .flights
-                .get(topic)
-                .is_some_and(|flight| flight.message.as_deref() == Some(message_id))
-        {
-            // A refused queued message stops the queue until the owner resumes it.
-            state.flights.remove(topic);
-            state.paused.insert(topic.clone());
-            state.emit_queue(topic);
-        }
         drop(state);
         self.hub.changed.notify_all();
         Ok(())

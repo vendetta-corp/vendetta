@@ -759,3 +759,34 @@ fn a_new_router_says_anew_what_waits_among_what_the_last_one_left() {
     assert_eq!(receipt(&left), None);
     assert_eq!(state.incoming.len(), 1);
 }
+
+/// Its device asks after it still, and hears it.
+#[test]
+fn an_outcome_after_a_restart_is_known_though_the_message_is_not() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let mut app = App::with_hub(hub.clone(), Arc::new(AtomicBool::new(false)));
+    let destination = Destination {
+        channel: CHANNEL.into(),
+        thread: None,
+        group: None,
+    };
+    let outcome = ledger::Outcome::Sent {
+        message: "77".into(),
+        outcome: None,
+    };
+    hub.lock().record_command("phone", "one", outcome).unwrap();
+    assert!(
+        app.acknowledge_input(&destination, "77", InputOutcome::Accepted)
+            .is_err(),
+        "no message here has that ID"
+    );
+    assert_eq!(
+        hub.lock().command("phone", "one"),
+        Some(ledger::Outcome::Sent {
+            message: "77".into(),
+            outcome: Some(wire::Outcome::Accepted)
+        })
+    );
+}

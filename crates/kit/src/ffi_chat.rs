@@ -618,12 +618,8 @@ fn effect(effect: Effect) -> KitEffect {
             (e.client_id, e.id) = (Some(client_id), Some(id));
             "sent"
         }
-        Effect::SendFailed {
-            client_id,
-            message,
-            reason,
-        } => {
-            (e.client_id, e.message, e.reason) = (Some(client_id), Some(message), reason);
+        Effect::SendFailed { client_id, message } => {
+            (e.client_id, e.message) = (Some(client_id), Some(message));
             "send_failed"
         }
         Effect::Incoming { topic, id } => {
@@ -718,7 +714,6 @@ pub struct KitReport {
     pub list: Option<KitChatList>,
     /// The owner's pins, when they changed.
     pub pinned: Option<KitPinned>,
-    pub dropped: Option<Vec<KitQueue>>,
     /// The owner's messages whose chat the server doesn't list, when they changed (`Chat::unplaced`).
     pub unplaced: Option<Vec<KitUnplaced>>,
     pub chats: Vec<KitChatChange>,
@@ -943,7 +938,6 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
         changes.progress = true;
         changes.list = true;
         changes.pinned = true;
-        changes.dropped = true;
         changes.unplaced = true;
         changes.messages = state
             .messages
@@ -1018,18 +1012,6 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
         pinned: changes.pinned.then(|| KitPinned {
             agents: state.pinned.agents.clone(),
             projects: state.pinned.projects.clone(),
-        }),
-        dropped: changes.dropped.then(|| {
-            state
-                .dropped
-                .iter()
-                .map(|(t, list)| KitQueue {
-                    topic: t.clone(),
-                    items: items(list),
-                    sending: None,
-                    paused: false,
-                })
-                .collect()
         }),
         unplaced: changes.unplaced.then(|| {
             let unplaced = chat.unplaced().into_iter();
@@ -1263,13 +1245,6 @@ impl ChatEngine {
     pub fn discard(&self, client_id: String) -> KitReport {
         self.with(|chat| {
             chat.discard(&client_id);
-            report(chat, vec![], false)
-        })
-    }
-
-    pub fn forget_dropped(&self, topic: String) -> KitReport {
-        self.with(|chat| {
-            chat.forget_dropped(&topic);
             report(chat, vec![], false)
         })
     }

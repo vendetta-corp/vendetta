@@ -2386,10 +2386,13 @@ public struct WirePart: Codable, Equatable, Sendable {
 public struct WireQueueItem: Codable, Equatable, Sendable {
 	public let id: String
 	public let text: String
+	/// It was on its way when its computer stopped, and may have arrived: `again` sends it again.
+	public let unconfirmed: Bool?
 
-	public init(id: String, text: String) {
+	public init(id: String, text: String, unconfirmed: Bool?) {
 		self.id = id
 		self.text = text
+		self.unconfirmed = unconfirmed
 	}
 }
 
@@ -2397,9 +2400,9 @@ public struct WireQueueItem: Codable, Equatable, Sendable {
 public struct WireQueue: Codable, Equatable, Sendable {
 	public let topic: String
 	public let items: [WireQueueItem]
-	/// The item handed to the agent whose turn is still going.
+	/// The item being handed to the agent now; not one of `items`.
 	public let sending: String?
-	/// A refused message stopped the queue until the owner resumes it.
+	/// A Stop, a refused message or one that may have arrived stopped it until the owner resumes it.
 	public let paused: Bool
 
 	public init(topic: String, items: [WireQueueItem], sending: String?, paused: Bool) {
@@ -3774,7 +3777,7 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case notGit = "not_git"
 	/// Only the admin's devices manage people.
 	case adminOnly = "admin_only"
-	/// The chat's agent is still starting: clients queue the message instead.
+	/// The chat's agent is still starting: clients keep the message until it is ready.
 	case starting
 	/// Only the owner changes this, never an agent.
 	case ownerOnly = "owner_only"

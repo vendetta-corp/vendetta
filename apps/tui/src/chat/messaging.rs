@@ -153,8 +153,7 @@ impl ChatView {
     }
 
     /// Sends the composer's text to the open chat, or queues it for after
-    /// the agent's turn: while the chat's new agent still starts, a send is
-    /// queued, as the apps put the composer in queue mode then.
+    /// the agent's turn. To a new agent still starting, a send waits here.
     pub(super) fn send(&mut self, queue: bool) {
         let Some(topic) = self.model.open.clone() else {
             return;
@@ -185,15 +184,16 @@ impl ChatView {
         }
         let starting = self.model.topic(&topic).is_some_and(|t| t.start.is_some());
         let named = self.composer.references();
-        if (queue || starting) && attached {
-            self.model.toast = Some((
-                "Attachments go with a send, not the queue: send it once the agent is ready."
-                    .into(),
-                false,
-            ));
+        if queue && (starting || attached) {
+            let why = if starting {
+                "The agent is still starting. Enter sends it once that is ready."
+            } else {
+                "Attachments go with a send, not the queue."
+            };
+            self.model.toast = Some((why.into(), false));
             return;
         }
-        if queue || starting {
+        if queue {
             self.model.queue_naming(&topic, &text, &named);
         } else {
             let reply = self.composer.reply_to.as_ref().map(|(id, _)| id.clone());

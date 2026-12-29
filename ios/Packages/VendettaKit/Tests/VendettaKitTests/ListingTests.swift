@@ -228,10 +228,10 @@ final class ListingTests: XCTestCase {
         state.markAllRead("c")
         summary = ChatSummary(state, topic: "c")
         XCTAssertEqual(summary.unread, 0)
-        state.droppedQueues["c"] = [MessageQueue.Item(id: "q", text: "later")]
+        _ = state.apply(["type": "queue", "seq": .number(Double(state.seq + 1)), "topic": "c", "items": [["id": "q", "text": "later"]], "paused": false])
         summary = ChatSummary(state, topic: "c")
         XCTAssertTrue(summary.queued)
-        XCTAssertEqual(summary.dropped?.count, 1)
+        XCTAssertEqual(summary.queue?.items.count, 1)
         let root = ChatSummary(state, topic: nil)
         XCTAssertNil(root.topic)
         XCTAssertNil(root.latest)
