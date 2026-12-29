@@ -188,18 +188,17 @@ impl Supervision {
     /// Writes the live supervised processes to `path` on each change.
     pub fn with_state_file(mut self, path: PathBuf) -> Self {
         self.state_file = Some(path);
-        self.persist();
+        let trusted = self.trusted.lock().unwrap();
+        self.persist_locked(&trusted);
+        drop(trusted);
         self
     }
 
-    fn persist(&self) {
+    fn persist_locked(&self, trusted: &HashMap<(u32, String), Supervised>) {
         let Some(path) = &self.state_file else {
             return;
         };
-        let entries: Vec<SupervisedEntry> = self
-            .trusted
-            .lock()
-            .unwrap()
+        let entries: Vec<SupervisedEntry> = trusted
             .iter()
             .map(|((pid, start), (name, manifest))| SupervisedEntry {
                 pid: *pid,
@@ -228,11 +227,11 @@ impl Supervision {
     }
 
     pub fn trust(&self, plugin: &str, manifest: Manifest, pid: u32, start: String) {
-        self.trusted
-            .lock()
-            .unwrap()
-            .insert((pid, start), (plugin.to_owned(), manifest));
-        self.persist();
+        {
+            let mut trusted = self.trusted.lock().unwrap();
+            trusted.insert((pid, start), (plugin.to_owned(), manifest));
+            self.persist_locked(&trusted);
+        }
         if manifest.harness
             && let Some(hooks) = &self.harness
         {
@@ -241,12 +240,12 @@ impl Supervision {
     }
 
     pub fn revoke(&self, pid: u32, start: &str) {
-        let revoked = self
-            .trusted
-            .lock()
-            .unwrap()
-            .remove(&(pid, start.to_owned()));
-        self.persist();
+        let revoked = {
+            let mut trusted = self.trusted.lock().unwrap();
+            let revoked = trusted.remove(&(pid, start.to_owned()));
+            self.persist_locked(&trusted);
+            revoked
+        };
         if let Some((plugin, manifest)) = revoked
             && manifest.harness
             && let Some(hooks) = &self.harness
@@ -337,5 +336,49 @@ impl Supervision {
 
     pub fn forget_health(&self, plugin: &str) {
         self.health.lock().unwrap().remove(plugin);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_trust_writes_every_plugin_to_the_state_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("supervised.json");
+        let supervision = Supervision::default().with_state_file(path.clone());
+        let barrier = Arc::new(std::sync::Barrier::new(20));
+
+        let threads: Vec<_> = (0..20u32)
+            .map(|i| {
+                let supervision = supervision.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    supervision.trust(
+                        &format!("plugin-{i}"),
+                        Manifest::default(),
+                        10_000 + i,
+                        format!("start-{i}"),
+                    );
+                })
+            })
+            .collect();
+        for handle in threads {
+            handle.join().unwrap();
+        }
+
+        let bytes = std::fs::read(&path).unwrap();
+        let entries: Vec<SupervisedEntry> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(entries.len(), 20);
+        for i in 0..20u32 {
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.pid == 10_000 + i && e.name == format!("plugin-{i}")),
+                "missing plugin-{i}"
+            );
+        }
     }
 }

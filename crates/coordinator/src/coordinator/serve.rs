@@ -252,6 +252,7 @@ struct HarnessStamp {
 #[derive(Default)]
 struct HarnessWatcher {
     last: Option<HarnessStamp>,
+    checked: Option<Instant>,
 }
 
 impl HarnessWatcher {
@@ -277,7 +278,8 @@ impl HarnessWatcher {
 
     /// Loads kept harness declarations at start and reloads them when they or
     /// the config change.
-    fn refresh(&mut self) -> bool {
+    fn refresh_now(&mut self) -> bool {
+        self.checked = Some(Instant::now());
         let stamp = Self::stamp();
         if self.last.as_ref() == Some(&stamp) {
             return false;
@@ -288,13 +290,23 @@ impl HarnessWatcher {
         self.last = Some(stamp);
         true
     }
+
+    /// Checks for harness declaration or config changes at most once per
+    /// interval so the main loop does not stat the directory on every pass.
+    fn refresh(&mut self) -> bool {
+        let every = vendetta_protocol::timer("COORDINATOR_HARNESSES", Duration::from_secs(5));
+        if self.checked.is_some_and(|at| at.elapsed() < every) {
+            return false;
+        }
+        self.refresh_now()
+    }
 }
 
 /// The coordinator of the calling thread's folders, until a signal or [`stop`].
 /// Its listeners and loops outlive it; only a test runs it without [`run`].
 pub fn serve() -> Result<()> {
     let mut harnesses = HarnessWatcher::default();
-    harnesses.refresh();
+    harnesses.refresh_now();
     let config = super::Config::load_tolerant(&super::config_path())?;
     let state = super::state_directory();
     std::fs::DirBuilder::new()
@@ -1867,18 +1879,20 @@ mod tests {
             )
             .unwrap();
             let mut watcher = HarnessWatcher::default();
-            assert!(watcher.refresh());
+            assert!(watcher.refresh_now());
             assert!(vendetta_base::harnesses::get("claude").is_some());
             assert!(vendetta_base::harnesses::get("codex").is_none());
 
             assert!(!watcher.refresh());
+            assert!(!watcher.refresh_now());
 
             std::fs::write(
                 harnesses_dir.join("codex.json"),
                 kept("harness-codex", "codex", "Codex"),
             )
             .unwrap();
-            assert!(watcher.refresh());
+            assert!(!watcher.refresh());
+            assert!(watcher.refresh_now());
             assert!(vendetta_base::harnesses::get("claude").is_some());
             assert!(vendetta_base::harnesses::get("codex").is_some());
         });
