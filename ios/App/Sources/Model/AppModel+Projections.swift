@@ -282,7 +282,8 @@ extension AppModel {
                     topic.managers.compactMap { manager in listing.topics[manager].map { (manager, $0.title) } },
                     uniquingKeysWith: { first, _ in first }),
                 pending: (interrupting.contains(id) ? [.interrupt] : []) + (restarting.contains(id) ? [.restart] : [])
-                    + (teamUpdating.contains(id) ? [.teamUpdatesOn] : []) + (takingBack.contains(id) ? [.takeBack] : []))
+                    + (teamUpdating.contains(id) ? [.teamUpdatesOn] : []) + (takingBack.contains(id) ? [.takeBack] : []),
+                harnessHeadless: topic.provider.map { harnesses.has($0, "headless") } ?? false)
             guard menuFacts[id] != facts else { continue }
             menuFacts[id] = facts
             changed.append((feed, facts))

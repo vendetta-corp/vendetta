@@ -3454,7 +3454,10 @@ final class AppModelTests: XCTestCase {
     }
 
     func testRestartClearsAnOlderBuildAndAsksBeforeForcingABusyAgent() async throws {
-        defer { MockSocket.restarted = [:] }
+        defer {
+            MockSocket.restarted = [:]
+            MockSocket.restartedHeadless = [:]
+        }
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
@@ -3497,6 +3500,13 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.toast?.text, "It is no longer running. Nothing was restarted.")
         XCTAssertEqual(agentRefusalWords(message: "busy: It is in a turn."), "It is in a turn.")
         XCTAssertEqual(agentRefusalWords(message: "Offline. Nothing was sent."), "Offline. Nothing was sent.")
+        // Switching between headless and a terminal sends headless: true / false through restart.
+        XCTAssertFalse(await model.restart(topic: "t-checklist", headless: true))
+        XCTAssertEqual(MockSocket.restartedHeadless["t-checklist"], true)
+        XCTAssertFalse(await model.restart(topic: "t-checklist", headless: false))
+        XCTAssertEqual(MockSocket.restartedHeadless["t-checklist"], false)
+        XCTAssertTrue(forceSwitchPrompt(headless: true).contains("without a terminal"))
+        XCTAssertTrue(forceSwitchPrompt(headless: false).contains("in a terminal"))
     }
 
     func testTeamsNestAndChangeThroughTheWorker() async throws {

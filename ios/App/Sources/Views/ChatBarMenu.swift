@@ -22,7 +22,7 @@ struct ChatBarMenu {
     @Binding var picturing: Bool
     @Binding var confirmStop: Bool
     @Binding var confirmForceStop: Bool
-    @Binding var restartAsking: String?
+    @Binding var restartAsking: RestartAsk?
     @Binding var confirmDelete: Bool
 
     /// What it holds as it opens.
@@ -39,7 +39,9 @@ struct ChatBarMenu {
         let sections = ChatAction.items(
             .bar, for: chat, voiceMode: model.voiceModeOn, unread: topic.map { model.hasUnread(chats: [$0]) } ?? false,
             unreachable: model.outOfReach(info) != nil, hostAway: model.unreachableWorker(info) != nil, pinned: topic.map { model.pins.pinned(agent: $0) } ?? false,
-            pending: pending)
+            pending: pending,
+            harnessHeadless: info?.provider.map { model.harnesses.has($0, "headless") } ?? false,
+            restartHeadless: model.listing.restartHeadless)
         var head = [UIAction("Copy title", symbol: "doc.on.doc") { UIPasteboard.general.string = title }]
         if info != nil { head.insert(UIAction("Details", symbol: "info.circle") { inspecting = .agent }, at: 0) }
         var menu = [
@@ -117,6 +119,8 @@ struct ChatBarMenu {
         case .newInTeam: "chat-new-in-team"
         case .start: "chat-start-declared"
         case .restart: "chat-restart"
+        case .goHeadless: "chat-go-headless"
+        case .goTerminal: "chat-go-terminal"
         default: "chat-\(action.rawValue)"
         }
     }
@@ -156,6 +160,8 @@ struct ChatBarMenu {
             }
         case .takeBack: Task { await model.takeBackDeletion(topic: topic) }
         case .restart: requestRestart(topic, asking: $restartAsking, model: model)
+        case .goHeadless: requestRestart(topic, headless: true, asking: $restartAsking, model: model)
+        case .goTerminal: requestRestart(topic, headless: false, asking: $restartAsking, model: model)
         default: break
         }
     }

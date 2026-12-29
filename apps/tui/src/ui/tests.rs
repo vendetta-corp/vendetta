@@ -2803,10 +2803,15 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
         Some(Action::Restart)
     );
     app.restart_mode();
-    let Mode::Restart { target, force } = &app.mode else {
+    let Mode::Restart {
+        target,
+        force,
+        headless,
+    } = &app.mode
+    else {
         panic!("no restart to confirm: {}", app.error);
     };
-    assert!(!force);
+    assert!(!force && headless.is_none());
     let target = target.clone();
     assert!(rendered(&mut app, 200, 50).contains("Restart this agent?"));
     // A busy refusal asks again, to force it.
@@ -2815,18 +2820,20 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
             "rejected": true, "reason": "busy: It is in a turn"}))
         .unwrap();
     assert!(matches!(
-        keys::restart_outcome(&busy, target.clone(), false),
-        Restarted::Busy(_)
+        keys::restart_outcome(&busy, target.clone(), false, None),
+        Restarted::Busy(_, None)
     ));
     app.mode = Mode::Restart {
         target: target.clone(),
         force: true,
+        headless: None,
     };
     let screen = rendered(&mut app, 200, 50);
     assert!(screen.contains("Force restart?"), "{screen}");
     assert!(screen.contains("Restart it anyway?"), "{screen}");
     // Forced, busy is only a refusal; others say why, without their code.
-    let Restarted::Failed(message) = keys::restart_outcome(&busy, target.clone(), true) else {
+    let Restarted::Failed(message) = keys::restart_outcome(&busy, target.clone(), true, None)
+    else {
         panic!("a forced restart asked again");
     };
     assert!(
@@ -2837,7 +2844,8 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
         serde_json::from_value(serde_json::json!({"id": "a", "restarted": false,
             "rejected": true, "reason": "gone: It is no longer running"}))
         .unwrap();
-    let Restarted::Failed(message) = keys::restart_outcome(&gone, target.clone(), false) else {
+    let Restarted::Failed(message) = keys::restart_outcome(&gone, target.clone(), false, None)
+    else {
         panic!("a gone agent was offered force");
     };
     assert!(
@@ -2850,11 +2858,79 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
             "target": "%1", "conversation_key": "c", "resending": 1,
             "continues": "Its turn may go on."}))
         .unwrap();
-    let Restarted::Done(message) = keys::restart_outcome(&done, target, false) else {
+    let Restarted::Done(message) = keys::restart_outcome(&done, target, false, None) else {
         panic!("a restart read as refused");
     };
     assert!(message.starts_with("Restarted "), "{message}");
     assert!(message.ends_with(". Its turn may go on."), "{message}");
+}
+
+#[test]
+fn switch_headless_uses_h_key_confirms_and_forces_when_busy_and_refuses_ineligible() {
+    crate::harnesses::tests::defaults();
+    let mut app = App::new(Config {
+        view: View::All,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    for pane in &mut app.panes {
+        pane.agents[0].pid = std::process::id();
+        pane.agents[0].provider = vendetta_protocol::ProviderId::new("claude").unwrap();
+    }
+    app.rebuild();
+    let first = app
+        .rows
+        .iter()
+        .position(|row| row.kind != Kind::Session && row.members.len() == 1)
+        .unwrap();
+    app.selected = first;
+    // H is SwitchHeadless and shows in help.
+    assert_eq!(
+        app.config.keys.action(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('H'),
+            crossterm::event::KeyModifiers::SHIFT,
+        )),
+        Some(Action::SwitchHeadless)
+    );
+    app.switch_headless_mode();
+    let Mode::Restart {
+        target,
+        force,
+        headless,
+    } = &app.mode
+    else {
+        panic!("no switch to confirm: {}", app.error);
+    };
+    assert!(!force && *headless == Some(true));
+    let target = target.clone();
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("Go on headless?"), "{screen}");
+    assert!(screen.contains("without a terminal"), "{screen}");
+    // Busy refusal preserves headless: Some(true) and asks with the force wording.
+    let busy: vendetta_protocol::rpc::agents::Restarted =
+        serde_json::from_value(serde_json::json!({"id": "a", "restarted": false,
+            "rejected": true, "reason": "busy: It is in a turn"}))
+        .unwrap();
+    assert!(matches!(
+        keys::restart_outcome(&busy, target.clone(), false, Some(true)),
+        Restarted::Busy(_, Some(true))
+    ));
+    app.mode = Mode::Restart {
+        target: target.clone(),
+        force: true,
+        headless: Some(true),
+    };
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("Go on headless?"), "{screen}");
+    assert!(screen.contains("current turn stops"), "{screen}");
+    // A harness without headless capability is refused.
+    app.mode = Mode::Normal;
+    for pane in &mut app.panes {
+        pane.agents[0].provider = vendetta_protocol::ProviderId::new("codex").unwrap();
+    }
+    app.switch_headless_mode();
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(app.error.contains("headless"), "{}", app.error);
 }
 
 #[test]

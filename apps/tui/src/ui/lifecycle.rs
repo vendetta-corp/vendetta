@@ -89,6 +89,11 @@ pub(in crate::ui) struct StopTarget {
     /// When a Stop reached it, while it has not exited: past
     /// `FORCE_STOP_AFTER_MS`, confirming force stops it (`kill_agent`).
     pub(super) stopping_ms: Option<i64>,
+    pub(super) headless: bool,
+    pub(super) master: bool,
+    pub(super) sandbox: bool,
+    pub(super) shared: bool,
+    pub(super) declared: bool,
 }
 
 /// A target's name for a notice: its title, else its provider.
@@ -105,7 +110,7 @@ pub(in crate::ui) enum Restarted {
     /// It resumed, as the notice says.
     Done(String),
     /// Refused as busy: confirming again forces it.
-    Busy(StopTarget),
+    Busy(StopTarget, Option<bool>),
     /// Refused or failed, and why.
     Failed(String),
 }

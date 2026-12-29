@@ -47,6 +47,13 @@ pub fn force_restart_prompt() -> String {
     crate::restart::FORCE_RESTART_PROMPT.into()
 }
 
+/// What a forced switch to headless or a terminal asks before it runs.
+#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = forceSwitchPrompt))]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn force_switch_prompt(headless: bool) -> String {
+    crate::restart::force_switch_prompt(headless).into()
+}
+
 #[cfg_attr(feature = "wasm", wasm_bindgen(js_name = projectColorName))]
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn project_color_name(color: u32) -> String {

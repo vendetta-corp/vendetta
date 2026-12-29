@@ -90,6 +90,7 @@ actions! {
     CloseTagged: "Close the tagged rows" => ["X"],
     Stop: "Stop the selected or tagged agents, or force stop one a Stop did not end; conversations stay restorable" => ["S"],
     Restart: "Restart the selected agent on the installed build of its harness; its conversation resumes" => ["Ctrl+r"],
+    SwitchHeadless: "Switch the selected agent between headless and a terminal; its conversation goes on" => ["H"],
     Rename: "Rename the selected agent, or a session, tab, or pane title" => ["R"],
     Absorb: "Make the selected agent the manager of the tagged agents" => ["m"],
     Release: "Release the selected or tagged agents from their manager; a manager's team dissolves" => ["M"],
@@ -367,6 +368,15 @@ impl<'de> Deserialize<'de> for Keys {
                 .any(|value| parse(value).ok() == parse("Ctrl+r").ok())
         {
             keys.bindings.insert(Action::Restart, Vec::new());
+        }
+        if !overrides.bindings.contains_key(&Action::SwitchHeadless)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("H").ok())
+        {
+            keys.bindings.insert(Action::SwitchHeadless, Vec::new());
         }
         if !overrides.bindings.contains_key(&Action::FocusMaster)
             && overrides

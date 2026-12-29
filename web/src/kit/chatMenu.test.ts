@@ -1,6 +1,7 @@
 // The kit decides the menu (fixtures/kit/chat_menu.json); these check what web passes it from a Topic.
 import { describe, expect, it } from "vitest";
 import { chatLeaving, chatMenu, restartOffered } from "./chatMenu";
+import { setKnownHarnesses } from "./harnesses";
 import { engineTopic } from "../test/topic";
 import type * as Wire from "./wire";
 
@@ -37,5 +38,29 @@ describe("a chat's menu from its topic", () => {
     expect(restartOffered(topic({ state: "running", stopping_ms: 1 }), false)).toBe(false);
     expect(restartOffered(topic({ state: "exited" }), false)).toBe(false);
     expect(restartOffered(topic({ state: "running", shared: { by: "Ana", state: "linked" } }), false)).toBe(false);
+  });
+
+  it("offers Go on headless or Go on in a terminal beside Restart only when allowed", () => {
+    setKnownHarnesses([
+      { id: "claude", name: "Claude", capabilities: ["launch", "headless"], efforts: [], launchable: true, running: true },
+      { id: "codex", name: "Codex", capabilities: ["launch"], efforts: [], launchable: true, running: true },
+    ]);
+    const regular = topic({ provider: "claude" });
+    const headless = topic({ provider: "claude", headless: true });
+    for (const kind of ["row", "bar"] as const) {
+      const regItems = chatMenu(regular, { restartHeadless: true }, {}, kind).flat();
+      expect(regItems.find((i) => i.action === "goHeadless")).toMatchObject({ title: "Go on headless", enabled: true });
+      const headItems = chatMenu(headless, { restartHeadless: true }, {}, kind).flat();
+      expect(headItems.find((i) => i.action === "goTerminal")).toMatchObject({ title: "Go on in a terminal", enabled: true });
+    }
+    // Hidden without server feature, without harness capability, or for Master / sandbox / declared / shared.
+    const hasSwitch = (t: ReturnType<typeof topic>, restartHeadless = true) =>
+      chatMenu(t, { restartHeadless }).flat().some((i) => i.action === "goHeadless" || i.action === "goTerminal");
+    expect(hasSwitch(regular, false)).toBe(false);
+    expect(hasSwitch(topic({ provider: "codex" }))).toBe(false);
+    expect(hasSwitch(topic({ provider: "claude", master: true }))).toBe(false);
+    expect(hasSwitch(topic({ provider: "claude", sandbox: { name: "box", state: "running" } }))).toBe(false);
+    expect(hasSwitch(topic({ provider: "claude", declared: { folder: "/p", id: "d", paused: false, idle_stopped: false } }))).toBe(false);
+    expect(hasSwitch(topic({ provider: "claude", shared: { by: "Ana", state: "linked" } }))).toBe(false);
   });
 });

@@ -2747,6 +2747,48 @@ fn restart_asks_first_and_again_with_force_when_the_agent_is_busy() {
 }
 
 #[test]
+fn switch_headless_from_chat_menu_sends_headless_and_forces_when_busy() {
+    crate::harnesses::tests::defaults();
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    frames[0]["features"]["restart_headless"] = json!(true);
+    for topic in frames[0]["topics"].as_array_mut().unwrap() {
+        if topic["id"] == "t2" {
+            topic["provider"] = json!("claude");
+        }
+    }
+    let mut view = view(&frames);
+    pick_from_menu(&mut view, "t2", "Go on headless");
+    assert!(
+        matches!(&view.dialog, Some(Dialog::Confirm { title, body, .. })
+            if title == "Go on headless?" && body.contains("without a terminal"))
+    );
+    press(&mut view, KeyCode::Enter);
+    let sent = view.model.outbox.last().unwrap().clone();
+    assert_eq!(sent["action"], "restart");
+    assert_eq!(sent["args"], json!({"topic": "t2", "headless": true}));
+    // Refused as busy: asks again with the switch wording and sends force + headless.
+    let mut changed = model::Changed::default();
+    view.absorb(
+        Incoming::Frame(
+            json!({"type": "agents_result", "request": sent["request"], "action": "restart",
+            "ok": false, "message": "busy: It is in a turn"}),
+        ),
+        &mut changed,
+    );
+    view.settle(changed);
+    assert!(
+        matches!(&view.dialog, Some(Dialog::Confirm { title, body, .. })
+            if title == "Go on headless?" && body.contains("current turn stops"))
+    );
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Char('y'));
+    assert_eq!(
+        view.model.outbox[0]["args"],
+        json!({"topic": "t2", "force": true, "headless": true})
+    );
+}
+
+#[test]
 fn pin_puts_the_chat_first_and_picture_and_managers_send_as_the_apps() {
     let mut view = view(&fixture("sync.json")[..1]);
     let first_chat = |view: &ChatView| {

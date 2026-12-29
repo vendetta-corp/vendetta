@@ -397,6 +397,7 @@ fn handle(
         Some(Action::CloseTagged) => app.kill_mode(true),
         Some(Action::Stop) => app.stop_mode(),
         Some(Action::Restart) => app.restart_mode(),
+        Some(Action::SwitchHeadless) => app.switch_headless_mode(),
         Some(Action::Absorb) => app.absorb_mode(),
         Some(Action::Mute) => app.toggle_mark(Mark::Mute, terminals.socket(), true),
         Some(Action::Pin) => app.toggle_pin(terminals.socket()),

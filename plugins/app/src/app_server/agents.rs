@@ -780,9 +780,15 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(V
 
 /// Restart: the core's `restart_agent`, the owner's. The exact process stops
 /// and its conversation resumes in the same chat on the harness build a
-/// launch starts now; messages it held are sent again once. Refused mid-turn
-/// or with a question or approval open, unless `force`.
-pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) -> Result<Value> {
+/// launch starts now; messages it held are sent again once. `headless` switches
+/// it to headless (`true`) or a terminal (`false`), or keeps how it ran when
+/// absent. Refused mid-turn or with a question or approval open, unless `force`.
+pub(super) fn restart_agent(
+    shared: &Shared,
+    conversation: &str,
+    force: bool,
+    headless: Option<bool>,
+) -> Result<Value> {
     const UNDONE: &str = "Nothing was restarted.";
     ensure!(
         !shared_by_another(conversation),
@@ -795,12 +801,12 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
             "The restart's outcome is unknown; check the agent before trying again.".into(),
         ))
     };
+    let mut params = json!({"id": id, "force": force});
+    if let Some(headless) = headless {
+        params["headless"] = json!(headless);
+    }
     let receipt = client
-        .call_timeout(
-            "restart_agent",
-            json!({"id": id, "force": force}),
-            run_time(),
-        )
+        .call_timeout("restart_agent", params, run_time())
         .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id {
         return Err(uncertain());

@@ -38,6 +38,8 @@ pub(crate) enum Act {
     /// A failed start, again.
     Retry,
     Restart,
+    /// Switch between headless and a terminal, keeping its conversation.
+    SwitchHeadless(bool),
     Stop,
     Delete,
     /// Takes back a deletion that waits; or, once it was refused, puts its note away.
@@ -80,6 +82,8 @@ pub(crate) struct About {
     pub pinned: bool,
     /// Its actions on their way to the server.
     pub pending: Vec<String>,
+    /// The server's `agents restart` takes `headless`.
+    pub restart_headless: bool,
 }
 
 /// The chat's entries, in the apps' order; `title_of` names another chat.
@@ -89,6 +93,9 @@ pub(crate) fn entries(
     contributions: &[Value],
     title_of: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<Entry> {
+    let harness_headless = topic.provider.as_deref().is_some_and(|provider| {
+        crate::harnesses::has(provider, vendetta_protocol::Capability::Headless)
+    });
     let context = chat_menu::Context {
         interrupt: true,
         unread: about.unread,
@@ -96,6 +103,8 @@ pub(crate) fn entries(
         host_away: about.unreachable,
         pinned: about.pinned,
         pending: about.pending,
+        harness_headless,
+        restart_headless: about.restart_headless,
         ..chat_menu::Context::default()
     };
     let mut out = vec![Entry {
@@ -135,6 +144,8 @@ pub(crate) fn entries(
             "start" => Act::Start,
             "retry" => Act::Retry,
             "restart" => Act::Restart,
+            "goHeadless" => Act::SwitchHeadless(true),
+            "goTerminal" => Act::SwitchHeadless(false),
             "stop" | "pause" => Act::Stop,
             "delete" => Act::Delete,
             "takeBack" => Act::TakeBack { refused: false },
@@ -188,7 +199,12 @@ pub(crate) fn entries(
         .position(|entry| {
             matches!(
                 entry.act,
-                Act::Start | Act::Retry | Act::Restart | Act::Stop | Act::Delete
+                Act::Start
+                    | Act::Retry
+                    | Act::Restart
+                    | Act::SwitchHeadless(_)
+                    | Act::Stop
+                    | Act::Delete
             )
         })
         .unwrap_or(out.len());
@@ -228,6 +244,7 @@ impl ChatView {
             unreachable: self.model.unreachable(&topic).is_some(),
             pinned: self.model.pinned(&topic.id),
             pending: self.model.pending_actions(&topic.id),
+            restart_headless: self.model.chat.state.features.restart_headless,
         };
         let mut entries = entries(&topic, about, &self.model.contributions, &|id| {
             self.model.topic(id).map(|t| t.title.clone())
@@ -434,6 +451,20 @@ impl ChatView {
                     body: "Its process stops and its conversation resumes on the installed build of its harness, with its chats and team.".into(),
                     action: "restart",
                     args: json!({"topic": topic}),
+                    subject: subject(false),
+                });
+            }
+            Act::SwitchHeadless(headless) => {
+                self.dialog = Some(Dialog::Confirm {
+                    topic: topic.to_owned(),
+                    title: if headless {
+                        "Go on headless?".into()
+                    } else {
+                        "Go on in a terminal?".into()
+                    },
+                    body: vendetta_kit::restart::switch_prompt(headless).into(),
+                    action: "restart",
+                    args: json!({"topic": topic, "headless": headless}),
                     subject: subject(false),
                 });
             }

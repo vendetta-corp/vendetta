@@ -15,3 +15,8 @@ export function restartOffersForce(message: string): boolean {
 export function forceRestartPrompt(): string {
   return kit.forceRestartPrompt();
 }
+
+/** What a switch to headless or a terminal refused as busy asks before forcing. */
+export function forceSwitchPrompt(headless: boolean): string {
+  return kit.forceSwitchPrompt(headless);
+}

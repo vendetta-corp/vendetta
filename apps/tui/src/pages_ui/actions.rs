@@ -416,6 +416,7 @@ impl Screen {
             }
             Action::Pin
             | Action::Restart
+            | Action::SwitchHeadless
             | Action::Stop
             | Action::Close
             | Action::Rename

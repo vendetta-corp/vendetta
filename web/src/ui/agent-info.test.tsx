@@ -261,3 +261,21 @@ test("a headless agent shows Headless beside its harness and hides Terminal in i
   await openAbout(user, "Fix the HUD resize");
   expect(about("Fix the HUD resize")).toHaveTextContent("Headless");
 });
+
+test("Go on headless and Go on in a terminal send restart with headless true and false", async () => {
+  const frames = sentFrames(["agents"]);
+  const { user } = await openApp("#/topic/t4");
+  await screen.findByRole("main", { name: "Checkout copy" });
+  await user.click(screen.getByRole("button", { name: /Checkout copy/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "Go on headless" }));
+  await waitFor(() =>
+    expect(frames).toContainEqual(expect.objectContaining({ type: "agents", action: "restart", args: { topic: "t4", headless: true } })),
+  );
+  // Once headless, the menu offers Go on in a terminal, which sends headless: false.
+  await waitFor(() => expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull());
+  await user.click(screen.getByRole("button", { name: /Checkout copy/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "Go on in a terminal" }));
+  await waitFor(() =>
+    expect(frames).toContainEqual(expect.objectContaining({ type: "agents", action: "restart", args: { topic: "t4", headless: false } })),
+  );
+});

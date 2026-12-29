@@ -1,5 +1,5 @@
 // The menu under a chat's title: icons, pending flags, actions, and phone view choices.
-import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Flame, Gauge, Hand, ImageIcon, Images, Infinity as Lasting, Info, MailOpen, Pencil, Pin as PinIcon, PinOff, Play, RefreshCw, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserPlus, Users, UsersRound } from "lucide-react";
+import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Cloud, Flame, Gauge, Hand, ImageIcon, Images, Infinity as Lasting, Info, MailOpen, Pencil, Pin as PinIcon, PinOff, Play, RefreshCw, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserPlus, Users, UsersRound } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import { type ChatAction, type ChatMenuItem, chatMenu } from "../../kit/chatMenu";
 import { type ChatState } from "../../kit/chatState";
@@ -40,6 +40,8 @@ const barIcons: Partial<Record<ChatAction, ReactNode>> = {
   picture: <ImageIcon size={15} />,
   start: <Play size={15} />,
   restart: <RefreshCw size={15} />,
+  goHeadless: <Cloud size={15} />,
+  goTerminal: <SquareTerminal size={15} />,
   pause: <StopCircle size={15} />,
   stop: <StopCircle size={15} />,
   delete: <Trash2 size={15} />,
@@ -112,6 +114,8 @@ export function useChatBarMenu({
   const deletingThis = useApp((s) => !!topic && s.deleting.has(topic));
   const takingBack = useApp((s) => !!topic && s.takingBack.has(topic));
   const hostAway = useApp((s) => !!unreachableWorker(info, s.endpoints));
+  const restartHeadless = useApp((s) => s.state.restartHeadless);
+  const harnesses = useApp((s) => s.harnesses);
   const updateLabel = useUpdateLabel(info);
   const pluginItems = useChatMenuItems(topic, info ? info.state !== "exited" : true);
   const agentPinned = useApp((s) => !!topic && s.state.pinned.agents.includes(topic));
@@ -175,6 +179,10 @@ export function useChatBarMenu({
         return info?.declared && void store.startDeclared(info.declared, info.declared.id, name);
       case "restart":
         return void restartAgent(topic, onConfirm);
+      case "goHeadless":
+        return void restartAgent(topic, onConfirm, true);
+      case "goTerminal":
+        return void restartAgent(topic, onConfirm, false);
       case "pause":
         return info && onConfirm(stopConfirmation(info));
       case "stop":
@@ -209,8 +217,8 @@ export function useChatBarMenu({
   const barPendingKey = barPending.join(" ");
   // Worked out again only when what it reads changes, not on each frame that redraws the chat.
   const barSections = useMemo(
-    () => chatMenu(info, { voiceMode: voiceOn, unread: barUnread, unreachable: away, hostAway, pinned: agentPinned, root: !topic, pending: barPendingKey ? (barPendingKey.split(" ") as ChatAction[]) : [] }, {}, "bar"),
-    [info, voiceOn, barUnread, away, hostAway, agentPinned, topic, barPendingKey],
+    () => chatMenu(info, { voiceMode: voiceOn, unread: barUnread, unreachable: away, hostAway, pinned: agentPinned, root: !topic, pending: barPendingKey ? (barPendingKey.split(" ") as ChatAction[]) : [], restartHeadless }, {}, "bar"),
+    [info, voiceOn, barUnread, away, hostAway, agentPinned, topic, barPendingKey, restartHeadless, harnesses],
   );
   // A waiting update, which leads the chat's actions, is counted on the title.
   const barBadge = barSections.some((section) => section.some((item) => item.badge));

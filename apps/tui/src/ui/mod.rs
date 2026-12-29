@@ -169,10 +169,11 @@ enum Mode {
     },
     Stop(Vec<StopTarget>),
     /// Confirming a restart of one agent; `force` once the worker refused it
-    /// as busy.
+    /// as busy; `headless` when switching between headless and a terminal.
     Restart {
         target: StopTarget,
         force: bool,
+        headless: Option<bool>,
     },
     /// Confirming that `manager` manages the tagged `members`.
     Absorb {
@@ -905,7 +906,11 @@ impl App {
         let by = clean(&shared.by);
         let unreachable = shared.state == vendetta_protocol::SharedState::Unreachable;
         Some(match action {
-            Action::Close | Action::CloseTagged | Action::Stop | Action::Restart => format!(
+            Action::Close
+            | Action::CloseTagged
+            | Action::Stop
+            | Action::Restart
+            | Action::SwitchHeadless => format!(
                 "{by} stops and deletes their own agents; you can leave the share in the apps."
             ),
             Action::Rename

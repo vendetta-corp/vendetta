@@ -41,6 +41,10 @@ public enum ChatAction: String, CaseIterable, Sendable {
     case retry
     /// Stops a live agent and resumes its conversation on the harness build a launch starts now.
     case restart
+    /// Restarts a live agent without a terminal, keeping its conversation.
+    case goHeadless
+    /// Restarts a headless live agent in a terminal, keeping its conversation.
+    case goTerminal
     /// A declared agent's stop: it pauses, not restarted until started.
     case pause
     case stop, delete
@@ -60,7 +64,7 @@ extension KitMenuChat {
     public static let unknown = KitMenuChat(
         master: false, manager: false, teamUpdates: false, managers: [], muted: false, kept: false, ephemeral: false, snoozed: false, settled: false, declared: false,
         startable: false, starting: false, retry: false, running: false, exited: false, over: false, shared: nil, stopping: false,
-        update: false, deleteWaits: false, deleteSent: false, headless: false)
+        update: false, deleteWaits: false, deleteSent: false, headless: false, sandbox: false)
 }
 
 /// One item of a chat's menu, as the kit words it.
@@ -136,12 +140,14 @@ extension ChatAction {
     public static func items(
         _ kind: ChatMenuKind = .row, for topic: Topic?, interrupt: Bool = false, open: Bool = false, voice: Bool = true,
         voiceMode: Bool = false, unread: Bool = false, unreachable: Bool = false, hostAway: Bool = false, pinned: Bool = false, under: String? = nil,
-        names: [String: String] = [:], pending: [ChatAction] = []
+        names: [String: String] = [:], pending: [ChatAction] = [],
+        harnessHeadless: Bool = false, restartHeadless: Bool = false
     ) -> [[ChatMenuItem]] {
         let chat = topic?.menu ?? .unknown
         let context = KitMenuContext(
             window: open, interrupt: interrupt, voice: voice, voiceMode: voiceMode, unread: unread,
-            unreachable: unreachable, hostAway: hostAway, pinned: pinned, under: under, pending: pending.map(\.rawValue), root: topic == nil)
+            unreachable: unreachable, hostAway: hostAway, pinned: pinned, under: under, pending: pending.map(\.rawValue), root: topic == nil,
+            harnessHeadless: harnessHeadless, restartHeadless: restartHeadless)
         let key = MenuKey(kind: kind.kit, chat: chat, context: context, names: names)
         menusLock.lock()
         defer { menusLock.unlock() }
@@ -156,11 +162,13 @@ extension ChatAction {
     /// The actions of `items`, in its sections.
     public static func menu(
         for topic: Topic, interrupt: Bool, open: Bool = false, voice: Bool = true, voiceMode: Bool = false,
-        unread: Bool = false, unreachable: Bool = false, hostAway: Bool = false, pinned: Bool = false
+        unread: Bool = false, unreachable: Bool = false, hostAway: Bool = false, pinned: Bool = false,
+        harnessHeadless: Bool = false, restartHeadless: Bool = false
     ) -> [[ChatAction]] {
         items(
             for: topic, interrupt: interrupt, open: open, voice: voice, voiceMode: voiceMode, unread: unread,
-            unreachable: unreachable, hostAway: hostAway, pinned: pinned
+            unreachable: unreachable, hostAway: hostAway, pinned: pinned,
+            harnessHeadless: harnessHeadless, restartHeadless: restartHeadless
         ).map { $0.map(\.action) }
     }
 }

@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -156,6 +156,7 @@ sharing are managed with `vendetta people` and `vendetta share`.
 | x / X | Close the selected / tagged after a confirmation listing everything affected; on an exited row, [delete](/using/agents/#keeping-and-deleting) it |
 | S | Stop the selected or tagged agents; conversations stay restorable. One that does not exit reads "stopping 0:07"; 10 s after, S force stops it |
 | Ctrl+r | [Restart](/using/agents/#restart) the selected agent on the installed build of its harness |
+| H | Switch the selected agent between headless and a terminal; its conversation goes on |
 | m / M | Manage the tagged agents / take agents out of their team |
 | E | The selected manager's team model and effort |
 | Y | Edit the selected project: name, colour, default place |

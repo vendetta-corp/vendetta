@@ -457,11 +457,12 @@ struct RowMenu: Equatable {
         /// Its managers' titles, by ID.
         var names: [String: String]
         var pending: [ChatAction]
+        var harnessHeadless: Bool
 
         var ask: KitRowMenuAsk {
             KitRowMenuAsk(
                 topic: topic.id, unread: unread, marked: marked, away: away, hostAway: hostAway, pinned: pinned, voice: voice, voiceMode: voiceMode,
-                names: names, pending: pending.map(\.rawValue))
+                names: names, pending: pending.map(\.rawValue), harnessHeadless: harnessHeadless)
         }
     }
 

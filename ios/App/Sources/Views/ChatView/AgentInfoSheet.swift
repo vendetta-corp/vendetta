@@ -33,7 +33,7 @@ struct AgentInfoSheet: View {
     @State private var confirmStop = false
     @State private var confirmForceStop = false
     @State private var stopNow = Date()
-    @State private var restartAsking: String?
+    @State private var restartAsking: RestartAsk?
     @State private var detent: PresentationDetent
 
     /// Tall enough for its state, where it runs, what it runs with and its limits at once.
@@ -101,7 +101,7 @@ struct AgentInfoSheet: View {
         .modifier(LimitClock(topic: topic))
         .modifier(StopDialogs(topic: topic, info: feed.topic, confirmStop: $confirmStop, confirmForceStop: $confirmForceStop))
         .modifier(StopTicker(stoppingMs: feed.topic?.stoppingMs, now: $stopNow))
-        .modifier(RestartConfirmation(topic: $restartAsking))
+        .modifier(RestartConfirmation(ask: $restartAsking))
         .modifier(TypesModel(
             title: "Other model", harness: reader.info?.providerName ?? "the agent", topic: topic,
             typed: $typedModel, isPresented: $typingModel
@@ -789,11 +789,11 @@ struct ChatAlerts: ViewModifier {
     let topic: String
     let title: String
     @Binding var renaming: Bool
-    @Binding var restartAsking: String?
+    @Binding var restartAsking: RestartAsk?
 
     func body(content: Content) -> some View {
         content
             .modifier(RenameAlert(topic: topic, title: title, isPresented: $renaming))
-            .modifier(RestartConfirmation(topic: $restartAsking))
+            .modifier(RestartConfirmation(ask: $restartAsking))
     }
 }

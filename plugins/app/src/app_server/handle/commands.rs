@@ -70,6 +70,7 @@ pub(super) fn command_request(
     if kind == "agents" && action == "restart" {
         let conversation = stop_args(shared, args, "restart")?;
         let force = args["force"] == true;
+        let headless = args["headless"].as_bool();
         spawn_request_as(
             shared,
             connection,
@@ -77,7 +78,7 @@ pub(super) fn command_request(
             kind,
             request,
             action,
-            move |worker| restart_agent(worker, &conversation, force),
+            move |worker| restart_agent(worker, &conversation, force, headless),
         )?;
         return Ok(None);
     }

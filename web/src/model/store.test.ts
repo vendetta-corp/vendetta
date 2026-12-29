@@ -1848,6 +1848,19 @@ describe("restarting an agent", () => {
     expect(store.toast).toMatchObject({ text: "No live agent has this conversation.", error: true });
     expect(sent).toHaveLength(2);
   });
+
+  it("sends headless: true or false when switching kind, and omits it on a plain restart", async () => {
+    const { store, sent, receive } = connected();
+    const toHeadless = store.restartAgent("t1", false, true);
+    expect(sent[0]).toMatchObject({ type: "agents", action: "restart", args: { topic: "t1", headless: true } });
+    expect(sent[0].args).not.toHaveProperty("force");
+    receive({ type: "agents_result", request: sent[0].request, action: "restart", ok: true, value: { resending: 0 } });
+    await toHeadless;
+    const toTerminal = store.restartAgent("t1", true, false);
+    expect(sent[1]).toMatchObject({ type: "agents", action: "restart", args: { topic: "t1", force: true, headless: false } });
+    receive({ type: "agents_result", request: sent[1].request, action: "restart", ok: true, value: { resending: 0 } });
+    await toTerminal;
+  });
 });
 
 describe("the owner's pins", () => {

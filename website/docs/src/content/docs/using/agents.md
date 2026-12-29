@@ -205,6 +205,11 @@ the agent is mid-turn or has a question or approval open (`--force` from a shell
 agent on an older build reads "Claude 2.1.330 · update available" in the chooser and the
 apps. The agent keeps its chat, team, and project.
 
+For a harness that can run headless (and not the Master, a sandbox, a shared chat, or a
+declared agent), **Go on headless** or **Go on in a terminal** beside Restart in a chat's
+menu — or **H** in the chooser — switches a running agent between headless and a terminal
+while keeping its conversation.
+
 ```toml
 [harnesses]
 restart_stale_when_idle = true   # restart one on an older build once idle for 10 minutes

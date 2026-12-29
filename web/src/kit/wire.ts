@@ -1619,6 +1619,8 @@ export interface Features {
 	send_age?: boolean;
 	/** The server takes the `live_text` frame. */
 	live_text?: boolean;
+	/** `agents` `restart` takes `headless` (`true` without a terminal, `false` in one). */
+	restart_headless?: boolean;
 }
 
 /** `voice_start`: opens a voice call; one at a time per owner. */

@@ -1247,6 +1247,81 @@ fn restart_reaches_the_worker_and_a_busy_refusal_reads_in_words() {
     let calls = calls.lock().unwrap();
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0]["force"], false);
+    assert!(calls[0].get("headless").is_none());
+    assert_eq!(calls[2]["force"], true);
+    assert!(calls[2].get("headless").is_none());
+}
+
+#[test]
+fn restart_passes_headless_to_the_worker_and_omits_it_when_missing() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let recorded = calls.clone();
+    serve_control(socket_path.clone(), move |connection, method, params| {
+        let id = format!("agent-{connection}-idle");
+        match method {
+            "list_agents" => Some(Ok(json!({"agents": [{
+                "id": id,
+                "conversation_key": "conv-idle",
+                "process_key": "process-idle",
+                "state": "idle",
+            }]}))),
+            "restart_agent" => {
+                recorded.lock().unwrap().push(params.clone());
+                Some(Ok(
+                    json!({"id": params["id"], "restarted": true, "resending": 0}),
+                ))
+            }
+            _ => Some(Err("unexpected".into())),
+        }
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta", "vendetta").unwrap();
+    let thread = app
+        .create("▶ vendetta / idle", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({ "topics": [{"conversation_key": "conv-idle", "destination": {"channel": "app", "thread": thread}}] }).to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, snapshot) = pair(&fixture);
+    assert_eq!(snapshot["features"]["restart_headless"], true);
+    let mut act = |request: &str, args: Value| {
+        write(
+            &mut socket,
+            json!({"type": "agents", "request": request, "action": "restart", "args": args}),
+        );
+        loop {
+            let reply = next(&mut socket);
+            if reply["type"] == "agents_result" {
+                assert_eq!(reply["request"], request);
+                return reply;
+            }
+        }
+    };
+    assert_eq!(act("1", json!({"topic": thread}))["ok"], true);
+    assert_eq!(
+        act("2", json!({"topic": thread, "headless": true}))["ok"],
+        true
+    );
+    assert_eq!(
+        act(
+            "3",
+            json!({"topic": thread, "force": true, "headless": false})
+        )["ok"],
+        true
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert!(calls[0].get("headless").is_none());
+    assert_eq!(calls[1]["headless"], true);
+    assert_eq!(calls[1]["force"], false);
+    assert_eq!(calls[2]["headless"], false);
     assert_eq!(calls[2]["force"], true);
 }
 

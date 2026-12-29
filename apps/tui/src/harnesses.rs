@@ -115,7 +115,8 @@ pub(crate) mod tests {
                     "transcripts",
                     "session_profiles",
                     "changes_model_live",
-                    "sandboxes"
+                    "sandboxes",
+                    "headless"
                 ],
                 &["off", "minimal", "low", "medium", "high", "xhigh", "max"]
             ),
@@ -128,7 +129,8 @@ pub(crate) mod tests {
                     "transcripts",
                     "session_profiles",
                     "changes_model_live",
-                    "sandboxes"
+                    "sandboxes",
+                    "headless"
                 ],
                 &["low", "medium", "high", "xhigh", "max"]
             ),

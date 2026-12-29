@@ -120,11 +120,13 @@ fn listed_id(listed: &serde_json::Value, target: &StopTarget) -> Option<String> 
 }
 
 /// Restarts one agent through the worker's `restart_agent`: its exact process
-/// stops and its conversation resumes on the installed build. Never retried.
+/// stops and its conversation resumes on the installed build, or switches
+/// between headless and a terminal when `headless` is set. Never retried.
 pub(super) fn restart_agent(
     terminals: &Terminals,
     target: StopTarget,
     force: bool,
+    headless: Option<bool>,
 ) -> mpsc::Receiver<Restarted> {
     let socket = terminals.socket().to_path_buf();
     crate::background(move || {
@@ -135,9 +137,13 @@ pub(super) fn restart_agent(
             let Some(id) = listed_id(&listed, &target) else {
                 return Ok(Restarted::Failed(format!("{name} is no longer running.")));
             };
-            let reply =
-                control.request(&vendetta_protocol::rpc::agents::RestartAgent { id, force })?;
-            Ok(restart_outcome(&reply, target, force))
+            let mut params = serde_json::json!({"id": id, "force": force});
+            if let Some(headless) = headless {
+                params["headless"] = serde_json::json!(headless);
+            }
+            let reply: vendetta_protocol::rpc::agents::Restarted =
+                serde_json::from_value(control.call("restart_agent", params)?)?;
+            Ok(restart_outcome(&reply, target, force, headless))
         })();
         result.unwrap_or_else(|error| {
             Restarted::Failed(format!(
@@ -153,18 +159,20 @@ pub(in crate::ui) fn restart_outcome(
     reply: &vendetta_protocol::rpc::agents::Restarted,
     target: StopTarget,
     force: bool,
+    headless: Option<bool>,
 ) -> Restarted {
     let name = target_name(&target);
     if reply.restarted {
         let resending = reply.resending.unwrap_or(0);
+        let base = match headless {
+            Some(true) => format!("{name} goes on headless"),
+            Some(false) => format!("{name} goes on in a terminal"),
+            None => format!("Restarted {name} on the installed build"),
+        };
         let mut done = match resending {
-            0 => format!("Restarted {name} on the installed build."),
-            1 => format!(
-                "Restarted {name} on the installed build; it gets its pending message again."
-            ),
-            n => format!(
-                "Restarted {name} on the installed build; it gets its {n} pending messages again."
-            ),
+            0 => format!("{base}."),
+            1 => format!("{base}; it gets its pending message again."),
+            n => format!("{base}; it gets its {n} pending messages again."),
         };
         if let Some(why) = &reply.continues {
             done += &format!(" {why}");
@@ -173,7 +181,7 @@ pub(in crate::ui) fn restart_outcome(
     }
     let reason = reply.reason.as_deref().unwrap_or_default();
     if !force && vendetta_kit::restart::offers_force(reason) {
-        return Restarted::Busy(target);
+        return Restarted::Busy(target, headless);
     }
     let said = reason
         .split_once(": ")

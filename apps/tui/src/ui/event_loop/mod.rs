@@ -180,13 +180,14 @@ pub fn run(
                 match outcome {
                     Restarted::Done(message) => app.notice = message,
                     // Busy: ask again, to force it, unless another dialog is open.
-                    Restarted::Busy(target) if matches!(app.mode, Mode::Normal) => {
+                    Restarted::Busy(target, headless) if matches!(app.mode, Mode::Normal) => {
                         app.mode = Mode::Restart {
                             target,
                             force: true,
+                            headless,
                         };
                     }
-                    Restarted::Busy(target) => {
+                    Restarted::Busy(target, _) => {
                         app.error = format!(
                             "{} is working or waiting on a question; it was not restarted.",
                             target_name(&target)

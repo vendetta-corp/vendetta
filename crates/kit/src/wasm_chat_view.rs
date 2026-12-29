@@ -26,6 +26,8 @@ struct WebTopic {
     stopping_ms: Option<i64>,
     stale_build: Option<wire::StaleBuild>,
     headless: bool,
+    sandbox: Option<wire::AgentSandbox>,
+    provider: Option<String>,
     deletion: Option<crate::deletion::Note>,
     declared: Option<wire::Declared>,
     shared: Option<wire::SharedFrom>,
@@ -52,6 +54,8 @@ fn menu_chat(topic: Option<&str>) -> chat_menu::Chat {
         stopping_ms: t.stopping_ms,
         stale_build: t.stale_build,
         headless: t.headless,
+        sandbox: t.sandbox,
+        provider: t.provider,
         deletion: t.deletion.map(|note| wire::TopicDeletion {
             state: note.state,
             computer: None,
@@ -80,6 +84,13 @@ pub fn chat_menu(kind: &str, topic: Option<String>, context: &str, names: &str) 
         _ => chat_menu::menu(&chat, &context, &|id| names.get(id).cloned()),
     };
     serde_json::to_string(&sections).unwrap_or_default()
+}
+
+/// Whether `provider` declares the `headless` capability, from the snapshot's
+/// `harnesses` JSON (`crate::harnesses::supports_headless`).
+#[wasm_bindgen(js_name = harnessSupportsHeadless)]
+pub fn harness_supports_headless(harnesses: &str, provider: Option<String>) -> bool {
+    crate::harnesses::supports_headless(&crate::harnesses::read(harnesses), provider.as_deref())
 }
 
 /// Whether the open chat's bar offers Restart now, from the chat's web JSON
