@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs,
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -293,9 +293,10 @@ impl NativeRecord {
         }
         serde_json::from_slice(&fs::read(path).ok()?).ok()
     }
-    /// A known state a replaced helper left at most [`HANDOVER`] before `now_ms`.
+    /// A known state a replaced helper, or a keeper, left at most [`HANDOVER`] before `now_ms`.
     pub fn handing_over(&self, now_ms: i64) -> bool {
-        self.replaced
+        // One without a terminal goes on without its keeper, however that ended.
+        (self.replaced || self.hook.headless)
             && self.hook.state != State::Unknown
             && now_ms
                 .checked_sub(self.hook.heartbeat_ms)
@@ -377,6 +378,157 @@ pub fn verify_root(pid: u32, start: &str, is_root: impl Fn(&str, &[u8]) -> bool)
     ensure!(is_root(&name, &args), "Not the harness's root");
     Ok(())
 }
+/// Where keepers of agents without a terminal keep the pipes they hold them by.
+pub fn keep_directory() -> PathBuf {
+    vendetta_protocol_rt::records_directory().join("keep")
+}
+
+/// The pipe `root` reads as its input, when a keeper made it: it runs without a terminal.
+pub fn kept_input(root: u32) -> Option<PathBuf> {
+    let input = vendetta_protocol_rt::process::descriptor(root, 0)?;
+    let folder = fs::canonicalize(keep_directory()).ok()?;
+    (input.parent() == Some(&folder) && input.extension().is_some_and(|end| end == "in"))
+        .then_some(input)
+}
+
+/// What a keeper notes of its root, beside the pipes it holds it by: for the next keeper, and for
+/// the worker once both are gone. Ids and states, never anyone's words. Whoever keeps the root
+/// holds the lock of the file beside it that ends in `.lock`.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Kept {
+    pub provider: String,
+    pub pid: u32,
+    pub start: String,
+    pub session: String,
+    /// It is in a turn.
+    pub running: bool,
+    /// The messages it has and has not read, by command id.
+    pub unread: Vec<String>,
+    /// A line on its way to it may not be whole.
+    pub half: bool,
+    /// What its keeper's parts know of it.
+    #[serde(default)]
+    pub parts: serde_json::Value,
+}
+
+impl Kept {
+    /// Every one a keeper noted, by its file.
+    pub fn all() -> Vec<(PathBuf, Self)> {
+        let files = fs::read_dir(keep_directory()).into_iter().flatten();
+        files
+            .flatten()
+            .map(|file| file.path())
+            .filter(|path| path.extension().is_some_and(|kind| kind == "json"))
+            .filter_map(|path| {
+                let kept = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+                Some((path, kept))
+            })
+            .collect()
+    }
+    pub fn runs(&self) -> bool {
+        // One without a start says nothing of which process it was.
+        !self.start.is_empty()
+            && vendetta_protocol_rt::process::process_start(self.pid) == self.start
+            && !vendetta_protocol_rt::process::zombie(self.pid)
+    }
+}
+
+/// The lock of what is kept at `path`, any of its files: none while a keeper has it.
+pub fn keep_lock(path: &Path) -> Option<fs::File> {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path.with_extension("lock"))
+        .ok()?;
+    file.try_lock().is_ok().then_some(file)
+}
+
+/// Removes what is kept at `path`, any of its files, a note half written too; its lock is held for
+/// that, and goes last.
+pub fn clear_kept(path: &Path) {
+    let own = |path: &Path| {
+        path.file_name()?
+            .to_str()?
+            .split('.')
+            .next()
+            .map(str::to_owned)
+    };
+    let name = own(path);
+    let files = path.parent().and_then(|folder| fs::read_dir(folder).ok());
+    for file in files
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|file| file.path())
+    {
+        if own(&file) == name && file.extension().is_none_or(|kind| kind != "lock") {
+            let _ = fs::remove_file(file);
+        }
+    }
+    let _ = fs::remove_file(path.with_extension("lock"));
+}
+
+/// Removes the pipes of keepers that ended before they noted anything, unless an agent reads them.
+pub fn clear_unnoted() {
+    let files = fs::read_dir(keep_directory()).into_iter().flatten();
+    for path in files.flatten().map(|file| file.path()) {
+        let is_pipe = path
+            .extension()
+            .is_some_and(|kind| kind == "in" || kind == "out");
+        // A keeper has the lock before it makes them.
+        if !is_pipe || path.with_extension("json").exists() {
+            continue;
+        }
+        let Some(_lock) = keep_lock(&path) else {
+            continue;
+        };
+        // It may have noted something, and ended, since.
+        if !path.with_extension("json").exists() && !is_read(&path.with_extension("in")) {
+            clear_kept(&path);
+        }
+    }
+}
+
+/// Whether anything has the pipe `path` open to read it. In doubt, yes.
+fn is_read(path: &Path) -> bool {
+    let opened = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path);
+    match opened {
+        Ok(_) => true,
+        Err(error) => {
+            error.raw_os_error() != Some(libc::ENXIO)
+                && error.kind() != std::io::ErrorKind::NotFound
+        }
+    }
+}
+
+/// Whether a keeper started `root`, which reads and writes its pipes, whatever became of the keeper
+/// and its record. Something `root` runs may have its input, never its output too.
+pub fn is_kept(root: u32) -> bool {
+    kept_input(root).is_some_and(|input| {
+        vendetta_protocol_rt::process::descriptor(root, 1) == Some(input.with_extension("out"))
+    })
+}
+
+/// `helper` is this user's and holds `input`, the pipe its root reads ([`kept_input`]).
+pub fn verify_keeper(helper: u32, input: &Path) -> Result<()> {
+    ensure!(
+        vendetta_protocol_rt::process::owner(helper) == Some(vendetta_protocol_rt::process::uid()),
+        "Keeper owner mismatch"
+    );
+    ensure!(
+        vendetta_protocol_rt::process::open_files(helper)
+            .iter()
+            .any(|open| open == input),
+        "Not the root's keeper"
+    );
+    Ok(())
+}
+
 /// `helper` is a direct child of `root` and this user's.
 pub fn verify_child(helper: u32, root: u32) -> Result<()> {
     let parent = vendetta_protocol_rt::process::info(helper)
@@ -632,6 +784,8 @@ mod tests {
             agent: Some("Review the diff".into()),
             terminal: true,
             call: None,
+            always: None,
+            words: false,
         };
         assert!(approval().validate().is_ok());
         for agent in ["", "two\nlines"] {
@@ -732,5 +886,59 @@ mod tests {
                 .unwrap()
                 .replaced
         );
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+
+    #[test]
+    fn pipes_nobody_noted_go_once_neither_a_keeper_nor_an_agent_has_them() {
+        let folder = tempfile::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("keep-unnoted");
+        instance.set_var("XDG_STATE_HOME", folder.path().join("state"));
+        instance.set_var("XDG_RUNTIME_DIR", folder.path().join("run"));
+        let _entered = instance.enter();
+        let keep = keep_directory();
+        fs::create_dir_all(&keep).unwrap();
+        let input = keep.join("one.in");
+        let name = std::ffi::CString::new(input.to_str().unwrap()).unwrap();
+        // SAFETY: a path that ends in a zero.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let left = || fs::read_dir(&keep).unwrap().count();
+        let lock = keep_lock(&input).unwrap();
+        clear_unnoted();
+        assert_eq!(left(), 2, "its keeper starts");
+        drop(lock);
+        let agent = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&input)
+            .unwrap();
+        clear_unnoted();
+        assert_eq!(left(), 2, "an agent reads it");
+        drop(agent);
+        fs::write(keep.join("one.json"), "{}").unwrap();
+        clear_unnoted();
+        assert_eq!(left(), 3, "noted");
+        fs::rename(keep.join("one.json"), keep.join("one.71.4.tmp")).unwrap();
+        clear_unnoted();
+        assert_eq!(left(), 0);
+    }
+
+    #[test]
+    fn a_note_without_a_start_is_of_no_process_that_runs() {
+        let gone = Kept {
+            provider: "claude".into(),
+            pid: u32::MAX,
+            start: String::new(),
+            session: "one".into(),
+            running: false,
+            unread: Vec::new(),
+            half: false,
+            parts: serde_json::Value::Null,
+        };
+        assert!(!gone.runs());
     }
 }

@@ -317,22 +317,13 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.messages["t1"]?.count, 2)
     }
 
-    func testHistoryMatchesLiveMessagesByTheServersKeysOnly() {
+    func testWhatIsReadFromHistoryIsNeverUnread() {
         var state = loaded()
         let history = messageEvent(
-            6, ["id": "500", "topic": "t1", "from": "agent", "ts": 500, "text": "cart done", "history": true, "same": ["k1"]])
+            6, ["id": "500", "topic": "t1", "from": "agent", "ts": 500, "text": "cart done", "history": true])
         XCTAssertEqual(state.apply(history), [])
         XCTAssertEqual(state.unread("t1"), 1)
         XCTAssertTrue(state.find("t1", id: "500")?.isHistory == true)
-        // Equal text without a shared key is a different message.
-        _ = state.apply(messageEvent(7, ["id": "600", "topic": "t1", "from": "agent", "ts": 600, "text": "cart done"]))
-        XCTAssertNotNil(state.find("t1", id: "500"))
-        _ = state.apply(
-            messageEvent(8, ["id": "700", "topic": "t1", "from": "agent", "ts": 700, "text": "cart done!", "same": ["k0", "k1"]]))
-        XCTAssertNil(state.find("t1", id: "500"))
-        _ = state.apply(
-            messageEvent(9, ["id": "800", "topic": "t1", "from": "agent", "ts": 800, "text": "again", "history": true, "same": ["k0"]]))
-        XCTAssertNil(state.find("t1", id: "800"))
     }
 
     func testVoiceTranscriptsDecodePreviewAndSearch() {
@@ -390,42 +381,33 @@ final class ChatStateTests: XCTestCase {
     }
 
     func testABatchMergesAsItsMessagesOneByOneDo() {
-        // Enough messages for the batch to look up IDs and live content by hash.
+        // Enough messages for the batch to look up IDs by hash.
         var held = ChatState()
         held.addOutgoing(clientId: "c1", topic: "t1", text: "mine", now: Date(timeIntervalSince1970: 1))
         for id in stride(from: 100, through: 400, by: 100) {
-            var message = Message(id: String(id), topic: "t1", from: .agent, ts: Int64(id), text: "live \(id)")
-            message.same = ["live-\(id)"]
-            held.upsert(message)
+            held.upsert(Message(id: String(id), topic: "t1", from: .agent, ts: Int64(id), text: "live \(id)"))
         }
-        func message(_ id: Int, history: Bool = false, same: [String]? = nil, text: String = "text") -> Message {
+        func message(_ id: Int, history: Bool = false, text: String = "text") -> Message {
             var message = Message(id: String(id), topic: id % 2 == 0 ? "t1" : "t2", from: .agent, ts: Int64(id), text: text)
             message.history = history ? true : nil
-            message.same = same
             return message
         }
         var batch: [Message] = []
-        for id in stride(from: 1010, to: 1400, by: 25) { batch.append(message(id, history: true, same: ["h-\(id)"])) }
-        // History repeating live messages, a live message retiring a history copy,
-        // an edit, a blank edit, an older message, and the owner's echo.
-        batch.append(message(500, history: true, same: ["live-200"]))
-        batch.append(message(600, same: ["h-1060"]))
+        for id in stride(from: 1010, to: 1400, by: 25) { batch.append(message(id, history: true)) }
+        // An edit, a blank edit, an older message, and the owner's echo.
         batch.append(message(300, text: "edited"))
         batch.append(message(400, text: ""))
         batch.append(message(10))
         var echo = Message(id: "700", topic: "t1", from: .owner, ts: 700, text: "mine")
         echo.clientId = "c1"
         batch.append(echo)
-        batch.append(message(500, history: true, same: ["live-200"]))
         XCTAssertGreaterThanOrEqual(batch.count, 16)
         var together = held
         together.upsert(contentsOf: batch)
         var alone = held
         for message in batch { alone.upsert(message) }
         XCTAssertEqual(together.messages, alone.messages)
-        XCTAssertNil(together.find("t1", id: "1060"))
         XCTAssertNil(together.find("t1", id: "400"))
-        XCTAssertNil(together.find("t1", id: "500"))
         XCTAssertEqual(together.find("t1", id: "300")?.text, "edited")
         XCTAssertEqual(together.messages["t1"]?.filter { $0.clientId == "c1" }.map(\.id), ["700"])
         let ids = together.messages["t1"]?.map(\.numericId) ?? []
@@ -710,11 +692,6 @@ final class ChatStateTests: XCTestCase {
         state.addOutgoing(clientId: "c3", topic: "t1", text: "x")
         let effects = state.apply(frame(#"{"type":"send_failed","client_id":"c3","message":"Unknown topic"}"#))
         XCTAssertEqual(effects, [.sendFailed(clientId: "c3", message: "Unknown topic")])
-        // A send to a starting chat says so, for the app to queue it instead.
-        state.addOutgoing(clientId: "c4", topic: "t1", text: "y")
-        let starting = state.apply(
-            frame(#"{"type":"send_failed","client_id":"c4","reason":"starting","message":"The agent is still starting"}"#))
-        XCTAssertEqual(starting, [.sendFailed(clientId: "c4", message: "The agent is still starting", reason: "starting")])
         XCTAssertEqual(state.messages["t1"]?.last?.delivery, .failed)
         state.discard(clientId: "c3")
         XCTAssertNil(state.messages["t1"]?.first { $0.clientId == "c3" })

@@ -306,6 +306,54 @@ pub(crate) fn harness_of(control: &mut Control, args: &Value) -> Result<String> 
     unnamed_harness(role, &workflow)
 }
 
+/// Whether a new agent starts headless (without a terminal) or regular (in a terminal).
+/// An explicit call (`placement`) always wins and is refused where unsupported; an omitted
+/// placement falls through role, team, and computer defaults, staying regular for the Master,
+/// sandboxes, managers, explicit `--terminal`, or harnesses that cannot run headless.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_headless(
+    provider: &str,
+    explicit: Option<Placement>,
+    named_terminal: bool,
+    is_manager: bool,
+    is_master: bool,
+    in_sandbox: bool,
+    supports_headless: bool,
+    role_headless: Option<bool>,
+    team_headless: Option<bool>,
+    computer_headless: bool,
+) -> Result<bool> {
+    match explicit {
+        Some(Placement::Headless) => {
+            ensure!(
+                !in_sandbox,
+                "sandbox_unsupported: a sandbox's agents can't run without a terminal yet"
+            );
+            ensure!(
+                supports_headless,
+                "{provider} agents can't run without a terminal. Nothing was started."
+            );
+            ensure!(
+                !named_terminal,
+                "An agent without a terminal takes none (terminal)"
+            );
+            ensure!(
+                !is_manager,
+                "A manager can't run without a terminal yet. Nothing was started."
+            );
+            ensure!(!is_master, "The Master runs in a terminal");
+            Ok(true)
+        }
+        Some(Placement::Tmux | Placement::Terminal) => Ok(false),
+        None => {
+            if named_terminal || is_manager || is_master || in_sandbox || !supports_headless {
+                return Ok(false);
+            }
+            Ok(role_headless.or(team_headless).unwrap_or(computer_headless))
+        }
+    }
+}
+
 fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let mut args: CreateAgent = serde_json::from_value(arguments)?;
     super::projects::refuse_unplaced(&args)?;
@@ -375,18 +423,36 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     if let Some(chat) = &args.chat {
         vendetta_agents::agents::session_profiles::check_chat(chat)?;
     }
+    if args.placement == Some(Placement::Headless) {
+        ensure!(
+            !vendetta_base::settings::sandboxes::inside(),
+            "sandbox_unsupported: a sandbox's agents can't run without a terminal yet"
+        );
+        ensure!(
+            vendetta_agents::agents::harness::capabilities(provider).headless,
+            "{provider} agents can't run without a terminal. Nothing was started."
+        );
+        ensure!(
+            args.terminal.is_none(),
+            "An agent without a terminal takes none (terminal)"
+        );
+        ensure!(
+            !args.manager,
+            "A manager can't run without a terminal yet. Nothing was started."
+        );
+    }
     let named = name_arguments(provider, args.name.as_deref())?;
     let named: Vec<&str> = named.iter().map(String::as_str).collect();
     // An agent another starts joins its team, muted: the caller becomes a
     // manager if it was not one. One the call names a manager for joins
     // that team instead.
     let manager = match args.managed_by.take() {
-        Some(named) => Some(control.named_manager(&named, args.placement)?),
+        Some(named) => Some(control.named_manager(&named, args.placement.unwrap_or_default())?),
         None => team_creator_key,
     };
     if args.manager {
         ensure!(
-            args.placement != Placement::Terminal,
+            args.placement != Some(Placement::Terminal),
             "A manager starts in its project's Agents tab, not a terminal window"
         );
         ensure!(
@@ -414,7 +480,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "A manager's first message is its request (task)"
     );
     ensure!(
-        !args.defer_prompt || args.placement != Placement::Terminal,
+        !args.defer_prompt || args.placement != Some(Placement::Terminal),
         "Only an agent in its project's Agents tab defers its first message"
     );
     ensure!(
@@ -424,7 +490,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "A first message is 1 to {MAX_TASK} bytes of text"
     );
     ensure!(
-        args.prompt.is_none() || args.placement != Placement::Terminal,
+        args.prompt.is_none() || args.placement != Some(Placement::Terminal),
         "A first message needs the project's Agents tab, not a terminal window"
     );
     // Checked before anything starts.
@@ -435,11 +501,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "A manager's photos go with a deferred brief"
     );
     ensure!(
-        args.images.is_empty() || args.placement != Placement::Terminal,
+        args.images.is_empty() || args.placement != Some(Placement::Terminal),
         "A first message needs the project's Agents tab, not a terminal window"
     );
     ensure!(
-        !args.ephemeral || args.placement != Placement::Terminal,
+        !args.ephemeral || args.placement != Some(Placement::Terminal),
         "An ephemeral agent starts in its project's Agents tab, not a terminal window"
     );
     for (name, choice) in &args.team {
@@ -457,10 +523,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // made only once everything else is checked, and never for a check.
     let chat = args.cwd.is_empty() && args.project.is_empty();
     if args.check_only && chat {
-        if args.placement != Placement::Terminal {
+        if args.placement != Some(Placement::Terminal) {
             args.project = vendetta_protocol::CHATS.into();
         }
-    } else if args.placement == Placement::Terminal {
+    } else if args.placement == Some(Placement::Terminal) {
         if args.cwd.is_empty() {
             args.cwd = vendetta_agents::agents::chats::new_folder(args.name.as_deref())?;
         }
@@ -477,15 +543,36 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             args.project = name;
         }
     }
+    let is_master = vendetta_agents::agents::master_start::is_master(
+        control.master_project(),
+        &args.project,
+        &args.cwd,
+    );
     ensure!(
-        !args.ephemeral
-            || !vendetta_agents::agents::master_start::is_master(
-                control.master_project(),
-                &args.project,
-                &args.cwd,
-            ),
+        !args.ephemeral || !is_master,
         "The Master is never ephemeral"
     );
+    let team_headless = manager.as_ref().and_then(|_| {
+        let project = workflow_project
+            .as_deref()
+            .or_else(|| (!args.project.is_empty()).then_some(args.project.as_str()))
+            .unwrap_or_default();
+        vendetta_projects::workflows::resolve::team_settings(project)
+            .headless
+            .map(|origin| origin.value)
+    });
+    let headless = resolve_headless(
+        provider,
+        args.placement,
+        args.terminal.is_some(),
+        args.manager,
+        is_master,
+        vendetta_base::settings::sandboxes::inside(),
+        vendetta_agents::agents::harness::capabilities(provider).headless,
+        role.as_ref().and_then(|(_, role)| role.team.headless),
+        team_headless,
+        vendetta_agents::agents::harnesses::default_headless(provider),
+    )?;
     let cwd = Path::new(&args.cwd);
     ensure!(
         (args.check_only && chat)
@@ -528,7 +615,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     vendetta_agents::agents::harnesses::arguments(provider, &choice)?;
     let login = logins.pick();
     ensure!(
-        args.placement == Placement::Terminal
+        args.placement == Some(Placement::Terminal)
             || (!args.project.is_empty() && !args.project.chars().any(char::is_control)),
         "Invalid project label"
     );
@@ -541,7 +628,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let now = !args.defer_prompt && !args.check_only;
     let sends_first = has_first && now;
     // A manager's is its brief, with or without a request.
-    let saves_first = args.placement != Placement::Terminal
+    let saves_first = args.placement != Some(Placement::Terminal)
         && (sends_first || args.manager && now || args.save_first.is_some() && args.chat.is_some());
     let mut saved = None;
     if saves_first {
@@ -562,7 +649,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             run: None,
         }))?);
     }
-    if args.placement == Placement::Terminal {
+    if args.placement == Some(Placement::Terminal) {
         // Outside tmux, the project is the directory's git root.
         ensure!(
             args.project.is_empty(),
@@ -622,6 +709,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         name: &args.project,
     };
     let terminals = control.terminals.preferring(args.terminal.clone());
+    let without = vendetta_agents::terminals::headless::Headless(&terminals);
+    let host: &dyn Terminal = if headless { &without } else { &terminals };
     // In its team from its launch: no reader sees it without its manager
     // while its team and mute are saved.
     let joining = manager
@@ -636,9 +725,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let receipt = vendetta_agents::agents::logins::with(logins, || {
         vendetta_agents::agents::session_profiles::for_chat(chat, || match &args.session_profile {
             Some(profile) => {
-                terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
+                host.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
             }
-            None => terminals.launch_agent(provider, &args.cwd, destination, &choice, &named),
+            None => host.launch_agent(provider, &args.cwd, destination, &choice, &named),
         })
     })?;
     // What launched it is not worth failing a launch.
@@ -816,8 +905,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         });
     }
     let target = receipt.target.clone();
-    let (session, rest) = target.split_once(':').context("Invalid launch target")?;
-    let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+    let (session, window, pane) = if headless {
+        ("", "", "")
+    } else {
+        let (session, rest) = target.split_once(':').context("Invalid launch target")?;
+        let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+        (session, window, pane)
+    };
     let mut launched = Managed {
         target: target.clone(),
         tmux_session_id: session.into(),
@@ -1046,10 +1140,19 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         let _ = vendetta_agents::agents::bindings::settle_resume(claim, failed);
     }
     let receipt = receipt?;
+    let process_key = receipt.process.as_ref().map(|root| {
+        process_key(
+            vendetta_ui_common::process::boot_id(),
+            &current.provider,
+            root.pid,
+            &root.start,
+        )
+    });
     Ok(serde_json::to_value(Resumed {
         target: receipt.target,
         server_key: receipt.server_key,
         launch_token: receipt.launch_token,
+        process_key,
         next: "Call list_agents after startup".into(),
         ..Resumed::default()
     })?)
@@ -1125,5 +1228,226 @@ mod tests {
             assert!(super::relayable(&request).is_err());
         }
         assert!(super::relayable(&Request::Hello).is_ok());
+    }
+
+    #[test]
+    fn headless_precedence_and_guards() {
+        use super::resolve_headless;
+        use vendetta_protocol::rpc::launch::Placement;
+
+        // Precedence: call > role > team > computer.
+        // Computer default wins when nothing else speaks.
+        assert!(
+            resolve_headless(
+                "claude", None, false, false, false, false, true, None, None, true
+            )
+            .unwrap()
+        );
+        // Team overrides computer default.
+        assert!(
+            !resolve_headless(
+                "claude",
+                None,
+                false,
+                false,
+                false,
+                false,
+                true,
+                None,
+                Some(false),
+                true,
+            )
+            .unwrap()
+        );
+        assert!(
+            resolve_headless(
+                "claude",
+                None,
+                false,
+                false,
+                false,
+                false,
+                true,
+                None,
+                Some(true),
+                false,
+            )
+            .unwrap()
+        );
+        // Role overrides team and computer.
+        assert!(
+            !resolve_headless(
+                "claude",
+                None,
+                false,
+                false,
+                false,
+                false,
+                true,
+                Some(false),
+                Some(true),
+                true,
+            )
+            .unwrap()
+        );
+        // Explicit call (--regular / --headless) always wins.
+        assert!(
+            !resolve_headless(
+                "claude",
+                Some(Placement::Tmux),
+                false,
+                false,
+                false,
+                false,
+                true,
+                Some(true),
+                Some(true),
+                true,
+            )
+            .unwrap()
+        );
+        assert!(
+            resolve_headless(
+                "claude",
+                Some(Placement::Headless),
+                false,
+                false,
+                false,
+                false,
+                true,
+                Some(false),
+                Some(false),
+                false,
+            )
+            .unwrap()
+        );
+
+        // Master stays regular on defaults, and refuses explicit headless.
+        assert!(
+            !resolve_headless(
+                "claude",
+                None,
+                false,
+                false,
+                true,
+                false,
+                true,
+                Some(true),
+                Some(true),
+                true,
+            )
+            .unwrap()
+        );
+        let err = resolve_headless(
+            "claude",
+            Some(Placement::Headless),
+            false,
+            false,
+            true,
+            false,
+            true,
+            None,
+            None,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("Master runs in a terminal"), "{err}");
+
+        // Sandbox falls back to regular on defaults, and refuses explicit headless.
+        assert!(
+            !resolve_headless(
+                "claude",
+                None,
+                false,
+                false,
+                false,
+                true,
+                true,
+                Some(true),
+                Some(true),
+                true,
+            )
+            .unwrap()
+        );
+        let err = resolve_headless(
+            "claude",
+            Some(Placement::Headless),
+            false,
+            false,
+            false,
+            true,
+            true,
+            None,
+            None,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("sandbox_unsupported"), "{err}");
+
+        // Manager falls back to regular on defaults, and refuses explicit headless.
+        assert!(
+            !resolve_headless(
+                "claude",
+                None,
+                false,
+                true,
+                false,
+                false,
+                true,
+                None,
+                Some(true),
+                true,
+            )
+            .unwrap()
+        );
+        assert!(
+            resolve_headless(
+                "claude",
+                Some(Placement::Headless),
+                false,
+                true,
+                false,
+                false,
+                true,
+                None,
+                None,
+                false,
+            )
+            .is_err()
+        );
+
+        // Non-headless harness falls back to regular on team/role defaults, refuses explicit.
+        assert!(
+            !resolve_headless(
+                "codex",
+                None,
+                false,
+                false,
+                false,
+                false,
+                false,
+                Some(true),
+                Some(true),
+                false,
+            )
+            .unwrap()
+        );
+        assert!(
+            resolve_headless(
+                "codex",
+                Some(Placement::Headless),
+                false,
+                false,
+                false,
+                false,
+                false,
+                None,
+                None,
+                false,
+            )
+            .is_err()
+        );
     }
 }

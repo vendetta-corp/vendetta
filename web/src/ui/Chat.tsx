@@ -53,8 +53,7 @@ export { Reader };
 export function Chat({ topic, inspector, inspectorRoom = inspector, command, beside }: { topic?: string; inspector: boolean; inspectorRoom?: boolean; command?: "column"; beside?: { onClose?: () => void } }) {
   const state = useApp((s) => s.view);
   const info = topic ? state.topics[topic] : undefined;
-  // Its start until the agent is ready; a chat Create replied with that has not arrived yet starts as one.
-  const startView = useStartView(info?.start);
+  // A chat Create replied with that has not arrived yet starts as one.
   const awaited = useApp((s) => !!topic && !info && s.opening.has(topic));
   const opened = useMemo((): Wire.Start => ({ phase: "launching", since_ms: Date.now() }), [topic, awaited]);
   const opening = useStartView(awaited ? opened : undefined);
@@ -214,6 +213,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     for (const m of messages) {
       const run = drawn.routine.get(m.id);
       for (const part of run ? run.messages : [m]) {
+        if (part.writing) continue;
         if (!fold(part.text + "\n" + (part.transcript ?? "") + asked(part)).includes(needle) || ids.includes(part.id)) continue;
         ids.push(part.id);
         if (run) runs.set(part.id, run.id);
@@ -234,6 +234,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     store.sendPresence();
     return () => store.clearToolDetails();
   }, [topic, setReplyTo]);
+
+  useEffect(() => (topic ? store.showLiveText(topic) : undefined), [topic]);
 
   const lastId = messages[messages.length - 1]?.id;
   // The newest question still waiting takes 1–9 and Ctrl+Enter, whatever came after it.
@@ -569,7 +571,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               setReplyTo={setReplyTo}
               progressReply={progressReply}
               running={running}
-              queuing={!!startView?.queues}
               pending={pending}
               clearPending={clearPending}
               onUsage={openUsage}

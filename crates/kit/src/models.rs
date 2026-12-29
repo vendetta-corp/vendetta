@@ -5,7 +5,6 @@
 use crate::chat::PAIRED;
 use serde::{Deserialize, Serialize};
 use vendetta_app_wire as wire;
-use vendetta_app_wire::copies::Copies;
 
 pub use wire::{BlobRef as Blob, Kind, Sender, TextFormat as Format};
 
@@ -517,16 +516,6 @@ pub struct Message {
     pub secret: Option<wire::SecretCard>,
     pub links: Option<Vec<String>>,
     pub same: Option<Vec<String>>,
-    /// The ID its transcript entry has, on a live message.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub copy_of: Option<String>,
-    /// The transcript entries a live message stands for: the chat shows none of them.
-    #[serde(default, skip_serializing_if = "Copies::is_empty")]
-    pub copies: Copies,
-    /// The entry the owner's message took the place of here: it shows again once that one is
-    /// found to stand for another.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entry: Option<Box<Message>>,
     /// One response of a running turn, as `displayed` shows it.
     pub step: bool,
     /// The message log's rows it becomes, one for each of `responses` or one for all of it
@@ -547,6 +536,10 @@ pub struct Message {
     /// It was said, but has no row and gets none.
     #[serde(skip)]
     pub unlogged: bool,
+    /// Its agent writes it now, or its row is still on its way: it is no message of the chat's yet,
+    /// so nothing can be done with it.
+    #[serde(skip)]
+    pub writing: bool,
     pub alert: Option<wire::AlertSound>,
     pub page: Option<String>,
     pub timer: Option<wire::Timer>,
@@ -711,9 +704,6 @@ impl Message {
             secret: message.secret,
             links: some_vec(message.links),
             same: some_vec(message.same),
-            copy_of: message.copy_of,
-            copies: Copies::default(),
-            entry: None,
             step: false,
             sources: message.sources,
             said_ms: message.said,
@@ -721,6 +711,7 @@ impl Message {
             call: message.call,
             row: None,
             unlogged: false,
+            writing: false,
             alert: message.alert,
             page: message.page,
             timer: message.timer,
@@ -880,7 +871,8 @@ impl Message {
     }
 
     fn may_speak(&self) -> bool {
-        self.from == Sender::Agent && self.kind == Kind::Text && !self.is_thinking
+        let said = self.from == Sender::Agent && self.kind == Kind::Text;
+        said && !self.is_thinking && !self.writing
     }
 
     /// The prose it reads aloud: of its text, or of each response of a running turn.

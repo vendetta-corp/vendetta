@@ -204,6 +204,10 @@ pub struct ScheduleConfig {
     /// The host a run makes the project's own container place on.
     #[serde(rename = "host", default, skip_serializing_if = "Option::is_none")]
     pub on_host: Option<String>,
+    /// Start a new agent headless (without a terminal) when true, or regular (in a terminal) when
+    /// false; absent takes the computer's default. Only for a schedule that starts a new agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
     /// `update_schedule`: the schedule as the person confirming saw it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected: Option<Schedule>,

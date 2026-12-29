@@ -239,6 +239,37 @@ fn a_message_that_may_have_arrived_waits_for_the_owner() {
     assert!(again[0].get("ago_ms").is_none(), "{again:?}");
 }
 
+/// Its row says so: under its ID it runs no more, so it goes as a new one, with its files, and nothing
+/// of the old one stays.
+#[test]
+fn a_message_whose_row_may_have_arrived_goes_as_a_new_one_in_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut model = online(&[judging()]);
+    model.waiting = crate::chat::waiting::Waiting::at(folder.path().join("waiting"));
+    let file = file(folder.path(), "a.txt", b"words");
+    let old = model.send("t1", "hi", None, &[file], &[]).unwrap();
+    let first = sent(&mut model);
+    model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": old,
+        "unsure": true, "message": "It may have arrived."}),
+    ));
+    assert!(model.waiting.keeps(&old));
+    let list = model.chat.state.messages.get_mut("t1").unwrap();
+    list.last_mut().unwrap().went_to = vec!["unknown".into()];
+    let message = model.chat.find_local(&old).unwrap().clone();
+    assert!(message.may_run_twice() && model.can_send_again(&message));
+    model.send_again(&message);
+    let again = sent(&mut model);
+    let send = again.iter().find(|frame| frame["type"] == "send").unwrap();
+    let new = send["client_id"].as_str().unwrap();
+    assert_ne!(new, old);
+    assert_eq!(send["text"], "hi");
+    let went = first.iter().find(|frame| frame["type"] == "send").unwrap();
+    assert_eq!(send["attachments"], went["attachments"]);
+    assert!(model.chat.find_send(&old).is_none() && !model.waiting.keeps(&old));
+    assert!(model.waiting.keeps(new));
+}
+
 /// Until the owner discards it: also over the chooser's end.
 #[test]
 fn a_message_that_failed_is_kept_until_it_is_discarded() {
@@ -545,21 +576,27 @@ fn a_confirmed_send_is_not_sent_again() {
     assert!(sent(&mut model).iter().all(|f| f["type"] != "send"));
 }
 
+/// It waits here, unwritten, until the agent is ready, then goes under the same ID.
 #[test]
-fn a_send_to_a_starting_agent_goes_to_its_queue() {
-    let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t3", "first", None, &[], &[]).unwrap();
-    sent(&mut model);
-    model.apply(Incoming::Frame(
-        json!({"type": "send_failed", "client_id": client,
-        "message": "It is starting", "reason": "starting"}),
-    ));
-    let out = sent(&mut model);
-    assert_eq!(out.len(), 1);
-    assert_eq!(out[0]["type"], "queue");
-    assert_eq!(out[0]["action"], "add");
-    assert_eq!(out[0]["text"], "first");
-    assert!(model.chat.find_local(&client).is_none());
+fn a_send_to_a_starting_agent_goes_once_it_is_ready() {
+    let frames = fixture("sync.json");
+    let mut model = online(&frames[..1]);
+    let mut topic = frames[0]["topics"].as_array().unwrap()[0].clone();
+    let id = topic["id"].as_str().unwrap().to_owned();
+    let mut starting = |start: Value, model: &mut Model| {
+        topic["start"] = start;
+        let seq = model.chat.state.seq + 1;
+        let event = json!({"type": "topic", "seq": seq, "topic": topic});
+        model.apply(Incoming::Frame(event));
+        sent(model)
+    };
+    starting(json!({"phase": "launching", "since_ms": 1}), &mut model);
+    let client = model.send(&id, "first", None, &[], &[]).unwrap();
+    assert_eq!(sent(&mut model), Vec::<Value>::new());
+    let out = starting(Value::Null, &mut model);
+    let sends: Vec<_> = out.iter().filter(|f| f["type"] == "send").collect();
+    assert_eq!(sends.len(), 1);
+    assert_eq!(sends[0]["client_id"], client);
 }
 
 #[test]
@@ -685,6 +722,7 @@ fn passed_frames_settle_requests_and_say_what_failed() {
         "ok": false, "message": "Queue full"}),
     ));
     assert_eq!(model.toast, Some(("Queue full".into(), true)));
+    assert_eq!(model.returned, [("t1".to_owned(), "later".to_owned())]);
     // A hub that can't list tasks says nothing.
     model.toast = None;
     model.apply(Incoming::Frame(json!({"type": "error", "code": "request",

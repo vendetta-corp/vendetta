@@ -839,6 +839,7 @@ fn entries(coordinator: &Coordinator, copies: &[Copy], lists: &[&str]) -> Value 
                 rows.push(row);
             }
         }
+        coordinator.homes.arrange(&mut rows);
         joined[*list] = json!(rows);
     }
     joined

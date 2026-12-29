@@ -214,23 +214,6 @@ pub(crate) struct Blob {
     pub duration: Option<u32>,
 }
 
-/// A message the owner queued for after the agent's turn. Held in memory
-/// only: prompt text never enters persisted state.
-#[derive(Clone, Debug)]
-pub(crate) struct Queued {
-    pub id: u64,
-    pub text: String,
-}
-
-/// The queued message most recently handed to the agent.
-#[derive(Debug)]
-struct Flight {
-    item: u64,
-    message: Option<String>,
-    dispatched: Instant,
-    ran: bool,
-}
-
 /// Live, connection-addressed output that is never replayed.
 #[derive(Clone, Debug)]
 pub(crate) struct Direct {
@@ -286,11 +269,6 @@ pub(crate) struct State {
     pub push: Vec<std::sync::mpsc::SyncSender<crate::apns::Notice>>,
     directory: PathBuf,
     saves: saves::Saves,
-    queues: HashMap<String, VecDeque<Queued>>,
-    flights: HashMap<String, Flight>,
-    /// Queues stopped by a refused or failed send, until the owner resumes them.
-    paused: std::collections::HashSet<String>,
-    idle_since: HashMap<String, Instant>,
     /// What the lifecycle sweep saw of each chat last; never persisted.
     life: HashMap<String, lifecycle::Seen>,
     life_swept: Option<Instant>,
@@ -631,10 +609,6 @@ impl Hub {
                 incoming: VecDeque::new(),
                 direct: Vec::new(),
                 open: HashSet::new(),
-                queues: HashMap::new(),
-                flights: HashMap::new(),
-                paused: Default::default(),
-                idle_since: HashMap::new(),
                 life: HashMap::new(),
                 life_swept: None,
                 put_away_changes: 0,

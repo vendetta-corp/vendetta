@@ -26,8 +26,7 @@ describe("a passed frame's effects", () => {
   });
 
   test("a send's refusal comes from the kit", () => {
-    expect(effects([{ type: "send_failed", client_id: "c1", message: "Starting", reason: "starting" }])).toEqual([{ type: "sendFailed", clientId: "c1", message: "Starting", reason: "starting" }]);
-    expect(effects([{ type: "send_failed", client_id: "c1", message: "Stopped", reason: "sandbox_stopped" }])).toEqual([{ type: "sendFailed", clientId: "c1", message: "Stopped", reason: "sandbox_stopped" }]);
+    expect(effects([{ type: "send_failed", client_id: "c1", message: "Stopped", reason: "sandbox_stopped" }])).toEqual([{ type: "sendFailed", clientId: "c1", message: "Stopped" }]);
   });
 
   test("a removed shared chat says so, an own one does not", () => {

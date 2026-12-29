@@ -31,19 +31,22 @@ final class ChatFeed {
     var isRead: Bool { !isLogged || log?.live?.read == true }
 
     /// It was drawn anew from the log, or goes over to it or back.
-    func drew(_ state: ChatState) {
+    /// `writingOnly`: only a reply being written changed, so already-prerendered rows stay ready.
+    func drew(_ state: ChatState, writingOnly: Bool = false) {
         let logged = state.drawsLog(id)
         if isLogged != logged { isLogged = logged }
-        forgetDrawn()
-        quotedRevision = nil
-        requote(state)
+        forgetDrawn(keepPrerendered: writingOnly)
+        if !writingOnly {
+            quotedRevision = nil
+            requote(state)
+        }
         drawings += 1
     }
 
-    private func forgetDrawn() {
+    private func forgetDrawn(keepPrerendered: Bool = false) {
         drawn = [:]
         mediaItems = nil
-        prerendered = []
+        if !keepPrerendered { prerendered = [] }
     }
 
     /// The chat, without its tool calls; nil for the root chat or one that is gone.
@@ -171,7 +174,6 @@ final class ChatFeed {
     /// The running turn's newest call, as `Topic.currentTool`.
     @ObservationIgnored var tool: CurrentTool? { linesFrom?.tool }
     private(set) var queue: MessageQueue?
-    private(set) var dropped: [MessageQueue.Item]?
     /// The agent's Progress, while it has one, as the strip shows it.
     private(set) var progress: WireProgress?
     /// Its plan as the one bar above the composer, as the kit words it.
@@ -180,8 +182,8 @@ final class ChatFeed {
     private(set) var cards: Queued?
     /// What waits to be sent, in the kit's words: "2 queued".
     private(set) var queueWords: String?
-    /// The queue waits on the owner: a message was refused, or a restart lost some.
-    var queueStopped: Bool { cards?.paused == true || dropped != nil }
+    /// The queue waits on the owner: Stop, a refusal, or a message not confirmed paused it.
+    var queueStopped: Bool { cards?.paused == true }
     /// When the running turn began: its harness's word, else what its messages tell, else when it was
     /// first seen here. Every time shown for it counts from this one.
     @ObservationIgnored private(set) var turnSinceMs: Int64?
@@ -247,8 +249,8 @@ final class ChatFeed {
         return text.isEmpty ? nil : text
     }
 
-    /// Messages wait in the chat's queue, or a server restart dropped some.
-    var queued: Bool { queue != nil || dropped != nil }
+    /// Messages wait in the chat's queue.
+    var queued: Bool { queue != nil }
     /// The chat's name, as its header shows it.
     var title: String { topic?.title ?? "Vendetta" }
     /// The chat, its tool calls, and its subagents, apart.
@@ -281,7 +283,6 @@ final class ChatFeed {
         isLogged = state.drawsLog(id)
         refreshRight()
         queue = summary.queue
-        dropped = summary.dropped
         progress = id.flatMap { state.progress[$0] }
         plan = state.planBar(id)
         refreshCards(state, deliversNow: false)
@@ -328,7 +329,6 @@ final class ChatFeed {
         if markable != marks { markable = marks }
         if home { showHome() }
         if queue != summary.queue { queue = summary.queue }
-        if dropped != summary.dropped { dropped = summary.dropped }
         let plan = id.flatMap { state.progress[$0] }
         if progress != plan { progress = plan }
         let bar = state.planBar(id)
@@ -346,9 +346,9 @@ final class ChatFeed {
 
     private func waitingWords() -> String? {
         let items = UInt32(queue?.items.count ?? 0)
-        if queueStopped { return queueSummary(items: items, paused: queue?.paused == true, dropped: UInt32(dropped?.count ?? 0)) }
-        if let waiting = cards?.cards, !waiting.isEmpty { return queueSummary(items: UInt32(waiting.count), paused: false, dropped: 0) }
-        return queue != nil && topic?.state != .running ? queueSummary(items: items, paused: false, dropped: 0) : nil
+        if queueStopped { return queueSummary(items: items, paused: true) }
+        if let waiting = cards?.cards, !waiting.isEmpty { return queueSummary(items: UInt32(waiting.count), paused: false) }
+        return queue != nil && topic?.state != .running ? queueSummary(items: items, paused: false) : nil
     }
 
     private func countTurn(_ state: ChatState, messages changed: Bool) {

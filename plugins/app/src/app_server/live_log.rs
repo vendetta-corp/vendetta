@@ -313,6 +313,8 @@ fn kept(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<(String,
             at_ms: chat.at_ms,
             created_ms: chat.created_ms,
             said,
+            queue: chat.queue,
+            queue_only: chat.queue_only,
         };
         Some((state.log_key(worker, &conversation)?, kept))
     });

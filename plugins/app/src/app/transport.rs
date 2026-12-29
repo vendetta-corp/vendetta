@@ -113,6 +113,7 @@ impl App {
         if std::mem::take(&mut current.buttons).is_empty() {
             return Ok(());
         }
+        (current.always, current.deny_words) = (None, false);
         if let Some(question) = current.question.as_mut() {
             question.resolved = true;
             if answerable.is_some() {
@@ -278,6 +279,9 @@ pub(super) struct Content {
     secret: Option<wire::SecretCard>,
     /// The tool call a card asks for, by its key.
     call: Option<String>,
+    /// An approval's Always allow, and whether its Deny takes words.
+    always: Option<wire::AlwaysAllow>,
+    deny_words: bool,
 }
 
 impl Content {
@@ -294,6 +298,8 @@ impl Content {
             message.sources = self.sources;
             message.said = self.said;
         }
+        message.always = self.always;
+        message.deny_words = self.deny_words;
         if self.call.is_some() {
             message.call = self.call;
         }
@@ -406,6 +412,11 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .transpose()
             .context("Invalid secret card")?,
         call: payload["call"].as_str().map(str::to_owned),
+        always: parse("always")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("Invalid approval rule")?,
+        deny_words: payload["deny_words"] == true,
     })
 }
 
@@ -612,7 +623,6 @@ impl Transport for App {
         let mut deadline = Instant::now() + POLL_WAIT;
         // Read first: input or an event from here on ends the wait below.
         let seen = self.inbox.as_ref().map(|inbox| inbox.generation());
-        self.hub.dispatch_queued();
         let mut state = self.hub.lock();
         // After a restart, sends the router took are done and those lost with
         // the memory they waited in are forgotten.
@@ -736,18 +746,6 @@ impl Transport for App {
         message.reason = None;
         state
             .emit(json!({"type": "outcome", "topic": topic, "id": message_id, "outcome": outcome}));
-        if outcome == wire::Outcome::Rejected
-            && let Some(topic) = &topic
-            && state
-                .flights
-                .get(topic)
-                .is_some_and(|flight| flight.message.as_deref() == Some(message_id))
-        {
-            // A refused queued message stops the queue until the owner resumes it.
-            state.flights.remove(topic);
-            state.paused.insert(topic.clone());
-            state.emit_queue(topic);
-        }
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
@@ -1054,6 +1052,7 @@ impl Transport for App {
         };
         let before = current.clone();
         current.buttons.clear();
+        (current.always, current.deny_words) = (None, false);
         if let Some(approval) = current.approval.as_mut() {
             approval.decision = Some(decision);
             if answerable.is_some() {

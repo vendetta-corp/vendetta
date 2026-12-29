@@ -9,7 +9,7 @@
 ![The web app: a running agent's chat between the list and its changes](images/web-chat.png)
 
 The iPhone app and the web app show the Master and each project's agents as chats:
-live state, replies as they stream, questions and approvals as cards, voice notes,
+live state, replies as they are written (with Claude for now), questions and approvals as cards, voice notes,
 photos, videos, audio files, documents, and pages, along with the
 [overview](overview.md#in-the-apps), history, [schedules](scheduling.md),
 [tasks](tasks.md), [changes](changes.md), managers, and models. Both talk to the
@@ -200,8 +200,10 @@ Photos, slash commands, and the message that starts an OpenCode conversation sho
 arrived. OpenCode keeps what is queued when a turn is stopped or its terminal closes, so a message
 to it never reads Not delivered. A mark the worker forgets in a restart goes away; it never turns into Read.
 
-**Queue** (Ctrl+Enter on a keyboard) holds up to 50 messages for after the turn;
-reorder, edit, or remove them. A prompt the agent got elsewhere, from the Master, its
+**Queue** (Ctrl+Enter on a keyboard) holds up to 50 messages for after the turn, each in a turn of its own;
+reorder, edit, or remove them. They wait on the agent's computer, over restarts too. Stopping the agent or a refused
+message pauses the queue until you resume it. One marked Not confirmed may have reached the agent: Send again
+queues it once more. A chat someone shares with you has no queue; one of yours that you share has one, which only you see. A prompt the agent got elsewhere, from the Master, its
 terminal, or a schedule, shows in its chat too.
 
 The device keeps a message until it has seen it arrive in the chat. Written while the server can't be reached,
@@ -209,7 +211,7 @@ it waits, says so, and goes by itself when the server answers, however long that
 notes too, each chat's in the order written. If the app ends, the server restarts, or an answer is lost, it goes
 again and still runs only once. **Cancel** takes back one that waits; **Retry** is for one Vendetta refused. The app
 has to be open for it to go. A message reads "Not confirmed" only when Vendetta can no longer say whether it
-arrived, as after many days or a new pairing: check the chat, as Retry may then run it twice. Stop and Interrupt go
+arrived, as after many days, a new pairing, or when its agent ended just as it got the message: check the chat, as Retry may then run it twice. Stop and Interrupt go
 once more on reconnect. When a message's chat is no longer listed, the iPhone app says so over the list, where
 you put the message in another chat or discard it.
 

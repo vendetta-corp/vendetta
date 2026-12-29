@@ -26,6 +26,7 @@ fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
         permission_mode: None,
         choice_ms: None,
         compacting_ms: None,
+        headless: false,
     });
     let now = chrono::Utc::now().timestamp_millis();
     assert!(refresh_from(dir.path(), &[], &[found], 10, now).is_empty());
@@ -81,12 +82,62 @@ fn agents_outside_tmux_are_live_history_entries() {
         permission_mode: None,
         choice_ms: None,
         compacting_ms: None,
+        headless: false,
     });
     let entries = refresh_from(dir.path(), &[], &[found], 10, 2);
     assert_eq!(entries.len(), 1);
     assert!(!entries[0].exited);
     assert!(entries[0].server.is_empty() && entries[0].pane.is_empty());
     assert_eq!(entries[0].boot, boot_id());
+}
+
+/// An agent is listed before it names its conversation. One that ends before anybody asks for the
+/// history is in it all the same by the conversation a later listing named.
+#[test]
+fn a_listing_records_the_conversation_an_agent_named_since_the_last() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let pid = std::process::id();
+    let start = crate::agents::discovery::process_start(pid);
+    let key = vendetta_protocol::process_key(boot_id(), "codex", pid, &start);
+    let listed = |session: &str, updated_ms| {
+        let found = Discovered::outside_tmux(crate::agents::discovery::Agent {
+            provider: "codex".parse().unwrap(),
+            title: String::new(),
+            pid,
+            session_id: session.into(),
+            state: State::Idle,
+            question_pending: false,
+            detail: "Ready".into(),
+            updated_ms,
+            source: "hook".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
+            bridge_stale_ms: None,
+            limit_resets_ms: None,
+            auth_failed: None,
+            background: None,
+            turn_started_ms: None,
+            permission_mode: None,
+            choice_ms: None,
+            compacting_ms: None,
+            headless: false,
+        });
+        sight_in(
+            dir.path(),
+            [(key.as_str(), session)].into_iter(),
+            &[],
+            &[found],
+        );
+        let name = observation_of("codex", pid, &start);
+        let entries = read_journal(&dir.path().join(format!("{name}.json"))).unwrap();
+        let sessions = entries.into_iter().map(|entry| entry.session_id);
+        sessions.collect::<Vec<_>>()
+    };
+    assert_eq!(listed("", 1), [""]);
+    assert_eq!(listed("first", 2), ["", "first"]);
+    // Only a conversation is recorded so, not each change of its state.
+    assert_eq!(listed("first", 3), ["", "first"]);
+    assert_eq!(listed("second", 4), ["", "first", "second"]);
+    assert_eq!(listed("first", 5), ["", "first", "second", "first"]);
 }
 
 #[test]
@@ -234,6 +285,7 @@ fn pane(dir: &Path, old: &Entry, provider: &str, title: &str) -> Pane {
             permission_mode: None,
             choice_ms: None,
             compacting_ms: None,
+            headless: false,
         }],
     }
 }
@@ -1138,6 +1190,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
             permission_mode: None,
             choice_ms: None,
             compacting_ms: None,
+            headless: false,
         }],
     };
     let observed = live_entries(std::slice::from_ref(&pane), &[]);
@@ -1592,6 +1645,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
             permission_mode: None,
             choice_ms: None,
             compacting_ms: None,
+            headless: false,
         }],
     };
     let mut resumed = live_entries(&[pane], &[]).remove(0);
@@ -1634,6 +1688,7 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
         permission_mode: None,
         choice_ms: None,
         compacting_ms: None,
+        headless: false,
         turn: None,
         unseen: None,
         question_call: None,
@@ -1696,6 +1751,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
         permission_mode: None,
         choice_ms: None,
         compacting_ms: None,
+        headless: false,
         turn: None,
         unseen: None,
         question_call: None,

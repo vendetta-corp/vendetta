@@ -1,6 +1,7 @@
 //! Tests for the Claude harness bridge binary and session tracking.
 
 use super::*;
+use std::collections::VecDeque;
 
 fn executable_fixture(path: &Path) -> Executable {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -51,6 +52,7 @@ fn host() -> Host {
             process_start: "1".into(),
             session_id: "session".into(),
         },
+        headless: false,
         seq: 0,
         snapshot: Some(Snapshot {
             question_call: None,
@@ -60,7 +62,9 @@ fn host() -> Host {
             cwd: "/tmp".into(),
             state: State::Idle,
             can_submit: true,
+            goes_on: false,
             keeps_ids: false,
+            live: true,
             question: None,
             todos: None,
             todos_supported: false,
@@ -103,6 +107,9 @@ fn host() -> Host {
         compacted: None,
         switches: Default::default(),
         choice_ms: None,
+        reads: super::reads::Reads::new("k".into()),
+        reads_along: false,
+        reads_told: false,
     }
 }
 #[test]
@@ -697,6 +704,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
                     approval_id: approval_id.into(),
                     allow,
                     words: words.map(Into::into),
+                    always: false,
                 },
             },
             &mut host.response(),
@@ -3087,4 +3095,193 @@ fn a_line_to_a_mod_that_reads_nothing_ends_the_pipe_and_never_waits_long() {
     let big = json!({"v":1,"pad":"x".repeat(4 * 1024 * 1024)});
     assert!(pipe.send(&big).is_err());
     assert!(since.elapsed() >= IO_TIME && since.elapsed() < IO_TIME * 8);
+}
+/// A live read of `host`'s reply: the reader's end.
+fn reads_along(
+    host: &mut Host,
+    after: Option<&str>,
+    wait_ms: u64,
+) -> std::io::BufReader<UnixStream> {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    // Set while both ends are open: macOS refuses it after.
+    ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut asked = json!({"v":1,"identity":host.identity,"op":"live","wait_ms":wait_ms});
+    if let Some(after) = after {
+        asked["after"] = json!(after);
+    }
+    (&ours).write_all(format!("{asked}\n").as_bytes()).unwrap();
+    host.external(theirs).unwrap();
+    std::io::BufReader::new(ours)
+}
+fn told_live(mut reader: std::io::BufReader<UnixStream>) -> Value {
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut reader, &mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+#[test]
+fn the_mod_hears_that_someone_reads_along_and_that_nobody_does_and_its_text_answers_them() {
+    let fixture = SocketFixture::new();
+    let mut host = host();
+    host.hook = fixture.directory.join("native.json");
+    let turn = |host: &mut Host, now: Instant| {
+        host.serve_reads(now);
+        host.release();
+        std::mem::take(&mut host.out)
+    };
+    let poll = |host: &mut Host, n: u64| {
+        let line =
+            json!({"v":1,"n":n,"event":"poll","session_id":"session","wait":true,"long":true});
+        host.heard(line.to_string().as_bytes()).unwrap();
+    };
+    let text = |host: &mut Host, session: &str, pieces: Value| {
+        let line = json!({"v":1,"event":"text","session_id":session,"pieces":pieces});
+        host.heard(line.to_string().as_bytes()).unwrap();
+    };
+    let now = Instant::now();
+    poll(&mut host, 1);
+    assert!(turn(&mut host, now).is_empty());
+    let first = reads_along(&mut host, None, 10_000);
+    let told = json!({"v":1,"command":null,"again":true,"live":true});
+    let with = |n: u64, mut value: Value| {
+        value["re"] = json!(n);
+        value
+    };
+    assert_eq!(turn(&mut host, now), [with(1, told.clone())]);
+    // Told once: the next poll stays open, though a read goes on.
+    poll(&mut host, 2);
+    assert!(turn(&mut host, now).is_empty() && host.held.is_some());
+    text(
+        &mut host,
+        "another",
+        json!([{"block":1,"whole":true,"text":"Hers"}]),
+    );
+    assert!(turn(&mut host, now).is_empty() && host.reads.due().is_some());
+    text(
+        &mut host,
+        "session",
+        json!([{"block":1,"whole":true,"text":"Hel"}]),
+    );
+    turn(&mut host, now);
+    let answer = told_live(first);
+    assert_eq!(
+        (&answer["ok"], &answer["supported"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(
+        answer["blocks"],
+        json!([{"block":"k.1","at":0,"text":"Hel"}])
+    );
+    // The next read waits, until there is more or its time is over.
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+    let (more, empty) = (
+        reads_along(&mut host, Some(&cursor), 10_000),
+        reads_along(&mut host, None, 0),
+    );
+    turn(&mut host, Instant::now());
+    assert_eq!(told_live(empty)["blocks"][0]["text"], "Hel");
+    text(
+        &mut host,
+        "session",
+        json!([{"block":1,"text":"lo","source":"row"}]),
+    );
+    turn(&mut host, Instant::now());
+    let answer = told_live(more);
+    assert_eq!(
+        answer["blocks"],
+        json!([{"block":"k.1","at":3,"text":"lo","source":"row/0"}])
+    );
+    let last = reads_along(&mut host, answer["cursor"].as_str(), 10_000);
+    turn(&mut host, Instant::now() + Duration::from_secs(10));
+    assert_eq!(told_live(last)["blocks"], json!([]));
+    // Nobody any more: the Mod hears it, and no text stays.
+    let gone = Instant::now() + Duration::from_secs(16);
+    assert_eq!(
+        turn(&mut host, gone),
+        [json!({"v":1,"command":null,"again":true,"re":2})]
+    );
+    assert!(host.reads.due().is_none());
+    // One who comes as no poll is open has the next one say it.
+    let _reader = reads_along(&mut host, answer["cursor"].as_str(), 10_000);
+    host.serve_reads(Instant::now());
+    poll(&mut host, 3);
+    assert_eq!(std::mem::take(&mut host.out), [with(3, told)]);
+}
+#[test]
+fn who_waits_as_another_conversation_begins_hears_nothing_of_it() {
+    let fixture = SocketFixture::new();
+    let mut host = host();
+    host.hook = fixture.directory.join("native.json");
+    let state = |host: &mut Host, seq: u64, session: &str| {
+        let state = json!({"v":1,"seq":seq,"session_id":session,"cwd":"/tmp","state":"running",
+            "can_submit":true,"live":true,"question":null,"todos":null,"todos_supported":false,"tools":[]});
+        host.control("/state", state.to_string().as_bytes())
+            .unwrap();
+    };
+    let text = |host: &mut Host, session: &str, block: u64, text: &str| {
+        let line = json!({"v":1,"event":"text","session_id":session,
+            "pieces":[{"block":block,"whole":true,"text":text}]});
+        host.heard(line.to_string().as_bytes()).unwrap();
+        host.serve_reads(Instant::now());
+    };
+    let first = reads_along(&mut host, None, 10_000);
+    text(&mut host, "session", 1, "Before");
+    let answer = told_live(first);
+    assert_eq!(answer["blocks"][0]["text"], "Before");
+    // One past that text, and one who has none of it yet.
+    state(&mut host, 2, "session");
+    let past = reads_along(&mut host, answer["cursor"].as_str(), 10_000);
+    state(&mut host, 3, "replacement");
+    let later = reads_along(&mut host, None, 10_000);
+    text(&mut host, "session", 2, "Late");
+    text(&mut host, "replacement", 3, "After");
+    let past = told_live(past);
+    assert_eq!(
+        (&past["error"], &past["rejected"], &past["blocks"]),
+        (&json!("stale_identity"), &json!(true), &Value::Null)
+    );
+    let later = told_live(later);
+    assert_eq!(later["identity"]["session_id"], "replacement");
+    assert_eq!(later["blocks"][0]["text"], "After");
+    // Also with no text before it.
+    host.reads.clear();
+    let empty = reads_along(&mut host, None, 10_000);
+    state(&mut host, 4, "third");
+    text(&mut host, "third", 4, "Third");
+    assert_eq!(told_live(empty)["error"], "stale_identity");
+}
+#[test]
+fn a_mod_that_sends_no_text_is_not_waited_on() {
+    let mut host = host();
+    let inspected = |host: &Host| {
+        let request = External {
+            v: 1,
+            identity: host.identity.clone(),
+            op: Operation::Inspect,
+        };
+        let mut response = host.response();
+        host.operation(request, &mut response).unwrap();
+        response["live"].clone()
+    };
+    assert_eq!(inspected(&host), true);
+    host.snapshot.as_mut().unwrap().live = false;
+    assert_eq!(inspected(&host), false);
+    let answer = told_live(reads_along(&mut host, None, 10_000));
+    assert_eq!(
+        (&answer["ok"], &answer["supported"]),
+        (&json!(true), &json!(false))
+    );
+    assert!(host.reads.due().is_none());
+    // Of another session: refused.
+    host.snapshot.as_mut().unwrap().live = true;
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let mut identity = json!(host.identity);
+    identity["session_id"] = json!("before");
+    let asked = json!({"v":1,"identity":identity,"op":"live","wait_ms":10_000});
+    (&ours).write_all(format!("{asked}\n").as_bytes()).unwrap();
+    host.external(theirs).unwrap();
+    let refused = told_live(std::io::BufReader::new(ours));
+    assert_eq!(
+        (&refused["error"], &refused["identity"]),
+        (&json!("stale_identity"), &identity)
+    );
 }

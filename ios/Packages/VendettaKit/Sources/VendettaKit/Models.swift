@@ -350,7 +350,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
     /// Whom this person shares the chat with, its project's shares included.
     public var shares: [WireShareTo] = []
     /// A new agent's start, until it is ready: the chat shows it as
-    /// `startView` words it, and its composer queues.
+    /// `startView` words it, and what is sent waits here.
     public var start: WireStart?
     /// Its conversation's hash, as `vendetta://conversation/HASH` and command
     /// mode's `looking_at` name it, while it has one.
@@ -802,6 +802,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var row: String?
     /// Said in a chat of the message log, which never got it.
     public var unlogged = false
+    /// Its agent writes it now: nothing can be done with it yet.
+    public var writing = false
     /// What a reply to it names.
     public var replyID: String { row ?? id }
     public var isHistory: Bool { history == true }

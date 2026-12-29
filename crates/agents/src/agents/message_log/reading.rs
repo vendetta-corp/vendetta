@@ -2,7 +2,7 @@
 //! small enough for a phone; what is left out is asked for next.
 
 use super::{
-    copier,
+    copier, inbox,
     part::DECISION,
     shared::{self, Shares},
 };
@@ -164,7 +164,21 @@ impl<'a> Source<'a> {
             chat.read_n = 0;
             chat.title = chat.title.and_then(shared::title);
         }
-        Ok(LogChat { said, ..chat })
+        let queue = match self {
+            Self::Shared(..) => Vec::new(),
+            _ => inbox::queued(of!(self, log => log.open_messages(&chat.id))?),
+        };
+        let queue_only = said.is_none() && {
+            let page = of!(self, log => log.read_page(&chat.id, None, MOST_ROWS, BYTES))?;
+            let mut rows = page.rows.iter().chain(&page.waiting).peekable();
+            rows.peek().is_some() && rows.all(|row| row.erased || inbox::is_queued(row))
+        };
+        Ok(LogChat {
+            said,
+            queue,
+            queue_only,
+            ..chat
+        })
     }
 
     fn row(&self, asked: &ChatLogRow) -> Result<Option<Row>> {
@@ -457,6 +471,8 @@ fn chat(kept: Kept) -> LogChat {
         at_ms: kept.at_ms,
         read_n: chat.read_n,
         said: None,
+        queue: Vec::new(),
+        queue_only: false,
     }
 }
 

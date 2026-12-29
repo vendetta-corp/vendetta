@@ -547,9 +547,15 @@ extension AppModel {
             if event["type"] == "log" { log.told(event["worker"].string) }
             if let (request, grant) = MediaGrant.parse(event, endpoint: server) { settleMedia(request, grant) }
         }
+        if frame["type"] == "reply_text" {
+            let applied = chat.applying(frame, text: text)
+            if !applied.changes.chats.isEmpty { log.changed(written: applied.changes.chats) }
+            return
+        }
         // Applied in place; only what the engine says changed redraws, so a
         // frame that changes nothing redraws no view.
         let (epoch, seq) = (chat.epoch, chat.seq)
+        let starting = chat.topics.values.filter { $0.start != nil }.map(\.id)
         // A snapshot, a resumed connection's welcome, and a harnesses event each
         // list the harnesses, whose efforts and live changes the launch choices
         // take, and whose names the frame's secret cards say: known before it applies.
@@ -621,12 +627,13 @@ extension AppModel {
             liveSupported = supported
             if turnedOn { ensureLiveStatus() }
             sendLiveActivities()
+            log.syncLiveText()
             offersKnown = true
             runAsked()
         }
         if opening != nil && !changes.topics.isEmpty { openCreated() }
-        // A chat back in the list brings its messages that waited for it.
-        if changes.unplaced { sendWaiting() }
+        // A chat back in the list, or whose agent is ready now, brings its messages that waited for it.
+        if changes.unplaced || starting.contains(where: { chat.topics[$0]?.start == nil }) { sendWaiting() }
         // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
         if events.contains(where: { $0["type"] == "welcome" }) {
             offerFetchesAgain()
@@ -679,11 +686,7 @@ extension AppModel {
                 if code != "unauthorized" && code != "pairing" { toast = Toast(text: message, isError: true) }
             case .toast(let text, let warning):
                 toast = Toast(text: text, isWarning: warning)
-            // Refused because its chat's agent is still starting: queued instead.
-            case .sendFailed(let client, _, "starting") where queueStarting(client):
-                letSleep(client)
-                settleSend(client, .accepted(client))
-            case .sendFailed(let client, let message, _):
+            case .sendFailed(let client, let message):
                 keep(client)
                 toast = Toast(text: message, isError: true)
                 Haptics.error()
@@ -777,7 +780,7 @@ extension AppModel {
         }
         // Voice mode reads the chat as this frame left it.
         voiceMode?.update()
-        command?.update(topics: !changes.topics.isEmpty || changes.list || changes.dropped)
+        command?.update(topics: !changes.topics.isEmpty || changes.list)
         guard !changes.isEmpty || chat.seq != seq else { return }
         updateBadge()
         scheduleSave()

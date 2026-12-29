@@ -5,7 +5,6 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, VecDeque},
     fs,
     io::{Read, Write},
     os::{
@@ -68,12 +67,15 @@ const IO_TIME: Duration = Duration::from_millis(250);
 const MAX_FATES: usize = 64;
 
 mod host;
+mod keep;
 mod limit;
 mod pipe;
+mod reads;
 mod transport;
 mod wire;
 
 use host::Host;
+pub(crate) use keep::run as keep;
 use transport::{DeadlineReader, Socket, http, read_line, respond_http};
 #[cfg(test)]
 use transport::{SocketOwner, lifetime_gone, readable, reclaim_socket};
@@ -432,6 +434,9 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
     if let Some(compacted) = &host.compacted {
         deadline = deadline.min(compacted.look);
     }
+    if let Some(due) = host.reads.due() {
+        deadline = deadline.min(due);
+    }
     if let Some(held) = &host.held {
         deadline = deadline.min(held.since + host.hold_for(held));
     } else if let Some(healthy) = host.healthy {
@@ -542,43 +547,13 @@ pub(crate) fn run() -> Result<()> {
         std::process::id()
     ));
     let prior = earlier(&records, root, &start, &hook);
-    let mut host = Host {
-        first_session: first_session(&prior, root, &start)
-            .unwrap_or_else(|| bootstrap.session_id.clone()),
-        identity: Identity {
-            provider: ID.to_string(),
-            pid: root,
-            process_start: start.clone(),
-            session_id: bootstrap.session_id,
-        },
-        seq: 0,
-        snapshot: None,
-        healthy: None,
-        pending: None,
-        settled: None,
-        hook,
-        hook_inode: None,
-        written: None,
-        unwritten: false,
-        observed: None,
-        working: working(&prior, root, &start),
-        commands: None,
-        deliveries: VecDeque::new(),
-        rows: VecDeque::new(),
-        dialog_ends: VecDeque::new(),
-        serving: HashMap::new(),
-        shells: Vec::new(),
-        policy_wait: None,
-        held: None,
-        out: Vec::new(),
-        header: None,
-        switching: None,
-        compacted: None,
-        switches: Default::default(),
-        choice_ms: None,
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: root,
+        process_start: start.clone(),
+        session_id: bootstrap.session_id,
     };
-    host.observed = carried(&prior, root, &start);
-    host.choice_ms = host.observed.as_ref().and_then(|was| was.choice_ms);
+    let mut host = Host::new(identity, hook, &prior)?;
     host.persist()?;
     // The state a replaced helper left reads until this one's Mod reports;
     // the next prune takes it.
@@ -678,6 +653,7 @@ pub(crate) fn run() -> Result<()> {
             Err(e) => return Err(e.into()),
         }
         host.settle_switch()?;
+        host.serve_reads(Instant::now());
         host.release();
         for line in std::mem::take(&mut host.out) {
             if pipe.send(&line).is_err() {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as chat from "../kit/chatState";
 import { asideSending } from "../kit/chatState";
 import type { HistoryEntry } from "../kit/support";
 
@@ -581,7 +582,7 @@ describe("alerts", () => {
     expect(store.alertNotice).toMatchObject({ chat: "coach", sound: "alarm", message: { text: "Start the next set" } });
     expect(store.toast).toBeUndefined();
     receive({ type: "message", seq: 3, message: alert("101", 61_000, "chime") });
-    receive({ type: "messages", seq: 4, messages: [{ ...alert("102", 0, "ping"), history: true }] });
+    receive({ type: "message", seq: 4, message: { ...alert("102", 0, "ping"), history: true } });
     // A catch-up after a reconnect sounds only what is still fresh.
     receive({ type: "events", seq: 6, events: [{ type: "message", seq: 5, message: alert("103", 90_000, "bell") }, { type: "message", seq: 6, message: alert("104", 10_000, "ping") }] });
     expect(played).toEqual(["alarm", "ping"]);
@@ -1197,6 +1198,32 @@ describe("the owner's sends", () => {
     expect(sends(checked)).toHaveLength(3);
     expect(sends(checked)[2]).toMatchObject({ client_id: clientId, text: "Hi" });
     expect(sends(checked)[2].ago_ms).toBeUndefined();
+  });
+
+  it("go as a new message in their place, with their files, when their row says they may have arrived", async () => {
+    const { store, checked } = sending("written");
+    const clientId = store.send("Hi", "t1", undefined, [photo()])!;
+    await settled();
+    receive(store, { type: "send_failed", client_id: clientId, unsure: true, message: "It may have arrived." });
+    const saved = JSON.parse(chat.saveSend(store.state, clientId)!) as Record<string, unknown>;
+    expect(saved.went_to).toEqual([""]);
+    store.state = chat.loadSend(store.state, clientId, JSON.stringify({ ...saved, went_to: ["unknown"] }));
+    expect(chat.mayRunTwice(store.state, clientId)).toBe(true);
+    const drop = vi.spyOn(heldSends, "drop");
+    store.record([clientId]);
+    await store.resend(mine(store, clientId));
+    await settled();
+    expect(sends(checked)).toHaveLength(2);
+    const next = sends(checked)[1].client_id as string;
+    expect(next).not.toBe(clientId);
+    expect(sends(checked)[1]).toMatchObject({ text: "Hi", attachments: sends(checked)[0].attachments });
+    expect(sends(checked)[1].ago_ms).toBeUndefined();
+    // Nothing brings the old one back.
+    expect(store.state.messages.t1.filter((m) => m.from === "owner").map((m) => m.clientId)).toEqual([next]);
+    expect(drop).toHaveBeenCalledWith([clientId]);
+    expect(removedBlobs).toContain(`local-${clientId}-0`);
+    expect(removedBlobs).not.toContain(`local-${next}-0`);
+    drop.mockRestore();
   });
 
   it("from a page are unknown to it when nothing confirmed them, and go on by themselves", async () => {

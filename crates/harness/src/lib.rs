@@ -14,6 +14,7 @@ mod harness;
 pub mod hooks;
 pub mod install;
 pub mod listing;
+pub mod live;
 pub mod native;
 mod plugin;
 pub mod probe;

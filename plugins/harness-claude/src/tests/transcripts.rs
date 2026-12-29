@@ -2073,6 +2073,14 @@ both! {
         fs::write(own.join(&its[0]), format!("{longer}{{\"type\":\"system\"}}\n")).unwrap();
         place().unwrap();
         assert!(read(&its[0]).len() > longer.len());
+        assert_eq!(read("plans/its-plan.md"), "of here");
+        // Once what it said here speaks of the plan, that is its own, changed there since.
+        let planned = format!("{longer}{{\"type\":\"system\",\"slug\":\"its-plan\"}}\n");
+        fs::write(&transcript, &planned).unwrap();
+        fs::write(own.join(&its[0]), &planned).unwrap();
+        fs::write(own.join("plans/its-plan.md"), "changed there").unwrap();
+        place().unwrap();
+        assert_eq!(read("plans/its-plan.md"), "changed there");
         assert_eq!(read("projects/-here/memory/MEMORY.md"), "remembered here");
         assert!(!fs::read_dir(transcript.parent().unwrap()).unwrap().flatten()
             .any(|file| file.file_name().to_string_lossy().ends_with(".moving")));
@@ -2470,4 +2478,33 @@ fn what_is_shown_live_names_its_row_in_the_log() {
         .collect();
     assert_eq!(shown, rows);
     assert_eq!(rows.len(), 6);
+}
+
+/// Only of a Claude without a terminal: any other's rows keep the ids the log has them by.
+#[test]
+fn a_joined_message_goes_by_the_id_it_was_given_under() {
+    let mut row = json!({"type": "attachment", "uuid": "own", "entrypoint": "sdk-cli",
+        "isSidechain": false, "sessionId": "s",
+        "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "hi", "source_uuid": "given"}});
+    // Its keeper alone gives it prompts, so the log ties one whose id nobody says any more.
+    let mut first = json!({"type": "user", "uuid": "own", "entrypoint": "sdk-cli",
+        "isSidechain": false, "sessionId": "s",
+        "message": {"role": "user", "content": "hi"}});
+    assert_eq!(crate::Claude.record_id(&row), Some("given"));
+    assert!(crate::Claude.is_given(&row) && crate::Claude.is_given(&first));
+    let mut told = first.clone();
+    told["origin"] = json!({"kind": "task-notification"});
+    assert!(!crate::Claude.is_given(&told));
+    for own in [
+        "<command-name>/model</command-name>",
+        "[Request interrupted by user]",
+    ] {
+        told = first.clone();
+        told["message"]["content"] = json!(own);
+        assert!(!crate::Claude.is_given(&told), "{own}");
+    }
+    row["entrypoint"] = json!("cli");
+    first["entrypoint"] = json!("cli");
+    assert_eq!(crate::Claude.record_id(&row), Some("own"));
+    assert!(!crate::Claude.is_given(&row) && !crate::Claude.is_given(&first));
 }

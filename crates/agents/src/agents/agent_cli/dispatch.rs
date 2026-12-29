@@ -346,6 +346,8 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
                 provider,
                 project,
                 placement,
+                headless,
+                regular,
                 place,
                 terminal,
                 name,
@@ -367,6 +369,13 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
             } = *args
             else {
                 unreachable!()
+            };
+            let placement = if headless {
+                Some("headless".to_owned())
+            } else if regular {
+                Some("tmux".to_owned())
+            } else {
+                placement
             };
             let in_team = in_team
                 .map(|manager| conversation(client, &manager))
@@ -645,9 +654,15 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
             id: resolve_id(client, &agent, Scope::Live)?,
             guard_state,
         })?,
-        Command::Restart { agent, force } => typed(RestartAgent {
+        Command::Restart {
+            agent,
+            force,
+            headless,
+            regular,
+        } => typed(RestartAgent {
             id: resolve_id(client, &agent, Scope::Live)?,
             force,
+            headless: (headless || regular).then_some(headless),
         })?,
         Command::Info { agent } => typed(AgentInfo(Conversation {
             id: Some(resolve_id(client, &agent, Scope::Conversation)?),

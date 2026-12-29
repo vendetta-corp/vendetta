@@ -45,7 +45,7 @@ impl Find {
         } else {
             messages
                 .iter()
-                .filter(|m| m.text.to_lowercase().contains(&words))
+                .filter(|m| !m.writing && m.text.to_lowercase().contains(&words))
                 .map(|m| m.id.clone())
                 .collect()
         };

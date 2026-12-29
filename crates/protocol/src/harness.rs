@@ -241,6 +241,9 @@ pub enum Capability {
     /// One whose state stays unknown, though its bridge had reported, is restarted once nothing
     /// is open: its records name its background work, and its prompt is read off the screen.
     RestartsUnknown,
+    /// It also runs without a terminal: its plugin's program keeps such an agent
+    /// (`vendetta-harness-ID keep -- COMMAND`), which `placement: "headless"` starts.
+    Headless,
     /// One this build does not know.
     #[serde(other)]
     Other,

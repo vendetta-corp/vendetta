@@ -1,5 +1,5 @@
 //! A new agent's start as both apps show it in its chat: the words, the
-//! spinner, Retry, and whether the composer queues (`Topic::start`).
+//! spinner, and Retry (`Topic::start`).
 use serde::Serialize;
 use vendetta_app_wire::{RunKind, Start, StartPhase, WorkerAddress};
 
@@ -23,8 +23,6 @@ pub struct KitStartView {
     pub spinner: bool,
     /// Offer Retry (`agents retry {topic}`).
     pub retry: bool,
-    /// The composer adds to the chat's queue instead of sending.
-    pub queues: bool,
 }
 
 /// What the job making an agent's place first is doing (`Start::steps`), and
@@ -171,6 +169,5 @@ pub fn start_view(start: &Start, now_ms: i64) -> KitStartView {
         tone: tone.to_owned(),
         spinner,
         retry: start.phase == StartPhase::Failed && start.retry,
-        queues: true,
     }
 }

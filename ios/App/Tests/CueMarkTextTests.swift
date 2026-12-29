@@ -8,7 +8,7 @@ import XCTest
 
 @testable import Vendetta
 
-/// The owner's sent cue marks, as their message shows them, live and in a history copy.
+/// The owner's sent cue marks, as their message shows them.
 final class CueMarkTextTests: XCTestCase {
     func messages() throws -> [Message] {
         let file = TestFiles.url("app/media-subtitles.json")
@@ -21,9 +21,9 @@ final class CueMarkTextTests: XCTestCase {
 
     func testCueMarksReadAsWhatTheyDo() throws {
         let all = try messages()
-        let live = try XCTUnwrap(all.first { !$0.isHistory && $0.marks?.count == 5 })
-        let history = try XCTUnwrap(all.first { $0.isHistory && $0.marks?.count == 5 })
-        for message in [live, history] {
+        let sent = all.filter { $0.marks?.count == 5 }
+        XCTAssertEqual(sent.count, 2, "as sent, and as its edit has it")
+        for message in sent {
             let marks = try XCTUnwrap(message.marks)
             let video = try XCTUnwrap(message.marked?.first)
             func role(_ mark: Mark) -> Subtitle.Role? { video.subtitles?.first { $0.id == mark.cue?.track }?.role }

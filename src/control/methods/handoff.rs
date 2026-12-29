@@ -158,7 +158,7 @@ pub(super) fn launched<'a>(
             .any(|key| agent["process_key"] == *key || agent["conversation_key"] == *key)
     });
     keyed.or_else(|| {
-        let (server, pane) = pane?;
+        let (server, pane) = pane.filter(|(_, pane)| !pane.is_empty())?;
         let provider = keys
             .iter()
             .find_map(|key| vendetta_protocol::key_provider(key));

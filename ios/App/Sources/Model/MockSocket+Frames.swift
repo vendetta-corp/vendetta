@@ -883,6 +883,8 @@ extension MockSocket {
                     let item = items.remove(at: index)
                     items.insert(item, at: min(frame["index"].int ?? 0, items.count))
                 }
+            case "again":
+                if let index = items.firstIndex(where: { $0["id"] == frame["id"] }) { items[index]["unconfirmed"] = nil }
             case "clear": items = []
             default: break
             }
@@ -924,6 +926,8 @@ extension MockSocket {
             push(["type": "pong"])
         case "presence":
             Self.presences.append(frame)
+        case "live_text":
+            Self.liveTexts.append(frame)
         case "read":
             Self.reads.append(frame)
             MockLog.shared.read(frame)

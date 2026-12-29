@@ -6,8 +6,7 @@ public enum Effect: Equatable, Sendable {
     case rejected(code: String, message: String)
     /// `warning`: the press it answers did nothing, or its outcome is unknown.
     case toast(String, warning: Bool = false)
-    /// `reason` is the refusal's code, such as `starting`: the chat's agent is still starting.
-    case sendFailed(clientId: String, message: String, reason: String? = nil)
+    case sendFailed(clientId: String, message: String)
     case sent(clientId: String, id: String)
     case incoming(Message)
     /// A live `message` or `edit` first brought an agent's alert, such as a
@@ -222,11 +221,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// nil until it has.
     public var voiceMaxSeconds: Int?
     public var device: String?
-    /// Messages queued per agent chat for after the agent's turn, as the server holds them.
+    /// Messages queued per agent chat for after the agent's turn, as the log of its computer has them.
     public internal(set) var queues: [String: MessageQueue] = [:]
-    /// Queued messages a server restart dropped before they were sent, kept so
-    /// the owner can choose to queue them again.
-    public internal(set) var droppedQueues: [String: [MessageQueue.Item]] = [:]
     /// The owner's messages no server confirmed whose chat this one doesn't list, oldest first: no chat shows them.
     public internal(set) var unplaced: [Unplaced] = []
     /// Each chat's Progress, by topic, while its agent has a plan.
@@ -254,7 +250,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             && a.narrationRewrite == b.narrationRewrite && a.transcription == b.transcription
             && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
             && a.progress == b.progress
-            && a.droppedQueues == b.droppedQueues && a.unplaced == b.unplaced && a.projectFiles == b.projectFiles && a.admin == b.admin
+            && a.unplaced == b.unplaced && a.projectFiles == b.projectFiles && a.admin == b.admin
             && a.awaitingCopies == b.awaitingCopies && a.list == b.list && a.pins == b.pins
     }
 
@@ -351,9 +347,16 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// How long ago a message was first written, for its `send`'s `ago_ms`; none for one that goes for the first time.
     public func ago(clientId: String) -> Int64? { engine.engine.ago(clientId: clientId, nowMs: Self.nowMs) }
 
-    /// The owner sends a failed message again, as it first went; it stays failed when too little of it is kept.
+    /// Whether Send again sends a message as a new one: its row says that it may have arrived, so under its own ID
+    /// it runs no more.
+    public func goesAnew(clientId: String) -> Bool { engine.engine.goesAnew(clientId: clientId) }
+
+    /// The owner sends a failed message again, as it first went, as `newId` where it `goesAnew`; it stays failed when
+    /// too little of it is kept.
     @discardableResult
-    public mutating func again(clientId: String) -> Changes { take(own().again(clientId: clientId, nowMs: Self.nowMs)) }
+    public mutating func again(clientId: String, as newId: String) -> Changes {
+        take(own().again(clientId: clientId, newId: newId, nowMs: Self.nowMs))
+    }
 
     private static var nowMs: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
@@ -436,12 +439,6 @@ public struct ChatState: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func discard(clientId: String) -> Changes {
         take(own().discard(clientId: clientId))
-    }
-
-    /// Forgets the queued messages a server restart dropped from a chat, and returns them.
-    public mutating func forgetDropped(_ topic: String) -> (items: [MessageQueue.Item], changes: Changes) {
-        let items = droppedQueues[topic] ?? []
-        return (items, take(own().forgetDropped(topic: topic)))
     }
 
     /// Asks for the chat's messages before the oldest held, as the owner
@@ -723,17 +720,10 @@ public struct MessageQueue: Codable, Equatable, Sendable {
 
     public var topic: String
     public var items: [Item]
-    /// The item handed to the agent whose turn is still going.
+    /// The message being handed to the agent, which `items` no longer has.
     public var sending: String?
-    /// A refused message stopped the queue until the owner resumes it.
+    /// It waits until the owner resumes it.
     public var paused: Bool
-
-    init(wire: WireQueue) {
-        topic = wire.topic
-        items = wire.items.map { Item(id: $0.id, text: $0.text) }
-        sending = wire.sending
-        paused = wire.paused
-    }
 }
 
 extension ChatState {

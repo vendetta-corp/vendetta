@@ -11,6 +11,7 @@
 //! What a person shares is held like a computer's, but only while the app runs: [`LogBook::saved`]
 //! leaves it out, and it goes once they share it no more.
 
+use crate::chat::Written;
 use crate::live_log::{self, Composed, Memory, Source};
 use crate::models::Message;
 use serde::{Deserialize, Serialize};
@@ -1342,14 +1343,11 @@ impl LogBook {
         rows
     }
 
-    /// Whether any chat of a computer has the row of what an app sent as `request`.
-    pub(crate) fn has_sent(&self, worker: &str, request: &str) -> bool {
-        let held = self.computers.get(worker).map(|it| &it.held);
-        let mut rows = held.into_iter().flat_map(|held| held.values());
-        rows.any(|held| {
-            let mut rows = held.shown().values();
-            rows.any(|row| row.request.as_deref() == Some(request))
-        })
+    /// The row of what an app sent as `request`, in any chat of a computer.
+    pub(crate) fn sent(&self, worker: &str, request: &str) -> Option<&LogRow> {
+        let held = self.computers.get(worker)?.held.values();
+        let mut rows = held.flat_map(|held| held.shown().values());
+        rows.find(|row| row.request.as_deref() == Some(request))
     }
 
     /// Another one each time the rows of any chat change.
@@ -1422,13 +1420,13 @@ impl LogBook {
     }
 
     /// Draws an app's chat `topic`, which the log has as `log`: its rows, and of its `live` messages
-    /// what is no row yet; with them, up to which `Topic::unnamed` holds. `drawn` is what this made of
-    /// the chat the last time.
+    /// what is no row yet; with them, up to which `Topic::unnamed` holds, and what its agent writes
+    /// now. `drawn` is what this made of the chat the last time.
     pub fn live(
         &mut self,
         log: &ChatInLog,
         topic: &str,
-        (live, unnamed): (&[Message], u64),
+        (live, unnamed, written): (&[Message], u64, &[Written]),
         running: bool,
         now_ms: i64,
         drawn: &mut Composed,
@@ -1452,6 +1450,7 @@ impl LogBook {
                 answered: computer.is_some_and(|computer| computer.answered),
                 live,
                 unnamed,
+                written,
                 running,
                 now_ms,
             },

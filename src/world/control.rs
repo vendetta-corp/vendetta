@@ -318,7 +318,8 @@ fn an_agent_that_ignores_stop_reads_stopping_until_force_stop_ends_it_once() {
     assert!(!agent.alive_as_started());
     assert_eq!(
         ended(&listed),
-        json!({"gone": true, "project_removed": false, "ended": "stopped"})
+        json!({"gone": true, "project_removed": false, "ended": "stopped",
+               "conversation_key": listed["conversation_key"]})
     );
     assert_eq!(
         world.call("kill_agent", json!({"id": id})).unwrap()["killed"],

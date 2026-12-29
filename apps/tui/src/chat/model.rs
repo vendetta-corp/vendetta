@@ -77,6 +77,8 @@ pub(crate) enum Pending {
     ForceStop(String),
     Interrupt(String),
     Queue(String),
+    /// A message for after the turn, with its words: refused, they go back to the message box.
+    AfterTurn(String, String),
     /// A shared chat's other people, for the @ menu.
     People(String),
     /// A note to a shared chat's people.
@@ -194,6 +196,8 @@ pub(crate) struct Model {
     pub outbox: Vec<Value>,
     /// What the owner should read: words, and whether they warn.
     pub toast: Option<(String, bool)>,
+    /// By topic, the words of messages for after the turn that were refused: the message box has them again.
+    pub(super) returned: Vec<(String, String)>,
     /// An agent whose chat to open once the app lists it: a new one.
     pub wanted: Option<(super::KeyNames, std::time::Instant)>,
     /// The open chat was opened and not seen since.
@@ -269,6 +273,7 @@ impl Model {
             tasks_asked: false,
             outbox: Vec::new(),
             toast: None,
+            returned: Vec::new(),
             wanted: None,
             opened: false,
             deleted: Vec::new(),
@@ -434,7 +439,7 @@ impl Model {
         };
         if (link == Link::Online) != self.online() {
             changed.log = self.log_link(link == Link::Online);
-            changed.merge(self.live_link());
+            changed.merge(self.live_link(link == Link::Online));
         }
         if link != Link::Online && self.link == Link::Online {
             // Sends the old connection carried hear nothing more: each goes again on the next.
@@ -541,6 +546,18 @@ impl Model {
     }
 
     fn frame(&mut self, frame: &Value) -> Changed {
+        if frame["type"] == "reply_text" {
+            self.chat.apply(frame);
+            let changes = self.chat.take_changes();
+            let open = self
+                .open
+                .as_deref()
+                .is_some_and(|open| changes.messages.contains_key(open));
+            return Changed {
+                open,
+                ..Changed::default()
+            };
+        }
         // The plugins' contributions and their actions' replies are the
         // app's, not the chat engine's.
         if matches!(frame["type"].as_str(), Some("ui" | "ui_action_result")) {
@@ -634,8 +651,7 @@ impl Model {
         let open_changed = open.is_some_and(|open| {
             changes.topics.contains(open) || changes.messages.contains_key(open)
         }) || changes.queues
-            || changes.progress
-            || changes.dropped;
+            || changes.progress;
         Changed {
             // Titles, states, unread counts, and activity all show in the list.
             list: !changes.topics.is_empty() || changes.groups || !changes.messages.is_empty(),
@@ -652,23 +668,10 @@ impl Model {
         match effect {
             // Kept until it is seen to have arrived ([`Self::let_go_arrived`]).
             Effect::Sent { .. } => {}
-            Effect::SendFailed {
-                client_id,
-                message,
-                reason,
-            } => {
+            Effect::SendFailed { client_id, message } => {
                 if self.chat.find_send(&client_id).is_none() {
                     // Forgotten with its chat, and said then with its words.
                     return Changed::default();
-                }
-                // A new agent still starting takes it in its queue, as the apps do.
-                if reason.as_deref() == Some("starting")
-                    && let Some(local) = self.chat.find_local(&client_id).cloned()
-                    && let Some(topic) = local.topic.clone()
-                {
-                    self.chat.discard(&client_id);
-                    self.queue(&topic, &local.text);
-                    return self.changes();
                 }
                 self.toast = Some((message, true));
             }
@@ -743,7 +746,7 @@ impl Model {
         };
         let outcome = if !ok {
             Err((message, uncertain, reason))
-        } else if matches!(pending.kind, Pending::Queue(_)) {
+        } else if matches!(pending.kind, Pending::Queue(_) | Pending::AfterTurn(..)) {
             // A queue change answers whole.
             if value["ok"] == false {
                 Err((failure(&value), false, None))
@@ -885,7 +888,12 @@ impl Model {
                     self.toast = Some(("Stopping".into(), false));
                 }
             }
-            (Pending::Rename(_) | Pending::Interrupt(_) | Pending::Queue(_), Ok(_)) => {}
+            (Pending::Rename(_) | Pending::Interrupt(_) | Pending::Queue(_), Ok(_))
+            | (Pending::AfterTurn(..), Ok(_)) => {}
+            (Pending::AfterTurn(topic, text), Err((message, _))) => {
+                self.toast = Some((message, true));
+                self.returned.push((topic.clone(), text.clone()));
+            }
             (Pending::People(topic), Ok(value)) => {
                 let people = value["people"]
                     .as_array()
@@ -1040,7 +1048,7 @@ impl Model {
         );
     }
 
-    /// Adds a message to the chat's queue, for after the agent's turn.
+    #[cfg(test)]
     pub(crate) fn queue(&mut self, topic: &str, text: &str) {
         self.queue_naming(topic, text, &[]);
     }
@@ -1067,7 +1075,8 @@ impl Model {
         }));
     }
 
-    /// Queues a message that names agents or tasks with @.
+    /// Adds a message to the chat's queue, for after the agent's turn; `mentions` are the agents and
+    /// tasks it names with @.
     pub(crate) fn queue_naming(&mut self, topic: &str, text: &str, mentions: &[(&str, String)]) {
         let text = text.trim();
         if text.is_empty() {
@@ -1077,7 +1086,8 @@ impl Model {
         if !mentions.is_empty() {
             frame["mentions"] = mention_refs(mentions);
         }
-        self.request(Pending::Queue(topic.to_owned()), frame, false);
+        let kind = Pending::AfterTurn(topic.to_owned(), text.to_owned());
+        self.request(kind, frame, true);
     }
 
     /// Asks once a connection for the open tasks the @ menu offers.
@@ -1096,16 +1106,6 @@ impl Model {
             frame.extend(fields.clone());
         }
         self.request(Pending::Queue(topic.to_owned()), frame, false);
-    }
-
-    /// Queues again what a restart dropped from a chat's queue, or lets it go.
-    pub(crate) fn restore_dropped(&mut self, topic: &str, again: bool) {
-        let items = self.chat.forget_dropped(topic);
-        if again {
-            for item in items {
-                self.queue(topic, &item.text);
-            }
-        }
     }
 
     /// A button on a message: a card's choice, Send now (`n:now`), or Cancel (`n:cancel`).

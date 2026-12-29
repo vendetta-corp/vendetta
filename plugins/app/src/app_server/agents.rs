@@ -930,7 +930,7 @@ fn live_agent(
 }
 
 /// The one listed agent of `conversation`, with its handle.
-fn listed_agent(
+pub(super) fn listed_agent(
     client: &vendetta_protocol_rt::Client,
     conversation: &str,
     undone: &str,

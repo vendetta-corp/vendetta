@@ -197,6 +197,8 @@ pub(crate) fn noted_of(
 ) -> Option<(LogLineKind, &'static str, String)> {
     let name = row.name.clone().unwrap_or_default();
     Some(match row.kind.as_str() {
+        // Nobody deleted it: it left the queue, or became the row its harness wrote.
+        "message" if row.erased && row.state.as_deref() == Some("cancelled") => return None,
         _ if row.erased => (LogLineKind::Note, DELETED, String::new()),
         "question" => (LogLineKind::Question, "Question", name),
         "approval" => (LogLineKind::Approval, "Approval", name),
@@ -350,6 +352,10 @@ mod tests {
             row(7, "notice", "interrupted"),
             said(8, 1000, wire::Sender::Agent),
             row(9, "question", "Which port?"),
+            LogRow {
+                state: Some("cancelled".into()),
+                ..deleted(12)
+            },
             deleted(10),
             deleted(11),
         ];

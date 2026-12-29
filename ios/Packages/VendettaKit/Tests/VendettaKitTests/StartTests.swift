@@ -68,7 +68,6 @@ final class StartTests: XCTestCase {
             XCTAssertEqual(view.tone.rawValue, expected["tone"].string)
             XCTAssertEqual(view.spinner, expected["spinner"].bool)
             XCTAssertEqual(view.retry, expected["retry"].bool)
-            XCTAssertEqual(view.queues, expected["queues"].bool)
             XCTAssertEqual(view.failed, expected["phase"].string == "failed")
         }
         XCTAssertNil(Topic(id: "t", title: "Ready", state: .idle).startView())

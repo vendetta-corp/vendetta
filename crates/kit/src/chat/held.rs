@@ -1,13 +1,18 @@
 //! The owner's messages until they are seen to have arrived: each stays with its `send`, waits while
 //! the server is away, however long, and goes at each connection under the same ID, which runs once,
 //! in its chat, in the order written.
-use super::{Chat, state::sort_key};
+use super::{
+    Chat,
+    state::{UNKNOWN, sort_key},
+};
 use crate::models::{Delivery, Message, Sender};
 use serde_json::{Value, json};
 use vendetta_app_wire as wire;
 
 /// What a message waits for while its server, or its chat's computer, can't be reached.
 pub const AWAY: &str = "Its chat can't be reached. It goes by itself once it can.";
+/// What one waits for in a chat whose agent has not started yet.
+pub const STARTING: &str = "Its agent is still starting. It goes by itself once that is ready.";
 /// What one waits for whose earlier ones go first.
 pub const BEHIND: &str = "It goes after the ones before it.";
 
@@ -92,6 +97,29 @@ impl Message {
         written
     }
 
+    /// It is a new message, `new_id`, its files' local names with it: its row, if it had one, is the
+    /// old one's.
+    pub(super) fn rename(&mut self, client_id: &str, new_id: &str) {
+        self.log_chat = None;
+        self.sources.clear();
+        self.said_ms.clear();
+        self.id = format!("local-{new_id}");
+        self.client_id = Some(new_id.to_owned());
+        let old = format!("local-{client_id}-");
+        for blob in &mut self.blobs {
+            if let Some(rest) = blob.id.strip_prefix(&old) {
+                blob.id = format!("local-{new_id}-{rest}");
+            }
+        }
+        (self.first_ms, self.device, self.unheard) = (None, None, 0);
+        if let Some(mut frame) =
+            (self.unsent.as_deref()).and_then(|frame| serde_json::from_str::<Value>(frame).ok())
+        {
+            frame["client_id"] = json!(new_id);
+            self.unsent = Some(frame.to_string());
+        }
+    }
+
     /// It goes no more by itself, for `why`.
     pub(super) fn fail(&mut self, why: &str) {
         self.due = false;
@@ -171,9 +199,18 @@ impl Chat {
         }
     }
 
+    /// Whether Send again sends a message as a new one: its row says that it may have arrived, so
+    /// under its own ID it runs no more.
+    pub fn goes_anew(&self, client_id: &str) -> bool {
+        self.find_local(client_id).is_some_and(|m| {
+            m.delivery == Some(Delivery::Failed) && m.went_to.iter().any(|to| to == UNKNOWN)
+        })
+    }
+
     /// The owner sends a failed message again, as it first went: it goes after what the chat has by
-    /// now. False for one of which too little is kept.
-    pub fn again(&mut self, client_id: &str, now_ms: i64) -> bool {
+    /// now, as `new_id` where it [goes anew](Self::goes_anew). False for one of which too little is kept.
+    pub fn again(&mut self, client_id: &str, new_id: &str, now_ms: i64) -> bool {
+        let is_new = self.goes_anew(client_id);
         let failed = |m: &&Message| m.delivery == Some(Delivery::Failed);
         let Some(message) = self.find_local(client_id).filter(failed) else {
             return false;
@@ -202,6 +239,10 @@ impl Chat {
             m.delivery = Some(Delivery::Sending);
             (m.error, m.refusal) = (None, None);
             (m.due, m.unheard, m.ts) = (true, 0, now_ms);
+            if is_new {
+                m.rename(client_id, new_id);
+                m.went_to.clear();
+            }
         });
         if let Some(list) = self.state.messages.get_mut(&k) {
             list.sort_by_key(sort_key);
@@ -223,11 +264,33 @@ impl Chat {
         true
     }
 
-    /// Whether a message waits its turn behind an earlier one of its chat that waits; it then shows so.
+    /// Whether a chat's agent is still starting, so that no message can go there.
+    fn is_starting(&self, topic: Option<&str>) -> bool {
+        let topic = topic.and_then(|topic| self.state.topics.get(topic));
+        topic.is_some_and(|topic| topic.start.is_some())
+    }
+
+    /// The server refused it as its chat's agent is still starting: it waits, as if never written.
+    pub(super) fn hold_for_start(&mut self, client_id: &str) -> bool {
+        let sent = self.find_send(client_id).filter(|m| m.keeps());
+        let waits = sent.is_some_and(|m| self.is_starting(m.topic.as_deref()));
+        if waits {
+            self.lost(&[json!({"client_id": client_id})]);
+            self.update_local(client_id, |m| m.wait(STARTING));
+        }
+        waits
+    }
+
+    /// Whether a message waits for its chat's agent to start, or its turn behind an earlier one of
+    /// its chat that waits; it then shows so.
     pub fn hold_behind(&mut self, client_id: &str) -> bool {
         let Some(message) = self.find_local(client_id).filter(|m| m.is_unsent()) else {
             return false;
         };
+        if self.is_starting(message.topic.as_deref()) {
+            self.update_local(client_id, |m| m.wait(STARTING));
+            return true;
+        }
         let list = self.list(&super::key(message.topic.as_deref()));
         let before = list.iter().take_while(|m| m.id != message.id);
         let behind = before.into_iter().any(Message::goes);
@@ -251,7 +314,7 @@ impl Chat {
     /// the server doesn't list waits on, and shows in [`Self::unplaced`].
     pub fn held(&self) -> Vec<Held> {
         let mut waiting: Vec<&Message> = (self.state.messages.values().flatten())
-            .filter(|m| m.goes())
+            .filter(|m| m.goes() && !self.is_starting(m.topic.as_deref()))
             .collect();
         waiting.sort_by_key(|m| sort_key(m));
         let held = waiting.into_iter().filter_map(|m| {

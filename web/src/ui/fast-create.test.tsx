@@ -1,6 +1,6 @@
 // A new agent's chat opens as soon as Create replies, and shows its start until the agent
 // is ready, played by the mock from fixtures/kit/fast_create.json: each phase, Retry, the
-// composer queuing meanwhile, leaving and coming back, and Delete while it starts.
+// composer keeping what is written meanwhile, leaving and coming back, and Delete while it starts.
 import { describe, expect, test } from "vitest";
 import { type Opened, newAgent, agentsSent, all, mock, newChatScreen, openAbout, openApp, poll, screen, sentFrames, startNewChat, waitFor, within } from "../test/app";
 
@@ -103,32 +103,27 @@ for (const size of [
   });
 }
 
-test("the composer queues while the agent starts, and the queue goes after its first turn", async () => {
+test("what is written while the agent starts waits here, and goes once it is ready", async () => {
   const sends = sentFrames(["send"]);
   const { user } = await openApp();
   await script({ scenario: "ready", step: 300, hold: "waiting" });
   await create(user);
   await phase("waiting");
   const chat = () => within(chatEl());
-  const field = await chat().findByRole("textbox", { name: "Queue a message" });
-  // No Send while it starts: Queue, which Enter presses too.
-  await user.click(field);
+  await user.click(await chat().findByRole("textbox", { name: "Message" }));
   await user.paste("Then run the linter");
-  expect(chat().queryByRole("button", { name: "Send" })).toBeNull();
-  expect(chat().queryByRole("button", { name: "Attach" })).toBeNull();
-  expect(chat().getByRole("button", { name: "Queue" })).toBeEnabled();
   await user.keyboard("{Enter}");
   const queued = () => within(chat().getByRole("list", { name: "Queued messages" })).getAllByRole("listitem").map((el) => el.querySelector(".queued__text")?.textContent);
   await waitFor(() => expect(queued()).toEqual(["Then run the linter"]));
   await user.paste("And the formatter");
-  await user.click(chat().getByRole("button", { name: "Queue" }));
+  await user.click(chat().getByRole("button", { name: "Send" }));
   // The newest shows, and the strip counts and opens them all.
   await user.click(await chat().findByRole("button", { name: /: 2 queued$/ }));
   await waitFor(() => expect(queued()).toEqual(["Then run the linter", "And the formatter"]));
-  // Nothing was sent: the queue holds both, and goes on once the agent's first turn is done.
+  // Nothing was sent: this browser holds both.
   expect([...sends]).toEqual([]);
   await script({ step: 300, go: 1 });
-  await waitFor(() => expect(all(".bubble--owner", chatEl()).some((el) => el.textContent?.includes("Then run the linter"))).toBe(true), { timeout: 15_000 });
+  await waitFor(() => expect([...sends].map((frame) => frame.text)).toEqual(["Then run the linter", "And the formatter"]), { timeout: 15_000 });
 });
 
 const startingRow = (scope: ParentNode = document) => all(".row", scope).find((el) => /New claude/i.test(el.textContent ?? ""));

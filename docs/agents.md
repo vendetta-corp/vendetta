@@ -53,8 +53,9 @@ vendetta agent options   # each provider's models, efforts, and logins, the plac
 A `--prompt` is sent once the agent takes input; `create` waits for that up to 30
 seconds and holds the prompt meanwhile. In the apps, the first message waits in the new
 chat the same way. `--place` picks where it runs, `--ephemeral` makes it
-[ephemeral](#ephemeral-chats), and `--placement terminal` opens it in a new terminal
-window.
+[ephemeral](#ephemeral-chats), `--headless` starts it headless (without a terminal, for
+harnesses that support it), `--regular` starts it regular (in a terminal, overriding any
+headless default), and `--placement terminal` opens it in a new terminal window.
 
 Claude Code agents Vendetta launches skip the workspace trust prompt for their git root,
 or their folder outside a repository; Vendetta records Claude's own
@@ -73,6 +74,7 @@ default = "claude"   # preselected for new agents; unset: the first launchable h
 
 [harnesses.claude]
 args = []
+# headless = true               # start new agents headless (without a terminal) by default
 # command = ["claude1"]         # the program this host runs; unset: claude on PATH
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 # env = { NAME = "value" }      # only for the launched process
@@ -217,6 +219,33 @@ A relative path or `~` counts where you type it, also for a chat on another comp
 The whole conversation goes on there, in the same transcript, and so does every later resume:
 yours, a message to it, a schedule, or the one after an idle stop. Only you can do this, not an
 agent, and not for one a `vendetta.toml` declares, which runs where that file says.
+
+## On another computer
+
+A Claude Code conversation can go on at another of your computers on the same
+[coordinator](coordinator.md). Close its agent, then:
+
+```sh
+vendetta agent move KEY studio    # the computer's name
+vendetta agent move KEY           # how it stands
+```
+
+It goes on from the coordinator's copy, so the computer it leaves may be off; what the copy
+lacks is said first. There it runs in the folder it had before, else its project's checkout,
+cloned if there is none, else a new folder in Chats. The agent starts and is told where it is.
+
+- Its name, team, mute, pin, schedules, model and effort go along. Other launch options stay,
+  and its agent is told so.
+- Links and keys of before open it at the new place, and lists show it there alone.
+- A message sent while it moves waits, and is given at the new place. What is queued
+  with "After this turn" goes along in its order, paused if it was; a "Not confirmed" one
+  stays. A schedule of it due meanwhile waits too.
+- Work that was not pushed stays where it is.
+- Moving it to the computer it is leaving gives the move up.
+- Deleting it deletes what is left of it at the other computers too, once they are on.
+
+An agent may move only members of its own team, and none you keep. The Master, and an agent a
+`vendetta.toml` declares, stay where they are.
 
 ## Usage limits
 

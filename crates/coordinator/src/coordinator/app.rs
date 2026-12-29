@@ -35,6 +35,7 @@ use vendetta_protocol::{
     relayed_key,
     rpc::{
         coordinator::{FleetCall, valid_worker_id},
+        homes::redirect,
         hosts::PROVISIONED_HOST,
     },
     worker_identity, worker_key,
@@ -352,8 +353,9 @@ fn welcome(coordinator: &Coordinator, method: &str, params: &Value) -> Result<Va
 
 impl App {
     /// Request `id`'s answer, or `None` when the rest's worker answers it.
-    fn answer(&mut self, id: u64, method: &str, params: Value) -> Result<Option<Value>> {
+    fn answer(&mut self, id: u64, method: &str, mut params: Value) -> Result<Option<Value>> {
         let coordinator = self.coordinator.clone();
+        redirect(&mut params, |key| coordinator.homes.present(key));
         if let Some(answer) = plugins::answered(&coordinator, &self.plugin, method, &params) {
             return answer.map(Some);
         }
@@ -421,7 +423,8 @@ impl App {
         let coordinator = self.coordinator.clone();
         let ask = |call: Direct| ask(&coordinator, &self.plugin, call);
         let handle = params["id"].as_str().unwrap_or_default();
-        if let Some(named) = self.handles.get(handle).cloned() {
+        if let Some(mut named) = self.handles.get(handle).cloned() {
+            named.key = coordinator.homes.present(&named.key).unwrap_or(named.key);
             let mut answer = ask(Direct::of(named, method, params)?)?;
             restore_id(&mut answer, json!(handle));
             return Ok(Some(answer));
@@ -453,7 +456,7 @@ impl App {
                 };
                 return ask(Direct::to(&worker, method, params)).map(Some);
             }
-            "cancel_prompt" | "edit_prompt" | "hear_prompt" => {
+            "cancel_prompt" | "edit_prompt" | "hear_prompt" | "queue_prompt" => {
                 let prompt = params["prompt"].as_str().unwrap_or_default();
                 let worker = vendetta_protocol::prompt_worker(prompt);
                 let call = worker.map(|(worker, _)| Direct::to(worker, method, params));
@@ -630,6 +633,7 @@ impl App {
                 }
             }
         }
+        coordinator.homes.arrange(&mut rows);
         self.name(&mut rows, true);
         listing["entries"] = json!(rows);
         sort_history(&mut listing);

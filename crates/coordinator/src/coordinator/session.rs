@@ -172,8 +172,8 @@ impl Session {
         coordinator.router.add(id, name, link.clone());
         super::proxies::linked(coordinator, id);
         coordinator.deletions.linked(id);
-        let knows = peer_protocol >= vendetta_protocol::rpc::coordinator::HOMES_PROTOCOL;
-        if let Err(error) = coordinator.homes.linked(id, knows) {
+        let moves = peer_protocol >= vendetta_protocol::rpc::coordinator::MOVES_PROTOCOL;
+        if let Err(error) = coordinator.homes.linked(id, moves) {
             eprintln!("Coordinator: {name}'s link: {error:#}");
         }
         // Every other worker rereads: this one's agents joined the fleet, and

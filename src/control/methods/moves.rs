@@ -9,7 +9,7 @@ use vendetta_protocol::{
     conversation_identity,
     rpc::homes::{
         AgentMoved, ChatFile, ChatHome, ChatStands, ChatStood, HomeAsked, HomeMove, HomeStands,
-        MoveAgent,
+        MoveAgent, TakeWaiting, WaitingTaken,
     },
     worker_identity,
 };
@@ -42,6 +42,7 @@ pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -
             crate::worker::moves::moves(provider),
             "unsupported: a {provider} chat can't go on on another computer yet"
         );
+        crate::worker::moves::ensure_coordinator_moves()?;
         let workers = crate::worker::coordinator::workers().workers;
         let to = workers
             .into_iter()
@@ -85,6 +86,8 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
     let runs = history::recorded(&agent);
     let kept = kept.contains(&agent) || runs.iter().any(|run| kept.contains(&run.process()));
     let files = vendetta_agents::agents::message_log::files_now(&agent)?;
+    let last = last_run(&agent);
+    let launch = last.map(|run| vendetta_agents::agents::launch::of_ended(&run));
     let files = files.into_iter().map(|file| ChatFile {
         name: file.name,
         size: file.size,
@@ -92,12 +95,33 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
     });
     Ok(serde_json::to_value(ChatStood {
         files: files.collect(),
+        launch: launch.transpose().unwrap_or_else(|error| {
+            eprintln!("What a chat that moves was started with can't be told: {error:#}");
+            None
+        }),
         kept,
         declared: vendetta_agents::agents::bindings::is_declared(&agent, ""),
         master: control.master_conversation(&agent)?,
         // Asked last: one that started meanwhile runs.
         runs: control.runs_now(&agent)?,
     })?)
+}
+
+/// The run of the conversation that this computer recorded last.
+pub(crate) fn last_run(key: &str) -> Option<history::Entry> {
+    let runs = history::recorded(key).into_iter();
+    runs.max_by_key(|run| run.updated_ms)
+}
+
+/// Saves a message that waited where the chat was before, as that computer hands it on.
+pub(super) fn take_waiting(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    ensure!(
+        control.is_coordinator_link() && control.is_linked_owner(),
+        "take_waiting is the coordinator's link's"
+    );
+    let asked: TakeWaiting = serde_json::from_value(arguments)?;
+    conversation::inbox::take_waiting(&asked)?;
+    Ok(serde_json::to_value(WaitingTaken { saved: true })?)
 }
 
 /// Refuses whoever may not delete the chat; whether its manager asks.

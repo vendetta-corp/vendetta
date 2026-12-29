@@ -569,3 +569,31 @@ fn a_turn_that_only_edits_still_splits_into_responses() {
     assert_eq!(message["text"], "");
     assert_eq!(message["responses"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_settled_approval_offers_nothing_for_good_and_takes_no_words() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let card = json!({"text": "Bash asks", "format": "plain",
+        "approval": {"tool": "Bash"},
+        "always": {"says": "every Bash call", "data": "x:1:always"}, "deny_words": true,
+        "reply_markup": {"inline_keyboard": [[{"text": "Allow", "callback_data": "x:1:yes"}]]}});
+    for settles in [true, false] {
+        let id = app
+            .send_tracked(&destination, &rendered(card.clone()))
+            .unwrap();
+        let shown = hub.lock().message_json(&topic, &id).unwrap();
+        assert_eq!(shown["always"]["says"], "every Bash call");
+        assert_eq!(shown["deny_words"], true);
+        if settles {
+            app.settle_approval(&destination, &id, wire::ApprovalDecision::Allowed, None)
+        } else {
+            app.clear_keyboard(&destination, &id)
+        }
+        .unwrap();
+        let shown = hub.lock().message_json(&topic, &id).unwrap();
+        assert!(shown.get("always").is_none_or(Value::is_null), "{shown}");
+        assert_ne!(shown["deny_words"], true, "{shown}");
+    }
+}

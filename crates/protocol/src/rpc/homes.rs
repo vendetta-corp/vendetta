@@ -2,8 +2,10 @@
 //! coordinator keeps it, and tells each worker of those it has, or had.
 
 use super::request;
+use crate::{reach::NAMES, worker_identity, worker_key};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// What a refusal starts with, of a conversation that goes on at another computer.
 pub const CHAT_MOVED: &str = "chat_moved";
@@ -28,15 +30,74 @@ pub struct ChatHome {
     pub state: HomeState,
     /// The workers it lived at before, the last one last.
     pub past: Vec<String>,
+    /// It was deleted where it lived. This is kept until what is left at the others is gone too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
 }
 
 impl ChatHome {
+    /// The worker that has it now: while it moves, still the one it leaves.
+    pub fn place(&self) -> &str {
+        let leaves = (self.state == HomeState::Moving).then(|| self.past.last());
+        leaves.flatten().unwrap_or(&self.home)
+    }
+
+    /// The keys it had at the other computers it lived at.
+    pub fn earlier(&self) -> impl Iterator<Item = String> {
+        let others = self.past.iter().filter(|past| *past != self.place());
+        others.filter_map(|past| worker_key(past, &self.conversation))
+    }
+
+    /// `key`, the conversation's as a computer's (`worker:ID:KEY`), as that of the one that has it
+    /// now; none where it names that one, or a computer this says nothing of.
+    pub fn present(&self, key: &str) -> Option<String> {
+        let (worker, own) = worker_identity(key)?;
+        let place = self.place();
+        let known = self.home == worker || self.past.iter().any(|past| past == worker);
+        (own == self.conversation && known && place != worker)
+            .then(|| worker_key(place, own))
+            .flatten()
+    }
+
     /// Whether worker `id` had it, or is still to have it. Of any other this says nothing.
     pub fn is_not_at(&self, id: &str) -> bool {
         if self.home == id {
             return self.state == HomeState::Moving;
         }
         self.past.iter().any(|past| past == id)
+    }
+}
+
+/// Has the call that gave `params` name each conversation in them as `present` says it is named now.
+pub fn redirect(params: &mut Value, present: impl Fn(&str) -> Option<String>) {
+    let follow = |key: &mut Value| {
+        if let Some(now) = key.as_str().and_then(&present) {
+            *key = Value::String(now);
+        }
+    };
+    for name in NAMES.iter().chain(&["conversation_keys", "managed_by"]) {
+        match params.get_mut(*name) {
+            Some(Value::Array(keys)) => keys.iter_mut().for_each(follow),
+            Some(key) => follow(key),
+            None => {}
+        }
+    }
+}
+
+/// Has a listing's entry name those that the conversation had before too: what was made with one,
+/// as a link, opens it.
+pub fn note_early(entry: &mut Value, keys: impl Iterator<Item = String>) {
+    if let Some(entry) = entry.as_object_mut()
+        && let Some(early) = entry
+            .entry("early_keys")
+            .or_insert_with(|| Value::Array(Vec::new()))
+            .as_array_mut()
+    {
+        for key in keys.map(Value::String) {
+            if !early.contains(&key) {
+                early.push(key);
+            }
+        }
     }
 }
 
@@ -94,6 +155,31 @@ pub struct HomeAbout {
     pub title: Option<String>,
     /// The name of the computer it leaves.
     pub from: String,
+    /// What its owner set for it there; none when that can't be told.
+    pub marks: Option<ChatMarks>,
+    /// What its agent was started with there; none when that computer could not be asked.
+    pub launch: Option<ChatLaunch>,
+}
+
+/// What a computer keeps of a chat for its owner.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMarks {
+    /// The name they gave it.
+    pub name: Option<String>,
+    pub kept: bool,
+    pub ephemeral: bool,
+}
+
+/// What a resume of a chat runs its agent with, beside what its computer gives each.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChatLaunch {
+    /// Its model and effort, as its harness's arguments.
+    pub choice: Vec<String>,
+    /// It has others too, which another computer can't take over.
+    pub others: bool,
+    /// It runs without a terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headless: bool,
 }
 
 /// `home_trouble {conversation, term, why}`: the asking worker can't go on with the move for now, and
@@ -147,6 +233,31 @@ pub struct ChatStood {
     pub master: bool,
     /// Its own files with something in them, without those it shares with its project's others.
     pub files: Vec<ChatFile>,
+    /// What it is started with when it goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<ChatLaunch>,
+}
+
+/// A message that waited for a chat at a computer it no longer lives at, handed on by that one: it is
+/// given here, once, whatever came of the answer.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TakeWaiting {
+    /// The chat's conversation_key.
+    pub agent: String,
+    /// The id it was saved under, and is saved under here.
+    pub request: String,
+    /// As its agent gets it.
+    pub text: String,
+    /// What the worker keeps with a message that waits.
+    pub kept: Value,
+}
+
+request!(TakeWaiting = "take_waiting" => WaitingTaken);
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct WaitingTaken {
+    pub saved: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

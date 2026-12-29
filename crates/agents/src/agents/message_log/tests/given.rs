@@ -676,6 +676,7 @@ fn kept(command: bool) -> inbox::Kept {
         cancelled: false,
         files: Vec::new(),
         recordings: Vec::new(),
+        after_turn: None,
     }
 }
 
@@ -735,6 +736,149 @@ fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
     assert_eq!(messages(&keeper), [read("row", 0, "device-1")]);
     assert_eq!(state("device-1").0, State::Read);
     assert!(inbox::unsettled().unwrap().is_empty());
+}
+
+/// The queue of a chat as its readers get it, where that is all there is: each message's request,
+/// state, and whether it stands.
+fn queue(keeper: &Keeper) -> Vec<(String, String, bool)> {
+    let (chat, queue) = queue_in(keeper);
+    assert!(chat["said"].is_null(), "shown in the chat: {chat}");
+    assert_eq!(chat["queue_only"], true);
+    queue
+}
+
+/// The chat, and its queue.
+fn queue_in(keeper: &Keeper) -> (Value, Vec<(String, String, bool)>) {
+    let log = keeper.log();
+    let source = super::super::reading::Source::Own(&log);
+    let listed = super::super::reading::answer(&source, "chat_log_chats", json!({})).unwrap();
+    let chat = listed["chats"][0].clone();
+    let queue = chat["queue"].as_array().cloned().unwrap_or_default();
+    let shown = |row: Value| {
+        let text = |name: &str| row[name].as_str().unwrap().to_owned();
+        (text("prompt"), text("state"), row["paused"] == true)
+    };
+    (chat, queue.into_iter().map(shown).collect())
+}
+
+#[test]
+fn a_queue_keeps_its_order_over_restarts_and_what_was_being_handed_on_is_not_given_again() {
+    let desk = Desk::new("log-queue");
+    let _entered = desk.instance.enter();
+    let keeper = desk.giving();
+    let (agent, _) = agent(true);
+    let key = session_key(&agent);
+    let queued = inbox::Kept {
+        after_turn: Some(inbox::AfterTurn::default()),
+        ..kept(false)
+    };
+    for request in ["one", "two", "three"] {
+        inbox::accept(&key, request, request, &queued).unwrap();
+    }
+    let find = |request: &str| inbox::find(request).unwrap().unwrap();
+    find("three").move_to(0).unwrap();
+    let row = |request: &str, state: &str, paused| (request.to_owned(), state.to_owned(), paused);
+    let waits = |requests: [&str; 3]| requests.map(|request| row(request, "waiting", false));
+    assert_eq!(queue(&keeper), waits(["three", "one", "two"]));
+    drop(keeper);
+    let keeper = desk.giving();
+    assert_eq!(queue(&keeper), waits(["three", "one", "two"]));
+    // Stopped, none goes.
+    inbox::pause(&key, true).unwrap();
+    assert!(!find("three").hands_on().unwrap());
+    inbox::pause(&key, false).unwrap();
+    assert!(find("three").hands_on().unwrap());
+    assert!(!find("three").hands_on().unwrap(), "handed on once");
+    drop(keeper);
+    let keeper = desk.giving();
+    let after = [
+        row("three", "may_have_arrived", false),
+        row("one", "waiting", true),
+        row("two", "waiting", true),
+    ];
+    assert_eq!(queue(&keeper), after);
+    // Its owner sends it again: one message, in its place, and the queue goes on.
+    find("three").send_again().unwrap();
+    assert_eq!(queue(&keeper), waits(["three-again", "one", "two"]));
+    // Taken, it is gone for good, and known by its request.
+    assert!(find("three-again").leaves_queue().unwrap());
+    assert!(inbox::find("three-again").unwrap().is_none());
+    assert!(inbox::is_over("three-again").unwrap());
+    let left = keeper.log().sent("three-again").unwrap().unwrap();
+    assert_eq!((left.text.as_str(), left.data), ("", None));
+}
+
+#[test]
+fn a_queue_that_stands_goes_on_by_its_owner_alone() {
+    let desk = Desk::new("log-queue-stands");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, _) = agent(true);
+    let key = session_key(&agent);
+    let queued = inbox::Kept {
+        after_turn: Some(inbox::AfterTurn::default()),
+        ..kept(false)
+    };
+    let add = |request: &str| inbox::accept(&key, request, request, &queued).unwrap();
+    let find = |request: &str| inbox::find(request).unwrap().unwrap();
+    let row = |request: &str, state: &str, paused| (request.to_owned(), state.to_owned(), paused);
+    add("lost");
+    assert!(find("lost").hands_on().unwrap());
+    drop(keeper);
+    keeper = desk.giving();
+    // Nobody can say whether that arrived: what comes behind it stands too.
+    for request in ["one", "two", "three"] {
+        add(request);
+    }
+    let lost = row("lost", "may_have_arrived", false);
+    let stands = |requests: [&str; 3]| requests.map(|request| row(request, "waiting", true));
+    let [one, two, three] = stands(["one", "two", "three"]);
+    let all = [lost.clone(), one.clone(), two.clone(), three.clone()];
+    assert_eq!(queue(&keeper), all);
+    // It has no place to be moved to, and moving another starts nothing.
+    assert!(find("lost").move_to(2).is_err());
+    assert_eq!(queue(&keeper), all);
+    find("three").move_to(1).unwrap();
+    assert_eq!(queue(&keeper), [lost, three, one, two]);
+
+    // Sent again it takes its own place, whatever came since, and once: also when that has gone.
+    let lost = find("lost");
+    lost.send_again().unwrap();
+    let goes = |requests: &[&str]| -> Vec<_> {
+        let goes = requests
+            .iter()
+            .map(|request| row(request, "waiting", false));
+        goes.collect()
+    };
+    assert_eq!(queue(&keeper), goes(&["lost-again", "three", "one", "two"]));
+    assert!(find("lost-again").leaves_queue().unwrap());
+    lost.send_again().unwrap();
+    assert_eq!(queue(&keeper), goes(&["three", "one", "two"]));
+
+    // Paused once it was read to be given, it is not.
+    let read = find("three");
+    super::super::noted().given = false;
+    read.pause_queue(true).unwrap();
+    assert!(super::super::noted().given, "the keeper tells of it");
+    assert!(inbox::give(&read, (7, "start"), "first").is_err());
+    assert_eq!(queue(&keeper), stands(["three", "one", "two"]));
+    read.pause_queue(false).unwrap();
+    // Given back at once it waits in the queue as before, with nothing between.
+    let read = find("three");
+    inbox::give(&read, (7, "start"), "first").unwrap();
+    assert_eq!(queue_in(&keeper).1, goes(&["one", "two"]));
+    find("three")
+        .is_queued_again(read.kept.after_turn.as_ref().unwrap())
+        .unwrap();
+    drop(keeper);
+    let keeper = desk.giving();
+    assert_eq!(queue(&keeper), goes(&["three", "one", "two"]));
+    // One on its way has no place among those shown.
+    assert!(find("three").hands_on().unwrap());
+    find("two").move_to(0).unwrap();
+    let mut left = queue(&keeper);
+    assert_eq!(left.remove(0), row("three", "given", false));
+    assert_eq!(left, goes(&["two", "one"]));
 }
 
 #[test]
@@ -1803,4 +1947,123 @@ fn an_update_joins_the_one_that_waits_and_never_one_that_is_being_given() {
     let (four, its) = update("four");
     assert!(inbox::join(&key, &four, &its).unwrap().is_none());
     drop(send);
+}
+
+#[test]
+fn a_chat_whose_agent_ended_in_its_turn_is_told_of_a_message_it_was_not_given() {
+    let desk = Desk::new("log-lost");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, _) = agent(true);
+    let key = session_key(&agent);
+    let lost = |pid| {
+        crate::terminals::headless::tell_lost(&vendetta_harness::native::Kept {
+            provider: key.0.clone(),
+            pid,
+            start: "1".into(),
+            session: key.1.clone(),
+            running: true,
+            unread: Vec::new(),
+            half: false,
+            parts: Value::Null,
+        });
+        let notes = crate::agents::annotations::notes().notes;
+        notes.last().unwrap().text.clone()
+    };
+    let ended = "Claude ended in the middle of its turn.";
+    assert_eq!(lost(11), ended);
+    inbox::accept(&key, "device-1", "words", &kept(false)).unwrap();
+    let waits = "What waited for it goes with your next message.";
+    assert_eq!(lost(12), format!("{ended} {waits}"));
+}
+
+/// A message given to an agent without a terminal, which ended before it read it, as its keeper
+/// noted: the file of that.
+fn left_unread(desk: &Desk, keeper: &mut Keeper) -> PathBuf {
+    let (agent, start) = agent(false);
+    let key = session_key(&agent);
+    let taken = inbox::accept(&key, "left", "words", &kept(false)).unwrap();
+    let id = Sending::kept(taken, false).give(&agent, &start, "");
+    keeper.take_given().unwrap();
+    assert_eq!(state("left").0, State::Given);
+    desk.read(keeper);
+    keeper.targets = desk.targets_of(false);
+    let folder = vendetta_harness::native::keep_directory();
+    fs::create_dir_all(&folder).unwrap();
+    let noted = folder.join("one.json");
+    let left = vendetta_harness::native::Kept {
+        provider: key.0,
+        pid: agent.pid,
+        start,
+        session: key.1,
+        running: true,
+        unread: vec![id.unwrap().unwrap()],
+        half: false,
+        parts: Value::Null,
+    };
+    fs::write(&noted, serde_json::to_vec(&left).unwrap()).unwrap();
+    noted
+}
+
+fn said_of_lost() -> Vec<String> {
+    let notes = crate::agents::annotations::notes().notes.into_iter();
+    notes.map(|note| note.text).collect()
+}
+
+const LOST: &str = "Claude ended in the middle of its turn. What waited for it goes with your next \
+                    message.";
+
+#[test]
+fn a_message_its_agent_left_unread_waits_again_when_the_log_looks_first() {
+    let desk = Desk::new("log-left-looks");
+    desk.instance
+        .set_var("XDG_RUNTIME_DIR", desk.folder.path().join("run"));
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let noted = left_unread(&desk, &mut keeper);
+    let look = |keeper: &mut Keeper| {
+        for _ in 0..3 {
+            desk.read(keeper);
+            keeper.follow_given().unwrap();
+        }
+    };
+    look(&mut keeper);
+    assert_eq!(state("left").0, State::Given, "its keeper's note is there");
+    crate::terminals::headless::tend();
+    assert!(!noted.exists());
+    assert_eq!(said_of_lost(), [LOST]);
+    look(&mut keeper);
+    assert_eq!(state("left").0, State::Given, "said, and not heard yet");
+    keeper.take_given().unwrap();
+    look(&mut keeper);
+    assert_eq!(state("left").0, State::Waiting);
+}
+
+#[test]
+fn a_message_its_agent_left_unread_waits_again_when_the_log_opens_last() {
+    let desk = Desk::new("log-left-opens");
+    desk.instance
+        .set_var("XDG_RUNTIME_DIR", desk.folder.path().join("run"));
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let noted = left_unread(&desk, &mut keeper);
+    // The worker starts again, and lists its agents before its log is open.
+    drop(keeper);
+    given::open(false);
+    inbox::expected();
+    crate::terminals::headless::tend();
+    assert!(noted.exists() && said_of_lost().is_empty());
+    let mut keeper = desk.giving();
+    keeper.targets = desk.targets_of(false);
+    for _ in 0..3 {
+        desk.read(&mut keeper);
+        keeper.follow_given().unwrap();
+    }
+    assert_eq!(state("left").0, State::Given);
+    crate::terminals::headless::tend();
+    assert!(!noted.exists());
+    assert_eq!(said_of_lost(), [LOST]);
+    keeper.take_given().unwrap();
+    keeper.follow_given().unwrap();
+    assert_eq!(state("left").0, State::Waiting);
 }

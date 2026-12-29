@@ -1883,10 +1883,6 @@
         "topic": "t",
         "items": [
           {
-            "id": "q1",
-            "text": "sending"
-          },
-          {
             "id": "q2",
             "text": "later"
           }
@@ -1900,7 +1896,6 @@
             "id": "1",
             "text": "first",
             "waits": "harness",
-            "sending": false,
             "actions": [
               "send_now",
               "remove"
@@ -1910,23 +1905,14 @@
             "id": "3",
             "text": "third",
             "waits": "harness",
-            "sending": false,
             "actions": [
               "send_now"
             ]
           },
           {
-            "id": "q1",
-            "text": "sending",
-            "waits": "queue",
-            "sending": true,
-            "actions": []
-          },
-          {
             "id": "q2",
             "text": "later",
             "waits": "queue",
-            "sending": false,
             "actions": [
               "edit",
               "remove"
@@ -1969,7 +1955,6 @@
             "id": "1",
             "text": "first",
             "waits": "harness",
-            "sending": false,
             "actions": [
               "remove"
             ]
@@ -1978,7 +1963,6 @@
             "id": "q1",
             "text": "stopped",
             "waits": "queue",
-            "sending": false,
             "actions": [
               "edit",
               "remove"
@@ -2011,7 +1995,6 @@
             "id": "1",
             "text": "first",
             "waits": "harness",
-            "sending": false,
             "actions": []
           }
         ],

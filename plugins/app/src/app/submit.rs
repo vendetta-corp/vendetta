@@ -388,13 +388,14 @@ impl Hub {
         Ok(reference)
     }
 
-    /// Record owner input as a message and queue its router updates. Returns
-    /// the owner message ID shown to every device.
+    /// As [`Self::submit_reply`], for a message that replies to no row of the log.
+    #[cfg(test)]
     pub(crate) fn submit(&self, input: OwnerInput) -> Result<String> {
         self.submit_reply(input, None)
     }
 
-    /// As [`Self::submit`], for a reply to a `row` of the message log, which `reply_to` names.
+    /// Records owner input as a message and queues its router updates. Returns the owner message ID
+    /// shown to every device. `row`: the one of the message log that `reply_to` names.
     pub(crate) fn submit_reply(
         &self,
         mut input: OwnerInput,

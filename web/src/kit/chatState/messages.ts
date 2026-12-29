@@ -73,9 +73,12 @@ export const mayRunTwice = (state: ChatState, clientId: string): boolean => engi
 /** How long ago a message was first written, for its `send`'s `ago_ms`; undefined for one that goes for the first time. */
 export const ago = (state: ChatState, clientId: string): number | undefined => engineOf(state).ago(clientId, Date.now());
 
-/** The owner sends a failed message again; it stays failed when too little of it is kept. */
-export function again(state: ChatState, clientId: string): ChatState {
-  return call(state, (e) => e.again(clientId, Date.now()))[0];
+/** Whether Send again sends a message as a new one: its row says that it may have arrived, so under its own ID it runs no more. */
+export const goesAnew = (state: ChatState, clientId: string): boolean => engineOf(state).goesAnew(clientId);
+
+/** The owner sends a failed message again, as `newId` where it `goesAnew`; it stays failed when too little of it is kept. */
+export function again(state: ChatState, clientId: string, newId = clientId): ChatState {
+  return call(state, (e) => e.again(clientId, newId, Date.now()))[0];
 }
 
 /** One of the owner's messages, to keep apart from its chat (`loadSend`). */
@@ -158,11 +161,6 @@ export function asideHeld(state: ChatState, clientId: string): boolean {
 /** A failed message is only ever resent by the owner, never automatically. */
 export function discard(state: ChatState, clientId: string): ChatState {
   return call(state, (e) => e.discard(clientId))[0];
-}
-
-/** Forgets the queued messages a server restart dropped from a chat. */
-export function forgetDropped(state: ChatState, topic: string): ChatState {
-  return call(state, (e) => e.forgetDropped(topic))[0];
 }
 
 export function displayName(state: ChatState, topic?: string): string {

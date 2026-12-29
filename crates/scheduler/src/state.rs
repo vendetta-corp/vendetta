@@ -460,6 +460,11 @@ pub(crate) fn validate_new(agents: &dyn Agents, schedule: &Schedule) -> Result<(
         !schedule.reuse || capabilities.transcripts,
         "Reusing a conversation needs a provider Vendetta resumes exactly and no session ID"
     );
+    ensure!(
+        schedule.headless != Some(true) || capabilities.headless,
+        "{} agents can't run without a terminal",
+        schedule.provider
+    );
     Ok(())
 }
 
@@ -558,6 +563,10 @@ pub fn validate(schedule: &Schedule) -> Result<()> {
     ensure!(
         !schedule.reuse || schedule.session_id.is_none(),
         "Reusing a conversation needs a provider Vendetta resumes exactly and no session ID"
+    );
+    ensure!(
+        schedule.headless.is_none() || schedule.session_id.is_none(),
+        "headless applies only to a schedule that starts a new agent"
     );
     ensure!(
         vendetta_protocol::text_ok(&schedule.prompt, 65536),

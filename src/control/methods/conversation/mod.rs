@@ -6,12 +6,14 @@ pub(in crate::control) mod inbox;
 pub(super) use hearing::unheard;
 mod interaction;
 pub(in crate::control::methods) mod prompts;
+mod queue;
 
 use super::*;
 use vendetta_protocol::rpc::conversation::{
-    AgentHistory, AgentMessage, AgentMessages, AgentPlan, AgentProgress, AgentTodos, AgentTool,
-    FinalText, Plan, PlanSet, PrepareAgentMessages, Prepared, ReadAgentHistory, ReadAgentMessages,
-    ReadAgentProgress, ReadAgentTodos, ReadAgentTool, ReadFinal, SetAgentPlan,
+    AgentHistory, AgentLive, AgentMessage, AgentMessages, AgentPlan, AgentProgress, AgentTodos,
+    AgentTool, FinalText, MAX_LIVE_WAIT_MS, Plan, PlanSet, PrepareAgentMessages, Prepared,
+    ReadAgentHistory, ReadAgentLive, ReadAgentMessages, ReadAgentProgress, ReadAgentTodos,
+    ReadAgentTool, ReadFinal, SetAgentPlan,
 };
 
 #[cfg(test)]
@@ -28,6 +30,7 @@ pub(super) const METHODS: &[Method] = &[
     ("read_page", files::read_page),
     ("page_state", files::page_state),
     ("save_page_state", files::save_page_state),
+    ("read_agent_live", read_agent_live),
     ("read_agent_progress", read_agent_progress),
     ("read_agent_tool", read_agent_tool),
     ("read_agent_todos", read_agent_todos),
@@ -46,6 +49,7 @@ pub(super) const METHODS: &[Method] = &[
     ("cancel_prompt", prompts::cancel_prompt),
     ("edit_prompt", inbox::edit_prompt),
     ("hear_prompt", hearing::hear_prompt),
+    ("queue_prompt", queue::queue_prompt),
     ("notify_reply", prompts::notify_reply),
     ("acknowledge_members", prompts::acknowledge_members),
     ("caller_identity", prompts::caller_identity),
@@ -225,6 +229,25 @@ fn read_agent_tool(control: &mut Control, name: &str, arguments: Value) -> Resul
         Err(_) => None,
     };
     Ok(serde_json::to_value(AgentTool { detail })?)
+}
+
+/// The reply being written. Its text goes from the agent's helper into this answer and nowhere else.
+fn read_agent_live(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: ReadAgentLive = serde_json::from_value(arguments)?;
+    let (_, agent) = control.resolve_recent(&args.id)?;
+    let identity = (control.agents.get(&args.id)).context("Agent identity unavailable")?;
+    let wait = args.wait_ms.unwrap_or_default().min(MAX_LIVE_WAIT_MS);
+    let live = vendetta_agents::agents::interactive::read_live(
+        &agent,
+        &identity.start,
+        args.after,
+        Duration::from_millis(wait),
+    )?;
+    control.still(&args.id)?;
+    Ok(serde_json::to_value(AgentLive {
+        id: args.id,
+        ..live
+    })?)
 }
 
 fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

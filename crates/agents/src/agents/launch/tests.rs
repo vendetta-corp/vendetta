@@ -30,6 +30,7 @@ fn a_restore_requires_matching_persisted_metadata() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
         command: vec![
             "env".into(),
             "--".into(),
@@ -142,6 +143,22 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
 }
 
 #[test]
+fn a_launch_that_started_nothing_leaves_no_claim() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let stub = crate::agents::any_terminal_tests::Stub::new(None);
+    let launched = |command| {
+        let guard = reacquire(dir.path(), "thread");
+        let destination = LaunchDestination::New { name: "project" };
+        place(&stub, "/", destination, &[command], Some(&guard)).unwrap_err()
+    };
+    let refused = launched("refused");
+    assert_eq!(refused.to_string(), "Taken. Nothing was started.");
+    // Free for the next try, which is not answered: that one stays fenced.
+    launched("lost");
+    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+}
+
+#[test]
 fn rejected_launch_does_not_consume_resume() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();
@@ -191,6 +208,7 @@ fn saved_profile_cannot_be_missing_or_substituted() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
         command: vec![
             "env".into(),
             "--".into(),
@@ -232,6 +250,7 @@ fn a_resume_launch_names_its_conversation_for_that_process_alone() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
         command: vec!["/bin/claude".into()],
     };
     let path = dir.path().join(process_launch_name("server", 7, "70"));
@@ -262,6 +281,7 @@ fn a_launch_remembers_the_conversation_or_schedule_that_launched_it() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
         command: vec!["/bin/claude".into()],
     };
     save_launch_value(&path, &saved).unwrap();
@@ -299,6 +319,7 @@ fn saved_launch_rejects_corruption_symlinks_and_conversation_changes() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
         command: vec![std::env::current_exe().unwrap().to_str().unwrap().into()],
     };
     save_launch_value(&path, &saved).unwrap();
@@ -358,6 +379,7 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
         permission_mode: None,
         choice_ms: None,
         compacting_ms: None,
+        headless: false,
     });
     let processes = [
         (100, (1, "fish".into())),
@@ -612,6 +634,7 @@ fn a_resume_takes_the_configured_flags_and_variables_as_they_are_now() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
     };
     let policy = crate::agents::harnesses::LaunchPolicy {
         arguments: strings(&["--skip", "--verbose"]),
@@ -775,4 +798,114 @@ fn only_the_very_process_a_start_began_is_its() {
     assert!(last.is_process(own) && !last.exited());
     // One started by hand beside it.
     assert!(!last.is_process(own + 1));
+}
+
+/// A chat that came from another computer runs with the model it had there, and with nothing else that
+/// one says; what it was started with here before stays.
+#[test]
+fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
+    vendetta_layers_testing::serve();
+    let desk = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("came-with");
+    instance.set_var("XDG_STATE_HOME", desk.path());
+    let program = desk.path().join("fixture");
+    std::fs::write(&program, "#!/bin/sh\n").unwrap();
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&program, runs).unwrap();
+    instance.set_var("PATH", desk.path());
+    let _entered = instance.enter();
+    let entry: crate::agents::history::Entry = serde_json::from_value(serde_json::json!({
+        "boot": "moved", "server": "", "pane": "", "tmux_session": "x", "provider": "fixture",
+        "pid": 1, "process_start": "7", "session_id": "one", "cwd": desk.path(), "state": "idle",
+        "updated_ms": 1, "title": "", "project": "x", "tab": "",
+    }))
+    .unwrap();
+    let said = |choice: &[&str], others| ChatLaunch {
+        choice: strings(choice),
+        others,
+        headless: false,
+    };
+    came_with(&entry, &said(&["--model", "large", "--unsafe"], true)).unwrap();
+    let there = of_ended(&entry).unwrap();
+    assert_eq!(there, said(&["--model", "large"], false));
+
+    let path = process_launch_path("", 1, "7").unwrap();
+    let mut saved = read_private_json::<SavedLaunch>(&path).unwrap().unwrap();
+    saved.own = Some(strings(&["--verbose", "--model", "large"]));
+    save_launch_value(&path, &saved).unwrap();
+    came_with(&entry, &said(&["--model", "small"], false)).unwrap();
+    let saved = read_private_json::<SavedLaunch>(&path).unwrap().unwrap();
+    assert_eq!(saved.own, Some(strings(&["--verbose", "--model", "small"])));
+    assert!(of_ended(&entry).unwrap().others);
+    // Without a terminal there, it starts without one here, and says so when it goes on.
+    assert!(!is_headless(&entry));
+    let without = ChatLaunch {
+        headless: true,
+        ..said(&[], false)
+    };
+    came_with(&entry, &without).unwrap();
+    assert!(is_headless(&entry) && of_ended(&entry).unwrap().headless);
+    assert!(ran_headless("fixture", "one"));
+    set_headless(&entry, false).unwrap();
+    assert!(!is_headless(&entry) && !ran_headless("fixture", "one"));
+}
+
+#[test]
+fn the_newest_start_alone_says_whether_a_chat_has_a_terminal() {
+    vendetta_layers_testing::serve();
+    let desk = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("newest-start");
+    instance.set_var("XDG_STATE_HOME", desk.path());
+    let program = desk.path().join("fixture");
+    std::fs::write(&program, "#!/bin/sh\n").unwrap();
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&program, runs).unwrap();
+    instance.set_var("PATH", desk.path());
+    let _entered = instance.enter();
+    let boot = vendetta_protocol_rt::process::boot_id();
+    let own = std::process::id();
+    let start = crate::agents::discovery::process_start(own);
+    let began = crate::agents::history::started_ms(boot, &start).unwrap();
+    let without = crate::terminals::headless::server();
+    let folder = crate::agents::history::directory();
+    std::fs::create_dir_all(&folder).unwrap();
+    let ran = |server: &str, pid: u32, updated_ms: i64| {
+        let entry = serde_json::json!({
+            "boot": boot, "server": server, "pane": "", "tmux_session": "x", "provider": "fixture",
+            "pid": pid, "process_start": "7", "session_id": "one", "cwd": desk.path(),
+            "state": "idle", "updated_ms": updated_ms, "title": "", "project": "x", "tab": "",
+        });
+        let file = folder.join(format!("observed-{pid}.json"));
+        std::fs::write(file, serde_json::json!([entry]).to_string()).unwrap();
+        serde_json::from_value::<crate::agents::history::Entry>(entry).unwrap()
+    };
+    let headless = || ran_headless("fixture", "one");
+    assert!(!headless(), "it never ran");
+    let first = ran(&without, 1, began - 3000);
+    set_headless(&first, true).unwrap();
+    assert!(headless());
+    // By hand, in a terminal: no launch of it is saved.
+    ran("", 2, began - 2000);
+    assert!(!headless(), "it has a terminal since");
+    let third = ran(&without, 3, began - 1000);
+    assert!(headless());
+    set_headless(&third, false).unwrap();
+    assert!(!headless(), "it was told to change");
+    // Started a moment ago, and in no record yet.
+    let path = resume_store()
+        .unwrap()
+        .join(format!("{}.json", launch_key(&["fixture", "one"])));
+    let receipt = crate::agents::master_start::Receipt {
+        target: String::new(),
+        server: without,
+        pane_pid: own,
+        pane_start: start,
+    };
+    let intent = ResumeIntent {
+        receipt: Some(receipt),
+    };
+    save_launch_value(&path, &intent).unwrap();
+    assert!(headless());
+    ran("", 4, began + 60_000);
+    assert!(!headless(), "that start is older");
 }

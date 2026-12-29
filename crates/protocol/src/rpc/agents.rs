@@ -243,6 +243,10 @@ pub struct Gone {
     /// own, a deletion, and one from before the worker's last start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<EndedBy>,
+    /// The chat it ran, which may run again as another process; none when it
+    /// may have run more than one and which its key named can't be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
 }
 
 /// How a worker ends an agent's process, for what still waits for that agent.
@@ -498,6 +502,10 @@ pub struct RestartAgent {
     pub id: String,
     #[serde(default)]
     pub force: bool,
+    /// Bring it back without a terminal, or with one (`false`), whichever it had: absent, as it
+    /// was. For a harness that can run without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
 }
 
 request!(RestartAgent = "restart_agent" => Restarted);
@@ -719,6 +727,9 @@ pub struct Described {
     /// whatever its state reads meanwhile. What was said stays as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compacting_ms: Option<i64>,
+    /// It runs without a terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headless: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_ms: Option<i64>,
     /// Its worker saves a message sent with a `request` before it gives it.

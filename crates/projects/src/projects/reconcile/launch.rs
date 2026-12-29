@@ -332,8 +332,12 @@ impl Reconciler {
         heartbeat: &vendetta_protocol_rt::Heartbeat,
     ) -> std::result::Result<Started, Failed> {
         let (control, host) = self.control().map_err(Failed::Certain)?;
+        let headless = vendetta_agents::agents::launch::ran_headless(&spec.provider, session);
+        let without = vendetta_agents::terminals::headless::Headless(&host);
+        let terminal: &dyn vendetta_agents::terminals::terminal::Terminal =
+            if headless { &without } else { &*host };
         let receipt = vendetta_agents::agents::launch::declared(
-            &*host,
+            terminal,
             &spec.provider,
             &declared.cwd,
             project,
@@ -350,7 +354,19 @@ impl Reconciler {
         let target = receipt.target.clone();
         let (_, rest) = target.split_once(':').unwrap_or_default();
         let (_, pane) = rest.split_once('.').unwrap_or_default();
-        let receipt = json!({"pane": pane, "server_key": receipt.server_key});
+        let process_key = receipt.process.as_ref().map(|root| {
+            vendetta_protocol::process_key(
+                vendetta_ui_common::process::boot_id(),
+                spec.provider.as_str(),
+                root.pid,
+                &root.start,
+            )
+        });
+        let receipt = json!({
+            "pane": pane,
+            "server_key": receipt.server_key,
+            "process_key": process_key,
+        });
         heartbeat.beat();
         let mut found = await_agent(
             control,
@@ -472,17 +488,25 @@ impl Reconciler {
             .or_else(|| receipt["sandbox"]["pane"].as_str())
             .unwrap_or_default()
             .to_owned();
-        if pane.is_empty() {
+        let process = receipt["process_key"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if pane.is_empty() && process.is_empty() {
             return Err(Failed::Uncertain(anyhow::anyhow!(
-                "The launch on {place} named no pane"
+                "The launch on {place} named no pane or process"
             )));
         }
         let provider = &spec.provider;
         let ours = |agent: &Value| {
             agent["worker"]["name"] == worker.as_str()
-                && (agent["worker"]["pane"] == pane.as_str()
-                    || agent["sandbox"]["pane"] == pane.as_str())
                 && agent["provider"] == provider.as_str()
+                && if !pane.is_empty() {
+                    agent["worker"]["pane"] == pane.as_str()
+                        || agent["sandbox"]["pane"] == pane.as_str()
+                } else {
+                    agent["process_key"] == process.as_str()
+                }
         };
         let found = await_listed(
             control,
@@ -816,6 +840,9 @@ pub(super) fn create_args(
     if let Some(role) = &spec.role {
         args["role"] = json!(role);
     }
+    if let Some(headless) = spec.headless {
+        args["placement"] = json!(if headless { "headless" } else { "tmux" });
+    }
     if spec.manager {
         args["manager"] = json!(true);
         if let Some(brief) = &spec.brief {
@@ -837,17 +864,28 @@ pub(super) fn await_agent(
     heartbeat: &vendetta_protocol_rt::Heartbeat,
 ) -> Result<Found> {
     let pane = receipt["pane"].as_str().unwrap_or_default().to_owned();
+    let process = receipt["process_key"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     let server = receipt["server_key"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    anyhow::ensure!(!pane.is_empty(), "The launch named no pane");
+    anyhow::ensure!(
+        !pane.is_empty() || !process.is_empty(),
+        "The launch named no pane or process"
+    );
     await_listed(
         control,
         &|agent| {
-            agent["pane"] == pane.as_str()
-                && agent["server_key"] == server.as_str()
+            agent["server_key"] == server.as_str()
                 && agent["provider"] == provider
+                && if !pane.is_empty() {
+                    agent["pane"] == pane.as_str()
+                } else {
+                    agent["process_key"] == process.as_str()
+                }
         },
         ready,
         true,

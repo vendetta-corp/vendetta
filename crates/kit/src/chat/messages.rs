@@ -3,13 +3,11 @@
 use super::Chat;
 use super::state::{
     Changes, FORMAT, MAX_MESSAGES, PAIRED, PLACED, State, UNCONFIRMED, Unplaced, delivery, key,
-    later, reason, sent, sort_key,
+    later, reason, sort_key,
 };
 use crate::models::{AgentState, Delivery, Message, Sender, Topic};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
-use vendetta_app_wire as wire;
-use vendetta_app_wire::copies::{Copies, EARLY_MS, Shown, pair};
+use std::collections::HashMap;
 
 /// Whether a message adds to a chat's unread count; a muted chat's own replies
 /// never do, since the owner muted them.
@@ -139,15 +137,7 @@ impl Chat {
                 (message.receipt, message.reason, message.cancellable) = (None, None, false);
             }
             message.reply_to = None;
-            message.id = format!("local-{new_id}");
-            message.client_id = Some(new_id.to_owned());
-            let old = format!("local-{client_id}-");
-            for blob in &mut message.blobs {
-                if let Some(rest) = blob.id.strip_prefix(&old) {
-                    blob.id = format!("local-{new_id}-{rest}");
-                }
-            }
-            (message.first_ms, message.device, message.unheard) = (None, None, 0);
+            message.rename(client_id, new_id);
             if !message.went_to.is_empty() || message.error.as_deref() == Some(UNCONFIRMED) {
                 message.went_to = vec![PLACED.to_owned()];
             }
@@ -156,7 +146,6 @@ impl Chat {
                 && let Some(fields) = frame.as_object_mut()
             {
                 fields.remove("reply_to");
-                fields.insert("client_id".into(), new_id.into());
                 message.unsent = Some(frame.to_string());
             }
         }
@@ -268,7 +257,8 @@ impl Chat {
     }
 
     /// The cards above a chat's composer for messages sent while its agent works (`queued`). While
-    /// it starts, the messages it starts with stand in the chat already: only its queue waits.
+    /// it starts, the messages it starts with stand in the chat already: only its queue and what
+    /// this device keeps for it wait.
     pub fn queued(
         &self,
         topic: Option<&str>,
@@ -278,9 +268,15 @@ impl Chat {
         let starts = topic
             .and_then(|id| self.state.topics.get(id))
             .is_some_and(|topic| topic.start.is_some());
+        let list = self.list(&key(topic));
+        let held: Vec<Message> = if starts {
+            list.iter().filter(|m| m.is_held()).cloned().collect()
+        } else {
+            Vec::new()
+        };
         crate::queued::cards(
             self.state.queues.get(&key(topic)),
-            if starts { &[] } else { self.list(&key(topic)) },
+            if starts { &held } else { list },
             running,
             delivers_now,
         )
@@ -461,12 +457,7 @@ impl Chat {
                     .get(id)
                     .copied()
             }
-            let mut batch = batch;
-            let (copied, freed) = settle_copies(&mut list, &mut batch);
-            batch.extend(freed);
-            let before = list.len();
-            list.retain(|m| !(m.history && copied.contains(&m.id)));
-            let mut removed = list.len() != before;
+            let mut removed = false;
             for mut message in batch {
                 // Nothing to show; an edit that empties a message removes it.
                 if message.is_hidden() {
@@ -475,10 +466,6 @@ impl Chat {
                         positions = None;
                         removed = true;
                     }
-                    continue;
-                }
-                // A live message shows it.
-                if message.history && copied.contains(&message.id) {
                     continue;
                 }
                 if let Some(index) = position(&list, &mut positions, hashed, &message.id) {
@@ -509,6 +496,19 @@ impl Chat {
                     list.remove(index);
                     positions = None;
                     removed = true;
+                }
+                // A restarted server gives a note between people another ID: the one held stays.
+                if message.note.is_some()
+                    && let Some(key) = message.same.as_deref().filter(|same| !same.is_empty())
+                    && let Some(held) = list
+                        .iter_mut()
+                        .find(|m| m.note.is_some() && m.same.as_deref() == Some(key))
+                {
+                    if held.text != message.text || held.note != message.note {
+                        (held.text, held.note) = (message.text, message.note);
+                        change.updated.insert(held.id.clone());
+                    }
+                    continue;
                 }
                 if list
                     .last()
@@ -599,17 +599,11 @@ impl Chat {
             {
                 return;
             }
-            let waited = !sent(&list[index]);
             taken(&mut list[index], id, outcome);
-            let at = sort_key(&list[index]);
             list.sort_by_key(sort_key);
             let change = self.changes.messages.entry(k.clone()).or_default();
             change.reordered = true;
             change.updated.insert(id.to_owned());
-            let k = k.clone();
-            if waited {
-                self.early_from(k, at);
-            }
             return;
         }
         // In a chat set aside: it shows as taken once a chat claims it.
@@ -703,16 +697,6 @@ impl Chat {
                 self.changes.chat(&k).reordered = true;
             }
         }
-    }
-
-    /// Forgets the queued messages a server restart dropped from a chat,
-    /// as the owner queued them again or let them go.
-    pub fn forget_dropped(&mut self, topic: &str) -> Vec<wire::QueueItem> {
-        let items = self.state.dropped.remove(topic).unwrap_or_default();
-        if !items.is_empty() {
-            self.changes.dropped = true;
-        }
-        items
     }
 
     // MARK: Reading
@@ -905,163 +889,6 @@ fn saved(mut state: State) -> State {
     state.format = FORMAT;
     state.features.admin = false;
     state
-}
-
-/// Transcript history and live delivery can carry the same message: the live one shows. The IDs
-/// of the entries, of a chat's `list` and of the `batch` that joins it, a live message stands
-/// for; each stands for its own alone, the same words said again are another message. And the
-/// entries an owner's message took the place of that it no longer stands for.
-fn settle_copies(list: &mut [Message], batch: &mut [Message]) -> (HashSet<String>, Vec<Message>) {
-    let at: HashMap<&str, usize> = if batch.len() < 16 {
-        HashMap::new()
-    } else {
-        let list = list.iter().enumerate();
-        list.map(|(at, m)| (m.id.as_str(), at)).collect()
-    };
-    let hashed = batch.len() >= 16;
-    let held = |id: &str| match hashed {
-        true => at.get(id).copied(),
-        false => list.iter().position(|m| m.id == id),
-    };
-    // A message being sent has no ID of the server's yet.
-    let sending = |m: &Message| {
-        let client = m.client_id.as_ref().filter(|_| m.from == Sender::Owner)?;
-        let sent =
-            |held: &Message| held.from == Sender::Owner && held.client_id.as_ref() == Some(client);
-        list.iter().rposition(sent)
-    };
-    // What each live message of the batch stood for as it was held.
-    let before = batch.iter().map(|m| held(&m.id).or_else(|| sending(m)));
-    let before: Vec<Option<usize>> = before.collect();
-    drop(at);
-    let mut replaced = HashSet::new();
-    for (message, before) in batch.iter_mut().zip(&before) {
-        if message.history {
-            continue;
-        }
-        if let Some(before) = *before {
-            replaced.insert(before);
-            message.copies = list[before].copies.clone();
-            message.entry = list[before].entry.take();
-        }
-        if let Some(entry) = &message.copy_of
-            && !message.copies.has(entry)
-        {
-            let same = message.same.clone().unwrap_or_default();
-            // A turn stands for more than its last; the server knows an owner's better.
-            if message.from == Sender::Owner {
-                message.copies = Copies::default();
-            }
-            message.copies.add(&same, entry);
-        }
-    }
-    // One that was refused is in no transcript.
-    let live = |m: &Message| !m.history && !m.is_hidden() && m.delivery != Some(Delivery::Rejected);
-    let mut lives: Vec<(bool, usize)> = Vec::new();
-    // Without an entry to judge, what is held live has no part in it.
-    let entries = batch.iter().any(|m| m.history);
-    let held = list.iter().enumerate().filter(|_| entries);
-    lives.extend(
-        held.filter(|(at, m)| live(m) && !replaced.contains(at))
-            .map(|(at, _)| (false, at)),
-    );
-    let first = lives.len();
-    let brought = batch.iter().enumerate();
-    lives.extend(brought.filter(|(_, m)| live(m)).map(|(at, _)| (true, at)));
-    let message = |(brought, at): (bool, usize)| match brought {
-        true => &batch[at],
-        false => &list[at],
-    };
-    let mut copies: Vec<Copies> = lives.iter().map(|m| message(*m).copies.clone()).collect();
-    let mut copied: HashSet<String> = copies
-        .iter()
-        .flat_map(Copies::ids)
-        .map(str::to_owned)
-        .collect();
-    let shown: Vec<Shown> = lives.iter().map(|m| shown(message(*m))).collect();
-    // An entry held as it comes was judged when it came.
-    let fresh = |(m, before): (&Message, &Option<usize>)| {
-        m.history
-            && !m.is_hidden()
-            && !copied.contains(&m.id)
-            && before.is_none_or(|before| list[before].same != m.same)
-    };
-    let judge = |entries: Vec<&Message>, live: &[Shown], copies: &mut [Copies], early| {
-        let shown: Vec<Shown> = entries.iter().map(|m| self::shown(m)).collect();
-        let paired = pair(&shown, live, copies, early);
-        let paired = entries.iter().zip(paired);
-        paired
-            .filter_map(|(m, live)| live.map(|_| m.id.clone()))
-            .collect::<Vec<String>>()
-    };
-    let entries = batch.iter().zip(&before).filter(|m| fresh(*m));
-    let entries = entries.map(|(m, _)| m).collect();
-    let mut found = judge(entries, &shown, &mut copies, EARLY_MS);
-    // Those held already, against what the batch brings: a prompt sent now is none of them.
-    if first < lives.len() {
-        let entries = list
-            .iter()
-            .filter(|m| m.history && m.same.is_some() && !copied.contains(&m.id))
-            .collect();
-        found.extend(judge(entries, &shown[first..], &mut copies[first..], 0));
-    }
-    copied.extend(found);
-    for ((brought, at), copies) in lives.into_iter().zip(copies) {
-        match brought {
-            true => batch[at].copies = copies,
-            false => list[at].copies = copies,
-        }
-    }
-    let freed = keep_entries(list, batch, &copied);
-    (copied, freed)
-}
-
-/// Each of the owner's messages keeps the entry it takes the place of (`copied`); those it no
-/// longer stands for.
-fn keep_entries(
-    list: &mut [Message],
-    batch: &mut [Message],
-    copied: &HashSet<String>,
-) -> Vec<Message> {
-    let own = |m: &Message| m.from == Sender::Owner;
-    let all = || list.iter().chain(batch.iter());
-    let taken = all().filter(|m| m.history && own(m) && copied.contains(&m.id));
-    let mut taken: HashMap<String, Message> = taken.map(|m| (m.id.clone(), m.clone())).collect();
-    let mut freed = Vec::new();
-    for message in list.iter_mut().chain(batch.iter_mut()) {
-        if message.history || !own(message) {
-            continue;
-        }
-        if let Some(entry) = message
-            .entry
-            .take_if(|entry| !message.copies.has(&entry.id))
-        {
-            freed.push(*entry);
-        }
-        if !taken.is_empty()
-            && let Some(id) = message.copies.ids().next()
-            && let Some(entry) = taken.remove(id)
-        {
-            message.entry = Some(Box::new(entry));
-        }
-    }
-    let held = |id: &str| list.iter().chain(batch.iter()).any(|m| m.id == id);
-    freed.retain(|entry| !copied.contains(&entry.id) && !held(&entry.id));
-    for entry in &mut freed {
-        // Its words are another's too, which is not to be taken for it again.
-        entry.same = None;
-    }
-    freed
-}
-
-fn shown(message: &Message) -> Shown<'_> {
-    Shown {
-        id: &message.id,
-        from: message.from,
-        format: message.format,
-        ts: message.ts,
-        same: message.same.as_deref().unwrap_or_default(),
-    }
 }
 
 /// Messages moved to the chat `to`.

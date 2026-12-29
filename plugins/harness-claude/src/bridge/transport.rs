@@ -481,11 +481,9 @@ pub(super) fn respond_http(stream: &mut UnixStream, result: Result<Value>) {
     }
 }
 pub(super) fn respond_external(stream: &mut UnixStream, value: &Value) {
-    let limit = if value.get("commands").is_some() {
-        COMMANDS_LIMIT
-    } else {
-        EXTERNAL_LIMIT
-    };
+    // A block's text may be escaped to several times its length.
+    let long = value.get("commands").is_some() || value.get("blocks").is_some();
+    let limit = if long { COMMANDS_LIMIT } else { EXTERNAL_LIMIT };
     if let Ok(mut body) = serde_json::to_vec(value) {
         if body.len() >= limit {
             return;

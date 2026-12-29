@@ -108,6 +108,16 @@ fn say(word: Word) -> bool {
     true
 }
 
+/// The conversation `key` ended without reading the message given as `id`: it waits for the next
+/// run. Whether that was heard: not while no log is open.
+pub fn waits_again(key: Key, id: String) -> bool {
+    say(Word::Refused {
+        key,
+        id,
+        waits: true,
+    })
+}
+
 /// Whether a send just said that the message given as `given` waits again.
 fn said_to_wait(given: &str) -> bool {
     let words = words();
@@ -482,15 +492,21 @@ impl Keeper {
                 // no inbox, only marked this one, or gave it in a row of its own.
                 if kept.as_ref().is_some_and(|kept| kept.to.is_none()) {
                     let own = self.log().sent(&given_source(&request))?;
-                    let went = own.is_some_and(|own| {
-                        !matches!(own.state, Some(State::Waiting | State::Refused))
-                    });
+                    // One of the queue may have been handed on, and is not again by itself.
+                    let queued = kept.is_some_and(|kept| kept.after_turn.is_some());
+                    let went = queued
+                        || own.is_some_and(|own| {
+                            !matches!(own.state, Some(State::Waiting | State::Refused))
+                        });
                     let to = if went {
                         State::MayHaveArrived
                     } else {
                         State::Waiting
                     };
                     self.log().settle(&chat.id, row.key, to, None)?;
+                    if queued {
+                        inbox::pause_in(&mut self.log(), &chat.id, true)?;
+                    }
                     continue;
                 }
                 let id = attempt_of(row.data.as_deref()).unwrap_or_else(|| request.clone());
@@ -670,6 +686,7 @@ impl Keeper {
                 continue;
             }
             match log.settle(&chat.id, open.row, State::Waiting, None) {
+                Ok(_) if open.kept => inbox::changed(),
                 Ok(_) | Err(Error::Settled(_)) => {}
                 Err(error) => return Err(error),
             }
@@ -735,12 +752,15 @@ impl Keeper {
                 .gone
                 .is_some_and(|gone| sandboxes::is_whole(&key.1) || gone.elapsed() >= limit);
         }
-        match (&open.to, self.targets.get(key)) {
-            (Some((agent, start)), _) => history::process_exited(agent.pid, start),
+        let to = open.to.as_ref().map(|(agent, start)| (agent.pid, &**start));
+        let exited = match (to, self.targets.get(key)) {
+            (Some((pid, start)), _) => history::process_exited(pid, start),
             (None, Some(target)) => !target.live,
             // Not listed yet.
             (None, None) => false,
-        }
+        };
+        // What its keeper noted says first which it never read, and is gone only once that is said.
+        exited && !crate::terminals::headless::is_noted(key, to) && !said_to_wait(&open.id)
     }
 
     /// Asks the bridge of the conversation's agent what became of its messages.

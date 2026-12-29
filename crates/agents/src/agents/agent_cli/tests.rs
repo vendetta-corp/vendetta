@@ -494,3 +494,25 @@ fn a_send_another_computer_lost_is_asked_for_under_its_own_id_too() {
         );
     }
 }
+
+#[test]
+fn create_parses_headless_and_regular_and_rejects_conflicts() {
+    use clap::Parser;
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: Command,
+    }
+    let parse = |args: &[&str]| Cli::try_parse_from(["agent"].iter().chain(args));
+    let Command::Create(args) = parse(&["create", "--headless"]).unwrap().command else {
+        unreachable!()
+    };
+    assert!(args.headless && !args.regular);
+    let Command::Create(args) = parse(&["create", "--regular"]).unwrap().command else {
+        unreachable!()
+    };
+    assert!(args.regular && !args.headless);
+    assert!(parse(&["create", "--headless", "--regular"]).is_err());
+    assert!(parse(&["create", "--regular", "--placement", "tmux"]).is_err());
+    assert!(parse(&["create", "--headless", "--manager"]).is_err());
+}

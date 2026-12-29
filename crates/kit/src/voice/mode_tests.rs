@@ -1272,11 +1272,13 @@ fn replies_around_a_question_are_read_once_it_is_answered() {
             "format": format, "text": text})
     };
     let ts = line.ts;
-    line.frame(json!({"type": "messages", "topic": TOPIC, "messages": [
+    for message in [
         question("5001", ts + 1, "markdown", "Before."),
         question("5002", ts + 2, "question", "Which one?"),
         question("5003", ts + 3, "markdown", "After."),
-    ]}));
+    ] {
+        line.frame(json!({"type": "message", "topic": TOPIC, "message": message}));
+    }
     if line.phase() != VoiceModePhase::NeedsScreen {
         panic!("{:?} {:?}", line.phase(), line.log);
     }

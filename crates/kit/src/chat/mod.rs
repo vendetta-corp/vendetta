@@ -10,14 +10,16 @@ mod held;
 mod log;
 mod messages;
 mod state;
+mod written;
 
-pub use held::Held;
+pub use held::{Held, STARTING};
 pub use messages::{Asking, last_active, named};
 pub(crate) use state::strip_nulls;
 pub use state::{
     Changes, ChatChange, ChatReport, Effect, FORMAT, Features, MAX_MESSAGES, PAIRED, Pinned, ROOT,
     RequestResult, State, UNCONFIRMED, Unplaced, key, read_list,
 };
+pub use written::Written;
 
 use crate::models::Delivery;
 use events::outcome_of;
@@ -113,6 +115,7 @@ impl Chat {
                 // A new connection: copies asked for on the last one never come.
                 self.state.awaiting.clear();
                 self.forget_requests();
+                self.unlinked();
                 self.state.reached.clear();
                 let mut effects = vec![Effect::Connected, Effect::Resynced];
                 effects.extend(self.apply_snapshot(frame));
@@ -123,6 +126,7 @@ impl Chat {
             "welcome" => {
                 self.state.awaiting.clear();
                 self.forget_requests();
+                self.unlinked();
                 self.state.reached.clear();
                 if let Ok(welcome) = wire::Welcome::deserialize(frame) {
                     self.state.epoch = welcome.epoch;
@@ -175,6 +179,10 @@ impl Chat {
                     self.update_local(&client_id, |m| (m.due, m.unheard) = (false, 0));
                     return pass;
                 }
+                let starting = frame["reason"] == "starting";
+                if starting && self.hold_for_start(&client_id) {
+                    return pass;
+                }
                 self.update_local(&client_id, |m| {
                     m.stop_waiting();
                     m.fail(if unsure { UNCONFIRMED } else { &message });
@@ -189,12 +197,11 @@ impl Chat {
                         m.went_to.pop();
                     }
                 });
-                let reason = text(frame, "reason").filter(|reason| !reason.is_empty());
-                vec![Effect::SendFailed {
-                    client_id,
-                    message,
-                    reason,
-                }]
+                vec![Effect::SendFailed { client_id, message }]
+            }
+            "reply_text" => {
+                self.apply_text(frame);
+                vec![]
             }
             "lost" => {
                 let sends = frame.get("sends").and_then(Value::as_array);

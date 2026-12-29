@@ -209,12 +209,20 @@ impl Reconciler {
         }
     }
 
-    /// The other worker a declared agent is placed on, by its place name.
+    /// The other worker a declared agent is placed on, by its place name. One whose
+    /// conversation another worker has is there also while the fleet does not name that
+    /// worker, as after it left and joined again: it is never resumed here instead.
     pub(super) fn worker_place(&self, declared: &Declared) -> Option<String> {
+        let there = || {
+            [&declared.conversation_key, &declared.process_key]
+                .into_iter()
+                .flatten()
+                .any(|key| vendetta_protocol::worker_identity(key).is_some())
+        };
         declared
             .place
             .as_ref()
-            .filter(|placed| self.fleet.contains(&placed.place))
+            .filter(|placed| self.fleet.contains(&placed.place) || there())
             .map(|placed| placed.place.clone())
     }
 
@@ -222,7 +230,8 @@ impl Reconciler {
     /// or another worker, and whether it can be reached now.
     pub(super) fn away(&self, declared: &Declared) -> Option<(String, bool)> {
         if let Some(place) = self.worker_place(declared) {
-            return Some((place, vendetta_base::link::linked()));
+            let up = self.fleet.contains(&place) && vendetta_base::link::linked();
+            return Some((place, up));
         }
         self.view
             .of(declared.root())

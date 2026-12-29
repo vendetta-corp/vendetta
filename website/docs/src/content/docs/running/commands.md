@@ -1039,7 +1039,7 @@ Options:
 
 ```text
 Prints the `list_agents` answer as JSON:
-{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, compacting_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, deletion: {asked_ms, computer, reason, state}, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, log_chat, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, saves_voice, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, takes_given, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}], partial}
+{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, compacting_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, deletion: {asked_ms, computer, reason, state}, early_keys, ephemeral, flagged, headless, id, idle_member_ms, kept, launch_token, limit_resets_ms, log_chat, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, saves_voice, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, takes_given, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}], partial}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1593,7 +1593,7 @@ Options:
 
 ```text
 Prints the `wait_for_agent` answer as JSON:
-{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, compacting_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, saves_messages, saves_voice, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, takes_given, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
+{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, compacting_ms, conversation_key, created_ms, cwd, detail, headless, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, saves_messages, saves_voice, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, takes_given, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
 ```
 
 ### `vendetta agent create`
@@ -1619,6 +1619,10 @@ Options:
       --placement <PLACEMENT>
           In the project's tmux session, or a new terminal window
           [possible values: tmux, terminal]
+      --headless
+          Start headless (without a terminal), for a harness that can
+      --regular
+          Start regular (in a terminal), overriding any headless default
       --place <PLACE>
           Where it runs: `host` (this worker), a project sandbox, or, with a coordinator, another worker or one of its sandboxes (WORKER, WORKER/SANDBOX), or a run a provisioner plugin adds: KIND makes a new one named after --name, else the project; KIND-NAME is the one of that name, made if there is none. `vendetta agent options` lists them (default: the project's default place). On another worker, --cwd is that worker's folder, and a manager's agent joins its team, muted, as here. `auto`: your computers in turn, as the coordinator picks; one without the project clones it first. This one without a coordinator, or with --cwd
       --terminal <TERMINAL>
@@ -2239,6 +2243,43 @@ Prints the `delete_agent` answer as JSON:
 {agent, continues, deleted, deletion: {asked_ms, computer, reason, state}, reason, rejected, topics}
 ```
 
+### `vendetta agent move`
+
+Have a chat whose agent ended go on at another of your computers, from the copy the coordinator keeps; without one, say how its move stands.
+
+Its name, team, schedules, model and effort go along, and what waits for it. Its links open it there. Work that was not pushed stays where it is.
+
+```text
+vendetta agent move [OPTIONS] <AGENT> [COMPUTER]
+```
+
+```text
+Arguments:
+  <AGENT>
+          The conversation, by key
+  [COMPUTER]
+          The computer's name; the one it leaves gives the move up
+```
+
+```text
+Options:
+      --knowing <KNOWING>
+          Move it though the copy is known to lack something, or can't be told to be whole: the word the refusal began with
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+      --project <PROJECT>
+          Its project's id, when that can't be told
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `move_agent` answer as JSON:
+{agent, computer, state, trouble}
+```
+
 ### `vendetta agent info`
 
 A live or exited conversation's model, context, cost, and limits
@@ -2495,6 +2536,10 @@ Options:
           A folder inside the checkout
       --host <HOST>
           The host of [hosts] a run makes the project's own sandbox place on, when it has none yet
+      --headless
+          Start a new agent headless (without a terminal), for a harness that can
+      --regular
+          Start a new agent regular (in a terminal), overriding any headless default
   -h, --help
           Print help (see a summary with '-h')
 ```
@@ -2557,6 +2602,10 @@ Options:
           A folder inside the checkout
       --host <HOST>
           The host of [hosts] a run makes the project's own sandbox place on, when it has none yet
+      --headless
+          Start a new agent headless (without a terminal), for a harness that can
+      --regular
+          Start a new agent regular (in a terminal), overriding any headless default
   -h, --help
           Print help (see a summary with '-h')
 ```

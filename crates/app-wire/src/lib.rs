@@ -7,7 +7,6 @@
 use serde::Serialize;
 
 pub mod conversation;
-pub mod copies;
 pub mod frames;
 pub mod live;
 pub mod names;

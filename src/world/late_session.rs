@@ -175,3 +175,44 @@ fn a_team_takes_the_key_from_before_the_session_for_its_conversation() {
     let gone = worker.call("assign_agents", team).unwrap_err();
     assert!(gone.to_string().contains("Unknown agent"), "{gone:#}");
 }
+
+/// `vendetta agent wait KEY` on `worker`.
+fn waits(worker: &Worker, key: &Value) -> anyhow::Result<()> {
+    let words = ["vendetta", "agent", "wait", key.as_str().unwrap()];
+    let cli = <crate::Cli as clap::Parser>::try_parse_from(words).unwrap();
+    let Some(crate::Action::Agent { command }) = cli.command else {
+        unreachable!()
+    };
+    worker.run(|| vendetta_agents::agents::agent_cli::command(*command))
+}
+
+/// The chat runs again before the command looks: its old process is in no
+/// listing. After a `/clear` that names the first chat, never the one that runs.
+#[test]
+fn a_wait_by_the_process_a_chat_had_finds_the_chat_started_again() {
+    let worker = Worker::start("waits-again", "");
+    let start = |session: &str| {
+        let agent = worker.start_agent(&worker.dir, session);
+        named(&worker, agent.pid, session);
+        agent
+    };
+    let key = |pid: u32| listed(&worker, pid).unwrap()["process_key"].clone();
+    let first = start("first");
+    let old = key(first.pid);
+    let pid = first.pid;
+    first.kill();
+    wait("the agent gone", || listed(&worker, pid).is_none());
+    let again = start("first");
+    assert_ne!(old, key(again.pid));
+    waits(&worker, &old).unwrap();
+
+    let left = key(again.pid);
+    let pid = again.pid;
+    goes_on_in(&worker, pid, "second");
+    named(&worker, pid, "second");
+    again.kill();
+    wait("the agent gone", || listed(&worker, pid).is_none());
+    let _second = start("second");
+    let refused = waits(&worker, &left).unwrap_err();
+    assert!(refused.to_string().contains("No live agent"), "{refused:#}");
+}

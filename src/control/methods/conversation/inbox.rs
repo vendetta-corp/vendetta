@@ -2,9 +2,9 @@
 //! request, and giving each conversation's, one at a time and in their order, until its agent
 //! has it. What the log says is where it goes on after any crash.
 
-use super::hearing;
 use super::prompts::{close_shown, deliver, owners_own};
 use super::*;
+use super::{hearing, queue};
 use std::sync::{Condvar, Mutex};
 use vendetta_agents::agents::{
     annotations::worker_note,
@@ -20,6 +20,7 @@ use vendetta_people::people::sandboxes::route::saved as sandboxes;
 use vendetta_protocol::rpc::conversation::{
     Cancelled, EditPrompt, Edited, GivenRow, Origin, OriginKind, SendMessage, SendRefusal, Sent,
 };
+use vendetta_protocol::rpc::{Request, homes::TakeWaiting};
 
 /// How soon one that waits is tried again, and how seldom at last: the longer it has waited, the
 /// less often. `VENDETTA_TEST_INBOX_AGAIN_MS` and `VENDETTA_TEST_INBOX_RARELY_MS` in a test.
@@ -49,7 +50,7 @@ struct Asked {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Now {
+pub(super) enum Now {
     /// Its harness has it.
     Has,
     /// Its harness has this command, which holds what comes until it ends.
@@ -59,6 +60,8 @@ enum Now {
     Ended,
     /// Asked this often without a clear answer.
     Unsure(u32),
+    /// Its turn has not come.
+    Queued,
 }
 
 vendetta_instance::instance_local! {
@@ -97,11 +100,11 @@ impl Drop for Claim {
     fn drop(&mut self) {
         GIVING.0.lock().unwrap().remove(&self.0);
         GIVING.1.notify_all();
-        inbox::changed();
+        inbox::look();
     }
 }
 
-fn asked(request: &str, now: Now) {
+pub(super) fn asked(request: &str, now: Now) {
     let mut asked = ASKED.lock().unwrap();
     let at = Instant::now();
     let since = asked
@@ -124,7 +127,7 @@ impl Asked {
                 soon.max(vendetta_protocol::timer("INBOX_RARELY", RARELY)),
             ),
             Now::Ended => waited.clamp(soon, soon.max(ENDED_RARELY)),
-            Now::Unsure(_) => soon * 2,
+            Now::Unsure(_) | Now::Queued => soon * 2,
         };
         every.saturating_sub(self.at.elapsed())
     }
@@ -140,12 +143,15 @@ pub(in crate::control::methods) fn soon(conversation: &str) {
             }
         }
     }
-    inbox::changed();
+    inbox::look();
 }
 
 /// Shows `message` as its row has it.
 pub(super) fn show(control: &Control, message: &Message) {
-    if let Some(prompts) = &control.prompts {
+    // The queue shows what is in it.
+    if !message.is_queued()
+        && let Some(prompts) = &control.prompts
+    {
         let now = chrono::Utc::now().timestamp_millis();
         prompts.lock().unwrap().keep(message, now);
     }
@@ -285,6 +291,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         // It may be saved from before, under an ID its agent no longer has.
         (None, None) => args.request.is_some(),
     };
+    let saves = saves || args.after_turn;
     // Which conversation that is, where it is known.
     let named = match (control.agents.get(&args.id), &past) {
         (Some(held), _) => Some((held.provider.to_string(), held.session_id.clone())),
@@ -292,6 +299,11 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         (None, None) => None,
     }
     .filter(|(_, session)| !session.is_empty());
+    let known = control.agents.contains_key(&args.id) || past.is_some();
+    ensure!(
+        !args.after_turn || named.is_some() || !known,
+        queue::STARTING
+    );
     let whom = |control: &mut Control, kept: &Kept| match &past {
         Some(_) if !may_start(control, kept) => Ok(None),
         Some(entry) => Ok(Some(Whom {
@@ -336,7 +348,8 @@ pub(in crate::control::methods) fn take_for_sandbox(
     chat: Option<sandboxes::Chat>,
     args: &SendMessage,
 ) -> Result<Option<Sent>> {
-    let saves = chat.as_ref().is_some_and(|chat| chat.saves) && args.files.is_empty();
+    let saves =
+        (chat.as_ref()).is_some_and(|chat| chat.saves || args.after_turn) && args.files.is_empty();
     let named = (chat.as_ref()).map(|chat| (chat.provider.clone(), chat.conversation.clone()));
     let whom = |control: &mut Control, kept: &Kept| {
         let Some(chat) = chat else {
@@ -426,6 +439,13 @@ fn save(
             }));
         }
         Ok(None) if !saves => return Ok(None),
+        // It was in the queue, and is not any more.
+        Ok(None) if args.after_turn && inbox::is_over(request)? => {
+            return Ok(Some(Sent {
+                prompt: Some(request.clone()),
+                ..Sent::submitted(&args.id)
+            }));
+        }
         Ok(None) => {}
         Err(Error::Damaged | Error::Newer(_)) => return Ok(None),
         Err(_) if inbox::never_opens() => return Ok(None),
@@ -453,7 +473,7 @@ fn save(
             return Ok(Some(refused(&args.id, reason)));
         }
     };
-    homes::ensure_here(&conversation)?;
+    homes::ensure_takes(&conversation)?;
     // Updates that wait for a manager go together, in one turn.
     if args.request.is_none()
         && is_team_update(&kept)
@@ -465,13 +485,21 @@ fn save(
     }
     // Sent after its agent ended, or a stop of it began.
     let ended = ended || is_stopping(&process);
+    if args.after_turn {
+        queue::check(&key, &text, &kept)?;
+        kept.after_turn = Some(Default::default());
+        queue::begins(&conversation);
+    }
+    let starts = starts && !args.after_turn;
     let after = process.clone();
     kept.starts = (ended && starts).then_some(Starts {
         after: process,
         times: 0,
         at_ms: 0,
     });
-    let claim = Claim::take(&conversation);
+    let claim = (!args.after_turn)
+        .then(|| Claim::take(&conversation))
+        .flatten();
     let message = match inbox::accept(&key, request, &text, &kept) {
         Ok(message) => message,
         Err(Error::DiskFull) => return Ok(Some(refused(&args.id, InputBlockReason::DiskFull))),
@@ -494,6 +522,7 @@ fn save(
         return Ok(Some(named(stands(control, &args.id, &message), &message)));
     }
     let first = claim.is_some()
+        && homes::ensure_here(&conversation).is_ok()
         && !ended
         && !control.archives.contains_key(&args.id)
         && message.state == inbox::State::Waiting
@@ -569,6 +598,11 @@ fn written(
     } else {
         vendetta_protocol::prompt_lines::written(&origin, &args.text)
     };
+    let ends_planning = !said && vendetta_protocol::prompt_lines::ends_planning(&text);
+    ensure!(
+        !ends_planning || owners || !control.resolve(&args.id).is_ok_and(|(_, to)| to.headless),
+        super::prompts::PLAN_OFF
+    );
     if !said && never_taken(&text) {
         return Ok(Err(InputBlockReason::NativeInspection));
     }
@@ -599,6 +633,7 @@ fn written(
         },
         files: args.files.clone(),
         recordings: args.recordings.clone(),
+        after_turn: None,
     };
     Ok(Ok((text, kept)))
 }
@@ -762,9 +797,6 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         message.conversation_key() == conversation && message.request != request
     })?;
     let origin = vendetta_protocol::prompt_lines::Own::Moved.origin();
-    // After the run it had here before it left: whoever closed that one did not close this.
-    let runs = vendetta_agents::agents::history::recorded(conversation);
-    let last = runs.iter().max_by_key(|run| run.updated_ms);
     let kept = Kept {
         origin,
         owners: false,
@@ -774,12 +806,9 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         to: None,
         given_ms: None,
         cancelled: false,
+        after_turn: None,
         starts_by: None,
-        starts: Some(Starts {
-            after: last.map(|run| run.process()).unwrap_or_default(),
-            times: 0,
-            at_ms: 0,
-        }),
+        starts: Some(starts_after_all(conversation)),
         about: Vec::new(),
         files: Vec::new(),
         recordings: Vec::new(),
@@ -791,6 +820,150 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         &kept,
     )?;
     Ok(())
+}
+
+/// For a message that starts its agent here, whoever closed the run the chat had here before.
+fn starts_after_all(conversation: &str) -> Starts {
+    let last = super::super::moves::last_run(conversation);
+    Starts {
+        after: last.map(|run| run.process()).unwrap_or_default(),
+        times: 0,
+        at_ms: 0,
+    }
+}
+
+vendetta_instance::instance_local! {
+    /// The messages being handed on. One that comes back before it is over here is none of them any
+    /// more: else it would be over at both.
+    static HANDING: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::default();
+}
+
+fn handing() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>> {
+    HANDING.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Saves a message handed on from the computer the chat was at before, once under its id.
+pub(in crate::control::methods) fn take_waiting(asked: &TakeWaiting) -> Result<()> {
+    let (provider, session) = vendetta_protocol::conversation_identity(&asked.agent)
+        .context("It names no conversation")?;
+    homes::ensure_here(&asked.agent)?;
+    let mut kept: Kept = serde_json::from_value(asked.kept.clone())?;
+    // What was tried there says nothing here.
+    (kept.to, kept.given_ms) = (None, None);
+    // One of the queue waits for a turn to end, and starts nothing.
+    let starts = kept.owners && kept.after_turn.is_none() || kept.starts.is_some();
+    kept.starts = starts.then(|| starts_after_all(&asked.agent));
+    let key = (provider.to_owned(), session.to_owned());
+    let mut handing = handing();
+    match inbox::accept_back(&key, &asked.request, &asked.text, &kept) {
+        // Taken before, and over by now.
+        Ok(_) | Err(Error::Settled(_)) => {}
+        Err(error) => return Err(error.into()),
+    }
+    handing.remove(&asked.request);
+    drop(handing);
+    inbox::changed();
+    Ok(())
+}
+
+/// Hands on what waits here for chats that another computer has now. Each goes under its own id, so
+/// one whose answer was lost is one there still; it is over here once that computer has it.
+pub(crate) fn hand_on(beat: &dyn Fn()) -> Result<()> {
+    let mut stays = Ok(());
+    let mut messages = inbox::unsettled()?;
+    // A queue goes in its order, which the other computer keeps as it comes.
+    messages.sort_by_key(|message| message.kept.after_turn.as_ref().map(|queued| queued.place));
+    let mut held = HashSet::new();
+    for message in messages {
+        let key = message.conversation_key();
+        if message.is_queued() && held.contains(&key) {
+            continue;
+        }
+        let settled = homes::elsewhere(&key).is_some_and(|home| {
+            home.state == vendetta_protocol::rpc::homes::HomeState::Settled && !home.deleted
+        });
+        // The words still to come are sent here.
+        if settled
+            && message.state == inbox::State::Waiting
+            && message.kept.recordings.is_empty()
+            && let Some(there) = homes::present(&key)
+        {
+            beat();
+            // One that can't go holds up no other, but those behind it in its queue.
+            let gone = hand_on_one(&message, there, beat);
+            if gone.is_err() && message.is_queued() {
+                held.insert(key);
+            }
+            stays = gone.and(stays);
+        }
+    }
+    stays
+}
+
+fn hand_on_one(message: &Message, there: String, beat: &dyn Fn()) -> Result<()> {
+    let (mut text, mut kept) = (message.text.clone(), message.kept.clone());
+    for file in &mut kept.files {
+        // One that is gone is named as it was: its owner hears there that it lacks.
+        if !Path::new(file).exists() {
+            continue;
+        }
+        let path = stage(&there, file, beat)?;
+        text = text.replace(file.as_str(), &path);
+        *file = path;
+    }
+    let asked = serde_json::to_value(TakeWaiting {
+        agent: there.clone(),
+        request: message.request.clone(),
+        text,
+        kept: serde_json::to_value(kept)?,
+    })?;
+    handing().insert(message.request.clone());
+    let taken = crate::worker::fleet::agent_call(&there, TakeWaiting::METHOD, asked);
+    let mut handing = handing();
+    if handing.remove(&message.request) && taken.is_ok() {
+        message.settle(inbox::State::Cancelled, Some(inbox::HANDED_ON))?;
+    }
+    taken.map(|_| ())
+}
+
+/// Writes `file` at the computer of the agent `there`: its path there.
+fn stage(there: &str, file: &str, beat: &dyn Fn()) -> Result<String> {
+    use base64::Engine as _;
+    use std::io::Read as _;
+    use vendetta_protocol::rpc::people::{MAX_STAGED_PIECE, StageAgentFile, StagedAgentFile};
+    let mut source = std::fs::File::open(file)?;
+    let size = source.metadata()?.len();
+    ensure!(size > 0, "An empty file cannot be sent");
+    let extension = Path::new(file).extension().and_then(|end| end.to_str());
+    let extension = extension.context("A file without an extension cannot be sent")?;
+    let (mut upload, mut offset) = (None, 0);
+    loop {
+        beat();
+        let mut piece = vec![0; (size - offset).min(MAX_STAGED_PIECE as u64) as usize];
+        source.read_exact(&mut piece)?;
+        let asked = StageAgentFile {
+            id: String::new(),
+            upload,
+            offset,
+            size,
+            data: base64::engine::general_purpose::STANDARD.encode(&piece),
+            video: ["mp4", "mov"].contains(&extension),
+            extension: extension.to_owned(),
+        };
+        let staged = crate::worker::fleet::chat_call(
+            there,
+            StageAgentFile::METHOD,
+            serde_json::to_value(asked)?,
+        )?;
+        let staged: StagedAgentFile = serde_json::from_value(staged)?;
+        if let Some(path) = staged.path {
+            return Ok(path.to_string_lossy().into_owned());
+        }
+        offset += piece.len() as u64;
+        ensure!(offset < size, "The file was not taken");
+        upload = Some(staged.upload);
+    }
 }
 
 /// Takes back what [`save_moved`] saved for a chat that did not come after all.
@@ -951,7 +1124,7 @@ fn never_taken(text: &str) -> bool {
 }
 
 /// Whether no later try can go another way.
-fn for_good(reason: InputBlockReason) -> bool {
+pub(super) fn for_good(reason: InputBlockReason) -> bool {
     use InputBlockReason::*;
     matches!(
         reason,
@@ -1069,7 +1242,7 @@ fn give_to_sandbox(message: &Message, again: bool) -> (Result<Sent>, Went, bool)
     let mut arguments = json!({
         "text": message.text,
         "origin": message.kept.origin,
-        "require_idle": false,
+        "require_idle": message.is_queued(),
     });
     if line.process.takes_given {
         arguments["given"] = json!(id);
@@ -1111,6 +1284,14 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
         // Its row has it as given: asked for again once it can be read.
         _ => message.clone(),
     };
+    // Given back at once, it is in the queue again.
+    let now = match &message.kept.after_turn {
+        Some(queued) if went == Went::Refused => {
+            let _ = now.is_queued_again(queued);
+            inbox::find(&message.request).ok().flatten().unwrap_or(now)
+        }
+        _ => now,
+    };
     let sent = sent.map(|sent| Sent {
         id: id.to_owned(),
         ..sent
@@ -1132,23 +1313,11 @@ fn give_here(
     again: bool,
 ) -> (Result<Sent>, Went, bool) {
     let mut sending = Sending::kept(message.clone(), again);
-    let arguments = json!({"id": id, "text": message.text, "require_idle": false});
-    let before = (
-        control.sending_as.replace(message.kept.origin.clone()),
-        std::mem::replace(&mut control.as_written, true),
-        control.saved_owners.replace(message.kept.owners),
-        std::mem::replace(&mut control.saved_schedule, message.kept.schedule.clone()),
-        std::mem::replace(&mut control.naming, message.kept.naming.clone()),
-    );
-    let sent = deliver(control, "send_message", arguments, &mut sending)
-        .and_then(|sent| Ok(serde_json::from_value::<Sent>(sent)?));
-    (
-        control.sending_as,
-        control.as_written,
-        control.saved_owners,
-        control.saved_schedule,
-        control.naming,
-    ) = before;
+    let sent = as_its_sender(control, message, |control| {
+        let arguments =
+            json!({"id": id, "text": message.text, "require_idle": message.is_queued()});
+        deliver(control, "send_message", arguments, &mut sending)
+    });
     let went = sending.went();
     drop(sending);
     if went == Went::Yes {
@@ -1167,8 +1336,32 @@ fn give_here(
     (sent, went, again)
 }
 
+/// Has `send` give `message` as the one who sent it, in the words its agent gets.
+pub(super) fn as_its_sender(
+    control: &mut Control,
+    message: &Message,
+    send: impl FnOnce(&mut Control) -> Result<Value>,
+) -> Result<Sent> {
+    let before = (
+        control.sending_as.replace(message.kept.origin.clone()),
+        std::mem::replace(&mut control.as_written, true),
+        control.saved_owners.replace(message.kept.owners),
+        std::mem::replace(&mut control.saved_schedule, message.kept.schedule.clone()),
+        std::mem::replace(&mut control.naming, message.kept.naming.clone()),
+    );
+    let sent = send(control).and_then(|sent| Ok(serde_json::from_value::<Sent>(sent)?));
+    (
+        control.sending_as,
+        control.as_written,
+        control.saved_owners,
+        control.saved_schedule,
+        control.naming,
+    ) = before;
+    sent
+}
+
 /// Why a try did not go, where it says.
-fn why_not(sent: &Result<Sent>) -> Option<InputBlockReason> {
+pub(super) fn why_not(sent: &Result<Sent>) -> Option<InputBlockReason> {
     match sent {
         Ok(sent) => match &sent.reason {
             Some(SendRefusal::Blocked(reason)) => Some(*reason),
@@ -1185,6 +1378,7 @@ fn owner_waits_behind(message: &Message) -> bool {
             other.request != message.request
                 && other.state == inbox::State::Waiting
                 && other.kept.owners
+                && !other.is_queued()
                 && other.conversation_key() == message.conversation_key()
         })
     })
@@ -1263,6 +1457,11 @@ fn came_of(
     if let Ok(sent) = error
         && reason.is_none_or(for_good)
     {
+        if message.is_queued() {
+            settled(message.wait(told));
+            settled(message.pause_queue(true).map(|()| true));
+            return Some(sent);
+        }
         let why = reason.map(inbox::code);
         settled(message.settle(State::Refused, why.as_deref().or(Some("refused"))));
         return Some(sent);
@@ -1340,7 +1539,7 @@ pub(super) fn pass(
         && let Some(prompts) = &prompts
     {
         let mut prompts = prompts.lock().unwrap();
-        for message in &messages {
+        for message in messages.iter().filter(|message| !message.is_queued()) {
             // One taken since is shown already.
             if prompts.still_waits(&message.request).is_none() {
                 prompts.keep(message, message.at_ms);
@@ -1360,10 +1559,23 @@ pub(super) fn pass(
     hearing::forget(&messages);
     let mut rests = LOOKS;
     let mut seen = HashSet::new();
-    for message in messages {
+    let (mut queued, messages): (Vec<_>, Vec<_>) =
+        messages.into_iter().partition(Message::is_queued);
+    // Behind all else, in its own order; what is being handed on before the rest.
+    queued.sort_by_key(|message| {
+        let place = message.kept.after_turn.as_ref().map(|queued| queued.place);
+        (message.state != inbox::State::Given, place)
+    });
+    for message in messages.into_iter().chain(queued) {
         let conversation = message.conversation_key();
         if seen.contains(&conversation) || message.state == inbox::State::Given && !unread(&message)
         {
+            continue;
+        }
+        if let Some(queued) = &message.kept.after_turn
+            && (queued.paused || message.state == inbox::State::Given)
+        {
+            seen.insert(conversation);
             continue;
         }
         if let Some(left) = hearing::holds(&message) {
@@ -1463,6 +1675,9 @@ fn later(
         Ok(Some(live)) => (live.id, live.process),
         Ok(None) => {
             asked(request, Now::Ended);
+            if message.is_queued() {
+                return;
+            }
             let ends = !again && nothing_starts(&message);
             let done = match ends {
                 true => drop_first(request),
@@ -1491,6 +1706,15 @@ fn later(
         // Whether it runs is not known.
         Err(_) => return,
     };
+    if message.is_queued() {
+        if !queue::is_its_turn(&mut control, &claim.0, &id) {
+            return asked(request, Now::Queued);
+        }
+        queue::goes(&claim.0);
+        if !queue::is_given(&message) {
+            return queue::hand_on(&mut control, &id, &message);
+        }
+    }
     let update = !again && is_team_update(&message.kept);
     let message = match update {
         true => match as_it_stands(&control, message) {
@@ -1513,6 +1737,11 @@ fn later(
     if let Some(output) = &sent.output {
         worker_note(&claim.0, output);
     }
+    tell_refused(&claim.0, &sent);
+}
+
+/// Tells in the chat why a message that waited did not go, for good.
+pub(super) fn tell_refused(conversation: &str, sent: &Sent) {
     if sent.rejected {
         let why = match (&sent.message, &sent.reason) {
             (Some(message), _) => message.clone(),
@@ -1521,7 +1750,7 @@ fn later(
             (None, None) => "refused".into(),
         };
         worker_note(
-            &claim.0,
+            conversation,
             &format!("A message that waited was not sent: {why}"),
         );
     }
@@ -1874,6 +2103,10 @@ pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled
             return Ok(None);
         };
         let taken_back = match message.state {
+            State::Waiting | State::MayHaveArrived if message.is_queued() => {
+                message.leaves_queue()?
+            }
+            State::Given if message.is_queued() => return answer(Some("delivered")),
             State::Waiting => message.settle(State::Cancelled, None)?,
             State::Given if message.in_sandbox() => {
                 let Some(given) = &message.attempt else {
@@ -2025,7 +2258,12 @@ fn waiting_for(conversation: &str) -> Vec<Message> {
     messages
 }
 
+/// What waits for a turn of its own stays, and goes on when its owner says so.
 fn take_back(control: &Control, message: &Message) {
+    if message.is_queued() {
+        let _ = message.pause_queue(true);
+        return;
+    }
     let _ = message.settle(inbox::State::Cancelled, Some("stopped"));
     if let Ok(Some(now)) = inbox::find(&message.request) {
         show(control, &now);
@@ -2173,6 +2411,7 @@ pub(super) mod tests {
                 about: about.to_vec(),
                 files: Vec::new(),
                 recordings: Vec::new(),
+                after_turn: None,
             };
             let key = (BRIDGED.to_owned(), CHAT.to_owned());
             inbox::accept(&key, request, &text, &kept).unwrap()
@@ -2887,6 +3126,7 @@ pub(super) mod tests {
             starts: None,
             files: Vec::new(),
             recordings: Vec::new(),
+            after_turn: None,
         };
         for (request, log_first, cancelled) in [
             ("restart-first", false, false),

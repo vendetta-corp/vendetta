@@ -52,6 +52,8 @@ pub(super) struct WireSnapshot {
     #[serde(default)]
     pub(super) keeps_ids: Option<Value>,
     #[serde(default)]
+    pub(super) live: Option<Value>,
+    #[serde(default)]
     pub(super) question: Option<Value>,
     #[serde(default)]
     pub(super) question_call: Option<Value>,
@@ -104,6 +106,22 @@ pub(super) struct HeaderEffort {
     cap: Option<String>,
 }
 impl HeaderEffort {
+    /// Of a Claude without a terminal, by the name it shows for the model.
+    pub(super) fn named(model: String, level: Option<String>) -> Self {
+        Self {
+            model,
+            unknown: level.is_none(),
+            level,
+            wanted: None,
+            cap: None,
+        }
+    }
+    pub(super) fn is_of(&self, model: &str) -> bool {
+        self.model == model
+    }
+    pub(super) fn at(&self, level: Option<String>) -> Self {
+        Self::named(self.model.clone(), level)
+    }
     fn valid(&self) -> bool {
         !self.model.is_empty()
             && self.model.len() <= 128
@@ -335,6 +353,7 @@ pub(super) fn part<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Opti
         .filter(|value| !value.is_null())
         .and_then(|value| serde_json::from_value(value).ok())
 }
+#[derive(Default)]
 pub(super) struct Snapshot {
     pub(super) v: u8,
     pub(super) seq: u64,
@@ -342,8 +361,12 @@ pub(super) struct Snapshot {
     pub(super) cwd: String,
     pub(super) state: State,
     pub(super) can_submit: bool,
+    /// Something its session started runs on or wakes it, whatever its state says.
+    pub(super) goes_on: bool,
     /// The Mod knows a message that comes again by its id.
     pub(super) keeps_ids: bool,
+    /// It sends the reply's text while someone reads along ([`super::reads`]).
+    pub(super) live: bool,
     pub(super) question: Option<Question>,
     /// The key of the call that asks it.
     pub(super) question_call: Option<String>,
@@ -393,9 +416,11 @@ impl Snapshot {
             seq: wire.seq,
             session_id: wire.session_id,
             cwd: wire.cwd,
+            goes_on: false,
             state: wire.state,
             can_submit: wire.can_submit,
             keeps_ids: part::<bool>(wire.keeps_ids).unwrap_or(false),
+            live: part::<bool>(wire.live).unwrap_or(false),
             question: part(wire.question),
             question_call: token(wire.question_call).map(|id| key_of(&id)),
             todos: part(wire.todos),
@@ -428,19 +453,25 @@ impl Snapshot {
 /// The dialogs that can be shown, as far as an inspection's answer holds them:
 /// any other is answered in the terminal, and the state still counts.
 fn approvals(sent: Vec<Value>) -> Vec<Approval> {
-    let mut left = MAX_APPROVALS_BYTES;
-    sent.into_iter()
-        .take(native::MAX_APPROVALS)
-        .filter_map(|value| {
-            let mut approval: Approval = serde_json::from_value(value).ok()?;
-            approval.call = approval.call.map(|id| key_of(&id));
-            approval.validate().ok()?;
-            // With the comma or bracket after it.
-            let bytes = serde_json::to_vec(&approval).ok()?.len() + 1;
-            left = left.checked_sub(bytes)?;
-            Some(approval)
-        })
-        .collect()
+    let open = sent.into_iter().filter_map(|value| {
+        let mut approval: Approval = serde_json::from_value(value).ok()?;
+        approval.call = approval.call.map(|id| key_of(&id));
+        approval.validate().ok()?;
+        Some(approval)
+    });
+    fitting(open, MAX_APPROVALS_BYTES)
+}
+/// As many of `open` as an inspection's answer holds in `left` bytes.
+pub(super) fn fitting(open: impl Iterator<Item = Approval>, mut left: usize) -> Vec<Approval> {
+    open.filter(|approval| {
+        // With the comma or bracket after it.
+        let bytes = serde_json::to_vec(approval).map_or(usize::MAX, |said| said.len() + 1);
+        let rest = left.checked_sub(bytes);
+        left = rest.unwrap_or(left);
+        rest.is_some()
+    })
+    .take(native::MAX_APPROVALS)
+    .collect()
 }
 /// A subagent's call as the Mod sends it: the tool and the first line of each
 /// string field of its input, which the shown line picks from.
@@ -561,6 +592,8 @@ pub(super) enum Settlement {
     /// A Send now interrupt left unsent: the prompts it was for already
     /// joined the running turn, which goes on with them.
     Taken,
+    /// A Send now interrupt that ended the turn just after it took its prompt.
+    ReadAndStopped,
     /// A Send now interrupt left unsent: its prompt still waits, but the
     /// running turn took an earlier one, so it goes when that turn ends.
     AfterTurn,
@@ -600,6 +633,26 @@ pub(super) struct Ended {
     pub(super) allowed: bool,
     pub(super) subagent: bool,
     pub(super) owner: bool,
+}
+/// What is new of the reply being written (`live.js`).
+#[derive(Deserialize)]
+pub(super) struct ReplyText {
+    pub(super) v: u8,
+    pub(super) session_id: String,
+    pub(super) pieces: Vec<ReplyPiece>,
+}
+#[derive(Deserialize)]
+pub(super) struct ReplyPiece {
+    pub(super) block: u64,
+    /// `text` is all of the block so far, not more of it.
+    #[serde(default)]
+    pub(super) whole: bool,
+    pub(super) text: String,
+    /// The row it is, once whole.
+    #[serde(default)]
+    pub(super) source: Option<String>,
+    #[serde(default)]
+    pub(super) gone: bool,
 }
 /// The row Claude stored messages as, each its `part` of it (`rows.js`).
 #[derive(Deserialize)]
@@ -661,6 +714,9 @@ pub(super) enum Operation {
         allow: bool,
         #[serde(default)]
         words: Option<String>,
+        /// Saves the rules it offers too.
+        #[serde(default)]
+        always: bool,
     },
     Withdraw {
         prompt: String,
@@ -675,6 +731,12 @@ pub(super) enum Operation {
     /// Whether that message, by its command id, stands in the prompt alone.
     Alone {
         prompt: String,
+    },
+    /// The reply as it is written, once there is more of it than `after` (`vendetta_harness::live`).
+    Live {
+        #[serde(default)]
+        after: Option<String>,
+        wait_ms: u64,
     },
     /// The Mod's posts are refused until Claude loads its organization policy:
     /// told by a process the Mod starts (`bridge-note`), which is not refused.

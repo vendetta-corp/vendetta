@@ -2,5 +2,6 @@
 //! launches into, a pane's screen, the desktop, and global shortcuts.
 
 pub mod desktop;
+pub mod headless;
 pub mod screen;
 pub mod terminal;

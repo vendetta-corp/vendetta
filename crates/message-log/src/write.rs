@@ -45,19 +45,32 @@ impl Log {
         self.disk.accepts()?;
         let folder = self.files.clone();
         let writing = self.begin()?;
-        let key = insert(
-            &writing,
-            &folder,
-            no,
-            &New {
-                kind: Kind::Message,
-                state: Some(State::Waiting),
-                why: message.why.as_deref(),
-                source: None,
-                request: Some(&message.request),
-                content: &message.content,
-            },
-        )?;
+        let key = insert(&writing, &folder, no, &waiting(message))?;
+        let row = by_key(&writing, no, key)?;
+        writing.commit()?;
+        Ok(row)
+    }
+
+    /// Takes the message of the cancelled row `key` again, as one that waits: that row stays, left
+    /// empty, and the request is the new one's.
+    pub fn accept_again(&mut self, chat: &str, key: i64, message: &Message) -> Result<Row> {
+        let no = chat_no(&self.db, chat)?;
+        let before = by_key(&self.db, no, key)?;
+        if before.state != Some(State::Cancelled) {
+            return Err(before.state.map_or(Error::NoRow, Error::Settled));
+        }
+        self.disk.accepts()?;
+        let folder = self.files.clone();
+        let writing = self.begin()?;
+        // First: a copy, which takes the rows in this order, has a request once too.
+        writing
+            .prepare_cached(
+                "UPDATE row SET why = NULL, rev = ?3, request = NULL, erased = 1, text = '',
+                     data = NULL
+                 WHERE chat = ?1 AND key = ?2",
+            )?
+            .execute(params![no, key, next_rev(&writing)?])?;
+        let key = insert(&writing, &folder, no, &waiting(message))?;
         let row = by_key(&writing, no, key)?;
         writing.commit()?;
         Ok(row)
@@ -88,10 +101,22 @@ impl Log {
     /// Moves a message on: given, waiting again, cancelled, refused, or unknown. One that ended
     /// gets its place in the chat. Asking for the state it is in changes at most the reason.
     pub fn settle(&mut self, chat: &str, key: i64, to: State, why: Option<&str>) -> Result<Row> {
+        self.settle_as(chat, key, to, why, None)
+    }
+
+    /// As [`Self::settle`], and `data` replaces what the row said besides its words, at once.
+    pub fn settle_as(
+        &mut self,
+        chat: &str,
+        key: i64,
+        to: State,
+        why: Option<&str>,
+        data: Option<&str>,
+    ) -> Result<Row> {
         let no = chat_no(&self.db, chat)?;
         let row = by_key(&self.db, no, key)?;
         let now = row.state.ok_or(Error::NoRow)?;
-        if now == to && row.why.as_deref() == why {
+        if now == to && row.why.as_deref() == why && data.is_none() {
             return Ok(row);
         }
         if now != to && !now.may_become(to) {
@@ -102,9 +127,10 @@ impl Log {
         let rev = next_rev(&writing)?;
         writing
             .prepare_cached(
-                "UPDATE row SET state = ?3, why = ?4, n = ?5, rev = ?6 WHERE chat = ?1 AND key = ?2",
+                "UPDATE row SET state = ?3, why = ?4, n = ?5, rev = ?6, data = coalesce(?7, data)
+                 WHERE chat = ?1 AND key = ?2",
             )?
-            .execute(params![no, key, to.as_str(), why, n, rev])?;
+            .execute(params![no, key, to.as_str(), why, n, rev, data])?;
         let row = by_key(&writing, no, key)?;
         writing.commit()?;
         Ok(row)
@@ -425,6 +451,18 @@ struct New<'a> {
     content: &'a Content,
 }
 
+/// The row of a message that waits.
+fn waiting(message: &Message) -> New<'_> {
+    New {
+        kind: Kind::Message,
+        state: Some(State::Waiting),
+        why: message.why.as_deref(),
+        source: None,
+        request: Some(&message.request),
+        content: &message.content,
+    }
+}
+
 fn insert(db: &Connection, folder: &Path, no: i64, new: &New) -> Result<i64> {
     let key: i64 = db
         .prepare_cached("SELECT coalesce(max(key), 0) + 1 FROM row WHERE chat = ?1")?
@@ -492,7 +530,12 @@ fn described(files: &[NewFile]) -> Vec<File> {
 }
 
 /// The number a row in `state` has: the one it was given, the next, or none yet.
-fn place(db: &Connection, no: i64, given: Option<i64>, state: State) -> Result<Option<i64>> {
+pub(crate) fn place(
+    db: &Connection,
+    no: i64,
+    given: Option<i64>,
+    state: State,
+) -> Result<Option<i64>> {
     if given.is_some() || !state.numbered() {
         return Ok(given);
     }

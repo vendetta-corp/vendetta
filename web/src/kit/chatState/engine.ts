@@ -35,8 +35,6 @@ export interface ChatState {
   queues: Record<string, MessageQueue>;
   /** Each chat's Progress, by topic, while its agent has a plan. */
   progress: Record<string, Wire.Progress>;
-  /** Queued messages a server restart dropped before they were sent. */
-  droppedQueues: Record<string, QueueItem[]>;
   /** The chat list in the server's order (docs/app-protocol.md, Chat list), shown as given. */
   list: Wire.ChatList;
   /** The owner's pins: agents as topic IDs in the order pinned, projects by name in pin order. */
@@ -120,7 +118,6 @@ export interface Report {
   groups?: ProjectGroup[];
   queues?: Record<string, MessageQueue>;
   progress?: Record<string, Wire.Progress>;
-  dropped?: Record<string, QueueItem[]>;
   list?: Wire.ChatList;
   pinned?: Pinned;
   chats: ChatReport[];
@@ -153,7 +150,6 @@ function project(state: ChatState, report: Report): ChatState {
     !report.groups &&
     !report.queues &&
     !report.progress &&
-    !report.dropped &&
     !report.list &&
     !report.pinned &&
     !report.chats.length;
@@ -167,7 +163,6 @@ function project(state: ChatState, report: Report): ChatState {
   if (report.groups) next.groups = Object.fromEntries(report.groups.map((g) => [g.id, g]));
   if (report.queues) next.queues = report.queues;
   if (report.progress) next.progress = report.progress;
-  if (report.dropped) next.droppedQueues = report.dropped;
   if (report.list) next.list = report.list;
   if (report.pinned) next.pinned = report.pinned;
   if (report.chats.length) {
@@ -215,7 +210,6 @@ export function emptyState(): ChatState {
     admin: false,
     queues: {},
     progress: {},
-    droppedQueues: {},
     list: {},
     pinned: { agents: [], projects: [] },
   });
@@ -269,7 +263,6 @@ export function sameMeta(a: ChatState, b: ChatState): boolean {
     a.topics === b.topics &&
     a.queues === b.queues &&
     a.progress === b.progress &&
-    a.droppedQueues === b.droppedQueues &&
     a.list === b.list &&
     a.pinned === b.pinned
   );

@@ -283,6 +283,10 @@ pub struct SendMessage {
     /// listed with `saves_voice`: the message is saved and waits until `hear_prompt` brings them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recordings: Vec<Recording>,
+    /// The owner's own words for a turn of their own, once the agent's turn has ended: they are saved
+    /// whatever its harness, and stand in the chat's queue until then (`queue_prompt`).
+    #[serde(default, skip_serializing_if = "off")]
+    pub after_turn: bool,
 }
 
 /// A recording of a message, and where its words go.
@@ -518,6 +522,32 @@ pub struct EditPrompt {
 
 request!(EditPrompt = "edit_prompt" => Edited);
 
+/// Changes a chat's queue, by the `prompt` id of a message in it (`LogChat.queue`).
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QueuePrompt {
+    pub prompt: String,
+    pub action: QueueAction,
+    /// For `move`: its new place, from 0.
+    #[serde(default)]
+    pub to: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueAction {
+    Move,
+    /// The whole queue stands still.
+    Pause,
+    Resume,
+    /// Queues again one that nobody can say arrived, and has the queue go on.
+    Again,
+    /// Takes all out.
+    Clear,
+}
+
+request!(QueuePrompt = "queue_prompt" => Edited);
+
 /// What came of transcribing the recordings of a saved message, by its `prompt` id.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -651,6 +681,65 @@ pub struct ReadAgentProgress {
 
 request!(ReadAgentProgress = "read_agent_progress" => AgentProgress);
 
+/// The longest [`ReadAgentLive`] waits.
+pub const MAX_LIVE_WAIT_MS: u64 = 10_000;
+
+/// The reply an agent writes now, as it is written: a read that waits.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadAgentLive {
+    pub id: String,
+    /// The last answer's `cursor`; without one, from the block being written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// How long to wait for something new, at most [`MAX_LIVE_WAIT_MS`]; without it, not at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
+}
+
+request!(ReadAgentLive = "read_agent_live" => AgentLive);
+
+/// What [`ReadAgentLive`] answers. Kept nowhere: not in a file, a log, or an event.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentLive {
+    pub id: String,
+    /// Whether this agent's text can be read as it is written, where it runs.
+    pub supported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    /// What is held of blocks with no `source` yet is void: it starts over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset: bool,
+    /// What changed, in the order the blocks were written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<LiveBlock>,
+}
+
+impl AgentLive {
+    /// Whether `error` of a read is that the computer or sharer it went to is of a release without
+    /// it: such an agent has none, which is no error.
+    pub fn unknown_there(error: &str) -> bool {
+        let before = ["Unknown tool: read_agent_live", "peer_unsupported"];
+        before.iter().any(|old| error.contains(old))
+    }
+}
+
+/// A block of the reply's text, and what is new of it. One the reader doesn't hold is passed over
+/// unless `at` is 0: it came and was stored before the reader did.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LiveBlock {
+    pub block: String,
+    /// Where `text` goes, in bytes of the block's text so far; what is held past it is void.
+    pub at: u64,
+    pub text: String,
+    /// The text is whole, and is the transcript's record of this name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// The text was taken back, also after its `source` was told: it is no part of the reply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
 /// One tool call of a conversation in full, by the key its tool line carries
 /// in progress text, read from the harness's transcript now.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -729,9 +818,12 @@ pub struct AnswerAgentApproval {
     pub id: String,
     pub approval_id: String,
     pub allow: bool,
-    /// Why a plan is rejected, which its agent reads: for nothing else.
+    /// Why it is refused, which its agent reads: for a plan, or an approval that takes `words`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
+    /// Allows it, and saves the rules the approval's `always` told of.
+    #[serde(default, skip_serializing_if = "off")]
+    pub always: bool,
 }
 
 request!(AnswerAgentApproval = "answer_agent_approval" => ApprovalAnswered);

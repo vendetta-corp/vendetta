@@ -201,6 +201,9 @@ struct WebMessage<'a> {
     /// Said in a chat of the message log, which never got it.
     #[serde(skip_serializing_if = "skip")]
     unlogged: bool,
+    /// Its agent writes it now (`Message::writing`).
+    #[serde(skip_serializing_if = "skip")]
+    writing: bool,
 }
 
 /// The media marks name, as the wire has them.
@@ -292,6 +295,7 @@ fn message(m: &Message) -> WebMessage<'_> {
             .map(|t| if t.is_empty() { vec![] } else { vec![t] }),
         row: m.row.as_deref(),
         unlogged: m.unlogged,
+        writing: m.writing,
     }
 }
 
@@ -400,7 +404,6 @@ fn report(
         changes.progress = true;
         changes.list = true;
         changes.pinned = true;
-        changes.dropped = true;
         changes.messages = state
             .messages
             .iter()
@@ -469,9 +472,6 @@ fn report(
     }
     if changes.pinned {
         out.insert("pinned".into(), json!(state.pinned));
-    }
-    if changes.dropped {
-        out.insert("dropped".into(), json!(state.dropped));
     }
     let chats: Vec<Value> = changes
         .messages
@@ -580,7 +580,7 @@ pub(crate) fn rows_json(
 }
 
 /// The store's one chat engine. Every call answers with a report, as JSON:
-/// `{effects, scalars, topics, removedTopics, groups?, queues?, progress?, dropped?,
+/// `{effects, scalars, topics, removedTopics, groups?, queues?, progress?,
 /// chats: [{key, gone?, order?, changed, updated?, appended?}]}`.
 #[wasm_bindgen(js_name = ChatEngine)]
 pub struct WebChatEngine {
@@ -688,9 +688,16 @@ impl WebChatEngine {
             .map(|ago| ago as f64)
     }
 
-    /// The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
-    pub fn again(&mut self, client_id: &str, now_ms: f64) -> String {
-        self.chat.again(client_id, now_ms as i64);
+    /// Whether Send again sends a message as a new one (`Chat::goes_anew`).
+    #[wasm_bindgen(js_name = goesAnew)]
+    pub fn goes_anew(&self, client_id: &str) -> bool {
+        self.chat.goes_anew(client_id)
+    }
+
+    /// The owner sends a failed message again, as `new_id` where it goes anew; it still shows failed
+    /// when too little is kept (`Chat::again`).
+    pub fn again(&mut self, client_id: &str, new_id: &str, now_ms: f64) -> String {
+        self.chat.again(client_id, new_id, now_ms as i64);
         report(&mut self.chat, vec![], false, Map::new())
     }
 
@@ -806,12 +813,6 @@ impl WebChatEngine {
         report(&mut self.chat, vec![], false, extra)
     }
 
-    #[wasm_bindgen(js_name = forgetDropped)]
-    pub fn forget_dropped(&mut self, topic: &str) -> String {
-        self.chat.forget_dropped(topic);
-        report(&mut self.chat, vec![], false, Map::new())
-    }
-
     #[wasm_bindgen(js_name = saveMeta)]
     pub fn save_meta(&self) -> String {
         self.chat.save_meta()
@@ -916,6 +917,19 @@ impl WebChatEngine {
         let logged = self.chat.logged(topic.as_deref());
         let lines = logged.map_or_else(Vec::new, |logged| logged.lines(&drawn));
         rows_json(list, &starts, &drawn, &lines)
+    }
+
+    /// The frame to send as this device begins to show the chat `topic`, or none any more, if the
+    /// server takes it (`Chat::live_text_frame`).
+    #[wasm_bindgen(js_name = liveTextFrame)]
+    pub fn live_text_frame(&self, topic: Option<String>) -> Option<String> {
+        let frame = self.chat.live_text_frame(topic.as_deref());
+        frame.map(|frame| frame.to_string())
+    }
+
+    /// The link is gone (`Chat::unlinked`).
+    pub fn unlinked(&mut self) {
+        self.chat.unlinked();
     }
 
     /// Draws a chat of the message log anew (`Chat::draw_logged`): its rows, what a reply quotes and

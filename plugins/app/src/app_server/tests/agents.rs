@@ -1267,13 +1267,6 @@ fn changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again() {
         _ => Some(Ok(json!({"ok":true}))),
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
-    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta", "vendetta").unwrap();
-    let topic = app
-        .create("✓ vendetta / tests", Some(&group))
-        .unwrap()
-        .thread
-        .unwrap();
     let (mut socket, token, snapshot) = pair(&fixture);
     let device = snapshot["device"].as_str().unwrap().to_owned();
     let frames = [
@@ -1281,7 +1274,6 @@ fn changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again() {
             "args":{"name":"nightly","cron":"0 3 * * *","prompt":"run"}}),
         json!({"type":"agents","request":"r","action":"resume","args":{"id":"history-1"}}),
         json!({"type":"agents","request":"p","action":"projects"}),
-        json!({"type":"queue","request":"q","action":"add","topic":topic,"text":"after this"}),
     ];
     let answer = |socket: &mut Client, frame: &Value| {
         write(socket, frame.clone());
@@ -1314,11 +1306,6 @@ fn changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again() {
             "list_projects"
         ],
         "changes once, reads again"
-    );
-    assert_eq!(
-        fixture.hub.lock().queue(&topic).items.len(),
-        1,
-        "queued once"
     );
     // A refusal ran nothing: it is not kept, and may go again.
     write(
@@ -1837,4 +1824,70 @@ fn move_agent_forwards_moves_and_every_refusal() {
         go.1,
         json!({"agent":"worker:w1:claude:s1","to":"mini","knowing":"copy_lacks","project":"p1"})
     );
+}
+
+/// The worker of the chat's agent has the queue; an edit sent again after a dropped link runs once.
+#[test]
+fn a_queue_edit_goes_to_the_worker_once_and_a_refusal_says_why() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, params| match method {
+        "list_agents" => Some(Ok(json!({"agents": [
+            {"id": "a", "conversation_key": "conv", "process_key": "p", "state": "running"},
+        ]}))),
+        "send_message" if params["text"] == "full" => Some(Err("The queue is full".into())),
+        "send_message" => Some(Ok(json!({"id": "a", "submitted": true}))),
+        "queue_prompt" => Some(Ok(json!({"prompt": params["prompt"], "edited": true}))),
+        "cancel_prompt" => Some(Ok(json!({"prompt": params["prompt"], "cancelled": false}))),
+        _ => Some(Err("unexpected".into())),
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta", "vendetta").unwrap();
+    let mut chat = |name: &str| app.create(name, Some(&group)).unwrap().thread.unwrap();
+    let topic = chat("▶ vendetta / tests");
+    let starting = chat("▶ vendetta / new");
+    let bound = json!([{"conversation_key": "conv",
+                        "destination": {"channel": "app", "thread": topic}}]);
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics": bound}).to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let mut act = |request: &str, topic: &str, more: Value, kind: &str| {
+        let mut frame = json!({"type": "queue", "request": request, "topic": topic});
+        let fields = more.as_object().unwrap().clone();
+        frame.as_object_mut().unwrap().extend(fields);
+        write(&mut socket, frame);
+        next_of(&mut socket, kind)
+    };
+    let add = |text: &str| json!({"action": "add", "text": text});
+    let added = act("1", &topic, add("next"), "queue_result");
+    assert_eq!(act("1", &topic, add("next"), "queue_result"), added);
+    let id = added["id"].as_str().unwrap();
+    let to = json!({"action": "move", "id": id, "index": 2});
+    assert_eq!(act("2", &topic, to, "queue_result")["ok"], true);
+    let gone = act("3", &topic, json!({"action": "remove", "id": id}), "error");
+    assert!(gone["message"].as_str().unwrap().contains("already sent"));
+    assert_eq!(act("4", &topic, add("full"), "error")["id"], "4");
+    let early = act("5", &starting, add("early"), "error");
+    assert!(early["message"].as_str().unwrap().contains("starting"));
+    let calls = calls.lock().unwrap();
+    let calls = calls.iter().filter(|(method, _)| method != "list_agents");
+    let calls: Vec<_> = calls
+        .map(|(method, args)| (method.as_str(), args))
+        .collect();
+    let sent = json!({"id": "a", "text": "next", "request": id, "after_turn": true});
+    assert_eq!(calls[0], ("send_message", &sent));
+    let moved = json!({"prompt": id, "action": "move", "to": 2});
+    assert_eq!(calls[1], ("queue_prompt", &moved));
+    let methods: Vec<_> = calls.iter().map(|(method, _)| *method).collect();
+    let once = [
+        "send_message",
+        "queue_prompt",
+        "cancel_prompt",
+        "send_message",
+    ];
+    assert_eq!(methods, once);
 }

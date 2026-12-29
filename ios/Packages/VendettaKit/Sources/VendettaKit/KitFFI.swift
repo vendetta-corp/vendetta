@@ -609,9 +609,10 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func addOutgoing(clientId: String, outgoing: String)  -> KitReport
     
     /**
-     * The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
+     * The owner sends a failed message again, as `new_id` where it goes anew; it still shows failed
+     * when too little is kept (`Chat::again`).
      */
-    func again(clientId: String, nowMs: Int64)  -> KitReport
+    func again(clientId: String, newId: String, nowMs: Int64)  -> KitReport
     
     /**
      * How long ago a message was first written, for its `send` (`Chat::ago`).
@@ -695,12 +696,15 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      */
     func failUnconfirmed(keep: [String])  -> KitFailed
     
-    func forgetDropped(topic: String)  -> KitReport
-    
     /**
      * A message that waited goes now, or fails: this device then keeps it no longer (`Chat::go`).
      */
     func go(clientId: String, nowMs: Int64)  -> KitReport
+    
+    /**
+     * Whether Send again sends a message as a new one (`Chat::goes_anew`).
+     */
+    func goesAnew(clientId: String)  -> Bool
     
     /**
      * Whether the server holds older messages of the chat than those held.
@@ -741,6 +745,12 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      * Whether this device still keeps a message (`Chat::keeps`).
      */
     func keeps(clientId: String)  -> Bool
+    
+    /**
+     * The frame to send as this device begins to show the chat `topic`, or none any more, if the
+     * server takes it (`Chat::live_text_frame`).
+     */
+    func liveTextFrame(topic: String?)  -> String?
     
     func loadChat(key: String, json: String)  -> Bool
     
@@ -902,6 +912,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func turnStart(topic: String?, started: Int64?, seenMs: Int64)  -> Int64
     
     /**
+     * The link is gone (`Chat::unlinked`).
+     */
+    func unlinked() 
+    
+    /**
      * A chat's unread messages, as the badge counts them.
      */
     func unread(topic: String?)  -> UInt32
@@ -1013,12 +1028,14 @@ open func addOutgoing(clientId: String, outgoing: String) -> KitReport  {
 }
     
     /**
-     * The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
+     * The owner sends a failed message again, as `new_id` where it goes anew; it still shows failed
+     * when too little is kept (`Chat::again`).
      */
-open func again(clientId: String, nowMs: Int64) -> KitReport  {
+open func again(clientId: String, newId: String, nowMs: Int64) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_again(self.uniffiClonePointer(),
         FfiConverterString.lower(clientId),
+        FfiConverterString.lower(newId),
         FfiConverterInt64.lower(nowMs),$0
     )
 })
@@ -1208,14 +1225,6 @@ open func failUnconfirmed(keep: [String]) -> KitFailed  {
 })
 }
     
-open func forgetDropped(topic: String) -> KitReport  {
-    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_method_chatengine_forget_dropped(self.uniffiClonePointer(),
-        FfiConverterString.lower(topic),$0
-    )
-})
-}
-    
     /**
      * A message that waited goes now, or fails: this device then keeps it no longer (`Chat::go`).
      */
@@ -1224,6 +1233,17 @@ open func go(clientId: String, nowMs: Int64) -> KitReport  {
     uniffi_vendetta_kit_fn_method_chatengine_go(self.uniffiClonePointer(),
         FfiConverterString.lower(clientId),
         FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * Whether Send again sends a message as a new one (`Chat::goes_anew`).
+     */
+open func goesAnew(clientId: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_goes_anew(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),$0
     )
 })
 }
@@ -1312,6 +1332,18 @@ open func keeps(clientId: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_keeps(self.uniffiClonePointer(),
         FfiConverterString.lower(clientId),$0
+    )
+})
+}
+    
+    /**
+     * The frame to send as this device begins to show the chat `topic`, or none any more, if the
+     * server takes it (`Chat::live_text_frame`).
+     */
+open func liveTextFrame(topic: String?) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_live_text_frame(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),$0
     )
 })
 }
@@ -1686,6 +1718,15 @@ open func turnStart(topic: String?, started: Int64?, seenMs: Int64) -> Int64  {
         FfiConverterInt64.lower(seenMs),$0
     )
 })
+}
+    
+    /**
+     * The link is gone (`Chat::unlinked`).
+     */
+open func unlinked()  {try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_unlinked(self.uniffiClonePointer(),$0
+    )
+}
 }
     
     /**
@@ -14785,7 +14826,6 @@ public struct KitReport {
      * The owner's pins, when they changed.
      */
     public var pinned: KitPinned?
-    public var dropped: [KitQueue]?
     /**
      * The owner's messages whose chat the server doesn't list, when they changed (`Chat::unplaced`).
      */
@@ -14803,7 +14843,7 @@ public struct KitReport {
          */list: KitChatList?, 
         /**
          * The owner's pins, when they changed.
-         */pinned: KitPinned?, dropped: [KitQueue]?, 
+         */pinned: KitPinned?, 
         /**
          * The owner's messages whose chat the server doesn't list, when they changed (`Chat::unplaced`).
          */unplaced: [KitUnplaced]?, chats: [KitChatChange]) {
@@ -14816,7 +14856,6 @@ public struct KitReport {
         self.progress = progress
         self.list = list
         self.pinned = pinned
-        self.dropped = dropped
         self.unplaced = unplaced
         self.chats = chats
     }
@@ -14856,9 +14895,6 @@ extension KitReport: Equatable, Hashable {
         if lhs.pinned != rhs.pinned {
             return false
         }
-        if lhs.dropped != rhs.dropped {
-            return false
-        }
         if lhs.unplaced != rhs.unplaced {
             return false
         }
@@ -14878,7 +14914,6 @@ extension KitReport: Equatable, Hashable {
         hasher.combine(progress)
         hasher.combine(list)
         hasher.combine(pinned)
-        hasher.combine(dropped)
         hasher.combine(unplaced)
         hasher.combine(chats)
     }
@@ -14902,7 +14937,6 @@ public struct FfiConverterTypeKitReport: FfiConverterRustBuffer {
                 progress: FfiConverterOptionString.read(from: &buf), 
                 list: FfiConverterOptionTypeKitChatList.read(from: &buf), 
                 pinned: FfiConverterOptionTypeKitPinned.read(from: &buf), 
-                dropped: FfiConverterOptionSequenceTypeKitQueue.read(from: &buf), 
                 unplaced: FfiConverterOptionSequenceTypeKitUnplaced.read(from: &buf), 
                 chats: FfiConverterSequenceTypeKitChatChange.read(from: &buf)
         )
@@ -14918,7 +14952,6 @@ public struct FfiConverterTypeKitReport: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.progress, into: &buf)
         FfiConverterOptionTypeKitChatList.write(value.list, into: &buf)
         FfiConverterOptionTypeKitPinned.write(value.pinned, into: &buf)
-        FfiConverterOptionSequenceTypeKitQueue.write(value.dropped, into: &buf)
         FfiConverterOptionSequenceTypeKitUnplaced.write(value.unplaced, into: &buf)
         FfiConverterSequenceTypeKitChatChange.write(value.chats, into: &buf)
     }
@@ -17122,10 +17155,6 @@ public struct KitStartView {
      * Offer Retry (`agents retry {topic}`).
      */
     public var retry: Bool
-    /**
-     * The composer adds to the chat's queue instead of sending.
-     */
-    public var queues: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -17144,17 +17173,13 @@ public struct KitStartView {
          */tone: String, spinner: Bool, 
         /**
          * Offer Retry (`agents retry {topic}`).
-         */retry: Bool, 
-        /**
-         * The composer adds to the chat's queue instead of sending.
-         */queues: Bool) {
+         */retry: Bool) {
         self.phase = phase
         self.title = title
         self.detail = detail
         self.tone = tone
         self.spinner = spinner
         self.retry = retry
-        self.queues = queues
     }
 }
 
@@ -17183,9 +17208,6 @@ extension KitStartView: Equatable, Hashable {
         if lhs.retry != rhs.retry {
             return false
         }
-        if lhs.queues != rhs.queues {
-            return false
-        }
         return true
     }
 
@@ -17196,7 +17218,6 @@ extension KitStartView: Equatable, Hashable {
         hasher.combine(tone)
         hasher.combine(spinner)
         hasher.combine(retry)
-        hasher.combine(queues)
     }
 }
 
@@ -17214,8 +17235,7 @@ public struct FfiConverterTypeKitStartView: FfiConverterRustBuffer {
                 detail: FfiConverterOptionString.read(from: &buf), 
                 tone: FfiConverterString.read(from: &buf), 
                 spinner: FfiConverterBool.read(from: &buf), 
-                retry: FfiConverterBool.read(from: &buf), 
-                queues: FfiConverterBool.read(from: &buf)
+                retry: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -17226,7 +17246,6 @@ public struct FfiConverterTypeKitStartView: FfiConverterRustBuffer {
         FfiConverterString.write(value.tone, into: &buf)
         FfiConverterBool.write(value.spinner, into: &buf)
         FfiConverterBool.write(value.retry, into: &buf)
-        FfiConverterBool.write(value.queues, into: &buf)
     }
 }
 
@@ -32276,15 +32295,13 @@ public func pushCleared(topic: String?, message: String?, clearTopic: String?, u
 })
 }
 /**
- * What waits to be sent, in words (`queued::summary`): `items` in the queue, `dropped` that a
- * restart lost.
+ * What waits to be sent, in words (`queued::summary`): `items` in the queue.
  */
-public func queueSummary(items: UInt32, paused: Bool, dropped: UInt32) -> String  {
+public func queueSummary(items: UInt32, paused: Bool) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_queue_summary(
         FfiConverterUInt32.lower(items),
-        FfiConverterBool.lower(paused),
-        FfiConverterUInt32.lower(dropped),$0
+        FfiConverterBool.lower(paused),$0
     )
 })
 }
@@ -34151,7 +34168,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_push_cleared() != 33519) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_queue_summary() != 34715) {
+    if (uniffi_vendetta_kit_checksum_func_queue_summary() != 59935) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_rank_hits() != 63746) {
@@ -34553,7 +34570,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_add_outgoing() != 56586) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_again() != 18652) {
+    if (uniffi_vendetta_kit_checksum_method_chatengine_again() != 38803) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_ago() != 62312) {
@@ -34604,10 +34621,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_fail_unconfirmed() != 20766) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_forget_dropped() != 455) {
+    if (uniffi_vendetta_kit_checksum_method_chatengine_go() != 23901) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_go() != 23901) {
+    if (uniffi_vendetta_kit_checksum_method_chatengine_goes_anew() != 10530) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_has_older() != 36002) {
@@ -34632,6 +34649,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_keeps() != 34019) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_live_text_frame() != 53029) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_load_chat() != 23874) {
@@ -34725,6 +34745,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_turn_start() != 37686) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_unlinked() != 61166) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_unread() != 61715) {

@@ -77,6 +77,7 @@ fn agent_unless(program: &ProgramStatus, harnessed: impl Fn(&str, u32) -> bool) 
         permission_mode: None,
         choice_ms: None,
         compacting_ms: None,
+        headless: false,
     })
 }
 

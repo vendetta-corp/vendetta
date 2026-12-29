@@ -525,6 +525,12 @@ pub enum Command {
         /// Even mid-turn, or with a question or approval open.
         #[arg(long)]
         force: bool,
+        /// Without any terminal from now on.
+        #[arg(long, hide = true, conflicts_with = "regular")]
+        headless: bool,
+        /// In a terminal from now on.
+        #[arg(long, hide = true)]
+        regular: bool,
     },
     /// Delete a member of your team you no longer need, its task done: stops
     /// it if live and idle, then deletes its conversation from Vendetta with
@@ -537,7 +543,9 @@ pub enum Command {
     },
     /// Have a chat whose agent ended go on at another of your computers, from the copy the
     /// coordinator keeps; without one, say how its move stands.
-    #[command(hide = true)]
+    ///
+    /// Its name, team, schedules, model and effort go along, and what waits for it. Its links open
+    /// it there. Work that was not pushed stays where it is.
     Move {
         /// The conversation, by key.
         agent: String,
@@ -599,6 +607,12 @@ pub struct CreateArgs {
     /// In the project's tmux session, or a new terminal window.
     #[arg(long, value_parser = ["tmux", "terminal"])]
     pub placement: Option<String>,
+    /// Start headless (without a terminal), for a harness that can.
+    #[arg(long, conflicts_with_all = ["placement", "regular", "terminal", "manager"])]
+    pub headless: bool,
+    /// Start regular (in a terminal), overriding any headless default.
+    #[arg(long, conflicts_with_all = ["placement", "headless"])]
+    pub regular: bool,
     /// Where it runs: `host` (this worker), a project sandbox, or, with a
     /// coordinator, another worker or one of its sandboxes (WORKER,
     /// WORKER/SANDBOX), or a run a provisioner plugin adds: KIND makes a new

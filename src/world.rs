@@ -1141,6 +1141,16 @@ pub(crate) fn agent_main() {
                 if let Ok(open) = std::fs::read_to_string(dir.join(format!("approvals-{pid}"))) {
                     response["approvals"] = serde_json::from_str(&open).unwrap();
                 }
+                // The question the test opened in it, and its call.
+                if let Ok(open) = std::fs::read_to_string(dir.join(format!("question-{pid}"))) {
+                    let open: Value = serde_json::from_str(&open).unwrap();
+                    response["question"] = open["question"].clone();
+                    response["question_call"] = open["call"].clone();
+                }
+            }
+            Some("answer") => {
+                std::fs::remove_file(dir.join(format!("question-{pid}"))).unwrap();
+                response["submitted"] = json!(true);
             }
             Some("approve") => {
                 std::fs::remove_file(dir.join(format!("approvals-{pid}"))).unwrap();

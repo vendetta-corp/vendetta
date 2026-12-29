@@ -13,7 +13,8 @@ mod titles;
 mod tools;
 mod usage;
 
-pub use usage::{EFFORTS, Switch, compacted_since, effort_of, switches};
+pub use commands::only_in_terminal;
+pub use usage::{EFFORTS, Switch, compacted_since, effort_of, switch_said, switches};
 
 pub use usage::{cached_account, config_root, live_limits, merge_limits};
 
@@ -175,6 +176,7 @@ impl Plugin for Claude {
                 NamesMessages,
                 SavesMessages,
                 RestartsUnknown,
+                Headless,
             ],
             detect: Detect {
                 names: owned(&["claude"]),
@@ -440,7 +442,16 @@ impl Plugin for Claude {
         )
     }
 
+    /// A message that joined a turn of a Claude without a terminal has a row of its own id, which
+    /// nobody is told: the one it was given under names it.
     fn record_id<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        let joined = &value["attachment"];
+        if value["entrypoint"] == "sdk-cli"
+            && queued_prompt(joined)
+            && let Some(given) = joined["source_uuid"].as_str()
+        {
+            return Some(given);
+        }
         value["uuid"].as_str()
     }
 
@@ -990,9 +1001,15 @@ fn transient_error(value: &Value) -> bool {
 }
 
 /// Whether a record is what the owner sent through Vendetta: the mod marks that, and its name
-/// alone is on its own prompts too.
+/// alone is on its own prompts too. One without a terminal gets its prompts from nobody else, and
+/// marks what it tells itself.
 fn given(value: &Value) -> bool {
     let queued = &value["attachment"];
+    if value["entrypoint"] == "sdk-cli" && value["origin"].is_null() && queued["origin"].is_null() {
+        let own = |text: &str| text.starts_with(['<', '[']);
+        return user(value) && !own(&content_text(&value["message"]["content"]))
+            || root(value) && queued_prompt(queued);
+    }
     match root(value) && queued_prompt(queued) {
         true => sent_for_owner(&queued["origin"]),
         false => user(value) && sent_for_owner(&value["origin"]),

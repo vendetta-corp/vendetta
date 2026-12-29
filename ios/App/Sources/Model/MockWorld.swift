@@ -563,7 +563,7 @@ extension MockSocket {
         snapshot["progress"] = Self.progressSnapshot()
         snapshot["harnesses"] = Self.harnesses
         snapshot["features"] = [
-            "send_age": true, "personal_hub": true, "live_activities": .bool(MockSocket.showsLive), "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
+            "send_age": true, "live_text": true, "personal_hub": true, "live_activities": .bool(MockSocket.showsLive), "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,
             // `-UITestVoiceLimit 8`: voice notes stop and send after 8 seconds.
             "voice_max_seconds": .number(Double(UITestScenario.argument("-UITestVoiceLimit").flatMap(Int.init) ?? 900)),
@@ -579,11 +579,11 @@ extension MockSocket {
         var queues: [JSON] = MockSocket.queues.map { topic, items in
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
         }
-        // MUX_QUEUE_SENDING=<topic>: its queue is empty, its last message still with the agent.
+        // MUX_QUEUE_SENDING=<topic>: its queue is empty, its last message on its way to the agent.
         if let topic = ProcessInfo.processInfo.environment["MUX_QUEUE_SENDING"] {
             queues.append(["topic": .string(topic), "items": [], "sending": "9", "paused": false])
         }
-        // `MUX_QUEUE_STOPPED=t-thinking`: a queue stopped by a refused message.
+        // `MUX_QUEUE_STOPPED=t-thinking`: a paused queue.
         if let topic = ProcessInfo.processInfo.environment["MUX_QUEUE_STOPPED"] {
             queues.append(["topic": .string(topic), "items": [["id": "p1", "text": "Then update the changelog"]], "paused": true])
         }

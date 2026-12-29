@@ -48,7 +48,7 @@ describe("sandbox refusals", () => {
 
   test("a refused send keeps the worker's sentence and its reason", () => {
     const [next, effects] = chat.apply(sending(), { type: "send_failed", client_id: "c1", reason: "sandbox_stopped", message: "The sandbox groceries is stopped." });
-    expect(effects).toEqual([{ type: "sendFailed", clientId: "c1", message: "The sandbox groceries is stopped.", reason: "sandbox_stopped" }]);
+    expect(effects).toEqual([{ type: "sendFailed", clientId: "c1", message: "The sandbox groceries is stopped." }]);
     expect(chat.findLocal(next, "c1")).toMatchObject({ delivery: "failed", error: "The sandbox groceries is stopped.", refusal: "sandbox_stopped" });
     // A failure without a known reason is an ordinary one.
     const [plain] = chat.apply(sending(), { type: "send_failed", client_id: "c1", reason: "other", message: "Unknown topic" });

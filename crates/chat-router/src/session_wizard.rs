@@ -857,9 +857,10 @@ impl Router {
                 },
             )
             .transpose()?;
-        // The worker places it on its launch host.
+        // The worker places it on its launch host. The wizard binds by tmux pane, so
+        // it always requests regular (in a terminal) placement.
         // A new chat names neither project nor folder: the worker makes one in Chats.
-        let mut args = json!({"provider":wizard.provider.as_str()});
+        let mut args = json!({"provider": wizard.provider.as_str(), "placement": "tmux"});
         if let Some(cwd) = &cwd {
             args["project"] = json!(project.name);
             args["cwd"] = json!(cwd);

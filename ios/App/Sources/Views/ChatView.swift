@@ -128,7 +128,7 @@ struct ChatView: View {
         // Out of reach: neither working nor taking input until it is back.
         let gone = model.outOfReach(info)
         let running: Bool = info?.state == .running && gone == nil
-        // A new agent's start shows in its own bar until it is ready, and the composer queues meanwhile.
+        // A new agent's start shows in its own bar until it is ready; what is written meanwhile waits here for it.
         let starting = info?.starting == true
         let title = feed.title
         // The window, each response on its own, albums, a question's resolved
@@ -264,7 +264,7 @@ struct ChatView: View {
                                 Composer(
                                     topic: topic, replyTo: $replyTo, replyItem: $replyItem, facts: facts,
                                     inspect: { inspecting = .agent }, running: running,
-                                    queues: feed.start?.view().queues == true)
+                                    starting: starting)
                             }
                             }
                         }
@@ -805,7 +805,8 @@ extension ChatView {
         // In the background, newest first: what shows first. Never on the main thread
         // while the chat draws, as a page of older rows arrives mid-scroll.
         Prerender.soon(pending.reversed())
-        feed.prerendered.formUnion(pending.map(\.id))
+        // A reply being written grows: keep it out of `prerendered` so only it renders again.
+        feed.prerendered.formUnion(pending.filter { !$0.writing }.map(\.id))
     }
 
     /// The messages of entries about to show, rendered in the background.
@@ -822,7 +823,7 @@ extension ChatView {
         // A folded run's messages are searched in its place, in chat order.
         var ids: [String] = []
         for shown in messages {
-            for message in runs[shown.id]?.messages ?? [shown] {
+            for message in runs[shown.id]?.messages ?? [shown] where !message.writing {
                 let text: String = message.text + "\n" + (message.transcript ?? "")
                 if text.range(of: finding, options: [.caseInsensitive, .diacriticInsensitive]) != nil { ids.append(message.id) }
             }

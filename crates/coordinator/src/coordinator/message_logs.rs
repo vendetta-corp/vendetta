@@ -381,11 +381,17 @@ pub(super) fn call(
         _ => Vec::new(),
     };
     let answer = coordinator.message_logs.call(id, method, params)?;
+    let homes = coordinator.homes.version();
     for one in &gone {
         if let (Some(harness), Some(conversation)) = (&one.harness, &one.conversation) {
             let conversation = vendetta_protocol::logged_key(harness, conversation);
-            coordinator.homes.deleted(&conversation, id)?;
+            for left in coordinator.homes.gone(&conversation, id)? {
+                super::waiting_deletions::leave(coordinator, &left)?;
+            }
         }
+    }
+    if coordinator.homes.version() != homes {
+        super::homes::follow(coordinator)?;
     }
     super::waiting_deletions::copy_deleted(coordinator, id, &gone)?;
     if matches!(method, "log_delete" | "log_copy") {

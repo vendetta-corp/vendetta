@@ -87,7 +87,7 @@ impl agents::Handle for Control {
     }
 
     fn restart(&mut self, id: &str, by: agents::RestartBy) -> Result<Restarted> {
-        Control::restart(self, id, by)
+        Control::restart(self, id, by, None)
     }
 
     fn send_as(
