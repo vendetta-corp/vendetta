@@ -407,6 +407,8 @@ enum Picking {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsageDialog {
     pub topic: String,
+    /// The agent runs without a terminal.
+    headless: bool,
     picking: Option<Picking>,
 }
 
@@ -424,9 +426,10 @@ pub(crate) enum Asked {
 }
 
 impl UsageDialog {
-    pub(crate) fn new(topic: &str) -> Self {
+    pub(crate) fn new(topic: &str, headless: bool) -> Self {
         Self {
             topic: topic.to_owned(),
+            headless,
             picking: None,
         }
     }
@@ -522,11 +525,10 @@ impl UsageDialog {
         read: Option<&(Info, i64)>,
         error: Option<&str>,
         choices: Option<&Choices>,
-        headless: bool,
         now_ms: i64,
     ) {
-        let paragraph = Paragraph::new(self.lines(read, error, choices, headless, now_ms))
-            .wrap(Wrap { trim: false });
+        let paragraph =
+            Paragraph::new(self.lines(read, error, choices, now_ms)).wrap(Wrap { trim: false });
         // Rows as wrapped in the modal's text width (border and padding off), so a
         // long line never pushes the keys out of the box.
         let width = 76u16.min(frame.area().width).saturating_sub(4);
@@ -540,7 +542,6 @@ impl UsageDialog {
         read: Option<&(Info, i64)>,
         error: Option<&str>,
         choices: Option<&Choices>,
-        headless: bool,
         now_ms: i64,
     ) -> Vec<Line<'static>> {
         let fg = Style::default().fg(FG);
@@ -598,7 +599,7 @@ impl UsageDialog {
                 None => Span::styled("Not recorded", muted),
             }];
             spans.push(Span::styled(format!("  {by}"), muted));
-            if headless {
+            if self.headless {
                 spans.push(Span::styled(" · Headless", muted));
             }
             if let Some(effort) = info.model.as_ref().and_then(|m| m.effort.clone()) {
@@ -834,7 +835,7 @@ mod tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
         terminal
             .draw(|frame| {
-                UsageDialog::new("t1").draw(frame, "P", Some(&read), None, None, false, 0)
+                UsageDialog::new("t1", false).draw(frame, "P", Some(&read), None, None, 0)
             })
             .unwrap();
         let screen: String = terminal
@@ -888,7 +889,7 @@ mod tests {
             efforts: vec!["low".into(), "high".into()],
         };
         let key = |c| KeyEvent::new(c, KeyModifiers::empty());
-        let mut view = UsageDialog::new("t1");
+        let mut view = UsageDialog::new("t1", false);
         // Nothing to switch when the provider doesn't change it live.
         assert_eq!(view.key(key(KeyCode::Char('m')), None), Asked::Stay);
         assert!(view.picking.is_none());

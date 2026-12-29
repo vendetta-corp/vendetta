@@ -537,7 +537,10 @@ impl ChatView {
             }
             Act::Plugin(plugin, node) => self.model.plugin_action(topic, &plugin, &node),
             Act::Usage => {
-                self.dialog = Some(Dialog::Usage(super::usage::UsageDialog::new(topic)));
+                let headless = self.model.topic(topic).is_some_and(|t| t.headless);
+                self.dialog = Some(Dialog::Usage(super::usage::UsageDialog::new(
+                    topic, headless,
+                )));
                 self.model.read_info(topic);
             }
             Act::Picture => {

@@ -975,7 +975,6 @@ impl ChatView {
                 let info = self.model.infos.get(&view.topic);
                 let topic = self.model.topic(&view.topic);
                 let title = topic.map(|t| t.title.clone()).unwrap_or_default();
-                let headless = topic.is_some_and(|t| t.headless);
                 let choices = self.usage_choices(&view.topic);
                 view.draw(
                     frame,
@@ -983,7 +982,6 @@ impl ChatView {
                     info.and_then(|i| i.read.as_ref()),
                     info.and_then(|i| i.error.as_deref()),
                     choices.as_ref().map(|(c, _)| c),
-                    headless,
                     now_ms(),
                 );
                 return;
