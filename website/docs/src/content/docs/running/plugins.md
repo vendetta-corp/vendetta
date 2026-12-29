@@ -1,7 +1,7 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -455,6 +455,8 @@ only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 ```toml
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log"]
+runs = "once"             # where it runs in a fleet: "once" (one computer for everyone),
+                          # "every" (every computer, shown as one), or "local" (default; only where used)
 host_only = true          # works on this host's terminals or desktop, or serves you alone:
                           # a person's Vendetta (docs/people.md) refuses to run it
 delivers_alerts = true    # it calls deliver_notifications: `vendetta notify test` fails

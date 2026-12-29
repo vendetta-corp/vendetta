@@ -810,6 +810,28 @@
             "type": "boolean",
             "x-shared": "confirm"
           },
+          "runs": {
+            "default": "local",
+            "description": "Manifest, for a plugin Vendetta does not ship: where it runs in a fleet\n(`once`, `every`, or `local`).",
+            "oneOf": [
+              {
+                "const": "once",
+                "description": "One computer runs it for the whole fleet; calls and pages go there.",
+                "type": "string"
+              },
+              {
+                "const": "every",
+                "description": "Every computer runs it, and the apps show them as one.",
+                "type": "string"
+              },
+              {
+                "const": "local",
+                "description": "Only where it is used; offers nothing to another computer.",
+                "type": "string"
+              }
+            ],
+            "x-shared": "confirm"
+          },
           "serves_apps": {
             "default": false,
             "description": "Manifest: it serves the apps (a role).",
