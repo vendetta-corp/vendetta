@@ -127,27 +127,70 @@ pub fn same_host_coordinator() -> bool {
     same_host
 }
 
+vendetta_instance::instance_local! {
+    static LAST_COORDINATOR_PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+}
+
+/// Records or clears a problem reading or applying `coordinator.toml` on the
+/// worker side: logs once when the problem changes so repeated config reads
+/// never spam stderr, and lets the worker's reload loop surface it as a config alert.
+pub fn report_coordinator_problem(problem: Option<String>) {
+    let mut last = LAST_COORDINATOR_PROBLEM
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *last != problem {
+        if let Some(reason) = &problem {
+            eprintln!("Warning: {reason}");
+        }
+        *last = problem;
+    }
+}
+
+/// The current problem reading or applying `coordinator.toml`, if any.
+pub fn coordinator_problem() -> Option<String> {
+    LAST_COORDINATOR_PROBLEM
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
 /// The `[plugins.*]` tables from `coordinator.toml` beside `config_path` that
 /// apply to this worker (every plugin outside `COORDINATOR_PLUGINS`), when
 /// `own` is a joined owner worker on the coordinator's own computer.
-pub fn local_coordinator_plugins(
-    config_path: &Path,
-    own: &toml::Table,
-) -> anyhow::Result<Option<toml::Table>> {
-    use anyhow::Context;
+/// An unreadable or invalid `coordinator.toml` is logged once and skipped so
+/// `config.toml` and `shared.toml` keep working.
+pub fn local_coordinator_plugins(config_path: &Path, own: &toml::Table) -> Option<toml::Table> {
     if !joined(own) || own.contains_key("person") || !same_host_coordinator() {
-        return Ok(None);
+        report_coordinator_problem(None);
+        return None;
     }
     let coord_path = coordinator_path(config_path);
     let parsed = match std::fs::read_to_string(&coord_path) {
-        Ok(text) => table(&text).with_context(|| format!("Parse {}", coord_path.display()))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(text) => match table(&text) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                report_coordinator_problem(Some(format!(
+                    "{} ignored: {error:#}",
+                    coord_path.display()
+                )));
+                return None;
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            report_coordinator_problem(None);
+            return None;
+        }
         Err(error) => {
-            return Err(error).with_context(|| format!("Read {}", coord_path.display()));
+            report_coordinator_problem(Some(format!(
+                "Read {} ignored: {error:#}",
+                coord_path.display()
+            )));
+            return None;
         }
     };
+    report_coordinator_problem(None);
     let plugins = worker_plugins_from_coordinator(&parsed);
-    Ok((!plugins.is_empty()).then_some(plugins))
+    (!plugins.is_empty()).then_some(plugins)
 }
 
 /// `shared`, a `shared.toml` as read, with only what the shared layer may
@@ -253,7 +296,7 @@ fn layers(path: &std::path::Path, raw: &str) -> anyhow::Result<Option<Layers>> {
     if !joined(&own) {
         return Ok(None);
     }
-    let coord = local_coordinator_plugins(path, &own)?;
+    let coord = local_coordinator_plugins(path, &own);
     let shared_path = shared_path(path);
     let shared = match std::fs::read_to_string(&shared_path) {
         Ok(text) => Some(table(&text).with_context(|| format!("Parse {}", shared_path.display()))?),
@@ -303,6 +346,37 @@ pub fn read_plugin<T>(
             return Ok(read);
         }
         Err(error) => error,
+    };
+    // If `coordinator.toml`'s table for this plugin caused the failure, drop
+    // that table (logged once) so `config.toml` and `shared.toml` keep working.
+    let mut coord = coord;
+    if let Some(coord_table) = &mut coord
+        && coord_table
+            .get_mut("plugins")
+            .and_then(toml::Value::as_table_mut)
+            .and_then(|plugins| plugins.remove(plugin))
+            .is_some()
+    {
+        let without =
+            layered_with_coordinator(own.clone(), Some(coord_table.clone()), Some(shared.clone()));
+        if let Ok(read) = toml::to_string(&without)
+            .map_err(anyhow::Error::from)
+            .and_then(|t| read(&t))
+        {
+            report_coordinator_problem(Some(format!(
+                "{}: [plugins.{plugin}] ignored: {error:#}",
+                coordinator_path(path).display()
+            )));
+            report(&shared_path, Vec::new());
+            return Ok(read);
+        }
+    }
+    let load = |shared: &toml::Table| {
+        read(&toml::to_string(&layered_with_coordinator(
+            own.clone(),
+            coord.clone(),
+            Some(shared.clone()),
+        ))?)
     };
     let alone = if coord.is_some() {
         read(&toml::to_string(&layered_with_coordinator(
@@ -1311,6 +1385,17 @@ mod layer_tests {
             );
             assert!(named.contains("coordinator.toml"), "{named}");
             assert!(named.contains("plugins.speech.rate"), "{named}");
+
+            // 6. Unreadable / syntax-broken coordinator.toml is ignored so config.toml
+            //    and shared.toml keep working, and coordinator_problem() records why.
+            std::fs::write(&coord_path, "[plugins.speech\nbroken").unwrap();
+            let merged = table(&layered_text(&config_path, own).unwrap());
+            assert_eq!(
+                merged["plugins"]["speech"]["voice"].as_str(),
+                Some("own-voice")
+            );
+            assert_eq!(merged["plugins"]["speech"]["lang"].as_str(), Some("en"));
+            assert!(coordinator_problem().is_some());
         });
     }
 }

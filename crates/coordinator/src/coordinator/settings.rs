@@ -36,7 +36,7 @@ pub fn worker_lease_jobs(config: &super::Config) -> HashSet<String> {
 
 impl SharedSettings {
     pub fn new(config: PathBuf, entries: Vec<Entry>, placement: Vec<Rule>) -> Self {
-        let (jobs, has_worker) = super::Config::load(&config)
+        let (jobs, has_worker) = super::Config::load_tolerant(&config)
             .map(|loaded| {
                 (
                     worker_lease_jobs(&loaded),
@@ -63,7 +63,7 @@ impl SharedSettings {
         if !written {
             return;
         }
-        match super::Config::load(&self.config) {
+        match super::Config::load_tolerant(&self.config) {
             Ok(config) => {
                 *self.worker_leases.lock().unwrap() = (
                     worker_lease_jobs(&config),

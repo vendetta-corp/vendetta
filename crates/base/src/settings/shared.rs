@@ -332,7 +332,7 @@ impl Layers {
             }
         };
         let own = table(config)?.unwrap_or_default();
-        let coordinator = vendetta_protocol_rt::config::local_coordinator_plugins(config, &own)?;
+        let coordinator = vendetta_protocol_rt::config::local_coordinator_plugins(config, &own);
         // Joined: the layer as every reader applies it, an empty one before
         // the first arrives: the worker's own rules never apply while joined.
         let shared = if vendetta_protocol::config::joined(&own) {

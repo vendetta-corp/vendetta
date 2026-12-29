@@ -273,16 +273,47 @@ pub fn layered_with_unknown(
     if loads(&own, &toml::Table::new()).is_err() {
         return Err(own_error());
     }
-    let coord = vendetta_protocol_rt::config::local_coordinator_plugins(path, &own)?;
-    if let Some(coord_table) = &coord {
-        let merged = vendetta_protocol_rt::config::layered_with_coordinator(
-            own.clone(),
-            Some(coord_table.clone()),
-            None,
-        );
+    let coord = vendetta_protocol_rt::config::local_coordinator_plugins(path, &own);
+    let coord = if let Some(coord_table) = coord {
         let coord_path = vendetta_protocol::config::coordinator_path(path);
-        Config::parse(&toml::to_string(&merged)?, &coord_path)?;
-    }
+        let mut kept = toml::Table::new();
+        let mut bad = Vec::new();
+        if let Some(plugins) = coord_table.get("plugins").and_then(toml::Value::as_table) {
+            for (name, value) in plugins {
+                let mut candidate = kept.clone();
+                candidate.insert(name.clone(), value.clone());
+                let wrapped =
+                    toml::Table::from_iter([("plugins".to_owned(), toml::Value::Table(candidate))]);
+                let merged = vendetta_protocol_rt::config::layered_with_coordinator(
+                    own.clone(),
+                    Some(wrapped),
+                    None,
+                );
+                match toml::to_string(&merged)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|text| Config::parse(&text, &coord_path))
+                {
+                    Ok(_) => {
+                        kept.insert(name.clone(), value.clone());
+                    }
+                    Err(err) => {
+                        bad.push(format!("[plugins.{name}]: {err:#}"));
+                    }
+                }
+            }
+        }
+        if !bad.is_empty() {
+            vendetta_protocol_rt::config::report_coordinator_problem(Some(format!(
+                "{} ignored: {}",
+                coord_path.display(),
+                bad.join("; ")
+            )));
+        }
+        (!kept.is_empty())
+            .then(|| toml::Table::from_iter([("plugins".to_owned(), toml::Value::Table(kept))]))
+    } else {
+        None
+    };
     let shared_path = vendetta_protocol::config::shared_path(path);
     let shared = match std::fs::read_to_string(&shared_path) {
         Ok(shared) => shared

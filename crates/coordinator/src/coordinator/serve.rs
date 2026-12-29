@@ -231,7 +231,7 @@ pub fn run() -> Result<()> {
 /// The coordinator of the calling thread's folders, until a signal or [`stop`].
 /// Its listeners and loops outlive it; only a test runs it without [`run`].
 pub fn serve() -> Result<()> {
-    let config = super::Config::load(&super::config_path())?;
+    let config = super::Config::load_tolerant(&super::config_path())?;
     let state = super::state_directory();
     std::fs::DirBuilder::new()
         .recursive(true)

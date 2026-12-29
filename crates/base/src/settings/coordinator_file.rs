@@ -128,13 +128,35 @@ impl Config {
         }
     }
 
+    /// Loads `coordinator.toml` for the coordinator process: coordinator-owned
+    /// sections and the eight coordinator plugins stay strict, while any
+    /// worker-only `[plugins.NAME]` table that does not validate is logged and
+    /// skipped so a mistake in a worker plugin table never stops the coordinator.
+    pub fn load_tolerant(path: &Path) -> Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(raw) => {
+                Self::parse_tolerant(&raw).with_context(|| format!("Read {}", path.display()))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error).with_context(|| format!("Read {}", path.display())),
+        }
+    }
+
     pub fn parse(raw: &str) -> Result<Self> {
+        Self::parse_inner(raw, true)
+    }
+
+    pub fn parse_tolerant(raw: &str) -> Result<Self> {
+        Self::parse_inner(raw, false)
+    }
+
+    fn parse_inner(raw: &str, strict_worker_plugins: bool) -> Result<Self> {
         let mut table = crate::config::table(raw)?;
         let coordinator: Settings = match table.remove("coordinator") {
             Some(value) => value.try_into().context("[coordinator]")?,
             None => Settings::default(),
         };
-        let plugins = match table.remove("plugins") {
+        let mut plugins = match table.remove("plugins") {
             Some(toml::Value::Table(plugins)) => plugins,
             Some(_) => bail!("plugins must be a table"),
             None => toml::Table::new(),
@@ -164,11 +186,41 @@ impl Config {
                 "A coordinator's config takes [coordinator], [[shared]], [[placement]], and [plugins] only, not {other}"
             );
         }
-        // Validate every [plugins.NAME] table as config.toml does.
-        let parsed_plugins: vendetta_plugins::Plugins = toml::Value::Table(plugins.clone())
-            .try_into()
-            .context("[plugins]")?;
-        vendetta_plugins::validate(&parsed_plugins, false)?;
+        if strict_worker_plugins {
+            // Validate every [plugins.NAME] table strictly as config.toml does.
+            let parsed_plugins: vendetta_plugins::Plugins = toml::Value::Table(plugins.clone())
+                .try_into()
+                .context("[plugins]")?;
+            vendetta_plugins::validate(&parsed_plugins, false)?;
+        } else {
+            // The eight coordinator-owned plugins stay strict; worker-only
+            // tables that do not validate are logged and skipped.
+            let coord_only: toml::Table = plugins
+                .iter()
+                .filter(|(name, _)| is_coordinator_plugin(name))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let parsed_coord: vendetta_plugins::Plugins = toml::Value::Table(coord_only)
+                .try_into()
+                .context("[plugins]")?;
+            vendetta_plugins::validate(&parsed_coord, false)?;
+            let worker_names: Vec<String> = plugins
+                .keys()
+                .filter(|name| !is_coordinator_plugin(name))
+                .cloned()
+                .collect();
+            for name in worker_names {
+                let single = toml::Table::from_iter([(name.clone(), plugins[&name].clone())]);
+                let check = toml::Value::Table(single)
+                    .try_into::<vendetta_plugins::Plugins>()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|parsed| vendetta_plugins::validate(&parsed, false));
+                if let Err(error) = check {
+                    eprintln!("Coordinator: coordinator.toml: [plugins.{name}] skipped: {error:#}");
+                    plugins.remove(&name);
+                }
+            }
+        }
         // The owner's own program: Vendetta ships none to run without a command.
         if let Some(toml::Value::Table(places)) = plugins.get(PLACES) {
             let off = places.get("enabled").and_then(toml::Value::as_bool) == Some(false);
@@ -226,5 +278,23 @@ mod tests {
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn tolerant_parse_skips_invalid_worker_plugin_tables_but_keeps_coordinator_plugins_strict() {
+        let mixed = "[plugins.app]\nenabled = true\n\
+                     [plugins.speech]\nenabled = true\n\
+                     [plugins.not-shipped]\nenabled = true\n";
+        // Strict parse (used by config check) refuses a non-shipped plugin with no command.
+        assert!(Config::parse(mixed).is_err());
+        // Tolerant parse (used by coordinator run) skips the invalid worker plugin table
+        // while keeping valid coordinator and worker plugin tables.
+        let loaded = Config::parse_tolerant(mixed).unwrap();
+        assert!(loaded.coordinator_plugins().contains_key("app"));
+        assert!(loaded.worker_plugins().contains_key("speech"));
+        assert!(!loaded.worker_plugins().contains_key("not-shipped"));
+        // Invalid coordinator-owned plugin table still fails tolerant parse.
+        assert!(Config::parse_tolerant("[plugins.places]\nenabled = true\n").is_err());
+        assert!(Config::parse_tolerant("[plugins.app]\nenabled = 'yes'\n").is_err());
     }
 }
