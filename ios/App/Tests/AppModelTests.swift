@@ -2252,6 +2252,9 @@ final class AppModelTests: XCTestCase {
         try press("Submit")
         let receipt = await wait { model.state.messages["t-question"]?.last?.answered != nil }
         XCTAssertTrue(receipt)
+        // Its new state comes as an event of its own.
+        let running = await wait { model.state.topics["t-question"]?.state == .running }
+        XCTAssertTrue(running)
         // Every menu stays, resolved, and folds into one thread before the answer.
         let messages = model.state.messages["t-question"] ?? []
         XCTAssertTrue(menus(model).allSatisfy { $0.isResolvedQuestion && $0.question?.resolved == true && $0.buttons.isEmpty })
@@ -2266,7 +2269,6 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(shown.contains { $0.format == .question })
         let answer = try XCTUnwrap(messages.last?.answered)
         XCTAssertEqual(AnsweredQuestion.list(answer).map(\.choices), [["SQLite"], ["Hit rate", "Size on disk"]])
-        XCTAssertEqual(model.state.topics["t-question"]?.state, .running)
     }
 
     /// Other / custom and the note are reply buttons: pressing one posts no
