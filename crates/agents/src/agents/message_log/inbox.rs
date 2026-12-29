@@ -339,10 +339,16 @@ fn accept_as(
         after_turn.place = last.map_or(0, |last| last.place + 1);
         // It stands or goes as those that wait; behind one alone that may have arrived it stands.
         let waits = queue.iter().find(|queued| queued.state == State::Waiting);
-        after_turn.paused = match waits {
-            Some(waits) => is_paused(&waits.kept),
-            None => (queue.iter()).any(|queued| queued.state == State::MayHaveArrived),
-        };
+        // One that stood where it comes from goes on here only once its owner says so.
+        let stood = back && after_turn.paused;
+        if stood {
+            arrange(&mut log, &queue, true)?;
+        }
+        after_turn.paused = stood
+            || match waits {
+                Some(waits) => is_paused(&waits.kept),
+                None => (queue.iter()).any(|queued| queued.state == State::MayHaveArrived),
+            };
     }
     let mut data = data_with(content.data.as_deref(), KEPT, json!(kept));
     if kept.after_turn.is_some() {

@@ -846,7 +846,8 @@ pub(in crate::control::methods) fn take_waiting(asked: &TakeWaiting) -> Result<(
     let mut kept: Kept = serde_json::from_value(asked.kept.clone())?;
     // What was tried there says nothing here.
     (kept.to, kept.given_ms) = (None, None);
-    let starts = kept.owners || kept.starts.is_some();
+    // One of the queue waits for a turn to end, and starts nothing.
+    let starts = kept.owners && kept.after_turn.is_none() || kept.starts.is_some();
     kept.starts = starts.then(|| starts_after_all(&asked.agent));
     let key = (provider.to_owned(), session.to_owned());
     let mut handing = handing();
@@ -865,8 +866,15 @@ pub(in crate::control::methods) fn take_waiting(asked: &TakeWaiting) -> Result<(
 /// one whose answer was lost is one there still; it is over here once that computer has it.
 pub(crate) fn hand_on(beat: &dyn Fn()) -> Result<()> {
     let mut stays = Ok(());
-    for message in inbox::unsettled()? {
+    let mut messages = inbox::unsettled()?;
+    // A queue goes in its order, which the other computer keeps as it comes.
+    messages.sort_by_key(|message| message.kept.after_turn.as_ref().map(|queued| queued.place));
+    let mut held = HashSet::new();
+    for message in messages {
         let key = message.conversation_key();
+        if message.is_queued() && held.contains(&key) {
+            continue;
+        }
         let settled = homes::elsewhere(&key).is_some_and(|home| {
             home.state == vendetta_protocol::rpc::homes::HomeState::Settled && !home.deleted
         });
@@ -877,8 +885,12 @@ pub(crate) fn hand_on(beat: &dyn Fn()) -> Result<()> {
             && let Some(there) = homes::present(&key)
         {
             beat();
-            // One that can't go holds up no other.
-            stays = hand_on_one(&message, there, beat).and(stays);
+            // One that can't go holds up no other, but those behind it in its queue.
+            let gone = hand_on_one(&message, there, beat);
+            if gone.is_err() && message.is_queued() {
+                held.insert(key);
+            }
+            stays = gone.and(stays);
         }
     }
     stays
