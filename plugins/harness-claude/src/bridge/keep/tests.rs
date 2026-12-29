@@ -1071,6 +1071,18 @@ fn drain_hooks(keeper: &mut Keeper) {
     }
 }
 
+/// Waits until a check that nobody waits for any more has ended too, and drains it.
+fn hook_ended(keeper: &mut Keeper) {
+    let mut watched = libc::pollfd {
+        fd: keeper.hooks.wake_fd().unwrap(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one descriptor, open as long as `keeper.hooks`.
+    assert_eq!(unsafe { libc::poll(&raw mut watched, 1, 2_000) }, 1);
+    keeper.hooks.drain(&mut keeper.desk);
+}
+
 #[test]
 fn stop_hook_sends_back_broken_links_once_per_turn() {
     fn bad_links(_reply: &str) -> Vec<(String, String)> {
@@ -1309,8 +1321,7 @@ fn hung_worker_does_not_block_keeper_and_cancel_drops_it() {
     keeper.heard(&json!({"type": "control_cancel_request", "request_id": "hung-1"}));
     assert!(keeper.hooks.rests());
     let _ = tx1.send(());
-    std::thread::sleep(Duration::from_millis(20));
-    keeper.hooks.drain(&mut keeper.desk);
+    hook_ended(&mut keeper);
     assert!(keeper.desk.out.is_empty());
 
     // A second check that times out (returns empty) answers {} once done.
@@ -1429,9 +1440,28 @@ fn user_prompt_submit_updates_workflows_once_clears_and_reapplies_after_compacti
     set_wf(None);
     assert!(fire_prompt(&mut keeper, "p2").iter().all(Option::is_none));
 
-    // 3. Changed text (multi-piece > 9,000 chars) arrives whole across u0..u7.
+    // 3. Changed text (multi-piece > 9,000 chars) arrives whole across u0..u7, though the prompt
+    // before was taken back while it was asked for.
     let updated = format!("UPDATED ROLE\n{}", "line of instructions\n".repeat(600));
     set_wf(Some(&updated));
+    for slot in 0..8 {
+        keeper.heard(&json!({
+            "type": "control_request",
+            "request_id": format!("p2b-u{slot}"),
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": format!("u{slot}"),
+                "input": {"hook_event_name": "UserPromptSubmit", "prompt_id": "p2b"}
+            }
+        }));
+    }
+    for slot in 0..8 {
+        keeper.heard(
+            &json!({"type": "control_cancel_request", "request_id": format!("p2b-u{slot}")}),
+        );
+    }
+    hook_ended(&mut keeper);
+    assert!(keeper.desk.out.is_empty());
     let pieces = fire_prompt(&mut keeper, "p3");
     let joined: String = pieces.into_iter().flatten().collect();
     assert!(joined.contains("UPDATED ROLE"), "{joined}");
