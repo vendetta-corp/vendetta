@@ -181,13 +181,16 @@ def main():
             assert control.call('send_message', {'id': agent, 'text': 'PROMPT escape'}).get('submitted') is True
             wait(lambda: any('ESCAPED-2' in text for text in reader.texts()),
                  lambda: f'Mid-block never started: {reader.shown[-3:]}')
-            old_keeper = kept[1]
+            old_keeper, read_there = kept[1], reader.cursor.split('.')[0]
             os.kill(old_keeper, signal.SIGKILL)
             wait(lambda: not alive(old_keeper), 'Old keeper did not exit')
             wait(lambda: keepers(kept[0]), lambda: f'No new keeper adopted Claude:\n{tail()}')
             kept[1] = keepers(kept[0])[0]
             control.call('interrupt_agent', {'id': agent})
             wait(idle, lambda: f'Turn after keeper kill did not end:\n{tail()}')
+            # A failed read is made again a second later; what comes meanwhile only its rows tell.
+            wait(lambda: reader.cursor.split('.')[0] != read_there,
+                 lambda: f'Nobody reads at the new keeper: {reader.error}\n{tail()}')
             stored = turn('plain', 'SECOND')
             wait(lambda: claude_live.became(reader, stored), lambda: f'{reader.texts()} is not {stored}')
             print('PASS a new keeper after kill in mid-block goes on with the next turn')
