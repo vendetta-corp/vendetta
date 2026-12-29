@@ -1272,7 +1272,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(counted, "Stop counted meanwhile: \(labels)")
         // A row's menu is the kit's, as its chat's model holds it, its member's sections per manager.
         let lead = try XCTUnwrap(topics.first { $0.id == "t-lead" })
-        XCTAssertEqual(model.feed(lead.id).menu.sections(under: nil), ChatAction.items(for: lead, voice: model.listing.transcription, voiceMode: model.voiceModeOn, unread: model.hasUnread(chats: [lead.id]), pinned: model.pins.pinned(agent: lead.id)))
+        XCTAssertEqual(model.feed(lead.id).menu.sections(under: nil), ChatAction.items(for: lead, voice: model.listing.transcription, voiceMode: model.voiceModeOn, unread: model.hasUnread(chats: [lead.id]), pinned: model.pins.pinned(agent: lead.id), harnessHeadless: lead.provider.map { model.harnesses.has($0, "headless") } ?? false, restartHeadless: model.listing.restartHeadless))
         XCTAssertFalse(model.feed(member).menu.sections(under: "t-lead").isEmpty)
     }
 
@@ -3501,9 +3501,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(agentRefusalWords(message: "busy: It is in a turn."), "It is in a turn.")
         XCTAssertEqual(agentRefusalWords(message: "Offline. Nothing was sent."), "Offline. Nothing was sent.")
         // Switching between headless and a terminal sends headless: true / false through restart.
-        XCTAssertFalse(await model.restart(topic: "t-checklist", headless: true))
+        let headlessAsks = await model.restart(topic: "t-checklist", headless: true)
+        XCTAssertFalse(headlessAsks)
         XCTAssertEqual(MockSocket.restartedHeadless["t-checklist"], true)
-        XCTAssertFalse(await model.restart(topic: "t-checklist", headless: false))
+        let terminalAsks = await model.restart(topic: "t-checklist", headless: false)
+        XCTAssertFalse(terminalAsks)
         XCTAssertEqual(MockSocket.restartedHeadless["t-checklist"], false)
         XCTAssertTrue(forceSwitchPrompt(headless: true).contains("without a terminal"))
         XCTAssertTrue(forceSwitchPrompt(headless: false).contains("in a terminal"))

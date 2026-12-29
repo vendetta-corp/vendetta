@@ -264,18 +264,20 @@ test("a headless agent shows Headless beside its harness and hides Terminal in i
 
 test("Go on headless and Go on in a terminal send restart with headless true and false", async () => {
   const frames = sentFrames(["agents"]);
-  const { user } = await openApp("#/topic/t4");
-  await screen.findByRole("main", { name: "Checkout copy" });
-  await user.click(screen.getByRole("button", { name: /Checkout copy/ }));
+  const { user } = await openApp("#/topic/t7");
+  const chat = await screen.findByRole("main", { name: "Training coach" });
+  const title = () => chat.querySelector<HTMLElement>(".chat__about")!;
+  await user.click(title());
   await user.click(await screen.findByRole("menuitem", { name: "Go on headless" }));
   await waitFor(() =>
-    expect(frames).toContainEqual(expect.objectContaining({ type: "agents", action: "restart", args: { topic: "t4", headless: true } })),
+    expect(frames).toContainEqual(expect.objectContaining({ type: "agents", action: "restart", args: { topic: "t7", headless: true } })),
   );
-  // Once headless, the menu offers Go on in a terminal, which sends headless: false.
-  await waitFor(() => expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull());
-  await user.click(screen.getByRole("button", { name: /Checkout copy/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "Go on in a terminal" }));
+  // Once headless, the menu offers Go on in a terminal, which sends headless: false; not while it still changes.
+  await user.click(title());
+  const back = await screen.findByRole("menuitem", { name: "Go on in a terminal" });
+  await waitFor(() => expect(back).toBeEnabled());
+  await user.click(back);
   await waitFor(() =>
-    expect(frames).toContainEqual(expect.objectContaining({ type: "agents", action: "restart", args: { topic: "t4", headless: false } })),
+    expect(frames).toContainEqual(expect.objectContaining({ type: "agents", action: "restart", args: { topic: "t7", headless: false } })),
   );
 });

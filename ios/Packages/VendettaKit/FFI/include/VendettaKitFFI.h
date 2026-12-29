@@ -1769,6 +1769,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_force_restart_prompt(RustCallStatus *_Non
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_FORCE_SWITCH_PROMPT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_FORCE_SWITCH_PROMPT
+RustBuffer uniffi_vendetta_kit_fn_func_force_switch_prompt(int8_t headless, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_INSTANT_PARSE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_INSTANT_PARSE
 RustBuffer uniffi_vendetta_kit_fn_func_instant_parse(RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -3570,6 +3575,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_fold_text(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_FORCE_RESTART_PROMPT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_FORCE_RESTART_PROMPT
 uint16_t uniffi_vendetta_kit_checksum_func_force_restart_prompt(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_FORCE_SWITCH_PROMPT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_FORCE_SWITCH_PROMPT
+uint16_t uniffi_vendetta_kit_checksum_func_force_switch_prompt(void
     
 );
 #endif
