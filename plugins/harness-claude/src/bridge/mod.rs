@@ -70,6 +70,7 @@ const MAX_FATES: usize = 64;
 mod host;
 mod limit;
 mod pipe;
+mod reads;
 mod transport;
 mod wire;
 
@@ -432,6 +433,9 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
     if let Some(compacted) = &host.compacted {
         deadline = deadline.min(compacted.look);
     }
+    if let Some(due) = host.reads.due() {
+        deadline = deadline.min(due);
+    }
     if let Some(held) = &host.held {
         deadline = deadline.min(held.since + host.hold_for(held));
     } else if let Some(healthy) = host.healthy {
@@ -576,6 +580,8 @@ pub(crate) fn run() -> Result<()> {
         compacted: None,
         switches: Default::default(),
         choice_ms: None,
+        reads: reads::Reads::new(nonce()?),
+        reads_along: false,
     };
     host.observed = carried(&prior, root, &start);
     host.choice_ms = host.observed.as_ref().and_then(|was| was.choice_ms);
@@ -678,6 +684,7 @@ pub(crate) fn run() -> Result<()> {
             Err(e) => return Err(e.into()),
         }
         host.settle_switch()?;
+        host.serve_reads(Instant::now());
         host.release();
         for line in std::mem::take(&mut host.out) {
             if pipe.send(&line).is_err() {

@@ -107,6 +107,28 @@ fn refused(answer: Result<Value>) {
     assert!(error.contains("chat_moved"), "{error}");
 }
 
+/// It would lose what goes along with a chat, or not know the call at all.
+#[test]
+fn a_chat_does_not_move_between_two_ways_of_moving_it() {
+    use vendetta_protocol::rpc::coordinator::MOVES_PROTOCOL;
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    let a_id = a.join(&coordinator, "a");
+    let old = StandIn::join(&coordinator, "old");
+    let _link = old.link_speaking(
+        &coordinator,
+        MOVES_PROTOCOL - 1,
+        Arc::new(|_, _| Ok(json!({}))),
+    );
+    let chat = |id: &str| vendetta_protocol::worker_key(id, &key("one")).unwrap();
+    for (from, to) in [(&a_id, &old.id), (&old.id, &a_id)] {
+        let asked = json!({"chat": chat(from), "to": to, "term": 1});
+        let error = format!("{:#}", ask(&a, "home_move", asked).unwrap_err());
+        assert!(error.contains("Update Vendetta on old first"), "{error}");
+    }
+}
+
 fn awaits(worker: &Worker) -> bool {
     !worker.status()["awaits_homes_ms"].is_null()
 }

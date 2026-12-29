@@ -392,6 +392,15 @@ impl Router {
             .filter(|agent| agent.process_key_spent)
             .map(|agent| agent.process_key.as_str())
             .collect();
+        // One that ended is adopted by nobody.
+        for (key, early) in early
+            .iter()
+            .filter(|(key, _)| !live.contains_key(key.as_str()))
+        {
+            if let Err(error) = self.follow_moved(key, early) {
+                eprintln!("Chat of a moved agent: {error:#}");
+            }
+        }
         let mut changed = false;
         for topic in &mut self.state.topics {
             let agent = live.get(topic.conversation_key.as_str());

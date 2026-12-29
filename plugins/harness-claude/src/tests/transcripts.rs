@@ -2073,6 +2073,14 @@ both! {
         fs::write(own.join(&its[0]), format!("{longer}{{\"type\":\"system\"}}\n")).unwrap();
         place().unwrap();
         assert!(read(&its[0]).len() > longer.len());
+        assert_eq!(read("plans/its-plan.md"), "of here");
+        // Once what it said here speaks of the plan, that is its own, changed there since.
+        let planned = format!("{longer}{{\"type\":\"system\",\"slug\":\"its-plan\"}}\n");
+        fs::write(&transcript, &planned).unwrap();
+        fs::write(own.join(&its[0]), &planned).unwrap();
+        fs::write(own.join("plans/its-plan.md"), "changed there").unwrap();
+        place().unwrap();
+        assert_eq!(read("plans/its-plan.md"), "changed there");
         assert_eq!(read("projects/-here/memory/MEMORY.md"), "remembered here");
         assert!(!fs::read_dir(transcript.parent().unwrap()).unwrap().flatten()
             .any(|file| file.file_name().to_string_lossy().ends_with(".moving")));

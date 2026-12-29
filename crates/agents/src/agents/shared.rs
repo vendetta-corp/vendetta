@@ -104,9 +104,16 @@ fn beyond_keys<'a>(
         .then(|| "it changes more than its own agents'".to_owned())
 }
 
+/// `keys` mapped, each once: two may be of one agent, by where it was and where it is.
+fn once(keys: &[String], key: &dyn Fn(&str) -> String) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mapped = keys.iter().map(|value| key(value));
+    mapped.filter(|key| seen.insert(key.clone())).collect()
+}
+
 impl Shared for Order {
     fn mapped(&self, key: &dyn Fn(&str) -> String) -> Self {
-        self.iter().map(|value| key(value)).collect()
+        once(self, key)
     }
 
     fn merge(&mut self, other: Self) {
@@ -141,7 +148,7 @@ impl Shared for Pins {
     /// Agents are a worker's keys; project names are the same on every worker.
     fn mapped(&self, key: &dyn Fn(&str) -> String) -> Self {
         Self {
-            agents: self.agents.iter().map(|value| key(value)).collect(),
+            agents: once(&self.agents, key),
             projects: self.projects.clone(),
         }
     }
@@ -223,20 +230,31 @@ impl Shared for Mutes {
 impl Shared for Teams {
     fn mapped(&self, key: &dyn Fn(&str) -> String) -> Self {
         let mut mapped = self.clone();
-        mapped.managers = self
-            .managers
-            .iter()
-            .map(|(manager, team)| {
-                let mut team = team.clone();
-                team.members = team.members.iter().map(|member| key(member)).collect();
-                team.joined = team
-                    .joined
-                    .iter()
-                    .map(|(member, order)| (key(member), *order))
-                    .collect();
-                (key(manager), team)
-            })
-            .collect();
+        mapped.managers = BTreeMap::new();
+        for (manager, team) in &self.managers {
+            let mut team = team.clone();
+            team.members = once(&team.members, key);
+            team.joined = team
+                .joined
+                .iter()
+                .map(|(member, order)| (key(member), *order))
+                .collect();
+            let manager = key(manager);
+            // A manager that moved may be named by its earlier key too: both are its team.
+            match mapped.managers.remove(&manager) {
+                None => _ = mapped.managers.insert(manager, team),
+                Some(other) => {
+                    let next = mapped.next;
+                    mapped.managers.insert(manager.clone(), other);
+                    mapped.next = 0;
+                    mapped.merge(Self {
+                        managers: BTreeMap::from([(manager, team)]),
+                        ..Self::default()
+                    });
+                    mapped.next = next;
+                }
+            }
+        }
         mapped
     }
 
@@ -755,6 +773,31 @@ mod tests {
         let mut mutes = Mutes::from(["a".to_owned()]);
         mutes.merge(Mutes::from(["b".to_owned()]));
         assert_eq!(mutes.len(), 2);
+    }
+
+    /// A computer that has not heard of the move adds to its team by the manager's earlier key.
+    #[test]
+    fn a_manager_named_by_two_keys_has_the_members_of_both() {
+        for (first, second) in [("m1", "m2"), ("m2", "m1")] {
+            let mut teams = Teams::default();
+            teams.assign(first, &["a".into(), "b".into()]).unwrap();
+            teams.set_team_updates(Some(first), true).unwrap();
+            teams.managers.get_mut(first).unwrap().briefed = true;
+            teams.assign(second, &["b".into(), "c".into()]).unwrap();
+            let present = |key: &str| match key {
+                "m1" => "m2".to_owned(),
+                key => key.to_owned(),
+            };
+            let mapped = teams.mapped(&present);
+            assert_eq!(mapped.managers.len(), 1);
+            let team = &mapped.managers["m2"];
+            let mut members = team.members.clone();
+            members.sort();
+            assert_eq!(members, ["a", "b", "c"]);
+            assert_eq!((team.briefed, team.team_updates), (true, Some(true)));
+            assert_eq!(mapped.next, teams.next);
+            assert_eq!(mapped.mapped(&present), mapped);
+        }
     }
 
     /// Worker `B`, contained, and `A`'s agents: what it may make of the teams.

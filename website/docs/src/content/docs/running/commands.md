@@ -2239,6 +2239,43 @@ Prints the `delete_agent` answer as JSON:
 {agent, continues, deleted, deletion: {asked_ms, computer, reason, state}, reason, rejected, topics}
 ```
 
+### `vendetta agent move`
+
+Have a chat whose agent ended go on at another of your computers, from the copy the coordinator keeps; without one, say how its move stands.
+
+Its name, team, schedules, model and effort go along, and what waits for it. Its links open it there. Work that was not pushed stays where it is.
+
+```text
+vendetta agent move [OPTIONS] <AGENT> [COMPUTER]
+```
+
+```text
+Arguments:
+  <AGENT>
+          The conversation, by key
+  [COMPUTER]
+          The computer's name; the one it leaves gives the move up
+```
+
+```text
+Options:
+      --knowing <KNOWING>
+          Move it though the copy is known to lack something, or can't be told to be whole: the word the refusal began with
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+      --project <PROJECT>
+          Its project's id, when that can't be told
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `move_agent` answer as JSON:
+{agent, computer, state, trouble}
+```
+
 ### `vendetta agent info`
 
 A live or exited conversation's model, context, cost, and limits

@@ -43,6 +43,7 @@ const HANDLES: &[&str] = &[
     "read_agent_file",
     "read_agent_file_image",
     "read_agent_history",
+    "read_agent_live",
     "read_agent_messages",
     "read_agent_page",
     "read_agent_progress",
@@ -64,6 +65,7 @@ const HANDLES: &[&str] = &[
 /// them as the owner on an ask never succeeds.
 const NOT_AS_OWNER: &[&str] = &[
     "chat_stands",
+    "take_waiting",
     "coordinator_invite",
     "coordinator_remove",
     "delete_bound_chats",

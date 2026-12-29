@@ -642,14 +642,24 @@ fn refused(error: anyhow::Error) -> anyhow::Error {
 }
 
 /// Another's call, passed on over `lease`: one whose answer did not come may
-/// have run, in words, all of an error that crosses to the asking worker.
+/// have run, in words, all of an error that crosses to the asking worker. A
+/// worker of a release without `read_agent_live` has no such text, which is an answer.
 pub(super) fn passed(
     lease: &mut Lease,
     method: &str,
     args: Value,
     within: Duration,
 ) -> Result<Value> {
-    lease.call(method, args, within).map_err(|error| {
+    use vendetta_protocol::rpc::conversation::AgentLive;
+    let live = args["method"] == "read_agent_live";
+    let answer = lease.call(method, args, within);
+    if let Err(error) = &answer
+        && live
+        && AgentLive::unknown_there(&format!("{error:#}"))
+    {
+        return Ok(serde_json::to_value(AgentLive::default())?);
+    }
+    answer.map_err(|error| {
         if vendetta_protocol_rt::uncertain(&error) {
             anyhow::anyhow!("{WORKER_UNCERTAIN}: {error:#}; it may have run")
         } else {

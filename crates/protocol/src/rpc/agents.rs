@@ -243,6 +243,10 @@ pub struct Gone {
     /// own, a deletion, and one from before the worker's last start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<EndedBy>,
+    /// The chat it ran, which may run again as another process; none when it
+    /// may have run more than one and which its key named can't be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
 }
 
 /// How a worker ends an agent's process, for what still waits for that agent.

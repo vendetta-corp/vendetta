@@ -5,6 +5,7 @@ import { TaskSnapshots } from './tasks.js';
 import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 import { localCommand, answerCommand, refusal } from './answers.js';
+import { LiveReply } from './live.js';
 import { PLAIN, Rows, joinedParts, steering } from './rows.js';
 
 const MAX_HELD = 16;
@@ -123,16 +124,17 @@ const PERMISSION_PROMPT = 'permission prompt';
 // Dialogs closed lately, by what raised them, never told again.
 const MAX_CLOSED_DIALOGS = 32;
 
-/** Passes a turn.step's stream on as it is, telling `heard` why the model
- * stopped once the response is whole. One cut off never says so, though its
+/** Passes a turn.step's stream on as it is, showing `piece` each and telling `heard` why the
+ * model stopped once the response is whole. One cut off never says so, though its
  * result can read as if it had ended. */
-export async function* watchStop(stream, heard) {
+export async function* watchStop(stream, heard, piece = () => {}) {
   let over = false;
   try {
     for (;;) {
       const { done, value } = await stream.next();
       if (done) { over = true; return value; }
       if (value?.kind === 'stop') heard(value.stopReason);
+      piece(value);
       yield value;
     }
   } finally { if (!over) await stream.return?.(); }
@@ -587,6 +589,7 @@ export class NativeBridge {
     /** Held prompts sent to Claude and not in yet: it may raise no hook of the Mod's for them. */
     this.sending = new Set();
     this.rows = new Rows();
+    this.reply = new LiveReply();
     this.state = 'unknown';
     this.tools = new Map();
     this.asks = new Map();
@@ -755,6 +758,7 @@ export class NativeBridge {
     this.ending.clear();
     this.lastCalls.clear();
     this.tasks.reset();
+    this.reply.clear();
     this.pending = null;
     this.command = null;
     this.switched = null;
@@ -1169,7 +1173,7 @@ export class NativeBridge {
     // A root question open too shows first: the helper takes an approval only as one.
     const approvals = state === 'approval' ? this.approvals() : [];
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state,
-      can_submit: this.canSubmit(), keeps_ids: true, question, ...(question ? { question_call: this.asked()[0] } : {}), todos: this.tasks.snapshot(), todos_supported: true,
+      can_submit: this.canSubmit(), keeps_ids: true, live: true, question, ...(question ? { question_call: this.asked()[0] } : {}), todos: this.tasks.snapshot(), todos_supported: true,
       tools: this.suspended || !(this.state === 'running' || (this.state === 'idle' && this.working.size)) ? [] : this.subagentTools(), 
       subagents: this.suspended ? [] : this.subagents(), usage: this.usage,
       ...(this.effort ? { effort: this.effort } : {}),
@@ -1228,6 +1232,15 @@ export class NativeBridge {
       child.waiting.set(n, { resolve, reject, ms: path === 'poll' ? POLL_MS : ANSWER_MS, looked: false });
       api.process.send({ token: child.token, text: `${line}\n` }).catch(error => { child.waiting.delete(n); reject(error); });
     });
+  }
+  // What the reply being written says, for the helper to hand to whoever reads along (live.js).
+  tellReply(api, child, pieces) {
+    return api.process.send({ token: child.token, text: `${JSON.stringify({ v: 1, event: 'text', session_id: this.session, pieces })}\n` });
+  }
+  // The helper says with a poll's answer whether anyone does.
+  watchReply(api, on) {
+    const { child } = this;
+    this.reply.watch(on && child?.pipe === true, pieces => this.tellReply(api, child, pieces), (ms, run) => api.clock.after(ms, run));
   }
   // A line from the helper: the answer to an event. What else a newer one says is passed over.
   heard(child, line) {
@@ -1643,7 +1656,7 @@ export class NativeBridge {
       }
     } catch { /* Integration failures never break native input. */ }
     finally {
-      if (this.child === child) { this.child = null; this.socket = null; this.stir(api); }
+      if (this.child === child) { this.child = null; this.socket = null; this.watchReply(api, false); this.stir(api); }
       // A lost command is never replayed into a replacement helper.
       for (const asked of child.waiting.values()) asked.reject(new Error('Bridge unavailable'));
       child.waiting.clear();
@@ -1685,6 +1698,7 @@ export class NativeBridge {
       try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true, long: true, turn: this.headless && !this.child?.pipe }); }
       finally { this.polling = false; }
       if (!this.enabled) return;
+      this.watchReply(api, response.live === true);
       await this.refresh(api);
       if (response.command) await this.dispatch(api, response.command, socket);
       next = Boolean(response.command || response.again);

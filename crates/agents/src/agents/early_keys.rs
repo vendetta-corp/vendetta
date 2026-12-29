@@ -146,6 +146,20 @@ fn ran(process: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The chat the ended `process` names: its first conversation, as it was
+/// followed, else the only one it is recorded in. None once it may be another's.
+pub fn conversation_of(process: &str) -> Option<String> {
+    match EARLY.current().get(process).map(|early| &early.became) {
+        Some(Became::Named(conversation)) => return Some(conversation.clone()),
+        Some(Became::Again(_) | Became::Several) => return None,
+        Some(Became::Unnamed) | None => {}
+    }
+    let mut ran = ran(process).into_iter();
+    let only = ran.next().filter(|_| ran.next().is_none())?;
+    // Checked last: its journal may have dropped the first one's records.
+    (!crate::agents::history::journal_full(process)).then_some(only)
+}
+
 /// Follows this worker's live agents, each `(process key, conversation key)`,
 /// the same while it has no session; and settles the keys of those that exited.
 /// Saved before the listing answers: its keys are what links are made of.

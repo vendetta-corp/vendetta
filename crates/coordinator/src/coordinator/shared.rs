@@ -174,6 +174,21 @@ impl<T: Shared> One<T> {
         Ok(json!({"version": saved.version}))
     }
 
+    /// Names each agent as `present` does, where that is by another key.
+    fn follow(&self, present: &dyn Fn(&str) -> Option<String>) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let value = (saved.value).mapped(&|key| present(key).unwrap_or_else(|| key.to_owned()));
+        if value != saved.value {
+            let next = Saved {
+                version: saved.version + 1,
+                value,
+            };
+            self.save(&next)?;
+            *saved = next;
+        }
+        Ok(())
+    }
+
     /// Worker `id` is gone, and every entry of its agents.
     fn drop_worker(&self, id: &str) -> Result<()> {
         let mut saved = self.saved.lock().unwrap();
@@ -252,6 +267,14 @@ impl Stores {
         self.mutes.drop_worker(id)?;
         self.order.drop_worker(id)?;
         self.pins.drop_worker(id)
+    }
+
+    /// Has every store name a chat that moved by where it is now, as `present` says.
+    pub fn follow(&self, present: &dyn Fn(&str) -> Option<String>) -> Result<()> {
+        self.teams.follow(present)?;
+        self.mutes.follow(present)?;
+        self.order.follow(present)?;
+        self.pins.follow(present)
     }
 
     pub(super) fn teams(&self) -> Teams {

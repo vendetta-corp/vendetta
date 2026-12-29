@@ -87,6 +87,7 @@ pub const SHARED: &[&str] = &[
     "prepare_agent_messages",
     "read_agent_file_image",
     "read_agent_history",
+    "read_agent_live",
     "read_agent_messages",
     "read_agent_page",
     "read_agent_progress",
@@ -164,6 +165,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "read_agent_approval",
             "read_agent_dialog",
             "read_agent_history",
+            "read_agent_live",
             "read_agent_messages",
             "read_agent_progress",
             "read_agent_question",
@@ -495,6 +497,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "schedule_sync",
             "schedule_upsert",
             "set_declared",
+            "take_waiting",
             "team_update",
             "transcript_part",
         ],
@@ -718,6 +721,7 @@ pub fn reads_recent_scan(method: &str) -> bool {
             | "idle_agent_status"
             | "project_colors"
             | "read_agent_history"
+            | "read_agent_live"
             | "read_agent_messages"
             | "read_agent_progress"
             | "read_agent_tool"
@@ -797,6 +801,7 @@ mod tests {
             "bind_session_profile",
             "chat_people",
             "chat_stands",
+            "take_waiting",
             "confirm_master_start",
             "focus_agent",
             "focus_sandbox_agent",

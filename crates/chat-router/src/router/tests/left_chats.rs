@@ -236,3 +236,36 @@ fn a_chat_from_before_the_session_opens_by_its_process_key_only_for_the_first() 
         assert_eq!(router.outbound_references(&text) != "a", first);
     }
 }
+
+/// Moved to another computer, by whose id its key begins there, an agent keeps its chat.
+#[test]
+fn the_chat_of_a_moved_agent_goes_on_as_the_one_it_is_there() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().status_enabled = true;
+    let here = vendetta_protocol::conversation_key("", "claude", 0, "", "old");
+    let there = vendetta_protocol::worker_key("00112233aabbccdd", &here).unwrap();
+    let at = |key: &str, process: u32, early: Value| {
+        let mut agent = showing("old");
+        agent["conversation_key"] = json!(key);
+        agent["process_key"] = json!(vendetta_protocol::process_key(
+            "boot", "claude", process, "11"
+        ));
+        agent["early_keys"] = early;
+        agent
+    };
+    harness.lock().agents = vec![at(&here, 7, json!([]))];
+    router.tick().unwrap();
+    let chat = |router: &Router| {
+        let chats = open_chats(router);
+        assert_eq!(chats.len(), 1, "{chats:?}");
+        (chats[0].0.to_owned(), chats[0].1.clone())
+    };
+    let before = chat(&router);
+    assert_eq!(before.0, here);
+    harness.lock().agents = vec![at(&there, 8, json!([here]))];
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let after = chat(&router);
+    assert_eq!(after.0, there);
+    assert_eq!(after.1, before.1);
+}
