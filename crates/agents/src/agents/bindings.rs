@@ -175,6 +175,9 @@ pub struct Spec {
     /// Its workflow's named role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// Whether it starts headless (without a terminal) or regular (in a terminal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
 }
 
 impl Declared {

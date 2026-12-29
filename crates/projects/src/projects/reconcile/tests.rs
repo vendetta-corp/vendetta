@@ -527,6 +527,7 @@ fn checked_one(folder: &str, id: &str, provider: &str) -> Checked {
             provider: vendetta_protocol::ProviderId::new(provider).unwrap(),
             model: None,
             effort: None,
+            headless: None,
             cwd: folder.into(),
             brief: None,
             manager: false,

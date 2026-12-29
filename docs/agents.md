@@ -53,8 +53,9 @@ vendetta agent options   # each provider's models, efforts, and logins, the plac
 A `--prompt` is sent once the agent takes input; `create` waits for that up to 30
 seconds and holds the prompt meanwhile. In the apps, the first message waits in the new
 chat the same way. `--place` picks where it runs, `--ephemeral` makes it
-[ephemeral](#ephemeral-chats), and `--placement terminal` opens it in a new terminal
-window.
+[ephemeral](#ephemeral-chats), `--headless` starts it headless (without a terminal, for
+harnesses that support it), `--regular` starts it regular (in a terminal, overriding any
+headless default), and `--placement terminal` opens it in a new terminal window.
 
 Claude Code agents Vendetta launches skip the workspace trust prompt for their git root,
 or their folder outside a repository; Vendetta records Claude's own
@@ -73,6 +74,7 @@ default = "claude"   # preselected for new agents; unset: the first launchable h
 
 [harnesses.claude]
 args = []
+# headless = true               # start new agents headless (without a terminal) by default
 # command = ["claude1"]         # the program this host runs; unset: claude on PATH
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 # env = { NAME = "value" }      # only for the launched process

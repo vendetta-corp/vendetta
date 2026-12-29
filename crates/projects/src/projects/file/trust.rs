@@ -461,6 +461,7 @@ pub(in crate::projects) fn recorded(declared: &Declared) -> Option<(Agent, Strin
             provider,
             model: declared.spec.model.clone(),
             effort: declared.spec.effort.clone(),
+            headless: declared.spec.headless,
             cwd: declared.cwd.clone(),
             brief: None,
             manager: declared.spec.manager,

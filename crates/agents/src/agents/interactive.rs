@@ -320,6 +320,19 @@ impl std::fmt::Display for AfterTurn {
 
 impl std::error::Error for AfterTurn {}
 
+/// A Send now interrupt that ended the turn just after it took its prompt,
+/// which may have no answer.
+#[derive(Debug)]
+pub struct ReadAndStopped;
+
+impl std::fmt::Display for ReadAndStopped {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The turn was stopped just after it took the waiting prompt")
+    }
+}
+
+impl std::error::Error for ReadAndStopped {}
+
 /// A command its bridge refused unrun because it opens a panel only the
 /// agent's terminal shows, with the bridge's line saying so.
 #[derive(Debug)]
@@ -1377,6 +1390,9 @@ impl Client {
             };
             if response.rejected == Some(true) && response.error.as_deref() == Some("taken") {
                 return Err(anyhow::Error::new(Taken));
+            }
+            if response.error.as_deref() == Some("read_and_stopped") {
+                return Err(anyhow::Error::new(ReadAndStopped));
             }
             if response.rejected == Some(true) && response.error.as_deref() == Some("after_turn") {
                 return Err(anyhow::Error::new(AfterTurn));

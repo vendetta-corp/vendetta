@@ -1619,6 +1619,10 @@ Options:
       --placement <PLACEMENT>
           In the project's tmux session, or a new terminal window
           [possible values: tmux, terminal]
+      --headless
+          Start headless (without a terminal), for a harness that can
+      --regular
+          Start regular (in a terminal), overriding any headless default
       --place <PLACE>
           Where it runs: `host` (this worker), a project sandbox, or, with a coordinator, another worker or one of its sandboxes (WORKER, WORKER/SANDBOX), or a run a provisioner plugin adds: KIND makes a new one named after --name, else the project; KIND-NAME is the one of that name, made if there is none. `vendetta agent options` lists them (default: the project's default place). On another worker, --cwd is that worker's folder, and a manager's agent joins its team, muted, as here. `auto`: your computers in turn, as the coordinator picks; one without the project clones it first. This one without a coordinator, or with --cwd
       --terminal <TERMINAL>
@@ -2532,6 +2536,10 @@ Options:
           A folder inside the checkout
       --host <HOST>
           The host of [hosts] a run makes the project's own sandbox place on, when it has none yet
+      --headless
+          Start a new agent headless (without a terminal), for a harness that can
+      --regular
+          Start a new agent regular (in a terminal), overriding any headless default
   -h, --help
           Print help (see a summary with '-h')
 ```
@@ -2594,6 +2602,10 @@ Options:
           A folder inside the checkout
       --host <HOST>
           The host of [hosts] a run makes the project's own sandbox place on, when it has none yet
+      --headless
+          Start a new agent headless (without a terminal), for a harness that can
+      --regular
+          Start a new agent regular (in a terminal), overriding any headless default
   -h, --help
           Print help (see a summary with '-h')
 ```
