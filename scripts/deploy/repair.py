@@ -341,6 +341,12 @@ def look():
     elif keys:
         print(f"first put these into each computer's own config.toml and take them out of {short(CONFIG)}, which the version before refuses whole: {', '.join(keys)}")
     free = free and keys == []
+    extra = worker_coordinator_plugins()
+    if extra is None:
+        print(f"NOT KNOWN whether {short(CONFIG)} has plugin tables the version before refuses: this Python reads no TOML")
+    elif extra:
+        print(f"first move these plugin tables out of {short(CONFIG)} into config.toml, which the version before refuses: {', '.join(extra)}")
+    free = free and extra == []
     for path in chats_files():
         try:
             value, _ = read(path)
@@ -448,6 +454,33 @@ def _leaves(table, prefix=()):
             yield from _leaves(value, path)
         else:
             yield path
+
+
+OLD_COORDINATOR_PLUGINS = {
+    "app",
+    "ntfy",
+    "claude-proxy",
+    "git-proxy",
+    "tools",
+    "local-secrets",
+    "webhooks",
+    "places",
+}
+
+
+def worker_coordinator_plugins():
+    """The [plugins.NAME] tables in coordinator.toml outside the eight the version before accepts;
+    None when this Python reads no TOML."""
+    if not CONFIG.exists():
+        return []
+    try:
+        import tomllib  # not in macOS's Python
+    except ImportError:
+        return None
+    plugins = tomllib.loads(CONFIG.read_text()).get("plugins")
+    if not isinstance(plugins, dict):
+        return []
+    return sorted(name for name in plugins if name not in OLD_COORDINATOR_PLUGINS)
 
 
 def launch_settings():
