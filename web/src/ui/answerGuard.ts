@@ -29,25 +29,60 @@ export const requestsInSight = (): string[] => [...drawn].filter(([box, { free }
 export function bring(el: Element) {
   const above: Element[] = [];
   for (let up = el.parentElement; up; up = up.parentElement) above.push(up);
-  const from = above.map((up) => up.scrollTop);
+  const from = above.map((up) => scrollState(up).top);
   const scroller = above.find((up) => up.scrollHeight > up.clientHeight && /auto|scroll/.test(getComputedStyle(up).overflowY));
   el.scrollIntoView({ block: scroller && el.clientHeight > scroller.clientHeight ? "start" : "nearest", inline: "nearest" });
-  above.forEach((up, i) => scrolledItself(up, up.scrollTop - from[i]));
+  above.forEach((up, i) => recordOwn(up, up.scrollTop - from[i]));
 }
 
-/** How far each scroller has moved without the reader, and those the app is gliding now, with what takes them there. */
-const moves = new WeakMap<Element, number>();
+/** What was last seen of a scroller: where it stood, how far it could go, and how far it moved without the reader. */
+export interface ScrollTrack {
+  top: number;
+  room: number;
+  ours: number;
+}
+const tracks = new WeakMap<Element, ScrollTrack>();
 const gliding = new WeakMap<Element, { run: Glide; end: () => void }>();
 type Glide = (behavior: ScrollBehavior) => void;
 const TAKES_OVER = ["wheel", "touchmove"];
 
-/** `el` was scrolled `by` so much, and not by the reader: the answers it moved hold still. */
-export function scrolledItself(el: Element, by: number) {
-  moves.set(el, (moves.get(el) ?? 0) + by);
+/**
+ * Reads `el`'s scroll now and counts any clamp by the browser or step of the app's glide once, whoever looks first.
+ * Returns a snapshot of where `el` stands, how far it can go, and how far it has moved without the reader.
+ */
+export function scrollState(el: Element): ScrollTrack {
+  const top = el.scrollTop;
+  const room = Math.max(0, el.scrollHeight - el.clientHeight);
+  const was = tracks.get(el);
+  if (!was) {
+    const track = { top, room, ours: 0 };
+    tracks.set(el, track);
+    return { ...track };
+  }
+  if (gliding.has(el)) {
+    was.ours += top - was.top;
+  } else if (top < was.top && room < was.top) {
+    // Shorter than where it stood, the browser puts it at most at its end.
+    was.ours += Math.max(top, room) - was.top;
+  }
+  was.top = top;
+  was.room = room;
+  return { ...was };
 }
 
-/** How far `el` has moved so far without the reader. */
-export const movedOurselves = (el: Element): number => moves.get(el) ?? 0;
+/** Records a programmatic scroll of `el` by `by` and updates its last known position. */
+function recordOwn(el: Element, by: number) {
+  const top = el.scrollTop;
+  const room = Math.max(0, el.scrollHeight - el.clientHeight);
+  const track = tracks.get(el);
+  if (track) {
+    track.ours += by;
+    track.top = top;
+    track.room = room;
+  } else {
+    tracks.set(el, { top, room, ours: by });
+  }
+}
 
 /** What takes `el` where the app is gliding it now. */
 export const glideOf = (el: Element): Glide | undefined => gliding.get(el)?.run;
@@ -57,20 +92,19 @@ export const endGlide = (el: Element) => gliding.get(el)?.end();
 
 /** Scrolls `el` by `run`, as the app's own move and not the reader's. */
 export function scrollOurselves(el: Element, run: () => void) {
-  const before = el.scrollTop;
+  const before = scrollState(el).top;
   run();
-  scrolledItself(el, el.scrollTop - before);
+  recordOwn(el, el.scrollTop - before);
 }
 
 /** Glides `el` to where `run` takes it, as the app's own move. */
 export function glideOurselves(el: Element, run: Glide) {
-  const from = el.scrollTop;
+  const from = scrollState(el).top;
   run("instant");
   // It stands there already: no glide begins, so none ends.
   if (Math.abs(el.scrollTop - from) < 1) return;
   el.scrollTo({ top: from, behavior: "instant" });
   run("smooth");
-  scrolledItself(el, el.scrollTop - from);
   const going = gliding.get(el);
   if (going) {
     going.run = run;
@@ -78,6 +112,7 @@ export function glideOurselves(el: Element, run: Glide) {
   }
   // It ends as it stands still, or as the reader takes over.
   const end = () => {
+    scrollState(el);
     gliding.delete(el);
     el.removeEventListener("scrollend", ended);
     for (const type of TAKES_OVER) el.removeEventListener(type, end);
@@ -98,30 +133,29 @@ function still(el: Element, then: () => void, frames = 3, from = el.scrollTop) {
   });
 }
 
-/** Where an element stands on the screen, and how far what it is in is scrolled: by whom, and how much further it goes. */
+/** Where an element stands on the screen, and how far what it is in is scrolled: by whom. */
 interface Stand {
   rect: DOMRect;
-  scrolls: { left: number; top: number; room: number; ours: number }[];
+  scrolls: { left: number; top: number; ours: number }[];
 }
 
 function standOf(box: Element): Stand {
   const scrolls: Stand["scrolls"] = [];
-  for (let el = box.parentElement; el; el = el.parentElement) scrolls.push({ left: el.scrollLeft, top: el.scrollTop, room: el.scrollHeight - el.clientHeight, ours: moves.get(el) ?? 0 });
+  for (let el = box.parentElement; el; el = el.parentElement) {
+    const { top, ours } = scrollState(el);
+    scrolls.push({ left: el.scrollLeft, top, ours });
+  }
   return { rect: box.getBoundingClientRect(), scrolls };
 }
 
 /** How far it moved between two looks but for the reader's scrolling: across, down, and in its size. */
-function shifted(box: Element, was: Stand, now: Stand): number[] {
+function shifted(was: Stand, now: Stand): number[] {
   let [across, down] = [now.rect.left - was.rect.left, now.rect.top - was.rect.top];
-  let el = box.parentElement;
   for (const [i, at] of now.scrolls.entries()) {
     const from = was.scrolls[i];
-    if (!el || !from) break;
+    if (!from) break;
     across += at.left - from.left;
-    // What is scrolled gets shorter than where it stood, and the browser puts it at the end.
-    const cut = at.top < from.top && at.room < from.room && at.top >= at.room - 1;
-    if (!cut && !gliding.has(el)) down += at.top - from.top - (at.ours - from.ours);
-    el = el.parentElement;
+    down += at.top - from.top - (at.ours - from.ours);
   }
   return [across, down, now.rect.width - was.rect.width, now.rect.height - was.rect.height];
 }
@@ -157,7 +191,7 @@ export function useAnswerGuard(request: string | undefined): [held: boolean, ans
     const look = (): boolean => {
       if (!box || !last) return false;
       const now = standOf(box);
-      const by = shifted(box, last, now);
+      const by = shifted(last, now);
       last = now;
       off = off.map((n, i) => n + by[i]);
       if (!off.some((n) => Math.abs(n) >= 1)) return false;
@@ -189,25 +223,34 @@ export function useAnswered(request: string) {
   );
 }
 
-/** Calls `look` whenever `box` may have moved, and refuses a press on answers that did or still hold. */
+/** Calls `look` once per frame whenever `box` may have moved, and refuses a press on answers that did or still hold. */
 function watch(box: HTMLElement, look: () => boolean, holding: () => boolean): () => void {
   const awaited = new WeakSet<Animation>();
   let live = true;
+  let frame = 0;
+  /** Checks once per frame, after every layout and scroll observer of that frame has settled. */
+  const check = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (live) look();
+    });
+  };
   const seen = () => {
-    look();
+    check();
     // Where a glide ends, no size or scroll says.
     for (const glide of document.getAnimations?.() ?? []) {
       const target = glide.effect instanceof KeyframeEffect ? glide.effect.target : null;
       if (!target?.contains(box) || awaited.has(glide) || glide.effect?.getComputedTiming().iterations === Infinity) continue;
       awaited.add(glide);
-      const ended = () => live && look();
+      const ended = () => live && check();
       glide.finished.then(ended, ended);
     }
   };
   const sizes = new ResizeObserver(seen);
   for (let el: Element | null = box; el; el = el.parentElement) sizes.observe(el);
   const onScroll = (event: Event) => {
-    if (event.target instanceof Node && event.target.contains(box)) look();
+    if (event.target instanceof Node && event.target.contains(box)) check();
   };
   // Whatever moved them unseen shows here, before the button hears of it. A key's press goes by the request.
   const onClick = (event: MouseEvent) => {
@@ -216,13 +259,14 @@ function watch(box: HTMLElement, look: () => boolean, holding: () => boolean): (
     event.stopPropagation();
   };
   document.addEventListener("scroll", onScroll, { capture: true, passive: true });
-  window.addEventListener("resize", look);
+  window.addEventListener("resize", check);
   box.addEventListener("click", onClick, true);
   return () => {
     live = false;
+    cancelAnimationFrame(frame);
     sizes.disconnect();
     document.removeEventListener("scroll", onScroll, true);
-    window.removeEventListener("resize", look);
+    window.removeEventListener("resize", check);
     box.removeEventListener("click", onClick, true);
   };
 }

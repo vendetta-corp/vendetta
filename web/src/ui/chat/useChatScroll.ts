@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import * as chat from "../../kit/chatState";
 import type { ChatRows } from "../../kit/chatState";
 import { type ChatMode, store, useApp } from "../../model/store";
-import { answersIn, glideOurselves, scrollOurselves, scrolledItself } from "../answerGuard";
+import { answersIn, glideOurselves, scrollOurselves, scrollState } from "../answerGuard";
 import { GROWING_TEXT, filling } from "../opening";
 import type { Logged } from "./useLogged";
 
@@ -89,8 +89,6 @@ export function useChatScroll({
   // arrive after the content grew again, as when pages load, and must not
   // read as the reader leaving the end.
   const followed = useRef(-1);
-  /** Where the chat was scrolled to when last drawn or scrolled. */
-  const stood = useRef(0);
   /** The newest request in sight to answer: how far down the chat its answers end, how much of the chat shows, and from where. */
   const asked = useRef<{ box: Element; foot: number; height: number; from: number } | undefined>(undefined);
   /** The requests that stood when the end was last followed: another one is new, and shown. A row is laid out in full only
@@ -117,7 +115,6 @@ export function useChatScroll({
     if (smooth) glideOurselves(el, (behavior) => el.scrollTo({ top: el.scrollHeight, behavior }));
     else scrollOurselves(el, () => el.scrollTo({ top: el.scrollHeight }));
     followed.current = smooth ? -1 : el.scrollTop;
-    stood.current = el.scrollTop;
     if (smooth) return void (asked.current = undefined);
     setAtBottom(true);
     keep();
@@ -141,7 +138,7 @@ export function useChatScroll({
     const to = kept.from + moved;
     if (Math.abs(moved) >= 1 || Math.abs(el.scrollTop - to) >= 1) {
       scrollOurselves(el, () => (el.scrollTop = to));
-      followed.current = stood.current = el.scrollTop;
+      followed.current = el.scrollTop;
       Object.assign(kept, { foot, height: el.clientHeight });
     }
     kept.from = el.scrollTop;
@@ -178,7 +175,7 @@ export function useChatScroll({
     const moved = row.getBoundingClientRect().top - heldAnchor.top;
     if (Math.abs(moved) >= 0.5) {
       scrollOurselves(el, () => (el.scrollTop += moved));
-      heldTo.current = stood.current = el.scrollTop;
+      heldTo.current = el.scrollTop;
     }
   }, [mark]);
 
@@ -254,12 +251,9 @@ export function useChatScroll({
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (stood.current !== el.scrollTop && el.scrollHeight - el.scrollTop - el.clientHeight < 1) {
-      scrolledItself(el, el.scrollTop - stood.current);
-      if (bottom.current) followed.current = el.scrollTop;
-    }
+    const { top, room } = scrollState(el);
+    if (bottom.current && room - top < 1) followed.current = top;
     if (!bottom.current) hold();
-    stood.current = el.scrollTop;
     // A row drawn anew is as tall as a guess until this frame shows it, as when Vendetta's copy of a message takes the
     // place of what was sent. Grown back to what they were, the rows would not be said to have changed: watched anew, they are.
     if (watch.current && column.current && column.current.offsetHeight !== tall.current) {
@@ -368,7 +362,7 @@ export function useChatScroll({
 
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    stood.current = el.scrollTop;
+    scrollState(el);
     if (bottom.current && Math.abs(el.scrollTop - followed.current) < 1) {
       if (el.scrollHeight - el.scrollTop - el.clientHeight >= 1) follow();
       return;
