@@ -320,8 +320,6 @@ LEAD_REPLY = ('The chat view is installed on arch. Try `vendetta tui`: Alt+V swi
               'running while the iOS build waits on the Mac.')
 # The long chat's messages, oldest first: "Note 001" to "Note 300".
 NOTES = 300
-# The most messages one `read_agent_history` gives.
-HISTORY_PAGE = 60
 # How long the stand-in's chooser holds its list's order after a key in it.
 HOLD_MS = 5000
 
@@ -330,9 +328,9 @@ class StandIn:
     """A worker's control socket with four omp agents in the orchard project, every
     call recorded: Asker asks a native question, Approver waits on a permission
     dialog, Runner works on a turn whose interrupt is held until `release`, and
-    Archive's conversation holds NOTES messages. Asker asks a multi-select
-    question next once `multi` is set; a prompt to Runner waits for its turn,
-    cancellable, until an interrupt delivers it. Garden's chat is shared: its people
+    Archive's chat holds NOTES messages, in the message log it answers with. Asker
+    asks a multi-select question next once `multi` is set; a prompt to Runner waits
+    for its turn, cancellable, until an interrupt delivers it. Garden's chat is shared: its people
     are the owner Ana, Bob, and Cara, and its notes are kept here."""
 
     def __init__(self, path):
@@ -348,6 +346,7 @@ class StandIn:
         self.gone = set()
         self.prompts = {}
         self.notes = []
+        self.stops = []
         self.release = threading.Event()
         self.subscribers = []
         self.server = socket.socket(socket.AF_UNIX)
@@ -403,20 +402,56 @@ class StandIn:
                 'input': {'command': 'echo step 1 …', 'description': 'Clear the seed trays'},
                 'full': {'command': COMMAND, 'description': 'Clear the seed trays'}, 'whole': True}
 
-    def history(self, id):
-        # Asked for by the id of its history entry too.
-        id = id.removeprefix('history-')
+    def rows(self, id):
+        """The message log's rows of the agent `id`'s chat; none for a chat it has nothing of."""
+        def row(n, text, at_ms, kind='message', **fields):
+            state = {'state': 'read'} if kind == 'message' else {}
+            return {'chat': f'log-{id}', 'key': n, 'n': n, 'rev': 1, 'kind': kind, 'at_ms': at_ms, 'text': text,
+                    'source': f'{id}/{n}', **state, **fields}
         if id == 'archive-1':
-            return [{'owner': n % 2 == 1, 'text': f'Note {n:03}', 'ts_ms': 1_700_000_000_000 + n * 1000,
-                     'key': n} for n in range(1, NOTES + 1)]
+            return [row(n, f'Note {n:03}', 1_700_000_000_000 + n * 1000, 'message' if n % 2 else 'reply')
+                    for n in range(1, NOTES + 1)]
         if id == 'lead-1':
-            return [{'owner': True, 'text': 'Ship the chat view', 'ts_ms': 1_700_000_000_000, 'key': 1},
-                    {'owner': True, 'text': TEAM_UPDATE, 'ts_ms': 1_700_000_060_000, 'key': 2,
-                     'origin': {'kind': 'worker', 'name': 'Team update'}},
-                    {'owner': False, 'text': LEAD_REPLY, 'ts_ms': 1_700_000_120_000, 'key': 3}]
+            return [row(1, 'Ship the chat view', 1_700_000_000_000),
+                    row(2, TEAM_UPDATE, 1_700_000_060_000, data={'origin': {'kind': 'worker', 'name': 'Team update'}}),
+                    row(3, LEAD_REPLY, 1_700_000_120_000, 'reply')]
         if id == 'runner-1':
-            return [{'owner': True, 'text': 'Sort the seed packets', 'ts_ms': 1_700_000_000_000, 'key': 1}]
+            # A turn stopped before its agent said a word leaves a notice alone.
+            return [row(1, 'Sort the seed packets', 1_700_000_000_000)] + [
+                row(n, '', at_ms, 'notice', rev=n, data={'what': 'interrupted'}) for n, at_ms in enumerate(self.stops, 2)]
         return []
+
+    def log(self, method, params):
+        """The message log's answer to `method`."""
+        rows = {f'log-{agent["id"]}': (agent, self.rows(agent['id'])) for agent in self.agents()}
+        rows = {chat: kept for chat, kept in rows.items() if kept[1]}
+
+        def chat(id):
+            agent, said = rows[id]
+            return {'id': id, 'harness': 'omp', 'conversation': agent['conversation_key'], 'title': agent['title'],
+                    'created_ms': 1, 'n': said[-1]['n'], 'at_ms': said[-1]['at_ms'], 'read_n': said[-1]['n'],
+                    'said': next(row for row in reversed(said) if row['kind'] != 'notice')}
+        # Only the Runner's chat gets rows while the test runs.
+        at = {'epoch': 'log', 'rev': 1 + len(self.stops), 'seen': 1 + len(self.stops)}
+        if method == 'chat_log':
+            return {'computers': [] if params.get('people') else [{'worker': '', 'at': at}]}
+        if method == 'chat_log_chats':
+            return {'chats': [chat(id) for id in rows], 'more': False}
+        if method == 'chat_log_changes':
+            changed = ['log-runner-1'] if at['rev'] > params['after']['rev'] else []
+            return {'chats': [chat(id) for id in changed], 'gone': [], 'at': at, 'more': False,
+                    'rows': [row for id in changed if id in params.get('open', []) for row in rows[id][1]
+                             if row['rev'] > params['after']['rev']]}
+        said = rows[params['chat']][1] if params['chat'] in rows else []
+        if method == 'chat_log_page':
+            said = [row for row in said if row['n'] < (params.get('before') or NOTES + 1)]
+            limit = params.get('limit') or 50
+            return {'rows': said[-limit:], 'more': len(said) > limit, 'at': at}
+        if method == 'chat_log_row':
+            key, until = params.get('key'), params.get('until_ms')
+            said = [row for row in said if (row['at_ms'] <= until if key is None else row['key'] == key)]
+            return {'row': said[-1] if said else None}
+        raise LookupError(f'Unknown method {method}')
 
     def accept(self):
         while True:
@@ -473,12 +508,8 @@ class StandIn:
         if method in ('read_agent_messages', 'prepare_agent_messages'):
             return {'id': params['id'], 'cursor': 'c0', 'supported': True, 'has_more': False,
                     'reset': False, 'untrusted': True, 'messages': []}
-        if method == 'read_agent_history':
-            # As a worker's: the newest of those up to `before_ms`, a page at most.
-            messages = [m for m in self.history(params['id'])
-                        if m['ts_ms'] <= params.get('before_ms', m['ts_ms'])]
-            return {'id': params['id'], 'supported': True,
-                    'messages': messages[-min(params.get('limit', HISTORY_PAGE), HISTORY_PAGE):]}
+        if method.startswith('chat_log'):
+            return self.log(method, params)
         if method == 'read_agent_progress':
             return {'id': params['id'], 'supported': False, 'cursor': '', 'text': '',
                     'turn_id': None, 'reset': False}
@@ -523,6 +554,8 @@ class StandIn:
             if not self.release.wait(SCREEN_MS / 1000):
                 raise LookupError('The test never released the interrupt')
             self.running = False
+            self.stops.append(int(time.time() * 1000))
+            threading.Thread(target=self.emit, args=('chat_log',), daemon=True).start()
             # The prompts waiting for the turn go as the next one.
             for waiting in self.prompts.values():
                 waiting.update(delivery='read', cancellable=False)
