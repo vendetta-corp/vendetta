@@ -52,6 +52,8 @@ pub(super) struct WireSnapshot {
     #[serde(default)]
     pub(super) keeps_ids: Option<Value>,
     #[serde(default)]
+    pub(super) live: Option<Value>,
+    #[serde(default)]
     pub(super) question: Option<Value>,
     #[serde(default)]
     pub(super) question_call: Option<Value>,
@@ -344,6 +346,8 @@ pub(super) struct Snapshot {
     pub(super) can_submit: bool,
     /// The Mod knows a message that comes again by its id.
     pub(super) keeps_ids: bool,
+    /// It sends the reply's text while someone reads along ([`super::reads`]).
+    pub(super) live: bool,
     pub(super) question: Option<Question>,
     /// The key of the call that asks it.
     pub(super) question_call: Option<String>,
@@ -396,6 +400,7 @@ impl Snapshot {
             state: wire.state,
             can_submit: wire.can_submit,
             keeps_ids: part::<bool>(wire.keeps_ids).unwrap_or(false),
+            live: part::<bool>(wire.live).unwrap_or(false),
             question: part(wire.question),
             question_call: token(wire.question_call).map(|id| key_of(&id)),
             todos: part(wire.todos),
@@ -601,6 +606,26 @@ pub(super) struct Ended {
     pub(super) subagent: bool,
     pub(super) owner: bool,
 }
+/// What is new of the reply being written (`live.js`).
+#[derive(Deserialize)]
+pub(super) struct ReplyText {
+    pub(super) v: u8,
+    pub(super) session_id: String,
+    pub(super) pieces: Vec<ReplyPiece>,
+}
+#[derive(Deserialize)]
+pub(super) struct ReplyPiece {
+    pub(super) block: u64,
+    /// `text` is all of the block so far, not more of it.
+    #[serde(default)]
+    pub(super) whole: bool,
+    pub(super) text: String,
+    /// The row it is, once whole.
+    #[serde(default)]
+    pub(super) source: Option<String>,
+    #[serde(default)]
+    pub(super) gone: bool,
+}
 /// The row Claude stored messages as, each its `part` of it (`rows.js`).
 #[derive(Deserialize)]
 pub(super) struct Stored {
@@ -675,6 +700,12 @@ pub(super) enum Operation {
     /// Whether that message, by its command id, stands in the prompt alone.
     Alone {
         prompt: String,
+    },
+    /// The reply as it is written, once there is more of it than `after` (`vendetta_harness::live`).
+    Live {
+        #[serde(default)]
+        after: Option<String>,
+        wait_ms: u64,
     },
     /// The Mod's posts are refused until Claude loads its organization policy:
     /// told by a process the Mod starts (`bridge-note`), which is not refused.

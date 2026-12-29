@@ -482,7 +482,7 @@ const ANY_PLUGIN: &str = "
     project_files prompts provider_inherits provider_targets proxy_report proxy_sync
     proxy_target proxy_targets public_address queue_prompt quiet_schedule raise_event read_agent
     read_agent_approval read_agent_dialog read_agent_file read_agent_file_image
-    read_agent_history read_agent_messages read_agent_page read_agent_progress
+    read_agent_history read_agent_live read_agent_messages read_agent_page read_agent_progress
     read_agent_question read_agent_todos read_agent_tool read_final read_page record_prompt
     release_agents remote_service_call rename_agent report_dictation report_health
     report_shown resources_snapshot restart_agent resume_agent rollout_status run_schedule

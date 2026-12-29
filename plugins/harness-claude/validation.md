@@ -20,6 +20,9 @@ also run `python3 tests/claude_restart.py`, which has a synthetic model refuse t
 reads Login expired and is left alone until its login file is written again, then restarts once with
 the failed prompt sent again exactly once; the owner's restart is refused mid-turn and, forced, sends
 the Mod's held prompt again once; the CLI restarts an idle one.
+Changes to how the reply is read as it is written (`live.js`, `reads.rs`, `crates/harness/src/live.rs`)
+also run `python3 tests/claude_live.py`: a reader sees each block grow and become its row, and nothing of
+a request cut off, a reply sent back, or a subagent.
 Claude Mod Stop-hook or link-check changes also run `python3 tests/claude_links.py`, which
 checks a reply whose `vendetta://` link opens nothing goes back once within its turn, which
 ends once, that only the fixed reply is read as the turn's, and that a working link passes.
