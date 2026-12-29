@@ -19,18 +19,9 @@ pub fn config_path() -> PathBuf {
 /// The most `[[shared]]` entries.
 pub const MAX_SHARED: usize = 64;
 
-/// The plugins a coordinator may run.
-const PLUGINS: &[&str] = &[
-    "app",
-    "ntfy",
-    "claude-proxy",
-    "git-proxy",
-    "tools",
-    "local-secrets",
-    "webhooks",
-    // The owner's own program, that picks the computer of a launch on Auto.
-    PLACES,
-];
+/// The plugins a coordinator's own process serves. Every other `[plugins.NAME]`
+/// table in `coordinator.toml` runs on the worker of the coordinator's computer.
+pub use vendetta_protocol::config::{COORDINATOR_PLUGINS as PLUGINS, is_coordinator_plugin};
 
 /// The coordinator itself: where it listens and how workers reach it.
 #[derive(Clone, Debug, Deserialize, PartialEq, schemars::JsonSchema)]
@@ -59,8 +50,9 @@ impl Default for Settings {
 }
 
 /// `coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,
-/// `[[placement]]`, and `[plugins.*]` for [`PLUGINS`] only. Any other section
-/// is refused.
+/// `[[placement]]`, and `[plugins.*]` (the eight the coordinator's process
+/// runs itself, and any other plugin for the worker on the coordinator's
+/// computer). Any other top-level section is refused.
 #[derive(Clone, Debug, Default, PartialEq, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct Config {
@@ -68,7 +60,10 @@ pub struct Config {
     ///
     /// Guide: [The coordinator's config](coordinator.md#the-coordinators-config)
     pub coordinator: Settings,
-    /// The plugins the coordinator runs, each `enabled` and its own keys.
+    /// Plugins on the coordinator's computer: the eight the coordinator's
+    /// process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`,
+    /// `tools`, `local-secrets`, `webhooks`, `places`), and every other
+    /// plugin, which runs on the worker of the coordinator's computer.
     ///
     /// Guide: [Plugins](plugins.md)
     #[schemars(schema_with = "plugin_tables")]
@@ -84,16 +79,47 @@ pub struct Config {
     pub shared: Vec<crate::settings::shared::Entry>,
 }
 
-/// `[plugins.NAME]`, NAME one of [`PLUGINS`].
+/// `[plugins.NAME]`, any valid plugin table.
 fn plugin_tables(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "object",
-        "propertyNames": {"enum": PLUGINS},
         "additionalProperties": {"type": "object"},
     })
 }
 
 impl Config {
+    /// The `[plugins.*]` tables served by the coordinator's own process.
+    pub fn coordinator_plugins(&self) -> toml::Table {
+        self.plugins
+            .iter()
+            .filter(|(name, _)| is_coordinator_plugin(name))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect()
+    }
+
+    /// The `[plugins.*]` tables handed on to the worker on the coordinator's
+    /// computer (every plugin outside [`PLUGINS`]).
+    pub fn worker_plugins(&self) -> toml::Table {
+        self.plugins
+            .iter()
+            .filter(|(name, _)| !is_coordinator_plugin(name))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect()
+    }
+
+    /// Whether `coordinator.toml` has any enabled plugin table that runs on the
+    /// worker of the coordinator's computer.
+    pub fn has_enabled_worker_plugins(&self) -> bool {
+        self.plugins.iter().any(|(name, value)| {
+            !is_coordinator_plugin(name)
+                && value
+                    .as_table()
+                    .and_then(|table| table.get("enabled"))
+                    .and_then(toml::Value::as_bool)
+                    != Some(false)
+        })
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         match std::fs::read_to_string(path) {
             Ok(raw) => Self::parse(&raw).with_context(|| format!("Read {}", path.display())),
@@ -102,13 +128,35 @@ impl Config {
         }
     }
 
+    /// Loads `coordinator.toml` for the coordinator process: coordinator-owned
+    /// sections and the eight coordinator plugins stay strict, while any
+    /// worker-only `[plugins.NAME]` table that does not validate is logged and
+    /// skipped so a mistake in a worker plugin table never stops the coordinator.
+    pub fn load_tolerant(path: &Path) -> Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(raw) => {
+                Self::parse_tolerant(&raw).with_context(|| format!("Read {}", path.display()))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error).with_context(|| format!("Read {}", path.display())),
+        }
+    }
+
     pub fn parse(raw: &str) -> Result<Self> {
+        Self::parse_inner(raw, true)
+    }
+
+    pub fn parse_tolerant(raw: &str) -> Result<Self> {
+        Self::parse_inner(raw, false)
+    }
+
+    fn parse_inner(raw: &str, strict_worker_plugins: bool) -> Result<Self> {
         let mut table = crate::config::table(raw)?;
         let coordinator: Settings = match table.remove("coordinator") {
             Some(value) => value.try_into().context("[coordinator]")?,
             None => Settings::default(),
         };
-        let plugins = match table.remove("plugins") {
+        let mut plugins = match table.remove("plugins") {
             Some(toml::Value::Table(plugins)) => plugins,
             Some(_) => bail!("plugins must be a table"),
             None => toml::Table::new(),
@@ -138,12 +186,40 @@ impl Config {
                 "A coordinator's config takes [coordinator], [[shared]], [[placement]], and [plugins] only, not {other}"
             );
         }
-        for name in plugins.keys() {
-            ensure!(
-                PLUGINS.contains(&name.as_str()),
-                "A coordinator runs the {} plugins only, not {name}",
-                PLUGINS.join(", ")
-            );
+        if strict_worker_plugins {
+            // Validate every [plugins.NAME] table strictly as config.toml does.
+            let parsed_plugins: vendetta_plugins::Plugins = toml::Value::Table(plugins.clone())
+                .try_into()
+                .context("[plugins]")?;
+            vendetta_plugins::validate(&parsed_plugins, false)?;
+        } else {
+            // The eight coordinator-owned plugins stay strict; worker-only
+            // tables that do not validate are logged and skipped.
+            let coord_only: toml::Table = plugins
+                .iter()
+                .filter(|(name, _)| is_coordinator_plugin(name))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let parsed_coord: vendetta_plugins::Plugins = toml::Value::Table(coord_only)
+                .try_into()
+                .context("[plugins]")?;
+            vendetta_plugins::validate(&parsed_coord, false)?;
+            let worker_names: Vec<String> = plugins
+                .keys()
+                .filter(|name| !is_coordinator_plugin(name))
+                .cloned()
+                .collect();
+            for name in worker_names {
+                let single = toml::Table::from_iter([(name.clone(), plugins[&name].clone())]);
+                let check = toml::Value::Table(single)
+                    .try_into::<vendetta_plugins::Plugins>()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|parsed| vendetta_plugins::validate(&parsed, false));
+                if let Err(error) = check {
+                    eprintln!("Coordinator: coordinator.toml: [plugins.{name}] skipped: {error:#}");
+                    plugins.remove(&name);
+                }
+            }
         }
         // The owner's own program: Vendetta ships none to run without a command.
         if let Some(toml::Value::Table(places)) = plugins.get(PLACES) {
@@ -202,5 +278,23 @@ mod tests {
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn tolerant_parse_skips_invalid_worker_plugin_tables_but_keeps_coordinator_plugins_strict() {
+        let mixed = "[plugins.app]\nenabled = true\n\
+                     [plugins.speech]\nenabled = true\n\
+                     [plugins.telegram]\nenabled = 'yes'\n";
+        // Strict parse (used by config check) refuses an invalid worker plugin table.
+        assert!(Config::parse(mixed).is_err());
+        // Tolerant parse (used by coordinator run) skips the invalid worker plugin table
+        // while keeping valid coordinator and worker plugin tables.
+        let loaded = Config::parse_tolerant(mixed).unwrap();
+        assert!(loaded.coordinator_plugins().contains_key("app"));
+        assert!(loaded.worker_plugins().contains_key("speech"));
+        assert!(!loaded.worker_plugins().contains_key("telegram"));
+        // Invalid coordinator-owned plugin table still fails tolerant parse.
+        assert!(Config::parse_tolerant("[plugins.places]\nenabled = true\n").is_err());
+        assert!(Config::parse_tolerant("[plugins.app]\nenabled = 'yes'\n").is_err());
     }
 }

@@ -49,6 +49,9 @@ pub const WORKER_REMOVED: &str = "worker_unreachable: its worker is not one of t
 pub const NOT_COORDINATOR: &str = "not_coordinator";
 /// A write under a lease whose epoch is no longer the job's.
 pub const LEASE_STALE: &str = "lease_stale";
+/// A lease renewal refused because the job belongs on the coordinator's worker:
+/// the holder stops its plugin and releases the lease once it has exited.
+pub const LEASE_HANDOVER: &str = "lease_handover";
 /// A release whose signature or digest does not check, or whose publisher
 /// the worker does not trust.
 pub const RELEASE_REFUSED: &str = "release_refused";

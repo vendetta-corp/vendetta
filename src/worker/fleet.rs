@@ -1732,14 +1732,28 @@ fn create_auto(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<
     let here = named("person")
         || args["placement"] == "terminal"
         || (!named("project_id") && (named("cwd") || named("project")));
-    let me = vendetta_projects::projects::registry::me();
-    if here || me.is_empty() {
+    if here {
         return Ok(None);
     }
     if control.team_creator()?.is_none() && control.require_owner_or_worker("create_agent").is_err()
     {
         return Ok(None);
     }
+    let me = match vendetta_projects::projects::registry::me() {
+        me if !me.is_empty() => me,
+        // Just joined, before the link's first sync finished: sync now so Auto
+        // asks the coordinator instead of falling back to this computer alone.
+        _ => {
+            vendetta_projects::projects::registry::sync(&|method, params| {
+                ask(link, method, params, CALL_TIME)
+            })?;
+            let me = vendetta_projects::projects::registry::me();
+            if me.is_empty() {
+                return Ok(None);
+            }
+            me
+        }
+    };
     let mut launch = args.clone();
     // Found here, for the pick and the launch alike: not each computer's own default.
     let harness = crate::control::methods::launch::harness_of(control, args)?;

@@ -2,10 +2,202 @@
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use toml::de::{DeTable, DeValue};
-use vendetta_protocol::config::{ENFORCED, joined, merge, shared_path};
+use vendetta_protocol::config::{
+    ENFORCED, coordinator_path, joined, merge, shared_path, worker_plugins_from_coordinator,
+};
 use vendetta_protocol::shared_keys::{PLUGIN_CORE_KEYS, leaves};
+
+type FileStamp = (u64, u64, i64, i64);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec()))
+    }
+    #[cfg(not(unix))]
+    {
+        let meta = std::fs::metadata(path).ok()?;
+        let mtime = meta
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        Some((
+            0,
+            meta.len(),
+            mtime.as_secs() as i64,
+            mtime.subsec_nanos() as i64,
+        ))
+    }
+}
+
+struct SameHostCache {
+    enrollment_path: PathBuf,
+    workers_path: PathBuf,
+    enrollment_stamp: Option<FileStamp>,
+    workers_stamp: Option<FileStamp>,
+    same_host: bool,
+}
+
+vendetta_instance::instance_local! {
+    static SAME_HOST_CACHE: Mutex<Option<SameHostCache>> = Mutex::new(None);
+}
+
+#[derive(serde::Deserialize)]
+struct EnrollmentRecord {
+    worker_id: String,
+    token: String,
+}
+
+#[derive(serde::Deserialize)]
+struct WorkersFile {
+    #[serde(default)]
+    workers: Vec<WorkerRecord>,
+}
+
+#[derive(serde::Deserialize)]
+struct WorkerRecord {
+    id: String,
+    token_sha256: String,
+}
+
+fn sha256_hex(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(value.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Whether this worker's enrollment matches an active worker in the
+/// coordinator on this same computer (`vendetta-coordinator/workers.json`),
+/// decided solely from the files on disk (never whether the coordinator
+/// answers now). Re-reads only when either file's stamp changes.
+pub fn same_host_coordinator() -> bool {
+    let state = crate::state_directory();
+    let enrollment_path = state.join("coordinator/enrollment.json");
+    let workers_path = state
+        .with_file_name("vendetta-coordinator")
+        .join("workers.json");
+    let enrollment_stamp = file_stamp(&enrollment_path);
+    let workers_stamp = file_stamp(&workers_path);
+    {
+        let cache = SAME_HOST_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = cache.as_ref()
+            && cached.enrollment_path == enrollment_path
+            && cached.workers_path == workers_path
+            && cached.enrollment_stamp == enrollment_stamp
+            && cached.workers_stamp == workers_stamp
+        {
+            return cached.same_host;
+        }
+    }
+    let same_host = (|| -> Option<bool> {
+        enrollment_stamp?;
+        workers_stamp?;
+        let enrolled: EnrollmentRecord =
+            serde_json::from_slice(&std::fs::read(&enrollment_path).ok()?).ok()?;
+        let workers: WorkersFile =
+            serde_json::from_slice(&std::fs::read(&workers_path).ok()?).ok()?;
+        let digest = sha256_hex(&enrolled.token);
+        Some(
+            workers
+                .workers
+                .iter()
+                .any(|worker| worker.id == enrolled.worker_id && worker.token_sha256 == digest),
+        )
+    })()
+    .unwrap_or(false);
+    *SAME_HOST_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(SameHostCache {
+        enrollment_path,
+        workers_path,
+        enrollment_stamp,
+        workers_stamp,
+        same_host,
+    });
+    same_host
+}
+
+vendetta_instance::instance_local! {
+    static LAST_COORDINATOR_PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+}
+
+vendetta_instance::instance_local! {
+    static COORDINATOR_PROBLEM_LOGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+}
+
+/// Records or clears a problem reading or applying `coordinator.toml` on the
+/// worker side: logs once when the problem changes so repeated config reads
+/// never spam stderr, and lets the worker's reload loop surface it as a config alert.
+pub fn report_coordinator_problem(problem: Option<String>) {
+    let mut last = LAST_COORDINATOR_PROBLEM
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *last != problem {
+        if let Some(reason) = &problem {
+            eprintln!("Warning: {reason}");
+            COORDINATOR_PROBLEM_LOGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        *last = problem;
+    }
+}
+
+/// How many times a `coordinator.toml` problem was logged in this instance.
+pub fn coordinator_problem_logs() -> usize {
+    COORDINATOR_PROBLEM_LOGS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The current problem reading or applying `coordinator.toml`, if any.
+pub fn coordinator_problem() -> Option<String> {
+    LAST_COORDINATOR_PROBLEM
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Reads the `[plugins.*]` tables from `coordinator.toml` beside `config_path`
+/// that apply to this worker (every plugin outside `COORDINATOR_PLUGINS`), when
+/// `own` is a joined owner worker on the coordinator's own computer. Returns
+/// `Err(reason)` when `coordinator.toml` cannot be read or parsed, without
+/// mutating the reported problem state so the caller can report once at the
+/// end of a full read.
+pub fn read_local_coordinator_plugins(
+    config_path: &Path,
+    own: &toml::Table,
+) -> Result<Option<toml::Table>, String> {
+    if !joined(own) || own.contains_key("person") || !same_host_coordinator() {
+        return Ok(None);
+    }
+    let coord_path = coordinator_path(config_path);
+    let parsed = match std::fs::read_to_string(&coord_path) {
+        Ok(text) => {
+            table(&text).map_err(|error| format!("{} ignored: {error:#}", coord_path.display()))?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!("Read {} ignored: {error:#}", coord_path.display()));
+        }
+    };
+    let plugins = worker_plugins_from_coordinator(&parsed);
+    Ok((!plugins.is_empty()).then_some(plugins))
+}
+
+/// The `[plugins.*]` tables from `coordinator.toml` beside `config_path` that
+/// apply to this worker, skipping an unreadable or invalid file.
+pub fn local_coordinator_plugins(config_path: &Path, own: &toml::Table) -> Option<toml::Table> {
+    read_local_coordinator_plugins(config_path, own)
+        .ok()
+        .flatten()
+}
 
 /// `shared`, a `shared.toml` as read, with only what the shared layer may
 /// set ([`crate::shared_keys`]) and its enforced keys: a stale or edited
@@ -23,23 +215,42 @@ pub fn shareable(mut shared: toml::Table) -> toml::Table {
 /// The effective config of a worker whose own file is `own`: alone, or,
 /// joined, over its shared layer (`shared`, none read yet counting as
 /// empty), per key, the enforced keys the shared layer's alone.
-pub fn layered(mut own: toml::Table, shared: Option<toml::Table>) -> toml::Table {
+pub fn layered(own: toml::Table, shared: Option<toml::Table>) -> toml::Table {
+    layered_with_coordinator(own, None, shared)
+}
+
+/// The effective config of a worker whose own file is `own`, over
+/// `coordinator_plugins` (non-coordinator `[plugins.*]` from `coordinator.toml`
+/// on the coordinator's own computer) over `shared` (`shared.toml`), per key,
+/// with enforced keys the shared layer's alone.
+pub fn layered_with_coordinator(
+    mut own: toml::Table,
+    coordinator_plugins: Option<toml::Table>,
+    shared: Option<toml::Table>,
+) -> toml::Table {
     if !joined(&own) {
         return own;
     }
     for key in ENFORCED {
         own.remove(*key);
     }
-    let mut shared = shared.map(shareable).unwrap_or_default();
-    off_unless_enabled(&mut shared, &own);
-    merge(&mut shared, own);
-    shared
+    let mut base = shared.map(shareable).unwrap_or_default();
+    off_unless_enabled(&mut base, &own, coordinator_plugins.as_ref());
+    if let Some(coordinator) = coordinator_plugins {
+        merge(&mut base, coordinator);
+    }
+    merge(&mut base, own);
+    base
 }
 
 /// A plugin's table only the shared layer gives, without its `enabled`, is
 /// off: a shared preference never starts a plugin this worker does not run.
 /// A shipped harness, on without a table, is left as it is.
-fn off_unless_enabled(shared: &mut toml::Table, own: &toml::Table) {
+fn off_unless_enabled(
+    shared: &mut toml::Table,
+    own: &toml::Table,
+    coordinator_plugins: Option<&toml::Table>,
+) {
     let Some(plugins) = shared
         .get_mut("plugins")
         .and_then(toml::Value::as_table_mut)
@@ -47,8 +258,14 @@ fn off_unless_enabled(shared: &mut toml::Table, own: &toml::Table) {
         return;
     };
     let own = own.get("plugins").and_then(toml::Value::as_table);
+    let coord = coordinator_plugins
+        .and_then(|table| table.get("plugins"))
+        .and_then(toml::Value::as_table);
     for (name, table) in plugins.iter_mut() {
-        if name.starts_with("harness-") || own.is_some_and(|own| own.contains_key(name)) {
+        if name.starts_with("harness-")
+            || own.is_some_and(|own| own.contains_key(name))
+            || coord.is_some_and(|coord| coord.contains_key(name))
+        {
             continue;
         }
         if let Some(table) = table.as_table_mut() {
@@ -59,28 +276,52 @@ fn off_unless_enabled(shared: &mut toml::Table, own: &toml::Table) {
     }
 }
 
-/// `raw`, the config file at `path`, with the shared layer beside it, as
+/// `raw`, the config file at `path`, with `coordinator.toml`'s worker plugin
+/// tables (on the coordinator's computer) and the shared layer beside it, as
 /// text; `raw` itself when nothing changes it, so its errors keep their lines.
 pub fn layered_text(path: &std::path::Path, raw: &str) -> anyhow::Result<String> {
-    Ok(match layers(path, raw)? {
-        Some((own, shared)) => toml::to_string(&layered(own, shared))?,
-        None => raw.to_owned(),
-    })
+    Ok(layered_text_with_problem(path, raw)?.0)
 }
 
-/// A config file's own table, and the shared layer beside it once one was read.
-type Layers = (toml::Table, Option<toml::Table>);
+/// [`layered_text`], plus any file-level problem reading or parsing
+/// `coordinator.toml`, without updating the reported problem state.
+pub fn layered_text_with_problem(
+    path: &std::path::Path,
+    raw: &str,
+) -> anyhow::Result<(String, Option<String>)> {
+    let (layers, coord_problem) = layers_with_problem(path, raw)?;
+    let text = match layers {
+        Some((own, coord, shared)) => {
+            toml::to_string(&layered_with_coordinator(own, coord, shared))?
+        }
+        None => raw.to_owned(),
+    };
+    Ok((text, coord_problem))
+}
 
-/// `raw`, the config file at `path`, and the shared layer beside it; none
-/// when no layer changes it.
-fn layers(path: &std::path::Path, raw: &str) -> anyhow::Result<Option<Layers>> {
+/// A config file's own table, `coordinator.toml`'s worker plugin tables (when
+/// on the coordinator's computer), and the shared layer beside it.
+type Layers = (toml::Table, Option<toml::Table>, Option<toml::Table>);
+
+/// `raw`, the config file at `path`, `coordinator.toml`'s worker plugin tables,
+/// and the shared layer beside it; none when no layer changes it. Also returns
+/// any file-level problem reading or parsing `coordinator.toml` without
+/// mutating global state.
+fn layers_with_problem(
+    path: &std::path::Path,
+    raw: &str,
+) -> anyhow::Result<(Option<Layers>, Option<String>)> {
     use anyhow::Context;
     let Ok(own) = toml::from_str::<toml::Table>(raw) else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if !joined(&own) {
-        return Ok(None);
+        return Ok((None, None));
     }
+    let (coord, coord_problem) = match read_local_coordinator_plugins(path, &own) {
+        Ok(coord) => (coord, None),
+        Err(reason) => (None, Some(reason)),
+    };
     let shared_path = shared_path(path);
     let shared = match std::fs::read_to_string(&shared_path) {
         Ok(text) => Some(table(&text).with_context(|| format!("Parse {}", shared_path.display()))?),
@@ -89,34 +330,41 @@ fn layers(path: &std::path::Path, raw: &str) -> anyhow::Result<Option<Layers>> {
             return Err(error).with_context(|| format!("Read {}", shared_path.display()));
         }
     };
-    if shared.is_none() && !ENFORCED.iter().any(|key| own.contains_key(*key)) {
-        return Ok(None);
+    if coord.is_none() && shared.is_none() && !ENFORCED.iter().any(|key| own.contains_key(*key)) {
+        return Ok((None, coord_problem));
     }
-    Ok(Some((own, shared)))
+    Ok((Some((own, coord, shared)), coord_problem))
 }
 
 /// The config file `raw` at `path` as plugin `plugin` takes it: `read`, the
-/// plugin's own parse and checks, over the file with the shared layer beside
-/// it. When that is refused, the shared settings `read` takes under this
-/// worker's own config stay, and each other is left out and logged, so a
-/// shared value never stops the plugin. When `read` refuses the worker's own
-/// config whatever is shared, no shared setting is logged. The error is then
-/// the file's own when the merged one is the same fault; else the merged one,
-/// which may name a shared mistake alone, with the file's own after it. The
-/// search runs again only once a file, or what `read` says of it, changes.
+/// plugin's own parse and checks, over the file with `coordinator.toml`'s
+/// worker plugin tables (on the coordinator's computer) and the shared layer
+/// beside it. When that is refused, the shared settings `read` takes under this
+/// worker's own config (and `coordinator.toml`) stay, and each other is left
+/// out and logged, so a shared value never stops the plugin. When `read`
+/// refuses the owner's own config whatever is shared, no shared setting is
+/// logged. The error is then the file's own when the merged one is the same
+/// fault; else the merged one, which may name a shared mistake alone, with the
+/// file's own after it. The search runs again only once a file, or what `read`
+/// says of it, changes.
 pub fn read_plugin<T>(
     path: &std::path::Path,
     raw: &str,
     plugin: &str,
     read: impl Fn(&str) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    let Some((own, shared)) = layers(path, raw)? else {
+    let (layers, coord_problem) = layers_with_problem(path, raw)?;
+    if let Some(reason) = coord_problem {
+        report_coordinator_problem(Some(reason));
+    }
+    let Some((own, coord, shared)) = layers else {
         return read(raw);
     };
     let shared = shareable(shared.unwrap_or_default());
     let load = |shared: &toml::Table| {
-        read(&toml::to_string(&layered(
+        read(&toml::to_string(&layered_with_coordinator(
             own.clone(),
+            coord.clone(),
             Some(shared.clone()),
         ))?)
     };
@@ -128,10 +376,56 @@ pub fn read_plugin<T>(
         }
         Err(error) => error,
     };
-    let alone = read(raw).err();
+    // If `coordinator.toml`'s table for this plugin caused the failure, drop
+    // that table (logged once) so `config.toml` and `shared.toml` keep working.
+    let mut coord = coord;
+    if let Some(coord_table) = &mut coord
+        && coord_table
+            .get_mut("plugins")
+            .and_then(toml::Value::as_table_mut)
+            .and_then(|plugins| plugins.remove(plugin))
+            .is_some()
+    {
+        let without =
+            layered_with_coordinator(own.clone(), Some(coord_table.clone()), Some(shared.clone()));
+        if let Ok(read) = toml::to_string(&without)
+            .map_err(anyhow::Error::from)
+            .and_then(|t| read(&t))
+        {
+            report_coordinator_problem(Some(format!(
+                "{}: [plugins.{plugin}] ignored: {error:#}",
+                coordinator_path(path).display()
+            )));
+            report(&shared_path, Vec::new());
+            return Ok(read);
+        }
+    }
+    let load = |shared: &toml::Table| {
+        read(&toml::to_string(&layered_with_coordinator(
+            own.clone(),
+            coord.clone(),
+            Some(shared.clone()),
+        ))?)
+    };
+    let alone = if coord.is_some() {
+        read(&toml::to_string(&layered_with_coordinator(
+            own.clone(),
+            coord.clone(),
+            None,
+        ))?)
+        .err()
+    } else {
+        read(raw).err()
+    };
     let reader = hash(&(path, plugin, std::any::type_name_of_val(&read)));
     let said = alone.as_ref().map(|alone| format!("{alone:#}"));
-    let seen = hash(&(raw, format!("{shared:?}"), format!("{error:#}"), said));
+    let seen = hash(&(
+        raw,
+        format!("{coord:?}"),
+        format!("{shared:?}"),
+        format!("{error:#}"),
+        said,
+    ));
     let search = || {
         let loads = |shared: &toml::Table| load(shared).map(drop);
         let (base, its_own) = apart(shared.clone(), plugin, false);
@@ -388,19 +682,30 @@ pub fn misread(
     }
     let key = key_in(error, within);
     let why = without_values(error.message());
+    let coord_path = coordinator_path(path);
+    let coord = (raw != read && same_host_coordinator())
+        .then(|| std::fs::read_to_string(&coord_path).ok())
+        .flatten();
     let shared_path = shared_path(path);
     let shared = (raw != read)
         .then(|| std::fs::read_to_string(&shared_path).ok())
         .flatten();
     let own = line_of(raw, &key).map(|found| (found, path));
+    let coord = coord
+        .and_then(|text| line_of(&text, &key))
+        .map(|found| (found, coord_path.as_path()));
     let shared = shared
         .and_then(|text| line_of(&text, &key))
         .map(|found| (found, shared_path.as_path()));
-    // The one that has more of the key.
-    let set = match (own, shared) {
-        (Some(own), Some(shared)) if shared.0.0 > own.0.0 => Some(shared),
-        (own, shared) => own.or(shared),
-    };
+    // The one that has more of the key; on ties, config.toml > coordinator.toml > shared.toml.
+    let mut set = own;
+    for candidate in [coord, shared].into_iter().flatten() {
+        set = match set {
+            Some(current) if candidate.0.0 > current.0.0 => Some(candidate),
+            Some(current) => Some(current),
+            None => Some(candidate),
+        };
+    }
     let key = if key.is_empty() { key } else { key + ": " };
     match set {
         Some(((_, line), path)) => anyhow::anyhow!("line {line}, {key}{why}").context(parse(path)),
@@ -984,5 +1289,143 @@ mod layer_tests {
         std::fs::write(shared_path(&path), "icons = [").unwrap();
         assert!(layered_text(&path, raw).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn coordinator_toml_worker_plugins_layer_order_and_enrollment_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let config_dir = dir.path().join("config/vendetta");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        let config_path = config_dir.join("config.toml");
+        let coord_path = coordinator_path(&config_path);
+        let shared = shared_path(&config_path);
+
+        let enrollment_path = state.join("vendetta/coordinator/enrollment.json");
+        let workers_path = state.join("vendetta-coordinator/workers.json");
+        std::fs::create_dir_all(enrollment_path.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(workers_path.parent().unwrap()).unwrap();
+
+        let token = "test-worker-token-value";
+        let digest = sha256_hex(token);
+        let write_enrolled = |id: &str, tok: &str| {
+            std::fs::write(
+                &enrollment_path,
+                serde_json::json!({"worker_id": id, "token": tok}).to_string(),
+            )
+            .unwrap();
+        };
+        let write_workers = |id: &str, tok_sha: &str| {
+            std::fs::write(
+                &workers_path,
+                serde_json::json!({"workers": [{"id": id, "token_sha256": tok_sha}]}).to_string(),
+            )
+            .unwrap();
+        };
+
+        let instance = vendetta_instance::Instance::new("coord-layer-test");
+        instance.set_var("XDG_STATE_HOME", &state);
+        instance.run(|| {
+            // Coordinator has a coordinator-owned plugin (app) and worker plugins (speech, forges, discord).
+            std::fs::write(
+                &coord_path,
+                "[coordinator]\nlisten = '127.0.0.1:8760'\n\
+                 [plugins.app]\nlisten = '127.0.0.1:8743'\n\
+                 [plugins.speech]\nenabled = true\nvoice = 'coord-voice'\nrate = 2\n\
+                 [plugins.forges]\nenabled = false\n\
+                 [plugins.discord]\nmode = 'coord'\n",
+            )
+            .unwrap();
+            std::fs::write(
+                &shared,
+                "[plugins.speech]\nvoice = 'shared-voice'\nlang = 'en'\n\
+                 [plugins.forges]\nenabled = true\n\
+                 [plugins.discord]\nenabled = true\nmode = 'shared'\n",
+            )
+            .unwrap();
+            let own = "[coordinator]\nurl = 'http://127.0.0.1:8760'\n\
+                       [plugins.speech]\nvoice = 'own-voice'\n";
+
+            // 1. Not enrolled in this host's coordinator (no files): coordinator.toml ignored.
+            assert!(!same_host_coordinator());
+            let merged = table(&layered_text(&config_path, own).unwrap());
+            assert_eq!(
+                merged["plugins"]["speech"]["voice"].as_str(),
+                Some("own-voice")
+            );
+            assert!(merged["plugins"]["speech"].get("rate").is_none());
+            assert_eq!(merged["plugins"]["forges"]["enabled"].as_bool(), Some(true));
+            assert!(merged["plugins"].get("app").is_none());
+
+            // 2. Former coordinator: enrollment belongs to a DIFFERENT coordinator (token mismatch).
+            write_enrolled("0011223344556677", "other-coordinator-token");
+            write_workers("0011223344556677", &digest);
+            assert!(!same_host_coordinator());
+            let merged = table(&layered_text(&config_path, own).unwrap());
+            assert!(merged["plugins"]["speech"].get("rate").is_none());
+
+            // 3. Enrolled in THIS coordinator (even with no running coordinator process):
+            //    own > coordinator.toml > shared.toml, and coordinator-owned `app` excluded.
+            write_enrolled("0011223344556677", token);
+            assert!(same_host_coordinator());
+            let merged = table(&layered_text(&config_path, own).unwrap());
+            assert!(
+                merged["plugins"].get("app").is_none(),
+                "coordinator-owned plugin must not leak"
+            );
+            // speech: own wins over coordinator.toml wins over shared.toml.
+            assert_eq!(
+                merged["plugins"]["speech"]["voice"].as_str(),
+                Some("own-voice")
+            );
+            assert_eq!(merged["plugins"]["speech"]["rate"].as_integer(), Some(2));
+            assert_eq!(merged["plugins"]["speech"]["lang"].as_str(), Some("en"));
+            // forges: enabled = false in coordinator.toml turns off shared's enabled = true.
+            assert_eq!(
+                merged["plugins"]["forges"]["enabled"].as_bool(),
+                Some(false)
+            );
+            // discord: coordinator.toml's table wins over shared without off_unless_enabled forcing it off.
+            assert_eq!(merged["plugins"]["discord"]["mode"].as_str(), Some("coord"));
+            assert_eq!(
+                merged["plugins"]["discord"]["enabled"].as_bool(),
+                Some(true)
+            );
+
+            // 4. Own config.toml overrides coordinator.toml's enabled = false.
+            let own_override = "[coordinator]\nurl = 'http://127.0.0.1:8760'\n\
+                                [plugins.forges]\nenabled = true\n";
+            let merged = table(&layered_text(&config_path, own_override).unwrap());
+            assert_eq!(merged["plugins"]["forges"]["enabled"].as_bool(), Some(true));
+
+            // 5. Mistake in coordinator.toml is named with coordinator.toml and its line.
+            #[derive(Debug, serde::Deserialize)]
+            #[allow(dead_code)]
+            struct SpeechCfg {
+                #[serde(default)]
+                rate: String,
+            }
+            let text = layered_text(&config_path, own).unwrap();
+            let speech_table = table(&text)["plugins"]["speech"].clone();
+            let err = speech_table.try_into::<SpeechCfg>().unwrap_err();
+            let named = format!(
+                "{:#}",
+                misread(&err, "plugins.speech", &config_path, own, &text)
+            );
+            assert!(named.contains("coordinator.toml"), "{named}");
+            assert!(named.contains("plugins.speech.rate"), "{named}");
+
+            // 6. Unreadable / syntax-broken coordinator.toml is ignored so config.toml
+            //    and shared.toml keep working, and layered_text_with_problem records why.
+            std::fs::write(&coord_path, "[plugins.speech\nbroken").unwrap();
+            let (text, problem) = layered_text_with_problem(&config_path, own).unwrap();
+            let merged = table(&text);
+            assert_eq!(
+                merged["plugins"]["speech"]["voice"].as_str(),
+                Some("own-voice")
+            );
+            assert_eq!(merged["plugins"]["speech"]["lang"].as_str(), Some("en"));
+            assert!(problem.is_some());
+        });
     }
 }

@@ -247,8 +247,12 @@ final class MockServer: SocketFactory, @unchecked Sendable {
     /// models of earlier tests live on, and a player of theirs may still ask (#268).
     private let asksLock = NSLock()
     private var asks: [String: Int] = [:]
+    private var optionsAsks = 0
     func asked(_ blob: String) -> Int? { asksLock.withLock { asks[blob] } }
     func ask(_ blob: String) { asksLock.withLock { asks[blob, default: 0] += 1 } }
+    /// How many `agents options` requests went through this server's sockets.
+    var launchOptionsRequests: Int { asksLock.withLock { optionsAsks } }
+    func countLaunchOptions() { asksLock.withLock { optionsAsks += 1 } }
 
     /// This server's newest connection while it serves, so its own model's. `MockSocket.live` is that
     /// of the newest server which has had one.

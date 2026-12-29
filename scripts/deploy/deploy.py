@@ -232,6 +232,10 @@ class Host:
     def coordinator(self):
         return bool(self.before["coordinator"])
 
+    @property
+    def worker(self):
+        return bool(self.before["worker"]) if "worker" in self.before else not self.coordinator
+
     def free(self):
         """Says whether this machine can go back with nothing lost; raises when something has to be done first."""
         looked = self.shell("python3 - --look", REPAIR.read_bytes(), 300)
@@ -281,7 +285,7 @@ class Host:
         # A worker names the state of each plugin it has on; a coordinator's are read from what runs.
         runs, listed = (dict(plugin.split("=") for plugin in facts["plugins"]) for facts in (was, now))
         if stopped := [name for name, state in runs.items() if state in ("running", "standby")
-                       and listed.get(name, "" if self.coordinator else state) not in ("running", "standby")]:
+                       and listed.get(name, "" if name.startswith("vendetta-") else state) not in ("running", "standby")]:
             bad.append("plugins not running: " + " ".join(stopped))
         if self.coordinator:
             if now["workers"] is None:
@@ -292,7 +296,7 @@ class Host:
                 if lost := [worker.get("name") or worker["id"] for worker in was["workers"] or []
                             if worker.get("state") in ("linked", "needs_update") and worker["id"] not in linked]:
                     bad.append("the coordinator no longer sees " + ", ".join(lost))
-        else:
+        if self.worker:
             was_linked, linked = ((facts["link"] or {}).get("state") == "linked" for facts in (was, now))
             if was_linked and not linked:
                 bad.append("not linked to the coordinator")
@@ -338,7 +342,7 @@ class Host:
             self.go_back(commit, error)
         self.after = now
         ended = [a for key, a in own_agents(self.before).items() if key not in own_agents(now)]
-        self.say(f"runs {commit[:9]}" + ("" if self.coordinator else f", {len(own_agents(now))} agents"))
+        self.say(f"runs {commit[:9]}" + (f", {len(own_agents(now))} agents" if self.worker else ""))
         for line in said.splitlines():
             if line.startswith("vendetta plugin install"):
                 self.say(line)
@@ -552,7 +556,7 @@ def left_apart(hosts, off, commit, gone):
         if host.after["workers"] is None:
             return "the coordinator does not say which computers it sees"
         if left := old_ones(host.after["workers"], commit, gone, here):
-            if silent := [host.name for host in hosts if not host.coordinator and host.after["link"] is None]:
+            if silent := [host.name for host in hosts if host.worker and host.after["link"] is None]:
                 return f"the worker of {', '.join(silent)} does not answer, so which of the coordinator's computers it is is unknown: start it first"
             return f"{', '.join(left)} and is not in this run: update it with the others, or remove it from the coordinator"
     return ""
@@ -610,8 +614,8 @@ def deploy(args):
     if not re.fullmatch("[0-9a-f]{40}", commit or ""):
         raise Failed("--archives needs the full COMMIT they were built from")
     for host in hosts:
-        host.say(f"runs {host.before['commit'][:9] or 'an unknown commit'}, {host.target}"
-                 + (", the coordinator" if host.coordinator else ""))
+        role = ", the coordinator and worker" if host.coordinator and host.worker else (", the coordinator" if host.coordinator else "")
+        host.say(f"runs {host.before['commit'][:9] or 'an unknown commit'}, {host.target}{role}")
         if host.open and host.asked != commit:
             raise Failed(f"a deploy of {host.asked[:9]} did not end on {host.name}: deploy.py {host.asked[:9]}, or --back {host.asked[:9]}")
         if host.open:
@@ -647,7 +651,7 @@ def deploy(args):
     if bad := damaged(folder):
         raise Failed(f"{bad} does not match SHA256SUMS: nothing changed anywhere")
     say("deploy", "downloaded and checked")
-    asked = [host for host in parts[0] if apart or int(host.before["people"] or 0)]
+    asked = [host for host in hosts if host.worker and (apart or int(host.before["people"] or 0))]
     if together(asked, lambda host: host.rest(apart))[1]:
         raise Failed("nothing installed anywhere")
     _, failed = together(hosts, lambda host: host.take(commit, folder, args.repair or REPAIR))
@@ -675,7 +679,11 @@ def deploy(args):
         if why:
             off[host.name] = f"the coordinator goes last: {why}"
         else:
-            _, failed = together([host], install)
+            _, one_failed = together([host], install)
+            failed |= one_failed
+    _, late_coord = together([host for host in parts[1] if host.worker and host in done and host.name not in failed],
+                             lambda host: host.sandboxes(commit, True, False))
+    failed |= late_coord
     held = [host.name for host in parts[1] if host not in done]
     if apart and held and any(host in done or host.before["commit"] == commit for host in computers):
         say("deploy", f"the computers on {commit[:9]} cannot call each other until {held[0]} is on it too: run this again, or go back with --back {commit[:9]}")

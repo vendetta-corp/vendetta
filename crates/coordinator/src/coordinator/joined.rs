@@ -463,7 +463,7 @@ impl Joined {
                     name: record.name.clone(),
                     linked: linked && speaks,
                     caller: false,
-                    coordinator_host: record.is_coordinator_host(),
+                    coordinator_host: coordinator.registry.is_coordinator_host(&record.id),
                     master: master.as_deref() == Some(record.id.as_str()),
                     enrolled_ms: record.enrolled_ms,
                     plugins,

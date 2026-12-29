@@ -89,12 +89,6 @@ impl Record {
         self.provisioned_by.is_some()
     }
 
-    /// Whether this worker runs on the coordinator's own computer.
-    /// Returns `false` for all until `coord-all` marks it.
-    pub(super) fn is_coordinator_host(&self) -> bool {
-        false
-    }
-
     /// Refuses a made host's that says more of itself than one has to: every
     /// record is in one file, and in what each worker lists. Its run's kind is
     /// the word of the worker that made it.
@@ -399,6 +393,11 @@ impl Registry {
         }
     }
 
+    /// Whether worker `id` runs on the coordinator's own computer.
+    pub(super) fn is_coordinator_host(&self, id: &str) -> bool {
+        super::local_worker(self).as_deref() == Some(id)
+    }
+
     /// Whether worker `id` is about to be reached: it is awaited, or said hello.
     pub(super) fn comes(&self, id: &str) -> bool {
         self.awaited().contains(id) || self.linked(id)
@@ -407,6 +406,16 @@ impl Registry {
     /// The workers as leases see them: which are linked, since when the
     /// others are gone, and the Master's worker: `master`, its id, as
     /// `master.rs` resolves it.
+    /// Whether an active (enrolled) worker has `id` and `token_sha256`.
+    pub fn has_active_token(&self, id: &str, token_sha256: &str) -> bool {
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|record| record.id == id && record.token_sha256 == token_sha256)
+    }
+
+    /// What the registry says of the workers when a lease is asked for.
     pub fn fleet(&self, master: Option<&str>) -> super::leases::Fleet {
         let live = self.live.lock().unwrap().clone();
         let gone = self.gone.lock().unwrap().clone();
@@ -431,6 +440,8 @@ impl Registry {
                 .collect(),
             linked: live.into_keys().collect(),
             preferred,
+            local_worker: None,
+            local_jobs: HashSet::new(),
         }
     }
 
