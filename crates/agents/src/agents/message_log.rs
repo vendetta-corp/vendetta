@@ -1469,10 +1469,7 @@ pub fn files_now(conversation: &str) -> Result<Vec<vendetta_harness::wire::Sessi
         .get()
         .session_files(&of)?;
     let found = found.context("Its files can't be told")?;
-    // Else what it wrote last before it ended waits for the next listing; wake the log reader too
-    // in case this chat is on its first turn and has no row yet.
-    said(provider, id);
-    wake();
+    // Else what it wrote last before it ended waits for the next listing.
     let log = inbox::log()?;
     let chat = copier::lock(&log).chat_of(provider, id)?;
     files::look(chat.map(|chat| {
