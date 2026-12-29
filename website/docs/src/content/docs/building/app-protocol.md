@@ -73,7 +73,7 @@ cannot inflate breaks the stream: it reconnects. Both apps ask for it.
 transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seconds`:
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
-[Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `send_age`: a send may carry `ago_ms`; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
+[Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `send_age`: a send may carry `ago_ms`; `live_text`: it takes [`live_text`](#a-reply-as-it-is-written); `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages` (the root chat's from its oldest open [secret card](#secret-requests) on, when that is older), `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers`, `self_worker` and `coordinator_web` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, `coordinator_web`, and `list`. Every later change is an event with a strictly increasing `seq`;
@@ -810,6 +810,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 | `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |
 | `live_diffs {on}` | none; [live edits](#live-edits) on or off for this connection (a `hello` may carry `live_diffs` too) |
+| `live_text {topic?}` | `reply_text` as there is more, to this connection alone; with `features.live_text` (see [A reply as it is written](#a-reply-as-it-is-written)) |
 | `push_token {token, sandbox, bundle?}` | `push_registered`; `bundle` is the app's bundle identifier, the APNs topic its pushes use |
 | `live {start?, activities: [{key, token?}], status?, info?}` | `live_registered {start, activities, status}`; with `features.live_activities` (see [Live Activities](#live-activities)) |
 | `web_push_subscribe {key, subscription}` | `web_push_registered` (see [Web Push](#web-push)) |
@@ -1615,6 +1616,33 @@ than the topic's now is not drawn, but an open card.
   that was read is not unread again as a row, nor a row's live message.
 - **Naming a row.** `reply_to` takes `CHAT.KEY`. `agents conversation` answers a link with `log`,
   also where no app chat has the conversation; then with `reason` too, for an app that shows no log.
+
+#### A reply as it is written
+
+With `features.live_text` a client that shows a chat drawn from the log sends `live_text {topic}`, and
+`live_text {}` as it shows none any more; again on each new connection. One connection shows one chat.
+It then gets `reply_text {topic, reset?, blocks: [{block, at, text, source?, gone?}]}`, without `seq`,
+never replayed: what the chat's agent writes now, at most every 150 ms or so, and less often to a slow
+link, which gets what is new by then in one. The first frame has the block being written whole.
+
+- `text` goes at byte `at` (UTF-8) of `block`, in place of what is held past it. A block not held is passed
+  over unless `at` is 0.
+- `source`: the block is whole, and is the row of that `source`. It stands until that row is held. The frame
+  that names it comes before the `log` event of the row.
+- `gone`: the agent took the text back (a request made again, a reply sent back), also after its `source`.
+- `reset`: drop the blocks held without a `source` first. Also sent, with no blocks, for a chat left.
+
+Nothing of it is a message: never save, count, announce, search or quote it, and drop it all with the
+connection and as the chat's `log` changes. Only text of the main conversation comes, no thinking and no
+sub-agent's. A response that began while nobody showed the chat is not told; the next is. An agent whose
+harness tells no text (now all but Claude Code in its terminal) gives one empty frame and no more. It works alike
+for agents on other computers, in sandboxes, and shared ones, where a person has few places for such reads
+(docs/protocol.md, `read_agent_live`).
+
+The kit does all of this: send what `Chat::live_text_frame(topic)` gives (none for a server without
+it), give it the frames as any other, call `Chat::unlinked()` as the link goes, and draw as ever
+(`draw_logged`, then the rows). A block being written is a message with `writing`, after the newest row, which
+has nothing to press, copy or quote; its row takes its place under the same ID.
 
 ### Providers
 

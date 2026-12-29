@@ -412,6 +412,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_keep_send(void*_Nonnull ptr,
 int8_t uniffi_vendetta_kit_fn_method_chatengine_keeps(void*_Nonnull ptr, RustBuffer client_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LIVE_TEXT_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LIVE_TEXT_FRAME
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_live_text_frame(void*_Nonnull ptr, RustBuffer topic, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_CHAT
 int8_t uniffi_vendetta_kit_fn_method_chatengine_load_chat(void*_Nonnull ptr, RustBuffer key, RustBuffer json, RustCallStatus *_Nonnull out_status
@@ -565,6 +570,11 @@ uint32_t uniffi_vendetta_kit_fn_method_chatengine_total_unread(void*_Nonnull ptr
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_TURN_START
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_TURN_START
 int64_t uniffi_vendetta_kit_fn_method_chatengine_turn_start(void*_Nonnull ptr, RustBuffer topic, RustBuffer started, int64_t seen_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_UNLINKED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_UNLINKED
+void uniffi_vendetta_kit_fn_method_chatengine_unlinked(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_UNREAD
@@ -5254,6 +5264,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_keeps(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LIVE_TEXT_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LIVE_TEXT_FRAME
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_live_text_frame(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_CHAT
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_load_chat(void
@@ -5437,6 +5453,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_total_unread(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_TURN_START
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_TURN_START
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_turn_start(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_UNLINKED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_UNLINKED
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_unlinked(void
     
 );
 #endif

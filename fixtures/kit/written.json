@@ -1,0 +1,366 @@
+{
+ "about": "A reply as it is written (docs/app-protocol.md): frames, the rows the log has, and what the kit draws after each. The kit's tests/live_chats.rs replays it.",
+ "steps": [
+  {
+   "what": "the chat is opened: its rows, and no text yet",
+   "rows": [
+    {
+     "chat": "c",
+     "key": 1,
+     "rev": 1,
+     "n": 1,
+     "kind": "message",
+     "ts": 1000,
+     "source": "o1",
+     "message": {
+      "id": "c.1",
+      "topic": "c",
+      "from": "owner",
+      "ts": 1000,
+      "kind": "text",
+      "text": "Fix the limiter",
+      "format": "plain"
+     }
+    }
+   ],
+   "draws": [
+    {
+     "id": "c.1",
+     "text": "Fix the limiter"
+    }
+   ]
+  },
+  {
+   "what": "opened in the middle, the block comes whole",
+   "frame": {
+    "type": "reply_text",
+    "topic": "t1",
+    "reset": true,
+    "blocks": [
+     {
+      "block": "k.1",
+      "at": 0,
+      "text": "I'll look"
+     }
+    ]
+   },
+   "draws": [
+    {
+     "id": "c.1",
+     "text": "Fix the limiter"
+    },
+    {
+     "id": "written~k.1",
+     "text": "I'll look",
+     "writing": true
+    }
+   ]
+  },
+  {
+   "what": "it grows",
+   "frame": {
+    "type": "reply_text",
+    "topic": "t1",
+    "blocks": [
+     {
+      "block": "k.1",
+      "at": 9,
+      "text": " at the limiter."
+     }
+    ]
+   },
+   "draws": [
+    {
+     "id": "c.1",
+     "text": "Fix the limiter"
+    },
+    {
+     "id": "written~k.1",
+     "text": "I'll look at the limiter.",
+     "writing": true
+    }
+   ]
+  },
+  {
+   "what": "it is whole, and the next one begins",
+   "frame": {
+    "type": "reply_text",
+    "topic": "t1",
+    "blocks": [
+     {
+      "block": "k.1",
+      "at": 25,
+      "text": "",
+      "source": "s1"
+     },
+     {
+      "block": "k.2",
+      "at": 0,
+      "text": "Fixed: **it"
+     }
+    ]
+   },
+   "draws": [
+    {
+     "id": "c.1",
+     "text": "Fix the limiter"
+    },
+    {
+     "id": "written~k.1",
+     "text": "I'll look at the limiter.",
+     "writing": true
+    },
+    {
+     "id": "written~k.2",
+     "text": "Fixed: **it",
+     "writing": true
+    }
+   ]
+  },
+  {
+   "what": "its row takes its place, under the same ID",
+   "rows": [
+    {
+     "chat": "c",
+     "key": 1,
+     "rev": 1,
+     "n": 1,
+     "kind": "message",
+     "ts": 1000,
+     "source": "o1",
+     "message": {
+      "id": "c.1",
+      "topic": "c",
+      "from": "owner",
+      "ts": 1000,
+      "kind": "text",
+      "text": "Fix the limiter",
+      "format": "plain"
+     }
+    },
+    {
+     "chat": "c",
+     "key": 2,
+     "rev": 2,
+     "n": 2,
+     "kind": "reply",
+     "ts": 2000,
+     "source": "s1",
+     "message": {
+      "id": "c.2",
+      "topic": "c",
+      "from": "agent",
+      "ts": 2000,
+      "kind": "text",
+      "text": "I'll look at the limiter.",
+      "format": "markdown"
+     }
+    }
+   ],
+   "draws": [
+    {
+     "id": "c.1",
+     "text": "Fix the limiter"
+    },
+    {
+     "id": "written~k.1",
+     "text": "I'll look at the limiter."
+    },
+    {
+     "id": "written~k.2",
+     "text": "Fixed: **it",
+     "writing": true
+    }
+   ]
+  },
+  {
+   "what": "the request was cut off and made again",
+   "frame": {
+    "type": "reply_text",
+    "topic": "t1",
+    "blocks": [
+     {
+      "block": "k.2",
+      "at": 0,
+      "text": "",
+      "gone": true
+     },
+     {
+      "block": "k.3",
+      "at": 0,
+      "text": "Fixed: it counted"
+     }
+    ]
+   },
+   "draws": [
+    {
+     "id": "c.1",
+     "text": "Fix the limiter"
+    },
+    {
+     "id": "written~k.1",
+     "text": "I'll look at the limiter."
+    },
+    {
+     "id": "written~k.3",
+     "text": "Fixed: it counted",
+     "writing": true
+    }
+   ]
+  },
+  {
+   "what": "the last block ends with the turn",
+   "frame": {
+    "type": "reply_text",
+    "topic": "t1",
+    "blocks": [
+     {
+      "block": "k.3",
+      "at": 17,
+      "text": " twice.",
+      "source": "s2"
+     }
+    ]
+   },
+   "draws": [
+    {
+     "id": "c.1",
+     "text": "Fix the limiter"
+    },
+    {
+     "id": "written~k.1",
+     "text": "I'll look at the limiter."
+    },
+    {
+     "id": "written~k.3",
+     "text": "Fixed: it counted twice.",
+     "writing": true
+    }
+   ]
+  },
+  {
+   "what": "its row",
+   "rows": [
+    {
+     "chat": "c",
+     "key": 1,
+     "rev": 1,
+     "n": 1,
+     "kind": "message",
+     "ts": 1000,
+     "source": "o1",
+     "message": {
+      "id": "c.1",
+      "topic": "c",
+      "from": "owner",
+      "ts": 1000,
+      "kind": "text",
+      "text": "Fix the limiter",
+      "format": "plain"
+     }
+    },
+    {
+     "chat": "c",
+     "key": 2,
+     "rev": 2,
+     "n": 2,
+     "kind": "reply",
+     "ts": 2000,
+     "source": "s1",
+     "message": {
+      "id": "c.2",
+      "topic": "c",
+      "from": "agent",
+      "ts": 2000,
+      "kind": "text",
+      "text": "I'll look at the limiter.",
+      "format": "markdown"
+     }
+    },
+    {
+     "chat": "c",
+     "key": 3,
+     "rev": 3,
+     "n": 3,
+     "kind": "reply",
+     "ts": 3000,
+     "source": "s2",
+     "message": {
+      "id": "c.3",
+      "topic": "c",
+      "from": "agent",
+      "ts": 3000,
+      "kind": "text",
+      "text": "Fixed: it counted twice.",
+      "format": "markdown"
+     }
+    }
+   ],
+   "draws": [
+    {
+     "id": "c.1",
+     "text": "Fix the limiter"
+    },
+    {
+     "id": "written~k.1",
+     "text": "I'll look at the limiter."
+    },
+    {
+     "id": "written~k.3",
+     "text": "Fixed: it counted twice."
+    }
+   ]
+  },
+  {
+   "what": "another turn writes",
+   "frame": {
+    "type": "reply_text",
+    "topic": "t1",
+    "blocks": [
+     {
+      "block": "k.4",
+      "at": 0,
+      "text": "And"
+     }
+    ]
+   },
+   "draws": [
+    {
+     "id": "c.1",
+     "text": "Fix the limiter"
+    },
+    {
+     "id": "written~k.1",
+     "text": "I'll look at the limiter."
+    },
+    {
+     "id": "written~k.3",
+     "text": "Fixed: it counted twice."
+    },
+    {
+     "id": "written~k.4",
+     "text": "And",
+     "writing": true
+    }
+   ]
+  },
+  {
+   "what": "the link goes, and the text with it",
+   "unlinked": true,
+   "draws": [
+    {
+     "id": "c.1",
+     "text": "Fix the limiter"
+    },
+    {
+     "id": "written~k.1",
+     "text": "I'll look at the limiter."
+    },
+    {
+     "id": "written~k.3",
+     "text": "Fixed: it counted twice."
+    }
+   ]
+  }
+ ]
+}

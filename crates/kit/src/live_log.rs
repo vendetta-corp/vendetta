@@ -5,6 +5,7 @@
 
 mod kept;
 
+use crate::chat::Written;
 use crate::{
     log::Stand,
     log_view::{self, LogLine},
@@ -116,6 +117,8 @@ pub struct Source<'a> {
     pub live: &'a [Message],
     /// Of those up to this one, what names no row has one (`Topic::unnamed`).
     pub unnamed: u64,
+    /// What its agent writes now.
+    pub written: &'a [Written],
     pub running: bool,
     pub now_ms: i64,
 }
@@ -128,6 +131,8 @@ pub struct Composed {
     lines: Vec<(usize, LogLine)>,
     /// It draws otherwise after so long, though nothing comes.
     pub again_ms: Option<i64>,
+    /// The blocks being written it draws.
+    written: Vec<String>,
     /// `compose` draws anew only from the first that changed.
     kept: Kept,
 }
@@ -137,6 +142,11 @@ impl Composed {
     pub fn newest(&self) -> Option<u64> {
         let places = &self.kept.places;
         places.all[..places.end].last()?.n
+    }
+
+    /// Whether it draws this block of what is being written; one it doesn't is over.
+    pub fn is_written(&self, block: &str) -> bool {
+        self.written.iter().any(|drawn| drawn == block)
     }
 
     /// The lines between the rows `drawn` of its messages.
@@ -233,6 +243,11 @@ fn is_replys_file(message: &Message) -> bool {
         && kept::file_keys(same).next().is_some()
 }
 
+/// The ID a block being written is drawn under, and its row after it.
+fn written_id(block: &Written) -> String {
+    format!("written~{}", block.block)
+}
+
 /// This device's own message, which the server has yet to take.
 fn is_local(message: &Message) -> bool {
     message.from == Sender::Owner && message.id.starts_with("local-")
@@ -252,6 +267,8 @@ enum Put {
     Interrupted,
     /// The row of this key, which its agent has and the log gave no place yet.
     Taken(u64),
+    /// A block being written.
+    Written(usize),
 }
 
 /// What a drawing took from the live messages for a row or before it, by their stamps.
@@ -301,6 +318,8 @@ struct Composer<'a> {
     carded: HashSet<&'a str>,
     /// What stands before each row, and after the last.
     slots: BTreeMap<usize, Vec<Put>>,
+    /// The rows the drawn blocks being written are to become.
+    becoming: HashSet<&'a str>,
     /// After all those: cards with no row, then the rows their agent does not have yet, then this
     /// device's own.
     last: Vec<usize>,
@@ -348,11 +367,21 @@ pub fn compose(memory: &mut Memory, drawn: &mut Composed, of: &Source) {
         edits: HashMap::new(),
         carded: HashSet::new(),
         slots: BTreeMap::new(),
+        becoming: HashSet::new(),
         last: Vec::new(),
         own: Vec::new(),
         marks: Vec::new(),
     };
     drawn.again_ms = composer.place(memory);
+    let written = composer
+        .slots
+        .values()
+        .flatten()
+        .filter_map(|put| match put {
+            Put::Written(at) => Some(of.written[*at].block.clone()),
+            _ => None,
+        });
+    drawn.written = written.collect();
     memory.due_ms = drawn.again_ms.map(|ms| of.now_ms + ms);
     let mut marks = std::mem::take(&mut composer.marks);
     marks.retain(|(at, _)| *at < places.end);
@@ -395,7 +424,7 @@ impl<'a> Composer<'a> {
                 } => Mark::Piece(stamp(live), piece, unlogged),
                 Put::Beside(live) => Mark::Beside(stamp(live)),
                 Put::Interrupted => Mark::Interrupted,
-                Put::Taken(_) => unreachable!("put by `take_places`"),
+                Put::Taken(_) | Put::Written(_) => unreachable!("put at the end, unmarked"),
             },
         ));
         self.slots.entry(slot).or_default().push(put);
@@ -461,6 +490,7 @@ impl<'a> Composer<'a> {
         let rows: Vec<Vec<Row>> = rows.collect();
         let later = self.later(&rows);
 
+        let written = self.written(memory);
         let mut last_held = None;
         for (at, one) in live.iter().enumerate() {
             let message = &one.message;
@@ -546,6 +576,10 @@ impl<'a> Composer<'a> {
                     }
                     continue;
                 }
+                // Said as its block was written, which stands until the row does.
+                if (piece.source.as_deref()).is_some_and(|source| self.becoming.contains(source)) {
+                    continue;
+                }
                 if piece.said_ms != 0 && further_up.is_some_and(|oldest| piece.said_ms <= oldest) {
                     continue;
                 }
@@ -600,6 +634,13 @@ impl<'a> Composer<'a> {
                 }
             }
         }
+        if !written.is_empty() {
+            let slot = self.slots.entry(end).or_default();
+            // An interruption is of what stands above it.
+            let interrupted = matches!(slot.last(), Some(Put::Interrupted));
+            let at = slot.len() - usize::from(interrupted);
+            slot.splice(at..at, written.into_iter().map(Put::Written));
+        }
         self.take_places(memory);
         let drawing = memory.waits.drawing;
         (memory.waits.all).retain(|_, waited| waited.drawing == drawing);
@@ -611,6 +652,36 @@ impl<'a> Composer<'a> {
             memory.kept = memory.ids.len();
         }
         memory.waits.again_ms
+    }
+
+    /// The blocks being written that are no row yet, in their order. One is over once its row, or that
+    /// of a later one, is here; or, whatever became of it, a while after its agent stopped.
+    fn written(&mut self, memory: &mut Memory) -> Vec<usize> {
+        if !self.of.stand.read {
+            return Vec::new();
+        }
+        let (mut drawn, mut is_later_here) = (Vec::new(), false);
+        for (at, block) in self.of.written.iter().enumerate().rev() {
+            let source = block.source.as_deref();
+            let is_known = memory.waits.all.contains_key(&block.block);
+            if let Some(source) = source
+                && (is_known || self.row_of(source) == Row::None)
+                && !memory.ids.contains_key(source)
+            {
+                // Its row stays where it is, under the same ID.
+                (memory.ids).insert(source.to_owned(), written_id(block));
+            }
+            if source.is_some_and(|source| self.row_of(source) != Row::None) {
+                is_later_here = true;
+                continue;
+            }
+            if !memory.waits.take(&block.block, is_later_here).0 {
+                self.becoming.extend(source);
+                drawn.push(at);
+            }
+        }
+        drawn.reverse();
+        drawn
     }
 
     /// Puts the messages their agent has, but the log gave no place yet, among what else has none:
@@ -644,6 +715,7 @@ impl<'a> Composer<'a> {
                             piece.said_ms,
                         )
                     }
+                    Put::Written(at) => (usize::MAX, &self.of.written[at].block, 0),
                     Put::Beside(_) | Put::Interrupted | Put::Taken(_) => return false,
                 };
                 let first = memory
@@ -734,7 +806,7 @@ impl<'a> Composer<'a> {
     }
 
     /// What was put before a row, as it is drawn.
-    fn unit(&self, put: Put) -> Unit {
+    fn unit(&self, put: Put, memory: &Memory) -> Unit {
         match put {
             Put::Whole(live) => Unit::Message(Box::new(self.live[live].message.clone())),
             Put::Piece {
@@ -760,8 +832,25 @@ impl<'a> Composer<'a> {
                 }))
             }
             Put::Interrupted => Unit::Interrupted,
+            Put::Written(at) => Unit::Message(Box::new(self.writing(&self.of.written[at], memory))),
             Put::Taken(_) => unreachable!("drawn as a row"),
         }
+    }
+
+    /// A block being written, as one of a turn's responses is drawn.
+    fn writing(&self, block: &Written, memory: &Memory) -> Message {
+        let seen_ms = memory.waits.all.get(&block.block).map(|w| w.seen_ms);
+        let newest = self.places.all[..self.places.end].last();
+        // By this device's clock, but never above what it stands under.
+        let ts = seen_ms.unwrap_or(self.of.now_ms);
+        let ts = ts.max(newest.map_or(0, |row| row.ts));
+        let (from, kind) = (wire::Sender::Agent, wire::Kind::Text);
+        let topic = Some(self.of.topic.to_owned());
+        let message =
+            wire::Message::new(written_id(block), topic, from, ts, kind, block.text.clone());
+        let mut message = Message::from_wire(message);
+        (message.step, message.format, message.writing) = (true, Format::Markdown, true);
+        message
     }
 
     /// Gives a tool line its live code change.
@@ -900,7 +989,7 @@ impl<'a> Composer<'a> {
                     }
                     continue;
                 }
-                out.add(self.unit(*put), memory);
+                out.add(self.unit(*put, memory), memory);
             }
             if at == end {
                 break;
@@ -916,7 +1005,7 @@ impl<'a> Composer<'a> {
             }
         }
         for live in &self.last {
-            out.add(self.unit(Put::Whole(*live)), memory);
+            out.add(self.unit(Put::Whole(*live), memory), memory);
         }
         let waiting = self.places.all[end..].iter();
         for place in waiting.filter(|place| !taken.contains(&place.key)) {
@@ -925,7 +1014,7 @@ impl<'a> Composer<'a> {
             }
         }
         for live in &self.own {
-            out.add(self.unit(Put::Whole(*live)), memory);
+            out.add(self.unit(Put::Whole(*live), memory), memory);
         }
         // A running turn's status, which lives in a bar of its own.
         let mut live = self.of.live.iter().rev();

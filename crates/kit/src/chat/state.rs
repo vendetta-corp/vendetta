@@ -40,6 +40,8 @@ pub struct Features {
     pub admin: bool,
     /// It judges a send that comes again by its `ago_ms`.
     pub send_age: bool,
+    /// It tells a reply as it is written.
+    pub live_text: bool,
 }
 
 impl Features {
@@ -54,6 +56,7 @@ impl Features {
         self.web_push_key = features.web_push_key;
         self.admin = features.admin;
         self.send_age = features.send_age;
+        self.live_text = features.live_text;
     }
 }
 
@@ -132,6 +135,9 @@ pub struct State {
     /// Chats that had messages as they got their `log`: drawn from those until its rows are read.
     #[serde(default)]
     pub unswitched: BTreeSet<String>,
+    /// What agents write now, by topic: only while this device shows the chat, and never saved.
+    #[serde(skip)]
+    pub written: HashMap<String, Vec<super::written::Written>>,
 }
 
 /// The owner's pins (docs/app-protocol.md, `pinned`).

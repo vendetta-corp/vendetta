@@ -739,6 +739,9 @@ impl Chat {
                         .as_deref()
                         .and_then(|fleet_key| self.claim(fleet_key));
                     let is_logged = topic.log.is_some();
+                    if self.log_of(Some(&k)) != topic.log.as_ref() {
+                        self.forget_written(&k);
+                    }
                     self.switches(&topic);
                     self.state.topics.insert(topic.id.clone(), topic);
                     // Drawn from its messages again: what was missing among them is wanted.
@@ -777,6 +780,7 @@ impl Chat {
                 let gone = self.state.topics.remove(&id);
                 self.state.lines.remove(&id);
                 self.logged.remove(&id);
+                self.forget_written(&id);
                 self.state.unswitched.remove(&id);
                 self.changes.topics.insert(id.clone());
                 if self.state.progress.remove(&id).is_some() {

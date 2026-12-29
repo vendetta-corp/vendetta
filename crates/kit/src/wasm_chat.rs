@@ -201,6 +201,9 @@ struct WebMessage<'a> {
     /// Said in a chat of the message log, which never got it.
     #[serde(skip_serializing_if = "skip")]
     unlogged: bool,
+    /// Its agent writes it now (`Message::writing`).
+    #[serde(skip_serializing_if = "skip")]
+    writing: bool,
 }
 
 /// The media marks name, as the wire has them.
@@ -292,6 +295,7 @@ fn message(m: &Message) -> WebMessage<'_> {
             .map(|t| if t.is_empty() { vec![] } else { vec![t] }),
         row: m.row.as_deref(),
         unlogged: m.unlogged,
+        writing: m.writing,
     }
 }
 
@@ -923,6 +927,19 @@ impl WebChatEngine {
         let logged = self.chat.logged(topic.as_deref());
         let lines = logged.map_or_else(Vec::new, |logged| logged.lines(&drawn));
         rows_json(list, &starts, &drawn, &lines)
+    }
+
+    /// The frame to send as this device begins to show the chat `topic`, or none any more, if the
+    /// server takes it (`Chat::live_text_frame`).
+    #[wasm_bindgen(js_name = liveTextFrame)]
+    pub fn live_text_frame(&self, topic: Option<String>) -> Option<String> {
+        let frame = self.chat.live_text_frame(topic.as_deref());
+        frame.map(|frame| frame.to_string())
+    }
+
+    /// The link is gone (`Chat::unlinked`).
+    pub fn unlinked(&mut self) {
+        self.chat.unlinked();
     }
 
     /// Draws a chat of the message log anew (`Chat::draw_logged`): its rows, what a reply quotes and

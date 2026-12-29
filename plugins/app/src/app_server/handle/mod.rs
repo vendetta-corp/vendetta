@@ -96,6 +96,11 @@ pub(super) fn handle(
             // The worker hears of it from the command mode thread.
             "command" => requests::handle_command(shared, connection, value),
             "live_diffs" => requests::handle_live_diffs(shared, connection, value),
+            "live_text" => {
+                let frame: wire::LiveText = read_frame(value, "Invalid live_text")?;
+                live_text::look(shared, connection, frame.topic);
+                Ok(None)
+            }
             "presence" => {
                 let presence: wire::Presence = read_frame(value, "Invalid presence")?;
                 let mut hub = shared.hub.lock();
