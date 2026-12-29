@@ -1612,6 +1612,8 @@ export interface Features {
 	deflate_stream?: boolean;
 	/** The server judges a `send` that comes again by its `ago_ms`. */
 	send_age?: boolean;
+	/** The server takes the `live_text` frame. */
+	live_text?: boolean;
 }
 
 /** `voice_start`: opens a voice call; one at a time per owner. */

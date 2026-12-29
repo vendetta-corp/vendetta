@@ -318,6 +318,7 @@ mod handle;
 mod histories;
 mod live_activity;
 mod live_log;
+mod live_text;
 mod log;
 mod media_link;
 mod page_state;

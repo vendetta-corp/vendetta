@@ -280,6 +280,7 @@ impl Pack {
         self.bool(m.is_blank());
         self.ostr(m.row.as_deref());
         self.bool(m.unlogged);
+        self.bool(m.writing);
     }
 }
 
@@ -1572,6 +1573,18 @@ impl ChatEngine {
         self.with(|chat| chat.replied(topic.as_deref(), id))
     }
 
+    /// The frame to send as this device begins to show the chat `topic`, or none any more, if the
+    /// server takes it (`Chat::live_text_frame`).
+    pub fn live_text_frame(&self, topic: Option<String>) -> Option<String> {
+        let frame = self.with(|chat| chat.live_text_frame(topic.as_deref()));
+        frame.map(|frame| frame.to_string())
+    }
+
+    /// The link is gone (`Chat::unlinked`).
+    pub fn unlinked(&self) {
+        self.with(|chat| chat.unlinked());
+    }
+
     /// Draws a chat of the message log anew (`Chat::draw_logged`): its rows, what a reply quotes and
     /// what is spoken are of the last drawing. How long until it is to be called again though nothing
     /// changed.
@@ -1735,6 +1748,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         call: None,
         row: None,
         unlogged: false,
+        writing: false,
         page: m.page,
         anchor: m.anchor,
         rev: m.rev,

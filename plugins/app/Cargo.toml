@@ -33,6 +33,7 @@ ureq.workspace = true
 vendetta-app-wire = { path = "../../crates/app-wire" }
 vendetta-chat-router = { path = "../../crates/chat-router" }
 vendetta-credentials = { path = "../../crates/credentials" }
+vendetta-harness = { path = "../../crates/harness" }
 vendetta-http = { path = "../../crates/http" }
 vendetta-kit = { path = "../../crates/kit" }
 vendetta-list-order = { path = "../../crates/list-order" }

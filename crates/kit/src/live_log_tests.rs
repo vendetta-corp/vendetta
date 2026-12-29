@@ -95,6 +95,8 @@ struct Drawing {
     keeps_revs: bool,
     /// Up to which message none names a row it has.
     unnamed: u64,
+    /// What its agent writes: block, text, source.
+    written: Vec<Written>,
 }
 
 impl Drawing {
@@ -113,6 +115,7 @@ impl Drawing {
             now_ms: 1_000_000,
             keeps_revs: false,
             unnamed: 0,
+            written: Vec::new(),
         }
     }
 
@@ -151,6 +154,7 @@ impl Drawing {
             answered: self.answered,
             live,
             unnamed: self.unnamed,
+            written: &self.written,
             running: self.running,
             now_ms: self.now_ms,
         };
@@ -160,7 +164,19 @@ impl Drawing {
         assert_eq!(self.drawn.messages, anew.messages);
         assert_eq!(self.drawn.lines, anew.lines);
         assert_eq!(self.drawn.again_ms, anew.again_ms);
+        // As the engine does.
+        let drawn = &self.drawn;
+        self.written.retain(|block| drawn.is_written(&block.block));
         self.drawn.clone()
+    }
+
+    fn writes(&mut self, block: &str, text: &str, source: Option<&str>) {
+        self.written.retain(|held| held.block != block);
+        self.written.push(Written {
+            block: block.into(),
+            text: text.into(),
+            source: source.map(str::to_owned),
+        });
     }
 
     /// Each message as `ID: text`, and each line under it as `- lead what`.
@@ -1010,4 +1026,115 @@ fn calls_between_words_fold_into_one_run_and_the_window_counts_it_as_one() {
     let lines = composed.lines(&drawn);
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].after.as_deref(), Some("c.60"));
+}
+
+#[test]
+fn what_is_being_written_stands_last_and_its_row_takes_its_place() {
+    let mut chat = Drawing::new();
+    let mut rows = vec![said(1, "message", "o1", "Do it")];
+    chat.writes("k.1", "Let me", None);
+    assert_eq!(chat.says(&rows, &[]), ["c.1: Do it", "written~k.1: Let me"]);
+    assert!(chat.drawn.messages[1].writing && chat.drawn.messages[1].step);
+    // Whole now, and the next begins; the turn's own message says the first too.
+    chat.writes("k.1", "Let me look", Some("s1"));
+    chat.writes("k.2", "It is", None);
+    let live = [turn(
+        "40",
+        json!(["Let me look"]),
+        json!(["s1"]),
+        json!([2_000]),
+    )];
+    let both = [
+        "c.1: Do it",
+        "written~k.1: Let me look",
+        "written~k.2: It is",
+    ];
+    assert_eq!(chat.says(&rows, &live), both);
+    // Its row, in the same drawing, under the same ID.
+    rows.push(said(2, "interim", "s1", "Let me look"));
+    assert_eq!(chat.says(&rows, &live), both);
+    let writing: Vec<bool> = chat.drawn.messages.iter().map(|m| m.writing).collect();
+    assert_eq!(&writing[..3], [false, false, true]);
+    assert_eq!(chat.written.len(), 1);
+    // The name and the row at once.
+    chat.writes("k.2", "It is done", Some("s2"));
+    rows.push(said(3, "reply", "s2", "It is done"));
+    chat.running = false;
+    let done = [both[0], both[1], "written~k.2: It is done"];
+    assert_eq!(chat.says(&rows, &live), done);
+    assert!(chat.written.is_empty() && !chat.drawn.messages[2].writing);
+}
+
+#[test]
+fn a_row_that_comes_before_its_block_has_its_name_takes_its_place_all_the_same() {
+    let mut chat = Drawing::new();
+    let mut rows = vec![said(1, "message", "o1", "Do it")];
+    chat.writes("k.1", "Let me", None);
+    chat.says(&rows, &[]);
+    // It says what the block does: never both, and under the ID the block had.
+    rows.push(said(2, "interim", "s1", "Let me look"));
+    let both = ["c.1: Do it", "written~k.1: Let me look"];
+    assert_eq!(chat.says(&rows, &[]), both);
+    assert!(chat.written.is_empty());
+    // Not the row of a block that has its name.
+    chat.writes("k.2", "It works", Some("s2"));
+    chat.writes("k.3", "It", None);
+    chat.says(&rows, &[]);
+    rows.push(said(3, "interim", "s2", "It works"));
+    let says = chat.says(&rows, &[]);
+    assert_eq!(says[2..], ["written~k.2: It works", "written~k.3: It"]);
+    // Nor one from before it, read as someone scrolls up.
+    rows.insert(0, said(0, "reply", "s0", "It was"));
+    let says = chat.says(&rows, &[]);
+    assert_eq!(says.last().unwrap(), "written~k.3: It");
+    // One that says it otherwise is drawn anew as the name comes, as drawing all anew does.
+    rows.push(said(4, "reply", "s3", "Otherwise"));
+    chat.says(&rows, &[]);
+    chat.writes("k.3", "It is", Some("s3"));
+    let says = chat.says(&rows, &[]);
+    assert_eq!(says[4..], ["written~k.3: Otherwise"]);
+}
+
+#[test]
+fn what_was_being_written_goes_though_no_row_comes() {
+    // Taken back, or the reader starts over.
+    let mut chat = Drawing::new();
+    let mut rows = vec![said(1, "message", "o1", "Do it")];
+    chat.writes("k.1", "Cut", None);
+    chat.says(&rows, &[]);
+    chat.written.clear();
+    assert_eq!(chat.says(&rows, &[]), ["c.1: Do it"]);
+    // The harness dropped its record: a later one's row is here.
+    chat.writes("k.2", "Dropped", Some("s2"));
+    chat.writes("k.3", "Kept", Some("s3"));
+    chat.says(&rows, &[]);
+    rows.push(said(2, "reply", "s3", "Kept"));
+    assert_eq!(chat.says(&rows, &[]), ["c.1: Do it", "written~k.3: Kept"]);
+    // Nothing comes after it, and its agent stopped.
+    chat.writes("k.4", "Left", Some("s4"));
+    chat.running = false;
+    assert_eq!(chat.says(&rows, &[]).len(), 3);
+    assert_eq!(chat.drawn.again_ms, Some(SETTLED_MS));
+    chat.now_ms += SETTLED_MS;
+    assert_eq!(chat.says(&rows, &[]).len(), 2);
+    assert!(chat.written.is_empty());
+}
+
+#[test]
+fn what_is_being_written_stands_above_what_waits_and_below_an_interruption() {
+    let mut chat = Drawing::new();
+    let rows = vec![said(1, "message", "o1", "Do it")];
+    let own =
+        live(json!({"id": "local-1", "from": "owner", "format": "plain", "text": "And this"}));
+    chat.writes("k.1", "Going", None);
+    let says = chat.says(&rows, std::slice::from_ref(&own));
+    assert_eq!(
+        says,
+        ["c.1: Do it", "written~k.1: Going", "local-1: And this"]
+    );
+    // Nothing before the chat's rows are read.
+    let mut unread = Drawing::new();
+    unread.stand.read = false;
+    unread.writes("k.1", "Going", None);
+    assert!(unread.says(&[], &[]).is_empty());
 }

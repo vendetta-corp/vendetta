@@ -571,9 +571,9 @@ fn drawn_on_is_drawn_anew() {
             };
             let mut anew = Composed::default();
             tests::DRAWN.with(|d| d.set(0));
-            books[0].live(&log, "t", (&messages, 0), running, now, &mut kept);
+            books[0].live(&log, "t", (&messages, 0, &[]), running, now, &mut kept);
             let on = tests::DRAWN.with(|d| d.replace(0));
-            books[1].live(&log, "t", (&messages, 0), running, now, &mut anew);
+            books[1].live(&log, "t", (&messages, 0, &[]), running, now, &mut anew);
             let whole = tests::DRAWN.with(|d| d.get());
             drawn_on += usize::from(on < whole);
             let last = &told[told.len().saturating_sub(8)..];
