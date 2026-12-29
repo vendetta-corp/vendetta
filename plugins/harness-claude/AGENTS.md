@@ -153,9 +153,7 @@ plan or other dialog, or close a panel.
 - Refuse what it can't do with a sentence; decline what Claude asks that nobody can answer.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
 - Never start a Claude on a conversation another one has.
-- A message is told by what Claude says of it (`command_lifecycle`), and joins the turn as Claude's own
-  `next`; "After this turn" is the message log's, never Claude's `later`. Send now ends no turn that took
-  another message.
+- "After this turn" is the message log's, never Claude's `later`; Send now ends no turn that took another message.
 
 ## Validation
 
