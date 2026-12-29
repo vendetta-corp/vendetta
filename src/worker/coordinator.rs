@@ -1350,7 +1350,6 @@ pub fn attach_local_worker(config: Option<PathBuf>) -> Result<()> {
 
     if vendetta_protocol_rt::config::same_host_coordinator() {
         println!("This computer's worker is already joined to this coordinator; left as it is.");
-        start_local_worker_services()?;
         return Ok(());
     }
     if current_url.is_some() || enrollment().is_some() {
@@ -1408,6 +1407,9 @@ fn local_invite_code() -> Result<String> {
 }
 
 fn start_local_worker_services() -> Result<()> {
+    if vendetta_instance::var("VENDETTA_TEST_NO_SERVICE").is_ok() {
+        return Ok(());
+    }
     match vendetta_coordinator::service::start_worker_services()? {
         Some(lines) => {
             for line in lines {
