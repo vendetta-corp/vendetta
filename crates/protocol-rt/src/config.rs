@@ -131,6 +131,10 @@ vendetta_instance::instance_local! {
     static LAST_COORDINATOR_PROBLEM: Mutex<Option<String>> = Mutex::new(None);
 }
 
+vendetta_instance::instance_local! {
+    static COORDINATOR_PROBLEM_LOGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+}
+
 /// Records or clears a problem reading or applying `coordinator.toml` on the
 /// worker side: logs once when the problem changes so repeated config reads
 /// never spam stderr, and lets the worker's reload loop surface it as a config alert.
@@ -141,9 +145,15 @@ pub fn report_coordinator_problem(problem: Option<String>) {
     if *last != problem {
         if let Some(reason) = &problem {
             eprintln!("Warning: {reason}");
+            COORDINATOR_PROBLEM_LOGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         *last = problem;
     }
+}
+
+/// How many times a `coordinator.toml` problem was logged in this instance.
+pub fn coordinator_problem_logs() -> usize {
+    COORDINATOR_PROBLEM_LOGS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The current problem reading or applying `coordinator.toml`, if any.
@@ -154,43 +164,39 @@ pub fn coordinator_problem() -> Option<String> {
         .clone()
 }
 
-/// The `[plugins.*]` tables from `coordinator.toml` beside `config_path` that
-/// apply to this worker (every plugin outside `COORDINATOR_PLUGINS`), when
-/// `own` is a joined owner worker on the coordinator's own computer.
-/// An unreadable or invalid `coordinator.toml` is logged once and skipped so
-/// `config.toml` and `shared.toml` keep working.
-pub fn local_coordinator_plugins(config_path: &Path, own: &toml::Table) -> Option<toml::Table> {
+/// Reads the `[plugins.*]` tables from `coordinator.toml` beside `config_path`
+/// that apply to this worker (every plugin outside `COORDINATOR_PLUGINS`), when
+/// `own` is a joined owner worker on the coordinator's own computer. Returns
+/// `Err(reason)` when `coordinator.toml` cannot be read or parsed, without
+/// mutating the reported problem state so the caller can report once at the
+/// end of a full read.
+pub fn read_local_coordinator_plugins(
+    config_path: &Path,
+    own: &toml::Table,
+) -> Result<Option<toml::Table>, String> {
     if !joined(own) || own.contains_key("person") || !same_host_coordinator() {
-        report_coordinator_problem(None);
-        return None;
+        return Ok(None);
     }
     let coord_path = coordinator_path(config_path);
     let parsed = match std::fs::read_to_string(&coord_path) {
-        Ok(text) => match table(&text) {
-            Ok(parsed) => parsed,
-            Err(error) => {
-                report_coordinator_problem(Some(format!(
-                    "{} ignored: {error:#}",
-                    coord_path.display()
-                )));
-                return None;
-            }
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            report_coordinator_problem(None);
-            return None;
+        Ok(text) => {
+            table(&text).map_err(|error| format!("{} ignored: {error:#}", coord_path.display()))?
         }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            report_coordinator_problem(Some(format!(
-                "Read {} ignored: {error:#}",
-                coord_path.display()
-            )));
-            return None;
+            return Err(format!("Read {} ignored: {error:#}", coord_path.display()));
         }
     };
-    report_coordinator_problem(None);
     let plugins = worker_plugins_from_coordinator(&parsed);
-    (!plugins.is_empty()).then_some(plugins)
+    Ok((!plugins.is_empty()).then_some(plugins))
+}
+
+/// The `[plugins.*]` tables from `coordinator.toml` beside `config_path` that
+/// apply to this worker, skipping an unreadable or invalid file.
+pub fn local_coordinator_plugins(config_path: &Path, own: &toml::Table) -> Option<toml::Table> {
+    read_local_coordinator_plugins(config_path, own)
+        .ok()
+        .flatten()
 }
 
 /// `shared`, a `shared.toml` as read, with only what the shared layer may
@@ -274,12 +280,23 @@ fn off_unless_enabled(
 /// tables (on the coordinator's computer) and the shared layer beside it, as
 /// text; `raw` itself when nothing changes it, so its errors keep their lines.
 pub fn layered_text(path: &std::path::Path, raw: &str) -> anyhow::Result<String> {
-    Ok(match layers(path, raw)? {
+    Ok(layered_text_with_problem(path, raw)?.0)
+}
+
+/// [`layered_text`], plus any file-level problem reading or parsing
+/// `coordinator.toml`, without updating the reported problem state.
+pub fn layered_text_with_problem(
+    path: &std::path::Path,
+    raw: &str,
+) -> anyhow::Result<(String, Option<String>)> {
+    let (layers, coord_problem) = layers_with_problem(path, raw)?;
+    let text = match layers {
         Some((own, coord, shared)) => {
             toml::to_string(&layered_with_coordinator(own, coord, shared))?
         }
         None => raw.to_owned(),
-    })
+    };
+    Ok((text, coord_problem))
 }
 
 /// A config file's own table, `coordinator.toml`'s worker plugin tables (when
@@ -287,16 +304,24 @@ pub fn layered_text(path: &std::path::Path, raw: &str) -> anyhow::Result<String>
 type Layers = (toml::Table, Option<toml::Table>, Option<toml::Table>);
 
 /// `raw`, the config file at `path`, `coordinator.toml`'s worker plugin tables,
-/// and the shared layer beside it; none when no layer changes it.
-fn layers(path: &std::path::Path, raw: &str) -> anyhow::Result<Option<Layers>> {
+/// and the shared layer beside it; none when no layer changes it. Also returns
+/// any file-level problem reading or parsing `coordinator.toml` without
+/// mutating global state.
+fn layers_with_problem(
+    path: &std::path::Path,
+    raw: &str,
+) -> anyhow::Result<(Option<Layers>, Option<String>)> {
     use anyhow::Context;
     let Ok(own) = toml::from_str::<toml::Table>(raw) else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if !joined(&own) {
-        return Ok(None);
+        return Ok((None, None));
     }
-    let coord = local_coordinator_plugins(path, &own);
+    let (coord, coord_problem) = match read_local_coordinator_plugins(path, &own) {
+        Ok(coord) => (coord, None),
+        Err(reason) => (None, Some(reason)),
+    };
     let shared_path = shared_path(path);
     let shared = match std::fs::read_to_string(&shared_path) {
         Ok(text) => Some(table(&text).with_context(|| format!("Parse {}", shared_path.display()))?),
@@ -306,9 +331,9 @@ fn layers(path: &std::path::Path, raw: &str) -> anyhow::Result<Option<Layers>> {
         }
     };
     if coord.is_none() && shared.is_none() && !ENFORCED.iter().any(|key| own.contains_key(*key)) {
-        return Ok(None);
+        return Ok((None, coord_problem));
     }
-    Ok(Some((own, coord, shared)))
+    Ok((Some((own, coord, shared)), coord_problem))
 }
 
 /// The config file `raw` at `path` as plugin `plugin` takes it: `read`, the
@@ -328,7 +353,11 @@ pub fn read_plugin<T>(
     plugin: &str,
     read: impl Fn(&str) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    let Some((own, coord, shared)) = layers(path, raw)? else {
+    let (layers, coord_problem) = layers_with_problem(path, raw)?;
+    if let Some(reason) = coord_problem {
+        report_coordinator_problem(Some(reason));
+    }
+    let Some((own, coord, shared)) = layers else {
         return read(raw);
     };
     let shared = shareable(shared.unwrap_or_default());
