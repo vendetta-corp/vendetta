@@ -895,6 +895,8 @@ impl<'a> Composer<'a> {
             wire::Message::new(written_id(block), topic, from, ts, kind, block.text.clone());
         let mut message = Message::from_wire(message);
         (message.step, message.format, message.writing) = (true, Format::Markdown, true);
+        message.writing_settled = u32::try_from(block.settled).unwrap_or(u32::MAX);
+        message.writing_done = block.source.is_some();
         message
     }
 

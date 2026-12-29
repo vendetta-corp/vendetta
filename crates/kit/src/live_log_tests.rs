@@ -176,6 +176,7 @@ impl Drawing {
             block: block.into(),
             text: text.into(),
             source: source.map(str::to_owned),
+            settled: 0,
         });
     }
 

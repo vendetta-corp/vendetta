@@ -13920,6 +13920,87 @@ public func FfiConverterTypeKitOriginLabel_lower(_ value: KitOriginLabel) -> Rus
 
 
 /**
+ * Result of one streaming pace step (`pace::advance_with_context`).
+ */
+public struct KitPaceStep {
+    public var delta: UInt32
+    public var fence: UInt8
+    public var waiting: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(delta: UInt32, fence: UInt8, waiting: Bool) {
+        self.delta = delta
+        self.fence = fence
+        self.waiting = waiting
+    }
+}
+
+#if compiler(>=6)
+extension KitPaceStep: Sendable {}
+#endif
+
+
+extension KitPaceStep: Equatable, Hashable {
+    public static func ==(lhs: KitPaceStep, rhs: KitPaceStep) -> Bool {
+        if lhs.delta != rhs.delta {
+            return false
+        }
+        if lhs.fence != rhs.fence {
+            return false
+        }
+        if lhs.waiting != rhs.waiting {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(delta)
+        hasher.combine(fence)
+        hasher.combine(waiting)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitPaceStep: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitPaceStep {
+        return
+            try KitPaceStep(
+                delta: FfiConverterUInt32.read(from: &buf), 
+                fence: FfiConverterUInt8.read(from: &buf), 
+                waiting: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitPaceStep, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.delta, into: &buf)
+        FfiConverterUInt8.write(value.fence, into: &buf)
+        FfiConverterBool.write(value.waiting, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPaceStep_lift(_ buf: RustBuffer) throws -> KitPaceStep {
+    return try FfiConverterTypeKitPaceStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPaceStep_lower(_ value: KitPaceStep) -> RustBuffer {
+    return FfiConverterTypeKitPaceStep.lower(value)
+}
+
+
+/**
  * A `page_preview` node: a pages-folder page drawn small and inert in a box of
  * `aspect` (width over height), by the client's page view in preview mode.
  */
@@ -32791,6 +32872,32 @@ public func overviewWhen(ms: Int64, nowMs: Int64, offsetMs: Int64, nowOffsetMs: 
 })
 }
 /**
+ * How many UTF-8 bytes of the unshown `tail` of a reply being written to
+ * reveal now, given the current line's shown `line_prefix`, open `fence`
+ * state, `dt_ms` since the last advance, and whether the reply is `finishing`.
+ */
+public func paceAdvance(linePrefix: String, tail: String, fence: UInt8, dtMs: Double, finishing: Bool) -> KitPaceStep  {
+    return try!  FfiConverterTypeKitPaceStep_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_pace_advance(
+        FfiConverterString.lower(linePrefix),
+        FfiConverterString.lower(tail),
+        FfiConverterUInt8.lower(fence),
+        FfiConverterDouble.lower(dtMs),
+        FfiConverterBool.lower(finishing),$0
+    )
+})
+}
+/**
+ * Open code-fence state at the end of `prefix` (`0` = outside fence).
+ */
+public func paceFenceState(prefix: String) -> UInt8  {
+    return try!  FfiConverterUInt8.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_pace_fence_state(
+        FfiConverterString.lower(prefix),$0
+    )
+})
+}
+/**
  * [`link_name`].
  */
 public func pageLinkName(href: String) -> String?  {
@@ -34895,6 +35002,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_overview_when() != 8842) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_pace_advance() != 41288) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_pace_fence_state() != 36599) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_page_link_name() != 46390) {

@@ -189,3 +189,72 @@ fn a_worker_that_cannot_read_its_agents_is_said_to_after_a_while() {
     lists(&asks, &lab, &["running"]);
     wait(|| "no event".into(), || (news() > before + 1).then_some(()));
 }
+
+/// Another worker's agents and history entries read as the typed listings
+/// plugins deserialize, with no `early_keys: null` added when they have none.
+#[test]
+fn another_workers_listings_read_as_typed_protocol_answers() {
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("AGENT_SCAN", "250"),
+        ("PROJECT_READ", "500"),
+    ]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::with_tmux("a", None, |_| String::new());
+    let b = Worker::with_tmux("b", None, |_| String::new());
+    let b_id = b.join(&coordinator, "b");
+    let _a_id = a.join(&coordinator, "a");
+
+    let cwd = b.0.dir.join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    b.owner("create_agent", json!({"provider": "fixture", "cwd": cwd}));
+
+    let raw_agents = wait(
+        || format!("A lists B's agent: {}", a.call("list_agents", json!({}))),
+        || {
+            let listed = a.call("list_agents", json!({}));
+            let has_b = listed["agents"]
+                .as_array()?
+                .iter()
+                .any(|entry| entry["worker"]["id"] == b_id);
+            has_b.then_some(listed)
+        },
+    );
+    let raw_history = wait(
+        || format!("A lists B's history: {}", a.call("list_history", json!({}))),
+        || {
+            let listed = a.call("list_history", json!({}));
+            let has_b = listed["entries"]
+                .as_array()?
+                .iter()
+                .any(|entry| entry["worker"]["id"] == b_id);
+            has_b.then_some(listed)
+        },
+    );
+
+    for entry in raw_agents["agents"].as_array().unwrap() {
+        serde_json::from_value::<vendetta_protocol::AgentInfo>(entry.clone())
+            .unwrap_or_else(|err| panic!("AgentInfo failed to deserialize: {err}\n{entry}"));
+    }
+    let typed_agents: vendetta_protocol::rpc::agents::AgentList =
+        serde_json::from_value(raw_agents.clone()).unwrap();
+    assert!(
+        typed_agents
+            .agents
+            .iter()
+            .any(|agent| agent.worker.as_ref().is_some_and(|w| w.id == b_id)),
+        "other worker's agent missing from typed AgentList: {raw_agents}"
+    );
+
+    let typed_history: vendetta_protocol::rpc::agents::HistoryList =
+        serde_json::from_value(raw_history.clone()).unwrap_or_else(|err| {
+            panic!("HistoryList failed to deserialize: {err}\n{raw_history}")
+        });
+    assert!(
+        typed_history
+            .entries
+            .iter()
+            .any(|entry| entry.worker.as_ref().is_some_and(|w| w.id == b_id)),
+        "other worker's history entry missing from typed HistoryList: {raw_history}"
+    );
+}

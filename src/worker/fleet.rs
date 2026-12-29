@@ -344,8 +344,9 @@ fn at_worker(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         true => one_call::send_for_agent(&link, call)?,
         false => send(&link, call)?,
     };
-    if may_ask(control, name, Asker::Owner).is_err()
-        && let Some(jobs) = answer["jobs"].as_array_mut()
+    if name == "jobs"
+        && may_ask(control, name, Asker::Owner).is_err()
+        && let Some(jobs) = answer.get_mut("jobs").and_then(Value::as_array_mut)
     {
         // A run, a clone, or a container, each for nobody else.
         let launched = [
@@ -1154,7 +1155,12 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
     vendetta_agents::agents::waiting_deletions::mark([&mut entry]);
     // One that a chat had here is this worker's own.
     let own = vendetta_base::enrollment::worker_id();
-    for early in entry["early_keys"].as_array_mut().into_iter().flatten() {
+    for early in entry
+        .get_mut("early_keys")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
         if let Some((worker, key)) = early.as_str().and_then(worker_identity)
             && own.as_deref() == Some(worker)
         {
