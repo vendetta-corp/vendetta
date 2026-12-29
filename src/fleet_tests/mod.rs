@@ -35,6 +35,7 @@ mod just_linked;
 mod leases;
 mod links;
 mod lists_of_others;
+mod live;
 mod master;
 mod message_logs;
 mod model_choice;

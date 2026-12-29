@@ -37,6 +37,10 @@ The owner's rules: change only when asked; add new ones here.
   one. While none is open, each heartbeat tells the state.
   Posted to an older helper in a session no one sits at (`claude -p`), it is open only while a turn is
   at work: Claude ends only once no request of a Mod's is. A pipe left open holds up no end.
+- The reply's text (`live.js`, `src/bridge/reads.rs`) goes out only while someone reads along, which a poll's answer
+  says. `turn.step` reads a response's pieces only if someone did as it began: reading costs, and one let by
+  cannot be taken up. Its hook awaits nothing: Escape fails what a hook waits on, shown in the terminal.
+  A block ends as its row or as nothing (`live.js`, `piece`); never compare texts.
 - Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work.
 - Persist only lifetime and ownership metadata, never question, task, or prompt contents. Task

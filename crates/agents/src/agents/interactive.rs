@@ -1,6 +1,6 @@
 //! Exact-process native question and image IPC (with `crates/harness/integrations/interactive.ts`).
 
-use crate::agents::{message_log::Sending, prompts::Delivery};
+use crate::agents::{listed::Stale, message_log::Sending, prompts::Delivery};
 use crate::{
     agents::discovery::Agent, agents::harness::commands::Reported, agents::transcripts::ToolCall,
 };
@@ -21,6 +21,7 @@ pub use vendetta_harness::native::directory;
 use vendetta_harness::native::{DialogEnd, StoredRow};
 use vendetta_harness::wire::Process;
 use vendetta_media::Image;
+use vendetta_protocol::rpc::conversation::{AgentLive, LiveBlock};
 use vendetta_protocol::{
     Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce,
 };
@@ -29,6 +30,8 @@ use vendetta_protocol_rt::bounded::{Within, connect};
 const MAX_RESPONSE_BYTES: usize = 128 * 1024;
 /// A command list is larger than any other reply.
 const MAX_COMMANDS_RESPONSE_BYTES: usize = 512 * 1024;
+/// A piece of a reply may be escaped to several times its length.
+const MAX_LIVE_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_REQUEST_BYTES: usize = 24 * 1024 * 1024;
 /// How long one native exchange may take. Its peer answers in milliseconds;
 /// a loaded host makes it slower, and refusing a send then is worse
@@ -36,6 +39,10 @@ const MAX_REQUEST_BYTES: usize = 24 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a bridge whose helper went without an answer is asked again: its next one is up by then.
 const REPLACED: Duration = Duration::from_secs(2);
+/// How soon at most a bridge that failed a live read is asked again.
+const UNREAD: Duration = Duration::from_secs(1);
+/// How often a bridge without its socket is looked for.
+const AWAY: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Inspection {
@@ -43,6 +50,9 @@ pub struct Inspection {
     /// The key of the tool call that asks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question_call: Option<String>,
+    /// The bridge tells the reply as it is written (`vendetta_harness::live`).
+    #[serde(default)]
+    pub live: bool,
     pub images_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_submit: Option<bool>,
@@ -104,6 +114,14 @@ struct Response {
     question: Option<Question>,
     #[serde(default)]
     question_call: Option<String>,
+    #[serde(default)]
+    live: bool,
+    #[serde(default)]
+    cursor: Option<String>,
+    #[serde(default)]
+    reset: bool,
+    #[serde(default)]
+    blocks: Vec<LiveBlock>,
     images_supported: bool,
     #[serde(default)]
     text_supported: bool,
@@ -193,6 +211,11 @@ enum Operation<'a> {
     Tools,
     Usage,
     Commands,
+    Live {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after: Option<&'a str>,
+        wait_ms: u64,
+    },
     Submit {
         text: &'a str,
         require_idle: bool,
@@ -422,6 +445,20 @@ pub fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<TodoSnapsh
         todos.validate()?;
     }
     Ok((supported, todos))
+}
+
+/// The reply the agent writes now, past `after`, waiting up to `wait` for more of it; `id` is left
+/// to the caller.
+pub fn read_live(
+    agent: &Agent,
+    start: &str,
+    after: Option<String>,
+    wait: Duration,
+) -> Result<AgentLive> {
+    if !crate::agents::harness::capabilities(agent.provider.as_str()).native_interaction {
+        return Ok(AgentLive::default());
+    }
+    Client::new(agent, start, directory()?)?.live(after, wait)
 }
 
 /// What a Mod bridge reads of its session beside the session's own records.
@@ -956,6 +993,7 @@ impl Client {
         Ok(Some(Inspection {
             question: response.question,
             question_call: response.question_call,
+            live: response.live,
             images_supported: response.images_supported,
             can_submit: response.can_submit,
             keeps_ids: response.keeps_ids,
@@ -967,6 +1005,57 @@ impl Client {
             unseen: response.unseen.filter(|dialog| dialog.validate().is_ok()),
             switch: response.switch,
         }))
+    }
+
+    fn live(&self, after: Option<String>, wait: Duration) -> Result<AgentLive> {
+        let since = Instant::now();
+        let asked = || -> Result<Option<Response>> {
+            let reached = self.reach(since + wait + TIMEOUT)?;
+            let live = Operation::Live {
+                after: after.as_deref(),
+                wait_ms: wait.as_millis() as u64,
+            };
+            reached
+                .map(|reached| self.converse(reached, live, MAX_LIVE_RESPONSE_BYTES))
+                .transpose()
+        };
+        match asked() {
+            Ok(Some(response)) => {
+                return Ok(AgentLive {
+                    id: String::new(),
+                    supported: response.supported == Some(true),
+                    cursor: response.cursor,
+                    reset: response.reset,
+                    blocks: response.blocks,
+                });
+            }
+            Err(error) if refused_as_unsupported(&error) => return Ok(AgentLive::default()),
+            // The process is in another conversation by now.
+            Err(error) if refusal_of(&error).is_some() => bail!(Stale),
+            Ok(None) | Err(_) => {}
+        }
+        // Its helper is being replaced, or is one of before that hangs up on what it doesn't know:
+        // the next one says which. One read before had text, so that it is only away: "none" is
+        // for a helper that says so, or an agent that never showed one.
+        let until = since + if after.is_some() { wait } else { REPLACED };
+        let supported = loop {
+            self.current_process()?;
+            match self.inspect() {
+                Ok(Some(bridge)) => break bridge.live,
+                Err(error) if refusal_of(&error).is_some() => bail!(Stale),
+                _ if Instant::now() >= until => break after.is_some(),
+                _ => std::thread::sleep(AWAY),
+            }
+        };
+        if supported {
+            // Not at once again: something is wrong there for a moment.
+            std::thread::sleep(UNREAD.min(wait).saturating_sub(since.elapsed()));
+        }
+        Ok(AgentLive {
+            supported,
+            cursor: after,
+            ..AgentLive::default()
+        })
     }
 
     fn commands(&self) -> Result<Option<Vec<Reported>>> {
