@@ -1,97 +1,289 @@
-//! What a headless Claude asks the owner: here its permission dialogs, answered once. Questions,
-//! plans and forms are declined with the reason, so that no turn waits for an answer nobody can give.
+//! What a headless Claude asks the owner: whether a tool may run, a plan, questions, an MCP server's
+//! form ([`super::forms`]), each answered once; and `/plan`, the permission mode of a chat. Nothing
+//! here is allowed but by the owner's answer.
 
-use super::super::MAX_FATES;
 use super::super::wire::{Settlement, fitting};
-use super::Desk;
-use super::turns::plain;
+use super::super::{MAX_APPROVALS_BYTES, MAX_FATES};
+use super::forms::{self, Card};
+use super::turns::{plain, waiting};
+use super::{Desk, answer};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use vendetta_harness::edits::key_of;
 use vendetta_harness::native::{Approval, DialogEnd, MAX_APPROVAL_ARGUMENTS, MAX_APPROVAL_BYTES};
+use vendetta_protocol::Answer;
+use vendetta_protocol::relayed::MAX_PLAN_BYTES;
 
-const NO_QUESTION: &str = "The owner can't be asked this way: this agent runs without a terminal. Put the question in your reply and end your turn; they answer with a message.";
-const NO_PLAN: &str = "A plan can't be approved this way: this agent runs without a terminal. Put the plan in your reply and end your turn; the owner answers with a message.";
 const REFUSED: &str =
     "The owner declined this call from Vendetta. Don't make it again unless they ask for it.";
+const REJECTED: &str = "The owner rejected this plan from Vendetta. Stay in plan mode, change the plan, and ask for its approval again.";
+const UNSHOWN: &str = "Vendetta can't show the owner this call, so it was not run.";
+const LONG_PLAN: &str = "Vendetta can't show the owner this plan: it is empty or over 48 KB. Shorten it, then ask for its approval again.";
+/// The most sub-agents whose task is remembered.
+const MAX_TASKS: usize = 64;
+
+/// What is open, and what its answer needs.
+enum Asks {
+    /// A call or a plan, its input, and the rules "always allow" saves.
+    Call(Box<Approval>, Value, Vec<Value>),
+    Card(Card),
+}
 
 /// A dialog Claude waits on.
 struct Open {
     request: String,
     call: String,
-    input: Value,
-    shown: Approval,
+    asks: Asks,
 }
 
 #[derive(Default)]
-pub(super) struct Asks {
+pub(super) struct Asked {
     /// Oldest first.
     open: Vec<Open>,
+    /// The sub-agents begun, by id, and the task of each.
+    tasks: VecDeque<(String, String)>,
+    /// The mode asked for, until Claude answers: its request, and the command that goes on then.
+    mode: Option<(String, Value)>,
+    /// The last mode that was not planning.
+    before: Option<String>,
 }
 
-impl Asks {
-    pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) {
+impl Asked {
+    /// A line from Claude. Gives the `/plan` command that Claude has taken, with what follows it as
+    /// its text.
+    pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) -> Option<Value> {
         // Answered another way, or its turn was interrupted.
         if line["type"] == "control_cancel_request" {
             self.open.retain(|open| line["request_id"] != open.request);
             self.show(desk);
         }
-        if line["type"] == "system"
-            && let Some(mode) = line["permissionMode"].as_str()
-        {
-            desk.snapshot().permission_mode = Some(mode.to_owned());
+        if line["type"] == "system" {
+            if let Some(mode) = line["permissionMode"].as_str() {
+                self.now(desk, mode);
+            }
+            if line["subtype"] == "task_started"
+                && let (Some(id), Some(task)) =
+                    (line["task_id"].as_str(), line["description"].as_str())
+            {
+                self.tasks.truncate(MAX_TASKS - 1);
+                self.tasks.push_front((id.to_owned(), one_line(task, 300)));
+            }
         }
+        let asked = self.mode.as_ref().map(|(request, _)| request.as_str());
+        let answered = answer(line, asked)?;
+        let (_, command) = self.mode.take()?;
+        if let Ok(response) = answered
+            && let Some(mode) = response["mode"].as_str()
+        {
+            self.now(desk, mode);
+        }
+        // Late, another command waits by now, or none: that one was told as uncertain.
+        if waiting(desk).as_deref() != command["id"].as_str() {
+            return None;
+        }
+        if answered.is_err() {
+            desk.refuse("Claude did not change its permission mode. Nothing was sent.");
+            return None;
+        }
+        Some(command)
+    }
+
+    fn now(&mut self, desk: &mut Desk, mode: &str) {
+        if mode != "plan" {
+            self.before = Some(mode.to_owned());
+        }
+        desk.snapshot().permission_mode = Some(mode.to_owned());
+    }
+
+    /// `/plan`, which Claude has in its terminal alone: `/plan` and `/plan WORDS` begin planning,
+    /// `/plan off` ends it. Whether `command` is one.
+    pub(super) fn plans(&mut self, desk: &mut Desk, command: &Value) -> bool {
+        let text = command["text"].as_str().unwrap_or_default().trim();
+        let Some(words) = text.strip_prefix("/plan") else {
+            return false;
+        };
+        if words.starts_with(|c: char| !c.is_whitespace()) {
+            return false;
+        }
+        let words = words.trim();
+        if words == "open" {
+            desk.refuse("/plan open needs a terminal. Nothing was sent.");
+            return true;
+        }
+        let off = words == "off";
+        let mode = match off {
+            true => self.before.as_deref().unwrap_or("default"),
+            false => "plan",
+        };
+        match desk.ask(json!({"subtype": "set_permission_mode", "mode": mode})) {
+            Ok(request) => {
+                let mut command = command.clone();
+                command["text"] = json!(if off { "" } else { words });
+                self.mode = Some((request, command));
+            }
+            Err(_) => desk.refuse("The permission mode could not be changed. Try again."),
+        }
+        true
     }
 
     fn show(&self, desk: &mut Desk) {
-        let shown = self.open.iter().map(|open| open.shown.clone());
-        // The rest show as these are answered.
-        desk.snapshot().approvals = fitting(shown);
+        let card = self.open.iter().find_map(|open| match &open.asks {
+            Asks::Card(card) => Some((card, &open.call)),
+            Asks::Call(..) => None,
+        });
+        let calls = self.open.iter().filter_map(|open| match &open.asks {
+            Asks::Call(shown, ..) => Some((**shown).clone()),
+            Asks::Card(_) => None,
+        });
+        // One answer to the worker holds them all; the rest show as these are answered.
+        let taken = card.and_then(|(card, _)| serde_json::to_vec(&card.question).ok());
+        let left = MAX_APPROVALS_BYTES.saturating_sub(taken.map_or(0, |said| said.len()));
+        let snapshot = desk.snapshot();
+        snapshot.approvals = fitting(calls, left);
+        snapshot.question = card.map(|(card, _)| card.question.clone());
+        // A form names none: the worker lets only the owner answer that one.
+        snapshot.question_call = card
+            .filter(|(card, _)| !card.is_form())
+            .map(|(_, call)| key_of(call));
     }
 
-    /// Claude asks whether a tool may run.
-    pub(super) fn tool(&mut self, desk: &mut Desk, request_id: &str, request: &Value) {
-        let tool = request["tool_name"].as_str().unwrap_or_default();
-        let no = match tool {
-            "AskUserQuestion" => Some(NO_QUESTION),
-            "ExitPlanMode" => Some(NO_PLAN),
-            _ => None,
-        };
-        if let Some(message) = no {
-            let answer = json!({"behavior": "deny", "message": message});
-            return desk.reply(request_id, answer);
-        }
-        let shown = approval(request_id, tool, request);
-        if shown.validate().is_err() {
-            let message = "Vendetta can't show the owner this call, so it was not run.";
-            let answer = json!({"behavior": "deny", "message": message});
-            return desk.reply(request_id, answer);
-        }
+    /// Whether a question or a form waits.
+    pub(super) fn questions(&self) -> bool {
+        self.open
+            .iter()
+            .any(|open| matches!(open.asks, Asks::Card(_)))
+    }
+
+    fn opens(&mut self, desk: &mut Desk, request_id: &str, call: &Value, asks: Asks) {
         self.open.push(Open {
             request: request_id.to_owned(),
-            call: request["tool_use_id"].as_str().unwrap_or_default().into(),
-            input: request["input"].clone(),
-            shown,
+            call: call.as_str().unwrap_or_default().to_owned(),
+            asks,
         });
         self.show(desk);
     }
 
-    /// An MCP server asks for a form.
-    pub(super) fn form(&mut self, desk: &mut Desk, request_id: &str) {
-        desk.reply(request_id, json!({"action": "decline"}));
+    /// Claude asks whether a tool may run.
+    pub(super) fn tool(&mut self, desk: &mut Desk, request_id: &str, request: &Value) {
+        // A keeper that takes over is told of it twice.
+        if self.open.iter().any(|open| open.request == request_id) {
+            return;
+        }
+        let tool = request["tool_name"].as_str().unwrap_or_default();
+        let input = &request["input"];
+        let asks = match tool {
+            "AskUserQuestion" => forms::questions(request_id, input).map(Asks::Card).map_err(|why| {
+                format!("Vendetta can't show the owner this question. {why}. Put it in your reply and end your turn; they answer with a message.")
+            }),
+            _ => {
+                let agent = request["agent_id"].as_str().map(|id| {
+                    let known = self.tasks.iter().find(|(agent, _)| agent == id);
+                    let task = known.map(|(_, task)| task.clone());
+                    task.filter(|task| !task.is_empty())
+                        .unwrap_or_else(|| "Sub-agent".into())
+                });
+                let mut shown = approval(request_id, tool, request);
+                shown.agent = agent;
+                let mut rules = Vec::new();
+                if tool == "ExitPlanMode" {
+                    shown = plan(shown, input);
+                } else if let Some((offered, says)) = always(request) {
+                    (shown.always, rules) = (Some(says), offered);
+                }
+                let bytes = shown.plan.as_ref().and_then(|plan| serde_json::to_vec(plan).ok());
+                let long = bytes.is_some_and(|bytes| bytes.len() > MAX_PLAN_BYTES);
+                if tool == "ExitPlanMode" && (shown.plan.is_none() || long) {
+                    Err(LONG_PLAN.to_owned())
+                } else if shown.validate().is_err() {
+                    Err(UNSHOWN.to_owned())
+                } else {
+                    Ok(Asks::Call(Box::new(shown), input.clone(), rules))
+                }
+            }
+        };
+        match asks {
+            Ok(asks) => self.opens(desk, request_id, &request["tool_use_id"], asks),
+            Err(message) => {
+                desk.reply(request_id, json!({"behavior": "deny", "message": message}));
+            }
+        }
     }
 
-    /// The owner's answer to one of them.
+    /// An MCP server asks for a form.
+    pub(super) fn form(&mut self, desk: &mut Desk, request_id: &str, request: &Value) {
+        let card = Asks::Card(forms::form(request_id, request));
+        self.opens(desk, request_id, &Value::Null, card);
+    }
+
+    /// The owner's answer to a question or a form.
+    pub(super) fn answer(&mut self, desk: &mut Desk, command: &Value) {
+        let id = &command["question_id"];
+        let open = self
+            .open
+            .iter()
+            .enumerate()
+            .find_map(|(at, open)| match &open.asks {
+                Asks::Card(card) if *id == card.question.id => Some((at, card)),
+                _ => None,
+            });
+        let Some((at, card)) = open else {
+            return desk.refuse("That question is no longer open.");
+        };
+        let answers: Option<Vec<Answer>> = serde_json::from_value(command["answers"].clone()).ok();
+        let answer = match command["cancel"] == true {
+            true => Some(card.dismissed()),
+            false => answers.and_then(|answers| card.answered(&answers)),
+        };
+        // It stays open, for another answer.
+        let Some(answer) = answer else {
+            return desk.host.finish(Settlement::Invalid, None, None);
+        };
+        let open = self.open.remove(at);
+        desk.reply(&open.request, answer);
+        desk.host.finish(Settlement::Accepted, None, None);
+        self.show(desk);
+    }
+
+    /// The owner's answer to a call or a plan.
     pub(super) fn approve(&mut self, desk: &mut Desk, command: &Value) {
         let id = &command["approval_id"];
-        let Some(at) = self.open.iter().position(|open| *id == open.shown.id) else {
+        let at = self
+            .open
+            .iter()
+            .position(|open| matches!(&open.asks, Asks::Call(shown, ..) if *id == shown.id));
+        let Some(at) = at else {
             return desk.refuse("That permission dialog is no longer open.");
         };
         let open = self.open.remove(at);
+        let Asks::Call(shown, mut input, rules) = open.asks else {
+            return;
+        };
         let allowed = command["allow"] == true;
-        let answer = match allowed {
-            true => json!({"behavior": "allow", "updatedInput": open.input}),
-            false => json!({"behavior": "deny", "message": REFUSED}),
+        let words = command["words"].as_str().map(str::trim).unwrap_or_default();
+        let answer = if allowed {
+            // The commands a plan asks to run unasked are not on its card, so not approved.
+            if shown.plan.is_some()
+                && let Some(input) = input.as_object_mut()
+            {
+                input.remove("allowedPrompts");
+            }
+            let mut answer = json!({"behavior": "allow", "updatedInput": input});
+            if command["always"] == true {
+                answer["updatedPermissions"] = json!(rules);
+            }
+            answer
+        } else {
+            let message = match (shown.plan.is_some(), words) {
+                (true, "") => REJECTED.to_owned(),
+                (false, "") => REFUSED.to_owned(),
+                (true, words) => format!(
+                    "The owner rejected this plan from Vendetta. What they want changed:\n\n{words}"
+                ),
+                (false, words) => {
+                    format!("The owner declined this call from Vendetta. They say:\n\n{words}")
+                }
+            };
+            json!({"behavior": "deny", "message": message})
         };
         desk.reply(&open.request, answer);
         let ends = &mut desk.host.dialog_ends;
@@ -100,10 +292,10 @@ impl Asks {
         }
         ends.push_back(DialogEnd {
             call: open.call,
-            tool: open.shown.tool,
+            tool: shown.tool,
             allowed,
             at_ms: chrono::Utc::now().timestamp_millis(),
-            subagent: open.shown.agent.is_some(),
+            subagent: shown.agent.is_some(),
             owner: true,
         });
         desk.host.finish(Settlement::Accepted, None, None);
@@ -111,8 +303,63 @@ impl Asks {
     }
 }
 
+/// `shown` as the plan Claude asks to go on with, whole.
+fn plan(shown: Approval, input: &Value) -> Approval {
+    Approval {
+        input: BTreeMap::new(),
+        full: BTreeMap::new(),
+        whole: false,
+        plan: input["plan"]
+            .as_str()
+            .filter(|plan| !plan.trim().is_empty())
+            .map(|_| argument(&input["plan"])),
+        ..shown
+    }
+}
+
+/// The rules Claude offers to save with an approval, and what they allow and where they are kept.
+/// Only those the owner can be told whole; a mode or a folder it offers beside them is left out.
+fn always(request: &Value) -> Option<(Vec<Value>, String)> {
+    let (mut rules, mut says) = (Vec::new(), Vec::new());
+    for offer in request["permission_suggestions"].as_array()? {
+        if offer["type"] != "addRules" || offer["behavior"] != "allow" {
+            continue;
+        }
+        let kept = match offer["destination"].as_str() {
+            Some("session") => "until this agent ends",
+            Some("localSettings") => "in this project, saved in .claude/settings.local.json",
+            Some("projectSettings") => {
+                "for everyone in this project, saved in .claude/settings.json"
+            }
+            Some("userSettings") => "in every project, saved in your Claude settings",
+            _ => continue,
+        };
+        let named = offer["rules"].as_array()?.iter().map(|rule| {
+            let tool = rule["toolName"].as_str()?;
+            Some(match &rule["ruleContent"] {
+                Value::Null => format!("every {tool} call"),
+                Value::String(what) => format!("{tool}({what})"),
+                _ => return None,
+            })
+        });
+        let Some(named) = named
+            .collect::<Option<Vec<_>>>()
+            .filter(|all| !all.is_empty())
+        else {
+            continue;
+        };
+        says.push(format!("{} {kept}", named.join(", ")));
+        rules.push(offer.clone());
+    }
+    let says = says.join("; ");
+    let whole = !says.is_empty()
+        && says.chars().count() <= vendetta_protocol::relayed::MAX_ALWAYS
+        && !says.contains(char::is_control);
+    whole.then_some((rules, says))
+}
+
 /// `text` as one line of at most `most` characters.
-fn line(text: &str, most: usize) -> String {
+fn one_line(text: &str, most: usize) -> String {
     let first = text.lines().map(str::trim).find(|line| !line.is_empty());
     first
         .unwrap_or_default()
@@ -173,7 +420,10 @@ fn approval(request_id: &str, tool: &str, request: &Value) -> Approval {
     let (full, whole) = arguments(input);
     let lines = input.iter().filter_map(|(name, value)| {
         let plain = full.contains_key(name);
-        Some((name.clone(), line(value.as_str().filter(|_| plain)?, 200)))
+        Some((
+            name.clone(),
+            one_line(value.as_str().filter(|_| plain)?, 200),
+        ))
     });
     Approval {
         id: plain(request_id),
@@ -184,10 +434,12 @@ fn approval(request_id: &str, tool: &str, request: &Value) -> Approval {
         plan: None,
         reason: request["decision_reason"]
             .as_str()
-            .map(|reason| line(reason, 300))
+            .map(|reason| one_line(reason, 300))
             .filter(|reason| !reason.is_empty()),
-        agent: request["agent_id"].is_string().then(|| "Sub-agent".into()),
+        agent: None,
         terminal: false,
+        always: None,
+        words: true,
         call: request["tool_use_id"].as_str().map(key_of),
     }
 }
