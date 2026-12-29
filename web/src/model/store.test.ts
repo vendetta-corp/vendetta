@@ -582,7 +582,7 @@ describe("alerts", () => {
     expect(store.alertNotice).toMatchObject({ chat: "coach", sound: "alarm", message: { text: "Start the next set" } });
     expect(store.toast).toBeUndefined();
     receive({ type: "message", seq: 3, message: alert("101", 61_000, "chime") });
-    receive({ type: "messages", seq: 4, messages: [{ ...alert("102", 0, "ping"), history: true }] });
+    receive({ type: "message", seq: 4, message: { ...alert("102", 0, "ping"), history: true } });
     // A catch-up after a reconnect sounds only what is still fresh.
     receive({ type: "events", seq: 6, events: [{ type: "message", seq: 5, message: alert("103", 90_000, "bell") }, { type: "message", seq: 6, message: alert("104", 10_000, "ping") }] });
     expect(played).toEqual(["alarm", "ping"]);

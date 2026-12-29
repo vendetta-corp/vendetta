@@ -96,7 +96,7 @@ describe("messages from pages and alerts", () => {
     const snapshot = { type: "snapshot", epoch: "e", seq: 1, device: "d", features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 }, groups: [], topics: [topic()], messages: [fresh], root_read: "0", queues: [] };
     const [state, snapshotEffects] = chat.apply(chat.emptyState(), snapshot);
     expect(snapshotEffects).toEqual([{ type: "connected" }, { type: "resynced" }]);
-    const [, historyEffects] = chat.apply(state, { type: "messages", seq: 2, messages: [{ ...fresh, id: "10", history: true }] });
+    const [, historyEffects] = chat.apply(state, { type: "message", seq: 2, message: { ...fresh, id: "10", history: true } });
     expect(historyEffects).toEqual([]);
     const [, live] = chat.apply(chat.apply(chat.emptyState(), snapshot)[0], { type: "message", seq: 3, message: { ...fresh, id: "11" } });
     expect(live).toMatchObject([

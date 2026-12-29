@@ -436,6 +436,7 @@ pub fn of_ended(entry: &crate::agents::history::Entry) -> Result<ChatLaunch> {
         return Ok(ChatLaunch {
             choice: flags.split(&configured).0,
             others: entry.session_profile_id.is_some(),
+            headless: false,
         });
     };
     let (own, others) = flags.split(&saved.own(&configured, &flags, &[]));
@@ -447,49 +448,93 @@ pub fn of_ended(entry: &crate::agents::history::Entry) -> Result<ChatLaunch> {
     Ok(ChatLaunch {
         choice,
         others: !others.is_empty() || saved.profile_marker().is_some(),
+        headless: saved.headless,
     })
 }
 
-/// Has the conversation of `entry`, which moves here, go on with the model and effort of `launch`,
-/// and nothing else of it: whatever the other computer said, no other argument is taken. What it was
-/// started with here before stays, beside those two.
+/// What `entry` was started with here, as saved; one Vendetta did not start begins as its harness's
+/// program resumes a conversation.
+fn started_with(entry: &crate::agents::history::Entry) -> Result<SavedLaunch> {
+    let path = process_launch_path(&entry.server, entry.pid, &entry.process_start)?;
+    if let Some(saved) = read_private_json(&path)? {
+        return Ok(saved);
+    }
+    let program = crate::agents::harnesses::program(&entry.provider, Path::new(&entry.cwd))?;
+    Ok(SavedLaunch {
+        provider: entry.provider.clone(),
+        cwd: entry.cwd.clone(),
+        command: program,
+        own: Some(Vec::new()),
+        session: Some(entry.session_id.clone()),
+        resumed: None,
+        launched_by: None,
+        scheduled_by: None,
+        logins: Vec::new(),
+        login: None,
+        headless: false,
+    })
+}
+
+fn save_started_with(entry: &crate::agents::history::Entry, saved: &SavedLaunch) -> Result<()> {
+    let path = process_launch_path(&entry.server, entry.pid, &entry.process_start)?;
+    save_launch_value(&path, saved)?;
+    let path = conversation_launch_path(&entry.provider, &entry.session_id)?;
+    save_launch_value(&path, saved)
+}
+
+/// Whether the conversation of `entry` starts without a terminal.
+pub fn is_headless(entry: &crate::agents::history::Entry) -> bool {
+    comes_back_headless(&entry.server, entry.pid, &entry.process_start)
+}
+
+/// Whether what this process ran starts without a terminal: as it did, or was to since.
+fn comes_back_headless(server: &str, pid: u32, start: &str) -> bool {
+    let saved = process_launch_path(server, pid, start)
+        .and_then(|path| read_private_json::<SavedLaunch>(&path));
+    match saved {
+        Ok(Some(saved)) => saved.headless,
+        _ => runs_headless(server),
+    }
+}
+
+fn runs_headless(server: &str) -> bool {
+    vendetta_terminal::server_kind(server) == Some(crate::terminals::headless::KIND)
+}
+
+/// Refuses, before anything is stopped, to bring `entry` back without a terminal where it surely
+/// would not run.
+pub fn check_headless(entry: &crate::agents::history::Entry) -> Result<()> {
+    let saved = started_with(entry)?;
+    let profile = saved.validate_profile(crate::agents::session_profiles::restore(entry)?)?;
+    let (command, _) = saved.repeated(&profile)?;
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
+    crate::terminals::headless::check(&saved.cwd, &command)
+}
+
+/// Has the conversation of `entry` start `headless`, or in a terminal, from now on.
+pub fn set_headless(entry: &crate::agents::history::Entry, headless: bool) -> Result<()> {
+    let mut saved = started_with(entry)?;
+    saved.headless = headless;
+    save_started_with(entry, &saved)
+}
+
+/// Has the conversation of `entry`, which moves here, go on with the model and effort of `launch`
+/// and in its kind, with a terminal or without, and nothing else of it: whatever the other computer
+/// said, no other argument is taken. What it was started with here before stays, beside those.
 pub fn came_with(entry: &crate::agents::history::Entry, launch: &ChatLaunch) -> Result<()> {
     let provider = vendetta_base::harnesses::id_of(&entry.provider)
         .with_context(|| format!("Unknown provider: {}", entry.provider))?;
     let flags = ChoiceFlags::of(provider)?;
     let (choice, _) = flags.split(&launch.choice);
-    let path = process_launch_path(&entry.server, entry.pid, &entry.process_start)?;
-    let saved = match read_private_json::<SavedLaunch>(&path)? {
-        // A session profile keeps its own.
-        Some(saved) if saved.profile_marker().is_some() => return Ok(()),
-        Some(mut saved) => {
-            let configured = crate::agents::harnesses::policy(provider)?.arguments;
-            let own = saved.own(&configured, &flags, &[]);
-            saved.own = Some(rechosen(&own, &choice, flags));
-            saved
-        }
-        None => {
-            let program = crate::agents::harnesses::program(provider, Path::new(&entry.cwd))?;
-            SavedLaunch {
-                provider: entry.provider.clone(),
-                cwd: entry.cwd.clone(),
-                command: program.into_iter().chain(choice.clone()).collect(),
-                own: Some(choice),
-                session: Some(entry.session_id.clone()),
-                resumed: None,
-                headless: false,
-                launched_by: None,
-                scheduled_by: None,
-                logins: Vec::new(),
-                login: None,
-            }
-        }
-    };
-    save_launch_value(&path, &saved)?;
-    save_launch_value(
-        &conversation_launch_path(&entry.provider, &entry.session_id)?,
-        &saved,
-    )
+    let mut saved = started_with(entry)?;
+    saved.headless = launch.headless;
+    // A session profile keeps its own.
+    if saved.profile_marker().is_none() {
+        let configured = crate::agents::harnesses::policy(provider)?.arguments;
+        let own = saved.own(&configured, &flags, &[]);
+        saved.own = Some(rechosen(&own, &choice, flags));
+    }
+    save_started_with(entry, &saved)
 }
 
 /// Records what launched what `receipt` started.
@@ -557,6 +602,15 @@ impl ResumeGuard {
                 .any(|agent| agent.provider == provider
                     && (agent.session_id == session
                         || agent.session_id.is_empty() && carries(agent.pid, session))),
+            "Conversation is already running"
+        );
+        // One without a terminal is listed with no conversation while it has no keeper.
+        ensure!(
+            !vendetta_harness::native::Kept::all()
+                .iter()
+                .any(|(_, kept)| {
+                    kept.provider == provider && kept.session == session && kept.runs()
+                }),
             "Conversation is already running"
         );
         Ok(guard)
@@ -791,18 +845,30 @@ pub fn validate_idle_restore(
     Ok(())
 }
 
-/// Whether the conversation `session` ran without a terminal when it was started last.
+/// Whether the conversation `session` ran without a terminal when it was started last, by Vendetta
+/// or by hand, or was to change since: that start alone says it, whatever ran before.
 pub fn ran_headless(provider: &str, session: &str) -> bool {
-    use crate::terminals::headless::KIND;
+    use crate::agents::history;
     let key = vendetta_protocol::conversation_key("", provider, 0, "", session);
+    let runs = history::recorded(&key).into_iter();
+    let newest = runs.max_by_key(|entry| entry.updated_ms);
+    // One started a moment ago is in no record yet.
+    let since = last_start(provider, session).filter(|last| {
+        newest.as_ref().is_none_or(|entry| {
+            history::server_parts(&last.server)
+                .and_then(|(_, _, _, boot)| history::started_ms(boot?, &last.pane_start))
+                .is_some_and(|start| start > entry.updated_ms)
+        })
+    });
+    if let Some(last) = since {
+        return comes_back_headless(&last.server, last.pane_pid, &last.pane_start);
+    }
+    if let Some(entry) = newest {
+        return is_headless(&entry);
+    }
     conversation_launch_path(provider, session)
         .and_then(|path| read_private_json::<SavedLaunch>(&path))
         .is_ok_and(|saved| saved.is_some_and(|saved| saved.headless))
-        || last_start(provider, session)
-            .is_some_and(|last| vendetta_terminal::server_kind(&last.server) == Some(KIND))
-        || crate::agents::history::recorded(&key)
-            .first()
-            .is_some_and(|entry| vendetta_terminal::server_kind(&entry.server) == Some(KIND))
 }
 
 /// The logins a resume of `entry` starts on: those its launch kept, else
@@ -827,6 +893,8 @@ pub fn restore<H: Terminal + ?Sized>(
     ensure!(
         !server.is_empty()
             && (entry.server.is_empty()
+                // It changed between a terminal and none.
+                || host.headless() != runs_headless(&entry.server)
                 || crate::agents::history::server_namespace(&server)
                     == crate::agents::history::server_namespace(&entry.server)),
         "This history belongs to a different tmux socket"

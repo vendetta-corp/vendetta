@@ -654,9 +654,15 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
             id: resolve_id(client, &agent, Scope::Live)?,
             guard_state,
         })?,
-        Command::Restart { agent, force } => typed(RestartAgent {
+        Command::Restart {
+            agent,
+            force,
+            headless,
+            regular,
+        } => typed(RestartAgent {
             id: resolve_id(client, &agent, Scope::Live)?,
             force,
+            headless: (headless || regular).then_some(headless),
         })?,
         Command::Info { agent } => typed(AgentInfo(Conversation {
             id: Some(resolve_id(client, &agent, Scope::Conversation)?),
