@@ -153,6 +153,9 @@ plan or other dialog, or close a panel.
 - Refuse what it can't do with a sentence; decline what Claude asks that nobody can answer.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
 - Never start a Claude on a conversation another one has.
+- `Stop` (links) and `PostToolUse` (`vendetta.toml`) hooks are registered in `initialize` and
+  answered over the pipe; `appendSystemPrompt` carries `OWNER_NOTE` and workflows at start, and
+  a changed workflow or role goes once ahead of its next prompt.
 
 ## Validation
 

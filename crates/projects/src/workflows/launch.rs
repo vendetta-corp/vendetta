@@ -49,6 +49,15 @@ pub(crate) fn roles_of(key: &str) -> Vec<Role> {
     roles
 }
 
+/// The composed workflow text and digest for `roles` and `named` in `project`, or
+/// none when nothing applies. Used for headless launches, which pass it to `initialize`.
+pub fn text(project: &str, roles: &[Role], named: Option<&str>) -> Option<(String, String)> {
+    let roles = with_base(project, roles.to_vec(), named);
+    let named: Vec<String> = named.map(str::to_owned).into_iter().collect();
+    let effective = resolve::effective(project, &roles, &named);
+    (!effective.text.is_empty()).then_some((effective.text, effective.digest))
+}
+
 /// The arguments that give `provider`'s new process in `project` its
 /// workflows for `roles` and `named`, and their digest; none when it takes
 /// none at launch, none apply, or they are too long for one.

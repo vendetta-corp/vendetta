@@ -473,6 +473,18 @@ impl Plugin for Claude {
         given(value)
     }
 
+    fn given_name(&self, value: &Value) -> Option<String> {
+        let uuid = if root(value) && queued_prompt(&value["attachment"]) {
+            value["attachment"]["source_uuid"].as_str()?
+        } else if user(value) && value["promptSource"] == "sdk" {
+            value["uuid"].as_str()?
+        } else {
+            return None;
+        };
+        let plain = uuid.replace('-', "");
+        (plain.len() == 32 && plain.bytes().all(|b| b.is_ascii_hexdigit())).then_some(plain)
+    }
+
     fn checks_links(&self) -> bool {
         true
     }
@@ -486,15 +498,16 @@ impl Plugin for Claude {
         value["type"] == "system" && value["subtype"] == "turn_duration"
     }
 
-    /// Claude writes a Stop hook's block as a meta prompt: the Mod's names
-    /// a final's broken links.
+    /// Claude writes a Stop hook's block as a meta (or synthetic, headless)
+    /// prompt: the Mod's and keeper's name a final's broken links.
     fn is_links_continuation(&self, value: &Value) -> bool {
         root(value)
             && value["type"] == "user"
-            && value["isMeta"] == true
-            && value["message"]["content"].as_str().is_some_and(|text| {
-                text.starts_with(STOP_HOOK) && vendetta_harness::native::sends_back(text)
-            })
+            && (value["isMeta"] == true || value["isSynthetic"] == true)
+            && {
+                let text = content_text(&value["message"]["content"]);
+                text.starts_with(STOP_HOOK) && vendetta_harness::native::sends_back(&text)
+            }
     }
 
     fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {
@@ -955,6 +968,7 @@ fn user(value: &Value) -> bool {
         && value["type"] == "user"
         && value["message"]["role"] == "user"
         && value["isMeta"] != true
+        && value["isSynthetic"] != true
         && value["isCompactSummary"] != true
         && !continuation(value)
         && (value["message"]["content"].is_string()
@@ -990,13 +1004,16 @@ fn transient_error(value: &Value) -> bool {
     api_error(value) && matches!(value["error"].as_str(), Some("server_error" | "overloaded"))
 }
 
-/// Whether a record is what the owner sent through Vendetta: the mod marks that, and its name
-/// alone is on its own prompts too.
+/// Whether a record is what Vendetta sent: the mod marks `origin`, and a
+/// headless Claude marks `promptSource: "sdk"` (or `source_uuid` on a queued
+/// attachment).
 fn given(value: &Value) -> bool {
     let queued = &value["attachment"];
     match root(value) && queued_prompt(queued) {
-        true => sent_for_owner(&queued["origin"]),
-        false => user(value) && sent_for_owner(&value["origin"]),
+        true => sent_for_owner(&queued["origin"]) || queued["source_uuid"].is_string(),
+        false => {
+            user(value) && (sent_for_owner(&value["origin"]) || value["promptSource"] == "sdk")
+        }
     }
 }
 
@@ -1281,7 +1298,12 @@ fn other_form(value: &Value) -> Option<OtherForm> {
         let meta = queued["isMeta"] == true || value["isMeta"] == true;
         let said = is_said(&text) || text.is_empty() && !images.is_empty();
         return match by(&queued["origin"]) {
-            By::Owner if said && !meta => Some(prompt(text, images, &queued["origin"])),
+            By::Owner if said && !meta => Some(prompt(
+                text,
+                images,
+                &queued["origin"],
+                queued["source_uuid"].is_string(),
+            )),
             By::Other if is_said(&text) => Some(OtherForm::Told(text)),
             _ => None,
         };
@@ -1313,7 +1335,7 @@ fn other_form(value: &Value) -> Option<OtherForm> {
     }
     if text.starts_with('<') && is_said(&text) {
         return match by(origin) {
-            By::Owner => Some(prompt(text, content_images(content), origin)),
+            By::Owner => Some(prompt(text, content_images(content), origin, false)),
             By::Other => Some(OtherForm::Told(text)),
             By::Nobody => None,
         };
@@ -1350,10 +1372,13 @@ fn tagged(value: &Value) -> Vec<OtherForm> {
 const PASTED: &str = "<pasted_content";
 
 /// The owner's prompt. Behind any other tag may be words of Claude's own that are not known here:
-/// shown only when its `origin` names who gave it.
-fn prompt(text: String, images: Vec<MessageImage>, origin: &Value) -> OtherForm {
+/// shown only when its `origin` names who gave it, or it came over the headless SDK pipe.
+fn prompt(text: String, images: Vec<MessageImage>, origin: &Value, sdk: bool) -> OtherForm {
     OtherForm::Prompt {
-        shown: !text.starts_with('<') || text.starts_with(PASTED) || origin["kind"].is_string(),
+        shown: sdk
+            || !text.starts_with('<')
+            || text.starts_with(PASTED)
+            || origin["kind"].is_string(),
         text,
         images,
     }

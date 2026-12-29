@@ -1,7 +1,7 @@
 ---
 title: "Workflows"
 description: "A workflow is a folder in a git repository holding instructions for your agents by role, and settings for teams."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -110,8 +110,10 @@ body = true
 
 ## How agents get it
 
-Claude, omp, and OpenCode sessions read their workflows in their system prompt, read again
-at most every 30 seconds, so a change or a new role applies to the next turn. A Codex agent
+Claude (in a terminal), omp, and OpenCode sessions read their workflows in their system
+prompt, read again at most every 30 seconds, so a change or a new role applies to the next
+turn. A headless Claude gets them at start in its system prompt; when they or its role change,
+they go once ahead of its next prompt. A Codex agent
 Vendetta starts or resumes gets them as its developer instructions, which outlast
 compaction; past 8 KiB, or when its role changes, they go once ahead of its next prompt or
 brief. Other harnesses get them once, ahead of the first prompt Vendetta sends. A harness's

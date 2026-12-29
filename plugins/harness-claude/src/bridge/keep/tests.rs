@@ -21,7 +21,7 @@ fn keeper() -> (Keeper, tempfile::TempDir) {
     };
     let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
     host.headless = true;
-    let mut keeper = Keeper::new(host, Default::default()).unwrap();
+    let mut keeper = Keeper::new(host, Default::default(), Some("")).unwrap();
     keeper.settle();
     assert_eq!(state(&keeper), State::Unknown);
     let [first] = &keeper.desk.out[..] else {
@@ -537,4 +537,234 @@ fn the_next_keeper_knows_what_became_of_a_message() {
     let (mut keeper, _folder) = next(&given(false), before, "running", json!([]));
     let (said, sent) = fate(&mut keeper);
     assert!(said.unwrap().contains("read") && sent == 0);
+}
+
+#[test]
+fn initialize_registers_hooks_and_appends_owner_note_and_workflows() {
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: "f1bc30ff-acfd-4994-8c05-43957680a635".into(),
+    };
+    let mut host = Host::new(identity.clone(), folder.path().join("record.json"), &[]).unwrap();
+    host.headless = true;
+    let keeper = Keeper::new(host, Default::default(), Some("Custom workflow rule.")).unwrap();
+    let [first] = &keeper.desk.out[..] else {
+        panic!("one initialize request")
+    };
+    let req = &first["request"];
+    assert_eq!(req["subtype"], "initialize");
+    assert_eq!(req["hooks"]["Stop"][0]["hookCallbackIds"], json!(["stop"]));
+    assert_eq!(req["hooks"]["Stop"][0]["timeout"], 10);
+    assert_eq!(
+        req["hooks"]["PostToolUse"][0]["matcher"],
+        "Write|Edit|MultiEdit"
+    );
+    assert_eq!(req["hooks"]["PostToolUse"][0]["timeout"], 10);
+    assert_eq!(
+        req["hooks"]["PostToolUse"][0]["hookCallbackIds"],
+        json!(["post"])
+    );
+    let prompt = req["appendSystemPrompt"].as_str().unwrap();
+    assert!(prompt.starts_with(native::OWNER_NOTE), "{prompt}");
+    assert!(prompt.ends_with("Custom workflow rule."), "{prompt}");
+
+    // A rejoin registers hooks again and does not resend appendSystemPrompt.
+    let mut host2 = Host::new(identity, folder.path().join("record2.json"), &[]).unwrap();
+    host2.headless = true;
+    let rejoined = Keeper::over(host2, Default::default(), &keeper.noted()).unwrap();
+    let req2 = &rejoined.desk.out[0]["request"];
+    assert_eq!(req2["hooks"]["Stop"][0]["hookCallbackIds"], json!(["stop"]));
+    assert!(req2["appendSystemPrompt"].is_null());
+
+    // One source of truth: the Mod's register.js carries the exact same OWNER_NOTE.
+    let register_js = include_str!("../../../integrations/hooks/register.js");
+    assert!(
+        register_js.contains(native::OWNER_NOTE),
+        "register.js OWNER_NOTE drifted from vendetta_harness::native::OWNER_NOTE"
+    );
+}
+
+#[test]
+fn stop_hook_sends_back_broken_links_once_per_turn() {
+    fn bad_links(_reply: &str) -> Vec<(String, String)> {
+        vec![("vendetta://conversation/00".into(), "not found".into())]
+    }
+    fn no_links(_reply: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn no_project(_path: &str) -> Option<String> {
+        None
+    }
+
+    let (mut keeper, _folder) = keeper();
+    keeper.hooks = hooks::Hooks::with_checks(bad_links, no_project);
+
+    // Recorded Stop hook_callback shape from Claude 2.1.358 (t5skills-dir.jsonl).
+    let stop_line = |req_id: &str, active: bool, prompt_id: &str, msg: &str| {
+        json!({
+            "type": "control_request",
+            "request_id": req_id,
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": "stop",
+                "input": {
+                    "session_id": "fd086173-9a5f-4c0b-b29a-86d0e4d86737",
+                    "cwd": "/tmp/p",
+                    "prompt_id": prompt_id,
+                    "hook_event_name": "Stop",
+                    "stop_hook_active": active,
+                    "last_assistant_message": msg,
+                    "background_tasks": [],
+                    "session_crons": []
+                },
+                "tool_use_id": "42c8b63d-b335-4f50-97da-50fa2adddacb"
+            }
+        })
+    };
+
+    // First Stop with a broken vendetta:// link blocks with the standard notice.
+    let first = stop_line("r1", false, "p1", "See [it](vendetta://conversation/00).");
+    assert!(
+        keeper
+            .hooks
+            .callback(&mut keeper.desk, "r1", &first["request"])
+    );
+    let reply = keeper.desk.out.pop().unwrap();
+    assert_eq!(reply["response"]["request_id"], "r1");
+    assert_eq!(reply["response"]["response"]["decision"], "block");
+    let reason = reply["response"]["response"]["reason"].as_str().unwrap();
+    assert!(reason.starts_with(native::LINKS_NOTICE), "{reason}");
+    assert!(reason.contains("vendetta://conversation/00: not found"));
+
+    // Second Stop in the same turn (stop_hook_active: true) lets the reply through.
+    let second = stop_line("r2", true, "p1", "Still vendetta://conversation/00.");
+    assert!(
+        !keeper
+            .hooks
+            .callback(&mut keeper.desk, "r2", &second["request"])
+    );
+    let reply = keeper.desk.out.pop().unwrap();
+    assert_eq!(reply["response"]["response"], json!({}));
+
+    // Even across a keeper restart, the same prompt_id is not blocked twice.
+    let (mut next_keeper, _folder2) = next(&keeper, Default::default(), "running", json!([]));
+    next_keeper.hooks = hooks::Hooks::with_checks(bad_links, no_project);
+    next_keeper
+        .hooks
+        .restore(&mut next_keeper.desk, &keeper.noted()["hooks"]);
+    next_keeper.heard(&stop_line(
+        "r3",
+        false,
+        "p1",
+        "See vendetta://conversation/00.",
+    ));
+    assert_eq!(
+        next_keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // A new turn with no vendetta:// link passes without calling the check.
+    keeper.heard(&stop_line("r4", false, "p2", "Plain reply with no links."));
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // A subagent Stop hook is never blocked.
+    let mut sub = stop_line("r5", false, "p3", "See vendetta://conversation/00.");
+    sub["request"]["input"]["agent_id"] = json!("agent_1");
+    keeper.heard(&sub);
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // A failing/empty check passes the reply through.
+    keeper.hooks = hooks::Hooks::with_checks(no_links, no_project);
+    keeper.heard(&stop_line(
+        "r6",
+        false,
+        "p4",
+        "See vendetta://conversation/00.",
+    ));
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+}
+
+#[test]
+fn post_tool_use_checks_written_vendetta_toml_and_stays_silent_otherwise() {
+    fn no_links(_reply: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn bad_project(_path: &str) -> Option<String> {
+        Some("unknown field `foo`".into())
+    }
+    fn ok_project(_path: &str) -> Option<String> {
+        None
+    }
+
+    let post_line = |req_id: &str, tool: &str, path: &str| {
+        json!({
+            "type": "control_request",
+            "request_id": req_id,
+            "request": {
+                "subtype": "hook_callback",
+                "callback_id": "post",
+                "input": {
+                    "session_id": "fd086173-9a5f-4c0b-b29a-86d0e4d86737",
+                    "cwd": "/tmp/p",
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": tool,
+                    "tool_input": {"file_path": path, "content": "x"},
+                    "tool_use_id": "toolu_adc536ae273947d1aab0"
+                },
+                "tool_use_id": "toolu_adc536ae273947d1aab0"
+            }
+        })
+    };
+
+    let (mut keeper, _folder) = keeper();
+    keeper.hooks = hooks::Hooks::with_checks(no_links, bad_project);
+
+    // Write of vendetta.toml returns PostToolUse additionalContext with the error.
+    keeper.heard(&post_line("p1", "Write", "/tmp/p/vendetta.toml"));
+    let reply = keeper.desk.out.pop().unwrap();
+    let out = &reply["response"]["response"]["hookSpecificOutput"];
+    assert_eq!(out["hookEventName"], "PostToolUse");
+    let ctx = out["additionalContext"].as_str().unwrap();
+    assert!(
+        ctx.contains("/tmp/p/vendetta.toml does not check: unknown field `foo`"),
+        "{ctx}"
+    );
+
+    // Non-vendetta.toml files stay silent.
+    keeper.heard(&post_line("p2", "Edit", "/tmp/p/Cargo.toml"));
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // Valid or failed check stays silent.
+    keeper.hooks = hooks::Hooks::with_checks(no_links, ok_project);
+    keeper.heard(&post_line("p3", "Edit", "/tmp/p/vendetta.toml"));
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
+
+    // Unknown callback_id answers {} without error.
+    keeper.heard(&json!({
+        "type": "control_request",
+        "request_id": "u1",
+        "request": {"subtype": "hook_callback", "callback_id": "unknown", "input": {}}
+    }));
+    assert_eq!(
+        keeper.desk.out.pop().unwrap()["response"]["response"],
+        json!({})
+    );
 }

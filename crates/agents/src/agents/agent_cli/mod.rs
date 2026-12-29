@@ -608,7 +608,7 @@ pub struct CreateArgs {
     #[arg(long, value_parser = ["tmux", "terminal"])]
     pub placement: Option<String>,
     /// Without any terminal, for a harness that can.
-    #[arg(long, hide = true, conflicts_with_all = ["placement", "terminal", "manager"])]
+    #[arg(long, hide = true, conflicts_with_all = ["placement", "terminal"])]
     pub headless: bool,
     /// Where it runs: `host` (this worker), a project sandbox, or, with a
     /// coordinator, another worker or one of its sandboxes (WORKER,

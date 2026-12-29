@@ -390,7 +390,18 @@ pub(crate) fn preamble(control: &mut Control, id: &str) -> Option<String> {
     let provider = entry["provider"]
         .as_str()
         .and_then(vendetta_base::harnesses::id_of)?;
-    if vendetta_agents::agents::harness::capabilities(provider).system_instructions {
+    let system_instructions =
+        vendetta_agents::agents::harness::capabilities(provider).system_instructions;
+    preamble_for_entry(control, id, &entry, system_instructions)
+}
+
+fn preamble_for_entry(
+    control: &Control,
+    id: &str,
+    entry: &Value,
+    system_instructions: bool,
+) -> Option<String> {
+    if system_instructions && entry["headless"] != true {
         return None;
     }
     let (text, digest) = if vendetta_base::settings::sandboxes::inside() {
@@ -454,4 +465,63 @@ fn owner_agents_confirm(control: &mut Control, name: &str, arguments: Value) -> 
         &args.agents_may,
         args.launch.as_deref(),
     )?)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headless_skips_carried_preamble_and_sends_once_after_role_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("rules");
+        std::fs::create_dir_all(&wf).unwrap();
+        std::fs::write(
+            wf.join("vendetta-workflow.toml"),
+            "vendetta_workflow = 1\nname = \"rules\"\nversion = \"1.0.0\"\n\n[instructions]\nagent = \"agent.md\"\nmanager = \"manager.md\"\n",
+        )
+        .unwrap();
+        std::fs::write(wf.join("agent.md"), "AGENT RULES\n").unwrap();
+        std::fs::write(wf.join("manager.md"), "MANAGER RULES\n").unwrap();
+        let instance = vendetta_instance::Instance::new("headless-preamble");
+        instance.set_var("XDG_STATE_HOME", dir.path().join("state"));
+        let _entered = instance.enter();
+        let workflows: std::collections::BTreeMap<
+            String,
+            vendetta_base::settings::workflows::Configured,
+        > = toml::from_str(&format!("[rules]\npath = {wf:?}\n")).unwrap();
+        vendetta_projects::workflows::configure(&workflows);
+
+        let control = Control::new(
+            vendetta_agents::terminals::terminal::open(Some(dir.path().join("tmux.sock"))).unwrap(),
+        );
+        let entry = json!({
+            "id": "h1",
+            "process_key": "proc-h1",
+            "conversation_key": "conv-h1",
+            "project": "work",
+            "headless": true,
+        });
+
+        // Non-headless with system_instructions gets no preamble.
+        let mut regular = entry.clone();
+        regular["headless"] = json!(false);
+        assert!(preamble_for_entry(&control, "h1", &regular, true).is_none());
+
+        // Headless launch carried the agent workflow digest -> no preamble.
+        let (text, digest) =
+            vendetta_projects::workflows::launch::text("work", &[Role::Agent], None).unwrap();
+        assert!(text.contains("AGENT RULES"), "{text}");
+        vendetta_projects::workflows::launch::carried("proc-h1", &digest);
+        assert!(preamble_for_entry(&control, "h1", &entry, true).is_none());
+
+        // Role changes to manager -> new preamble sent once, then not repeated.
+        vendetta_agents::agents::teams::update(|teams| {
+            teams.assign("conv-h1", &["conv-sub".to_owned()])
+        })
+        .unwrap();
+        let next = preamble_for_entry(&control, "h1", &entry, true).unwrap();
+        assert!(next.contains("MANAGER RULES"), "{next}");
+        assert!(preamble_for_entry(&control, "h1", &entry, true).is_none());
+    }
 }

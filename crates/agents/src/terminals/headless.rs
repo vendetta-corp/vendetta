@@ -8,8 +8,9 @@ use super::terminal::{
 use crate::agents::{launch::NothingStarted, master_start::Receipt, message_log, stopping};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
+    cell::RefCell,
     collections::HashMap,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Mutex, PoisonError},
@@ -29,6 +30,24 @@ pub fn server() -> String {
         "{KIND}:keeper,1,1,{}",
         vendetta_protocol_rt::process::boot_id()
     )
+}
+
+thread_local! {
+    /// Workflow text for the headless launch in progress on this thread.
+    static INSTRUCTIONS: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Runs `launch` with `instructions` handed to any headless keeper it starts.
+pub fn with_instructions<T>(instructions: Option<String>, launch: impl FnOnce() -> T) -> T {
+    struct Reset(Option<String>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            INSTRUCTIONS.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let prior = INSTRUCTIONS.with(|slot| slot.replace(instructions));
+    let _reset = Reset(prior);
+    launch()
 }
 
 /// These terminals' launches, placed in none of them.
@@ -88,12 +107,16 @@ impl Terminal for Headless<'_> {
         _: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
-        let keep = keeper(cwd, command).map_err(|error| NothingStarted(format!("{error:#}")))?;
+        let instructions = INSTRUCTIONS
+            .with(|slot| slot.borrow_mut().take())
+            .filter(|text| !text.is_empty());
+        let keep = keeper(cwd, command, instructions.is_some())
+            .map_err(|error| NothingStarted(format!("{error:#}")))?;
         Ok(LaunchReceipt {
             target: String::new(),
             server_key: server(),
             launch_token: None,
-            process: Some(started(keep)?),
+            process: Some(started(keep, instructions)?),
         })
     }
 }
@@ -215,21 +238,35 @@ fn program(cwd: &str, command: &[&str]) -> Result<Command> {
 }
 
 /// The keeper of what `command` starts, not running yet.
-fn keeper(cwd: &str, command: &[&str]) -> Result<Command> {
+fn keeper(cwd: &str, command: &[&str], has_instructions: bool) -> Result<Command> {
     let mut keep = program(cwd, command)?;
-    keep.args(["keep", "--"]).args(command);
+    keep.arg("keep");
+    if has_instructions {
+        keep.arg("--instructions-stdin");
+    }
+    keep.arg("--").args(command);
     Ok(vendetta_instance::own_scope(keep, "keeper"))
 }
 
 /// Runs the keeper and reads its one line: the agent it started. One that ends of itself says why
 /// on stderr, and has ended what it started.
-fn started(mut keep: Command) -> Result<PaneProcess> {
+fn started(mut keep: Command, instructions: Option<String>) -> Result<PaneProcess> {
     let mut keeper = keep
-        .stdin(Stdio::null())
+        .stdin(if instructions.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| NothingStarted(format!("The agent's keeper did not start: {error}")))?;
+    if let (Some(text), Some(mut stdin)) = (instructions, keeper.stdin.take()) {
+        // Written off-thread so a large workflow never blocks if the keeper exits early.
+        vendetta_instance::spawn(move || {
+            let _ = stdin.write_all(text.as_bytes());
+        });
+    }
     let stdout = keeper.stdout.take().context("The keeper's output")?;
     let stderr = keeper.stderr.take().context("The keeper's errors")?;
     let (told, hears) = std::sync::mpsc::channel();
