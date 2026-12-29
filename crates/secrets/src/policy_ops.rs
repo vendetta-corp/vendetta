@@ -129,12 +129,20 @@ impl Secrets {
     /// Keeps the worker's own card for changed config secrets and alerts once
     /// per new pending hash, persisted across restarts.
     pub(crate) fn check_pending(&self) {
+        self.check_pending_secrets();
+        self.check_owner_agents();
+    }
+
+    fn check_pending_secrets(&self) {
+        // A decision under way is looked at the next time.
+        let Ok(_deciding) = self.deciding.try_lock() else {
+            return;
+        };
         let Ok(waiting) = self.confirm_waiting(ConfirmSubject::Secrets) else {
             return;
         };
         let hash = waiting.as_ref().map(|(hash, _)| hash.clone());
         self.end_stale_confirmations(ConfirmSubject::Secrets, hash.as_deref());
-        self.check_owner_agents();
         let policy_changed = {
             let mut alerted = self.alerted.lock().unwrap();
             let changed = *alerted != hash;
@@ -161,10 +169,6 @@ impl Secrets {
                 }
                 let was_alerted = hash.is_some() && store.pending.alerted == hash;
                 let was_denied = hash.is_some() && store.pending.denied == hash;
-                if hash.is_some() && !was_alerted {
-                    store.pending.alerted.clone_from(&hash);
-                    dirty = true;
-                }
                 if dirty {
                     let _ = store.save_pending();
                 }
@@ -193,7 +197,7 @@ impl Secrets {
                 confirm: Some(ConfirmTarget {
                     subject,
                     title: subject.title().to_owned(),
-                    hash,
+                    hash: hash.clone(),
                     changes,
                 }),
                 reason: None,
@@ -213,8 +217,8 @@ impl Secrets {
         if !was_alerted {
             let in_an_app = self.owner_agents().is_ok_and(|agents| agents.in_an_app());
             if !in_an_app {
-                let tell = self.tell.lock().unwrap();
-                if let Some(tell) = tell.as_ref() {
+                let tell = self.tell.lock().unwrap().clone();
+                let delivered = if let Some(tell) = tell {
                     let worker = self
                         .owner_agents()
                         .map(|agents| agents.worker())
@@ -222,12 +226,24 @@ impl Secrets {
                     tell(&format!(
                         "{worker} asks you to confirm config's secrets: see it with `vendetta secret confirm` in a terminal, or in the Vendetta app"
                     ));
+                    true
                 } else {
-                    drop(tell);
-                    self.alert(
-                        "Vendetta secrets",
-                        "The config's secrets changed; confirm with `vendetta secret confirm`",
-                    );
+                    let alert = self.alert.lock().unwrap().clone();
+                    if let Some(alert) = alert {
+                        alert(
+                            "Vendetta secrets",
+                            "The config's secrets changed; confirm with `vendetta secret confirm`",
+                        );
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if delivered {
+                    let _ = self.with_store(|store| {
+                        store.pending.alerted = Some(hash.clone());
+                        store.save_pending()
+                    });
                 }
             }
         }
@@ -283,15 +299,31 @@ impl Secrets {
     }
 
     /// `secret_policy_confirm`: the owner confirms config's secrets as
-    /// `hash` named them.
+    /// `hash` named them, settling any open Secrets confirm cards immediately.
     pub(crate) fn confirm(&self, who: &Who, hash: &str) -> Result<()> {
+        self.confirm_without_settling(who, hash)?;
+        self.end_stale_confirmations(ConfirmSubject::Secrets, None);
+        Ok(())
+    }
+
+    pub(crate) fn confirm_without_settling(&self, who: &Who, hash: &str) -> Result<()> {
         let actor = actor_of(who);
         let current = self.current()?;
         self.with_store(|store| {
             let pending = policy::pending(&current, &store.confirmed, &self.claims(&current))
                 .ok_or_else(|| anyhow::anyhow!("Nothing waits for confirmation"))?;
+            let config_view = policy::tightened(&current.policy, &store.confirmed.policy);
+            let changes: Vec<vendetta_protocol::secrets::ConfigChange> =
+                crate::asks::confirm_changes(&config_view, &pending)
+                    .into_iter()
+                    .map(|(title, detail)| vendetta_protocol::secrets::ConfigChange {
+                        title,
+                        detail,
+                    })
+                    .collect();
+            let card_hash = crate::asks::secrets_confirm_hash(&changes, &pending.hash);
             ensure!(
-                pending.hash == hash,
+                pending.hash == hash || card_hash == hash,
                 "changed: the config differs from what you reviewed; review it again"
             );
             // Providers confirmed before stay so while restarting.

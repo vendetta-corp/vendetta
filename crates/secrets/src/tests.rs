@@ -2081,7 +2081,7 @@ fn the_owner_is_told_of_the_workers_card_where_no_app_shows_it() {
     setup.secrets.install_owner_agents(fake.clone());
     let told: Arc<Mutex<Vec<String>>> = Arc::default();
     let hears = told.clone();
-    *setup.secrets.tell.lock().unwrap() = Some(Box::new(move |text: &str| {
+    *setup.secrets.tell.lock().unwrap() = Some(Arc::new(move |text: &str| {
         hears.lock().unwrap().push(text.to_owned());
     }));
     let set = |name: &str| {
@@ -2476,4 +2476,67 @@ fn pending_secrets_card_is_raised_and_alerted_once_across_restarts() {
     *config.lock().unwrap() = "[secrets]\nagent_vaults = [\"test://*\"]\n".to_owned();
     restarted.check_pending();
     assert_eq!(alerted2.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn corrupt_or_newer_pending_json_falls_back_to_empty_without_breaking_store() {
+    let setup = setup();
+    let dir = setup.dir.path().join("secrets");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Corrupt JSON does not break policy_view / store opening.
+    std::fs::write(dir.join("pending.json"), b"{not valid json").unwrap();
+    assert!(setup.secrets.policy_view().is_ok());
+    // Unknown future fields are ignored cleanly.
+    std::fs::write(
+        dir.join("pending.json"),
+        b"{\"alerted\":\"abc\",\"future_field\":123}",
+    )
+    .unwrap();
+    *setup.secrets.store.lock().unwrap() = None;
+    assert!(setup.secrets.policy_view().is_ok());
+}
+
+#[test]
+fn check_pending_respects_deciding_lock_confirm_closes_card_and_alerted_waits_for_delivery() {
+    let setup = setup();
+    *setup.config.lock().unwrap() = "[secrets]\nagent_vaults = [\"test://Work\"]\n".to_owned();
+    // (c) Without any alert/tell callback installed, check_pending must NOT mark alerted on disk.
+    *setup.secrets.alert.lock().unwrap() = None;
+    *setup.secrets.tell.lock().unwrap() = None;
+    setup.secrets.check_pending();
+    assert_eq!(setup.secrets.requests(&Who::Owner).len(), 1);
+
+    // Once a callback is installed, the still-pending hash alerts once.
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let copy = heard.clone();
+    *setup.secrets.alert.lock().unwrap() = Some(Arc::new(move |_, text: &str| {
+        copy.lock().unwrap().push(text.to_owned());
+    }));
+    setup.secrets.check_pending();
+    assert_eq!(heard.lock().unwrap().len(), 1);
+    setup.secrets.check_pending();
+    assert_eq!(heard.lock().unwrap().len(), 1);
+
+    // (b) Terminal confirm() immediately settles the open Secrets card.
+    let raw_hash = setup
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    setup.secrets.confirm(&Who::Owner, &raw_hash).unwrap();
+    assert!(setup.secrets.requests(&Who::Owner).is_empty());
+
+    // (a) While deciding lock is held, check_pending_secrets skips instead of racing.
+    *setup.config.lock().unwrap() = "[secrets]\nagent_vaults = [\"test://*\"]\n".to_owned();
+    let guard = setup.secrets.deciding.lock().unwrap();
+    setup.secrets.check_pending();
+    assert!(
+        setup.secrets.requests(&Who::Owner).is_empty(),
+        "check_pending must not raise while deciding lock is held"
+    );
+    drop(guard);
+    setup.secrets.check_pending();
+    assert_eq!(setup.secrets.requests(&Who::Owner).len(), 1);
 }

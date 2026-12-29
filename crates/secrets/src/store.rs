@@ -50,7 +50,6 @@ struct GrantsFile {
 /// What the owner was already told or denied for pending config secrets,
 /// by pending hash, so a restart never alerts anew for what still waits.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct PendingState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alerted: Option<String>,
@@ -85,7 +84,18 @@ impl Store {
             .grants;
         let app = read::<Policy>(&dir.join(POLICY))?.unwrap_or_default();
         let confirmed = read::<Confirmed>(&dir.join(CONFIRMED))?.unwrap_or_default();
-        let pending = read::<PendingState>(&dir.join(PENDING))?.unwrap_or_default();
+        let pending_path = dir.join(PENDING);
+        let pending = match read::<PendingState>(&pending_path) {
+            Ok(Some(pending)) => pending,
+            Ok(None) => PendingState::default(),
+            Err(_) => {
+                eprintln!(
+                    "vendetta: {} unreadable; starting empty",
+                    pending_path.display()
+                );
+                PendingState::default()
+            }
+        };
         let entries = audit_entries(&dir.join(AUDIT))?;
         Ok(Self {
             dir: dir.to_owned(),

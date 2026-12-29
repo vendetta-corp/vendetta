@@ -195,7 +195,7 @@ impl Secrets {
         &self,
         subject: ConfirmSubject,
     ) -> Result<Option<(String, Vec<ConfigChange>)>> {
-        let lines = |lines: Vec<(String, String)>| {
+        let lines = |lines: Vec<(String, String)>| -> Vec<ConfigChange> {
             lines
                 .into_iter()
                 .map(|(title, detail)| ConfigChange { title, detail })
@@ -206,7 +206,8 @@ impl Secrets {
                 let view = self.policy_view()?;
                 view.config_pending.map(|pending| {
                     let changes = lines(confirm_changes(&view.config, &pending));
-                    (pending.hash, changes)
+                    let hash = secrets_confirm_hash(&changes, &pending.hash);
+                    (hash, changes)
                 })
             }
             ConfirmSubject::OwnerAgents => {
@@ -440,7 +441,7 @@ impl Secrets {
                     .and_then(|waiting| match waiting {
                         None => Ok(()),
                         Some(_) => match subject {
-                            ConfirmSubject::Secrets => self.confirm(who, &hash),
+                            ConfirmSubject::Secrets => self.confirm_without_settling(who, &hash),
                             ConfirmSubject::OwnerAgents => self.owner_agents()?.confirm(&hash),
                             ConfirmSubject::Command => Ok(()),
                         },
@@ -596,15 +597,98 @@ impl Secrets {
         });
         self.changed(&[Changed::Requests, Changed::Audit]);
         // An app's card pushes itself; where none shows it, each worker says so.
-        if !agents.in_an_app()
-            && let Some(tell) = self.tell.lock().unwrap().as_ref()
-        {
-            tell(&format!(
-                "{} asks you to confirm what agents may do: see it with `vendetta secret requests` in a terminal, or in the Vendetta app",
-                agents.worker()
-            ));
+        if !agents.in_an_app() {
+            let tell = self.tell.lock().unwrap().clone();
+            if let Some(tell) = tell {
+                tell(&format!(
+                    "{} asks you to confirm what agents may do: see it with `vendetta secret requests` in a terminal, or in the Vendetta app",
+                    agents.worker()
+                ));
+            }
         }
     }
+}
+
+/// Hash of a `ConfirmSubject::Secrets` card, committing to both the shown
+/// `changes` rows and the underlying `pending_hash` so that the card ID
+/// (`raised_request_id`) and confirm decision bind both.
+pub fn secrets_confirm_hash(changes: &[ConfigChange], pending_hash: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let rows_hash = changes_hash(changes);
+    let mut digest = Sha256::new();
+    digest.update(b"secrets\0");
+    digest.update(rows_hash.as_bytes());
+    digest.update(b"\0");
+    digest.update(pending_hash.as_bytes());
+    format!("{:x}:{pending_hash}", digest.finalize())
+}
+
+/// Verifies that `hash` is a valid [`secrets_confirm_hash`] for `changes`
+/// (with a 64-hex pending hash suffix) and returns the underlying pending hash.
+pub fn verify_secrets_confirm_hash<'a>(changes: &[ConfigChange], hash: &'a str) -> Option<&'a str> {
+    let (_, pending_hash) = hash.split_once(':')?;
+    if pending_hash.len() != 64
+        || !pending_hash
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return None;
+    }
+    (secrets_confirm_hash(changes, pending_hash) == hash).then_some(pending_hash)
+}
+
+/// Whether `lines` are all rows of a form [`confirm_changes`] writes for a
+/// `ConfirmSubject::Secrets` confirmation card.
+pub fn worded_secrets(lines: &[ConfigChange]) -> bool {
+    let clean = |text: &str, max: usize| {
+        !text.is_empty()
+            && text.chars().count() <= max
+            && !text.chars().any(|c| {
+                c.is_control()
+                    || matches!(
+                        c as u32,
+                        0x200B..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFEFF
+                    )
+            })
+    };
+    !lines.is_empty()
+        && lines.len() <= 128
+        && lines.iter().all(|row| {
+            if !clean(&row.title, LINE * 2) || !clean(&row.detail, LINE * 4) {
+                return false;
+            }
+            if row.title == "YOLO on"
+                && row.detail == "Agents get every secret they ask for in the vaults they see"
+            {
+                return true;
+            }
+            if matches!(
+                row.detail.as_str(),
+                "Agents see every vault"
+                    | "Agents see this vault"
+                    | "Agents save in every vault without asking"
+                    | "Agents save here without asking"
+            ) && row.title.contains("://")
+            {
+                return true;
+            }
+            if row.detail.ends_with(" · read without asking") {
+                return true;
+            }
+            if row.detail == "Types secrets agents may read into web pages" {
+                return true;
+            }
+            if row.title.contains(" · ") && row.detail.starts_with("Reads ") {
+                return true;
+            }
+            if row.title.contains(" serves ")
+                && row.title.ends_with("://")
+                && (row.detail == "Vendetta's own plugin" || row.detail.starts_with("Runs "))
+            {
+                return true;
+            }
+            false
+        })
 }
 
 /// Untrusted or provider text at most, in characters.

@@ -533,7 +533,7 @@ impl Server {
     /// [`Self::owner_alert`], posted in every chat platform's root chat too.
     pub(crate) fn owner_notice(&self) -> vendetta_secrets::Tell {
         let told = self.owner_told(true, None);
-        Box::new(move |text: &str| told("Vendetta", text, None))
+        Arc::new(move |text: &str| told("Vendetta", text, None))
     }
 
     fn owner_told(
