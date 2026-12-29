@@ -48,12 +48,10 @@ test("the keyboard opens the menu, reaches Details, and comes back to the title"
   expect(screen.queryByRole("dialog", { name: /^About / })).toBeNull();
 });
 
-test("the root chat's title opens its menu too, with no agent to show details of", async () => {
-  const { user } = await openApp("#/root");
-  await user.click(await waitFor(() => chatTitle()));
-  await screen.findByRole("menu");
-  expect(items()).toContain("Refresh");
-  expect(items()).not.toContain("Details");
+test("opening #/root lands on Notices with no chat title menu", async () => {
+  await openApp("#/root");
+  expect(await screen.findByRole("main", { name: "Notices" })).toBeInTheDocument();
+  expect(document.querySelector(".chat-title")).toBeNull();
 });
 
 test("a row's tooltip and its menu say its whole title", async () => {

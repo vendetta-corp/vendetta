@@ -110,27 +110,36 @@ export async function unsubscribe(): Promise<void> {
  * `fleetKey`, the same on every endpoint, finds the chat first.
  */
 export interface PushTarget {
-  /** The sender's id for the chat; undefined for the root chat. */
+  /** The sender's id for the chat; undefined for the root chat (Notices). */
   topic?: string;
   fleetKey?: string;
+  /** The specific notice message ID to focus when opening Notices. */
+  message?: string;
 }
 
-/** `#/push/<topic or root>[/<fleet key>]`, as the service worker opens a page for a clicked push. */
+/** `#/push/<topic or root>[/<fleet key>][?m=<message>]`, as the service worker opens a page for a clicked push. */
 export function parsePushLink(hash: string): PushTarget | undefined {
-  const match = /^#\/push\/([^/]+)(?:\/([^/]+))?$/.exec(hash);
+  const [path, query] = hash.split("?", 2);
+  const match = /^#\/push\/([^/]+)(?:\/([^/]+))?$/.exec(path);
   if (!match) return undefined;
   const topic = decodeURIComponent(match[1]);
-  return { topic: topic === "root" ? undefined : topic, fleetKey: match[2] ? decodeURIComponent(match[2]) : undefined };
+  const message = query ? new URLSearchParams(query).get("m") ?? undefined : undefined;
+  return {
+    topic: topic === "root" ? undefined : topic,
+    fleetKey: match[2] ? decodeURIComponent(match[2]) : undefined,
+    ...(message ? { message } : {}),
+  };
 }
 
 /** That address for `target`. */
-export const pushLink = ({ topic, fleetKey }: PushTarget): string => `#/push/${topic ? encodeURIComponent(topic) : "root"}${fleetKey ? `/${encodeURIComponent(fleetKey)}` : ""}`;
+export const pushLink = ({ topic, fleetKey, message }: PushTarget): string =>
+  `#/push/${topic ? encodeURIComponent(topic) : "root"}${fleetKey ? `/${encodeURIComponent(fleetKey)}` : ""}${message ? `?m=${encodeURIComponent(message)}` : ""}`;
 
 /** Calls `open` with the chat a clicked push names, as the service worker says. */
 export function onOpen(open: (target: PushTarget) => void) {
   navigator.serviceWorker?.addEventListener("message", (event: MessageEvent) => {
-    const data = event.data as { type?: string; topic?: string | null; fleetKey?: string | null } | undefined;
-    if (data?.type === "vendetta-open") open({ topic: data.topic ?? undefined, fleetKey: data.fleetKey ?? undefined });
+    const data = event.data as { type?: string; topic?: string | null; fleetKey?: string | null; message?: string | null } | undefined;
+    if (data?.type === "vendetta-open") open({ topic: data.topic ?? undefined, fleetKey: data.fleetKey ?? undefined, ...(data.message ? { message: data.message } : {}) });
   });
 }
 

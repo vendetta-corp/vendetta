@@ -68,7 +68,11 @@ export class NavigationSlice {
     if (from && !this.sameFleet(from)) return visit();
     this.pendingPush = undefined;
     const resolved = chat.pushOpen(this.state, target.topic, target.fleetKey);
-    if (resolved !== "wait") return this.show({ kind: "topic", topic: resolved.topic });
+    if (resolved !== "wait") {
+      return resolved.topic
+        ? this.show({ kind: "topic", topic: resolved.topic })
+        : this.show({ kind: "notices", ...(target.message ? { focus: target.message } : {}) });
+    }
     const pending = { target, from: location.hash };
     this.pendingPush = pending;
     setTimeout(() => {
@@ -89,7 +93,10 @@ export class NavigationSlice {
     const resolved = chat.pushOpen(this.state, pending.target.topic, pending.target.fleetKey);
     if (resolved === "wait") return;
     this.pendingPush = undefined;
-    if (location.hash === pending.from) this.show({ kind: "topic", topic: resolved.topic });
+    if (location.hash === pending.from) {
+      if (resolved.topic) this.show({ kind: "topic", topic: resolved.topic });
+      else this.show({ kind: "notices", ...(pending.target.message ? { focus: pending.target.message } : {}) });
+    }
   }
 
   /** A `vendetta://conversation/…` link a message holds: the chat its `refs` give, else as `openReferenced`. */

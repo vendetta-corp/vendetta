@@ -25,6 +25,7 @@ export type Route =
   /** Home as a screen of its own, where a narrow window starts on the chat list. */
   | { kind: "overview" }
   | { kind: "topic"; topic?: string }
+  | { kind: "notices"; focus?: string }
   | { kind: "project"; project: string }
   | { kind: "tasks"; project?: string; task?: string }
   | { kind: "schedules"; project?: string }
@@ -52,7 +53,9 @@ export function routePath(route: Route): string {
     case "home":
       return "";
     case "topic":
-      return route.topic ? `topic/${encodeURIComponent(route.topic)}` : "root";
+      return route.topic ? `topic/${encodeURIComponent(route.topic)}` : "notices";
+    case "notices":
+      return route.focus ? `notices/${encodeURIComponent(route.focus)}` : "notices";
     case "project":
       return `project/${encodeURIComponent(route.project)}`;
     case "tasks":
@@ -77,7 +80,7 @@ export function routePath(route: Route): string {
 }
 
 /** Routes an app link names: `vendetta://<route>` as iOS takes them, and items; the kit allows no message a link that does more than open one. */
-const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "overview", "shortcuts"]);
+const LINK_ROUTES = new Set(["topic", "root", "notices", "project", "tasks", "task", "schedules", "schedule", "settings", "overview", "shortcuts"]);
 
 /** This client's own address for a `vendetta://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
@@ -97,7 +100,9 @@ export function parseRoute(hash: string): Route {
     case "topic":
       return tail ? { kind: "topic", topic: tail } : { kind: "home" };
     case "root":
-      return { kind: "topic" };
+      return { kind: "notices" };
+    case "notices":
+      return rest[0] ? { kind: "notices", focus: decodeURIComponent(rest[0]) } : { kind: "notices" };
     case "project":
       return rest[0] ? { kind: "project", project: decodeURIComponent(rest[0]) } : { kind: "home" };
     case "schedules": {

@@ -11,6 +11,7 @@ import { PluginScreen } from "./ui/plugin/PluginPage";
 import { pageAbove, useCameFrom } from "./ui/plugin/page/context";
 import { Chat } from "./ui/Chat";
 import { Home } from "./ui/Home";
+import { Notices } from "./ui/Notices";
 import { cx } from "./ui/common";
 import { InspectionDialog, Inspector } from "./ui/Inspector";
 import { ManagersDialog } from "./ui/ManagersDialog";
@@ -130,6 +131,9 @@ export function App() {
   switch (route.kind) {
     case "topic":
       screen = <Chat key={route.topic ?? "root"} topic={route.topic} inspector={inspector} inspectorRoom={inspectorRoom} />;
+      break;
+    case "notices":
+      screen = <Notices focus={route.focus} />;
       break;
     case "project":
       screen = <Project key={route.project} project={route.project} />;

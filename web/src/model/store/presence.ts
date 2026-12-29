@@ -172,6 +172,7 @@ export class PresenceSlice {
     if (value) {
       this.reconnectNow();
       if (this.route.kind === "topic") this.markRead(this.route.topic);
+      else if (this.route.kind === "notices") this.markRead(undefined);
     } else this.flush();
   }
 
@@ -210,6 +211,7 @@ export class PresenceSlice {
   /** The chat presence names; null, the root chat, and none, a screen of chats, hold back every push. */
   presenceTopic(this: AppStore): string | null | undefined {
     if (this.route.kind === "topic") return this.route.topic ?? null;
+    if (this.route.kind === "notices") return null;
     if (this.route.kind === "command") return this.command?.lookingAt ?? this.masterTopic ?? null;
     return undefined;
   }
@@ -277,7 +279,8 @@ export class PresenceSlice {
       const n = new Notification(title, { body: message.text || "Alert", tag: `vendetta-alert-${message.id}`, requireInteraction: sound === "alarm" });
       n.onclick = () => {
         window.focus();
-        this.show({ kind: "topic", topic: message.topic });
+        if (message.topic) this.show({ kind: "topic", topic: message.topic });
+        else this.show({ kind: "notices", focus: message.id });
         n.close();
       };
     } else if (!this.isViewing(message.topic) || pagesOpen().length) this.noticeAlert({ id: nextToastId(), message, chat: title, ...(source ? { source: true } : {}), sound });
@@ -303,7 +306,8 @@ export class PresenceSlice {
     for (const page of pagesOpen()) page.dispatchEvent(new Event("cancel", { cancelable: true }));
     closeMedia();
     this.alertNotice = undefined;
-    this.show({ kind: "topic", topic: notice.message.topic });
+    if (notice.message.topic) this.show({ kind: "topic", topic: notice.message.topic });
+    else this.show({ kind: "notices", focus: notice.message.id });
   }
 
   /** Turns Web Push on: the browser's permission, a subscription with the server's key, and the server told. */
