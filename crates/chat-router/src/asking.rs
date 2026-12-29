@@ -1074,6 +1074,7 @@ impl Router {
             message,
             token,
             terminal: open.terminal,
+            always: open.always.is_some() && !open.terminal,
         });
         self.seen(Ask::Approval, destination, &open.id)?;
         self.save()
@@ -1149,6 +1150,7 @@ impl Router {
         let menu = &mut self.state.topics[index].approvals[at];
         menu.token = token;
         menu.terminal = open.terminal;
+        menu.always = open.always.is_some() && !open.terminal;
         let message = menu.message.clone();
         self.save()?;
         let last = parts.last().context("Approval has no visible text")?;
@@ -1351,6 +1353,13 @@ impl Router {
             );
             return Ok(());
         };
+        if always && !self.state.topics[index].approvals[at].always {
+            self.callback_refusal(
+                update,
+                "Always allow was not offered for this approval. Nothing was sent.",
+            );
+            return Ok(());
+        }
         let key = self.state.topics[index].conversation_key.clone();
         let listed = self.target(&key, false);
         // Its worker is away: the dialog may be as open as it was.

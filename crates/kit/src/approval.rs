@@ -9,7 +9,9 @@
 use crate::markdown::{self, ToolKind};
 use crate::secret_card::visible;
 use serde::{Deserialize, Serialize};
-use vendetta_app_wire::{AnswerBy, Answerable, Approval, ApprovalDecision, UnanswerableReason};
+use vendetta_app_wire::{
+    AlwaysAllow, AnswerBy, Answerable, Approval, ApprovalDecision, UnanswerableReason,
+};
 
 /// An open dialog's line where only the agent's terminal can answer it.
 pub const TERMINAL_NOTE: &str =
@@ -57,6 +59,10 @@ pub struct ApprovalCard {
     pub plan: Option<String>,
     /// Some of the call is not on the card: what it says of that, and what its Allow asks first.
     pub partial: Option<PartialWords>,
+    /// Always allow, when the dialog offers it and can be answered here.
+    pub always: Option<AlwaysWords>,
+    /// Whether Deny (or a plan's Reject) takes the owner's words as its press's `value`.
+    pub deny_words: bool,
     pub reason: Option<String>,
     /// The subagent whose call asks, by its task.
     pub agent: Option<String>,
@@ -85,6 +91,22 @@ impl ApprovalCard {
 pub struct PartialWords {
     pub note: String,
     /// The question over Allow, once pressed; `note` stands beneath it.
+    pub confirm: String,
+}
+
+/// Always allow on a permission dialog that offers it: its button's label,
+/// what pressing it allows from then on, what its press sends, and the
+/// question over confirming it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct AlwaysWords {
+    /// The button's words ("Always allow").
+    pub label: String,
+    /// What is allowed from then on, and where that is saved: shown whole before confirming.
+    pub says: String,
+    /// What its press sends.
+    pub data: String,
+    /// The question over confirming it; names the partial call too when the card can't show all of it.
     pub confirm: String,
 }
 
@@ -184,7 +206,7 @@ pub fn diff<'a>(old: Option<&'a str>, new: Option<&'a str>) -> Vec<DiffLine> {
     out
 }
 
-pub fn card(approval: &Approval) -> ApprovalCard {
+pub fn card(approval: &Approval, always: Option<&AlwaysAllow>, deny_words: bool) -> ApprovalCard {
     if approval.plan {
         let whole = Approval {
             tool: "Plan".into(),
@@ -204,7 +226,7 @@ pub fn card(approval: &Approval) -> ApprovalCard {
                 }
                 .to_owned()
             }),
-            ..card(&whole)
+            ..card(&whole, None, true)
         };
     }
     let text = |value: &Option<String>| {
@@ -235,6 +257,26 @@ pub fn card(approval: &Approval) -> ApprovalCard {
     let title = text(&approval.title)
         .or_else(|| path.as_deref().map(|path| file_name(path).to_owned()))
         .unwrap_or_else(|| visible(&approval.tool));
+    let open = approval.decision.is_none();
+    let note = if approval.terminal && open {
+        Some(TERMINAL_NOTE.to_owned())
+    } else {
+        answerable_note(approval.answerable.as_ref())
+    };
+    let answerable = open && note.is_none();
+    let always = always
+        .filter(|_| answerable)
+        .filter(|a| !a.data.is_empty() && !a.says.trim().is_empty())
+        .map(|a| AlwaysWords {
+            label: "Always allow".into(),
+            says: visible(&a.says),
+            data: a.data.clone(),
+            confirm: if approval.partial {
+                "Always allow a request you can't see all of?".into()
+            } else {
+                "Always allow this?".into()
+            },
+        });
     ApprovalCard {
         kind: markdown::tool_kind(&approval.tool),
         tool: visible(&approval.tool),
@@ -252,17 +294,15 @@ pub fn card(approval: &Approval) -> ApprovalCard {
                 .into(),
             confirm: "Allow a request you can't see all of?".into(),
         }),
+        always,
+        deny_words: answerable && deny_words,
         reason: text(&approval.reason),
         agent: text(&approval.agent),
-        open: approval.decision.is_none(),
+        open,
         outcome: approval
             .decision
             .map(|decision| outcome(decision).to_owned()),
-        note: if approval.terminal && approval.decision.is_none() {
-            Some(TERMINAL_NOTE.to_owned())
-        } else {
-            answerable_note(approval.answerable.as_ref())
-        },
+        note,
     }
 }
 

@@ -1,6 +1,6 @@
 import { CircleCheck, CircleMinus, CircleX, Info } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import type { ApprovalCard as Card } from "../kit/approval";
+import { type ReactNode, useEffect, useState } from "react";
+import type { AlwaysWords, ApprovalCard as Card } from "../kit/approval";
 import type { Choice, Message } from "../kit/models";
 import { store } from "../model/store";
 import { useAnswerGuard } from "./answerGuard";
@@ -42,14 +42,21 @@ export function ApprovalCard({ card, message, buttons: shown }: { card: Card; me
   const primary = buttons.find((b) => b.role !== "cancel");
   /** What was pressed on a card that can't show all of its call: it goes once the owner says so again. */
   const [asked, setAsked] = useState<Choice>();
-  /** The plan's Reject, while the owner may say what to change; the words go when its card does. */
+  /** Always allow as shown when pressed: dropped if the card's offer changes. */
+  const [confirmAlways, setConfirmAlways] = useState<AlwaysWords>();
+  /** Deny (or a plan's Reject) while the owner may say why; the words go when its card does. */
   const [rejecting, setRejecting] = useState<Choice>();
+  useEffect(() => {
+    setAsked(undefined);
+    setConfirmAlways(undefined);
+    setRejecting(undefined);
+  }, [message.buttons, card.always?.data, card.always?.says, card.partial?.note, answerable]);
   const press = (button: Choice, words?: string) => {
     if (store.press(button, message, undefined, undefined, words?.trim() || undefined)) setPressed(button.data);
   };
   const choose = (button: Choice) => {
     if (card.partial && button.role !== "cancel") setAsked(button);
-    else if (card.plan !== null && button.role === "cancel") setRejecting(button);
+    else if (card.deny_words && button.role === "cancel") setRejecting(button);
     else press(button);
   };
   return (
@@ -76,7 +83,15 @@ export function ApprovalCard({ card, message, buttons: shown }: { card: Card; me
           )}
           <ApprovalCall call={card} under={card.title} />
           {card.open && <PartialNote call={card} />}
-          {answerable && rejecting && <RejectPlan busy={pressed !== null} onReject={(words) => press(rejecting, words)} onBack={() => setRejecting(undefined)} />}
+          {answerable && rejecting && (
+            <RejectPlan
+              choice={rejecting}
+              plan={card.plan !== null}
+              busy={pressed !== null}
+              onReject={(words) => press(rejecting, words)}
+              onBack={() => setRejecting(undefined)}
+            />
+          )}
           {answerable && !rejecting && buttons.length > 0 && (
             <div ref={answers} className="chat-card__actions">
               {buttons.map((button) => (
@@ -91,6 +106,17 @@ export function ApprovalCard({ card, message, buttons: shown }: { card: Card; me
                   {button.text}
                 </Button>
               ))}
+              {card.always && (
+                <Button
+                  variant="ghost"
+                  disabled={pressed !== null}
+                  busy={pressed === card.always.data}
+                  held={held}
+                  onClick={() => setConfirmAlways(card.always!)}
+                >
+                  {card.always.label}
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -98,16 +124,41 @@ export function ApprovalCard({ card, message, buttons: shown }: { card: Card; me
       {card.note && <AnswerableNote note={card.note} />}
       {asked && answerable && card.partial && (
         <ConfirmDialog
-          confirmation={{ title: card.partial.confirm, message: card.partial.note, confirm: asked.text, request: message.id, onConfirm: () => press(asked) }}
+          confirmation={{
+            title: card.partial.confirm,
+            message: card.partial.note,
+            confirm: asked.text,
+            request: `${message.id}:${asked.data}`,
+            onConfirm: () => {
+              if (buttons.some((b) => b.data === asked.data)) press(asked);
+            },
+          }}
           onClose={() => setAsked(undefined)}
+        />
+      )}
+      {confirmAlways && answerable && card.always?.data === confirmAlways.data && card.always.says === confirmAlways.says && (
+        <ConfirmDialog
+          confirmation={{
+            title: confirmAlways.confirm,
+            items: card.partial ? [card.partial.note] : undefined,
+            message: confirmAlways.says,
+            confirm: confirmAlways.label,
+            request: `${message.id}:${confirmAlways.data}`,
+            onConfirm: () => {
+              if (card.always?.data === confirmAlways.data && card.always.says === confirmAlways.says) {
+                press({ text: confirmAlways.label, data: confirmAlways.data });
+              }
+            },
+          }}
+          onClose={() => setConfirmAlways(undefined)}
         />
       )}
     </section>
   );
 }
 
-/** What the owner would have changed in a plan: optional, and with Reject alone. */
-function RejectPlan({ busy, onReject, onBack }: { busy: boolean; onReject: (words: string) => void; onBack: () => void }) {
+/** What the owner writes with a plan's Reject or an approval's Deny: optional, and with that button alone. */
+function RejectPlan({ choice, plan, busy, onReject, onBack }: { choice: Choice; plan: boolean; busy: boolean; onReject: (words: string) => void; onBack: () => void }) {
   const [words, setWords] = useState("");
   return (
     <form
@@ -118,12 +169,12 @@ function RejectPlan({ busy, onReject, onBack }: { busy: boolean; onReject: (word
       }}
     >
       <label className="field">
-        <span className="field__label">What should change? Optional.</span>
+        <span className="field__label">{plan ? "What should change? Optional." : "Why? Optional."}</span>
         <textarea rows={3} maxLength={MAX_WORDS} value={words} onChange={(e) => setWords(e.target.value)} autoFocus disabled={busy} />
       </label>
       <div className="chat-card__actions">
         <Button type="submit" variant="primary" busy={busy} disabled={busy}>
-          Reject
+          {choice.text}
         </Button>
         <Button type="button" variant="secondary" disabled={busy} onClick={onBack}>
           Back

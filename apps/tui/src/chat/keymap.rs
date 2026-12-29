@@ -94,6 +94,8 @@ pub(crate) enum ChatAction {
     MoveUp,
     /// Move the selected chat down one slot among its siblings.
     MoveDown,
+    /// Always allow the approval card on screen, after reading its rules.
+    AlwaysAllow,
 }
 
 use ChatAction::*;
@@ -250,6 +252,12 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
         "Move the chat down in its list",
         &["Shift+Down", "Alt+j"],
     ),
+    (
+        "alwaysAllow",
+        AlwaysAllow,
+        "Always allow the approval on screen",
+        &["Alt+a"],
+    ),
 ];
 
 /// A key as pressed: a typed letter's case is its Shift.
@@ -287,6 +295,27 @@ impl Key {
     fn chord(&self) -> bool {
         self.modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    }
+
+    /// As pressed (`Alt+a` stays small `a`, distinct from `Alt+A`).
+    pub(crate) fn exact_label(&self) -> String {
+        let mut out = String::new();
+        for (modifier, name) in [
+            (KeyModifiers::CONTROL, "Ctrl+"),
+            (KeyModifiers::ALT, "Alt+"),
+            (KeyModifiers::SHIFT, "Shift+"),
+        ] {
+            if self.modifiers.contains(modifier) {
+                out.push_str(name);
+            }
+        }
+        let key = match self.code {
+            KeyCode::Char(' ') => "Space".to_owned(),
+            KeyCode::Char(c) => c.to_string(),
+            _ => return self.label(),
+        };
+        out.push_str(&key);
+        out
     }
 
     /// As help shows it: `Ctrl+K`, `Alt+↓`, `R`, `Shift+Enter`.
@@ -505,7 +534,7 @@ impl ChatKeys {
             bindings.push((*chat, keys));
         }
         // Their defaults give way to a key the owner gave another action.
-        for gives in [Connect, AllChats] {
+        for gives in [Connect, AllChats, AlwaysAllow] {
             if overrides.contains_key(id(gives)) {
                 continue;
             }
@@ -658,7 +687,17 @@ impl ChatKeys {
         self.bindings
             .iter()
             .find(|(bound, _)| *bound == action)
-            .map(|(_, keys)| keys.iter().map(Key::label).collect())
+            .map(|(_, keys)| {
+                keys.iter()
+                    .map(|key| {
+                        if action == AlwaysAllow {
+                            key.exact_label()
+                        } else {
+                            key.label()
+                        }
+                    })
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -1056,5 +1095,13 @@ mod tests {
         assert!(ChatKeys::new(&overrides(&[("nope", &["o"])])).is_err());
         assert!(ChatKeys::new(&overrides(&[("tasks", &["4"])])).is_err());
         assert!(ChatKeys::new(&overrides(&[("listPages", &["o"])])).is_err());
+    }
+
+    #[test]
+    fn always_allow_shows_small_a_and_gives_way_to_existing_owner_binding() {
+        let keys = ChatKeys::default();
+        assert_eq!(keys.label(AlwaysAllow).as_deref(), Some("Alt+a"));
+        let taken = ChatKeys::new(&overrides(&[("findInChat", &["Alt+a"])])).unwrap();
+        assert_eq!(taken.label(AlwaysAllow), None);
     }
 }

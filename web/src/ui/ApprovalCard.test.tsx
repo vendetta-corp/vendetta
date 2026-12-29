@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
 import { cardOf, terminalApproval } from "../kit/approval";
 import type { Message, Topic } from "../kit/models";
 import { ApprovalCard } from "./ApprovalCard";
@@ -32,4 +32,37 @@ test("a chat whose agent waits says where to answer from its open cards", () => 
   expect(says(card({ decision: "allowed" }), card({ terminal: true, decision: "closed" }))).toBe("untold");
   expect(says(card({ terminal: true }))).toBe("told");
   expect(says(card({}))).toBeUndefined();
+});
+
+test("Always allow confirmation drops when the card's rule or answerability changes and never auto-reopens", () => {
+  vi.useFakeTimers();
+  try {
+    const buttons = [[{ text: "Allow once", data: "a:1:allow" }, { text: "Deny", data: "a:1:deny", role: "cancel" as const }]];
+    const approval = { tool: "Bash", code: "cargo test" };
+    const first = { says: "Bash(cargo test) in this project", data: "a:1:always" };
+    const second = { says: "Bash(*) everywhere", data: "a:2:always" };
+    const message = { id: "m1", topic: "t1", buttons, approval, always: first } as unknown as Message;
+    const { rerender } = render(<ApprovalCard card={cardOf(approval, first, false)!} message={message} buttons />);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Always allow" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(first.says);
+
+    // Rule changes on the same message id: dialog closes rather than confirming the new rule.
+    const changed = { ...message, always: second } as unknown as Message;
+    rerender(<ApprovalCard card={cardOf(approval, second, false)!} message={changed} buttons />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Open again, then card briefly loses buttons and regains them: never auto-reopens.
+    fireEvent.click(screen.getByRole("button", { name: "Always allow" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(second.says);
+    rerender(<ApprovalCard card={cardOf(approval, second, false)!} message={changed} buttons={false} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    rerender(<ApprovalCard card={cardOf(approval, second, false)!} message={changed} buttons />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

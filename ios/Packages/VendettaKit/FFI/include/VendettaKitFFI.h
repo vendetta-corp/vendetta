@@ -1609,7 +1609,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_answerable_note(RustBuffer answerable, Ru
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_APPROVAL_CARD
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_APPROVAL_CARD
-RustBuffer uniffi_vendetta_kit_fn_func_approval_card(RustBuffer approval, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_approval_card(RustBuffer approval, RustBuffer always, int8_t deny_words, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_BLOB_ASPECT_RATIO

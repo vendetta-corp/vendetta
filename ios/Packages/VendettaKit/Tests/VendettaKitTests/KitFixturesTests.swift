@@ -52,7 +52,11 @@ final class KitFixturesTests: XCTestCase {
         XCTAssertFalse(cards.isEmpty)
         for item in cards {
             let wire = try JSONDecoder().decode(WireApproval.self, from: Data(item["approval"].serialized().utf8))
-            let card = try XCTUnwrap(Approvals.card(wire))
+            let always = item["always"] != .null
+                ? try JSONDecoder().decode(WireAlwaysAllow.self, from: Data(item["always"].serialized().utf8))
+                : nil
+            let denyWords = item["deny_words"].bool ?? false
+            let card = try XCTUnwrap(Approvals.card(wire, always: always, denyWords: denyWords))
             let expected = item["card"]
             let name = expected["tool"].string ?? ""
             XCTAssertEqual("\(card.kind)", expected["kind"].string, name)
@@ -68,6 +72,11 @@ final class KitFixturesTests: XCTestCase {
             XCTAssertEqual(card.argsFolded, expected["args_folded"].string, name)
             XCTAssertEqual(card.partial?.note, expected["partial"]["note"].string, name)
             XCTAssertEqual(card.partial?.confirm, expected["partial"]["confirm"].string, name)
+            XCTAssertEqual(card.always?.label, expected["always"]["label"].string, name)
+            XCTAssertEqual(card.always?.says, expected["always"]["says"].string, name)
+            XCTAssertEqual(card.always?.data, expected["always"]["data"].string, name)
+            XCTAssertEqual(card.always?.confirm, expected["always"]["confirm"].string, name)
+            XCTAssertEqual(card.denyWords, expected["deny_words"].bool, name)
             XCTAssertEqual(card.reason, expected["reason"].string, name)
             XCTAssertEqual(card.agent, expected["agent"].string, name)
             XCTAssertEqual(card.open, expected["open"].bool, name)

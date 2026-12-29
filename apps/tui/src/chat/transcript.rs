@@ -78,6 +78,8 @@ pub(crate) struct TranscriptView {
     /// Multi-select options pressed here, by message, while the message is
     /// as it was then (`card_print`).
     pub toggled: HashMap<String, (u64, HashSet<String>)>,
+    /// The key shown beside Always allow on an approval card.
+    pub always_key: Option<String>,
 }
 
 /// What a card was drawn from: a press here counts only until it changes.
@@ -530,7 +532,13 @@ impl Drawing<'_> {
                     self.view.shared,
                     true,
                 );
-            let (lines, hit) = cards::approval_card(message, open, buttons, self.width);
+            let (lines, hit) = cards::approval_card(
+                message,
+                open,
+                buttons,
+                self.view.always_key.as_deref(),
+                self.width,
+            );
             self.lines.extend(lines);
             self.card(hit, start);
             return false;

@@ -68,9 +68,16 @@ pub fn tool_kind(name: &str) -> String {
 
 /// A permission dialog's card as JSON, from its wire JSON; none when it is not one.
 #[wasm_bindgen(js_name = approvalCard)]
-pub fn approval_card(approval: &str) -> Option<String> {
+pub fn approval_card(approval: &str, always: Option<String>, deny_words: bool) -> Option<String> {
     let approval = serde_json::from_str(approval).ok()?;
-    serde_json::to_string(&crate::approval::card(&approval)).ok()
+    let always: Option<vendetta_app_wire::AlwaysAllow> =
+        always.as_deref().and_then(|s| serde_json::from_str(s).ok());
+    serde_json::to_string(&crate::approval::card(
+        &approval,
+        always.as_ref(),
+        deny_words,
+    ))
+    .ok()
 }
 
 /// The indexes of the mentions the text names; `kinds`, `ids`, and `names` run in parallel.

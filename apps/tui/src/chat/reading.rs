@@ -142,7 +142,14 @@ impl ChatView {
                 };
                 self.reader = Some(match &found.approval {
                     // An approval's text only sums it up: all it asks.
-                    Some(asked) => Reader::call(who, vendetta_kit::approval::card(asked)),
+                    Some(asked) => Reader::call(
+                        who,
+                        vendetta_kit::approval::card(
+                            asked,
+                            found.always.as_ref(),
+                            found.deny_words,
+                        ),
+                    ),
                     None => Reader::new(who, found.text.trim().to_owned()),
                 });
                 self.mouse_to_terminal(true);
