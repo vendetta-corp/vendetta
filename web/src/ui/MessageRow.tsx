@@ -18,6 +18,7 @@ import * as chat from "../kit/chatState";
 import type { MessageLook } from "../kit/chatState";
 import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu } from "./common";
 import { type LinkHandler, linkified, Markdown, mentionLinked, mentionMarkdown, MoreButton, StyledText } from "./Markdown";
+import { usePacedText } from "./PacedMarkdown";
 import { AudioBubble, AudioFile, DocumentBubble, ImageGrid, UploadProgress } from "./Media";
 import { MarkedReply } from "./MarkedReply";
 import { PageMarksReply } from "./PageMarksReply";
@@ -323,6 +324,8 @@ export function RoutineRunRow({ run, open, onToggle, children }: { run: { title:
 /** A shown response's ordered pieces: markdown text, expandable tool lines, and in-place live-diff cards. */
 function MessageParts({
   parts,
+  pacedText,
+  streaming,
   topic,
   dimQuotes,
   editsLink,
@@ -332,6 +335,8 @@ function MessageParts({
   onLink,
 }: {
   parts: Part[];
+  pacedText?: string;
+  streaming?: boolean;
   topic?: string;
   dimQuotes?: boolean;
   editsLink?: string;
@@ -355,12 +360,13 @@ function MessageParts({
             return (
               <Markdown
                 key={`text-${i}`}
-                text={part.text}
+                text={pacedText !== undefined && i === parts.length - 1 ? pacedText : part.text}
                 dimQuotes={dimQuotes}
                 cut={cut}
                 collapsed={collapsed}
                 onToggle={onToggle}
                 onLink={onLink}
+                streaming={streaming && i === parts.length - 1}
               />
             );
           case "tool":
@@ -478,12 +484,16 @@ export function MessageContent({ message, look, collapsed, onToggle, gallery, on
   const short = look?.short;
   const pages = message.blobs.filter(isPage);
   const files = message.blobs.filter((b) => !isPage(b) && !isVisual(b));
+  const hasParts = message.kind === "text" && !!message.parts?.length;
+  const lastPart = hasParts ? message.parts![message.parts!.length - 1] : undefined;
+  const pacedSource = lastPart?.kind === "text" ? lastPart.text : message.text;
+  const paced = usePacedText(message, pacedSource);
   // Each agent or task an owner message names opens that chat or task.
   const linked = (t: string) => (message.mentions?.length ? mentionLinked(t, message.mentions, onLink) : linkified(t, onLink));
   const text = () => {
     switch (message.format) {
       case "markdown":
-        return <Markdown text={message.text} cut={look?.collapse} collapsed={collapsed} onToggle={onToggle} onLink={onLink} />;
+        return <Markdown text={paced.text} cut={look?.collapse} collapsed={collapsed} onToggle={onToggle} onLink={onLink} streaming={paced.streaming} />;
       case "progress":
         return <ProgressContent message={message} collapsed={collapsed} cut={look?.collapse} onToggle={onToggle} onLink={onLink} />;
       case "styled":
@@ -497,7 +507,6 @@ export function MessageContent({ message, look, collapsed, onToggle, gallery, on
         return <Long text={message.text} short={short} collapsed={collapsed} onToggle={onToggle}>{(t) => <p className="plain">{linked(t)}</p>}</Long>;
     }
   };
-  const hasParts = message.kind === "text" && !!message.parts?.length;
   const words = (
     <>
       {message.transcript && <VoiceTranscript text={message.transcript} short={short} collapsed={collapsed} onToggle={onToggle} />}
@@ -507,6 +516,8 @@ export function MessageContent({ message, look, collapsed, onToggle, gallery, on
         ) : (
           <MessageParts
             parts={message.parts!}
+            pacedText={lastPart?.kind === "text" ? paced.text : undefined}
+            streaming={paced.streaming}
             topic={message.topic}
             editsLink={message.editsLink}
             collapsed={collapsed}

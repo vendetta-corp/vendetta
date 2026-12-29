@@ -14,6 +14,9 @@ pub struct Written {
     pub text: String,
     /// It is whole, and this row.
     pub source: Option<String>,
+    /// UTF-8 bytes of `text` that arrived on a `reset` frame (opening mid-reply):
+    /// shown at once, never typed out.
+    pub settled: usize,
 }
 
 impl Chat {
@@ -59,6 +62,7 @@ impl Chat {
                 written.retain(|block| block.block != new.block);
                 continue;
             }
+            let is_new = held.is_none();
             let at = match held {
                 Some(at) => at,
                 None if new.at > 0 => continue,
@@ -78,6 +82,11 @@ impl Chat {
             }
             block.text.truncate(new.at as usize);
             block.text.push_str(&new.text);
+            if told.reset && is_new {
+                block.settled = block.text.len();
+            } else {
+                block.settled = block.settled.min(new.at as usize);
+            }
         }
         let is_changed = *written != before;
         if written.is_empty() {

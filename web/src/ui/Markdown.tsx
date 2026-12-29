@@ -339,6 +339,7 @@ export const Markdown = memo(function Markdown({
   collapsed,
   onToggle,
   onLink,
+  streaming,
 }: {
   text: string;
   dimQuotes?: boolean;
@@ -347,8 +348,10 @@ export const Markdown = memo(function Markdown({
   collapsed?: boolean;
   onToggle?: () => void;
   onLink?: LinkHandler;
+  /** Streaming prefixes change every frame: skip the shared parse cache so earlier messages aren't evicted. */
+  streaming?: boolean;
 }) {
-  const { blocks: all, ...cuts } = parsed(text);
+  const { blocks: all, ...cuts } = streaming ? rendered(text) : parsed(text);
   const range = onToggle && cut ? cuts[cut] : undefined;
   const collapsible = !!range?.collapsible;
   const tail = cut === "end";
