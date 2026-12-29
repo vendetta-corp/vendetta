@@ -260,9 +260,9 @@ take() {
     done
     [[ ! -s repair ]] || ./repair --try || { echo "the repair for going back does not run here"; exit 1; }
     programs/vendetta --version
-    programs/vendetta config check
+    [[ -z "$worker" ]] || programs/vendetta config check
     # Before anything changes, as the install would read it.
-    [[ -z "$worker" ]] || (. kit/install.sh; record_value "$config/install.toml" plugins >/dev/null) || exit 1
+    [[ -z "$worker" || ( -n "$coordinator" && ! -e "$config/install.toml" ) ]] || (. kit/install.sh; record_value "$config/install.toml" plugins >/dev/null) || exit 1
     echo "$run" >taken  # the state is the install's to write: until then the deploy before it can go back
 }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
@@ -328,7 +328,7 @@ install_here() {
     trap 'trap - EXIT; exit 143' TERM
     [[ -z "$with_log" ]] || keep_logs
     cd "$here/kit"
-    if [[ -n "$worker" ]]; then
+    if [[ -n "$worker" && ( -z "$coordinator" || -e "$config/install.toml" ) ]]; then
         source="$(record source)"
         VENDETTA_RELEASE_URL="file://$here" bash ./install.sh --release "main-${commit:0:9}"
         # GitHub has no such release: plugins are built from the checkout, which must be at the commit.
@@ -336,6 +336,10 @@ install_here() {
         [[ ! -e "$source/.git" ]] || checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
         (. ./install.sh; save_record "$config/install.toml" "$(record plugins)" "$source" "$commit")
         if [[ -n "$coordinator" ]]; then
+            for name in vendetta-app vendetta-ntfy vendetta-claude-proxy vendetta-git-proxy vendetta-tools vendetta-local-secrets vendetta-webhooks vendetta-web; do
+                [[ -e "$bin/$name" && -e "../programs/$name" ]] || continue
+                cp "../programs/$name" "$bin/.$name.new"; mv -f "$bin/.$name.new" "$bin/$name"; echo "installed $name"
+            done
             [[ -n "$mac" ]] || cp integrations/vendetta-coordinator.service "$units/"
             bring_up all
         else
@@ -346,7 +350,13 @@ install_here() {
             [[ -e "$bin/${name##*/}" ]] || continue
             cp "$name" "$bin/.${name##*/}.new"; mv -f "$bin/.${name##*/}.new" "$bin/${name##*/}"; echo "installed ${name##*/}"
         done
-        [[ -n "$mac" ]] || cp integrations/vendetta-coordinator.service "$units/"  # bring_up has it read
+        if [[ -z "$mac" ]]; then
+            cp integrations/vendetta-coordinator.service "$units/"  # bring_up has it read
+            if [[ -n "$worker" ]]; then
+                [[ ! -e integrations/vendetta-notify.service ]] || cp integrations/vendetta-notify.service "$units/"
+                [[ ! -e integrations/vendetta-schedule.service ]] || cp integrations/vendetta-schedule.service "$units/"
+            fi
+        fi
         bring_up all
     fi
     echo "$commit" >"$bin/.vendetta-commit.new"; mv -f "$bin/.vendetta-commit.new" "$bin/.vendetta-commit"  # before/ links the old one

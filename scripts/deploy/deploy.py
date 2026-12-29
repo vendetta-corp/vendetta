@@ -679,7 +679,11 @@ def deploy(args):
         if why:
             off[host.name] = f"the coordinator goes last: {why}"
         else:
-            _, failed = together([host], install)
+            _, one_failed = together([host], install)
+            failed |= one_failed
+    _, late_coord = together([host for host in parts[1] if host.worker and host in done and host.name not in failed],
+                             lambda host: host.sandboxes(commit, True, False))
+    failed |= late_coord
     held = [host.name for host in parts[1] if host not in done]
     if apart and held and any(host in done or host.before["commit"] == commit for host in computers):
         say("deploy", f"the computers on {commit[:9]} cannot call each other until {held[0]} is on it too: run this again, or go back with --back {commit[:9]}")

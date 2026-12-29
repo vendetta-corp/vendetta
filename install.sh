@@ -734,15 +734,25 @@ obtain_binaries() (
 )
 
 # Removes from BIN and the data folder what the groups of LIST not in CHOSEN put there; their
-# tables stay in the config. Says what it removed.
+# tables stay in the config. Says what it removed. On a computer that also runs a coordinator,
+# the coordinator's own programs stay even when install.toml does not list their groups.
 remove_unchosen() (
     set -euo pipefail
     local list="$1" bin="$2" chosen="$3" data="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta"
+    local config="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
+    local has_coord=""
+    [[ ! -f "$config/coordinator.toml" ]] || has_coord=1
     local name default label kind entry removed=()
     while read -r name default label; do
         [[ "$default" == always || ",$chosen," == *",$name,"* ]] && continue
         local gone=""
         while read -r kind entry _; do
+            if [[ -n "$has_coord" && "$kind" == bin ]]; then
+                case "$entry" in
+                    vendetta-app|vendetta-ntfy|vendetta-claude-proxy|vendetta-git-proxy|vendetta-tools|vendetta-local-secrets|vendetta-webhooks|vendetta-web)
+                        continue ;;
+                esac
+            fi
             case "$kind" in
                 bin) [[ -e "$bin/$entry" ]] && rm -f -- "$bin/$entry" && gone=1 ;;
                 data) [[ -e "$data/$entry" ]] && rm -rf -- "${data:?}/$entry" && gone=1 ;;

@@ -527,7 +527,7 @@ holding the job's lease ([Plugins](/running/plugins/#leases)). A leased plugin w
 `coordinator.toml` runs on the coordinator's own computer's worker whenever that worker is linked
 and wants it: another worker holding the job lets go at its next renewal (stopping its plugin
 first before releasing, so two never run at once), and takes it back only while the coordinator's
-worker is away. Otherwise the Master's worker (`master_worker`, else the first enrolled) gets each
+worker is away. A chat plugin's own state stays on the old computer when moved. Otherwise the Master's worker (`master_worker`, else the first enrolled) gets each
 job first; on the others the plugin reads `standby`. `vendetta coordinator workers --json` and
 `coordinator_status` show who holds what. A worker a [host](/running/hosts/) runs never holds one.
 
@@ -759,7 +759,10 @@ Workers then join with the `https://` URL.
 and `places` run in the coordinator's own process; every other `[plugins.NAME]`
 table runs on the worker of the coordinator's computer (`config.toml` wins over
 `coordinator.toml`, which wins over `shared.toml` and defaults, applied live
-without a restart):
+without a restart). To add a plugin program the coordinator's computer does not
+have yet (such as `vendetta-speech`), install it once — `vendetta plugin install speech`
+where `install.toml` is kept, or `install -m 755 ~/.local/share/vendetta/deploy/programs/vendetta-speech ~/.local/bin/`
+on a deployed coordinator — and every later deploy keeps it up to date:
 
 <!-- generated: config-tables coordinator.toml -->
 | Key or table | What it sets | Guide |

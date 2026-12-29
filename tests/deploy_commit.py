@@ -756,6 +756,23 @@ def main() -> None:
         assert stops.index(NOTIFY) < stops.index("vendetta-coordinator.service"), back_calls
         assert restarts.index("vendetta-coordinator.service") < restarts.index(NOTIFY), back_calls
         assert f'revision = "{OLD}"' in (edge / ".config/vendetta/install.toml").read_text()
+
+        # A coordinator that got its worker via `vendetta coordinator worker` has no install.toml:
+        # updates only the programs already in ~/.local/bin, never runs install.sh or creates install.toml.
+        (edge / ".config/vendetta/install.toml").unlink()
+        write(edge / ".local/bin/vendetta-web", f"# old web {OLD}\n")
+        before_bins = sorted(p.name for p in (edge / ".local/bin").iterdir() if not p.name.startswith("."))
+        write(top / "odd", json.dumps([{"id": name, "state": "linked", "revision": NEW} for name in names if name != "edge"]))
+        out = deploy(NEW, "--host", "edge")
+        assert "the coordinator and worker" in out and running(edge) == NEW, out
+        assert not (edge / ".config/vendetta/install.toml").exists(), "install.toml must not be created"
+        after_bins = sorted(p.name for p in (edge / ".local/bin").iterdir() if not p.name.startswith("."))
+        assert after_bins == before_bins, (before_bins, after_bins)
+        assert NEW in (edge / ".local/bin/vendetta-web").read_text()
+        deploy("--back", NEW, "--host", "edge")
+        (top / "odd").unlink()
+        assert running(edge) == OLD and OLD in (edge / ".local/bin/vendetta-web").read_text()
+        assert not (edge / ".config/vendetta/install.toml").exists()
     print("deploy_commit: ok")
 
 
