@@ -384,7 +384,9 @@ pub(super) fn call(
     for one in &gone {
         if let (Some(harness), Some(conversation)) = (&one.harness, &one.conversation) {
             let conversation = vendetta_protocol::logged_key(harness, conversation);
-            coordinator.homes.deleted(&conversation, id)?;
+            for left in coordinator.homes.gone(&conversation, id)? {
+                super::waiting_deletions::leave(coordinator, &left)?;
+            }
         }
     }
     super::waiting_deletions::copy_deleted(coordinator, id, &gone)?;

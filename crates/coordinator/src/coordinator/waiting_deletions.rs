@@ -455,6 +455,15 @@ pub(super) fn ask(coordinator: &Coordinator, asked: &DeleteAgent) -> Result<Dele
     })
 }
 
+/// What is left of a deleted chat at a computer it lived at before goes too, once that is linked:
+/// `agent` is its key there.
+pub(super) fn leave(coordinator: &Coordinator, agent: &str) -> Result<()> {
+    let (worker, ..) = named(agent)?;
+    let enrolled = || coordinator.registry.is_owner_worker(worker);
+    (coordinator.deletions).ask(agent, true, super::now_ms(), enrolled)?;
+    Ok(())
+}
+
 /// The version, and what each of the owner's workers is told of the deletions.
 pub(super) fn told(coordinator: &Coordinator) -> (u64, Vec<WaitingDeletion>) {
     let (version, mut told) = coordinator.deletions.shown();

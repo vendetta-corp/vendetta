@@ -104,9 +104,16 @@ fn beyond_keys<'a>(
         .then(|| "it changes more than its own agents'".to_owned())
 }
 
+/// `keys` mapped, each once: two may be of one agent, by where it was and where it is.
+fn once(keys: &[String], key: &dyn Fn(&str) -> String) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mapped = keys.iter().map(|value| key(value));
+    mapped.filter(|key| seen.insert(key.clone())).collect()
+}
+
 impl Shared for Order {
     fn mapped(&self, key: &dyn Fn(&str) -> String) -> Self {
-        self.iter().map(|value| key(value)).collect()
+        once(self, key)
     }
 
     fn merge(&mut self, other: Self) {
@@ -141,7 +148,7 @@ impl Shared for Pins {
     /// Agents are a worker's keys; project names are the same on every worker.
     fn mapped(&self, key: &dyn Fn(&str) -> String) -> Self {
         Self {
-            agents: self.agents.iter().map(|value| key(value)).collect(),
+            agents: once(&self.agents, key),
             projects: self.projects.clone(),
         }
     }
@@ -228,7 +235,7 @@ impl Shared for Teams {
             .iter()
             .map(|(manager, team)| {
                 let mut team = team.clone();
-                team.members = team.members.iter().map(|member| key(member)).collect();
+                team.members = once(&team.members, key);
                 team.joined = team
                     .joined
                     .iter()

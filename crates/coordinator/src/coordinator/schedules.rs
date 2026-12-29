@@ -66,6 +66,8 @@ pub struct Fleet {
     pub master: Option<String>,
     /// Each held lease's holder, by job.
     pub holders: HashMap<String, String>,
+    /// The worker each chat that ever moved is at, by its conversation; none while it moves.
+    pub homes: HashMap<String, Option<String>>,
 }
 
 /// One change as a worker sends it.
@@ -294,6 +296,18 @@ fn target_of(entry: &Entry, fleet: &Fleet) -> Option<(String, Option<String>)> {
     let schedule = &entry.record.schedule;
     let known = |id: &str| fleet.names.values().any(|known| known == id);
     let origin = || known(&entry.origin).then(|| entry.origin.clone());
+    // One that prompts a chat fires where that is.
+    if schedule.plugin.is_none()
+        && schedule.source.is_none()
+        && let Some(session) = entry.record.target()
+        && let Some(home) =
+            (fleet.homes).get(&vendetta_protocol::logged_key(&schedule.provider, session))
+    {
+        let place = schedule.placement.as_ref();
+        let place = place.and_then(|placement| placement.place.as_ref());
+        let there = place.map(|_| vendetta_protocol::rpc::projects::HOST.to_owned());
+        return home.clone().filter(|id| known(id)).map(|id| (id, there));
+    }
     let worker = if schedule.plugin.is_some() {
         entry
             .job
@@ -373,6 +387,7 @@ mod tests {
                 .iter()
                 .map(|(job, holder)| ((*job).to_owned(), (*holder).to_owned()))
                 .collect(),
+            homes: HashMap::new(),
         }
     }
 

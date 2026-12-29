@@ -494,6 +494,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "schedule_sync",
             "schedule_upsert",
             "set_declared",
+            "take_waiting",
             "team_update",
             "transcript_part",
         ],

@@ -13,6 +13,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+use vendetta_protocol::rpc::homes::ChatLaunch;
 
 pub(crate) mod flags;
 
@@ -418,6 +419,60 @@ fn rechosen(own: &[String], chosen: &[String], flags: ChoiceFlags) -> Vec<String
     let (_, mut kept) = flags.split(own);
     kept.splice(at..at, chosen.iter().cloned());
     kept
+}
+
+/// What a resume of `entry`, which ended here, starts its agent with, beside what this computer gives
+/// each: nothing for one that Vendetta did not start.
+pub fn of_ended(entry: &crate::agents::history::Entry) -> Result<ChatLaunch> {
+    let provider = vendetta_base::harnesses::id_of(&entry.provider)
+        .with_context(|| format!("Unknown provider: {}", entry.provider))?;
+    let configured = crate::agents::harnesses::policy(provider)?.arguments;
+    let flags = ChoiceFlags::of(provider)?;
+    let path = process_launch_path(&entry.server, entry.pid, &entry.process_start)?;
+    let Some(saved) = read_private_json::<SavedLaunch>(&path)? else {
+        return Ok(ChatLaunch {
+            choice: flags.split(&configured).0,
+            others: entry.session_profile_id.is_some(),
+        });
+    };
+    let (own, others) = flags.split(&saved.own(&configured, &flags, &[]));
+    // Its own choice, else the one this computer gives every launch, which another may not.
+    let choice = match own.is_empty() {
+        true => flags.split(&configured).0,
+        false => own,
+    };
+    Ok(ChatLaunch {
+        choice,
+        others: !others.is_empty() || saved.profile_marker().is_some(),
+    })
+}
+
+/// Has the conversation of `entry`, which moves here, go on with the model and effort of `launch`,
+/// and nothing else of it: whatever the other computer said, no other argument is taken.
+pub fn came_with(entry: &crate::agents::history::Entry, launch: &ChatLaunch) -> Result<()> {
+    let provider = vendetta_base::harnesses::id_of(&entry.provider)
+        .with_context(|| format!("Unknown provider: {}", entry.provider))?;
+    let (choice, _) = ChoiceFlags::of(provider)?.split(&launch.choice);
+    let program = crate::agents::harnesses::program(provider, Path::new(&entry.cwd))?;
+    let saved = SavedLaunch {
+        provider: entry.provider.clone(),
+        cwd: entry.cwd.clone(),
+        command: program.into_iter().chain(choice.clone()).collect(),
+        own: Some(choice),
+        session: Some(entry.session_id.clone()),
+        resumed: None,
+        launched_by: None,
+        scheduled_by: None,
+        logins: Vec::new(),
+        login: None,
+    };
+    for path in [
+        process_launch_path(&entry.server, entry.pid, &entry.process_start)?,
+        conversation_launch_path(&entry.provider, &entry.session_id)?,
+    ] {
+        save_launch_value(&path, &saved)?;
+    }
+    Ok(())
 }
 
 /// Records what launched what `receipt` started.

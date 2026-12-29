@@ -46,6 +46,7 @@ use vendetta_protocol::rpc::coordinator::{
     FleetCall, ListWorkersReply, PluginInstallConfirm, PluginInstallRetry, PluginInstalls,
     WorkerSetIcon,
 };
+use vendetta_protocol::rpc::homes::redirect;
 
 /// How long a new connection has to say its first line.
 const FIRST_LINE: Duration = Duration::from_secs(10);
@@ -214,6 +215,7 @@ impl Coordinator {
                 .filter(|grant| !grant.holder.is_empty())
                 .map(|grant| (grant.job, grant.holder))
                 .collect(),
+            homes: self.homes.fires(),
         }
     }
 }
@@ -380,6 +382,8 @@ pub fn serve() -> Result<()> {
                     .run(|keys| super::plugins::delete_chats(&coordinator, keys));
             })?;
     }
+    // What a move that ended just before it stopped still names by the old computer.
+    super::homes::follow(&coordinator)?;
     {
         let coordinator = coordinator.clone();
         vendetta_instance::Builder::new()
@@ -1071,7 +1075,7 @@ pub(super) fn worker_call(
     answer
 }
 
-fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> Result<Value> {
+fn call_of(coordinator: &Coordinator, id: &str, method: &str, mut params: Value) -> Result<Value> {
     let contained = super::policy::admit(coordinator, id, method)?;
     // An older one asks in words of its own: it hears of its update, and why.
     if method.starts_with("fleet_") {
@@ -1085,6 +1089,7 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
         return Ok(serde_json::to_value(picked)?);
     }
     if method == "fleet_delete_later" {
+        redirect(&mut params, |key| coordinator.homes.present(key));
         let asked = super::waiting_deletions::ask(coordinator, &serde_json::from_value(params)?)?;
         return Ok(serde_json::to_value(asked)?);
     }
@@ -1092,6 +1097,7 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
         return super::homes::call(coordinator, id, method, params);
     }
     if method == "fleet_take_back_deletion" {
+        redirect(&mut params, |key| coordinator.homes.present(key));
         return super::waiting_deletions::take_back(coordinator, params);
     }
     if method == "fleet_chats_deleted" {
@@ -1120,9 +1126,11 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
             (coordinator.joined).wait(coordinator, listing, most, |of| {
                 of != id && (!theirs || coordinator.registry.is_owner_worker(of))
             });
-            return Ok((coordinator.joined).others(coordinator, id, listing, asked));
+            let others = (coordinator.joined).others(coordinator, id, listing, asked);
+            return Ok(arranged(coordinator, others));
         }
-        return (coordinator.router).handle(id, !contained, method, params);
+        let others = (coordinator.router).handle(id, !contained, method, params)?;
+        return Ok(arranged(coordinator, others));
     }
     if method.starts_with("shared_") {
         let name = hello_name(coordinator, id);
@@ -1130,7 +1138,10 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
             return (coordinator.shared).serve_made(id, &name, method, &params);
         }
         let made = coordinator.registry.all_provisioned();
-        return (coordinator.shared).serve(id, &name, Some(&made), method, &params);
+        let answer = (coordinator.shared).serve(id, &name, Some(&made), method, &params)?;
+        // It may have named a chat by where it was.
+        super::homes::follow_shared(coordinator)?;
+        return Ok(answer);
     }
     if method.starts_with("projects_") {
         // The projects a schedule runs in, which keep their records.
@@ -1248,6 +1259,18 @@ fn said(record: &Value) -> usize {
         .sum()
 }
 
+/// The other workers' lists, in which a chat that moved is where it is now alone.
+fn arranged(coordinator: &Coordinator, mut others: Value) -> Value {
+    for worker in others["workers"].as_array_mut().into_iter().flatten() {
+        for list in ["agents", "entries"] {
+            if let Some(rows) = worker["result"].get_mut(list).and_then(Value::as_array_mut) {
+                coordinator.homes.arrange(rows);
+            }
+        }
+    }
+    others
+}
+
 /// Worker `id`'s `fleet_call`: one whole call on the worker it names. A
 /// `contained` one tells a manager of its agents a team update, and no more.
 fn whole_call(
@@ -1257,7 +1280,7 @@ fn whole_call(
     params: Value,
 ) -> Result<Value> {
     let router = &coordinator.router;
-    let call: FleetCall = match serde_json::from_value(params) {
+    let mut call: FleetCall = match serde_json::from_value(params) {
         // What it may say is told by what it may do, before how it says it.
         Err(_) if contained => FleetCall::default(),
         call => call?,
@@ -1266,6 +1289,12 @@ fn whole_call(
         let host = hello_name(coordinator, id);
         return router.team_update(&coordinator.shared, id, &host, call);
     }
+    // By a key it had before, a chat that moved is reached where it is now.
+    let present = |key: &str| coordinator.homes.present(key);
+    if let Some(now) = call.key.as_deref().and_then(present) {
+        call.key = Some(now);
+    }
+    redirect(&mut call.params, present);
     let master = coordinator.master.resolve(&coordinator.registry);
     let to = router.named(&call, master.as_ref().map(|master| master.id.as_str()))?;
     if call.method == "list_history" && coordinator.registry.name(&to).is_none() {
@@ -1275,7 +1304,13 @@ fn whole_call(
         let deletes = (call.method == "delete_agent")
             .then(|| call.key.clone())
             .flatten();
-        let answer = router.call(id, true, &to, call)?;
+        let lists = call.method == "list_history";
+        let mut answer = router.call(id, true, &to, call)?;
+        if let Some(rows) = answer.get_mut("entries").filter(|_| lists)
+            && let Some(rows) = rows.as_array_mut()
+        {
+            coordinator.homes.arrange(rows);
+        }
         if let Some(key) = deletes.filter(|_| answer["deleted"] == true) {
             coordinator.joined.deleted(&to, &key);
             coordinator

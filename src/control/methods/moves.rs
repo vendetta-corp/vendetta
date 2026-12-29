@@ -9,7 +9,7 @@ use vendetta_protocol::{
     conversation_identity,
     rpc::homes::{
         AgentMoved, ChatFile, ChatHome, ChatStands, ChatStood, HomeAsked, HomeMove, HomeStands,
-        MoveAgent,
+        MoveAgent, TakeWaiting, WaitingTaken,
     },
     worker_identity,
 };
@@ -80,6 +80,8 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
     );
     let ChatStands { agent } = serde_json::from_value(arguments)?;
     let files = vendetta_agents::agents::message_log::files_now(&agent)?;
+    let last = last_run(&agent);
+    let launch = last.map(|run| vendetta_agents::agents::launch::of_ended(&run));
     let files = files.into_iter().map(|file| ChatFile {
         name: file.name,
         size: file.size,
@@ -88,8 +90,29 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
     Ok(serde_json::to_value(ChatStood {
         // Asked last: one that started meanwhile runs.
         files: files.collect(),
+        launch: launch.transpose().unwrap_or_else(|error| {
+            eprintln!("What a chat that moves was started with can't be told: {error:#}");
+            None
+        }),
         runs: control.live_agent(&agent)?.is_some(),
     })?)
+}
+
+/// The run of the conversation that this computer recorded last.
+pub(crate) fn last_run(key: &str) -> Option<history::Entry> {
+    let runs = history::recorded(key).into_iter();
+    runs.max_by_key(|run| run.updated_ms)
+}
+
+/// Saves a message that waited where the chat was before, as that computer hands it on.
+pub(super) fn take_waiting(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    ensure!(
+        control.is_coordinator_link() && control.is_linked_owner(),
+        "take_waiting is the coordinator's link's"
+    );
+    let asked: TakeWaiting = serde_json::from_value(arguments)?;
+    conversation::inbox::take_waiting(&asked)?;
+    Ok(serde_json::to_value(WaitingTaken { saved: true })?)
 }
 
 /// Refuses whoever may not delete the chat; whether its manager asks.

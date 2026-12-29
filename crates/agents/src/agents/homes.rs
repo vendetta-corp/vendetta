@@ -19,14 +19,18 @@ use super::{
     },
 };
 use anyhow::{Result, bail, ensure};
+use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use vendetta_base::enrollment::worker_id;
-use vendetta_protocol::rpc::homes::{CHAT_MOVED, ChatHome, HomeState};
+use vendetta_protocol::{
+    rpc::homes::{CHAT_MOVED, ChatHome, HomeState, note_early},
+    worker_identity, worker_key,
+};
 
 const WORD: Duration = Duration::from_secs(60);
 
@@ -143,7 +147,8 @@ pub fn coming() -> Vec<ChatHome> {
 /// chat that moved, nor goes back a term, unless its own file was lost or is an older one.
 fn keep(homes: &mut Vec<ChatHome>, before: &[ChatHome], own: &str) {
     let mut kept = 0;
-    for home in before.iter().filter(|home| home.is_not_at(own)) {
+    let left = |home: &&ChatHome| home.is_not_at(own) && !home.deleted;
+    for home in before.iter().filter(left) {
         let at = (homes.iter()).position(|told| told.conversation == home.conversation);
         match at {
             Some(at) if homes[at].term >= home.term => continue,
@@ -168,6 +173,46 @@ pub fn elsewhere(key: &str) -> Option<ChatHome> {
     homes
         .find(|home| home.conversation == key && home.is_not_at(&own))
         .cloned()
+}
+
+/// What `key`, as this worker names agents, is of the computer that has its conversation now, as far
+/// as this one was told; none where it names that one.
+pub fn present(key: &str) -> Option<String> {
+    let own = worker_id()?;
+    let homes = known().ok()?;
+    let conversation = worker_identity(key).map_or(key, |(_, conversation)| conversation);
+    let home = homes
+        .iter()
+        .find(|home| home.conversation == conversation)?;
+    let now = match worker_identity(key) {
+        Some(_) => home.present(key)?,
+        None => home.present(&worker_key(&own, key)?)?,
+    };
+    let here = worker_identity(&now).filter(|(worker, _)| *worker == own);
+    Some(here.map_or_else(|| now.clone(), |(_, key)| key.to_owned()))
+}
+
+/// Leaves a chat that another computer has out of this worker's own list, unless each was `named`, and
+/// names those here by the keys they had elsewhere too.
+pub fn arrange(entries: &mut Vec<Value>, named: bool) {
+    let (Some(own), Ok(homes)) = (worker_id(), known()) else {
+        return;
+    };
+    let homes: HashMap<&str, &ChatHome> = homes
+        .iter()
+        .map(|home| (home.conversation.as_str(), home))
+        .collect();
+    entries.retain_mut(|entry| {
+        let key = entry["conversation_key"].as_str().unwrap_or_default();
+        let Some(home) = homes.get(key) else {
+            return true;
+        };
+        if home.place() != own {
+            return named;
+        }
+        note_early(entry, home.earlier());
+        true
+    });
 }
 
 /// Whether this worker can't tell of any chat where it lives, until the coordinator says it.
@@ -338,6 +383,7 @@ mod tests {
 
     fn home(session: &str, home: &str, state: HomeState, past: &[&str]) -> ChatHome {
         ChatHome {
+            deleted: false,
             conversation: key(session),
             home: home.into(),
             term: 2,

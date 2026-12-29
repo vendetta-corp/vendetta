@@ -1135,12 +1135,21 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
                 listing["incomplete"] = json!(true);
             }
             for entry in answer["entries"].as_array().cloned().unwrap_or_default() {
-                if keys
-                    .iter()
-                    .any(|key| entry["conversation_key"] == key.as_str())
+                let early = |key: &String| {
+                    let mut early = entry["early_keys"].as_array().into_iter().flatten();
+                    early.any(|early| early == key.as_str())
+                };
+                if !(keys.iter()).any(|key| entry["conversation_key"] == key.as_str() || early(key))
                 {
-                    added.push(adopt(control, &id, &name, entry, true));
+                    continue;
                 }
+                // A chat that moved is of the computer that has it now.
+                let of = worker_identity(text(&entry, "conversation_key"));
+                let (id, name) = match of.filter(|(of, _)| *of != id) {
+                    Some((of, _)) => (of.to_owned(), names.get(of).cloned().unwrap_or_default()),
+                    None => (id.clone(), name.clone()),
+                };
+                added.push(adopt(control, &id, &name, entry, true));
             }
         }
     }
