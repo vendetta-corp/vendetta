@@ -107,6 +107,7 @@ pub(super) struct Signal {
     pub(super) compacting_ms: Option<i64>,
     /// The harness's id of the turn its record belongs to.
     pub(super) turn: Option<String>,
+    pub(super) headless: bool,
 }
 
 /// The detail of an agent whose usage limit resets at `resets_ms`, in this
@@ -425,6 +426,11 @@ pub(super) fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Disc
     let by_pid: HashMap<_, _> = panes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
     let mut unplaced = Vec::new();
     for mut found in discovered {
+        // Whatever its worker ran in is no place of its own.
+        if found.agent.headless {
+            unplaced.push(found);
+            continue;
+        }
         let Some(&index) = found.ancestry.iter().find_map(|pid| by_pid.get(pid)) else {
             if found.terminal && !found.multiplexed {
                 unplaced.push(found);
@@ -773,6 +779,7 @@ impl Monitor {
                 signal.compacting_ms = hook.compacting_ms;
                 signal.turn = hook.turn.clone().filter(|id| turns::token(id));
                 signal.approval_ms = hook.approval_ms;
+                signal.headless = hook.headless;
                 signal.auth_failed = hook.auth_failed;
                 signal.background = hook.background_since_ms.map(|since_ms| {
                     vendetta_protocol::agent::BackgroundWork {
@@ -836,6 +843,11 @@ impl Monitor {
                 .and_then(|path| path.to_str().map(String::from))
                 .unwrap_or_default();
             let terminal = has_terminal;
+            // Listed, and stopped, also with its record gone.
+            let headless = signal.headless
+                || harness.capabilities.headless
+                    && !terminal
+                    && vendetta_harness::native::is_kept(pid);
             let multiplexed = ancestry
                 .iter()
                 // Linux names tmux's server `tmux: server`; macOS keeps `tmux`.
@@ -853,7 +865,7 @@ impl Monitor {
             // it by its id where none is (Claude holds none open).
             let conversation_title = (harness.capabilities.conversation_titles
                 && !session_id.is_empty()
-                && (!multiplexed || harness.declaration.pane_title.generic.is_some()))
+                && (headless || !multiplexed || harness.declaration.pane_title.generic.is_some()))
             .then(|| {
                 titled.insert((harness.id().to_string(), session_id.clone()));
                 let prefixed = harness.declaration.open_transcript_prefix.is_some();
@@ -894,6 +906,7 @@ impl Monitor {
                     permission_mode: signal.permission_mode,
                     choice_ms: signal.choice_ms,
                     compacting_ms: signal.compacting_ms,
+                    headless,
                 },
                 ancestry,
                 terminal,

@@ -115,6 +115,11 @@ pub trait Terminal: Send + Sync {
     /// The current terminal lifetime; placed agents carry it as their server.
     fn server_key(&self) -> Result<String>;
 
+    /// Whether launches here get no terminal ([`super::headless::Headless`]).
+    fn headless(&self) -> bool {
+        false
+    }
+
     /// Every pane, without agents placed into them yet.
     fn panes(&self) -> Result<Vec<Pane>>;
 
@@ -270,6 +275,9 @@ impl Terminal for Terminals {
     fn restore(&self, entry: &Entry) -> Result<LaunchReceipt> {
         // Back in the kind of terminal it ran in, wherever new launches go now.
         let kind = vendetta_terminal::server_kind(&entry.server).map(str::to_owned);
+        if kind.as_deref() == Some(super::headless::KIND) {
+            return crate::agents::launch::restore(&super::headless::Headless(self), entry);
+        }
         crate::agents::launch::restore(&self.preferring(kind), entry)
     }
 

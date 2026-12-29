@@ -463,11 +463,13 @@ class Client:
     def close(self):
         if self.process.poll() is None:
             subprocess.run([*self.tmux, 'detach-client', '-t', self.name], env=self.env, capture_output=True)
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
+            deadline = time.time() + 5
+            while self.process.poll() is None:
+                # macOS ends no process whose terminal still has output to read.
+                self.drain()
+                if time.time() > deadline:
+                    self.process.kill()
+                time.sleep(0.05)
         for fd in (self.master, self.slave):
             with contextlib.suppress(OSError):
                 os.close(fd)

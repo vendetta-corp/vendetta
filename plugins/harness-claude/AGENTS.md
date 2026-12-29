@@ -11,7 +11,7 @@ The owner's rules: change only when asked; add new ones here.
 
 ## Mod and helper
 
-- Use Claude's official native Mod API, never a replacement headless client. The helper is a
+- In a terminal use Claude's official native Mod API, never a replacement client. The helper is a
   verified direct child of the exact native root process.
 - Root rendering never overwrites active turns or tools; stale state never grants input or
   shutdown. Acknowledgments need native effects, not helper dispatch.
@@ -144,6 +144,15 @@ plan or other dialog, or close a panel.
   one sent back.
 - A `vendetta.toml` written by Write or Edit is checked (`check_project_file`, 3 s, failure
   silent); its error joins the result through PostToolUse context.
+
+## Without a terminal
+
+`src/bridge/keep/`: `vendetta-harness-claude keep` starts `claude -p`; the Mod stays out.
+
+- Claude holds both its pipes, so it outlives its keeper. Half a line written to it ends it.
+- Refuse what it can't do with a sentence; decline what Claude asks that nobody can answer.
+- Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
+- Never start a Claude on a conversation another one has.
 
 ## Validation
 
