@@ -512,19 +512,38 @@ impl Server {
     /// Tells the owner something from the worker itself: an alert, as
     /// `vendetta alert` sounds, and a HUD notification.
     pub(crate) fn owner_alert(&self) -> vendetta_projects::projects::reconcile::Alerter {
-        let told = self.owner_told(false);
-        Arc::new(told)
+        let told = self.owner_told(false, None);
+        Arc::new(move |title: &str, text: &str| told(title, text, None))
+    }
+
+    /// Tells the owner something about a project, targeting that project in the apps.
+    pub(crate) fn owner_project_alert(&self) -> vendetta_projects::projects::reconcile::Alerter {
+        let told = self.owner_told(false, None);
+        Arc::new(move |project: &str, text: &str| {
+            let target = (!project.is_empty() && project != "Vendetta").then(|| {
+                vendetta_protocol::rpc::alerts::Target {
+                    kind: "project".into(),
+                    name: Some(project.to_owned()),
+                }
+            });
+            told("Vendetta", text, target);
+        })
     }
 
     /// [`Self::owner_alert`], posted in every chat platform's root chat too.
     pub(crate) fn owner_notice(&self) -> vendetta_secrets::Tell {
-        let told = self.owner_told(true);
-        Box::new(move |text: &str| told("Vendetta", text))
+        let told = self.owner_told(true, None);
+        Box::new(move |text: &str| told("Vendetta", text, None))
     }
 
-    fn owner_told(&self, posted: bool) -> impl Fn(&str, &str) + Send + Sync + use<> {
+    fn owner_told(
+        &self,
+        posted: bool,
+        default_target: Option<vendetta_protocol::rpc::alerts::Target>,
+    ) -> impl Fn(&str, &str, Option<vendetta_protocol::rpc::alerts::Target>) + Send + Sync + use<>
+    {
         let hub = self.hub.clone();
-        move |title: &str, text: &str| {
+        move |title: &str, text: &str, target: Option<vendetta_protocol::rpc::alerts::Target>| {
             let now = chrono::Utc::now().timestamp_millis();
             if let Ok(text) = crate::worker::alerts::text(text) {
                 let mut locked = hub.lock().unwrap();
@@ -536,6 +555,8 @@ impl Server {
                         kind: vendetta_protocol::rpc::alerts::OriginKind::Process,
                         name: "vendetta".into(),
                         conversation_key: None,
+                        computer: Some(vendetta_protocol_rt::programs::host_name()),
+                        target: target.or_else(|| default_target.clone()),
                     },
                     now,
                 );

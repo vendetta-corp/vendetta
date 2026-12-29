@@ -308,7 +308,10 @@ fn alert(text: &str) -> Result<()> {
     let client = vendetta_protocol_rt::Client::connect(&socket, "message-log")?;
     client.call_timeout(
         "alert",
-        serde_json::json!({ "text": text }),
+        serde_json::json!({
+            "text": text,
+            "target": { "kind": "resources" },
+        }),
         Duration::from_secs(10),
     )?;
     client.close();

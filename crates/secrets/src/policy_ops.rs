@@ -1,5 +1,6 @@
 //! Policy views, provider trust, owner config confirmation, and plugin config value reads.
 
+use crate::requests::Open;
 use crate::sight::{Asker, Context};
 use crate::{
     ADMIN_PLUGIN, COORDINATOR_PLUGIN, DECLARED_PATH, Hosted, Secrets, Who, actor_of, audit_item,
@@ -13,9 +14,10 @@ use std::{
 use vendetta_protocol::{
     now_ms,
     secrets::{
-        Actor, AuditAction, AuditEntry, Changed, ConfigReference, ConfirmSubject, ErrorCode,
-        GrantedBy, PluginReference, Policy, PolicyView, ProviderClaim, RevealArgs, SecretRef,
-        SecretValue,
+        Access, Actor, AuditAction, AuditEntry, Changed, ConfigReference, ConfirmSubject,
+        ConfirmTarget, ErrorCode, GrantedBy, PluginReference, Policy, PolicyView, ProviderClaim,
+        RevealArgs, Scope, SecretRef, SecretRequest, SecretValue, UNTIL_DECIDED_MS,
+        raised_request_id,
     },
 };
 
@@ -124,29 +126,110 @@ impl Secrets {
         Ok(self.policy_view()?.effective)
     }
 
-    /// Alerts the owner once for each new pending config.
+    /// Keeps the worker's own card for changed config secrets and alerts once
+    /// per new pending hash, persisted across restarts.
     pub(crate) fn check_pending(&self) {
-        let Ok(view) = self.policy_view() else {
+        let Ok(waiting) = self.confirm_waiting(ConfirmSubject::Secrets) else {
             return;
         };
-        let hash = view
-            .config_pending
-            .as_ref()
-            .map(|pending| pending.hash.clone());
+        let hash = waiting.as_ref().map(|(hash, _)| hash.clone());
         self.end_stale_confirmations(ConfirmSubject::Secrets, hash.as_deref());
         self.check_owner_agents();
-        let mut alerted = self.alerted.lock().unwrap();
-        if *alerted == hash {
-            return;
+        let policy_changed = {
+            let mut alerted = self.alerted.lock().unwrap();
+            let changed = *alerted != hash;
+            if changed {
+                alerted.clone_from(&hash);
+            }
+            changed
+        };
+        if policy_changed {
+            self.changed(&[Changed::Policy]);
         }
-        alerted.clone_from(&hash);
-        drop(alerted);
-        self.changed(&[Changed::Policy]);
-        if hash.is_some() {
-            self.alert(
-                "Vendetta secrets",
-                "The config's secrets changed; confirm with `vendetta secret confirm`",
-            );
+        let (was_alerted, was_denied) = self
+            .with_store(|store| {
+                let mut dirty = false;
+                if store.pending.denied.is_some()
+                    && store.pending.denied.as_deref() != hash.as_deref()
+                {
+                    store.pending.denied = None;
+                    dirty = true;
+                }
+                if hash.is_none() && store.pending.alerted.is_some() {
+                    store.pending.alerted = None;
+                    dirty = true;
+                }
+                let was_alerted = hash.is_some() && store.pending.alerted == hash;
+                let was_denied = hash.is_some() && store.pending.denied == hash;
+                if hash.is_some() && !was_alerted {
+                    store.pending.alerted.clone_from(&hash);
+                    dirty = true;
+                }
+                if dirty {
+                    let _ = store.save_pending();
+                }
+                Ok((was_alerted, was_denied))
+            })
+            .unwrap_or((false, false));
+        let Some((hash, changes)) = waiting else {
+            return;
+        };
+        if !was_denied {
+            let now = now_ms();
+            let subject = ConfirmSubject::Secrets;
+            let requester = Actor::Worker {
+                name: None,
+                also: Vec::new(),
+            };
+            let raised = self.requests.raise(Open::of(SecretRequest {
+                id: raised_request_id(&hash),
+                access: Access::Confirm,
+                at_ms: now,
+                expires_ms: UNTIL_DECIDED_MS,
+                requester: requester.clone(),
+                items: Vec::new(),
+                save: None,
+                ask: None,
+                confirm: Some(ConfirmTarget {
+                    subject,
+                    title: subject.title().to_owned(),
+                    hash,
+                    changes,
+                }),
+                reason: None,
+                command: None,
+                scopes: vec![Scope::Once],
+            }));
+            if raised {
+                let _ = self.with_store(|store| {
+                    let mut entry = Self::entry(AuditAction::Request, requester, "pending");
+                    entry.access = Some(Access::Confirm);
+                    self.audit(store, entry);
+                    Ok(())
+                });
+                self.changed(&[Changed::Requests, Changed::Audit]);
+            }
+        }
+        if !was_alerted {
+            let in_an_app = self.owner_agents().is_ok_and(|agents| agents.in_an_app());
+            if !in_an_app {
+                let tell = self.tell.lock().unwrap();
+                if let Some(tell) = tell.as_ref() {
+                    let worker = self
+                        .owner_agents()
+                        .map(|agents| agents.worker())
+                        .unwrap_or_else(|_| vendetta_protocol_rt::programs::host_name());
+                    tell(&format!(
+                        "{worker} asks you to confirm config's secrets: see it with `vendetta secret confirm` in a terminal, or in the Vendetta app"
+                    ));
+                } else {
+                    drop(tell);
+                    self.alert(
+                        "Vendetta secrets",
+                        "The config's secrets changed; confirm with `vendetta secret confirm`",
+                    );
+                }
+            }
         }
     }
 
@@ -253,6 +336,10 @@ impl Secrets {
                 providers,
             };
             store.save_confirmed()?;
+            if store.pending.alerted.is_some() || store.pending.denied.is_some() {
+                store.pending = store::PendingState::default();
+                let _ = store.save_pending();
+            }
             self.audit(store, Self::entry(AuditAction::Policy, actor, "ok"));
             Ok(())
         })?;

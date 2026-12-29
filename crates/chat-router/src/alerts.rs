@@ -34,24 +34,44 @@ pub(crate) enum State {
 
 pub use vendetta_protocol::rpc::alerts::{Origin, OriginKind};
 
-/// An origin's name as one line, empty as none.
-pub fn origin_name(origin: &Origin) -> Option<String> {
-    let name = origin.name.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!name.is_empty()).then_some(name)
+/// Clean one-line text, empty as none.
+fn clean_line(text: &str) -> Option<String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!line.is_empty()).then_some(line)
 }
 
-/// What a root-chat alert or timer carries: a plugin or process, named.
-pub fn shown_origin(origin: &Origin) -> Option<crate::app_wire::Origin> {
+/// An origin's name as one line, empty as none.
+pub fn origin_name(origin: &Origin) -> Option<String> {
+    clean_line(&origin.name)
+}
+
+/// What a root-chat alert or timer carries: a plugin or process, named, with
+/// its computer and tap target when known.
+pub fn shown_origin(origin: &Origin, worker_name: Option<&str>) -> Option<crate::app_wire::Origin> {
     let kind = match origin.kind {
         OriginKind::Plugin => crate::app_wire::OriginKind::Plugin,
         OriginKind::Process => crate::app_wire::OriginKind::Process,
         OriginKind::Agent => return None,
     };
+    let computer = origin
+        .computer
+        .as_deref()
+        .and_then(clean_line)
+        .or_else(|| worker_name.and_then(clean_line));
+    let target = origin.target.as_ref().and_then(|target| {
+        let kind = clean_line(&target.kind)?;
+        Some(crate::app_wire::NoticeTarget {
+            kind,
+            name: target.name.as_deref().and_then(clean_line),
+        })
+    });
     Some(crate::app_wire::Origin {
         kind,
         name: Some(origin_name(origin)?),
         topic: None,
         via: None,
+        computer,
+        target,
     })
 }
 
@@ -116,15 +136,30 @@ impl Router {
             })
             .collect();
         let mut over = Vec::new();
-        if !unlisted.is_empty() {
-            let fleet = self.call("list_workers", json!({})).ok();
-            let fleet = fleet.as_ref().and_then(|told| told["workers"].as_array());
+        let mut worker_names: HashMap<String, String> = HashMap::new();
+        let needs_workers = !unlisted.is_empty()
+            || listed
+                .iter()
+                .any(|alert| alert.worker.is_some() && alert.conversation_key.is_none());
+        if needs_workers
+            && let Ok(told) = self.call("list_workers", json!({}))
+            && let Some(fleet) = told["workers"].as_array()
+        {
+            for known in fleet {
+                if let (Some(id), Some(name)) = (known["id"].as_str(), known["name"].as_str()) {
+                    worker_names.insert(id.to_owned(), name.to_owned());
+                }
+            }
             for (id, state, worker) in unlisted {
-                if fleet.is_some_and(|fleet| fleet.iter().all(|known| known["id"] != *worker)) {
+                if !worker_names.contains_key(&worker) {
                     over.extend((state == State::Pending).then_some(id));
                 } else {
                     current.insert(id, (state, Some(worker)));
                 }
+            }
+        } else {
+            for (id, state, worker) in unlisted {
+                current.insert(id, (state, Some(worker)));
             }
         }
         self.alerts.seen = Some(current);
@@ -164,9 +199,18 @@ impl Router {
             });
             let destination = destination.as_ref();
             // An agent's alert is its chat's; only the root chat names its source.
+            let worker_name = alert
+                .worker
+                .as_deref()
+                .and_then(|id| worker_names.get(id).map(String::as_str));
             let origin = destination
                 .is_none()
-                .then(|| alert.origin.as_ref().and_then(shown_origin))
+                .then(|| {
+                    alert
+                        .origin
+                        .as_ref()
+                        .and_then(|origin| shown_origin(origin, worker_name))
+                })
                 .flatten();
             let origin = origin.as_ref();
             if !self.commit_or_skip() {
@@ -220,7 +264,7 @@ mod tests {
             origin: Option<Origin>,
         }
         let entry: Entry = serde_json::from_value(json!({ "origin": value })).unwrap();
-        entry.origin.as_ref().and_then(shown_origin)
+        entry.origin.as_ref().and_then(|o| shown_origin(o, None))
     }
 
     /// An origin this build cannot read is left out, never the whole listing.
@@ -233,6 +277,27 @@ mod tests {
                 name: Some("bambu-watch-p1p".into()),
                 topic: None,
                 via: None,
+                computer: None,
+                target: None,
+            })
+        );
+        assert_eq!(
+            origin(json!({
+                "kind": "process",
+                "name": "vendetta",
+                "computer": "mac",
+                "target": {"kind": "resources"}
+            })),
+            Some(crate::app_wire::Origin {
+                kind: crate::app_wire::OriginKind::Process,
+                name: Some("vendetta".into()),
+                topic: None,
+                via: None,
+                computer: Some("mac".into()),
+                target: Some(crate::app_wire::NoticeTarget {
+                    kind: "resources".into(),
+                    name: None,
+                }),
             })
         );
         assert_eq!(

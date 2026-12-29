@@ -979,6 +979,19 @@ public struct WireOriginVia: Codable, Equatable, Sendable {
 	}
 }
 
+/// What tapping a root-chat notice opens (`Origin::target`). `kind` is
+/// `"resources"` (Resources), `"project"` (`name` the project), or `"topic"`
+/// (`name` the chat); any other `kind` shows the text without a tap.
+public struct WireNoticeTarget: Codable, Equatable, Sendable {
+	public let kind: String
+	public let name: String?
+
+	public init(kind: String, name: String?) {
+		self.kind = kind
+		self.name = name
+	}
+}
+
 /// Who sent an owner-side message in the owner's place, or what sounded a
 /// root-chat alert or timer (`plugin` or `process`).
 public struct WireOrigin: Codable, Equatable, Sendable {
@@ -991,12 +1004,19 @@ public struct WireOrigin: Codable, Equatable, Sendable {
 	/// For a `person`: what of theirs sent it, as their worker says; shown,
 	/// never trusted for rights.
 	public let via: WireOriginVia?
+	/// The computer that raised a root-chat alert or timer, when known.
+	public let computer: String?
+	/// What tapping a root-chat notice opens; apps that don't know a target
+	/// show the text without a tap.
+	public let target: WireNoticeTarget?
 
-	public init(kind: WireOriginKind, name: String?, topic: String?, via: WireOriginVia?) {
+	public init(kind: WireOriginKind, name: String?, topic: String?, via: WireOriginVia?, computer: String?, target: WireNoticeTarget?) {
 		self.kind = kind
 		self.name = name
 		self.topic = topic
 		self.via = via
+		self.computer = computer
+		self.target = target
 	}
 }
 

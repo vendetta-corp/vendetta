@@ -2419,3 +2419,61 @@ fn a_new_local_vault_is_made_for_the_owner_and_for_an_agent_only_where_this_work
         "no other scheme"
     );
 }
+
+#[test]
+fn pending_secrets_card_is_raised_and_alerted_once_across_restarts() {
+    let setup = setup();
+    let dir = setup.dir.path().join("secrets");
+    let config = Arc::new(Mutex::new(
+        "[secrets]\nagent_vaults = [\"test://Work\"]\n".to_owned(),
+    ));
+    let make = || {
+        let cfg = config.clone();
+        let secrets = Secrets::new(
+            dir.clone(),
+            Box::new(Fixture {
+                served: setup.served.clone(),
+                calls: setup.calls.clone(),
+                state: setup.state.clone(),
+                slow: setup.slow.clone(),
+                others: setup.others.clone(),
+                fails: setup.fails.clone(),
+                unwritable: setup.unwritable.clone(),
+                given: setup.given.clone(),
+                admin: setup.admin.clone(),
+            }),
+            Box::new(move || policy::parse_config(&cfg.lock().unwrap())),
+        );
+        let alerted: Arc<Mutex<Vec<String>>> = Arc::default();
+        let hears = alerted.clone();
+        *secrets.alert.lock().unwrap() = Some(Arc::new(move |_, text: &str| {
+            hears.lock().unwrap().push(text.to_owned());
+        }));
+        (secrets, alerted)
+    };
+    let (first, alerted) = make();
+    first.check_pending();
+    // Raises a worker-owned confirm card for config's secrets and alerts once.
+    let cards = first.requests(&Who::Owner);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(
+        cards[0].confirm.as_ref().unwrap().subject,
+        ConfirmSubject::Secrets
+    );
+    assert_eq!(alerted.lock().unwrap().len(), 1);
+
+    // Simulated worker restart with the same pending config: card is raised again
+    // so it remains confirmable, but the alert is NOT fired a second time.
+    let (restarted, alerted2) = make();
+    restarted.check_pending();
+    assert_eq!(restarted.requests(&Who::Owner).len(), 1);
+    assert!(
+        alerted2.lock().unwrap().is_empty(),
+        "same hash must not re-alert after restart"
+    );
+
+    // A new change alerts again and updates the card.
+    *config.lock().unwrap() = "[secrets]\nagent_vaults = [\"test://*\"]\n".to_owned();
+    restarted.check_pending();
+    assert_eq!(alerted2.lock().unwrap().len(), 1);
+}

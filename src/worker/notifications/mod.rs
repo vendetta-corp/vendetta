@@ -321,7 +321,7 @@ pub(crate) fn run(
         vendetta_projects::projects::reconcile::start(
             config.tmux_socket(),
             server.agent_watcher(),
-            server.owner_alert(),
+            server.owner_project_alert(),
             Some(server.scans()),
         )?;
         vendetta_people::secrets::start(

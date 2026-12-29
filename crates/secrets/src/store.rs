@@ -20,6 +20,7 @@ const GRANTS: &str = "grants.json";
 const AUDIT: &str = "audit.jsonl";
 const POLICY: &str = "policy.json";
 const CONFIRMED: &str = "confirmed.json";
+const PENDING: &str = "pending.json";
 /// The audit is cut back to [`AUDIT_KEPT`] once it holds this many.
 const AUDIT_TRIM: usize = AUDIT_KEPT + AUDIT_KEPT / 10;
 /// The largest store file read.
@@ -46,6 +47,17 @@ struct GrantsFile {
     grants: Vec<Grant>,
 }
 
+/// What the owner was already told or denied for pending config secrets,
+/// by pending hash, so a restart never alerts anew for what still waits.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PendingState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alerted: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub denied: Option<String>,
+}
+
 pub(crate) struct Store {
     dir: PathBuf,
     pub grants: Vec<Grant>,
@@ -54,6 +66,7 @@ pub(crate) struct Store {
     claimed: Vec<String>,
     pub app: Policy,
     pub confirmed: Confirmed,
+    pub pending: PendingState,
     /// The next audit entry's `seq`.
     next_seq: u64,
     /// Lines in the audit file now.
@@ -72,6 +85,7 @@ impl Store {
             .grants;
         let app = read::<Policy>(&dir.join(POLICY))?.unwrap_or_default();
         let confirmed = read::<Confirmed>(&dir.join(CONFIRMED))?.unwrap_or_default();
+        let pending = read::<PendingState>(&dir.join(PENDING))?.unwrap_or_default();
         let entries = audit_entries(&dir.join(AUDIT))?;
         Ok(Self {
             dir: dir.to_owned(),
@@ -79,6 +93,7 @@ impl Store {
             claimed: Vec::new(),
             app,
             confirmed,
+            pending,
             next_seq: entries.last().map_or(1, |entry| entry.seq + 1),
             audit_lines: entries.len(),
         })
@@ -140,6 +155,10 @@ impl Store {
 
     pub(crate) fn save_confirmed(&self) -> Result<()> {
         write(&self.dir.join(CONFIRMED), &self.confirmed)
+    }
+
+    pub(crate) fn save_pending(&self) -> Result<()> {
+        write(&self.dir.join(PENDING), &self.pending)
     }
 
     /// Appends `entry` with the next `seq`, and cuts the file back to the

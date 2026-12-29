@@ -548,6 +548,16 @@ export interface OriginVia {
 }
 
 /**
+ * What tapping a root-chat notice opens (`Origin::target`). `kind` is
+ * `"resources"` (Resources), `"project"` (`name` the project), or `"topic"`
+ * (`name` the chat); any other `kind` shows the text without a tap.
+ */
+export interface NoticeTarget {
+	kind: string;
+	name?: string;
+}
+
+/**
  * Who sent an owner-side message in the owner's place, or what sounded a
  * root-chat alert or timer (`plugin` or `process`).
  */
@@ -565,6 +575,13 @@ export interface Origin {
 	 * never trusted for rights.
 	 */
 	via?: OriginVia;
+	/** The computer that raised a root-chat alert or timer, when known. */
+	computer?: string;
+	/**
+	 * What tapping a root-chat notice opens; apps that don't know a target
+	 * show the text without a tap.
+	 */
+	target?: NoticeTarget;
 }
 
 /** A spoken note on a marked send, or its spoken text. */

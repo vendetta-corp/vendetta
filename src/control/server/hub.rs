@@ -603,7 +603,13 @@ pub(super) fn alert(
     let text = crate::worker::alerts::text(&request.text)?;
     let now = chrono::Utc::now().timestamp_millis();
     let at_ms = crate::worker::alerts::time(request.at_ms, now)?;
-    let origin = credit(control, peer, request.agent.as_deref(), false)?;
+    let mut origin = credit(control, peer, request.agent.as_deref(), false)?;
+    if origin.kind != vendetta_protocol::rpc::alerts::OriginKind::Agent {
+        origin.computer = request
+            .computer
+            .or_else(|| Some(vendetta_protocol_rt::programs::host_name()));
+        origin.target = request.target;
+    }
     let mut hub = hub.lock().unwrap();
     let alert = hub.alerts.add(text, request.sound, at_ms, origin, now)?;
     hub.alerts.fire(now);

@@ -191,7 +191,7 @@ impl Secrets {
     }
 
     /// What waits for `subject`'s confirmation now: its hash and lines.
-    fn confirm_waiting(
+    pub(crate) fn confirm_waiting(
         &self,
         subject: ConfirmSubject,
     ) -> Result<Option<(String, Vec<ConfigChange>)>> {
@@ -395,10 +395,19 @@ impl Secrets {
                 .ok_or_else(|| error(ErrorCode::Expired, ""))?;
             audit(AuditAction::Deny, "ok");
             self.notice(&settled, false);
-            if let Some(confirm) = &settled.request.confirm
-                && confirm.subject == ConfirmSubject::OwnerAgents
-            {
-                self.owner_agents()?.deny(Some(&confirm.hash));
+            if let Some(confirm) = &settled.request.confirm {
+                match confirm.subject {
+                    ConfirmSubject::OwnerAgents => {
+                        self.owner_agents()?.deny(Some(&confirm.hash));
+                    }
+                    ConfirmSubject::Secrets => {
+                        let _ = self.with_store(|store| {
+                            store.pending.denied = Some(confirm.hash.clone());
+                            store.save_pending()
+                        });
+                    }
+                    ConfirmSubject::Command => {}
+                }
             }
             return Ok(None);
         }

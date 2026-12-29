@@ -40,6 +40,8 @@ pub(crate) fn agent(entry: &Value) -> Option<Origin> {
         kind: OriginKind::Agent,
         name: bounded(name),
         conversation_key: Some(key.to_owned()),
+        computer: None,
+        target: None,
     })
 }
 
@@ -79,11 +81,15 @@ pub(crate) fn source(peer: u32, plugin: Option<String>) -> Origin {
             kind: OriginKind::Plugin,
             name: bounded(&name),
             conversation_key: None,
+            computer: None,
+            target: None,
         },
         None => Origin {
             kind: OriginKind::Process,
             name: bounded(&process(peer)),
             conversation_key: None,
+            computer: None,
+            target: None,
         },
     }
 }
@@ -362,7 +368,9 @@ mod tests {
             Some(Origin {
                 kind: OriginKind::Agent,
                 name: "Builder".into(),
-                conversation_key: Some("c1".into())
+                conversation_key: Some("c1".into()),
+                computer: None,
+                target: None,
             })
         );
         assert_eq!(

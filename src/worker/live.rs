@@ -378,6 +378,8 @@ mod tests {
             kind: OriginKind::Agent,
             name: format!("{key} title"),
             conversation_key: Some(key.into()),
+            computer: None,
+            target: None,
         })
     }
 
@@ -386,6 +388,8 @@ mod tests {
             kind: OriginKind::Plugin,
             name: name.into(),
             conversation_key: None,
+            computer: None,
+            target: None,
         })
     }
 
@@ -394,6 +398,8 @@ mod tests {
             kind: OriginKind::Process,
             name: "watch.py".into(),
             conversation_key: None,
+            computer: None,
+            target: None,
         })
     }
 

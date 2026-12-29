@@ -1439,6 +1439,8 @@ impl State {
                     .cloned()
             }),
             via: origin.via.clone(),
+            computer: None,
+            target: None,
         }
     }
 
