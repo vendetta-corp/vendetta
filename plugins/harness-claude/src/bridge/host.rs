@@ -9,8 +9,9 @@ use super::wire::{
 };
 use super::{
     BEAT, BODY_LIMIT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed,
-    POLICY_WAIT_FOR, QUIET_HOLD, background_shells, command_time, limit, login_renewed, nonce,
-    parent, peer, store, uid, valid_cwd, valid_session, without_shells,
+    POLICY_WAIT_FOR, QUIET_HOLD, background_shells, carried, command_time, first_session, limit,
+    login_renewed, nonce, parent, peer, store, uid, valid_cwd, valid_session, without_shells,
+    working,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -28,6 +29,8 @@ use vendetta_protocol::State;
 
 pub(super) struct Host {
     pub(super) identity: Identity,
+    /// Its Claude runs without a terminal, under a keeper ([`super::keep`]).
+    pub(super) headless: bool,
     /// The first session this Claude had, over every helper of it
     /// (`NativeRecord::first_session`).
     pub(super) first_session: String,
@@ -79,6 +82,43 @@ pub(super) struct Host {
 }
 
 impl Host {
+    /// A helper's of the Claude `identity` names, which keeps its record at `hook`; `prior` are the
+    /// records earlier helpers of it left.
+    pub(super) fn new(identity: Identity, hook: PathBuf, prior: &[(PathBuf, bool)]) -> Self {
+        let (root, start) = (identity.pid, identity.process_start.clone());
+        let observed = carried(prior, root, &start);
+        Self {
+            first_session: first_session(prior, root, &start)
+                .unwrap_or_else(|| identity.session_id.clone()),
+            identity,
+            headless: false,
+            seq: 0,
+            snapshot: None,
+            healthy: None,
+            pending: None,
+            settled: None,
+            hook,
+            hook_inode: None,
+            written: None,
+            unwritten: false,
+            working: working(prior, root, &start),
+            commands: None,
+            deliveries: VecDeque::new(),
+            rows: VecDeque::new(),
+            dialog_ends: VecDeque::new(),
+            serving: HashMap::new(),
+            shells: Vec::new(),
+            policy_wait: None,
+            held: None,
+            out: Vec::new(),
+            header: None,
+            switching: None,
+            compacted: None,
+            switches: Default::default(),
+            choice_ms: observed.as_ref().and_then(|was| was.choice_ms),
+            observed,
+        }
+    }
     pub(super) fn fresh(&self) -> bool {
         self.held.is_some() || self.healthy.is_some_and(|at| at.elapsed() < FRESH)
     }
@@ -253,7 +293,7 @@ impl Host {
             }
             // Plain text only, bounded; the worker shows it in the chat.
             if let Some(output) = output.filter(|output| {
-                pending.submit
+                (pending.submit || self.headless)
                     && matches!(status, Settlement::Accepted | Settlement::Rejected)
                     && !output.trim().is_empty()
                     && output.chars().count() <= MAX_OUTPUT_CHARS
@@ -580,6 +620,7 @@ impl Host {
             question_call: None,
             model_moved: None,
             approval_ms,
+            headless: self.headless,
         };
         // As shown: a stale record's last state never lets an idle stop through
         // while background work runs.

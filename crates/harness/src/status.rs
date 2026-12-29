@@ -93,6 +93,9 @@ pub struct HookRecord {
     /// state stays the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_ms: Option<i64>,
+    /// It runs without a terminal, under a keeper of its harness's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headless: bool,
 }
 
 /// A resumed conversation's move to another provider's model. Models are
@@ -353,6 +356,7 @@ mod tests {
             permission_mode: None,
             choice_ms: None,
             compacting_ms: None,
+            headless: false,
             turn: None,
             unseen: None,
             model_moved: None,
@@ -396,6 +400,7 @@ mod tests {
             limit_resets_ms: None,
             choice_ms: None,
             compacting_ms: None,
+            headless: false,
             auth_failed: None,
             policy_wait: false,
             background_since_ms: None,

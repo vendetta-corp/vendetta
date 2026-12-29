@@ -46,6 +46,10 @@ pub(super) fn refuse_in_sandbox(args: &Value) -> Result<()> {
         "sandbox_unsupported: a sandbox's agents run in its tmux, never placement terminal"
     );
     ensure!(
+        text(args, "placement") != "headless",
+        "sandbox_unsupported: a sandbox's agents can't run without a terminal yet"
+    );
+    ensure!(
         args.get("session_profile").is_none_or(Value::is_null),
         "sandbox_unsupported: session profiles stay on the host"
     );

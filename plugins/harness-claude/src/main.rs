@@ -1,6 +1,7 @@
 //! `vendetta-harness-claude`: Claude Code as a Vendetta harness. `bridge` is
 //! the helper the Claude Mod starts in each session (`bridge`); `install`
-//! installs the Mod (`install`); `check-links` checks a final reply's
+//! installs the Mod (`install`); `keep` starts and holds a Claude
+//! without a terminal (`bridge::keep`); `check-links` checks a final reply's
 //! links for the Mod; `workflows` reads the owner's workflows for it;
 //! `complete` answers one prompt headless as
 //! plain text; `talk` is a voice call's model process; the rest is the
@@ -23,6 +24,8 @@ fn main() -> ExitCode {
                 &format!("{error:#}"),
             )
         }),
+        // A Claude without a terminal, started and kept by this process.
+        Some("keep") => bridge::keep(&std::env::args().skip(2).collect::<Vec<_>>()),
         // The Mod's note that Claude's organization policy holds its posts.
         Some("bridge-note") => bridge::note(),
         Some("install") => install::install(),

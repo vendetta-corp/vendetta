@@ -46,6 +46,9 @@ struct SavedLaunch {
     /// The login it started on, which a resume starts on again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     login: Option<vendetta_protocol::rpc::ui::AgentLogin>,
+    /// It ran without a terminal, and comes back so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    headless: bool,
 }
 
 impl SavedLaunch {
@@ -658,6 +661,7 @@ fn remember_launch<H: Terminal + ?Sized>(
         scheduled_by: None,
         logins: crate::agents::logins::wire(logins),
         login: taken.pick(),
+        headless: host.headless(),
     };
     save_launch_value(
         &process_launch_path(&root.server, root.pane_pid, &root.pane_start)?,
@@ -705,6 +709,13 @@ pub fn validate_idle_restore(
         )?;
     }
     Ok(())
+}
+
+/// Whether the saved launch of the conversation `session` ran without a terminal.
+pub(crate) fn kept_headless(provider: &str, session: &str) -> bool {
+    conversation_launch_path(provider, session)
+        .and_then(|path| read_private_json::<SavedLaunch>(&path))
+        .is_ok_and(|saved| saved.is_some_and(|saved| saved.headless))
 }
 
 /// The logins a resume of `entry` starts on: those its launch kept, else
@@ -1314,7 +1325,7 @@ fn place<H: Terminal + ?Sized>(
 
 /// The harness `command` starts: the one whose executable it runs, past any
 /// `env [--] NAME=value…` prefix.
-fn launches(command: &[&str]) -> Option<vendetta_protocol::ProviderId> {
+pub(crate) fn launches(command: &[&str]) -> Option<vendetta_protocol::ProviderId> {
     let executable = command.iter().find(|arg| {
         !arg.contains('=')
             && **arg != "--"

@@ -11,7 +11,7 @@ The owner's rules: change only when asked; add new ones here.
 
 ## Mod and helper
 
-- Use Claude's official native Mod API, never a replacement headless client. The helper is a
+- In a terminal use Claude's official native Mod API, never a replacement client. The helper is a
   verified direct child of the exact native root process.
 - Root rendering never overwrites active turns or tools; stale state never grants input or
   shutdown. Acknowledgments need native effects, not helper dispatch.
@@ -140,6 +140,22 @@ plan or other dialog, or close a panel.
   one sent back.
 - A `vendetta.toml` written by Write or Edit is checked (`check_project_file`, 3 s, failure
   silent); its error joins the result through PostToolUse context.
+
+## Without a terminal
+
+`src/bridge/keep/`: `vendetta-harness-claude keep` starts `claude -p` and is its helper; the Mod stays out.
+
+- Claude holds both its pipes open itself, so it outlives its keeper; the keeper has a session of its own,
+  and on Linux a scope, so both outlive the worker.
+- Each line from Claude is handed to every part in `Keeper::heard`, and nowhere else.
+- Give whole lines only: half a line with another after it ends Claude.
+- A message goes under our id as its `uuid`; `command_lifecycle` alone says it was given and read.
+- What it can't do yet is refused with a sentence for the owner, never dropped; what Claude asks that
+  nobody can answer is declined, so no turn waits for it.
+- Never set `CLAUDE_CODE_ENTRYPOINT`: Claude sets it, and it decides what an account may use.
+- Never start a Claude on a conversation another one has: neither refuses, and both write its transcript.
+- Its approvals rest on `--permission-prompt-tool stdio`, in no help text: `tests/claude_headless.py`
+  tries it on the real Claude.
 
 ## Validation
 

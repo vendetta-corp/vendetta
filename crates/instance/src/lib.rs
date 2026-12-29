@@ -277,6 +277,16 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 /// that started it, page cache included. The child is the same process, its
 /// pipes and exit status as before; elsewhere `command` is returned as it is.
 pub fn own_unit(command: Command, name: &str) -> Command {
+    scope(command, name, Some("vendetta-jobs.slice"))
+}
+
+/// As [`own_unit`], for what goes on when this service ends and is no job of its: under no slice
+/// that bounds jobs.
+pub fn own_scope(command: Command, name: &str) -> Command {
+    scope(command, name, None)
+}
+
+fn scope(command: Command, name: &str, slice: Option<&str>) -> Command {
     if !scopes_work() {
         return command;
     }
@@ -296,7 +306,7 @@ pub fn own_unit(command: Command, name: &str) -> Command {
     let mut scoped = Command::new("systemd-run");
     scoped
         .args(["--user", "--scope", "--quiet", "--collect"])
-        .arg("--slice=vendetta-jobs.slice")
+        .args(slice.map(|slice| format!("--slice={slice}")))
         .arg(format!("--unit={unit}"))
         .arg("--")
         .arg(command.get_program())

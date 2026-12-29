@@ -142,6 +142,9 @@ pub struct Agent {
     /// whatever its state reads meanwhile. What was said stays as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compacting_ms: Option<i64>,
+    /// It runs without a terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headless: bool,
 }
 
 /// A turn that ended on the provider refusing the login, as its harness
@@ -361,6 +364,9 @@ pub struct AgentInfo {
     /// whatever its state reads meanwhile. What was said stays as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compacting_ms: Option<i64>,
+    /// It runs without a terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headless: bool,
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,

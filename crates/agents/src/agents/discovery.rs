@@ -107,6 +107,7 @@ pub(super) struct Signal {
     pub(super) compacting_ms: Option<i64>,
     /// The harness's id of the turn its record belongs to.
     pub(super) turn: Option<String>,
+    pub(super) headless: bool,
 }
 
 /// The detail of an agent whose usage limit resets at `resets_ms`, in this
@@ -425,6 +426,11 @@ pub(super) fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Disc
     let by_pid: HashMap<_, _> = panes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
     let mut unplaced = Vec::new();
     for mut found in discovered {
+        // Whatever its worker ran in is no place of its own.
+        if found.agent.headless {
+            unplaced.push(found);
+            continue;
+        }
         let Some(&index) = found.ancestry.iter().find_map(|pid| by_pid.get(pid)) else {
             if found.terminal && !found.multiplexed {
                 unplaced.push(found);
@@ -773,6 +779,7 @@ impl Monitor {
                 signal.compacting_ms = hook.compacting_ms;
                 signal.turn = hook.turn.clone().filter(|id| turns::token(id));
                 signal.approval_ms = hook.approval_ms;
+                signal.headless = hook.headless;
                 signal.auth_failed = hook.auth_failed;
                 signal.background = hook.background_since_ms.map(|since_ms| {
                     vendetta_protocol::agent::BackgroundWork {
@@ -894,6 +901,7 @@ impl Monitor {
                     permission_mode: signal.permission_mode,
                     choice_ms: signal.choice_ms,
                     compacting_ms: signal.compacting_ms,
+                    headless: signal.headless,
                 },
                 ancestry,
                 terminal,

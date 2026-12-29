@@ -377,6 +377,34 @@ pub fn verify_root(pid: u32, start: &str, is_root: impl Fn(&str, &[u8]) -> bool)
     ensure!(is_root(&name, &args), "Not the harness's root");
     Ok(())
 }
+/// Where keepers of agents without a terminal keep the pipes they hold them by.
+pub fn keep_directory() -> PathBuf {
+    vendetta_protocol_rt::records_directory().join("keep")
+}
+
+/// The pipe `root` reads as its input, when a keeper made it: it runs without a terminal.
+pub fn kept_input(root: u32) -> Option<PathBuf> {
+    let input = vendetta_protocol_rt::process::descriptor(root, 0)?;
+    let folder = fs::canonicalize(keep_directory()).ok()?;
+    (input.parent() == Some(&folder) && input.extension().is_some_and(|end| end == "in"))
+        .then_some(input)
+}
+
+/// `helper` is this user's and holds `input`, the pipe its root reads ([`kept_input`]).
+pub fn verify_keeper(helper: u32, input: &Path) -> Result<()> {
+    ensure!(
+        vendetta_protocol_rt::process::owner(helper) == Some(vendetta_protocol_rt::process::uid()),
+        "Keeper owner mismatch"
+    );
+    ensure!(
+        vendetta_protocol_rt::process::open_files(helper)
+            .iter()
+            .any(|open| open == input),
+        "Not the root's keeper"
+    );
+    Ok(())
+}
+
 /// `helper` is a direct child of `root` and this user's.
 pub fn verify_child(helper: u32, root: u32) -> Result<()> {
     let parent = vendetta_protocol_rt::process::info(helper)

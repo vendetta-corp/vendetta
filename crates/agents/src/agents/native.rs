@@ -20,7 +20,7 @@ const FRESH: Duration = Duration::from_secs(5);
 
 /// The program a harness's native helper runs: its harness plugin's binary,
 /// installed beside this one.
-fn helper_program(id: &str) -> Result<std::path::PathBuf> {
+pub(crate) fn helper_program(id: &str) -> Result<std::path::PathBuf> {
     vendetta_plugins::sibling(&format!("vendetta-harness-{id}"))
 }
 
@@ -34,13 +34,16 @@ fn installation(link: &Path) -> &Path {
 }
 
 /// Helper `helper` serves harness `id`'s root `root`, started at `start`:
-/// its exact direct child, this user's, running that harness's helper
-/// program. Descendants and other installed copies are not trusted.
+/// its exact direct child, or of one without a terminal the keeper holding the pipe it reads;
+/// this user's, running that harness's helper program. Descendants and other installed copies are not trusted.
 pub(crate) fn verify_helper(id: &str, helper: u32, root: u32, start: &str) -> Result<()> {
     verify_root(id, root, start)?;
     let helper_start = process_start(helper);
     ensure!(!helper_start.is_empty(), "Missing helper lifetime");
-    native::verify_child(helper, root)?;
+    match native::kept_input(root) {
+        Some(input) => native::verify_keeper(helper, &input)?,
+        None => native::verify_child(helper, root)?,
+    }
     let program =
         vendetta_protocol_rt::process::executable(helper).context("Missing helper executable")?;
     ensure!(

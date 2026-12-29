@@ -1,6 +1,7 @@
 //! Tests for the Claude harness bridge binary and session tracking.
 
 use super::*;
+use std::collections::VecDeque;
 
 fn executable_fixture(path: &Path) -> Executable {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -51,6 +52,7 @@ fn host() -> Host {
             process_start: "1".into(),
             session_id: "session".into(),
         },
+        headless: false,
         seq: 0,
         snapshot: Some(Snapshot {
             question_call: None,

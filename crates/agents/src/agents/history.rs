@@ -1818,7 +1818,10 @@ pub fn live_entry(
         .flatten();
     Some(Entry {
         boot: boot_id().to_owned(),
-        server: pane.map(|pane| pane.server.clone()).unwrap_or_default(),
+        server: match agent.headless {
+            true => crate::terminals::headless::server(),
+            false => pane.map(|pane| pane.server.clone()).unwrap_or_default(),
+        },
         managed: pane.is_some_and(|pane| pane.managed_project.is_some()),
         pane: pane.map(|pane| pane.id.clone()).unwrap_or_default(),
         tmux_session: pane.map(|pane| pane.session.clone()).unwrap_or_default(),

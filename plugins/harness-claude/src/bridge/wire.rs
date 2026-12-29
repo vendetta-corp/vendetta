@@ -335,6 +335,7 @@ pub(super) fn part<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Opti
         .filter(|value| !value.is_null())
         .and_then(|value| serde_json::from_value(value).ok())
 }
+#[derive(Default)]
 pub(super) struct Snapshot {
     pub(super) v: u8,
     pub(super) seq: u64,
