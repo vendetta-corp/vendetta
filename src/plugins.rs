@@ -21,6 +21,7 @@ pub(crate) fn supervision() -> vendetta_plugins::Supervision {
     })
     .with_leases(std::sync::Arc::new(crate::worker::leases::gate))
     .with_lease_lifecycle(std::sync::Arc::new(crate::worker::leases::plugin_running))
+    .with_lease_unwanted(std::sync::Arc::new(crate::worker::leases::unwant))
     .with_elsewhere(
         vendetta_base::proxies::PLUGINS,
         std::sync::Arc::new(crate::worker::proxies::elsewhere),

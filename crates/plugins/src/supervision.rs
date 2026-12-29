@@ -24,6 +24,7 @@ pub struct Supervision {
     harness: Option<Arc<HarnessHooks>>,
     leases: Option<Arc<LeaseGate>>,
     lease_lifecycle: Option<Arc<dyn Fn(&str, bool) + Send + Sync>>,
+    lease_unwanted: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     elsewhere: Option<(&'static [&'static str], Arc<Elsewhere>)>,
     /// Told each time a plugin's reported health changes.
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -67,6 +68,13 @@ impl Supervision {
         self
     }
 
+    /// Told when a leased plugin backs off after repeated failures so this
+    /// worker releases and stops asking for `job`'s lease immediately.
+    pub fn with_lease_unwanted(mut self, hook: Arc<dyn Fn(&str) + Send + Sync>) -> Self {
+        self.lease_unwanted = Some(hook);
+        self
+    }
+
     /// Whether `job` may run here: always, without a gate.
     pub fn leased(&self, job: &str) -> bool {
         self.leases.as_ref().is_none_or(|gate| gate(job))
@@ -76,6 +84,14 @@ impl Supervision {
     pub fn lease_running(&self, job: &str, running: bool) {
         if let Some(hook) = &self.lease_lifecycle {
             hook(job, running);
+        }
+    }
+
+    /// Tells the lease manager that this worker no longer wants `job` (e.g.
+    /// after repeated crash failures), releasing it at once.
+    pub fn lease_unwanted(&self, job: &str) {
+        if let Some(hook) = &self.lease_unwanted {
+            hook(job);
         }
     }
 

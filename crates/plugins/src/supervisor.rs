@@ -29,6 +29,20 @@ const DECLARES: Duration = Duration::from_secs(60);
 const DECLARES_DOUBLED: u32 = 4;
 /// A plugin that stayed up this long starts its backoff over.
 const STABLE: Duration = Duration::from_secs(60);
+/// Consecutive unstable starts or spawn failures after which a leased plugin
+/// stops asking for its lease for [`lease_backoff`].
+const LEASE_FAILS: u32 = 3;
+/// How long a leased plugin stops asking for its lease after [`LEASE_FAILS`]
+/// unstable starts in a row.
+const LEASE_BACKOFF: Duration = Duration::from_secs(10 * 60);
+
+fn stable() -> Duration {
+    vendetta_protocol::timer("PLUGIN_STABLE", STABLE)
+}
+
+fn lease_backoff() -> Duration {
+    vendetta_protocol::timer("LEASE_BACKOFF", LEASE_BACKOFF)
+}
 const POLL: Duration = Duration::from_millis(100);
 /// How long a supervising thread sleeps with nothing to wake it: its plugin's
 /// exit and a stop or restart wake it at once.
@@ -478,9 +492,35 @@ fn supervise(run: &Run) {
     let mut allow_scope = true;
     // Its starts in a row that ran out of time to declare.
     let mut late = 0;
+    // Consecutive unstable starts or spawn failures of a leased plugin, and
+    // until when it stops asking for its lease after LEASE_FAILS of them.
+    let mut lease_fails: u32 = 0;
+    let mut lease_backoff_until: Option<Instant> = None;
     while !run.stopping() {
+        if let Some(until) = lease_backoff_until {
+            while Instant::now() < until && !run.stopping() && !run.restart.load(Ordering::Acquire)
+            {
+                run.bell.wait(
+                    None,
+                    until
+                        .saturating_duration_since(Instant::now())
+                        .min(IDLE_CHECK),
+                );
+            }
+            if run.stopping() {
+                break;
+            }
+            lease_backoff_until = None;
+            lease_fails = 0;
+            delay = FIRST_RESTART;
+            allow_scope = true;
+        }
         // This run reads the launch as it is now, so any restart asked so far is in it.
-        run.restart.store(false, Ordering::Release);
+        if run.restart.swap(false, Ordering::AcqRel) {
+            lease_fails = 0;
+            delay = FIRST_RESTART;
+            allow_scope = true;
+        }
         let started = Instant::now();
         let launch = run.launch.lock().unwrap().clone();
         let supervision = &run.supervision;
@@ -525,6 +565,7 @@ fn supervise(run: &Run) {
             limit.is_some_and(|limit| spawning.elapsed() >= limit)
                 && demand::held(&launch.name).is_some()
         };
+        let mut failed_start = false;
         match spawn(&launch, supervision, allow_scope) {
             Ok((child, stdin, pid, start, ack, used_scope)) => {
                 if let Some(job) = launch.lease.as_deref() {
@@ -582,8 +623,15 @@ fn supervise(run: &Run) {
                         allow_scope = false;
                         continue;
                     }
+                    failed_start = started.elapsed() < stable();
+                    if !failed_start {
+                        lease_fails = 0;
+                    }
                 } else {
                     allow_scope = true;
+                    if started.elapsed() >= stable() {
+                        lease_fails = 0;
+                    }
                 }
             }
             Err(error) => {
@@ -591,6 +639,31 @@ fn supervise(run: &Run) {
                 let mut slot = run.slot.lock().unwrap();
                 slot.spawned = true;
                 slot.why = Some(error_line(&format!("it did not start: {error:#}")));
+                failed_start = true;
+            }
+        }
+        // A restart the config asked for starts it again at once, with its backoff over.
+        if run.restart.load(Ordering::Acquire) {
+            eprintln!("Plugin {}: config changed; restarted", launch.name);
+            lease_fails = 0;
+            delay = FIRST_RESTART;
+            allow_scope = true;
+            continue;
+        }
+        // After LEASE_FAILS unstable starts in a row, stop asking for and release
+        // the lease for LEASE_BACKOFF so another worker can keep the job.
+        if failed_start && let Some(job) = launch.lease.as_deref() {
+            lease_fails += 1;
+            if lease_fails >= LEASE_FAILS {
+                eprintln!(
+                    "Plugin {}: failed {} times in a row; releasing lease {job} for {} s",
+                    launch.name,
+                    lease_fails,
+                    lease_backoff().as_secs()
+                );
+                supervision.lease_unwanted(job);
+                lease_backoff_until = Some(Instant::now() + lease_backoff());
+                continue;
             }
         }
         // A lost lease stops it on purpose: it waits for the lease again.
@@ -613,13 +686,6 @@ fn supervise(run: &Run) {
             allow_scope = true;
             continue;
         }
-        // A restart the config asked for starts it again at once, with its backoff over.
-        if run.restart.load(Ordering::Acquire) {
-            eprintln!("Plugin {}: config changed; restarted", launch.name);
-            delay = FIRST_RESTART;
-            allow_scope = true;
-            continue;
-        }
         let dropped = dropped();
         if dropped || overdue() {
             late = if dropped {
@@ -635,7 +701,7 @@ fn supervise(run: &Run) {
             allow_scope = true;
             continue;
         }
-        if started.elapsed() >= STABLE {
+        if started.elapsed() >= stable() {
             delay = FIRST_RESTART;
             allow_scope = true;
         }

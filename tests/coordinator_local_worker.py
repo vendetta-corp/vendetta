@@ -255,6 +255,46 @@ with open(log, 'a') as f:
         )
         print('PASS editing coordinator.toml applies live on the worker without a restart')
 
+        # 9. A leased plugin that exits immediately on the coordinator's worker backs off
+        #    after 3 unstable starts, releasing the lease so the good remote worker keeps it.
+        remote_starts_before = sum(1 for e in events() if e[0] == 'start' and e[1] == 'remote')
+        waiting.wait(
+            lambda: sum(1 for e in events() if e[0] == 'start' and e[1] == 'remote') > remote_starts_before,
+            'remote worker did not acquire lease while local disabled it',
+            20,
+        )
+        crash_log = temp / 'crash-count.log'
+        coord_toml.write_text(
+            f'[coordinator]\nlisten = "127.0.0.1:{port}"\n\n'
+            f'[plugins.slow-forges]\n'
+            f'lease = "forges"\n'
+            f'command = ["/bin/sh", "-c", "echo x >> {crash_log}; exit 1"]\n'
+        )
+        waiting.wait(
+            lambda: crash_log.exists() and len(crash_log.read_text().splitlines()) >= 3,
+            'broken plugin on coordinator worker did not fail 3 times',
+            25,
+        )
+        # After 3 failures, local releases the lease and backs off; remote reclaims and keeps it.
+        waiting.wait(
+            lambda: any(
+                l['job'] == 'forges'
+                for l in json.loads(run_cli(remote_env, 'coordinator', 'status', '--json').stdout)['leases']
+            ),
+            'remote worker did not reclaim lease after coordinator worker backed off',
+            25,
+        )
+        # Across multiple renewal cycles (TTL=3s, renew=1s), remote keeps the lease without losing it again.
+        import time
+        crashes_then = len(crash_log.read_text().splitlines())
+        remote_stops_then = sum(1 for e in events() if e[0] == 'stop' and e[1] == 'remote')
+        time.sleep(3.5)
+        assert len(crash_log.read_text().splitlines()) == crashes_then <= 3, \
+            f'broken plugin kept crashing after backoff: {crash_log.read_text()}'
+        assert sum(1 for e in events() if e[0] == 'stop' and e[1] == 'remote') == remote_stops_then, \
+            'remote worker lost the lease again after coordinator worker backed off'
+        print('PASS failing leased plugin on coordinator worker backs off after 3 failures and remote keeps lease')
+
 
 if __name__ == '__main__':
     sys.exit(main())

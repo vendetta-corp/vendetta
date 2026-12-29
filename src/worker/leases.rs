@@ -84,6 +84,15 @@ pub fn plugin_running(job: &str, is_running: bool) {
     })
 }
 
+/// Immediately stops wanting `job` (e.g. after repeated plugin startup failures),
+/// so the link releases any held lease at once and stops asking for it.
+pub fn unwant(job: &str) {
+    with(|state| {
+        state.wanted.remove(job);
+        state.asked.remove(job);
+    })
+}
+
 /// Whether this worker may run `job` now; asking says a plugin here runs it.
 pub fn gate(job: &str) -> bool {
     with(|state| {
