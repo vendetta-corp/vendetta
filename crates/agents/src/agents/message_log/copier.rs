@@ -182,24 +182,28 @@ fn run() {
     let gather = vendetta_protocol::timer("MESSAGE_LOG_COPY", GATHER);
     let (mut log, mut own) = (Turn::default(), Turn::default());
     let mut told_gone = 0;
+    let mut last = Weak::new();
     while !vendetta_instance::ended() {
         let woken = rest(&log, &own);
         std::thread::sleep(match woken.said && log.again.is_none() {
             true => gather.min(GATHER_SAID),
             false => gather,
         });
-        if woken.linked {
-            files.ask_again();
-            told_gone = 0;
-        }
         // The next link wakes it.
         let Some(link) = link() else {
             (log.again, own.again) = (None, None);
             continue;
         };
+        // One that came up since is new all the same: the copy knows no chat before its log.
+        let linked = woken.linked || last.as_ptr() != Arc::as_ptr(&link);
+        last = Arc::downgrade(&link);
+        if linked {
+            files.ask_again();
+            told_gone = 0;
+        }
         // Files alone need no word of the log: the coordinator is not asked for nothing.
-        let changed = log.again.is_some() || woken.linked || woken.changed;
-        let due = woken.linked || own.due();
+        let changed = log.again.is_some() || linked || woken.changed;
+        let due = linked || own.due();
         let (copied, sent) = pass(&link, &mut files, &mut told_gone, changed, due);
         let closed = link.closed();
         log.went(
