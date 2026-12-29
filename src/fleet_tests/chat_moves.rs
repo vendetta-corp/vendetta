@@ -1381,16 +1381,9 @@ fn an_agent_that_exits_by_itself_while_waiting_moves_on() {
 fn a_queued_message_on_an_idle_chat_survives_the_move() {
     let desk = desk();
     let agent = LiveCarried::start(&desk, "idle", json!([]));
-    let entries = desk.a.call("list_agents", json!({}))["agents"].clone();
-    let its = entries
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["conversation_key"] == key())
-        .unwrap();
-    let sent = desk.a.call(
+    let sent = desk.a.owner(
         "send_message",
-        json!({"id": its["id"], "text": "queued on idle", "request": "queued-idle", "after_turn": true}),
+        json!({"id": key(), "text": "queued on idle", "request": "queued-idle", "after_turn": true}),
     );
     assert_eq!(sent["delivery"], "waiting", "{sent}");
 
@@ -1409,16 +1402,9 @@ fn a_queued_message_on_an_idle_chat_survives_the_move() {
 fn a_queued_message_on_a_working_chat_survives_move_now() {
     let desk = desk();
     let agent = LiveCarried::start(&desk, "running", json!([]));
-    let entries = desk.a.call("list_agents", json!({}))["agents"].clone();
-    let its = entries
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["conversation_key"] == key())
-        .unwrap();
-    let sent = desk.a.call(
+    let sent = desk.a.owner(
         "send_message",
-        json!({"id": its["id"], "text": "queued on turn", "request": "queued-now", "after_turn": true}),
+        json!({"id": key(), "text": "queued on turn", "request": "queued-now", "after_turn": true}),
     );
     assert_eq!(sent["delivery"], "waiting", "{sent}");
 
@@ -1513,7 +1499,6 @@ fn an_unknown_state_agent_waits_for_when_done_until_idle() {
 /// `trouble` reports the refusal, and passing `--knowing` on the waiting move completes it.
 #[test]
 fn a_waiting_move_refused_for_copy_lacks_after_stop_completes_with_knowing() {
-    use std::os::unix::fs::PermissionsExt;
     timers(&[("CHAT_MOVES_COPY_WAIT", "200")]);
     let desk = desk();
     let agent = LiveCarried::start(&desk, "running", json!([]));
@@ -1524,13 +1509,14 @@ fn a_waiting_move_refused_for_copy_lacks_after_stop_completes_with_knowing() {
     assert_eq!(moved["state"], "waiting", "{moved}");
     assert_eq!(moved["waiting"], "turn", "{moved}");
 
-    // Add an unreadable session file so the copier cannot copy it (`copy_lacks`).
+    // Hold back session-file uploads on `a` and add a new session file so `home_ready` hits
+    // `copy_lacks` (works as root too).
+    desk.a.0.instance.set_var("VENDETTA_TEST_HOLD_FILES", "1");
     let unread = carried(&desk.a)
         .join("work-at-a")
         .join(SESSION)
         .join("unread.txt");
-    std::fs::write(&unread, "cannot be copied").unwrap();
-    std::fs::set_permissions(&unread, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::write(&unread, "held back from copy").unwrap();
 
     // Turn ends: agent stops, `home_ready` refuses `copy_lacks`, `waiting` clears and `trouble` shows.
     agent.set("idle", json!([]));
@@ -1555,7 +1541,6 @@ fn a_waiting_move_refused_for_copy_lacks_after_stop_completes_with_knowing() {
         json!({"agent": key(), "to": "b", "knowing": "copy_lacks"}),
     );
     desk.settled_at_b();
-    let _ = std::fs::set_permissions(&unread, std::fs::Permissions::from_mode(0o600));
 }
 
 /// Point 1: a chat not yet in the message log (during the 30 s `early` window after start) is read
@@ -1672,7 +1657,6 @@ fn a_chat_not_yet_in_the_log_syncs_and_moves_during_early_window() {
 /// retries on its own and settles without needing `--knowing`.
 #[test]
 fn copy_lacks_retries_and_settles_once_upload_finishes() {
-    use std::os::unix::fs::PermissionsExt;
     timers(&[("CHAT_MOVES_COPY_WAIT", "200")]);
     let desk = desk();
     let agent = LiveCarried::start(&desk, "running", json!([]));
@@ -1681,13 +1665,14 @@ fn copy_lacks_retries_and_settles_once_upload_finishes() {
         .owner("move_agent", json!({"agent": key(), "to": "b"}));
     assert_eq!(moved["state"], "waiting", "{moved}");
 
-    // Block copying of a session file so the first `home_ready` hits `copy_lacks:`.
+    // Hold back session-file uploads on `a` so the first `home_ready` hits `copy_lacks:`
+    // (works as root too).
+    desk.a.0.instance.set_var("VENDETTA_TEST_HOLD_FILES", "1");
     let unread = carried(&desk.a)
         .join("work-at-a")
         .join(SESSION)
         .join("slow.txt");
     std::fs::write(&unread, "slow upload").unwrap();
-    std::fs::set_permissions(&unread, std::fs::Permissions::from_mode(0o000)).unwrap();
 
     agent.set("idle", json!([]));
     wait(
@@ -1700,8 +1685,8 @@ fn copy_lacks_retries_and_settles_once_upload_finishes() {
         },
     );
 
-    // Unblock the file: without passing `--knowing`, the worker retries and settles on `b`.
-    std::fs::set_permissions(&unread, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // Release the upload: without passing `--knowing`, the worker retries and settles on `b`.
+    desk.a.0.instance.remove_var("VENDETTA_TEST_HOLD_FILES");
     desk.settled_at_b();
 }
 
