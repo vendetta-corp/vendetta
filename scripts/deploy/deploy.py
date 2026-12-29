@@ -476,10 +476,10 @@ def together(hosts, work):
 
 def old_ones(seen, commit, gone, but=()):
     """The computers in SEEN, a coordinator's list, that run neither COMMIT nor a later one, BUT for these ids, and
-    for those GONE, by name, as long as they are."""
+    for those GONE, by name, unless one is linked or was as the coordinator last stopped."""
     return [f"{worker.get('name') or worker['id']} runs {(worker.get('revision') or 'an unknown commit')[:9]}"
             for worker in seen if worker.get("revision") != commit and worker["id"] not in but
-            and not (worker.get("name") in gone and worker.get("state") == "unreachable")
+            and not (worker.get("name") in gone and worker.get("state") == "unreachable" and not worker.get("awaited"))
             and (not worker.get("revision") or older(worker["revision"], commit))]
 
 
