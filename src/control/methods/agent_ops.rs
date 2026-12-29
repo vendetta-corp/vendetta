@@ -605,17 +605,9 @@ impl Control {
                     if start.is_empty() {
                         return None;
                     }
-                    let active = local_member_working(other, &start);
-                    active.then(|| {
-                        vendetta_protocol::conversation_key(
-                            &identity.boot,
-                            other.provider.as_str(),
-                            other.pid,
-                            &start,
-                            &other.session_id,
-                        )
-                    })
+                    local_working_keys(&identity.boot, other, &start)
                 })
+                .flatten()
                 .collect();
             ensure!(
                 !teams.tree_works(&conversation, &working),
@@ -1191,6 +1183,24 @@ fn local_member_working(other: &Agent, start: &str) -> bool {
         || discovery::starting(other.updated_ms, start)
 }
 
+/// Both the `conversation_key` and `process_key` of an active local member, so a
+/// member still tracked under `process_key` in `teams.json` after gaining a
+/// `session_id` still counts as working.
+fn local_working_keys(boot: &str, other: &Agent, start: &str) -> Option<[String; 2]> {
+    local_member_working(other, start).then(|| {
+        [
+            vendetta_protocol::conversation_key(
+                boot,
+                other.provider.as_str(),
+                other.pid,
+                start,
+                &other.session_id,
+            ),
+            vendetta_protocol::process_key(boot, other.provider.as_str(), other.pid, start),
+        ]
+    })
+}
+
 #[cfg(test)]
 mod unread_tests {
     use super::*;
@@ -1223,6 +1233,38 @@ mod unread_tests {
         assert!(!local_member_working(&agent, &start));
         agent.state = State::Running;
         assert!(local_member_working(&agent, &start));
+    }
+
+    #[test]
+    fn local_working_keys_match_a_member_still_keyed_by_process_key_in_teams() {
+        let _instance = vendetta_instance::Instance::new("local-process-key").enter();
+        let start = vendetta_ui_common::process::process_start(std::process::id());
+        let agent: Agent = serde_json::from_value(serde_json::json!({
+            "provider": "claude",
+            "title": "",
+            "pid": std::process::id(),
+            "session_id": "sess-new",
+            "state": "running",
+            "question_pending": false,
+            "detail": "",
+            "updated_ms": 1,
+            "source": "",
+            "cwd": ""
+        }))
+        .unwrap();
+        let keys: std::collections::HashSet<String> = local_working_keys("boot1", &agent, &start)
+            .into_iter()
+            .flatten()
+            .collect();
+        let proc_key = vendetta_protocol::process_key("boot1", "claude", agent.pid, &start);
+        let conv_key =
+            vendetta_protocol::conversation_key("boot1", "claude", agent.pid, &start, "sess-new");
+        assert!(keys.contains(&proc_key));
+        assert!(keys.contains(&conv_key));
+
+        let mut teams = vendetta_agents::agents::teams::Teams::default();
+        teams.assign("mgr", &[proc_key]).unwrap();
+        assert!(teams.tree_works("mgr", &keys));
     }
 
     #[test]
