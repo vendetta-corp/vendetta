@@ -984,8 +984,10 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>, slot: Slot) -> Result
                 .and_then(|()| coordinator.leases.drop_worker(&worker_id))
                 .and_then(|()| drop_places(coordinator, &worker_id))
                 .and_then(|()| coordinator.credentials.drop_worker(&worker_id))
-                .and_then(|()| drop_shared(coordinator, &worker_id, made))
-            {
+                .and_then(|()| {
+                    coordinator.joined.forget(&worker_id);
+                    drop_shared(coordinator, &worker_id, made)
+                }) {
                 Ok(()) => Own::Left,
                 Err(error) => Own::Refused {
                     error: format!("{error:#}"),

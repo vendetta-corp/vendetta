@@ -497,6 +497,20 @@ pub fn session_arg<'a>(method: &ServiceMethod, args: &'a Value) -> Option<&'a st
         .filter(|s| !s.is_empty())
 }
 
+/// Extracts the session id to pin after a successful call: prefers `result`
+/// (server-generated ids like `narrate_start`), else `args` (caller-generated
+/// ids like `voice-brain` `open`); never pins on `session_end`.
+pub fn session_id<'a>(
+    method: &ServiceMethod,
+    args: &'a Value,
+    result: &'a Value,
+) -> Option<&'a str> {
+    if method.session_end {
+        return None;
+    }
+    session_result(method, result).or_else(|| session_arg(method, args))
+}
+
 /// Extracts a method's declared `session_key` value from `result` (non-empty string).
 pub fn session_result<'a>(method: &ServiceMethod, result: &'a Value) -> Option<&'a str> {
     let key = method.session_key.as_deref()?;

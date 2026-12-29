@@ -733,7 +733,7 @@ pub(super) fn try_handle(
                         }
                         let target = &targets[0];
                         let answer = invoke(target)?;
-                        if let Some(id) = offers::session_result(&target.method, &answer) {
+                        if let Some(id) = offers::session_id(&target.method, &call_args, &answer) {
                             crate::worker::fleet::sessions().pin(service, id, &target.worker_id);
                         }
                         return Ok(answer);
@@ -790,7 +790,8 @@ pub(super) fn try_handle(
                     .into_iter()
                     .find(|s| s.name == service)
                     .and_then(|s| s.methods.into_iter().find(|m| m.name == method))
-                && let Some(id) = vendetta_base::link::offers::session_result(&decl, &answer)
+                && let Some(id) =
+                    vendetta_base::link::offers::session_id(&decl, &args.args, &answer)
             {
                 crate::worker::fleet::sessions().pin(service, id, "");
             }

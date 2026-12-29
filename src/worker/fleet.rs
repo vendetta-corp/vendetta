@@ -2476,7 +2476,7 @@ pub(crate) fn install_shared_services() {
                     } else {
                         let target = &targets[0];
                         let answer = invoke(target)?;
-                        if let Some(id) = offers::session_result(&target.method, &answer) {
+                        if let Some(id) = offers::session_id(&target.method, &call_args, &answer) {
                             sessions().pin(service, id, &target.worker_id);
                         }
                         Ok(answer)

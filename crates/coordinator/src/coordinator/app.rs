@@ -517,7 +517,9 @@ impl App {
                                 &self.plugin,
                                 Direct::to(&target.worker_id, "service_call", params),
                             )?;
-                            if let Some(id) = offers::session_result(&target.method, &answer) {
+                            if let Some(id) =
+                                offers::session_id(&target.method, &call_args, &answer)
+                            {
                                 coordinator.sessions.pin(service, id, &target.worker_id);
                             }
                             Ok(Some(answer))
