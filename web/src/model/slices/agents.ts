@@ -752,13 +752,14 @@ export class AgentsSlice {
   async moveAgent(
     this: AppStore,
     topic: string,
-    opts: { to?: string; knowing?: "copy_lacks" | "copy_unclear"; project?: string; from?: string; onlyMoving?: boolean } = {},
+    opts: { to?: string; knowing?: "copy_lacks" | "copy_unclear"; project?: string; from?: string; onlyMoving?: boolean; stop?: "when_done" | "now" } = {},
   ): Promise<RequestOutcome> {
     const args: Record<string, unknown> = { topic };
     if (opts.to) args.to = opts.to;
     if (opts.knowing) args.knowing = opts.knowing;
     if (opts.project) args.project = opts.project;
     if (opts.onlyMoving) args.only_moving = true;
+    if (opts.stop) args.stop = opts.stop;
     const outcome = await this.call("agents", "move", args, opts.to ? 100 : 35);
     const clear = this.movePollers.get(topic);
     if (clear) {
@@ -778,13 +779,14 @@ export class AgentsSlice {
       const value = obj(outcome.value);
       const state = str(value.state);
       const computer = str(value.computer) ?? opts.to ?? "";
+      const waiting = str(value.waiting);
       const trouble = str(value.trouble);
       const prev = this.movingChats.get(topic);
-      if (state === "moving") {
+      if (state === "moving" || state === "waiting") {
         const rawFrom = opts.from ?? prev?.from;
         const from = rawFrom && rawFrom !== computer ? rawFrom : undefined;
         const next = new Map(this.movingChats);
-        next.set(topic, { to: computer, from, trouble });
+        next.set(topic, { to: computer, from, state, waiting, trouble });
         this.movingChats = next;
         schedule();
       } else if (this.movingChats.has(topic)) {

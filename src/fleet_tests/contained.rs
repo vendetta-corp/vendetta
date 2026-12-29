@@ -217,12 +217,20 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
             "home_move",
             json!({"chat": key(&a.id, "agent"), "to": lab.id, "term": 1}),
         ),
+        (
+            "home_ready",
+            json!({"conversation": "one", "term": 2, "stood": {"runs": false, "kept": false, "declared": false, "master": false, "files": []}}),
+        ),
         ("home_about", json!({"conversation": "one", "term": 2})),
         ("home_settle", json!({"conversation": "one", "term": 2})),
         ("home_stands", json!({"chat": key(&a.id, "agent")})),
         (
             "home_trouble",
             json!({"conversation": "one", "term": 2, "why": "x"}),
+        ),
+        (
+            "home_waiting",
+            json!({"conversation": "one", "term": 2, "waiting": "turn"}),
         ),
         ("log_anew", json!({})),
         ("log_at", json!({})),

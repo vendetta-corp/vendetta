@@ -492,7 +492,9 @@ fn save(
     }
     let starts = starts && !args.after_turn;
     let after = process.clone();
-    kept.starts = (ended && starts).then_some(Starts {
+    let waiting_to_leave = homes::elsewhere(&conversation)
+        .is_some_and(|home| home.state == vendetta_protocol::rpc::homes::HomeState::Waiting);
+    kept.starts = ((ended || waiting_to_leave) && starts).then_some(Starts {
         after: process,
         times: 0,
         at_ms: 0,
@@ -2245,8 +2247,28 @@ pub(in crate::control::methods) fn waits_for_restart(
 
 /// Drops what still waits for a conversation its owner stopped.
 pub(in crate::control::methods) fn stopped(control: &Control, conversation: &str) {
+    // A chat waiting to move or moving keeps its waiting messages to hand on to its new computer.
+    if homes::elsewhere(conversation).is_some() {
+        return;
+    }
     for message in waiting_for(conversation) {
         take_back(control, &message);
+    }
+}
+
+/// Marks messages already waiting for `conversation` (that may start it) with `starts` when its
+/// agent is stopped for a move, so if the move is later given up they resume the agent here.
+pub(in crate::control::methods) fn moving_stopped(conversation: &str, process: &str) {
+    for message in waiting_for(conversation) {
+        let may_resume = message.kept.owners
+            || (message.kept.origin.kind != OriginKind::Person && !is_team_update(&message.kept));
+        if may_resume && message.kept.starts.is_none() && !message.is_queued() {
+            let _ = message.starts(Starts {
+                after: process.to_owned(),
+                times: 0,
+                at_ms: 0,
+            });
+        }
     }
 }
 

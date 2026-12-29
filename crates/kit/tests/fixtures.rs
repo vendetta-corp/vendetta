@@ -363,19 +363,3 @@ fn the_login_row_and_placement_read_as_every_app_shows_them() {
         assert_eq!(shown, expected, "{case}");
     }
 }
-
-#[test]
-fn a_chat_runs_on_the_place_its_worker_and_sandbox_name() {
-    use vendetta_kit::placement;
-    for case in fixture("placement")["chats"].as_array().unwrap() {
-        let places: Vec<vendetta_app_wire::ProjectPlace> =
-            serde_json::from_value(case["places"].clone()).unwrap();
-        let chat = serde_json::from_value(case["chat"].clone()).unwrap();
-        assert_eq!(
-            placement::place_of_chat(&places, &chat).as_deref(),
-            case["place"].as_str(),
-            "{}",
-            case["name"]
-        );
-    }
-}

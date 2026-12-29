@@ -394,21 +394,6 @@ final class NewAgentTests: XCTestCase {
         XCTAssertFalse(ProjectSession(name: "shop", cwd: "", group: "g1", sharedBy: "Ana").offersPlaces)
     }
 
-    /// The place a chat runs on, by its worker and sandbox (fixtures/kit/placement.json).
-    func testAChatsPlaceIsItsWorkersAndSandboxes() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../fixtures/kit/placement.json").standardized
-        let cases = try JSON.parse(String(contentsOf: url, encoding: .utf8))["chats"].array ?? []
-        XCTAssertFalse(cases.isEmpty)
-        for item in cases {
-            let project = ProjectSession(name: "shop", cwd: "", record: "p1", places: try item["places"].decode([WireProjectPlace].self))
-            let chat = item["chat"]
-            let worker = chat["worker"].string.map { WireTopicWorker(id: $0, name: chat["name"].string ?? "") }
-            let place = project.place(ofChat: worker, own: chat["own"].bool == true, sandbox: chat["sandbox"].string)
-            XCTAssertEqual(place?.place, item["place"].string, item["name"].string ?? "")
-        }
-    }
-
     /// On a coordinator Chats lists each worker as a place: those that take a chat are offered,
     /// for a new chat to pick from.
     func testChatsOffersTheWorkersThatTakeAChat() throws {

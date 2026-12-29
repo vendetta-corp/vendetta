@@ -7911,113 +7911,6 @@ public func FfiConverterTypeKitChatList_lower(_ value: KitChatList) -> RustBuffe
 
 
 /**
- * Where a chat's agent runs, as its topic says.
- */
-public struct KitChatPlace {
-    /**
-     * Its worker's id and name; none where the app's server names none.
-     */
-    public var worker: String?
-    public var name: String?
-    /**
-     * Its worker is the one the app talks to.
-     */
-    public var own: Bool
-    /**
-     * Its sandbox, by its own name.
-     */
-    public var sandbox: String?
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * Its worker's id and name; none where the app's server names none.
-         */worker: String?, name: String?, 
-        /**
-         * Its worker is the one the app talks to.
-         */own: Bool, 
-        /**
-         * Its sandbox, by its own name.
-         */sandbox: String?) {
-        self.worker = worker
-        self.name = name
-        self.own = own
-        self.sandbox = sandbox
-    }
-}
-
-#if compiler(>=6)
-extension KitChatPlace: Sendable {}
-#endif
-
-
-extension KitChatPlace: Equatable, Hashable {
-    public static func ==(lhs: KitChatPlace, rhs: KitChatPlace) -> Bool {
-        if lhs.worker != rhs.worker {
-            return false
-        }
-        if lhs.name != rhs.name {
-            return false
-        }
-        if lhs.own != rhs.own {
-            return false
-        }
-        if lhs.sandbox != rhs.sandbox {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(worker)
-        hasher.combine(name)
-        hasher.combine(own)
-        hasher.combine(sandbox)
-    }
-}
-
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeKitChatPlace: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitChatPlace {
-        return
-            try KitChatPlace(
-                worker: FfiConverterOptionString.read(from: &buf), 
-                name: FfiConverterOptionString.read(from: &buf), 
-                own: FfiConverterBool.read(from: &buf), 
-                sandbox: FfiConverterOptionString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: KitChatPlace, into buf: inout [UInt8]) {
-        FfiConverterOptionString.write(value.worker, into: &buf)
-        FfiConverterOptionString.write(value.name, into: &buf)
-        FfiConverterBool.write(value.own, into: &buf)
-        FfiConverterOptionString.write(value.sandbox, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitChatPlace_lift(_ buf: RustBuffer) throws -> KitChatPlace {
-    return try FfiConverterTypeKitChatPlace.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitChatPlace_lower(_ value: KitChatPlace) -> RustBuffer {
-    return FfiConverterTypeKitChatPlace.lower(value)
-}
-
-
-/**
  * What a chat draws (`rows::ChatRows`); messages packed.
  */
 public struct KitChatRows {
@@ -10169,6 +10062,111 @@ public func FfiConverterTypeKitHint_lift(_ buf: RustBuffer) throws -> KitHint {
 #endif
 public func FfiConverterTypeKitHint_lower(_ value: KitHint) -> RustBuffer {
     return FfiConverterTypeKitHint.lower(value)
+}
+
+
+/**
+ * One computer entry in Details → Host (`chat_move::HostOption`).
+ */
+public struct KitHostOption {
+    public var id: String
+    public var name: String
+    public var os: String
+    public var icon: String?
+    public var current: Bool
+    public var reason: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, os: String, icon: String?, current: Bool, reason: String?) {
+        self.id = id
+        self.name = name
+        self.os = os
+        self.icon = icon
+        self.current = current
+        self.reason = reason
+    }
+}
+
+#if compiler(>=6)
+extension KitHostOption: Sendable {}
+#endif
+
+
+extension KitHostOption: Equatable, Hashable {
+    public static func ==(lhs: KitHostOption, rhs: KitHostOption) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.os != rhs.os {
+            return false
+        }
+        if lhs.icon != rhs.icon {
+            return false
+        }
+        if lhs.current != rhs.current {
+            return false
+        }
+        if lhs.reason != rhs.reason {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(name)
+        hasher.combine(os)
+        hasher.combine(icon)
+        hasher.combine(current)
+        hasher.combine(reason)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitHostOption: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitHostOption {
+        return
+            try KitHostOption(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                os: FfiConverterString.read(from: &buf), 
+                icon: FfiConverterOptionString.read(from: &buf), 
+                current: FfiConverterBool.read(from: &buf), 
+                reason: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitHostOption, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.os, into: &buf)
+        FfiConverterOptionString.write(value.icon, into: &buf)
+        FfiConverterBool.write(value.current, into: &buf)
+        FfiConverterOptionString.write(value.reason, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitHostOption_lift(_ buf: RustBuffer) throws -> KitHostOption {
+    return try FfiConverterTypeKitHostOption.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitHostOption_lower(_ value: KitHostOption) -> RustBuffer {
+    return FfiConverterTypeKitHostOption.lower(value)
 }
 
 
@@ -12890,7 +12888,7 @@ public func FfiConverterTypeKitMoveBanner_lower(_ value: KitMoveBanner) -> RustB
  */
 public struct KitMoveDecision {
     /**
-     * `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
+     * `confirmCopy`, `pickProject`, or `failed`.
      */
     public var kind: String
     public var knowing: String?
@@ -12900,7 +12898,7 @@ public struct KitMoveDecision {
     // declare one manually.
     public init(
         /**
-         * `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
+         * `confirmCopy`, `pickProject`, or `failed`.
          */kind: String, knowing: String?, message: String) {
         self.kind = kind
         self.knowing = knowing
@@ -29746,6 +29744,31 @@ fileprivate struct FfiConverterSequenceTypeKitHeld: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeKitHostOption: FfiConverterRustBuffer {
+    typealias SwiftType = [KitHostOption]
+
+    public static func write(_ value: [KitHostOption], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitHostOption.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitHostOption] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitHostOption]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitHostOption.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeKitKeptCopy: FfiConverterRustBuffer {
     typealias SwiftType = [KitKeptCopy]
 
@@ -31712,14 +31735,48 @@ public func chatMenu(kind: KitMenuKind, chat: KitMenuChat, context: KitMenuConte
 })
 }
 /**
- * The banner shown while a chat moves (`chat_move::banner`).
+ * The banner shown while a chat waits to move or moves (`chat_move::banner`).
  */
-public func chatMoveBanner(to: String, from: String?, trouble: String?) -> KitMoveBanner  {
+public func chatMoveBanner(to: String, from: String?, state: String?, waiting: String?, trouble: String?) -> KitMoveBanner  {
     return try!  FfiConverterTypeKitMoveBanner_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_chat_move_banner(
         FfiConverterString.lower(to),
         FfiConverterOptionString.lower(from),
+        FfiConverterOptionString.lower(state),
+        FfiConverterOptionString.lower(waiting),
         FfiConverterOptionString.lower(trouble),$0
+    )
+})
+}
+/**
+ * Whether Details → Host offers the move dropdown (`chat_move::can_move_chat`).
+ */
+public func chatMoveCanMoveChat(workersJson: String, harnessesJson: String, provider: String?, topicWorkerId: String?, selfWorker: String?, master: Bool, hasSandbox: Bool, declared: Bool, shared: Bool, starting: Bool, moveUnsupported: Bool, moving: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_chat_move_can_move_chat(
+        FfiConverterString.lower(workersJson),
+        FfiConverterString.lower(harnessesJson),
+        FfiConverterOptionString.lower(provider),
+        FfiConverterOptionString.lower(topicWorkerId),
+        FfiConverterOptionString.lower(selfWorker),
+        FfiConverterBool.lower(master),
+        FfiConverterBool.lower(hasSandbox),
+        FfiConverterBool.lower(declared),
+        FfiConverterBool.lower(shared),
+        FfiConverterBool.lower(starting),
+        FfiConverterBool.lower(moveUnsupported),
+        FfiConverterBool.lower(moving),$0
+    )
+})
+}
+/**
+ * What the confirmation step says stays behind (`chat_move::confirm_sentence`).
+ */
+public func chatMoveConfirmSentence(to: String, inTurn: Bool) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_chat_move_confirm_sentence(
+        FfiConverterString.lower(to),
+        FfiConverterBool.lower(inTurn),$0
     )
 })
 }
@@ -31739,13 +31796,11 @@ public func chatMoveCurrentComputer(workersJson: String, topicWorkerId: String?,
 /**
  * Decides how to handle a refusal from `agents move` (`chat_move::decide`).
  */
-public func chatMoveDecide(reason: String?, message: String, stoppedJustNow: Bool, elapsedMs: UInt32) -> KitMoveDecision  {
+public func chatMoveDecide(reason: String?, message: String) -> KitMoveDecision  {
     return try!  FfiConverterTypeKitMoveDecision_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_chat_move_decide(
         FfiConverterOptionString.lower(reason),
-        FfiConverterString.lower(message),
-        FfiConverterBool.lower(stoppedJustNow),
-        FfiConverterUInt32.lower(elapsedMs),$0
+        FfiConverterString.lower(message),$0
     )
 })
 }
@@ -31761,12 +31816,28 @@ public func chatMoveHarnessMoves(provider: String?, harnessesJson: String) -> Bo
 })
 }
 /**
- * One sentence shown before stopping an idle agent to move its chat (`chat_move::stop_sentence`).
+ * Computers listed in Details → Host (`chat_move::host_options`).
  */
-public func chatMoveStopSentence(to: String) -> String  {
+public func chatMoveHostOptions(workersJson: String, topicWorkerId: String?, selfWorker: String?, movingTo: String?, projectId: String?, projectPlacesJson: String?) -> [KitHostOption]  {
+    return try!  FfiConverterSequenceTypeKitHostOption.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_chat_move_host_options(
+        FfiConverterString.lower(workersJson),
+        FfiConverterOptionString.lower(topicWorkerId),
+        FfiConverterOptionString.lower(selfWorker),
+        FfiConverterOptionString.lower(movingTo),
+        FfiConverterOptionString.lower(projectId),
+        FfiConverterOptionString.lower(projectPlacesJson),$0
+    )
+})
+}
+/**
+ * Short status shown beside the target host while waiting or moving (`chat_move::host_status`).
+ */
+public func chatMoveHostStatus(state: String?, waiting: String?) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_chat_move_stop_sentence(
-        FfiConverterString.lower(to),$0
+    uniffi_vendetta_kit_fn_func_chat_move_host_status(
+        FfiConverterOptionString.lower(state),
+        FfiConverterOptionString.lower(waiting),$0
     )
 })
 }
@@ -33177,18 +33248,6 @@ public func placeShort(worker: String?, sandbox: String?) -> String?  {
     uniffi_vendetta_kit_fn_func_place_short(
         FfiConverterOptionString.lower(worker),
         FfiConverterOptionString.lower(sandbox),$0
-    )
-})
-}
-/**
- * The one of a project's `places` (JSON) a chat runs on, by its name; none
- * when the project has no place there (`placement::place_of_chat`).
- */
-public func placementOfChat(places: String, chat: KitChatPlace) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_placement_of_chat(
-        FfiConverterString.lower(places),
-        FfiConverterTypeKitChatPlace_lower(chat),$0
     )
 })
 }
@@ -34660,19 +34719,28 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_chat_menu() != 10399) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_chat_move_banner() != 41935) {
+    if (uniffi_vendetta_kit_checksum_func_chat_move_banner() != 12863) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_chat_move_can_move_chat() != 5425) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_chat_move_confirm_sentence() != 14637) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_move_current_computer() != 56851) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_chat_move_decide() != 6477) {
+    if (uniffi_vendetta_kit_checksum_func_chat_move_decide() != 40160) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_move_harness_moves() != 47160) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_chat_move_stop_sentence() != 3927) {
+    if (uniffi_vendetta_kit_checksum_func_chat_move_host_options() != 19641) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_chat_move_host_status() != 8981) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_move_targets() != 10458) {
@@ -35102,9 +35170,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_place_short() != 19396) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_placement_of_chat() != 43406) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_project_color_name() != 33809) {

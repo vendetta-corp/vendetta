@@ -93,11 +93,6 @@ pub(crate) enum Pending {
     Info(String),
     /// A running agent's new model or effort: the chat, its provider.
     Choice(String, String),
-    /// Stopping an idle agent before moving its chat.
-    MoveStop {
-        topic: String,
-        attempt: u64,
-    },
     /// Moving a chat to another computer, or polling how a move stands.
     Move {
         topic: String,
@@ -344,12 +339,70 @@ impl Model {
             .then(|| endpoints.unreachable_note(&worker.name))
     }
 
-    /// The note in the composer's place: its move under way, its deletion that waits, else why it is out of reach.
+    /// Whether `topic` can move (the kit's single rule across web, iPhone, and terminal).
+    pub(crate) fn can_move(&self, topic: &Topic) -> bool {
+        let harnesses: Vec<vendetta_app_wire::Harness> = topic
+            .provider
+            .as_deref()
+            .filter(|p| crate::harnesses::has(p, vendetta_protocol::Capability::TranscriptCwd))
+            .map(|p| vendetta_app_wire::Harness {
+                id: p.to_owned(),
+                name: p.to_owned(),
+                logo: None,
+                capabilities: vec!["transcript_cwd".into()],
+                efforts: vec![],
+                launchable: true,
+                running: true,
+            })
+            .into_iter()
+            .collect();
+        vendetta_kit::chat_move::can_move_chat(
+            &self.workers,
+            &harnesses,
+            topic.provider.as_deref(),
+            topic.worker.as_ref().map(|w| w.id.as_str()),
+            self.self_worker.as_deref(),
+            topic.master,
+            topic.sandbox.is_some(),
+            topic.declared.is_some(),
+            topic.shared.is_some(),
+            topic.start.is_some(),
+            self.move_unsupported,
+            self.moving.contains_key(&topic.id),
+        )
+    }
+
+    /// Banner shown above the composer while a chat waits for its turn or background work to end.
+    pub(crate) fn waiting_move_note(&self, topic: &Topic) -> Option<String> {
+        let moving = self
+            .moving
+            .get(&topic.id)
+            .filter(|m| m.state.as_deref() == Some("waiting"))?;
+        let b = vendetta_kit::chat_move::banner(
+            &moving.to,
+            moving.from.as_deref(),
+            moving.state.as_deref(),
+            moving.waiting.as_deref(),
+            moving.trouble.as_deref(),
+        );
+        Some(match b.trouble {
+            Some(trouble) => format!("{} {trouble}", b.title),
+            None => b.title,
+        })
+    }
+
+    /// The note in the composer's place: its move under way (once moving, not waiting), its deletion that waits, else why it is out of reach.
     pub(crate) fn read_only(&self, topic: &Topic) -> Option<String> {
-        if let Some(moving) = self.moving.get(&topic.id) {
+        if let Some(moving) = self
+            .moving
+            .get(&topic.id)
+            .filter(|m| m.state.as_deref() != Some("waiting"))
+        {
             let b = vendetta_kit::chat_move::banner(
                 &moving.to,
                 moving.from.as_deref(),
+                moving.state.as_deref(),
+                moving.waiting.as_deref(),
                 moving.trouble.as_deref(),
             );
             return Some(match b.trouble {
@@ -603,10 +656,12 @@ impl Model {
         }
         // Not every event reaches the engine's effects: upload statuses come as they are.
         for event in &events {
+            let mut recheck_move = false;
             if matches!(event["type"].as_str(), Some("snapshot" | "welcome")) {
                 self.self_worker = event["self_worker"].as_str().map(str::to_owned);
                 self.move_unsupported = false;
                 self.move_checked.clear();
+                recheck_move = true;
             }
             if matches!(
                 event["type"].as_str(),
@@ -625,6 +680,10 @@ impl Model {
                 self.workers = workers;
                 changed.list = true;
                 changed.open = true;
+                recheck_move = true;
+            }
+            if recheck_move && let Some(open) = self.open.clone() {
+                self.check_moving_once(&open);
             }
             if frame["type"] == "events"
                 && matches!(event["type"].as_str(), Some("ui" | "ui_action_result"))
@@ -967,22 +1026,6 @@ impl Model {
                 let topic = topic.clone();
                 self.read_info(&topic);
             }
-            (Pending::MoveStop { topic, attempt }, Ok(_)) => {
-                self.move_replies
-                    .push(super::chat_move::MoveReply::Stopped {
-                        topic: topic.clone(),
-                        attempt: *attempt,
-                        result: Ok(()),
-                    });
-            }
-            (Pending::MoveStop { topic, attempt }, Err((message, uncertain, _))) => {
-                self.move_replies
-                    .push(super::chat_move::MoveReply::Stopped {
-                        topic: topic.clone(),
-                        attempt: *attempt,
-                        result: Err((message, uncertain)),
-                    });
-            }
             (
                 Pending::Move {
                     topic,
@@ -998,15 +1041,18 @@ impl Model {
                     .or(to.as_deref())
                     .unwrap_or_default()
                     .to_owned();
+                let waiting = value["waiting"].as_str().map(str::to_owned);
                 let trouble = value["trouble"].as_str().map(str::to_owned);
                 let prev_from = self.moving.get(topic).and_then(|m| m.from.clone());
-                if state == Some("moving") {
+                if matches!(state, Some("moving" | "waiting")) {
                     let clean_from = from.clone().or(prev_from).filter(|f| f != &computer);
                     self.moving.insert(
                         topic.clone(),
                         super::chat_move::MovingChat {
                             to: computer,
                             from: clean_from,
+                            state: state.map(str::to_owned),
+                            waiting,
                             trouble,
                             next_poll_ms: super::now_ms()
                                 + vendetta_kit::chat_move::MOVE_POLL_MS as i64,
@@ -1094,14 +1140,6 @@ impl Model {
         if !self.online() {
             let offline = "Offline. Nothing was sent.".to_owned();
             match kind {
-                Pending::MoveStop { topic, attempt } => {
-                    self.move_replies
-                        .push(super::chat_move::MoveReply::Stopped {
-                            topic,
-                            attempt,
-                            result: Err((offline, false)),
-                        });
-                }
                 Pending::Move {
                     topic,
                     attempt,
@@ -1238,17 +1276,6 @@ impl Model {
         );
     }
 
-    pub(crate) fn stop_for_move(&mut self, topic: &str, attempt: u64) {
-        self.request(
-            Pending::MoveStop {
-                topic: topic.to_owned(),
-                attempt,
-            },
-            json!({"type": "agents", "action": "stop", "args": {"topic": topic}}),
-            false,
-        );
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn move_agent(
         &mut self,
@@ -1259,6 +1286,7 @@ impl Model {
         knowing: Option<String>,
         project: Option<String>,
         only_moving: bool,
+        stop: Option<String>,
     ) {
         let mut args = json!({"topic": topic});
         if let Some(to) = &to {
@@ -1272,6 +1300,9 @@ impl Model {
         }
         if only_moving {
             args["only_moving"] = json!(true);
+        }
+        if let Some(stop) = &stop {
+            args["stop"] = json!(stop);
         }
         self.request(
             Pending::Move {
@@ -1310,7 +1341,7 @@ impl Model {
             if let Some(m) = self.moving.get_mut(&topic) {
                 m.next_poll_ms = now_ms + 30_000;
             }
-            self.move_agent(&topic, 0, None, None, None, None, false);
+            self.move_agent(&topic, 0, None, None, None, None, false, None);
         }
     }
 
@@ -1649,7 +1680,7 @@ impl Model {
         self.check_moving_once(topic);
     }
 
-    /// Asks once when an exited (or offline-host), movable chat opens whether a move is already under way.
+    /// Asks once when a movable chat opens (or reconnects) whether a move is already under way.
     fn check_moving_once(&mut self, topic_id: &str) {
         if !self.online()
             || self.move_unsupported
@@ -1661,28 +1692,7 @@ impl Model {
         let Some(topic) = self.topic(topic_id).cloned() else {
             return;
         };
-        let host_away = self.unreachable(&topic).is_some();
-        if (topic.state != AgentState::Exited && !host_away)
-            || topic.master
-            || topic.declared.is_some()
-            || topic.sandbox.is_some()
-            || topic.shared.is_some()
-            || topic.start.is_some()
-            || topic.ended.is_some()
-        {
-            return;
-        }
-        let moves = topic.provider.as_deref().is_some_and(|p| {
-            crate::harnesses::has(p, vendetta_protocol::Capability::TranscriptCwd)
-        });
-        if !moves
-            || vendetta_kit::chat_move::targets(
-                &self.workers,
-                topic.worker.as_ref().map(|w| w.id.as_str()),
-                self.self_worker.as_deref(),
-            )
-            .is_empty()
-        {
+        if !self.can_move(&topic) {
             return;
         }
         self.move_checked.insert(topic_id.to_owned());
@@ -1692,7 +1702,7 @@ impl Model {
             topic.worker.as_ref().map(|w| w.name.as_str()),
             self.self_worker.as_deref(),
         );
-        self.move_agent(topic_id, 0, None, from, None, None, false);
+        self.move_agent(topic_id, 0, None, from, None, None, false, None);
     }
 
     /// Drops in-memory fetched tool details for `topic` and collapses its

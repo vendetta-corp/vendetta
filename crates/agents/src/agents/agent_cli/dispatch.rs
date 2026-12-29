@@ -26,7 +26,7 @@ use vendetta_protocol::rpc::{
         ReadAgentTodos, SetAgentPlan,
     },
     deletions::AutoDeletePlan,
-    homes::MoveAgent,
+    homes::{MoveAgent, MoveStop},
     launch::ResumeAgent,
     projects::HOST,
     teams::{
@@ -619,18 +619,41 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
         Command::Move {
             agent,
             computer,
+            now,
             knowing,
             project,
-        } => typed(MoveAgent {
-            agent: listed_key(&agent)?.to_owned(),
-            to: computer,
-            knowing: knowing
-                .map(|word| serde_json::from_value(serde_json::Value::String(word)))
-                .transpose()
-                .context("--knowing is copy_lacks or copy_unclear")?,
-            project,
-            only_moving: false,
-        })?,
+        } => {
+            if computer.is_some() {
+                eprintln!("Work that was not pushed and what runs in the background stay behind.");
+            }
+            let reply = client.call(
+                MoveAgent::METHOD,
+                MoveAgent {
+                    agent: listed_key(&agent)?.to_owned(),
+                    to: computer,
+                    knowing: knowing
+                        .map(|word| serde_json::from_value(serde_json::Value::String(word)))
+                        .transpose()
+                        .context("--knowing is copy_lacks or copy_unclear")?,
+                    project,
+                    only_moving: false,
+                    stop: now.then_some(MoveStop::Now),
+                }
+                .params()?,
+            )?;
+            if reply["state"] == "waiting"
+                && let Some(computer) = reply["computer"].as_str()
+            {
+                match reply["waiting"].as_str() {
+                    Some("turn") => eprintln!("Moves to {computer} when this turn ends."),
+                    Some("background") => {
+                        eprintln!("Moves to {computer} when background work ends.")
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(reply);
+        }
         Command::Options => typed(LaunchOptions {})?,
         Command::Resume { conversation, cwd } => typed(ResumeAgent {
             id: resolve_id(client, &conversation, Scope::Exited)?,

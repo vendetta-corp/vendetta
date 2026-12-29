@@ -13,9 +13,32 @@ pub const CHAT_MOVED: &str = "chat_moved";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HomeState {
+    /// Waiting for its agent to finish its turn or background work before stopping it and moving.
+    Waiting,
     /// Nobody writes: its home has not said yet that it has all of it.
     Moving,
     Settled,
+}
+
+/// How a move handles a running agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveStop {
+    /// Stop an idle agent at once; wait for a running turn, question, approval, or background work.
+    #[default]
+    WhenDone,
+    /// Stop the agent now even if a turn or background work is running.
+    Now,
+}
+
+/// What a `waiting` move is waiting for before stopping the agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveWaiting {
+    /// A turn, question, or approval is in progress.
+    Turn,
+    /// The turn ended, and background work (jobs or sub-agents) is still running.
+    Background,
 }
 
 /// Both ends save it, so a field that a later one added is no error.
@@ -33,12 +56,18 @@ pub struct ChatHome {
     /// It was deleted where it lived. This is kept until what is left at the others is gone too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// While `waiting`: stop the agent immediately even if in a turn or running background work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub now: bool,
+    /// While `waiting`: the move was asked for a manager (refuse if the owner keeps the chat).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_manager: bool,
 }
 
 impl ChatHome {
-    /// The worker that has it now: while it moves, still the one it leaves.
+    /// The worker that has it now: while it waits or moves, still the one it leaves.
     pub fn place(&self) -> &str {
-        let leaves = (self.state == HomeState::Moving).then(|| self.past.last());
+        let leaves = (self.state != HomeState::Settled).then(|| self.past.last());
         leaves.flatten().unwrap_or(&self.home)
     }
 
@@ -62,7 +91,7 @@ impl ChatHome {
     /// Whether worker `id` had it, or is still to have it. Of any other this says nothing.
     pub fn is_not_at(&self, id: &str) -> bool {
         if self.home == id {
-            return self.state == HomeState::Moving;
+            return self.state != HomeState::Settled;
         }
         self.past.iter().any(|past| past == id)
     }
@@ -135,6 +164,29 @@ pub struct HomeMove {
     /// Asked for its manager: refused of a chat the owner keeps, as a deletion is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub for_manager: bool,
+    /// How to handle a running agent: `when_done` (default) or `now`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<MoveStop>,
+}
+
+/// `home_ready {conversation, term, stood}`: the computer the chat is leaving has ended its agent
+/// and the move can advance from `waiting` to `moving`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomeReady {
+    pub conversation: String,
+    pub term: i64,
+    pub stood: ChatStood,
+}
+
+/// `home_waiting {conversation, term, waiting}`: updates what a `waiting` move is waiting on.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomeWaiting {
+    pub conversation: String,
+    pub term: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<MoveWaiting>,
 }
 
 /// `home_settle {conversation, term}`: the asking worker has all of it.
@@ -206,6 +258,9 @@ pub struct HomeStands {
     pub home: Option<ChatHome>,
     /// The name of the computer it lives at, or moves to.
     pub name: String,
+    /// What a `waiting` move is waiting on: `turn` or `background`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<MoveWaiting>,
     /// Why the move does not go on now.
     pub trouble: Option<String>,
 }
@@ -225,6 +280,10 @@ request!(ChatStands = "chat_stands" => ChatStood);
 pub struct ChatStood {
     /// Whether its agent runs.
     pub runs: bool,
+    /// When `runs` is true, what the agent is doing right now: none if safely idle,
+    /// `turn` if in a turn, question, or approval, `background` if background work runs after a turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<MoveWaiting>,
     /// Whether the owner keeps it: only they move it then.
     pub kept: bool,
     /// Whether a project's file says where it runs.
@@ -286,6 +345,10 @@ pub struct MoveAgent {
     /// Only give up a move under way; when not moving, begin nothing and answer how it stands.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub only_moving: bool,
+    /// How to handle a running agent: `when_done` (default) stops an idle agent and waits for a
+    /// working one; `now` stops a working one immediately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<MoveStop>,
 }
 
 request!(MoveAgent = "move_agent" => AgentMoved);
@@ -298,6 +361,9 @@ pub struct AgentMoved {
     /// None of one that never moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<HomeState>,
+    /// What a `waiting` move is waiting on: `turn` or `background`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<MoveWaiting>,
     /// Why the move does not go on now; it is tried again by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<String>,

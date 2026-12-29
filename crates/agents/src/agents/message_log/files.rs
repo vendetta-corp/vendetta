@@ -231,11 +231,18 @@ impl Files {
     /// Sends what is new of the chats to be looked at.
     pub(super) fn copy<W: Way>(&mut self, way: &mut W) -> Result<(), W::Stop> {
         loop {
+            if vendetta_instance::var_os("VENDETTA_TEST_HOLD_FILES").is_some() {
+                return Ok(());
+            }
             // New rows go before the next chat too, not only before its next piece.
             way.first()?;
             let Some((key, look)) = self.next() else {
                 return Ok(());
             };
+            if vendetta_instance::var_os("VENDETTA_TEST_HOLD_FILES").is_some() {
+                looks().entry(key).or_insert(look);
+                return Ok(());
+            }
             if let Err(stop) = self.chat(way, &key, &look) {
                 *self.failed.entry(key.clone()).or_default() += 1;
                 // Unless it is to be looked at anew already.

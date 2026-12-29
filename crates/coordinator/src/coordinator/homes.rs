@@ -16,7 +16,7 @@
 use super::serve::Coordinator;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
@@ -31,8 +31,9 @@ use vendetta_protocol::{
         coordinator::{FleetCall, WORKER_UNCERTAIN},
         homes::{
             self, CHAT_MOVED, COPY_LACKS, COPY_UNCLEAR, ChatFile, ChatHome, ChatLaunch, ChatMarks,
-            ChatStands, ChatStood, CopyKnown, HomeAbout, HomeAsked, HomeMove, HomeSettle,
-            HomeStands, HomeState, HomeTrouble, PROJECT_UNKNOWN,
+            ChatStands, ChatStood, CopyKnown, HomeAbout, HomeAsked, HomeMove, HomeReady,
+            HomeSettle, HomeStands, HomeState, HomeTrouble, HomeWaiting, MoveStop, MoveWaiting,
+            PROJECT_UNKNOWN,
         },
         projects::CHATS_ID,
     },
@@ -44,7 +45,7 @@ const LIMIT: usize = 8192;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Saved {
+struct DiskSaved {
     version: u64,
     value: Vec<ChatHome>,
     /// The workers whose last link could move a chat: any other would go on with one that moved, or
@@ -52,15 +53,87 @@ struct Saved {
     movers: BTreeSet<String>,
     /// What goes along with each that moves now, by its key.
     leaving: BTreeMap<String, Leaving>,
+    /// Chats waiting on their current computer before moving; kept out of `value` so an older
+    /// coordinator (which knows only `moving` and `settled`) still loads `chat-homes.json`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    waiting: Vec<ChatHome>,
+}
+
+#[derive(Clone, Default)]
+struct Saved {
+    version: u64,
+    /// All active and settled entries, including `Waiting`.
+    value: Vec<ChatHome>,
+    movers: BTreeSet<String>,
+    leaving: BTreeMap<String, Leaving>,
+    /// For each `Waiting` entry in `value`, its previous `Settled` entry if it had moved before.
+    /// Kept so `chat-homes.json`'s `value` and older workers see the chat's last settled home.
+    prior: BTreeMap<String, ChatHome>,
+}
+
+impl Saved {
+    fn from_disk(disk: DiskSaved) -> Self {
+        let mut value = disk.value;
+        let mut prior = BTreeMap::new();
+        for w in disk.waiting {
+            if let Some(pos) = value
+                .iter()
+                .position(|one| one.conversation == w.conversation)
+            {
+                let prev = std::mem::replace(&mut value[pos], w);
+                if prev.state == HomeState::Settled {
+                    prior.insert(prev.conversation.clone(), prev);
+                }
+            } else {
+                value.push(w);
+            }
+        }
+        Self {
+            version: disk.version,
+            value,
+            movers: disk.movers,
+            leaving: disk.leaving,
+            prior,
+        }
+    }
+
+    fn to_disk(&self) -> DiskSaved {
+        let mut value = Vec::with_capacity(self.value.len());
+        let mut waiting = Vec::new();
+        for one in &self.value {
+            if one.state == HomeState::Waiting {
+                waiting.push(one.clone());
+                if let Some(settled) = self.prior.get(&one.conversation) {
+                    value.push(settled.clone());
+                }
+            } else {
+                value.push(one.clone());
+            }
+        }
+        DiskSaved {
+            version: self.version,
+            value,
+            movers: self.movers.clone(),
+            leaving: self.leaving.clone(),
+            waiting,
+        }
+    }
 }
 
 /// What the coordinator knew of a chat as its move began: the computer it leaves may be off, and this
 /// one start again, before the other asks.
 #[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Leaving {
     project: String,
     marks: Option<ChatMarks>,
     launch: Option<ChatLaunch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    knowing: Option<CopyKnown>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    for_manager: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waiting: Option<MoveWaiting>,
 }
 
 pub struct Homes {
@@ -75,10 +148,10 @@ const WHY: usize = 400;
 
 impl Homes {
     pub fn open(path: PathBuf) -> Result<Self> {
-        let saved = vendetta_protocol_rt::load_json(&path, super::MAX_STATE)?;
+        let disk: DiskSaved = vendetta_protocol_rt::load_json(&path, super::MAX_STATE)?;
         Ok(Self {
             path,
-            saved: Mutex::new(saved),
+            saved: Mutex::new(Saved::from_disk(disk)),
             troubles: Mutex::default(),
         })
     }
@@ -106,14 +179,31 @@ impl Homes {
                 leaving.insert(conversation.to_owned(), leaves);
             }
             leaving.retain(|key, _| {
-                let mut moving = value.iter().filter(|one| one.state == HomeState::Moving);
-                moving.any(|one| one.conversation == *key)
+                let mut active = value.iter().filter(|one| one.state != HomeState::Settled);
+                active.any(|one| one.conversation == *key)
+            });
+            let mut prior = saved.prior.clone();
+            for one in &value {
+                if one.state == HomeState::Waiting
+                    && !prior.contains_key(&one.conversation)
+                    && let Some(prev) = saved.value.iter().find(|p| {
+                        p.conversation == one.conversation && p.state == HomeState::Settled
+                    })
+                {
+                    prior.insert(one.conversation.clone(), prev.clone());
+                }
+            }
+            prior.retain(|key, _| {
+                value
+                    .iter()
+                    .any(|one| one.conversation == *key && one.state == HomeState::Waiting)
             });
             let next = Saved {
                 version: saved.version + 1,
                 value,
                 movers: saved.movers.clone(),
                 leaving,
+                prior,
             };
             self.save(&mut saved, next)?;
         }
@@ -136,7 +226,134 @@ impl Homes {
     fn trouble(&self, home: &ChatHome) -> Option<String> {
         let troubles = self.troubles.lock().unwrap_or_else(|p| p.into_inner());
         let (term, why) = troubles.get(&home.conversation)?;
-        (home.state == HomeState::Moving && *term == home.term).then(|| why.clone())
+        (home.state != HomeState::Settled && *term == home.term).then(|| why.clone())
+    }
+
+    fn waiting(&self, home: &ChatHome) -> Option<MoveWaiting> {
+        if home.state != HomeState::Waiting {
+            return None;
+        }
+        self.lock()
+            .leaving
+            .get(&home.conversation)
+            .and_then(|leaves| leaves.waiting)
+    }
+
+    fn clear_trouble(&self, conversation: &str) {
+        self.troubles
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(conversation);
+    }
+
+    /// The move of the conversation leaving worker `id` by `term`, while it waits.
+    fn waiting_from(&self, conversation: &str, id: &str, term: i64) -> Result<(ChatHome, Leaving)> {
+        let saved = self.lock();
+        let one = saved
+            .value
+            .iter()
+            .find(|one| {
+                one.conversation == conversation
+                    && one.state == HomeState::Waiting
+                    && one.term == term
+                    && one.past.last().is_some_and(|from| from == id)
+            })
+            .cloned()
+            .with_context(|| {
+                format!("{CHAT_MOVED}: The chat is not waiting to leave this computer")
+            })?;
+        let leaves = saved.leaving.get(conversation).cloned().unwrap_or_default();
+        Ok((one, leaves))
+    }
+
+    fn set_waiting(&self, id: &str, asked: &HomeWaiting) -> Result<()> {
+        let mut saved = self.lock();
+        let matches = saved.value.iter().any(|one| {
+            one.conversation == asked.conversation
+                && one.state == HomeState::Waiting
+                && one.term == asked.term
+                && one.past.last().is_some_and(|from| from == id)
+        });
+        ensure!(
+            matches,
+            "{CHAT_MOVED}: The chat is not waiting to leave this computer"
+        );
+        let cur = saved
+            .leaving
+            .get(&asked.conversation)
+            .and_then(|leaves| leaves.waiting);
+        if cur == asked.waiting {
+            return Ok(());
+        }
+        let mut next = saved.clone();
+        next.leaving
+            .entry(asked.conversation.clone())
+            .or_default()
+            .waiting = asked.waiting;
+        self.save(&mut saved, next)
+    }
+
+    fn update_waiting(
+        &self,
+        conversation: &str,
+        to: &str,
+        term: i64,
+        now: bool,
+        knowing: Option<CopyKnown>,
+        for_manager: bool,
+    ) -> Result<ChatHome> {
+        let mut saved = self.lock();
+        let mut next = saved.clone();
+        let one = next
+            .value
+            .iter_mut()
+            .find(|one| {
+                one.conversation == conversation
+                    && one.state == HomeState::Waiting
+                    && one.home == to
+                    && one.term == term
+            })
+            .context("chat_moved: The chat was moved meanwhile")?;
+        if now {
+            one.now = true;
+        }
+        if !for_manager {
+            one.for_manager = false;
+        }
+        let result = one.clone();
+        let entry = next.leaving.entry(conversation.to_owned()).or_default();
+        if let Some(knowing) = knowing {
+            entry.knowing = Some(knowing);
+        }
+        if now {
+            entry.waiting = None;
+        }
+        if !for_manager {
+            entry.for_manager = false;
+        }
+        next.version += 1;
+        self.save(&mut saved, next)?;
+        Ok(result)
+    }
+
+    fn ready(&self, id: &str, conversation: &str, term: i64, leaves: Leaving) -> Result<ChatHome> {
+        let moved = self.change_with(Some((conversation, leaves)), |list| {
+            let one = list
+                .iter_mut()
+                .find(|one| {
+                    one.conversation == conversation
+                        && one.state == HomeState::Waiting
+                        && one.term == term
+                        && one.past.last().is_some_and(|from| from == id)
+                })
+                .context("chat_moved: The chat is not waiting to leave this computer")?;
+            one.state = HomeState::Moving;
+            one.now = false;
+            one.for_manager = false;
+            Ok(one.clone())
+        })?;
+        self.clear_trouble(conversation);
+        Ok(moved)
     }
 
     fn noted(&self, home: &ChatHome, why: &str) {
@@ -146,7 +363,7 @@ impl Homes {
     }
 
     fn save(&self, saved: &mut Saved, next: Saved) -> Result<()> {
-        vendetta_protocol_rt::write_private(&self.path, &serde_json::to_vec(&next)?)
+        vendetta_protocol_rt::write_private(&self.path, &serde_json::to_vec(&next.to_disk())?)
             .context("Keep where a chat lives")?;
         *saved = next;
         Ok(())
@@ -175,11 +392,29 @@ impl Homes {
     }
 
     /// The version, and those worker `id` has or had.
+    #[cfg(test)]
     pub fn of_worker(&self, id: &str) -> (u64, Vec<ChatHome>) {
+        self.of_worker_for(id, true)
+    }
+
+    /// The version, and those worker `id` has or had. An older worker (`!supports_waiting`)
+    /// receives waiting entries as settled where they are, so it never rejects the whole update.
+    pub fn of_worker_for(&self, id: &str, supports_waiting: bool) -> (u64, Vec<ChatHome>) {
         let saved = self.lock();
-        let own = |one: &&ChatHome| one.home == id || one.past.iter().any(|past| past == id);
-        let own = saved.value.iter().filter(own).cloned().collect();
-        (saved.version, own)
+        let own = |one: &ChatHome| one.home == id || one.past.iter().any(|past| past == id);
+        let list = saved
+            .value
+            .iter()
+            .filter_map(|one| {
+                if !supports_waiting && one.state == HomeState::Waiting {
+                    saved.prior.get(&one.conversation).cloned()
+                } else {
+                    Some(one.clone())
+                }
+            })
+            .filter(own)
+            .collect();
+        (saved.version, list)
     }
 
     /// What `key` is of the computer that has its conversation now; none where it names that one.
@@ -225,10 +460,10 @@ impl Homes {
         moves.then(|| one.past.last().cloned())?
     }
 
-    /// The worker the conversation is leaving, while it moves.
+    /// The worker the conversation is leaving, while it waits or moves.
     fn leaves(&self, conversation: &str) -> Option<String> {
         let one = self.of(conversation)?;
-        let moves = one.state == HomeState::Moving;
+        let moves = one.state != HomeState::Settled;
         moves.then(|| one.past.last().cloned())?
     }
 
@@ -247,7 +482,7 @@ impl Homes {
         self.change(|list| {
             let mut list = list.iter_mut();
             if let Some(one) = list.find(|one| one.conversation == conversation)
-                && one.state == HomeState::Moving
+                && one.state != HomeState::Settled
                 && one.past.last().is_some_and(|from| from == id)
             {
                 give_up(one);
@@ -297,16 +532,20 @@ impl Homes {
         fires.collect()
     }
 
-    /// Has the conversation that lives at `from` live at `to`. Asked again before that is settled,
-    /// it is the same move; back to where it came from gives that up.
+    /// Has the conversation that lives at `from` live at `to`, starting as `Moving` or `Waiting`
+    /// (`now: true` stops immediately). Asked again before that is settled, it is the same move;
+    /// back to where it came from gives that up.
     fn begin(
         &self,
         conversation: &str,
         from: &str,
         to: &str,
         term: i64,
+        start: (HomeState, bool),
         leaves: Leaving,
     ) -> Result<ChatHome> {
+        let (state, now) = start;
+        let for_manager = leaves.for_manager;
         self.change_with(Some((conversation, leaves)), |list| {
             let at = match list.iter().position(|one| one.conversation == conversation) {
                 Some(at) => at,
@@ -319,13 +558,15 @@ impl Homes {
                         state: HomeState::Settled,
                         past: Vec::new(),
                         deleted: false,
+                        now: false,
+                        for_manager: false,
                     });
                     list.len() - 1
                 }
             };
             let one = &mut list[at];
             // Its answer may have been lost, also of one that is settled or was given up by now.
-            let again = term == one.term && one.state == HomeState::Moving;
+            let again = term == one.term && one.state != HomeState::Settled;
             if one.home == to && (again || term + 1 == one.term) {
                 return Ok(one.clone());
             }
@@ -334,7 +575,7 @@ impl Homes {
                 "chat_moved: The chat was moved meanwhile"
             );
             ensure!(one.home != to, "The chat is on that computer already");
-            if one.state == HomeState::Moving {
+            if one.state != HomeState::Settled {
                 ensure!(
                     one.past.last().is_some_and(|from| from == to),
                     "chat_moved: The chat is moving to another computer"
@@ -346,8 +587,10 @@ impl Homes {
             one.past.retain(|past| *past != left && past != to);
             one.past.push(left);
             one.term += 1;
-            one.state = HomeState::Moving;
+            one.state = state;
             one.deleted = false;
+            one.now = state == HomeState::Waiting && now;
+            one.for_manager = state == HomeState::Waiting && for_manager;
             Ok(one.clone())
         })
     }
@@ -370,10 +613,11 @@ impl Homes {
     pub fn worker_removed(&self, id: &str) -> Result<()> {
         self.change(|list| {
             for one in list.iter_mut() {
-                let moves = one.state == HomeState::Moving;
-                if moves && one.home == id {
+                let active = one.state != HomeState::Settled;
+                let leaves = one.past.last().is_some_and(|from| from == id);
+                if (active && one.home == id) || (one.state == HomeState::Waiting && leaves) {
                     give_up(one);
-                } else if moves && one.past.last().is_some_and(|from| from == id) {
+                } else if one.state == HomeState::Moving && leaves {
                     continue;
                 }
                 one.past.retain(|past| past != id);
@@ -399,9 +643,18 @@ fn give_up(one: &mut ChatHome) {
         one.term += 1;
     }
     one.state = HomeState::Settled;
+    one.now = false;
+    one.for_manager = false;
 }
 
+/// How long `ready_move` waits after stopping an agent for its last writes to reach the
+/// coordinator's copy before checking `whole_enough`.
+const COPY_WAIT: Duration = Duration::from_secs(5);
+
 /// `home_move`: only between the owner's own workers, that both know what it means.
+/// Any move of a chat whose agent runs begins as `Waiting`, told to its computer first; that
+/// computer stops the agent when it may (at once if idle or `now`), brings the log up to date,
+/// and says `home_ready`.
 fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
     let asked: HomeMove = serde_json::from_value(params)?;
     let (from, conversation) =
@@ -416,66 +669,196 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
             can(coordinator, id)?;
         }
     }
+    let stop = asked.stop.unwrap_or_default();
     let mut leaves = Leaving::default();
-    // Asked before anybody hears of the move, and stops the chat; not of one under way.
-    if let Some(home) = coordinator.homes.settled_at(conversation, from)
+    let mut state = HomeState::Moving;
+    let mut now_flag = false;
+    let existing = coordinator.homes.of(conversation);
+    // Updating an existing `waiting` move (upgrading to `--now` and/or supplying `--knowing`).
+    if let Some(one) = &existing
+        && one.state == HomeState::Waiting
+        && one.home == asked.to
+        && let Some(home) = one.past.last().cloned()
+    {
+        ensure!(
+            asked.term == one.term || asked.term + 1 == one.term,
+            "chat_moved: The chat was moved meanwhile"
+        );
+        let want_now = stop == MoveStop::Now;
+        let want_knowing = asked.knowing.is_some();
+        if want_now || want_knowing {
+            // An owner sending `--now` or `--knowing` on a move a manager began is judged as the
+            // owner.
+            let stood = stood(coordinator, &home, conversation)?;
+            may(
+                coordinator,
+                &home,
+                conversation,
+                stood.as_ref(),
+                asked.for_manager,
+            )?;
+            let updated = coordinator.homes.update_waiting(
+                conversation,
+                &asked.to,
+                one.term,
+                want_now,
+                asked.knowing,
+                asked.for_manager,
+            )?;
+            coordinator.homes.clear_trouble(conversation);
+            follow(coordinator)?;
+            return Ok(serde_json::to_value(updated)?);
+        }
+        return Ok(serde_json::to_value(one)?);
+    } else if let Some(home) = coordinator.homes.settled_at(conversation, from)
         && home != asked.to
     {
-        let stood = stood(coordinator, &home, conversation)?;
+        let stood_now = stood(coordinator, &home, conversation)?;
         may(
             coordinator,
             &home,
             conversation,
-            stood.as_ref(),
+            stood_now.as_ref(),
             asked.for_manager,
         )?;
-        let name = coordinator.registry.name(&home).unwrap_or_default();
-        ensure!(
-            !stood.as_ref().is_some_and(|stood| stood.runs),
-            "chat_runs: Its agent runs on {name}: close it there first"
-        );
-        let mut marks = marks(coordinator, &home, conversation);
-        let (now, launch) = match stood {
-            Some(stood) => {
-                // A list has the chats of the last week alone.
-                marks = Some(ChatMarks {
-                    kept: stood.kept,
-                    ..marks.unwrap_or_default()
-                });
-                (Some(stood.files), stood.launch)
-            }
-            None => {
-                // Nobody can say whether it is kept: so that nothing deletes it by itself, it is.
-                marks = marks.or_else(|| {
-                    Some(ChatMarks {
-                        kept: true,
-                        ..ChatMarks::default()
-                    })
-                });
-                (None, None)
-            }
-        };
-        let copy = coordinator.message_logs.whole_of(&home, conversation)?;
-        whole_enough(copy.map(|copy| as_of(copy, now)), asked.knowing)?;
         let project = project_of(coordinator, &home, conversation, asked.project.as_deref())?;
         (coordinator.projects).can_start_at(&project, &asked.to)?;
-        leaves = Leaving {
-            project,
-            marks,
-            launch,
-        };
+        if let Some(stood_ref) = stood_now.as_ref()
+            && stood_ref.runs
+        {
+            state = HomeState::Waiting;
+            now_flag = stop == MoveStop::Now;
+            let (marks, _, launch) = leaving_from(coordinator, &home, conversation, None);
+            leaves = Leaving {
+                project,
+                marks: Some(ChatMarks {
+                    kept: stood_ref.kept,
+                    ..marks.unwrap_or_default()
+                }),
+                launch: stood_ref.launch.clone().or(launch),
+                knowing: asked.knowing,
+                for_manager: asked.for_manager,
+                waiting: if now_flag { None } else { stood_ref.waiting },
+            };
+        } else {
+            let (marks, now, launch) = leaving_from(coordinator, &home, conversation, stood_now);
+            let copy = coordinator
+                .message_logs
+                .whole_of(&home, conversation)?
+                .map(|copy| as_of(copy, now));
+            whole_enough(copy, asked.knowing)?;
+            leaves = Leaving {
+                project,
+                marks,
+                launch,
+                knowing: asked.knowing,
+                for_manager: asked.for_manager,
+                waiting: None,
+            };
+        }
     } else if asked.for_manager
         && coordinator.homes.source(conversation, &asked.to).is_none()
         && let Some(home) = coordinator.homes.leaves(conversation)
     {
+        if let Some(one) = &existing {
+            ensure!(
+                asked.term == one.term,
+                "chat_moved: The chat was moved meanwhile"
+            );
+        }
         // It ends a move that may be the owner's.
         let stood = stood(coordinator, &home, conversation)?;
         may(coordinator, &home, conversation, stood.as_ref(), true)?;
     }
-    let home = (coordinator.homes).begin(conversation, from, &asked.to, asked.term, leaves)?;
-    // Nothing fires while it moves; given up, it does where it was.
+    let home = (coordinator.homes).begin(
+        conversation,
+        from,
+        &asked.to,
+        asked.term,
+        (state, now_flag),
+        leaves,
+    )?;
+    coordinator.homes.clear_trouble(conversation);
+    // Nothing fires while it waits or moves; given up, it does where it was.
     follow(coordinator)?;
     Ok(serde_json::to_value(home)?)
+}
+
+fn leaving_from(
+    coordinator: &Coordinator,
+    home: &str,
+    conversation: &str,
+    stood: Option<ChatStood>,
+) -> (Option<ChatMarks>, Option<Vec<ChatFile>>, Option<ChatLaunch>) {
+    let mut marks = marks(coordinator, home, conversation);
+    match stood {
+        Some(stood) => {
+            marks = Some(ChatMarks {
+                kept: stood.kept,
+                ..marks.unwrap_or_default()
+            });
+            (marks, Some(stood.files), stood.launch)
+        }
+        None => {
+            // Nobody can say whether it is kept: so that nothing deletes it by itself, it is.
+            marks = marks.or_else(|| {
+                Some(ChatMarks {
+                    kept: true,
+                    ..ChatMarks::default()
+                })
+            });
+            (marks, None, None)
+        }
+    }
+}
+
+/// Whether every file reported on the source computer has reached the coordinator's copy at its
+/// current size and modification time.
+fn files_caught_up(copy: &Whole, now: Option<&[ChatFile]>) -> bool {
+    let Some(now) = now else {
+        return true;
+    };
+    now.iter().all(|file| {
+        copy.files.iter().any(|one| {
+            one.name == file.name && one.size == file.size && one.modified == Some(file.modified)
+        })
+    })
+}
+
+/// Waits briefly after an agent stopped for its last writes to reach the coordinator's copy.
+/// Always waits for the files the stopped agent just wrote (`now`), even with `knowing: copy_lacks`.
+fn wait_for_copy(
+    coordinator: &Coordinator,
+    home: &str,
+    conversation: &str,
+    now: Option<&[ChatFile]>,
+    knowing: Option<CopyKnown>,
+) -> Result<Option<Whole>> {
+    let limit = Instant::now() + vendetta_protocol::deadline("CHAT_MOVES_COPY_WAIT", COPY_WAIT);
+    loop {
+        let raw = coordinator.message_logs.whole_of(home, conversation)?;
+        let caught_up = raw
+            .as_ref()
+            .is_some_and(|copy| !copy.files.is_empty() && files_caught_up(copy, now));
+        let copy = raw.map(|copy| as_of(copy, now.map(ToOwned::to_owned)));
+        let waiting = if !caught_up {
+            true
+        } else {
+            match copy.as_ref() {
+                None => true,
+                Some(copy) if copy.files.is_empty() => true,
+                Some(copy) => match copy.standing() {
+                    Standing::Whole => false,
+                    Standing::Unclear => false,
+                    Standing::Lacks { .. } => knowing != Some(CopyKnown::CopyLacks),
+                },
+            }
+        };
+        if !waiting || Instant::now() >= limit || coordinator.router.linked(home).is_none() {
+            return Ok(copy);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// How long a computer may take to say how a chat of its stands.
@@ -490,7 +873,9 @@ fn stood(coordinator: &Coordinator, home: &str, conversation: &str) -> Result<Op
     }
     let call = FleetCall {
         method: ChatStands::METHOD.to_owned(),
-        params: json!({"agent": conversation}),
+        params: serde_json::to_value(ChatStands {
+            agent: conversation.to_owned(),
+        })?,
         ..Default::default()
     };
     let name = coordinator.registry.name(home).unwrap_or_default();
@@ -655,11 +1040,72 @@ fn stands(coordinator: &Coordinator, asked: &HomeAsked) -> Result<HomeStands> {
     let at = home.as_ref().map_or(from, |home| &home.home);
     Ok(HomeStands {
         name: coordinator.registry.name(at).unwrap_or_default(),
+        waiting: home
+            .as_ref()
+            .and_then(|home| coordinator.homes.waiting(home)),
         trouble: home
             .as_ref()
             .and_then(|home| coordinator.homes.trouble(home)),
         home,
     })
+}
+
+/// `home_ready`, asked by the worker `id` the chat is leaving once its agent has exited.
+fn ready_move(coordinator: &Coordinator, id: &str, params: Value) -> Result<Value> {
+    let asked: HomeReady = serde_json::from_value(params)?;
+    let (one, mut leaves) =
+        (coordinator.homes).waiting_from(&asked.conversation, id, asked.term)?;
+    can(coordinator, &one.home)?;
+    ensure!(
+        !asked.stood.runs,
+        "chat_runs: Its agent still runs on this computer"
+    );
+    let finish = || -> Result<ChatHome> {
+        may(
+            coordinator,
+            id,
+            &asked.conversation,
+            Some(&asked.stood),
+            leaves.for_manager,
+        )?;
+        let (marks, now, launch) =
+            leaving_from(coordinator, id, &asked.conversation, Some(asked.stood));
+        let copy = wait_for_copy(
+            coordinator,
+            id,
+            &asked.conversation,
+            now.as_deref(),
+            leaves.knowing,
+        )?;
+        whole_enough(copy, leaves.knowing)?;
+        leaves.marks = marks;
+        leaves.launch = launch;
+        leaves.waiting = None;
+        let moved = (coordinator.homes).ready(id, &asked.conversation, asked.term, leaves)?;
+        follow(coordinator)?;
+        Ok(moved)
+    };
+    match finish() {
+        Ok(moved) => Ok(serde_json::to_value(moved)?),
+        Err(error) => {
+            // The agent has already exited: clear `waiting` so apps don't keep saying
+            // "when this turn ends". Keep `copy_lacks` quiet on the coordinator so the worker can
+            // retry slow uploads and report `home_trouble` only if it persists.
+            let _ = coordinator.homes.set_waiting(
+                id,
+                &HomeWaiting {
+                    conversation: asked.conversation.clone(),
+                    term: asked.term,
+                    waiting: None,
+                },
+            );
+            let why = format!("{error:#}");
+            if !why.contains("copy_lacks:") {
+                coordinator.homes.noted(&one, &why);
+            }
+            Err(error)
+        }
+    }
 }
 
 /// A `home_…` call of worker `id`, an owner's own (`policy.rs`).
@@ -671,6 +1117,12 @@ pub(super) fn call(
 ) -> Result<Value> {
     match method {
         "home_move" => begin(coordinator, params),
+        "home_ready" => ready_move(coordinator, id, params),
+        "home_waiting" => {
+            let told: HomeWaiting = serde_json::from_value(params)?;
+            coordinator.homes.set_waiting(id, &told)?;
+            Ok(Value::Null)
+        }
         "home_settle" => settle(coordinator, id, params),
         "home_about" => {
             let about = about(coordinator, id, &serde_json::from_value(params)?)?;
@@ -678,7 +1130,14 @@ pub(super) fn call(
         }
         "home_trouble" => {
             let told: HomeTrouble = serde_json::from_value(params)?;
-            let home = (coordinator.homes).moving(&told.conversation, id, told.term)?;
+            let home = match (coordinator.homes).moving(&told.conversation, id, told.term) {
+                Ok(home) => home,
+                Err(_) => {
+                    (coordinator.homes)
+                        .waiting_from(&told.conversation, id, told.term)?
+                        .0
+                }
+            };
             coordinator.homes.noted(&home, &told.why);
             Ok(Value::Null)
         }
@@ -778,7 +1237,16 @@ mod tests {
     fn a_move_has_one_term_however_often_it_is_asked_for() {
         let dir = tempfile::tempdir().unwrap();
         let homes = open(&dir);
-        let moved = homes.begin(CHAT, "a", "b", 1, Leaving::default()).unwrap();
+        let moved = homes
+            .begin(
+                CHAT,
+                "a",
+                "b",
+                1,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
         assert_eq!((moved.term, moved.state), (2, HomeState::Moving));
         assert!(moved.is_not_at("a") && moved.is_not_at("b") && !moved.is_not_at("c"));
         let version = homes.version();
@@ -786,21 +1254,50 @@ mod tests {
         for term in [1, 2] {
             assert_eq!(
                 homes
-                    .begin(CHAT, "a", "b", term, Leaving::default())
+                    .begin(
+                        CHAT,
+                        "a",
+                        "b",
+                        term,
+                        (HomeState::Moving, false),
+                        Leaving::default()
+                    )
                     .unwrap(),
                 moved
             );
         }
         assert_eq!(homes.version(), version);
         // Another move by the old term knows nothing of this one.
-        assert!(homes.begin(CHAT, "a", "c", 1, Leaving::default()).is_err());
+        assert!(
+            homes
+                .begin(
+                    CHAT,
+                    "a",
+                    "c",
+                    1,
+                    (HomeState::Moving, false),
+                    Leaving::default()
+                )
+                .is_err()
+        );
 
         assert!(settle(&homes, "a", 2).is_err());
         assert!(settle(&homes, "b", 1).is_err());
         let settled = settle(&homes, "b", 2).unwrap();
         assert!(settled.is_not_at("a") && !settled.is_not_at("b"));
         assert_eq!(settle(&homes, "b", 2).unwrap(), settled);
-        assert!(homes.begin(CHAT, "a", "b", 2, Leaving::default()).is_err());
+        assert!(
+            homes
+                .begin(
+                    CHAT,
+                    "a",
+                    "b",
+                    2,
+                    (HomeState::Moving, false),
+                    Leaving::default()
+                )
+                .is_err()
+        );
 
         // As it was, for a coordinator that restarts.
         let again = open(&dir);
@@ -813,8 +1310,26 @@ mod tests {
     fn a_move_back_is_a_move_too() {
         let dir = tempfile::tempdir().unwrap();
         let homes = open(&dir);
-        homes.begin(CHAT, "a", "b", 1, Leaving::default()).unwrap();
-        let back = homes.begin(CHAT, "a", "a", 2, Leaving::default()).unwrap();
+        homes
+            .begin(
+                CHAT,
+                "a",
+                "b",
+                1,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
+        let back = homes
+            .begin(
+                CHAT,
+                "a",
+                "a",
+                2,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
         // It never left: nothing is to be fetched, and nobody to say that it is there.
         assert_eq!((back.term, back.state), (3, HomeState::Settled));
         assert!(!back.is_not_at("a") && back.is_not_at("b"));
@@ -822,9 +1337,27 @@ mod tests {
         assert!(settle(&homes, "b", 2).is_err());
 
         // Once it lived at B, it goes back as it went.
-        homes.begin(CHAT, "a", "b", 3, Leaving::default()).unwrap();
+        homes
+            .begin(
+                CHAT,
+                "a",
+                "b",
+                3,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
         settle(&homes, "b", 4).unwrap();
-        let back = homes.begin(CHAT, "a", "a", 4, Leaving::default()).unwrap();
+        let back = homes
+            .begin(
+                CHAT,
+                "a",
+                "a",
+                4,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
         assert_eq!((back.term, back.state), (5, HomeState::Moving));
         assert_eq!(back.past, ["b"]);
         assert!(!settle(&homes, "a", 5).unwrap().is_not_at("a"));
@@ -837,14 +1370,43 @@ mod tests {
         let gets = || ["a", "b", "c"].map(|id| homes.source(CHAT, id));
         let from = |id: &str| Some(id.to_owned());
         assert_eq!(gets(), [None, None, None]);
-        homes.begin(CHAT, "a", "b", 1, Leaving::default()).unwrap();
+        homes
+            .begin(
+                CHAT,
+                "a",
+                "b",
+                1,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
         assert_eq!(gets(), [None, from("a"), None]);
         assert_eq!(homes.source("another", "b"), None);
         // Not on to a third, which would get B's, that is not whole.
-        assert!(homes.begin(CHAT, "a", "c", 2, Leaving::default()).is_err());
+        assert!(
+            homes
+                .begin(
+                    CHAT,
+                    "a",
+                    "c",
+                    2,
+                    (HomeState::Moving, false),
+                    Leaving::default()
+                )
+                .is_err()
+        );
         settle(&homes, "b", 2).unwrap();
         assert_eq!(gets(), [None, None, None]);
-        homes.begin(CHAT, "b", "c", 2, Leaving::default()).unwrap();
+        homes
+            .begin(
+                CHAT,
+                "b",
+                "c",
+                2,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
         assert_eq!(gets(), [None, None, from("b")]);
     }
 
@@ -852,7 +1414,16 @@ mod tests {
     fn a_chat_deleted_where_it_moves_from_moves_no_more() {
         let dir = tempfile::tempdir().unwrap();
         let homes = open(&dir);
-        homes.begin(CHAT, "a", "b", 1, Leaving::default()).unwrap();
+        homes
+            .begin(
+                CHAT,
+                "a",
+                "b",
+                1,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
         for (conversation, id) in [("another", "a"), (CHAT, "b"), (CHAT, "c")] {
             homes.deleted(conversation, id).unwrap();
             assert_eq!(homes.source(CHAT, "b").as_deref(), Some("a"));
@@ -862,7 +1433,16 @@ mod tests {
         let (_, told) = homes.of_worker("b");
         assert_eq!((told[0].home.as_str(), told[0].term), ("a", 3));
         // Of one that lives elsewhere by now its former home says nothing.
-        homes.begin(CHAT, "a", "b", 3, Leaving::default()).unwrap();
+        homes
+            .begin(
+                CHAT,
+                "a",
+                "b",
+                3,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
         let settled = settle(&homes, "b", 4).unwrap();
         homes.deleted(CHAT, "a").unwrap();
         assert_eq!(homes.of_worker("b").1, [settled]);
@@ -968,7 +1548,16 @@ mod tests {
     fn a_removed_worker_is_no_former_home() {
         let dir = tempfile::tempdir().unwrap();
         let homes = open(&dir);
-        homes.begin(CHAT, "a", "b", 1, Leaving::default()).unwrap();
+        homes
+            .begin(
+                CHAT,
+                "a",
+                "b",
+                1,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
         homes.worker_removed("c").unwrap();
         // Its copy is still what B gets.
         homes.worker_removed("a").unwrap();
@@ -978,7 +1567,16 @@ mod tests {
         assert_eq!(homes.of_worker("a").1, []);
         assert_eq!(homes.of_worker("b").1.len(), 1);
         // One it moves to: it stays where it is.
-        homes.begin(CHAT, "b", "c", 2, Leaving::default()).unwrap();
+        homes
+            .begin(
+                CHAT,
+                "b",
+                "c",
+                2,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
         homes.worker_removed("c").unwrap();
         assert!(!homes.of_worker("b").1[0].is_not_at("b"));
         homes.worker_removed("b").unwrap();
@@ -994,5 +1592,188 @@ mod tests {
         assert!(open(&dir).moves("a"));
         homes.linked("a", false).unwrap();
         assert!(!open(&dir).moves("a"));
+    }
+
+    #[test]
+    fn older_coordinator_loads_chat_homes_with_waiting_moves() {
+        #[derive(Debug, PartialEq, Eq, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum OldState {
+            Moving,
+            Settled,
+        }
+        #[derive(Debug, Deserialize)]
+        struct OldHome {
+            conversation: String,
+            home: String,
+            term: i64,
+            state: OldState,
+        }
+        #[derive(Debug, Default, Deserialize)]
+        #[serde(default)]
+        struct OldSaved {
+            version: u64,
+            value: Vec<OldHome>,
+        }
+
+        const SECOND: &str = "vendetta:conversation:v1/3:one/5:three";
+        let dir = tempfile::tempdir().unwrap();
+        let homes = open(&dir);
+        // First chat: never moved before, now waiting a -> b.
+        homes
+            .begin(
+                CHAT,
+                "a",
+                "b",
+                1,
+                (HomeState::Waiting, false),
+                Leaving::default(),
+            )
+            .unwrap();
+        // Second chat: previously moved a -> b (settled), now waiting b -> c.
+        homes
+            .begin(
+                SECOND,
+                "a",
+                "b",
+                1,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
+        homes
+            .settle(
+                "b",
+                &HomeSettle {
+                    conversation: SECOND.into(),
+                    term: 2,
+                },
+            )
+            .unwrap();
+        homes
+            .begin(
+                SECOND,
+                "b",
+                "c",
+                2,
+                (HomeState::Waiting, true),
+                Leaving::default(),
+            )
+            .unwrap();
+
+        // An older coordinator without `HomeState::Waiting` loads `chat-homes.json` cleanly:
+        // CHAT is absent (stays on `a`), SECOND is `Settled` on `b`.
+        let raw = std::fs::read(dir.path().join("chat-homes.json")).unwrap();
+        let old: OldSaved = serde_json::from_slice(&raw).unwrap();
+        assert!(old.version > 0);
+        assert_eq!(old.value.len(), 1);
+        assert_eq!(old.value[0].conversation, SECOND);
+        assert_eq!(old.value[0].home, "b");
+        assert_eq!(old.value[0].term, 2);
+        assert_eq!(old.value[0].state, OldState::Settled);
+
+        // Reopening with the current coordinator restores both waiting moves (including `now`).
+        let reopened = open(&dir);
+        let c1 = reopened.of(CHAT).unwrap();
+        assert_eq!(
+            (c1.state, c1.home.as_str(), c1.now),
+            (HomeState::Waiting, "b", false)
+        );
+        let c2 = reopened.of(SECOND).unwrap();
+        assert_eq!(
+            (c2.state, c2.home.as_str(), c2.now),
+            (HomeState::Waiting, "c", true)
+        );
+    }
+
+    #[test]
+    fn older_worker_receives_waiting_moves_as_settled() {
+        const SECOND: &str = "vendetta:conversation:v1/3:one/5:three";
+        let dir = tempfile::tempdir().unwrap();
+        let homes = open(&dir);
+        // Never-moved waiting chat a -> b.
+        homes
+            .begin(
+                CHAT,
+                "a",
+                "b",
+                1,
+                (HomeState::Waiting, false),
+                Leaving::default(),
+            )
+            .unwrap();
+        // Previously-settled chat on b, now waiting b -> c.
+        homes
+            .begin(
+                SECOND,
+                "a",
+                "b",
+                1,
+                (HomeState::Moving, false),
+                Leaving::default(),
+            )
+            .unwrap();
+        homes
+            .settle(
+                "b",
+                &HomeSettle {
+                    conversation: SECOND.into(),
+                    term: 2,
+                },
+            )
+            .unwrap();
+        homes
+            .begin(
+                SECOND,
+                "b",
+                "c",
+                2,
+                (HomeState::Waiting, false),
+                Leaving::default(),
+            )
+            .unwrap();
+
+        // A worker supporting waiting sees the waiting moves.
+        let (_, modern_a) = homes.of_worker_for("a", true);
+        assert!(
+            modern_a
+                .iter()
+                .any(|h| h.conversation == CHAT && h.state == HomeState::Waiting)
+        );
+        let (_, modern_b) = homes.of_worker_for("b", true);
+        assert!(
+            modern_b
+                .iter()
+                .any(|h| h.conversation == SECOND && h.state == HomeState::Waiting)
+        );
+
+        // An older worker never sees `Waiting`: never-moved is omitted, previously-settled stays Settled at b.
+        let (_, old_a) = homes.of_worker_for("a", false);
+        assert!(old_a.iter().all(|h| h.state != HomeState::Waiting));
+        assert!(old_a.iter().all(|h| h.conversation != CHAT));
+        assert_eq!(old_a.len(), 1);
+        assert_eq!(
+            (
+                old_a[0].conversation.as_str(),
+                old_a[0].home.as_str(),
+                old_a[0].state
+            ),
+            (SECOND, "b", HomeState::Settled)
+        );
+
+        let (_, old_b) = homes.of_worker_for("b", false);
+        assert!(old_b.iter().all(|h| h.state != HomeState::Waiting));
+        assert_eq!(old_b.len(), 1);
+        assert_eq!(
+            (
+                old_b[0].conversation.as_str(),
+                old_b[0].home.as_str(),
+                old_b[0].state
+            ),
+            (SECOND, "b", HomeState::Settled)
+        );
+
+        let (_, old_c) = homes.of_worker_for("c", false);
+        assert!(old_c.is_empty());
     }
 }

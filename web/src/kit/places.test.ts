@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { launchProjects } from "./launch";
-import placement from "../../../fixtures/kit/placement.json";
-import { offersPlaces, placeOf, placeOfChat, placeTitle, placeViews, picksPlace, placesOf } from "./places";
+import { offersPlaces, placeOf, placeTitle, placeViews, picksPlace, placesOf } from "./places";
 import { parseProjects } from "./support";
 import type * as Wire from "./wire";
 
@@ -95,14 +94,5 @@ describe("project records", () => {
     expect(picksPlace(chats)).toBe(true);
     expect(placeOf(chats)?.place).toBe("host");
     expect(placeViews(chats)[1]).toMatchObject({ starts: true, status: "In a folder of its own there" });
-  });
-});
-
-describe("the place a chat runs on", () => {
-  // Replays fixtures/kit/placement.json, which the kit's own tests and iOS read too.
-  it.each(placement.chats)("$name", ({ places, chat, place }) => {
-    const project = { name: "shop", cwd: "", places: places as Wire.ProjectPlace[] };
-    const { worker, name, own, sandbox } = chat as { worker?: string; name?: string; own?: boolean; sandbox?: string };
-    expect(placeOfChat(project, { worker: worker ? { id: worker, name: name! } : undefined, own: !!own, sandbox })?.place ?? null).toBe(place);
   });
 });

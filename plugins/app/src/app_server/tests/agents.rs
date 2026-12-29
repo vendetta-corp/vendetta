@@ -1885,6 +1885,9 @@ fn move_agent_forwards_moves_and_every_refusal() {
             Some("mini") => Some(Ok(json!({
                 "agent": params["agent"], "computer": "mini", "state": "moving"
             }))),
+            Some("wait") => Some(Ok(json!({
+                "agent": params["agent"], "computer": "wait", "state": "waiting", "waiting": "turn"
+            }))),
             Some("desk") => Some(Ok(json!({
                 "agent": params["agent"], "computer": "desk", "state": "settled"
             }))),
@@ -1996,10 +1999,20 @@ fn move_agent_forwards_moves_and_every_refusal() {
     assert_eq!(reply["ok"], false, "{reply}");
     assert_eq!(reply["reason"], "sharer_only", "{reply}");
 
-    // Moving with knowing and project forwards them, then polling without `to` reads trouble, then moving back settles.
+    // Moving with knowing, project, and stop forwards them, waiting returns state/waiting,
+    // polling without `to` reads trouble, then moving back settles.
     write(
         &mut socket,
-        json!({"type":"agents","request":"go","action":"move","args":{"topic":thread,"to":"mini","knowing":"copy_lacks","project":"p1"}}),
+        json!({"type":"agents","request":"wait","action":"move","args":{"topic":thread,"to":"wait"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["value"]["state"], "waiting");
+    assert_eq!(reply["value"]["waiting"], "turn");
+
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"go","action":"move","args":{"topic":thread,"to":"mini","knowing":"copy_lacks","project":"p1","stop":"now"}}),
     );
     let reply = next_of(&mut socket, "agents_result");
     assert_eq!(reply["ok"], true, "{reply}");
@@ -2029,7 +2042,7 @@ fn move_agent_forwards_moves_and_every_refusal() {
         .unwrap();
     assert_eq!(
         go.1,
-        json!({"agent":"worker:w1:claude:s1","to":"mini","knowing":"copy_lacks","project":"p1"})
+        json!({"agent":"worker:w1:claude:s1","to":"mini","knowing":"copy_lacks","project":"p1","stop":"now"})
     );
     let stay = recorded
         .iter()

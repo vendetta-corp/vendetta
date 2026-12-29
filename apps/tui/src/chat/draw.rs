@@ -425,6 +425,18 @@ impl ChatView {
                 }
                 _ => note,
             });
+        let waiting_move = self.model.waiting_move_note(&topic).map(|note| {
+            if let Some(from) = self
+                .model
+                .moving
+                .get(&topic.id)
+                .and_then(|m| m.from.as_deref())
+            {
+                format!("{note}. {actions} → Stay on {from}.")
+            } else {
+                note
+            }
+        });
         let refused = topic.deletion_note().filter(|note| !note.instead);
         let queue = self.queue_lines(&topic.id);
         let start = Paragraph::new(self.start_lines(&topic, now)).wrap(Wrap { trim: true });
@@ -445,7 +457,7 @@ impl ChatView {
             Constraint::Min(1),
             Constraint::Length(start_height),
             Constraint::Length(queue.len() as u16),
-            Constraint::Length(u16::from(refused.is_some())),
+            Constraint::Length(u16::from(refused.is_some() || waiting_move.is_some())),
             Constraint::Length(composer_height),
         ])
         .areas(area);
@@ -462,6 +474,14 @@ impl ChatView {
                 Paragraph::new(Line::styled(
                     crate::dialog::one_line(&words),
                     Style::default().fg(crate::dialog::YELLOW),
+                )),
+                kept,
+            );
+        } else if let Some(words) = waiting_move {
+            frame.render_widget(
+                Paragraph::new(Line::styled(
+                    crate::dialog::one_line(&words),
+                    Style::default().fg(MUTED),
                 )),
                 kept,
             );
@@ -985,16 +1005,17 @@ impl ChatView {
             Dialog::Hosts(picker) => ("Connect to", picker.body(&self.place()), false),
             Dialog::Snooze(picker) => ("Snooze", picker.body(), false),
             Dialog::Move(dialog) => {
-                let lines = dialog.body();
+                let in_turn = self.model.topic(&dialog.topic).is_some_and(|t| {
+                    super::chat_move::in_turn(t, self.model.unreachable(t).is_some())
+                });
+                let lines = dialog.body(in_turn);
                 let screen = frame.area();
-                let height = (lines.len() as u16 + 2).min(screen.height);
-                let inner = crate::dialog::modal(
-                    frame,
-                    "Move to another computer",
-                    crate::dialog::width_for(screen.width, 64),
-                    height,
-                );
-                frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+                let width = crate::dialog::width_for(screen.width, 64);
+                let paragraph = Paragraph::new(lines).wrap(Wrap { trim: true });
+                let height = (paragraph.line_count(width.saturating_sub(2).max(1)) as u16 + 2)
+                    .min(screen.height);
+                let inner = crate::dialog::modal(frame, "Move to another computer", width, height);
+                frame.render_widget(paragraph, inner);
                 return;
             }
             Dialog::Usage(view) => {

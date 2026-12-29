@@ -580,11 +580,6 @@ impl ChatView {
         self.model.ask_busy_tool_details_again();
         self.model.log_again();
         self.model.poll_moves(now_ms());
-        if let Some(Dialog::Move(dialog)) = &mut self.dialog
-            && let Some(action) = dialog.due_retry(now_ms())
-        {
-            self.run_move_action(action);
-        }
         if self.model.live_due() {
             self.generation += 1;
             changed.open = true;
@@ -654,7 +649,7 @@ impl ChatView {
                 self.model.toast = Some((text, true));
                 if uncertain {
                     self.model
-                        .move_agent(&topic, 0, None, None, None, None, false);
+                        .move_agent(&topic, 0, None, None, None, None, false, None);
                 }
             }
         }
@@ -755,24 +750,6 @@ impl ChatView {
         match action {
             chat_move::Action::Stay => {}
             chat_move::Action::Close => self.dialog = None,
-            chat_move::Action::StopThenMove { topic, attempt } => {
-                let in_turn = self.model.topic(&topic).is_some_and(|t| {
-                    matches!(
-                        t.state,
-                        vendetta_kit::models::AgentState::Running
-                            | vendetta_kit::models::AgentState::Question
-                            | vendetta_kit::models::AgentState::Approval
-                            | vendetta_kit::models::AgentState::Starting
-                    )
-                });
-                if in_turn {
-                    if let Some(Dialog::Move(dialog)) = &mut self.dialog {
-                        dialog.fail("Move once the turn has ended");
-                    }
-                    return;
-                }
-                self.model.stop_for_move(&topic, attempt);
-            }
             chat_move::Action::Move {
                 topic,
                 attempt,
@@ -780,14 +757,22 @@ impl ChatView {
                 from,
                 knowing,
                 project,
-                ..
+                stop,
             } => {
-                self.model
-                    .move_agent(&topic, attempt, Some(to), from, knowing, project, false);
+                self.model.move_agent(
+                    &topic,
+                    attempt,
+                    Some(to),
+                    from,
+                    knowing,
+                    project,
+                    false,
+                    stop,
+                );
             }
             chat_move::Action::CheckStatus { topic, from } => {
                 self.model
-                    .move_agent(&topic, 0, None, from, None, None, false);
+                    .move_agent(&topic, 0, None, from, None, None, false, None);
             }
         }
     }

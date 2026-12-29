@@ -49,7 +49,7 @@ pub(in crate::control::methods) use discovery_ops::{SessionIdentity, TmuxSession
 #[cfg(test)]
 pub(in crate::control::methods) use handoff::MAX_AGENT_NAME;
 pub(in crate::control::methods) use handoff::{Handoff, name_arguments};
-pub(crate) use moves::last_run;
+pub(crate) use moves::{chat_stands_local, last_run};
 #[cfg(test)]
 pub(crate) use scan::scan_generation_for_test;
 pub(in crate::control::methods) use scan::{

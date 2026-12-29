@@ -19,7 +19,6 @@ import { AttachmentTray, RecordingBar, VoiceButton, attachAll, prepareFiles } fr
 import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { PlacePicker } from "./Places";
-import { CHATS } from "../kit/constants";
 import { type NewAgentPicks, useChosenProject, useNewAgent, useProjectRows } from "./newAgentForm";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { HostPick, LoginMenu, MenuButton, ProjectOption, ProjectSquare, ProviderMenu, RunName, HeadlessPick } from "./picks";
@@ -62,7 +61,7 @@ const leftTyped = (back?: Held) => {
  * `draft`, from a page's New agent, leads the first message, before what was
  * left typed here; `project` is picked when it is one of the list's.
  */
-export function NewChat({ project: from, place: startOn, draft, inTeam: joins, onClose }: { project?: string; /** The place picked to begin with, where the project has it. */ place?: string; draft?: string; inTeam?: string; onClose: () => void }) {
+export function NewChat({ project: from, draft, inTeam: joins, onClose }: { project?: string; draft?: string; inTeam?: string; onClose: () => void }) {
   const listed = useApp((s) => s.projects);
   const groups = useApp((s) => s.state.groups);
   const shared = useMemo(() => sharedProjects(groups), [groups]);
@@ -82,7 +81,7 @@ export function NewChat({ project: from, place: startOn, draft, inTeam: joins, o
   const closed = useRef(false);
   /** The attached photo open in the editor, by its place. */
   const [editing, setEditing] = useState<number>();
-  const opened = JSON.stringify([from, startOn, joins]);
+  const opened = JSON.stringify([from, joins]);
   // Opened with a page's words, or from a project of its own, it starts as that says.
   const [resumed] = useState(back && draft === undefined && (back.opened === opened || (from === undefined && joins === undefined)) ? back : undefined);
   // The manager whose team it joins; a kept request's, while there is one: with it gone, the agent starts on its own.
@@ -133,8 +132,7 @@ export function NewChat({ project: from, place: startOn, draft, inTeam: joins, o
 
   const project = useChosenProject(projects, picked, projects && defaultProject(projects, from), from !== undefined);
   const managing = kind === "manager";
-  const [startsAt] = useState(() => (startOn ? { project: from ?? CHATS, place: startOn } : undefined));
-  const { form, provider, choices, choice, team, picked: picks, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickHeadless, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, place: startsAt, back: resumed?.picks });
+  const { form, provider, choices, choice, team, picked: picks, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickHeadless, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, back: resumed?.picks });
   const rowOf = useProjectRows(projects, provider, form.provider, managing);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
   const filled = !!text.trim() || attachments.length > 0;

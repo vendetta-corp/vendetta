@@ -9,7 +9,7 @@ use vendetta_protocol::{
     conversation_identity,
     rpc::homes::{
         AgentMoved, ChatFile, ChatHome, ChatStands, ChatStood, HomeAsked, HomeMove, HomeStands,
-        HomeState, MoveAgent, TakeWaiting, WaitingTaken,
+        HomeState, MoveAgent, MoveStop, MoveWaiting, TakeWaiting, WaitingTaken,
     },
     worker_identity,
 };
@@ -39,31 +39,41 @@ pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -
     };
     if let Some(to) = asked.to {
         let stood = how()?;
-        let moving = stood
+        let active = stood
             .home
             .as_ref()
-            .is_some_and(|home| home.state == HomeState::Moving);
-        if asked.only_moving && !moving {
+            .is_some_and(|home| home.state != HomeState::Settled);
+        if asked.only_moving && !active {
             return Ok(serde_json::to_value(AgentMoved {
                 agent: asked.agent,
                 computer: stood.name,
                 state: stood.home.map(|home| home.state),
+                waiting: stood.waiting,
                 trouble: stood.trouble,
             })?);
         }
-        ensure!(
-            crate::worker::moves::moves(provider),
-            "unsupported: a {provider} chat can't go on on another computer yet"
-        );
-        crate::worker::moves::ensure_coordinator_moves()?;
         let workers = crate::worker::coordinator::workers().workers;
         let to = workers
             .into_iter()
             .find(|worker| worker.name == to)
             .with_context(|| format!("worker_unreachable: no computer is named {to}"))?;
         let home = stood.home;
+        let giving_up = home
+            .as_ref()
+            .is_some_and(|home| home.state != HomeState::Settled && home.place() == to.id);
+        if !giving_up {
+            ensure!(
+                crate::worker::moves::moves(provider),
+                "unsupported: a {provider} chat can't go on on another computer yet"
+            );
+            crate::worker::moves::ensure_coordinator_moves()?;
+        }
+        let update_waiting = home
+            .as_ref()
+            .is_some_and(|home| home.home == to.id && home.state == HomeState::Waiting)
+            && (asked.stop == Some(MoveStop::Now) || asked.knowing.is_some());
         // Asked again, as after an answer that was lost, it is that move.
-        if home.as_ref().is_none_or(|home| home.home != to.id) {
+        if home.as_ref().is_none_or(|home| home.home != to.id) || update_waiting {
             let asked = HomeMove {
                 chat: chat.clone(),
                 to: to.id,
@@ -71,6 +81,7 @@ pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -
                 knowing: asked.knowing,
                 project: asked.project,
                 for_manager,
+                stop: asked.stop,
             };
             let _: ChatHome =
                 serde_json::from_value(stands("home_move", serde_json::to_value(asked)?)?)?;
@@ -81,6 +92,7 @@ pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -
         agent: asked.agent,
         computer: how.name,
         state: how.home.map(|home| home.state),
+        waiting: how.waiting,
         trouble: how.trouble,
     })?)
 }
@@ -93,31 +105,150 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
         "chat_stands is the coordinator's link's"
     );
     let ChatStands { agent } = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(chat_stands_local(
+        control, &agent, None, false,
+    )?)?)
+}
+
+/// Inspects how `agent` stands on this worker and, when `stop` is set, stops a running agent if
+/// allowed (`WhenDone` only when safely idle; `Now` even while working).
+pub(crate) fn chat_stands_local(
+    control: &mut Control,
+    agent: &str,
+    stop: Option<MoveStop>,
+    for_manager: bool,
+) -> Result<ChatStood> {
     // An agent missing from a list that is not whole yet would pass for one that ended.
     crate::control::server::ensure_listed()?;
-    let kept = vendetta_agents::agents::kept::checked().map_err(anyhow::Error::msg)?;
-    let runs = history::recorded(&agent);
-    let kept = kept.contains(&agent) || runs.iter().any(|run| kept.contains(&run.process()));
-    let files = vendetta_agents::agents::message_log::files_now(&agent)?;
-    let last = last_run(&agent);
+    let (mut waiting, running) = live_waiting(control, agent)?;
+    // When nothing is to be stopped yet, return early without scanning files or history.
+    if stop == Some(MoveStop::WhenDone) && waiting.is_some() {
+        return Ok(ChatStood {
+            files: Vec::new(),
+            launch: None,
+            kept: false,
+            declared: false,
+            master: false,
+            runs: true,
+            waiting,
+        });
+    }
+    let kept_now = || -> Result<bool> {
+        let kept = vendetta_agents::agents::kept::checked().map_err(anyhow::Error::msg)?;
+        let runs_recorded = history::recorded(agent);
+        Ok(kept.contains(agent)
+            || runs_recorded
+                .iter()
+                .any(|run| kept.contains(&run.process())))
+    };
+    let declared = vendetta_agents::agents::bindings::is_declared(agent, "");
+    let master = control.master_conversation(agent)?;
+    let kept = kept_now()?;
+    if let Some(stop) = stop {
+        // Check `master`, `declared`, and `kept` (with who began the move) BEFORE stopping.
+        ensure!(!master, "The Master is never moved");
+        ensure!(
+            !declared,
+            "declared: its project's vendetta.toml says where it runs"
+        );
+        ensure!(
+            !for_manager || !kept,
+            "owner_only: The owner keeps this chat, so only they move it"
+        );
+        let should_stop = match stop {
+            MoveStop::Now => true,
+            MoveStop::WhenDone => waiting.is_none(),
+        };
+        if should_stop {
+            stop_running_for_move(control, agent, &running, stop == MoveStop::Now)?;
+        }
+        waiting = live_waiting(control, agent)?.0;
+    }
+    // Call `files_now` before `sync_now` so both the log reader and file copier wake in order.
+    let files = vendetta_agents::agents::message_log::files_now(agent)?;
+    if stop.is_some() {
+        vendetta_agents::agents::message_log::sync_now(agent);
+    }
+    let last = last_run(agent);
     let launch = last.map(|run| vendetta_agents::agents::launch::of_ended(&run));
     let files = files.into_iter().map(|file| ChatFile {
         name: file.name,
         size: file.size,
         modified: file.modified,
     });
-    Ok(serde_json::to_value(ChatStood {
+    // Asked last: one that started meanwhile runs.
+    let runs = control.runs_now(agent)?;
+    Ok(ChatStood {
         files: files.collect(),
         launch: launch.transpose().unwrap_or_else(|error| {
             eprintln!("What a chat that moves was started with can't be told: {error:#}");
             None
         }),
         kept,
-        declared: vendetta_agents::agents::bindings::is_declared(&agent, ""),
-        master: control.master_conversation(&agent)?,
-        // Asked last: one that started meanwhile runs.
-        runs: control.runs_now(&agent)?,
-    })?)
+        declared,
+        master,
+        runs,
+        waiting: if runs { waiting } else { None },
+    })
+}
+
+/// What a live agent of `conversation` is doing right now, using the same rules as `restart.rs`
+/// and `idle_target`: `None` if safely idle or exited, `Some(Turn)` if in a turn, question,
+/// approval, starting, `Unknown`, or anything it cannot inspect, `Some(Background)` if background
+/// work runs after a turn.
+fn live_waiting(
+    control: &mut Control,
+    conversation: &str,
+) -> Result<(Option<MoveWaiting>, Vec<Value>)> {
+    let live = control.call_local("list_agents", json!({}))?;
+    let running: Vec<Value> = live["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["conversation_key"] == conversation)
+        .cloned()
+        .collect();
+    let mut found_background = false;
+    for entry in &running {
+        let Some(id) = entry["id"].as_str() else {
+            return Ok((Some(MoveWaiting::Turn), running));
+        };
+        match control.idle_for_move(id)? {
+            Some(MoveWaiting::Turn) => return Ok((Some(MoveWaiting::Turn), running)),
+            Some(MoveWaiting::Background) => found_background = true,
+            None => {}
+        }
+    }
+    Ok((found_background.then_some(MoveWaiting::Background), running))
+}
+
+/// Stops all live agents of `conversation` for a move.
+fn stop_running_for_move(
+    control: &mut Control,
+    conversation: &str,
+    running: &[Value],
+    now: bool,
+) -> Result<bool> {
+    let mut stopped_any = false;
+    for entry in running {
+        let ended = || {
+            let process = entry["process_key"]
+                .as_str()
+                .and_then(vendetta_protocol::process_identity);
+            process.is_some_and(|(_, _, pid, start)| history::process_exited(pid, start))
+        };
+        if ended() {
+            continue;
+        }
+        let Some(id) = entry["id"].as_str() else {
+            continue;
+        };
+        let closed = control.close_agent_for_move(id, conversation, now)?;
+        if closed.terminated || ended() {
+            stopped_any = true;
+        }
+    }
+    Ok(stopped_any)
 }
 
 /// The run of the conversation that this computer recorded last.

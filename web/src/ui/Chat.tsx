@@ -1,7 +1,7 @@
 // One conversation: its messages, the bars beneath them, and the composer.
 import { ArrowDown, ArrowRightLeft, Server, Trash2 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { currentComputer, harnessMoves, moveBanner, moveTargets } from "../kit/chatMove";
+import { canMoveChat, currentComputer, moveBanner } from "../kit/chatMove";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
 import { type DeletionNote, type Message, type Pin, rowMessages, sandboxDown, stateLabel, unreachableWorker } from "../kit/models";
@@ -20,7 +20,6 @@ import { ChatPictureDialog } from "./ChatPicture";
 import { Composer, prepareFiles } from "./Composer";
 import { ChatPhotos } from "./Media";
 import { MessageRow, RoutineRunRow } from "./MessageRow";
-import { MoveDialog } from "./MoveDialog";
 import { NewChat } from "./NewChat";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
@@ -132,7 +131,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const [teamChoices, setTeamChoices] = useState(false);
   /** A new agent in this manager's team, its screen open. */
   const [addingToTeam, setAddingToTeam] = useState(false);
-  const [movingDialog, setMovingDialog] = useState(false);
   const movingHere = useApp((s) => (topic ? s.movingChats.get(topic) : undefined));
   const moveUnsupported = useApp((s) => s.moveUnsupported);
   const linkOnline = useApp((s) => s.link.kind === "online");
@@ -147,17 +145,19 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     linkOnline &&
     !!topic &&
     !!info &&
-    (info.state === "exited" || !!away) &&
-    !info.master &&
-    !info.declared &&
-    !info.sandbox &&
-    !info.shared &&
-    !info.start &&
-    !info.ended &&
     (!unheard || !!away) &&
-    !moveUnsupported &&
-    harnessMoves(info.provider, moveHarnesses) &&
-    moveTargets(moveWorkers, info.worker?.id, movePairedWorker).length > 0;
+    canMoveChat(moveWorkers, moveHarnesses, {
+      provider: info.provider,
+      topicWorkerId: info.worker?.id,
+      selfWorker: movePairedWorker,
+      master: info.master,
+      hasSandbox: !!info.sandbox,
+      declared: !!info.declared,
+      shared: !!info.shared,
+      starting: !!info.start,
+      moveUnsupported,
+      moving: !!movingHere,
+    });
   useEffect(() => {
     if (!topic || !canCheckMove || moveChecked.current === topic) return;
     moveChecked.current = topic;
@@ -316,7 +316,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     onTeamChoices: () => setTeamChoices(true),
     onNewInTeam: () => setAddingToTeam(true),
     onPicture: () => setPicture(true),
-    onMove: () => setMovingDialog(true),
     onConfirm: setConfirm,
   });
 
@@ -551,9 +550,10 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {speakingHere && !voiceHere && !command && !beside && <ListenBar />}
         <MessageBox topic={topic} info={info} away={unheard} terminal={standing === "approval" && !shared ? terminalApproval(messages, (m) => showsButtons(m, shared)) : undefined}>
           {topic && info?.deletion && !info.deletion.instead && !voiceHere && <DeletionLine topic={topic} note={info.deletion} />}
+          {topic && movingHere?.state === "waiting" && !voiceHere && <MovingLine topic={topic} move={movingHere} />}
           {voiceHere ? (
             <VoicePanel />
-          ) : topic && movingHere ? (
+          ) : topic && movingHere && movingHere.state !== "waiting" ? (
             <MovingLine topic={topic} move={movingHere} />
           ) : topic && info?.deletion?.instead ? (
             <DeletionLine topic={topic} note={info.deletion} />
@@ -595,7 +595,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
       {snoozing && topic && <SnoozeDialog topic={topic} onClose={() => setSnoozing(false)} />}
       {addingToTeam && topic && <NewChat project={project} inTeam={topic} onClose={() => setAddingToTeam(false)} />}
-      {movingDialog && topic && info && <MoveDialog topic={topic} info={info} onClose={() => setMovingDialog(false)} />}
       {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
@@ -618,9 +617,9 @@ function DeletionLine({ topic, note }: { topic: string; note: DeletionNote }) {
   );
 }
 
-/** What a chat says while it moves to another computer, with its trouble below and a way to give it up. */
-function MovingLine({ topic, move }: { topic: string; move: { to: string; from?: string; trouble?: string; busy?: boolean } }) {
-  const banner = moveBanner(move.to, move.from, move.trouble);
+/** What a chat says while it waits to move or moves to another computer, with its trouble below and a way to give it up. */
+function MovingLine({ topic, move }: { topic: string; move: { to: string; from?: string; state?: "waiting" | "moving"; waiting?: string; trouble?: string; busy?: boolean } }) {
+  const banner = moveBanner(move.to, move.from, move.state, move.waiting, move.trouble);
   return (
     <div className="shared-line ended-line" role="status">
       <ArrowRightLeft size={14} aria-hidden />

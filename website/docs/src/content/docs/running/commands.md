@@ -2245,9 +2245,9 @@ Prints the `delete_agent` answer as JSON:
 
 ### `vendetta agent move`
 
-Have a chat whose agent ended go on at another of your computers, from the copy the coordinator keeps; without one, say how its move stands.
+Have a chat go on at another of your computers, from the copy the coordinator keeps; without one, say how its move stands.
 
-Its name, team, schedules, model and effort go along, and what waits for it. Its links open it there. Work that was not pushed stays where it is.
+An idle agent is stopped and moved in one step; one in a turn or running background work moves once that ends (use `--now` to stop it first). Its name, team, schedules, model and effort go along, and what waits for it. Its links open it there. Work that was not pushed and what it runs in the background stay behind.
 
 ```text
 vendetta agent move [OPTIONS] <AGENT> [COMPUTER]
@@ -2263,12 +2263,14 @@ Arguments:
 
 ```text
 Options:
-      --knowing <KNOWING>
-          Move it though the copy is known to lack something, or can't be told to be whole: the word the refusal began with
+      --now
+          Stop a working agent immediately instead of waiting for its turn or background work to end
       --socket <SOCKET>
           Connect to a specific tmux socket
       --client <CLIENT>
           Originating tmux client (set by the popup binding)
+      --knowing <KNOWING>
+          Move it though the copy is known to lack something, or can't be told to be whole: the word the refusal began with
       --project <PROJECT>
           Its project's id, when that can't be told
   -h, --help
@@ -2277,7 +2279,7 @@ Options:
 
 ```text
 Prints the `move_agent` answer as JSON:
-{agent, computer, state, trouble}
+{agent, computer, state, trouble, waiting}
 ```
 
 ### `vendetta agent info`

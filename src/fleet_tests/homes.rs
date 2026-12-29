@@ -308,18 +308,27 @@ fn only_the_computer_a_chat_moves_to_gets_its_copy_and_keeps_it_no_longer() {
         refused(fetch(worker).map(Value::from));
     }
 
-    // Not while its agent runs there: that would write on until it heard.
+    // While its agent runs a turn there, moving it waits until it ends.
+    a.0.status(&agent, json!({"state": "running"}));
     wait(
-        || "it is refused as long as its agent runs".into(),
+        || "it waits while its agent runs a turn".into(),
         || {
             let asked = json!({"chat": chat, "to": b_id, "term": 1});
-            let error = ask(&b, "home_move", asked).unwrap_err();
-            format!("{error:#}").contains("chat_runs: ").then_some(())
+            let home = ask(&b, "home_move", asked).ok()?;
+            (home["state"] == "waiting").then_some(())
         },
     );
+    // Give up the waiting move so the rest of the test exercises the stopped-agent path.
+    let back = ask(
+        &b,
+        "home_move",
+        json!({"chat": chat, "to": a_id, "term": 2}),
+    )
+    .unwrap();
+    assert_eq!(back["state"], "settled", "{back}");
     agent.kill();
     gone(&[(&a, &own)]);
-    let mut asked = copied(&b, &chat, &b_id, 1);
+    let mut asked = copied(&b, &chat, &b_id, 3);
     let mut moves = || {
         let home = ask(&b, "home_move", asked.clone()).unwrap();
         asked["term"] = json!(home["term"].as_i64().unwrap() + 1);

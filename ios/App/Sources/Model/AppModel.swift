@@ -531,10 +531,12 @@ final class AppModel {
     var notesSending: Set<String> = []
     /// Why the worker refused each request it refused, by request ID, until read.
     @ObservationIgnored var refusals: [String: WireRefusal] = [:]
-    /// A chat currently moving to another computer.
+    /// A chat currently waiting to move or moving to another computer.
     struct MovingChat: Equatable {
         var to: String
         var from: String?
+        var state: String?
+        var waiting: String?
         var trouble: String?
         var busy = false
     }

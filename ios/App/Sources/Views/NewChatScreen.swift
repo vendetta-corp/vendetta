@@ -46,15 +46,14 @@ struct NewChatScreen: View {
     static let menuProjects = 10
     private var managing: Bool { kind == .manager }
 
-    /// `opensAt` is the place first picked for `project`, such as another agent's.
     init(
-        project: String? = nil, draft: String? = nil, started: @escaping () -> Void = {}, inTeam: String? = nil, opensAt: String? = nil
+        project: String? = nil, draft: String? = nil, started: @escaping () -> Void = {}, inTeam: String? = nil
     ) {
         self.draft = draft
         self.started = started
         _inTeam = State(initialValue: inTeam)
-        opened = [project, opensAt, inTeam]
-        _form = State(initialValue: NewAgentForm(opened: project, place: opensAt))
+        opened = [project, inTeam]
+        _form = State(initialValue: NewAgentForm(opened: project))
     }
 
     private var session: ProjectSession? { form.project }
@@ -759,16 +758,6 @@ extension AppModel {
     func runKind(_ view: PlaceView?, of runs: [WireRunKind]) -> WireRunKind? {
         if let kind = view?.run { return runs.first { $0.kind == kind } }
         return view?.host.flatMap { host in workers.first { $0.name == host }?.run }
-    }
-
-    /// The project of a chat's agent and its place there, for another agent beside it;
-    /// nil for another person's project, and one with no place there.
-    func beside(_ topic: Topic) -> (project: ProjectSession, place: PlaceView)? {
-        guard topic.group != nil, topic.shared == nil else { return nil }
-        let name = listing.projectName(topic)
-        guard let project = projects.first(where: { $0.group == nil && $0.name == name }) else { return nil }
-        let own = topic.worker == nil || topic.worker?.id == pairedWorker
-        return project.place(ofChat: topic.worker, own: own, sandbox: topic.sandbox?.name).map { (project, project.view($0)) }
     }
 
     /// A place as a list of them names it.

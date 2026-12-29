@@ -732,15 +732,6 @@ pub fn photo_edit_arrow_head(from: KitPoint, to: KitPoint, width: f64) -> Vec<Ki
         .map(|[x, y]| KitPoint { x, y })
         .collect()
 }
-
-/// The one of a project's `places` (JSON) a chat runs on, by its name; none
-/// when the project has no place there (`placement::place_of_chat`).
-#[uniffi::export]
-pub fn placement_of_chat(places: String, chat: crate::placement::KitChatPlace) -> Option<String> {
-    let places: Vec<vendetta_app_wire::ProjectPlace> = serde_json::from_str(&places).ok()?;
-    crate::placement::place_of_chat(&places, &chat)
-}
-
 /// Result of one streaming pace step (`pace::advance_with_context`).
 #[derive(uniffi::Record)]
 pub struct KitPaceStep {

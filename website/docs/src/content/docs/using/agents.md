@@ -238,25 +238,30 @@ agent, and not for one a `vendetta.toml` declares, which runs where that file sa
 ## On another computer
 
 A Claude Code conversation can go on at another of your computers on the same
-[coordinator](/running/coordinator/). Close its agent, then:
+[coordinator](/running/coordinator/), whether its agent ended or is still running:
 
 ```sh
-vendetta agent move KEY studio    # the computer's name
-vendetta agent move KEY           # how it stands
+vendetta agent move KEY studio         # the computer's name
+vendetta agent move KEY studio --now   # stop a running turn first
+vendetta agent move KEY                # how it stands
 ```
 
-It goes on from the coordinator's copy, so the computer it leaves may be off; what the copy
-lacks is said first. There it runs in the folder it had before, else its project's checkout,
-cloned if there is none, else a new folder in Chats. The agent starts and is told where it is.
+An idle agent is ended by its worker and goes on at the other computer in one step. One in a
+turn, asking a question, waiting on an approval, or running background work takes the move and
+waits until that ends (`--now` stops it first). It goes on from the coordinator's copy, so a
+computer whose agent ended may be off; what the copy lacks is said first. There it runs in the
+folder it had before, else its project's checkout, cloned if there is none, else a new folder in
+Chats. The agent starts and is told where it is.
 
 - Its name, team, mute, pin, schedules, model and effort go along. Other launch options stay,
   and its agent is told so.
 - Links and keys of before open it at the new place, and lists show it there alone.
-- A message sent while it moves waits, and is given at the new place. What is queued
+- A message sent while it waits or moves waits, and is given at the new place. What is queued
   with "After this turn" goes along in its order, paused if it was; a "Not confirmed" one
   stays. A schedule of it due meanwhile waits too.
-- Work that was not pushed stays where it is.
-- Moving it to the computer it is leaving gives the move up.
+- Work that was not pushed and what runs in the background stay behind.
+- Moving it to the computer it is leaving gives the move up; while waiting, the agent keeps
+  running as if nothing had been.
 - Deleting it deletes what is left of it at the other computers too, once they are on.
 
 An agent may move only members of its own team, and none you keep. The Master, and an agent a

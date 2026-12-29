@@ -1054,13 +1054,14 @@ extension AppModel {
     /// Moves a chat to another linked computer, or checks how a move stands when `to` is nil.
     func moveAgent(
         topic: String, to: String? = nil, from: String? = nil, knowing: String? = nil,
-        project: String? = nil, onlyMoving: Bool = false
+        project: String? = nil, onlyMoving: Bool = false, stop: String? = nil
     ) async -> MoveOutcome {
         var args: [String: JSON] = ["topic": .string(topic)]
         if let to { args["to"] = .string(to) }
         if let knowing { args["knowing"] = .string(knowing) }
         if let project { args["project"] = .string(project) }
         if onlyMoving { args["only_moving"] = .bool(true) }
+        if let stop { args["stop"] = .string(stop) }
         let id = UUID().uuidString
         let outcome = await request(
             ["type": "agents", "action": "move", "args": .object(args)],
@@ -1078,13 +1079,15 @@ extension AppModel {
         case .done(let value):
             let state = value["state"].string
             let computer = value["computer"].string ?? to ?? ""
+            let waiting = value["waiting"].string
             let trouble = value["trouble"].string
             let prevFrom = movingChats[topic]?.from
             movePolls.removeValue(forKey: topic)?.cancel()
-            if state == "moving" {
+            if state == "moving" || state == "waiting" {
                 let rawFrom = from ?? prevFrom
                 let cleanFrom = (rawFrom != nil && rawFrom != computer) ? rawFrom : nil
-                movingChats[topic] = MovingChat(to: computer, from: cleanFrom, trouble: trouble)
+                movingChats[topic] = MovingChat(
+                    to: computer, from: cleanFrom, state: state, waiting: waiting, trouble: trouble)
                 schedulePoll()
             } else {
                 movingChats.removeValue(forKey: topic)

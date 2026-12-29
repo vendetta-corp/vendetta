@@ -147,18 +147,94 @@ pub fn chat_move_harness_moves(provider: Option<String>, harnesses_json: &str) -
     crate::chat_move::harness_moves(provider.as_deref(), &harnesses)
 }
 
-/// One sentence shown before stopping an idle agent to move its chat (`chat_move::stop_sentence`).
-#[wasm_bindgen(js_name = chatMoveStopSentence)]
-pub fn chat_move_stop_sentence(to: &str) -> String {
-    crate::chat_move::stop_sentence(to)
+/// What the confirmation step says stays behind (`chat_move::confirm_sentence`).
+#[wasm_bindgen(js_name = chatMoveConfirmSentence)]
+pub fn chat_move_confirm_sentence(to: &str, in_turn: bool) -> String {
+    crate::chat_move::confirm_sentence(to, in_turn)
 }
 
-/// The banner shown while a chat moves (`chat_move::banner`), as JSON.
+/// Whether Details → Host offers the move dropdown (`chat_move::can_move_chat`).
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+#[wasm_bindgen(js_name = chatMoveCanMoveChat)]
+pub fn chat_move_can_move_chat(
+    workers_json: &str,
+    harnesses_json: &str,
+    provider: Option<String>,
+    topic_worker_id: Option<String>,
+    self_worker: Option<String>,
+    master: bool,
+    has_sandbox: bool,
+    declared: bool,
+    shared: bool,
+    starting: bool,
+    move_unsupported: bool,
+    moving: bool,
+) -> bool {
+    let workers: Vec<vendetta_app_wire::WorkerAddress> =
+        serde_json::from_str(workers_json).unwrap_or_default();
+    let harnesses = crate::harnesses::read(harnesses_json);
+    crate::chat_move::can_move_chat(
+        &workers,
+        &harnesses,
+        provider.as_deref(),
+        topic_worker_id.as_deref(),
+        self_worker.as_deref(),
+        master,
+        has_sandbox,
+        declared,
+        shared,
+        starting,
+        move_unsupported,
+        moving,
+    )
+}
+
+/// Computers listed in Details → Host (`chat_move::host_options`), as JSON.
+#[wasm_bindgen(js_name = chatMoveHostOptions)]
+pub fn chat_move_host_options(
+    workers_json: &str,
+    topic_worker_id: Option<String>,
+    self_worker: Option<String>,
+    moving_to: Option<String>,
+    project_id: Option<String>,
+    project_places_json: Option<String>,
+) -> String {
+    let workers: Vec<vendetta_app_wire::WorkerAddress> =
+        serde_json::from_str(workers_json).unwrap_or_default();
+    let places: Option<Vec<vendetta_app_wire::ProjectPlace>> = project_places_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok());
+    serde_json::to_string(&crate::chat_move::host_options(
+        &workers,
+        topic_worker_id.as_deref(),
+        self_worker.as_deref(),
+        moving_to.as_deref(),
+        project_id.as_deref(),
+        places.as_deref(),
+    ))
+    .unwrap_or_else(|_| "[]".into())
+}
+
+/// Short status shown beside the target host while waiting or moving (`chat_move::host_status`).
+#[wasm_bindgen(js_name = chatMoveHostStatus)]
+pub fn chat_move_host_status(state: Option<String>, waiting: Option<String>) -> String {
+    crate::chat_move::host_status(state.as_deref(), waiting.as_deref())
+}
+
+/// The banner shown while a chat waits to move or moves (`chat_move::banner`), as JSON.
 #[wasm_bindgen(js_name = chatMoveBanner)]
-pub fn chat_move_banner(to: &str, from: Option<String>, trouble: Option<String>) -> String {
+pub fn chat_move_banner(
+    to: &str,
+    from: Option<String>,
+    state: Option<String>,
+    waiting: Option<String>,
+    trouble: Option<String>,
+) -> String {
     serde_json::to_string(&crate::chat_move::banner(
         to,
         from.as_deref(),
+        state.as_deref(),
+        waiting.as_deref(),
         trouble.as_deref(),
     ))
     .unwrap_or_default()
@@ -166,19 +242,8 @@ pub fn chat_move_banner(to: &str, from: Option<String>, trouble: Option<String>)
 
 /// Decides how to handle a refusal from `agents move` (`chat_move::decide`), as JSON.
 #[wasm_bindgen(js_name = chatMoveDecide)]
-pub fn chat_move_decide(
-    reason: Option<String>,
-    message: &str,
-    stopped_just_now: bool,
-    elapsed_ms: u32,
-) -> String {
-    serde_json::to_string(&crate::chat_move::decide(
-        reason.as_deref(),
-        message,
-        stopped_just_now,
-        elapsed_ms,
-    ))
-    .unwrap_or_default()
+pub fn chat_move_decide(reason: Option<String>, message: &str) -> String {
+    serde_json::to_string(&crate::chat_move::decide(reason.as_deref(), message)).unwrap_or_default()
 }
 
 /// A message frame's payload as the engine reads it, as the web's `Message`

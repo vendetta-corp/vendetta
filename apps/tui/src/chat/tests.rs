@@ -4592,9 +4592,9 @@ fn a_chat_on_a_run_that_is_going_has_its_mark() {
 }
 
 /// The chat menu offers "Move to another computer…" when the harness supports
-/// `transcript_cwd` and another linked computer exists, disables it mid-turn,
-/// asks the server first and stops only on `chat_runs`, shows the moving banner
-/// with trouble and "Stay on NAME" (sending `only_moving: true`).
+/// `transcript_cwd` and another linked computer exists (including mid-turn),
+/// confirms what stays behind (with "Move now" mid-turn), shows waiting and
+/// moving banners with trouble and "Stay on NAME" (sending `only_moving: true`).
 #[test]
 fn move_to_another_computer_renders_in_menu_and_moves_through_dialog() {
     let mut snapshot = fixture("sync.json")[0].clone();
@@ -4609,15 +4609,54 @@ fn move_to_another_computer_renders_in_menu_and_moves_through_dialog() {
     let mut view = view(&[snapshot]);
     // Ensure claude declares transcript_cwd in the test harness table.
     crate::harnesses::with(|_| ());
-    // Mid-turn chat (t1 is running in sync.json): menu shows disabled entry.
+    // Mid-turn chat (t1 is running in sync.json): menu offers enabled "Move to another computer…".
     view.open_chat("t1");
     view.open_chat_menu();
     let rendered = drawn(&mut view, 120, 40).join("\n");
     assert!(
-        rendered.contains("Move once the turn has ended"),
-        "expected mid-turn entry in rendered menu:\n{rendered}"
+        rendered.contains("Move to another computer…"),
+        "expected mid-turn move entry in rendered menu:\n{rendered}"
     );
-    view.chat_menu = None;
+    let at = view
+        .chat_menu
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|e| e.label == "Move to another computer…")
+        .unwrap();
+    view.chat_menu.as_mut().unwrap().at = at;
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    // Picking mini shows confirmation with Move when done / Move now.
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let confirm_mid = drawn(&mut view, 120, 40).join("\n");
+    assert!(
+        confirm_mid.contains("Moves to mini when this turn ends."),
+        "{confirm_mid}"
+    );
+    assert!(confirm_mid.contains("Move now"), "{confirm_mid}");
+    view.model.outbox.clear();
+    // Pressing 'y' sends move (when_done); server returns waiting -> banner shows "Moves to mini when this turn ends".
+    view.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    let wait_req = view
+        .model
+        .outbox
+        .drain(..)
+        .find(|f| f["action"] == "move")
+        .expect("waiting move sent");
+    assert_eq!(wait_req["args"]["to"], "mini");
+    let wait_id = wait_req["request"].as_str().unwrap().to_owned();
+    view.model.apply(session::Incoming::Frame(json!({
+        "type": "agents_result", "request": wait_id, "action": "move", "ok": true,
+        "value": {"agent": "a", "computer": "mini", "state": "waiting", "waiting": "turn"}
+    })));
+    view.poll();
+    let waiting_screen = drawn(&mut view, 120, 40).join("\n");
+    assert!(
+        waiting_screen.contains("Moves to mini when this turn ends"),
+        "{waiting_screen}"
+    );
+    assert!(waiting_screen.contains("Stay on desk"), "{waiting_screen}");
 
     // Idle chat (t2 is idle in sync.json): menu renders "Move to another computer…".
     view.open_chat("t2");
@@ -4642,44 +4681,19 @@ fn move_to_another_computer_renders_in_menu_and_moves_through_dialog() {
     assert!(dialog_screen.contains("mini"), "{dialog_screen}");
     assert!(!dialog_screen.contains("1  desk"), "{dialog_screen}");
 
-    // Picking mini sends agents move immediately without stopping first.
+    // Picking mini shows confirmation of what stays behind, then 'y' sends agents move in one step.
     view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let first_move = view
-        .model
-        .outbox
-        .drain(..)
-        .find(|f| f["action"] == "move")
-        .expect("initial move sent");
-    assert_eq!(first_move["args"]["to"], "mini");
-    let first_id = first_move["request"].as_str().unwrap().to_owned();
-
-    // Server refuses with chat_runs: dialog asks to stop it first in one sentence.
-    view.model.apply(session::Incoming::Frame(json!({
-        "type": "agents_result", "request": first_id, "action": "move", "ok": false,
-        "reason": "chat_runs", "message": "Its agent runs on desk: close it there first"
-    })));
-    view.poll();
     let confirm_screen = drawn(&mut view, 120, 40).join("\n");
     assert!(
-        confirm_screen.contains("The agent ends here and goes on at mini."),
+        confirm_screen.contains("Work that was not pushed"),
         "{confirm_screen}"
     );
-
-    // Confirming stops the agent, then sends agents move to mini.
+    assert!(
+        confirm_screen.contains("y/Enter Move · n/Esc Cancel"),
+        "{confirm_screen}"
+    );
+    view.model.outbox.clear();
     view.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
-    let stop_req = view
-        .model
-        .outbox
-        .drain(..)
-        .find(|f| f["action"] == "stop")
-        .expect("stop sent")["request"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    view.model.apply(session::Incoming::Frame(json!({
-        "type": "agents_result", "request": stop_req, "action": "stop", "ok": true, "value": {}
-    })));
-    view.poll();
     let move_req = view
         .model
         .outbox
@@ -4723,9 +4737,8 @@ fn move_to_another_computer_renders_in_menu_and_moves_through_dialog() {
     assert_eq!(stay_req["args"]["only_moving"], true);
 }
 
-/// Review cases: a turn starting before stop confirmation is not killed,
-/// stale replies from a closed dialog are ignored by another chat's dialog,
-/// topic_deleted clears moving state, and uncertain replies append the hint and poll status.
+/// Review cases: Move now mid-turn sends `stop: "now"`, stale replies from a closed dialog
+/// are ignored by another dialog, and `topic_deleted` clears moving state.
 #[test]
 fn move_dialog_guards_mid_turn_race_stale_replies_deletion_and_uncertain_outcomes() {
     let mut snapshot = fixture("sync.json")[0].clone();
@@ -4740,7 +4753,57 @@ fn move_dialog_guards_mid_turn_race_stale_replies_deletion_and_uncertain_outcome
     let mut view = view(&[snapshot]);
     crate::harnesses::with(|_| ());
 
-    // Start move on t2, get chat_runs, then t2 starts a turn before user presses 'y'.
+    // Mid-turn on t1: pressing 'n' at confirmation sends stop: "now".
+    view.open_chat("t1");
+    view.open_chat_menu();
+    let at = view
+        .chat_menu
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|e| e.label == "Move to another computer…")
+        .unwrap();
+    view.chat_menu.as_mut().unwrap().at = at;
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    view.model.outbox.clear();
+    // Pressing n closes the confirmation dialog without sending a move.
+    view.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+    assert!(view.dialog.is_none(), "n should cancel, not move now");
+    assert!(
+        !view
+            .model
+            .outbox
+            .iter()
+            .any(|f| f["type"] == "agents" && f["action"] == "move")
+    );
+
+    // Open again and press m for Move now: sends stop: "now".
+    view.open_chat_menu();
+    let idx = view
+        .chat_menu
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|e| e.label == "Move to another computer…")
+        .expect("Move offered");
+    view.chat_menu.as_mut().unwrap().at = idx;
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    view.key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+    let now_req = view
+        .model
+        .outbox
+        .drain(..)
+        .find(|f| f["action"] == "move")
+        .expect("move now sent");
+    assert_eq!(now_req["args"]["to"], "mini");
+    assert_eq!(now_req["args"]["stop"], "now");
+    view.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+    // Stale reply from t2's closed dialog does not affect another dialog.
     view.open_chat("t2");
     view.open_chat_menu();
     let at = view
@@ -4754,50 +4817,8 @@ fn move_dialog_guards_mid_turn_race_stale_replies_deletion_and_uncertain_outcome
     view.chat_menu.as_mut().unwrap().at = at;
     view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let req_id = view
-        .model
-        .outbox
-        .drain(..)
-        .find(|f| f["action"] == "move")
-        .unwrap()["request"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    view.model.apply(session::Incoming::Frame(json!({
-        "type": "agents_result", "request": req_id, "action": "move", "ok": false,
-        "reason": "chat_runs", "message": "Its agent runs on desk"
-    })));
-    view.poll();
-
-    // A turn starts on t2 while the confirm-stop prompt is open.
-    if let Some(t) = view.model.chat.state.topics.get_mut("t2") {
-        t.state = vendetta_kit::models::AgentState::Running;
-    }
+    view.model.outbox.clear();
     view.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
-    assert!(
-        view.model.outbox.iter().all(|f| f["action"] != "stop"),
-        "must not send stop once a turn started"
-    );
-    let screen = drawn(&mut view, 120, 40).join("\n");
-    assert!(screen.contains("Move once the turn has ended"), "{screen}");
-    view.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-
-    // Stale reply from t2's closed dialog does not affect another dialog.
-    if let Some(t) = view.model.chat.state.topics.get_mut("t2") {
-        t.state = vendetta_kit::models::AgentState::Idle;
-    }
-    view.open_chat_menu();
-    let at = view
-        .chat_menu
-        .as_ref()
-        .unwrap()
-        .entries
-        .iter()
-        .position(|e| e.label == "Move to another computer…")
-        .unwrap();
-    view.chat_menu.as_mut().unwrap().at = at;
-    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let stale_id = view
         .model
         .outbox

@@ -3453,43 +3453,58 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(gone)
     }
 
-    /// Move to another computer is in the bar menu of a chat that can move, with the kit's
-    /// stop confirmation, refusal decisions, and moving banner.
+    /// Details → Host dropdown eligibility, unavailable host reasons, host status,
+    /// confirmation wording, refusal decisions, and moving banner.
     func testMoveMenuEligibilityAndBanner() async throws {
         let workers = [
             WireWorkerAddress(id: "w1", name: "desk", os: "linux", icon: nil, run: nil, url: nil, state: .linked, needs_update: false),
             WireWorkerAddress(id: "w2", name: "mini", os: "macos", icon: nil, run: nil, url: nil, state: .linked, needs_update: false),
             WireWorkerAddress(id: "w3", name: "away", os: "linux", icon: nil, run: nil, url: nil, state: .unreachable, needs_update: false),
+            WireWorkerAddress(id: "w4", name: "old", os: "linux", icon: nil, run: nil, url: nil, state: .unreachable, needs_update: true),
         ]
         let harnesses = [
             WireHarness(id: "claude", name: "Claude", logo: nil, capabilities: ["launch", "transcript_cwd"], efforts: [], launchable: true, running: true),
             WireHarness(id: "plain", name: "Plain", logo: nil, capabilities: ["launch"], efforts: [], launchable: true, running: true),
         ]
-        let targets = ChatMove.targets(workers: workers, topicWorkerId: "w1", selfWorker: nil)
-        XCTAssertEqual(targets.map(\.name), ["mini"])
-        XCTAssertTrue(ChatMove.harnessMoves(provider: "claude", harnesses: harnesses))
-        XCTAssertFalse(ChatMove.harnessMoves(provider: "plain", harnesses: harnesses))
+        XCTAssertTrue(ChatMove.canMoveChat(
+            workers: workers, harnesses: harnesses, provider: "claude", topicWorkerId: "w1", selfWorker: "w1",
+            master: false, hasSandbox: false, declared: false, shared: false, starting: false, moveUnsupported: false, moving: false))
+        XCTAssertFalse(ChatMove.canMoveChat(
+            workers: workers, harnesses: harnesses, provider: "claude", topicWorkerId: "w1", selfWorker: "w1",
+            master: true, hasSandbox: false, declared: false, shared: false, starting: false, moveUnsupported: false, moving: false))
+        XCTAssertFalse(ChatMove.canMoveChat(
+            workers: workers, harnesses: harnesses, provider: "plain", topicWorkerId: "w1", selfWorker: "w1",
+            master: false, hasSandbox: false, declared: false, shared: false, starting: false, moveUnsupported: false, moving: false))
 
-        // The rule itself is the kit's; here, that the menu passes on whether the chat can move.
-        let model = model()
-        model.start()
-        let listed = await wait { model.state.topics["t-checklist"] != nil }
-        XCTAssertTrue(listed)
-        let chat = try XCTUnwrap(model.state.topics["t-checklist"])
-        let offered = ChatAction.items(.bar, for: chat, canMove: true).joined().first { $0.action == .move }
-        XCTAssertNotNil(offered)
-        XCTAssertNil(ChatAction.items(.bar, for: chat, canMove: false).joined().first { $0.action == .move })
+        let opts = ChatMove.hostOptions(
+            workers: workers, topicWorkerId: "w1", selfWorker: "w1", movingTo: nil, projectId: nil, projectPlaces: nil)
+        XCTAssertEqual(opts.map(\.name), ["desk", "mini", "away", "old"])
+        XCTAssertTrue(opts[0].current)
+        XCTAssertNil(opts[1].reason)
+        XCTAssertEqual(opts[2].reason, "Offline")
+        XCTAssertEqual(opts[3].reason, "Needs an update")
+
+        XCTAssertEqual(ChatMove.hostStatus(state: "waiting", waiting: "turn"), "when this turn ends")
+        XCTAssertEqual(ChatMove.hostStatus(state: "waiting", waiting: "background"), "when background work ends")
+        XCTAssertEqual(ChatMove.hostStatus(state: "moving", waiting: nil), "Moving…")
 
         // Banner and refusal decisions.
-        XCTAssertEqual(ChatMove.stopSentence(to: "mini"), "The agent ends here and goes on at mini.")
-        let banner = ChatMove.banner(to: "mini", from: "desk", trouble: "mini is away")
+        XCTAssertEqual(
+            ChatMove.confirmSentence(to: "mini", inTurn: false),
+            "Work that was not pushed and what runs in the background stay behind.")
+        XCTAssertEqual(
+            ChatMove.confirmSentence(to: "mini", inTurn: true),
+            "Moves to mini when this turn ends. Move now stops this turn first. Work that was not pushed and what runs in the background stay behind.")
+        let banner = ChatMove.banner(to: "mini", from: "desk", state: "moving", trouble: "mini is away")
         XCTAssertEqual(banner.title, "Moving to mini…")
         XCTAssertEqual(banner.trouble, "mini is away")
         XCTAssertEqual(banner.cancel, "Stay on desk")
-        XCTAssertEqual(ChatMove.decide(reason: "chat_runs", message: "runs", stoppedJustNow: false, elapsedMs: 0).kind, "confirmStop")
-        XCTAssertEqual(ChatMove.decide(reason: "copy_lacks", message: "lacks 1 file", stoppedJustNow: true, elapsedMs: 5_000).kind, "retry")
-        XCTAssertEqual(ChatMove.decide(reason: "copy_lacks", message: "lacks 1 file", stoppedJustNow: true, elapsedMs: 20_000).kind, "confirmCopy")
-        XCTAssertEqual(ChatMove.decide(reason: "project_unknown", message: "name it", stoppedJustNow: false, elapsedMs: 0).kind, "pickProject")
+        let waiting = ChatMove.banner(to: "mini", from: "desk", state: "waiting", waiting: "turn")
+        XCTAssertEqual(waiting.title, "Moves to mini when this turn ends")
+        let bg = ChatMove.banner(to: "mini", from: "desk", state: "waiting", waiting: "background")
+        XCTAssertEqual(bg.title, "Moves to mini when background work ends")
+        XCTAssertEqual(ChatMove.decide(reason: "copy_lacks", message: "lacks 1 file").kind, "confirmCopy")
+        XCTAssertEqual(ChatMove.decide(reason: "project_unknown", message: "name it").kind, "pickProject")
     }
 
     func testRestartClearsAnOlderBuildAndAsksBeforeForcingABusyAgent() async throws {
@@ -4633,9 +4648,8 @@ extension AppModelTests {
         XCTAssertEqual(feed.place.first?.run?.kind, "acme")
     }
 
-    /// A chat whose start is under way or failed keeps its host's menu in its info where it names that worker, and none
-    /// where it will run on another; its sandbox has no state until the server says one.
-    func testAStartingChatsInfoKeepsItsHostsMenuAndClaimsNoSandboxState() async throws {
+    /// A chat whose start is under way or failed claims no sandbox state until the server says one.
+    func testAStartingChatsInfoClaimsNoSandboxState() async throws {
         let model = await fleetModel()
         let feed = model.feed("t-thinking")
         let socket = try XCTUnwrap(MockSocket.live)
@@ -4647,29 +4661,21 @@ extension AppModelTests {
             (topic["state"], topic["start"]) = (state, start)
             socket.event(["type": "topic", "topic": .object(topic)])
         }
-        func menu() throws -> Bool { model.names(try XCTUnwrap(feed.place.first { $0.kind == .host }), try XCTUnwrap(feed.topic)) }
         let since: JSON = .number(MockSocket.nowMs())
         tell("starting", ["phase": "launching", "step": "create", "place": "desk/shop-box", "since_ms": since])
         let making = await wait { feed.place.map(\.text).starts(with: ["desk", "shop-box"]) }
         XCTAssertTrue(making)
         XCTAssertNil(model.sandboxState(try XCTUnwrap(feed.topic)))
-        XCTAssertTrue(try menu())
         tell("exited", ["phase": "failed", "place": "desk/shop-box", "reason": "No room", "retry": true, "since_ms": since])
         let failed = await wait { feed.start?.view().failed == true }
         XCTAssertTrue(failed)
         XCTAssertNil(model.sandboxState(try XCTUnwrap(feed.topic)))
-        XCTAssertTrue(try menu())
-        tell("starting", ["phase": "launching", "step": "create", "place": "vm", "since_ms": since])
-        let elsewhere = await wait { feed.place.first?.text == "vm" }
-        XCTAssertTrue(elsewhere)
-        XCTAssertFalse(try menu(), "it would hold desk's agents")
         topic["sandbox"] = ["name": "shop-box", "state": "running"]
         topic["start"] = nil
         socket.event(["type": "topic", "topic": .object(topic)])
-        let runs = await wait { feed.place.first?.text == "desk" }
+        let runs = await wait { feed.topic?.sandbox != nil }
         XCTAssertTrue(runs)
         XCTAssertEqual(model.sandboxState(try XCTUnwrap(feed.topic)), "running")
-        XCTAssertTrue(try menu())
     }
 
     /// A run's mark is drawn only from a PNG of a mark's size: nothing else a plugin sends is read as a picture.
@@ -4961,27 +4967,6 @@ extension AppModelTests {
         XCTAssertEqual(offered, ["desk", "vm", "vm/build"])
         let build = chats.view(try XCTUnwrap(chats.place("vm/build")))
         XCTAssertEqual([build.host, build.sandboxName], ["vm", "build"])
-    }
-
-    /// Another agent beside a chat's starts on its own host, in its own sandbox; on a host its
-    /// project has no place on, none does.
-    func testAnotherAgentBesideAChatStartsOnItsHost() async throws {
-        let model = await fleetModel()
-        await model.refreshProjects()
-        var topic = try XCTUnwrap(model.state.topics["t-running"])
-        XCTAssertEqual(topic.worker?.name, "vm")
-        XCTAssertNil(model.beside(topic), "vm is no place of vendetta")
-        let index = try XCTUnwrap(model.projects.firstIndex { $0.name == "vendetta" })
-        let vm = try JSON.parse(#"{"place":"vm","os":"linux","tags":[],"clonable":false,"refused":"project_unreachable","reason":"No way there"}"#)
-        let box = try JSON.parse(#"{"place":"vm/build","kind":"sandbox","on":"vm","os":"linux","tags":[],"clonable":false,"checkout":"/work"}"#)
-        model.projects[index].places += [try vm.decode(WireProjectPlace.self), try box.decode(WireProjectPlace.self)]
-        let beside = try XCTUnwrap(model.beside(topic))
-        XCTAssertEqual([beside.project.name, beside.place.place, beside.place.status], ["vendetta", "vm", "No way there"])
-        XCTAssertFalse(beside.place.starts)
-        topic.sandbox = try JSON.parse(#"{"name":"build","state":"running"}"#).decode(WireAgentSandbox.self)
-        XCTAssertEqual(model.beside(topic)?.place.place, "vm/build")
-        topic.sandbox = try JSON.parse(#"{"name":"other","state":"running"}"#).decode(WireAgentSandbox.self)
-        XCTAssertNil(model.beside(topic))
     }
 
     /// Every project's row says the host it starts on, with its folder or what stands in for it.

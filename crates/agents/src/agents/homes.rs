@@ -122,8 +122,15 @@ pub(super) fn received(mut homes: Vec<ChatHome>) {
     }
     let homes = Arc::new(homes);
     *told() = Some(homes.clone());
+    // Keep `Waiting` in memory only: never written to disk so an older worker can still read its
+    // file and an older coordinator that forgot a wait does not lock the chat.
+    let saved: Vec<ChatHome> = homes
+        .iter()
+        .filter(|home| home.state != HomeState::Waiting)
+        .cloned()
+        .collect();
     // What it said is not known here after a restart, but is asked for then.
-    if let Err(error) = HOMES.replace(&homes) {
+    if let Err(error) = HOMES.replace(&saved) {
         eprintln!("Coordinator link: saving where the chats live: {error:#}");
     }
     *awaited() = None;
@@ -133,23 +140,40 @@ pub(super) fn received(mut homes: Vec<ChatHome>) {
 }
 
 vendetta_instance::instance_local! {
-    /// How often the coordinator told where the chats live, for whoever waits for that.
-    static CAME: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+    /// How often the coordinator told where the chats live (or an agent changed), plus a wake flag
+    /// that interrupts `rest` without advancing [`seen`].
+    static CAME: (Mutex<(u64, bool)>, Condvar) = (Mutex::new((0, false)), Condvar::new());
 }
 
 fn word_came() {
-    let (times, changed) = &*CAME;
-    *times.lock().unwrap_or_else(|poison| poison.into_inner()) += 1;
+    let (state, changed) = &*CAME;
+    state.lock().unwrap_or_else(|poison| poison.into_inner()).0 += 1;
     changed.notify_all();
 }
 
-/// Waits until the coordinator says more than it had `seen` times, at most for `rests`; how often it
-/// did by now.
+/// How many times the coordinator has told where the chats live (or an agent changed).
+pub fn seen() -> u64 {
+    CAME.0.lock().unwrap_or_else(|poison| poison.into_inner()).0
+}
+
+/// Wakes the moving-chats loop immediately without advancing [`seen`].
+pub fn wake() {
+    let (state, changed) = &*CAME;
+    state.lock().unwrap_or_else(|poison| poison.into_inner()).1 = true;
+    changed.notify_all();
+}
+
+/// Waits until the coordinator says more than it had `seen` times or [`wake`] was called, at most
+/// for `rests`; returns how often real words came by now.
 pub fn rest(seen: u64, rests: Duration) -> u64 {
-    let (times, changed) = &*CAME;
-    let times = times.lock().unwrap_or_else(|poison| poison.into_inner());
-    let waited = changed.wait_timeout_while(times, rests, |times| *times == seen);
-    *waited.unwrap_or_else(|poison| poison.into_inner()).0
+    let (state, changed) = &*CAME;
+    let state = state.lock().unwrap_or_else(|poison| poison.into_inner());
+    let mut waited = changed
+        .wait_timeout_while(state, rests, |state| state.0 == seen && !state.1)
+        .unwrap_or_else(|poison| poison.into_inner())
+        .0;
+    waited.1 = false;
+    waited.0
 }
 
 /// The conversations that move here now.
@@ -162,11 +186,33 @@ pub fn coming() -> Vec<ChatHome> {
     coming.cloned().collect()
 }
 
+/// The conversations waiting here for their turn or background work to end before moving elsewhere.
+pub fn leaving() -> Vec<ChatHome> {
+    let Some(own) = worker_id() else {
+        return Vec::new();
+    };
+    let homes = known().unwrap_or_default();
+    homes
+        .iter()
+        .filter(|home| home.state == HomeState::Waiting && home.place() == own)
+        .cloned()
+        .collect()
+}
+
+/// Wakes the moving-chats loop when an agent's state changed here and at least one chat is
+/// waiting to leave.
+pub fn agent_changed() {
+    if !leaving().is_empty() {
+        word_came();
+    }
+}
+
 /// Keeps `before`'s word that a chat is not here where the coordinator says less: it never forgets a
 /// chat that moved, nor goes back a term, unless its own file was lost or is an older one.
 fn keep(homes: &mut Vec<ChatHome>, before: &[ChatHome], own: &str) {
     let mut kept = 0;
-    let left = |home: &&ChatHome| home.is_not_at(own) && !home.deleted;
+    let left =
+        |home: &&ChatHome| home.state != HomeState::Waiting && home.is_not_at(own) && !home.deleted;
     for home in before.iter().filter(left) {
         let at = (homes.iter()).position(|told| told.conversation == home.conversation);
         match at {
@@ -247,6 +293,9 @@ pub fn ensure_here(key: &str) -> Result<()> {
     );
     match elsewhere(key).map(|home| home.state) {
         None => Ok(()),
+        Some(HomeState::Waiting) => {
+            bail!("{CHAT_MOVED}: This chat moves to another computer when this turn ends")
+        }
         Some(HomeState::Moving) => {
             bail!("{CHAT_MOVED}: This chat is moving to another computer")
         }
@@ -256,11 +305,12 @@ pub fn ensure_here(key: &str) -> Result<()> {
     }
 }
 
-/// Whether a message for `key` may be saved here: also for one that is leaving, which waits, and goes
-/// along with it, or is given here when it stays after all.
+/// Whether a message for `key` may be saved here: also for one that is waiting or leaving, which
+/// waits, and goes along with it, or is given here when it stays after all.
 pub fn ensure_takes(key: &str) -> Result<()> {
     let leaves = |home: ChatHome| {
-        home.state == HomeState::Moving && worker_id().is_some_and(|own| home.place() == own)
+        matches!(home.state, HomeState::Waiting | HomeState::Moving)
+            && worker_id().is_some_and(|own| home.place() == own)
     };
     match !unknown() && elsewhere(key).is_some_and(leaves) {
         true => Ok(()),
@@ -415,6 +465,8 @@ mod tests {
     fn home(session: &str, home: &str, state: HomeState, past: &[&str]) -> ChatHome {
         ChatHome {
             deleted: false,
+            now: false,
+            for_manager: false,
             conversation: key(session),
             home: home.into(),
             term: 2,
@@ -547,6 +599,41 @@ mod tests {
             home("left", OWN, HomeState::Settled, &[OTHER]),
         )]);
         assert!(here("left"));
+    }
+
+    #[test]
+    fn waiting_moves_stay_in_memory_only() {
+        let (_dir, instance) = desk("homes-waiting-memory");
+        let _entered = instance.enter();
+        let wait = home("wait", OTHER, HomeState::Waiting, &[OWN]);
+        let left = home("left", OTHER, HomeState::Settled, &[OWN]);
+        received(vec![wait.clone(), left.clone()]);
+        assert_eq!(elsewhere(&key("wait")), Some(wait));
+        // Disk file omits `Waiting` so an older worker can always read it.
+        assert_eq!(*HOMES.checked().unwrap(), std::slice::from_ref(&left));
+        // An older coordinator that forgot `Waiting` does not lock the chat via `keep()`.
+        received(vec![left.clone()]);
+        assert_eq!(elsewhere(&key("wait")), None);
+        assert!(ensure_here(&key("wait")).is_ok());
+        // After a worker restart (memory cleared), `Waiting` is gone until told again.
+        received(vec![
+            home("wait", OTHER, HomeState::Waiting, &[OWN]),
+            left.clone(),
+        ]);
+        *told() = None;
+        assert_eq!(elsewhere(&key("wait")), None);
+        assert_eq!(elsewhere(&key("left")), Some(left));
+    }
+
+    #[test]
+    fn wake_interrupts_rest_without_advancing_seen() {
+        let (_dir, instance) = desk("homes-wake-flag");
+        let _entered = instance.enter();
+        let before = seen();
+        wake();
+        assert_eq!(seen(), before);
+        assert_eq!(rest(before, Duration::from_secs(5)), before);
+        assert_eq!(seen(), before);
     }
 
     #[test]

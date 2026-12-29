@@ -1,18 +1,20 @@
 //! Moving a chat to another of the owner's linked computers: computer picker,
-//! server-driven stop confirmation on `chat_runs`, 20 s retry, Move anyway, and project picker.
+//! confirmation of what stays behind (with "Move now" mid-turn), Move anyway, and project picker.
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
 use ratatui::text::Line;
-use vendetta_kit::chat_move::{self, COPY_LACKS_POLL_MS, Decision, Target};
-use vendetta_kit::models::Topic;
+use vendetta_kit::chat_move::{self, Decision, Target};
+use vendetta_kit::models::{AgentState, Topic};
 
 pub(crate) const UNCERTAIN_HINT: &str = "It may have happened; check the chat before trying again.";
 
-/// A chat currently moving to another computer.
+/// A chat currently waiting to move or moving to another computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MovingChat {
     pub to: String,
     pub from: Option<String>,
+    pub state: Option<String>,
+    pub waiting: Option<String>,
     pub trouble: Option<String>,
     pub next_poll_ms: i64,
 }
@@ -20,12 +22,6 @@ pub(crate) struct MovingChat {
 /// An outcome delivered from the model back to an open `MoveDialog`.
 #[derive(Clone, Debug)]
 pub(crate) enum MoveReply {
-    /// Stopping the idle agent finished; `Ok(())` proceeds to move, `Err((msg, uncertain))` fails.
-    Stopped {
-        topic: String,
-        attempt: u64,
-        result: Result<(), (String, bool)>,
-    },
     /// `agents move` answered.
     Moved {
         topic: String,
@@ -50,33 +46,29 @@ pub(crate) enum Step {
         targets: Vec<Target>,
         at: usize,
     },
-    ConfirmStop {
+    Confirm {
         target: Target,
-    },
-    Stopping {
-        target: Target,
-        attempt: u64,
     },
     Moving {
         target: Target,
         attempt: u64,
         knowing: Option<String>,
         project: Option<String>,
-        stopped_just_now: bool,
-        started_ms: i64,
-        retry_at_ms: Option<i64>,
+        stop: Option<String>,
     },
     ConfirmCopy {
         target: Target,
         knowing: String,
         message: String,
         project: Option<String>,
+        stop: Option<String>,
     },
     PickProject {
         target: Target,
         attempt: u64,
         message: String,
         knowing: Option<String>,
+        stop: Option<String>,
         projects: Vec<(String, String)>,
         at: usize,
     },
@@ -89,10 +81,6 @@ pub(crate) enum Step {
 pub(crate) enum Action {
     Stay,
     Close,
-    StopThenMove {
-        topic: String,
-        attempt: u64,
-    },
     Move {
         topic: String,
         attempt: u64,
@@ -100,11 +88,24 @@ pub(crate) enum Action {
         from: Option<String>,
         knowing: Option<String>,
         project: Option<String>,
+        stop: Option<String>,
     },
     CheckStatus {
         topic: String,
         from: Option<String>,
     },
+}
+
+/// Whether a chat currently has a turn to wait for (not when its own computer is away).
+pub(crate) fn in_turn(topic: &Topic, away: bool) -> bool {
+    !away
+        && matches!(
+            topic.state,
+            AgentState::Running
+                | AgentState::Question
+                | AgentState::Approval
+                | AgentState::Starting
+        )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,13 +142,7 @@ impl MoveDialog {
         self.attempt
     }
 
-    pub(crate) fn fail(&mut self, message: impl Into<String>) {
-        self.step = Step::Failed {
-            message: message.into(),
-        };
-    }
-
-    pub(crate) fn key(&mut self, key: KeyEvent, now_ms: i64) -> Action {
+    pub(crate) fn key(&mut self, key: KeyEvent, in_turn: bool, _now_ms: i64) -> Action {
         if key.code == KeyCode::Esc {
             return Action::Close;
         }
@@ -172,6 +167,21 @@ impl MoveDialog {
                     _ => None,
                 };
                 if let Some(target) = picked {
+                    self.step = Step::Confirm { target };
+                }
+                Action::Stay
+            }
+            Step::Confirm { target } => {
+                if matches!(key.code, KeyCode::Char('n' | 'N')) {
+                    return Action::Close;
+                }
+                let stop = match key.code {
+                    KeyCode::Enter | KeyCode::Char('y' | 'Y') => Some(None),
+                    KeyCode::Char('m' | 'M') if in_turn => Some(Some("now".to_owned())),
+                    _ => None,
+                };
+                if let Some(stop) = stop {
+                    let target = target.clone();
                     let to = target.name.clone();
                     let attempt = self.next_attempt();
                     self.step = Step::Moving {
@@ -179,9 +189,7 @@ impl MoveDialog {
                         attempt,
                         knowing: None,
                         project: None,
-                        stopped_just_now: false,
-                        started_ms: now_ms,
-                        retry_at_ms: None,
+                        stop: stop.clone(),
                     };
                     return Action::Move {
                         topic: self.topic.clone(),
@@ -190,18 +198,7 @@ impl MoveDialog {
                         from: self.from.clone(),
                         knowing: None,
                         project: None,
-                    };
-                }
-                Action::Stay
-            }
-            Step::ConfirmStop { target } => {
-                if matches!(key.code, KeyCode::Enter | KeyCode::Char('y' | 'Y')) {
-                    let target = target.clone();
-                    let attempt = self.next_attempt();
-                    self.step = Step::Stopping { target, attempt };
-                    return Action::StopThenMove {
-                        topic: self.topic.clone(),
-                        attempt,
+                        stop,
                     };
                 }
                 Action::Stay
@@ -210,22 +207,25 @@ impl MoveDialog {
                 target,
                 knowing,
                 project,
+                stop,
                 ..
             } => {
+                if matches!(key.code, KeyCode::Char('n' | 'N')) {
+                    return Action::Close;
+                }
                 if matches!(key.code, KeyCode::Enter | KeyCode::Char('y' | 'Y')) {
                     let target = target.clone();
                     let to = target.name.clone();
                     let knowing = Some(knowing.clone());
                     let project = project.clone();
+                    let stop = stop.clone();
                     let attempt = self.next_attempt();
                     self.step = Step::Moving {
                         target,
                         attempt,
                         knowing: knowing.clone(),
                         project: project.clone(),
-                        stopped_just_now: false,
-                        started_ms: now_ms,
-                        retry_at_ms: None,
+                        stop: stop.clone(),
                     };
                     return Action::Move {
                         topic: self.topic.clone(),
@@ -234,6 +234,7 @@ impl MoveDialog {
                         from: self.from.clone(),
                         knowing,
                         project,
+                        stop,
                     };
                 }
                 Action::Stay
@@ -241,6 +242,7 @@ impl MoveDialog {
             Step::PickProject {
                 target,
                 knowing,
+                stop,
                 projects,
                 at,
                 ..
@@ -267,15 +269,14 @@ impl MoveDialog {
                     let target = target.clone();
                     let to = target.name.clone();
                     let knowing = knowing.clone();
+                    let stop = stop.clone();
                     let attempt = self.next_attempt();
                     self.step = Step::Moving {
                         target,
                         attempt,
                         knowing: knowing.clone(),
                         project: Some(project_id.clone()),
-                        stopped_just_now: false,
-                        started_ms: now_ms,
-                        retry_at_ms: None,
+                        stop: stop.clone(),
                     };
                     return Action::Move {
                         topic: self.topic.clone(),
@@ -284,12 +285,13 @@ impl MoveDialog {
                         from: self.from.clone(),
                         knowing,
                         project: Some(project_id),
+                        stop,
                     };
                 }
                 Action::Stay
             }
             Step::Failed { .. } if key.code == KeyCode::Enter => Action::Close,
-            Step::Stopping { .. } | Step::Moving { .. } | Step::Failed { .. } => Action::Stay,
+            Step::Moving { .. } | Step::Failed { .. } => Action::Stay,
         }
     }
 
@@ -297,66 +299,9 @@ impl MoveDialog {
     pub(crate) fn on_reply(
         &mut self,
         reply: MoveReply,
-        now_ms: i64,
+        _now_ms: i64,
     ) -> (bool, Option<u64>, Option<Action>) {
         match reply {
-            MoveReply::Stopped {
-                topic,
-                attempt,
-                result,
-            } if topic == self.topic => {
-                let Step::Stopping {
-                    target,
-                    attempt: expected,
-                } = &self.step
-                else {
-                    return (false, None, None);
-                };
-                if attempt != *expected {
-                    return (false, None, None);
-                }
-                match result {
-                    Ok(()) => {
-                        let target = target.clone();
-                        let to = target.name.clone();
-                        let next_attempt = self.next_attempt();
-                        self.step = Step::Moving {
-                            target,
-                            attempt: next_attempt,
-                            knowing: None,
-                            project: None,
-                            stopped_just_now: true,
-                            started_ms: now_ms,
-                            retry_at_ms: None,
-                        };
-                        (
-                            false,
-                            None,
-                            Some(Action::Move {
-                                topic: self.topic.clone(),
-                                attempt: next_attempt,
-                                to,
-                                from: self.from.clone(),
-                                knowing: None,
-                                project: None,
-                            }),
-                        )
-                    }
-                    Err((message, uncertain)) => {
-                        let text = if uncertain {
-                            format!("{message} {UNCERTAIN_HINT}")
-                        } else {
-                            message
-                        };
-                        self.step = Step::Failed { message: text };
-                        let follow = uncertain.then(|| Action::CheckStatus {
-                            topic: self.topic.clone(),
-                            from: self.from.clone(),
-                        });
-                        (false, None, follow)
-                    }
-                }
-            }
             MoveReply::Moved {
                 topic,
                 attempt,
@@ -370,9 +315,7 @@ impl MoveDialog {
                     attempt: expected,
                     knowing,
                     project,
-                    stopped_just_now,
-                    started_ms,
-                    retry_at_ms,
+                    stop,
                 } = &mut self.step
                 else {
                     return (false, None, None);
@@ -396,36 +339,28 @@ impl MoveDialog {
                         }),
                     );
                 }
-                let elapsed = now_ms.saturating_sub(*started_ms).min(u32::MAX as i64) as u32;
-                match chat_move::decide(reason.as_deref(), &message, *stopped_just_now, elapsed) {
-                    Decision::ConfirmStop => {
-                        self.step = Step::ConfirmStop {
-                            target: target.clone(),
-                        };
-                        (false, None, None)
-                    }
-                    Decision::Retry => {
-                        *retry_at_ms = Some(now_ms + COPY_LACKS_POLL_MS as i64);
-                        (false, None, None)
-                    }
+                match chat_move::decide(reason.as_deref(), &message) {
                     Decision::ConfirmCopy { knowing, message } => {
                         self.step = Step::ConfirmCopy {
                             target: target.clone(),
                             knowing,
                             message,
                             project: project.clone(),
+                            stop: stop.clone(),
                         };
                         (false, None, None)
                     }
                     Decision::PickProject { message } => {
                         let target = target.clone();
                         let knowing = knowing.clone();
+                        let stop = stop.clone();
                         let proj_attempt = self.next_attempt();
                         self.step = Step::PickProject {
                             target,
                             attempt: proj_attempt,
                             message,
                             knowing,
+                            stop,
                             projects: Vec::new(),
                             at: 0,
                         };
@@ -472,34 +407,7 @@ impl MoveDialog {
         }
     }
 
-    /// If a `copy_lacks` / `chat_runs` retry is due, clears its timer and returns the move action.
-    pub(crate) fn due_retry(&mut self, now_ms: i64) -> Option<Action> {
-        let Step::Moving {
-            target,
-            attempt,
-            knowing,
-            project,
-            retry_at_ms,
-            ..
-        } = &mut self.step
-        else {
-            return None;
-        };
-        if retry_at_ms.is_some_and(|at| now_ms >= at) {
-            *retry_at_ms = None;
-            return Some(Action::Move {
-                topic: self.topic.clone(),
-                attempt: *attempt,
-                to: target.name.clone(),
-                from: self.from.clone(),
-                knowing: knowing.clone(),
-                project: project.clone(),
-            });
-        }
-        None
-    }
-
-    pub(crate) fn body(&self) -> Vec<Line<'static>> {
+    pub(crate) fn body(&self, in_turn: bool) -> Vec<Line<'static>> {
         use crate::dialog::{BLUE, FG, MUTED};
         let mut lines = Vec::new();
         match &self.step {
@@ -518,19 +426,18 @@ impl MoveDialog {
                     Style::default().fg(MUTED),
                 ));
             }
-            Step::ConfirmStop { target } => {
+            Step::Confirm { target } => {
                 lines.push(Line::styled(
-                    chat_move::stop_sentence(&target.name),
+                    chat_move::confirm_sentence(&target.name, in_turn),
                     Style::default().fg(FG),
                 ));
                 lines.push(Line::default());
-                lines.push(Line::styled(
-                    "y/Enter Yes · Esc Cancel",
-                    Style::default().fg(MUTED),
-                ));
-            }
-            Step::Stopping { .. } => {
-                lines.push(Line::styled("Stopping agent…", Style::default().fg(FG)));
+                let hint = if in_turn {
+                    "y/Enter Move when this turn ends · m Move now · n/Esc Cancel"
+                } else {
+                    "y/Enter Move · n/Esc Cancel"
+                };
+                lines.push(Line::styled(hint, Style::default().fg(MUTED)));
             }
             Step::Moving { target, .. } => {
                 lines.push(Line::styled(
@@ -542,7 +449,7 @@ impl MoveDialog {
                 lines.push(Line::styled(message.clone(), Style::default().fg(FG)));
                 lines.push(Line::default());
                 lines.push(Line::styled(
-                    "y/Enter Move anyway · Esc Cancel",
+                    "y/Enter Move anyway · n/Esc Cancel",
                     Style::default().fg(MUTED),
                 ));
             }

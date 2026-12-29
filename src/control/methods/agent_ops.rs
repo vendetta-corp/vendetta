@@ -451,6 +451,237 @@ impl Control {
         })
     }
 
+    /// Whether live agent `id` is safely idle right now for a `when_done` move, judged by the same
+    /// rules as `restart.rs`, `idle_target`, and `shutdown_target`: `None` if safely idle,
+    /// `Some(Background)` if background work runs after a turn, `Some(Turn)` if in a turn,
+    /// compacting, question, approval, open dialog, starting, `Unknown`, or anything unclear.
+    pub(super) fn idle_for_move(
+        &mut self,
+        id: &str,
+    ) -> Result<Option<vendetta_protocol::rpc::homes::MoveWaiting>> {
+        use vendetta_protocol::rpc::homes::MoveWaiting;
+        let Ok((pane, agent)) = self.controllable(id) else {
+            return Ok(Some(MoveWaiting::Turn));
+        };
+        let Some(identity) = self.agents.get(id).cloned() else {
+            return Ok(Some(MoveWaiting::Turn));
+        };
+        if identity.executable.as_os_str().is_empty()
+            || agent.session_id.is_empty()
+            || agent.state == State::Unknown
+            || agent.compacting_ms.is_some()
+        {
+            return Ok(Some(MoveWaiting::Turn));
+        }
+        let (state, question, _stale) = idle_state(&agent, &identity.start);
+        if question {
+            return Ok(Some(MoveWaiting::Turn));
+        }
+        if matches!(state, State::Approval | State::Unknown)
+            || (state == State::Running && agent.background.is_none())
+        {
+            return Ok(Some(MoveWaiting::Turn));
+        }
+        let has_mod =
+            vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+        let mut found_background = false;
+        let inspection =
+            match vendetta_agents::agents::interactive::inspect(&agent, &identity.start) {
+                Ok(Some(insp)) => {
+                    if insp.question.is_some() || (has_mod && insp.can_submit != Some(true)) {
+                        return Ok(Some(MoveWaiting::Turn));
+                    }
+                    if insp.goes_on {
+                        found_background = true;
+                    }
+                    Some(insp)
+                }
+                Ok(None) => {
+                    if has_mod || agent.headless {
+                        return Ok(Some(MoveWaiting::Turn));
+                    }
+                    None
+                }
+                Err(_) => return Ok(Some(MoveWaiting::Turn)),
+            };
+        if let Some(insp) = &inspection {
+            match vendetta_agents::agents::dialogs::inspected(
+                insp,
+                &agent,
+                pane.as_ref(),
+                &*self.terminals,
+            ) {
+                Ok(None) => {}
+                Ok(Some(_)) | Err(_) => return Ok(Some(MoveWaiting::Turn)),
+            }
+        }
+        if !agent.headless
+            && pane.is_some()
+            && !matches!(
+                vendetta_agents::agents::dialogs::settled_undismissible_hold(
+                    &agent,
+                    pane.as_ref(),
+                    &*self.terminals,
+                ),
+                Ok(None)
+            )
+        {
+            return Ok(Some(MoveWaiting::Turn));
+        }
+        // `inspect` and dialog reads can involve provider IPC (up to 10 s): re-read the agent
+        // afterward, as `shutdown_target` does, so a turn that began meanwhile is never ended.
+        let Ok((_, current)) = self.controllable(id) else {
+            return Ok(Some(MoveWaiting::Turn));
+        };
+        if current.state == State::Unknown || current.compacting_ms.is_some() {
+            return Ok(Some(MoveWaiting::Turn));
+        }
+        let (state, question, _stale) = idle_state(&current, &identity.start);
+        if question {
+            return Ok(Some(MoveWaiting::Turn));
+        }
+        match state {
+            State::Idle | State::Input | State::Limited => {
+                if current.background.is_some() || found_background {
+                    Ok(Some(MoveWaiting::Background))
+                } else {
+                    Ok(None)
+                }
+            }
+            State::Running => {
+                if current.background.is_some() {
+                    Ok(Some(MoveWaiting::Background))
+                } else {
+                    Ok(Some(MoveWaiting::Turn))
+                }
+            }
+            State::Approval | State::Unknown => Ok(Some(MoveWaiting::Turn)),
+        }
+    }
+
+    /// Stops agent `id` for a move of `conversation`. Never takes back waiting or queued inbox
+    /// messages. When `!now`, verifies the agent is safely idle both before and after pinning its
+    /// process; never falls back to an unguarded stop.
+    pub(super) fn close_agent_for_move(
+        &mut self,
+        id: &str,
+        conversation: &str,
+        now: bool,
+    ) -> Result<vendetta_protocol::rpc::agents::Closed> {
+        use vendetta_protocol::rpc::agents::{Closed, EndedBy};
+        let closed = |terminated: bool| Closed {
+            id: id.to_owned(),
+            terminated,
+            ..Closed::default()
+        };
+        let rejected = || Closed {
+            rejected: true,
+            ..closed(false)
+        };
+        let _claim = super::conversation::inbox::Claim::of_restart(conversation);
+        if !now && self.idle_for_move(id)?.is_some() {
+            return Ok(rejected());
+        }
+        let Ok((_, agent)) = self.controllable(id) else {
+            return Ok(rejected());
+        };
+        let identity = self.agents.get(id).context("Agent identity unavailable")?;
+        if identity.executable.as_os_str().is_empty() {
+            return Ok(rejected());
+        }
+        let key = process_key(
+            &identity.boot,
+            &identity.provider,
+            identity.pid,
+            &identity.start,
+        );
+        let stopped = Process {
+            pid: identity.pid,
+            start: identity.start.clone(),
+        };
+        let provider = identity.provider.clone();
+        let process = match AgentProcess::pin(agent.pid) {
+            Ok(process) => process,
+            Err(_) => return Ok(rejected()),
+        };
+        // Recheck identity and (when `!now`) idle state after pinning the process.
+        if now {
+            if self.controllable(id).is_err() {
+                return Ok(rejected());
+            }
+        } else if self.idle_for_move(id)?.is_some() {
+            return Ok(rejected());
+        }
+        let idle = matches!(agent.state, State::Idle | State::Input | State::Limited)
+            && agent.background.is_none();
+        let terminals = self.terminals.clone();
+        let keys = self.identity_keys(id)?;
+        if keys.0 != conversation {
+            return Ok(rejected());
+        }
+        // `--now` withdraws prompts the bridge still holds so they return to the inbox and are
+        // handed on to the new computer, as `restart.rs` does.
+        if now {
+            let (resend, _waiting) = match self.withdraw_for_restart(id, None) {
+                Ok(withdrawn) => withdrawn,
+                Err(_) => return Ok(rejected()),
+            };
+            for prompt in resend {
+                match self.send_as(id, &prompt.text, prompt.origin) {
+                    Ok(sent) if sent["submitted"] == true => {}
+                    Ok(sent) => eprintln!(
+                        "Moving chats: a message to {id} not sent again: {}",
+                        vendetta_protocol::InputBlockReason::told(&sent).unwrap_or("refused")
+                    ),
+                    Err(error) => {
+                        eprintln!("Moving chats: a message to {id} not sent again: {error:#}")
+                    }
+                }
+            }
+        }
+        let terminate = || {
+            let ended = stopping::begin(&key, &provider, &stopped, &*terminals);
+            let before = stopping::ended(&key);
+            stopping::set_ended(&key, Some(EndedBy::Stopped));
+            let noted = stopping::set_closed(&keys.0, &key);
+            process.terminate().inspect_err(|_| {
+                if noted {
+                    stopping::unset_closed(&keys.0, &key);
+                }
+                stopping::forget(&key);
+                stopping::set_ended(&key, before);
+            })?;
+            anyhow::Ok(ended.and_then(|ended| ended.continues(idle)))
+        };
+        let continues = if vendetta_agents::agents::bindings::declared_here(&keys.0, &keys.1) {
+            let paused = vendetta_agents::agents::bindings::pause(&[&keys.0, &keys.1])?;
+            terminate().inspect_err(|_| {
+                let _ = vendetta_agents::agents::bindings::unpause(
+                    &paused,
+                    &[keys.0.clone(), keys.1.clone()],
+                );
+            })?
+        } else {
+            terminate()?
+        }
+        .map(str::to_owned);
+        // Never call `inbox::stopped`: a stop for a move takes no waiting or queued messages back.
+        // Mark waiting messages with `starts` so giving up the move later resumes the agent here.
+        super::conversation::inbox::moving_stopped(&keys.0, &key);
+        if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
+            return Ok(Closed {
+                stopping: true,
+                continues,
+                ..closed(false)
+            });
+        }
+        stopping::forget(&key);
+        Ok(Closed {
+            continues,
+            ..closed(true)
+        })
+    }
+
     /// Force stop: SIGKILL to the exact process a Stop did not end. Any other
     /// process, a new run of the conversation included, is refused.
     pub(super) fn kill_agent(

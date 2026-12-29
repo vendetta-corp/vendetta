@@ -117,9 +117,10 @@ member's approval also alerts the owner, who alone answers it.
 
 ### Move a member to another computer
 
-`vendetta agent move KEY COMPUTER` has a Claude Code member whose agent ended go on at another
-of the owner's computers; without COMPUTER it says how the move stands. Have it push first:
-work that was not pushed stays behind. Its old key still names it.
+`vendetta agent move KEY COMPUTER` has a Claude Code member go on at another of the owner's
+computers, whether it is idle, working, or ended (`--now` stops a running turn first); without
+COMPUTER it says how the move stands. Have it push first: work that was not pushed and background
+processes stay behind. Its old key still names it.
 
 ### Done with a member
 

@@ -1,12 +1,12 @@
 // The window an agent's title opens, and what a chat still offers while its host is out of reach.
 // What it says of subagents, teams, hosts and restarts: subagents, teams, workers, agent-actions.
 import { expect, test } from "vitest";
-import { type Opened, all, go, inFlight, mock, newChatScreen, openAbout, openApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
+import { all, inFlight, mock, openAbout, openApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
 
 const about = (name: string) => screen.queryByRole("dialog", { name: `About ${name}` });
 
 test("on a phone it is a sheet, and its host's menu opens in it", async () => {
-  const { user } = await openApp("#/topic/t4", {
+  const { user, store } = await openApp("#/topic/t4", {
     width: 390,
     height: 844,
     before: async () => {
@@ -14,12 +14,14 @@ test("on a phone it is a sheet, and its host's menu opens in it", async () => {
       await mock("/on-workers");
     },
   });
+  store.harnesses = store.harnesses.map((h) => (h.capabilities.includes("transcript_cwd") ? h : { ...h, capabilities: [...h.capabilities, "transcript_cwd"] }));
+  store.changed();
   const sheet = await openAbout(user, "Checkout copy");
   expect(sheet.tagName).toBe("DIALOG");
   expect(within(sheet).getByRole("button", { name: "Stop agent" })).toBeEnabled();
   await user.click(within(sheet).getByRole("button", { name: "vm" }));
   // Outside a modal dialog nothing can be pressed.
-  expect((await screen.findByRole("menu", { name: "On vm" })).closest("dialog")).toBe(sheet);
+  expect((await screen.findByRole("menu", { name: "Host" })).closest("dialog")).toBe(sheet);
 });
 
 test("Escape leaves the model being typed, and only then the window", async () => {
@@ -179,7 +181,7 @@ test("Escape closes the window from its Model picker", async () => {
   await waitFor(() => expect(about("Checkout copy")).toBeNull());
 });
 
-test("out of reach, the host's menu says nothing else runs there, and the pickers stand still and say why", async () => {
+test("out of reach, the pickers stand still and say why", async () => {
   const { user } = await openApp("#/topic/t4", {
     before: async () => {
       await mock("/fleet?on");
@@ -192,8 +194,6 @@ test("out of reach, the host's menu says nothing else runs there, and the picker
   await waitFor(() => expect(window.getByRole("combobox", { name: "Switch model" })).toBeDisabled());
   expect(window.getByRole("combobox", { name: "Switch effort" })).toBeDisabled();
   expect(document.querySelector(".model-picks")).toHaveTextContent("vm is unreachable");
-  await user.click(window.getByRole("button", { name: "vm" }));
-  expect(within(await screen.findByRole("menu", { name: "On vm" })).getAllByRole("menuitem").map((el) => el.textContent)).toEqual(["Nothing else runs on vm"]);
 });
 
 test("the strip names a call in flight, never one that is done", async () => {
@@ -202,54 +202,6 @@ test("the strip names a call in flight, never one that is done", async () => {
   await waitFor(() => expect(strip()).toHaveTextContent("Running cargo test"));
   await inFlight("t1", [{ name: "Read", detail: "src/a.ts", done: true }]);
   await waitFor(() => expect(strip()).toHaveTextContent(/^Working/));
-});
-
-/** The menu of the host an agent's window names, opened, by its items. */
-async function hostMenu({ user, store }: Opened, chat: string, host: string) {
-  const window = await openAbout(user, chat);
-  await waitFor(() => expect(store.projects).toBeTruthy());
-  await user.click(within(window).getByRole("button", { name: host }));
-  return within(await screen.findByRole("menu", { name: `On ${host}` }));
-}
-
-test("another agent of its project starts beside it: on its host, in its sandbox, or not where the project has no place", async () => {
-  const fleet = async () => {
-    await mock("/fleet?on");
-    await mock("/on-workers");
-  };
-  const app = await openApp("#/topic/t9", { before: fleet });
-  const { user } = app;
-  // Its sandbox, never the host beneath it nor the project's default by chance.
-  await user.click(await (await hostMenu(app, "Pantry sync", "desk")).findByRole("menuitem", { name: "New groceries agent on desk, sandbox groceries" }));
-  expect(await newChatScreen().findByRole("group", { name: "Host: desk, sandbox groceries" })).toBeInTheDocument();
-  await user.click(newChatScreen().getByRole("button", { name: "Cancel" }));
-  // On a host of the project that is not its default.
-  go("#/topic/t5");
-  await screen.findByRole("main", { name: "Product photos" });
-  await user.click(await (await hostMenu(app, "Product photos", "desk")).findByRole("menuitem", { name: "New acme-art.shop agent on desk" }));
-  expect(await newChatScreen().findByRole("button", { name: "Host: desk" })).toBeInTheDocument();
-  await user.click(newChatScreen().getByRole("button", { name: "Cancel" }));
-  // vm is no place of the project: nothing to offer there.
-  go("#/topic/t4");
-  await screen.findByRole("main", { name: "Checkout copy" });
-  const menu = await hostMenu(app, "Checkout copy", "vm");
-  expect(menu.queryByRole("menuitem", { name: /^New / })).toBeNull();
-});
-
-test("a host that takes no agent of its project says why and starts none", async () => {
-  const app = await openApp("#/topic/t5", {
-    before: async () => {
-      await mock("/fleet?on");
-      await mock("/on-workers");
-    },
-  });
-  const { store } = app;
-  await store.refreshProjects();
-  store.projects = store.projects!.map((p) => ({ ...p, places: p.places?.map((place) => (place.place === "desk" ? { ...place, checkout: undefined, refused: "project_unreachable" as const, reason: "forge.example does not answer from desk" } : place)) }));
-  store.changed();
-  const item = await (await hostMenu(app, "Product photos", "desk")).findByRole("menuitem", { name: /^New acme-art\.shop agent on desk/ });
-  expect(item).toBeDisabled();
-  expect(item).toHaveTextContent("forge.example does not answer from desk");
 });
 
 test("a headless agent shows Headless beside its harness and hides Terminal in its details", async () => {

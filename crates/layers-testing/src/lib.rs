@@ -215,7 +215,7 @@ impl Plugin for Carried {
             "id": CARRIED,
             "name": "Carried",
             "icon": {"glyph": "C", "fallback": "Carried", "color": "#987654"},
-            "capabilities": ["launch", "transcripts", "transcript_cwd", "saves_messages"],
+            "capabilities": ["launch", "transcripts", "transcript_cwd", "saves_messages", "native_interaction"],
             "detect": {"names": ["carried-agent"]},
         }))
         .unwrap()

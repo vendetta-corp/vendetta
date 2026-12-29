@@ -2023,15 +2023,15 @@ describe("moving chats", () => {
       value: { agent: "a", computer: "desk", state: "moving" },
     });
     await store.moveAgent("t1", { to: "desk", from: "desk" });
-    expect(store.movingChats.get("t1")).toEqual({ to: "desk", from: undefined, trouble: undefined });
+    expect(store.movingChats.get("t1")).toEqual({ to: "desk", from: undefined, state: "moving", waiting: undefined, trouble: undefined });
     expect(store.movePollers.has("t1")).toBe(true);
 
     call.mockResolvedValueOnce({
       kind: "done",
-      value: { agent: "a", computer: "mini", state: "moving", trouble: "mini is away" },
+      value: { agent: "a", computer: "mini", state: "waiting", waiting: "background", trouble: "mini is away" },
     });
     await store.moveAgent("t1", { to: "mini", from: "desk" });
-    expect(store.movingChats.get("t1")).toEqual({ to: "mini", from: "desk", trouble: "mini is away" });
+    expect(store.movingChats.get("t1")).toEqual({ to: "mini", from: "desk", state: "waiting", waiting: "background", trouble: "mini is away" });
 
     // A failed giveUpMove sends only_moving: true with 100 s timeout and reschedules the poll.
     call.mockResolvedValueOnce({ kind: "failed", message: "coordinator_unreachable" });
