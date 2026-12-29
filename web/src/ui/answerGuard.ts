@@ -61,7 +61,7 @@ export function scrollState(el: Element): ScrollTrack {
   }
   if (gliding.has(el)) {
     was.ours += top - was.top;
-  } else if (top < was.top && room < was.top) {
+  } else if (top < was.top && room < was.top && room < was.room) {
     // Shorter than where it stood, the browser puts it at most at its end.
     was.ours += Math.max(top, room) - was.top;
   }

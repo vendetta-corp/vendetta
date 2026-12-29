@@ -475,12 +475,16 @@ test("Chat: a clamp from something shrinking above holds nothing when the guard 
 
 test("Chat: a clamp from something shrinking above holds nothing when the chat looks first and the guard after", async () => {
   const { user, presses, option, state, rerenderChat, nextFrame } = await scrolledQuestion();
+  // Above shrinks by 200 px (room 700 -> 500, clamp -200) and the reader scrolls up 50 px in the same frame
+  // (scrollTop -> 450, cardY 400 -> 450): cardY moves on screen, so counting the clamp twice would hold it.
   state.scrollHeight = 1000;
-  state.scrollTop = 500;
+  state.scrollTop = 450;
+  state.cardY = 450;
   // Chat's layout effect runs first, then the guard looks.
   rerenderChat();
   fireEvent(window, new Event("resize"));
   await nextFrame();
+  expect(option()).not.toHaveAttribute("aria-disabled");
   await user.click(option());
   await poll(() => presses.length, (n) => expect(n).toBe(1));
 });
@@ -580,6 +584,28 @@ test("Chat: a scroll that cancels growth above so the card never moves on screen
   state.scrollTop = 996;
   fireEvent.scroll(scroller);
   await nextFrame();
+  expect(option()).not.toHaveAttribute("aria-disabled");
+  await user.click(option());
+  await poll(() => presses.length, (n) => expect(n).toBe(1));
+});
+
+test("Chat: fractional scrollTop above room at the end does not accumulate fake clamps when the reader scrolls", async () => {
+  const { user, presses, scroller, option, state, nextFrame } = await scrolledQuestion();
+  // On a Retina display or fractional zoom, scrollTop at the end can exceed integer (scrollHeight - clientHeight).
+  state.scrollTop = 700.6;
+  state.cardY = 399.4;
+  fireEvent.scroll(scroller);
+  await nextFrame();
+  for (let i = 0; i < 3; i++) {
+    state.scrollTop = 650.6;
+    state.cardY = 449.4;
+    fireEvent.scroll(scroller);
+    await nextFrame();
+    state.scrollTop = 700.6;
+    state.cardY = 399.4;
+    fireEvent.scroll(scroller);
+    await nextFrame();
+  }
   expect(option()).not.toHaveAttribute("aria-disabled");
   await user.click(option());
   await poll(() => presses.length, (n) => expect(n).toBe(1));
