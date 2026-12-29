@@ -265,10 +265,9 @@ impl Control {
             match info.model.as_mut() {
                 Some(model) => running.complete(model),
                 None if agent.headless => {
-                    info.model = Some(vendetta_harness::usage::model(
-                        &running.model,
-                        running.effort,
-                    ));
+                    let mut model = vendetta_harness::usage::model(&running.model, None);
+                    model.effort = running.effort;
+                    info.model = Some(model);
                 }
                 None => {}
             }

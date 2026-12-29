@@ -77,7 +77,13 @@ impl Work {
             .limit_note
             .as_ref()
             .map(|(kind, resets_at)| json!({"kind": kind, "resets_at": resets_at}));
+        let tasks: Value = self
+            .tasks
+            .iter()
+            .map(|task| json!({"id": task.id, "kind": task.kind, "serving": task.serving}))
+            .collect();
         json!({
+            "tasks": tasks,
             "wakeups": self.wakeups,
             "auth_failed": self.auth_failed,
             "limit": limit,
@@ -86,18 +92,48 @@ impl Work {
 
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
         self.wakeups = noted["wakeups"].as_u64().unwrap_or(0);
+        for entry in noted["tasks"].as_array().into_iter().flatten() {
+            if self.tasks.len() >= MAX_BACKGROUND {
+                break;
+            }
+            let Some(id) = entry["id"].as_str().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            let Ok(kind) = serde_json::from_value::<BackgroundKind>(entry["kind"].clone()) else {
+                continue;
+            };
+            let item = Background {
+                id: id.chars().take(128).collect(),
+                kind,
+                serving: kind == BackgroundKind::Shell && entry["serving"] == true,
+                commands: Vec::new(),
+            };
+            if item.valid() {
+                self.tasks.push(item);
+            }
+        }
+        if !self.tasks.is_empty() {
+            desk.snapshot().background = self.tasks.clone();
+        }
         if noted["auth_failed"] == true {
             self.set_auth_failed(desk);
         }
-        if let Some(kind) = noted["limit"]["kind"].as_str() {
-            let resets_at = noted["limit"]["resets_at"].as_str().map(str::to_owned);
+        if let Some(kind) = valid_limit_kind(noted["limit"]["kind"].as_str()) {
+            let resets_ms = noted["limit"]["resets_at"]
+                .as_str()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| (dt.to_rfc3339(), dt.timestamp_millis()));
+            let resets_at = resets_ms.as_ref().map(|(s, _)| s.clone());
             self.set_limit_hit(
                 desk,
                 limit_message(kind),
                 Some(kind.to_owned()),
                 resets_at.clone(),
             );
-            if let Some(resets_at) = resets_at {
+            if let Some((resets_at, ts_ms)) = resets_ms {
+                if let Some(hit) = self.limit.clone() {
+                    desk.host.limit_resets = Some((hit, Some(ts_ms)));
+                }
                 upsert_limit(
                     desk,
                     RateLimit {
@@ -122,8 +158,26 @@ impl Work {
     /// Called when an adopting keeper's `initialize` succeeds.
     pub(super) fn rejoined(&mut self, desk: &mut Desk, claude: &Value) {
         self.was_running = desk.running;
+        if desk.running {
+            self.clear_turn_errors(desk);
+        }
         let work = &claude["work_in_flight"];
-        self.rejoined_tasks = work["background_tasks"].as_u64() > Some(0);
+        match work["background_tasks"].as_u64() {
+            Some(0) => {
+                self.tasks.clear();
+                desk.snapshot().background.clear();
+                self.rejoined_tasks = false;
+            }
+            Some(n) if n as usize == self.tasks.len() => {
+                self.rejoined_tasks = false;
+            }
+            Some(_) => {
+                self.rejoined_tasks = true;
+            }
+            None => {
+                self.rejoined_tasks = false;
+            }
+        }
         if let Some(crons) = work["session_crons"].as_u64() {
             self.wakeups = crons;
         }
@@ -205,6 +259,14 @@ impl Work {
             Vec::new()
         };
 
+        for task in &mut self.tasks {
+            if task.kind == BackgroundKind::Shell
+                && let Some(judge) = desk.host.serving.get(&task.id)
+            {
+                task.serving = judge.serving();
+            }
+        }
+
         let snapshot = desk.snapshot();
         snapshot.subagents = subagents;
         snapshot.shown = shown_tools;
@@ -214,7 +276,10 @@ impl Work {
     pub(super) fn goes_on(&self, desk: &Desk) -> bool {
         let serves = |task: &Background| {
             task.kind == BackgroundKind::Shell
-                && (desk.host.serving.get(&task.id)).is_some_and(|judge| judge.serving())
+                && match desk.host.serving.get(&task.id) {
+                    Some(judge) => judge.serving(),
+                    None => task.serving,
+                }
         };
         self.rejoined_tasks || self.wakeups > 0 || self.tasks.iter().any(|task| !serves(task))
     }
@@ -239,19 +304,15 @@ impl Work {
     }
 
     fn ask_context(&mut self, desk: &mut Desk) {
-        if self.context_req.is_none()
-            && let Ok(id) = desk.ask(json!({"subtype": "get_context_usage", "detail": "summary"}))
-        {
-            self.context_req = Some(id);
-        }
+        self.context_req = desk
+            .ask(json!({"subtype": "get_context_usage", "detail": "summary"}))
+            .ok();
     }
 
     fn ask_usage(&mut self, desk: &mut Desk) {
-        if self.usage_req.is_none()
-            && let Ok(id) = desk.ask(json!({"subtype": "get_usage", "skip_behaviors": true}))
-        {
-            self.usage_req = Some(id);
-        }
+        self.usage_req = desk
+            .ask(json!({"subtype": "get_usage", "skip_behaviors": true}))
+            .ok();
     }
 
     /// A `/model` or `/effort` command answered with `switch`: show it at once and ask
@@ -337,6 +398,8 @@ impl Work {
                 let running = line["state"] != "idle";
                 if running && !self.was_running {
                     self.clear_turn_errors(desk);
+                } else if !running {
+                    self.agents.retain(|_, agent| agent.background);
                 }
                 self.was_running = running;
             }
@@ -346,7 +409,9 @@ impl Work {
                     if self.model.as_deref() != Some(display.as_str()) {
                         let had = self.model.is_some();
                         self.model = Some(display);
-                        self.effort = None;
+                        if had {
+                            self.effort = None;
+                        }
                         self.set_header(desk);
                         if had {
                             self.ask_settings(desk);
@@ -358,10 +423,18 @@ impl Work {
                 let was = self.compacting;
                 self.compacting = line["status"] == "compacting";
                 if was && !self.compacting {
+                    if let Some(usage) = desk.snapshot().usage.as_mut() {
+                        usage.context = None;
+                    }
                     self.ask_context(desk);
                 }
             }
-            "compact_boundary" => self.ask_context(desk),
+            "compact_boundary" => {
+                if let Some(usage) = desk.snapshot().usage.as_mut() {
+                    usage.context = None;
+                }
+                self.ask_context(desk);
+            }
             "background_tasks_changed" => self.heard_background_tasks(desk, line),
             "task_started" => {
                 if line["ambient"] != true
@@ -410,12 +483,12 @@ impl Work {
             self.set_auth_failed(desk);
         }
         if let Some(ul) = line["usage_limit"].as_object() {
-            let kind = ul.get("rate_limit_type").and_then(Value::as_str);
+            let kind = valid_limit_kind(ul.get("rate_limit_type").and_then(Value::as_str));
             let resets_at = ul
                 .get("resets_at")
                 .and_then(Value::as_i64)
                 .and_then(unix_secs_rfc3339);
-            if let Some(kind) = kind.filter(|k| !k.is_empty() && k.len() <= 64) {
+            if let Some(kind) = kind {
                 upsert_limit(
                     desk,
                     RateLimit {
@@ -518,15 +591,17 @@ impl Work {
     }
 
     fn heard_assistant(&mut self, desk: &mut Desk, line: &Value) {
-        match line["error"].as_str() {
-            Some("authentication_failed") => self.set_auth_failed(desk),
-            Some("rate_limit") => {
-                self.set_limit_hit(desk, "Rate limit reached".into(), None, None);
+        if is_root(line) {
+            match line["error"].as_str() {
+                Some("authentication_failed") => self.set_auth_failed(desk),
+                Some("rate_limit") => {
+                    self.set_limit_hit(desk, "Rate limit reached".into(), None, None);
+                }
+                _ => {}
             }
-            _ => {}
+            return;
         }
-        if !is_root(line)
-            && let Some(agent_id) = line["agent_id"].as_str()
+        if let Some(agent_id) = line["agent_id"].as_str()
             && let Some(agent) = self.agents.get_mut(agent_id)
         {
             if agent.model.is_none()
@@ -564,14 +639,16 @@ impl Work {
     fn heard_user(&mut self, line: &Value) {
         if is_root(line) {
             let result = &line["tool_use_result"];
-            if let (Some(agent_id), Some(resolved)) = (
-                result["agentId"].as_str(),
-                result["resolvedModel"]
+            if let Some(agent_id) = result["agentId"].as_str() {
+                if result["isAsync"] != true {
+                    self.agents.remove(agent_id);
+                } else if let Some(resolved) = result["resolvedModel"]
                     .as_str()
-                    .filter(|m| !m.is_empty() && *m != "<synthetic>"),
-            ) && let Some(agent) = self.agents.get_mut(agent_id)
-            {
-                agent.model = clip(Some(&model_name(resolved)), 64);
+                    .filter(|m| !m.is_empty() && *m != "<synthetic>")
+                    && let Some(agent) = self.agents.get_mut(agent_id)
+                {
+                    agent.model = clip(Some(&model_name(resolved)), 64);
+                }
             }
         } else if let Some(agent_id) = line["agent_id"].as_str()
             && let Some(agent) = self.agents.get_mut(agent_id)
@@ -679,6 +756,9 @@ impl Work {
         kind: Option<String>,
         resets_at: Option<String>,
     ) {
+        if kind.is_none() && self.limit_note.is_some() {
+            return;
+        }
         let hit = limit::Hit { message };
         if hit.valid() {
             self.limit = Some(hit.clone());
@@ -697,6 +777,10 @@ impl Work {
         snapshot.limit = None;
         snapshot.auth_failed = false;
     }
+}
+
+fn valid_limit_kind(kind: Option<&str>) -> Option<&str> {
+    kind.filter(|k| !k.is_empty() && k.len() <= 64 && !k.chars().any(char::is_control))
 }
 
 fn is_root(line: &Value) -> bool {
@@ -765,9 +849,7 @@ fn upsert_limit(desk: &mut Desk, mut incoming: RateLimit, fresh: bool) {
 /// Parses `SDKRateLimitInfo`: `utilization` is a fraction (0.87 = 87%, may exceed 1),
 /// `resetsAt` is unix seconds.
 fn parse_rate_limit_event(info: &Value, rejected: bool) -> Option<RateLimit> {
-    let kind = info["rateLimitType"]
-        .as_str()
-        .filter(|k| !k.is_empty() && k.len() <= 64)?;
+    let kind = valid_limit_kind(info["rateLimitType"].as_str())?;
     let used_percent = info["utilization"]
         .as_f64()
         .map(|u| u * 100.0)

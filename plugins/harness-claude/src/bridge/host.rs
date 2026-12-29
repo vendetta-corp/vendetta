@@ -84,6 +84,9 @@ pub(super) struct Host {
     pub(super) compacted: Option<Compacted>,
     /// When either last changed, or the context was compacted, as the record tells it.
     pub(super) choice_ms: Option<i64>,
+    /// The usage limit whose reset time was already worked out, and when it resets: kept until the
+    /// limit clears so wall time passing the reset never drops `limit_resets_ms`.
+    pub(super) limit_resets: Option<(limit::Hit, Option<i64>)>,
 }
 
 impl Host {
@@ -125,6 +128,7 @@ impl Host {
             compacted: None,
             switches: Default::default(),
             choice_ms: observed.as_ref().and_then(|was| was.choice_ms),
+            limit_resets: None,
             observed,
             reads: super::reads::Reads::new(super::nonce()?),
             reads_along: false,
@@ -514,10 +518,14 @@ impl Host {
             self.identity.session_id.clone(),
             without_shells(&background),
         );
-        // A server is judged here, never by the Mod.
-        let serves = |id: &str| self.serving.get(id).is_some_and(|judge| judge.serving());
+        // A server is judged here, never by the Mod. Before a new keeper has
+        // judged a restored shell, what the previous keeper noted stands.
+        let serves = |id: &str, was: bool| match self.serving.get(id) {
+            Some(judge) => judge.serving(),
+            None => self.headless && was,
+        };
         for work in &mut background {
-            work.serving = work.kind == BackgroundKind::Shell && serves(&work.id);
+            work.serving = work.kind == BackgroundKind::Shell && serves(&work.id, work.serving);
         }
         // A turn that ended with nothing the Mod names still working: each
         // background shell running under Claude is its work all the same, as a
@@ -533,7 +541,7 @@ impl Host {
                     background.push(Background {
                         id: id.clone(),
                         kind: BackgroundKind::Shell,
-                        serving: serves(id),
+                        serving: serves(id, false),
                         commands: Vec::new(),
                     });
                 }
@@ -545,18 +553,31 @@ impl Host {
         // (`HookRecord::background_shown`), from when the turn ended.
         let shown = vendetta_harness::status::shown_state(state, question, "", &background);
         // A turn that ended on the usage limit, settled with nothing else open,
-        // waits for its reset.
+        // waits for its reset. The reset time is worked out once and kept until
+        // the limit clears, so wall time passing it never drops `limit_resets_ms`.
         let hit = self
             .snapshot
             .as_ref()
             .filter(|_| self.fresh() && !question && matches!(shown, State::Idle | State::Input))
             .and_then(|s| s.limit.as_ref().map(|hit| (hit, s.usage.as_ref())));
         let (state, limit_resets_ms) = match hit {
-            Some((hit, usage)) => (
-                State::Limited,
-                limit::resets_ms(hit, usage, chrono::Utc::now()),
-            ),
-            None => (state, None),
+            Some((hit, usage)) => {
+                let resets = match &self.limit_resets {
+                    Some((was, Some(at))) if was == hit => Some(*at),
+                    _ => {
+                        let at = limit::resets_ms(hit, usage, chrono::Utc::now());
+                        self.limit_resets = Some((hit.clone(), at));
+                        at
+                    }
+                };
+                (State::Limited, resets)
+            }
+            None => {
+                if self.snapshot.as_ref().is_none_or(|s| s.limit.is_none()) {
+                    self.limit_resets = None;
+                }
+                (state, None)
+            }
         };
         // A turn that ended on its login refused, settled: whether the login
         // Claude keeps changed since this process read it.

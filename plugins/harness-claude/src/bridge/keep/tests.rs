@@ -1520,6 +1520,343 @@ fn model_and_effort_switches_show_at_once_and_ignore_stale_settings() {
 }
 
 #[test]
+fn unanswered_context_and_usage_requests_are_replaced_and_compaction_clears_context() {
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: UUID.into(),
+    };
+    let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    host.headless = true;
+    let mut keeper = Keeper::new(host, Default::default(), None).unwrap();
+    let find_req = |out: &[Value], subtype: &str| {
+        out.iter()
+            .rev()
+            .find(|m| m["request"]["subtype"] == subtype)
+            .and_then(|m| m["request_id"].as_str())
+            .map(str::to_owned)
+    };
+    let opening = keeper.desk.out.remove(0)["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": opening, "response": {"claude_code_version": "2.1.358"}}
+    }));
+    let old_ctx = find_req(&keeper.desk.out, "get_context_usage").unwrap();
+    let old_usage = find_req(&keeper.desk.out, "get_usage").unwrap();
+    keeper.desk.out.clear();
+
+    // Even when the first requests went unanswered, a result sends newer ones.
+    hears(
+        &mut keeper,
+        r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#,
+    );
+    let new_ctx = find_req(&keeper.desk.out, "get_context_usage").unwrap();
+    let new_usage = find_req(&keeper.desk.out, "get_usage").unwrap();
+    assert_ne!(new_ctx, old_ctx);
+    assert_ne!(new_usage, old_usage);
+    keeper.desk.out.clear();
+
+    // Late answers to the superseded requests are ignored.
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": old_ctx, "response": {"totalTokens": 99999, "maxTokens": 200000}}
+    }));
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": old_usage, "response": {"session": {"total_cost_usd": 9.99}, "rate_limits": {}}}
+    }));
+    let usage = keeper
+        .desk
+        .host
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .usage
+        .as_ref()
+        .unwrap();
+    assert!(usage.context.is_none());
+    assert_eq!(usage.cost_usd, Some(0.01));
+
+    // Only the newest answers apply.
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": new_ctx, "response": {"totalTokens": 12000, "maxTokens": 200000}}
+    }));
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {"subtype": "success", "request_id": new_usage, "response": {"session": {"total_cost_usd": 0.02}, "rate_limits": {}}}
+    }));
+    let usage = keeper
+        .desk
+        .host
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .usage
+        .as_ref()
+        .unwrap();
+    assert_eq!(usage.context.as_ref().unwrap().used, 12000);
+    assert_eq!(usage.cost_usd, Some(0.02));
+
+    // Compaction clears stale context immediately until the fresh get_context_usage answers.
+    keeper.heard(&json!({"type": "system", "subtype": "compact_boundary"}));
+    assert!(
+        keeper
+            .desk
+            .host
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .usage
+            .as_ref()
+            .unwrap()
+            .context
+            .is_none()
+    );
+    assert!(find_req(&keeper.desk.out, "get_context_usage").is_some());
+}
+
+#[test]
+fn limit_reset_stays_across_ticks_named_limit_not_overwritten_and_subagent_errors_ignored() {
+    let (mut keeper, folder) = keeper();
+    let future = chrono::Utc::now() + chrono::Duration::hours(2);
+    let future_secs = future.timestamp();
+    let future_ms = future_secs * 1000;
+
+    // Sub-agent assistant errors must never set root auth_failed or limit.
+    keeper.heard(&json!({
+        "type": "assistant",
+        "agent_id": "sub1",
+        "error": "authentication_failed",
+        "message": {"content": []}
+    }));
+    keeper.heard(&json!({
+        "type": "assistant",
+        "agent_id": "sub1",
+        "error": "rate_limit",
+        "message": {"content": []}
+    }));
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert!(!snap.auth_failed && snap.limit.is_none());
+
+    // Named rate_limit_event followed by generic assistant/result 429 keeps the named window.
+    keeper.heard(&json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "rejected",
+            "rateLimitType": "five_hour",
+            "resetsAt": future_secs,
+            "utilization": 1.0
+        }
+    }));
+    keeper.heard(&json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "error": "rate_limit",
+        "message": {"content": []}
+    }));
+    keeper.heard(&json!({
+        "type": "result",
+        "subtype": "error_during_execution",
+        "is_error": true,
+        "api_error_status": 429,
+        "result": "Rate limit reached"
+    }));
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert_eq!(
+        snap.limit.as_ref().unwrap().message,
+        "You've hit your 5-hour limit"
+    );
+
+    // Host::write resolves limit_resets_ms once and keeps it even after the window's reset passes.
+    keeper.desk.host.healthy = Some(Instant::now());
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    assert_eq!(record.hook.state, State::Limited);
+    assert_eq!(record.hook.limit_resets_ms, Some(future_ms));
+
+    // Simulate wall time passing reset (usage now only has a past timestamp).
+    keeper
+        .desk
+        .host
+        .snapshot
+        .as_mut()
+        .unwrap()
+        .usage
+        .as_mut()
+        .unwrap()
+        .limits[0]
+        .resets_at = Some("2020-01-01T00:00:00Z".into());
+    keeper.desk.host.written = None;
+    keeper.desk.host.persist().unwrap();
+    let record = native::NativeRecord::read(&folder.path().join("record.json")).unwrap();
+    assert_eq!(record.hook.state, State::Limited);
+    assert_eq!(record.hook.limit_resets_ms, Some(future_ms));
+
+    // Invalid rate_limit_type in api_retry is filtered out.
+    runs(&mut keeper, "running");
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "api_retry",
+        "usage_limit": {"rate_limit_type": "bad\nkind", "resets_at": future_secs}
+    }));
+    let snap = keeper.desk.host.snapshot.as_ref().unwrap();
+    assert_eq!(snap.limit.as_ref().unwrap().message, "Rate limit reached");
+    assert!(keeper.work.noted()["limit"].is_null());
+}
+
+#[test]
+fn rejoin_preserves_noted_tasks_and_clears_errors_when_running() {
+    let (mut keeper, _folder) = keeper();
+    // 1. Steady serving shell + background sub-agent: noted has id/kind/serving, never description.
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "background_tasks_changed",
+        "tasks": [
+            {"task_id": "srv1", "task_type": "local_bash", "description": "secret server cmd"},
+            {"task_id": "sub1", "task_type": "local_agent", "description": "secret agent prompt"}
+        ]
+    }));
+    let now = Instant::now();
+    let listeners = HashSet::from([8080]);
+    let judge = keeper.desk.host.serving.entry("srv1".into()).or_default();
+    judge.read(&listeners, now);
+    judge.read(&listeners, now + Duration::from_secs(6));
+    keeper.settle();
+    let noted = keeper.noted();
+    let noted_str = noted.to_string();
+    assert!(!noted_str.contains("secret"), "{noted_str}");
+    assert_eq!(noted["work"]["tasks"].as_array().unwrap().len(), 2);
+
+    // 2. Restored keeper with matching count keeps serving shell as not-going-on when alone.
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: UUID.into(),
+    };
+    let mut host = Host::new(identity.clone(), folder.path().join("r1.json"), &[]).unwrap();
+    host.headless = true;
+    let only_server = json!({
+        "work": {
+            "tasks": [{"id": "srv1", "kind": "shell", "serving": true}],
+            "wakeups": 0,
+            "auth_failed": true,
+            "limit": {"kind": "five_hour", "resets_at": "2020-01-01T00:00:00Z"}
+        }
+    });
+    let mut next = Keeper::over(host, Default::default(), &only_server).unwrap();
+    // Before initialize, restored past limit preserves its timestamp for the worker.
+    assert_eq!(
+        next.desk.host.limit_resets.as_ref().and_then(|(_, at)| *at),
+        Some(1577836800000)
+    );
+    let open = next.desk.out.remove(0)["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    next.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": open,
+            "response": {
+                "claude_code_version": "2.1.358",
+                "session_state": "idle",
+                "work_in_flight": {"background_tasks": 1, "session_crons": 0}
+            }
+        }
+    }));
+    assert!(!next.desk.host.snapshot.as_ref().unwrap().goes_on);
+    assert_eq!(
+        next.desk.host.snapshot.as_ref().unwrap().background.len(),
+        1
+    );
+
+    // 3. Rejoining when session_state is running clears restored auth_failed & limit, and count 0 clears tasks.
+    let mut host2 = Host::new(identity, folder.path().join("r2.json"), &[]).unwrap();
+    host2.headless = true;
+    let mut running_next = Keeper::over(host2, Default::default(), &only_server).unwrap();
+    let open2 = running_next.desk.out.remove(0)["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    running_next.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": open2,
+            "response": {
+                "claude_code_version": "2.1.358",
+                "session_state": "running",
+                "work_in_flight": {"background_tasks": 0, "session_crons": 0}
+            }
+        }
+    }));
+    let snap = running_next.desk.host.snapshot.as_ref().unwrap();
+    assert!(!snap.auth_failed && snap.limit.is_none());
+    assert!(snap.background.is_empty() && !snap.goes_on);
+}
+
+#[test]
+fn foreground_subagent_ends_with_its_turn_or_sync_result() {
+    let (mut keeper, _folder) = keeper();
+    runs(&mut keeper, "running");
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "task_started",
+        "task_id": "fg1",
+        "task_type": "local_agent",
+        "description": "Foreground worker"
+    }));
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "task_started",
+        "task_id": "bg1",
+        "task_type": "local_agent",
+        "is_backgrounded": true,
+        "description": "Background worker"
+    }));
+    assert_eq!(
+        keeper.desk.host.snapshot.as_ref().unwrap().subagents.len(),
+        2
+    );
+
+    // Sync tool_use_result removes fg1 immediately.
+    keeper.heard(&json!({
+        "type": "user",
+        "parent_tool_use_id": null,
+        "tool_use_result": {"agentId": "fg1", "isAsync": false}
+    }));
+    let subs = &keeper.desk.host.snapshot.as_ref().unwrap().subagents;
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0].id, "bg1");
+
+    // Another foreground subagent interrupted/ended with the turn is cleared on idle; bg1 stays.
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "task_started",
+        "task_id": "fg2",
+        "task_type": "local_agent",
+        "description": "Interrupted foreground worker"
+    }));
+    assert_eq!(
+        keeper.desk.host.snapshot.as_ref().unwrap().subagents.len(),
+        2
+    );
+    runs(&mut keeper, "idle");
+    let subs = &keeper.desk.host.snapshot.as_ref().unwrap().subagents;
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0].id, "bg1");
+}
+
+#[test]
 fn rate_limits_and_auth_failure_set_record_and_clear_on_next_turn() {
     let (mut keeper, folder) = keeper();
     let future = chrono::Utc::now() + chrono::Duration::hours(2);
@@ -2533,6 +2870,7 @@ fn send_now_ends_a_turn_only_for_a_message_that_waits_and_that_took_no_other() {
     answers(&mut keeper, "interrupt", json!({"still_queued": []}));
     keeper.heard(&json!({"type": "result", "num_turns": 1, "result": ""}));
     in_a_turn(&mut keeper);
+    keeper.desk.out.clear();
     let _worker = ask(
         &mut keeper,
         json!({"op": "interrupt", "held": true, "prompt": other}),

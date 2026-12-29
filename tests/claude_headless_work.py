@@ -195,7 +195,17 @@ def main():
             first = wait(lambda: agent('idle'), now)
             kept.append(first['pid'])
 
-            # 1. Context use, cost, model, effort via agent_info.
+            # 1a. Before the first turn, agent_info already names model and effort (not as provider).
+            fresh = wait(
+                lambda: (lambda x: x if (x.get('model') or {}).get('effort') else None)(
+                    rpc.call('agent_info', {'id': agent()['id']})
+                ),
+                now,
+            )
+            assert fresh['model']['name'] and fresh['model']['effort'], fresh
+            assert fresh['model'].get('provider') != fresh['model']['effort'], fresh
+
+            # 1b. Context use, cost, model, effort via agent_info after a turn.
             send('HELLO')
             answered('HELLO')
             info = wait(
@@ -205,7 +215,7 @@ def main():
                 now,
             )
             assert info['context']['used'] > 0 and info['context']['window'] > 0, info
-            assert info['model'] and info['model']['name'], info
+            assert info['model'] and info['model']['name'] and info['model'].get('effort'), info
             print('PASS context use, cost, model and effort in agent_info', flush=True)
 
             # 2. Plan via `vendetta agent plan set -` shown in read_agent_todos.

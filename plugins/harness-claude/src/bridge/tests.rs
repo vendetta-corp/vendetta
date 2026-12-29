@@ -107,6 +107,7 @@ fn host() -> Host {
         compacted: None,
         switches: Default::default(),
         choice_ms: None,
+        limit_resets: None,
         reads: super::reads::Reads::new("k".into()),
         reads_along: false,
         reads_told: false,
