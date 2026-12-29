@@ -62,7 +62,7 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" = workflow_dispatch ]; then
             runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=success&per_page=50" \
-              --jq --arg c "$commit" '.workflow_runs[] | select(.id != '"$GITHUB_RUN_ID"' and (.display_title == ("build " + $c) or .head_sha == $c)) | .id')
+              | jq -r --arg c "$commit" --argjson self "$GITHUB_RUN_ID" '.workflow_runs[] | select(.id != $self and (.display_title == ("build " + $c) or .head_sha == $c)) | .id')
             for id in $runs; do
               kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?name=vendetta-$commit" \
                 --jq '[.artifacts[] | select(.expired | not)] | length')
