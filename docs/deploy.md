@@ -56,7 +56,8 @@ ssh = "me@coordinator.example"
 - **A machine is off:** it is left out and named, and the deploy ends with an error; run it again later.
 - **The coordinator** is found by itself. It stays as it is, and is named, while a computer it knows is older or off, or a
   sandbox still runs the old image because its agents are at work: those would refuse the messages a newer one sends.
-  Run the deploy again later. Where a version's calls between computers need a newer coordinator, nothing is
+  Run the deploy again later. For a computer that won't come back and whose chats you want to keep in the apps, add
+  `--gone NAME`: the coordinator doesn't wait for it while it is unreachable. Where a version's calls between computers need a newer coordinator, nothing is
   installed unless the run has the coordinator and every older computer it knows (update the one it names, or remove it
   from the coordinator), all answer, and no agent in a sandbox is at work. A deploy that ends without the coordinator
   says that the updated computers cannot call each other until it is run again, or put back.

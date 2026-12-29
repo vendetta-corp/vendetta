@@ -474,14 +474,16 @@ def together(hosts, work):
         return dict(zip([host.name for host in hosts], pool.map(one, hosts))), failed
 
 
-def old_ones(seen, commit, but=()):
-    """The computers in SEEN, a coordinator's list, that run neither COMMIT nor a later one, BUT for these ids."""
+def old_ones(seen, commit, gone, but=()):
+    """The computers in SEEN, a coordinator's list, that run neither COMMIT nor a later one, BUT for these ids, and
+    for those GONE, by name, unless one is linked or was as the coordinator last stopped."""
     return [f"{worker.get('name') or worker['id']} runs {(worker.get('revision') or 'an unknown commit')[:9]}"
             for worker in seen if worker.get("revision") != commit and worker["id"] not in but
+            and not (worker.get("name") in gone and worker.get("state") == "unreachable" and not worker.get("awaited"))
             and (not worker.get("revision") or older(worker["revision"], commit))]
 
 
-def behind(coordinator, computers, commit):
+def behind(coordinator, computers, commit, gone):
     """Why COORDINATOR has to stay as it is: a computer it knows runs neither COMMIT nor a later one, and would
     refuse the messages a newer coordinator sends. Nothing when none does."""
     until = time.monotonic() + SETTLE
@@ -494,7 +496,7 @@ def behind(coordinator, computers, commit):
         else:
             coordinator.before["workers"] = now["workers"]
             seen = {worker["id"] for worker in now["workers"]}
-            left = old_ones(now["workers"], commit, {(now["link"] or {}).get("worker_id")})  # but the one beside it, updated with it
+            left = old_ones(now["workers"], commit, gone, {(now["link"] or {}).get("worker_id")})  # but the one beside it, updated with it
             left += [f"the coordinator does not list {host.name}" for host in computers
                      if (link := host.after["link"] or {}).get("state") == "linked" and link["worker_id"] not in seen]
         if not left or time.monotonic() > until:
@@ -511,7 +513,7 @@ def cut_off(commit, runs):
     return not calls or any(not one or int(one[0]) < int(calls[0]) for one in spoken)
 
 
-def left_apart(hosts, off, commit):
+def left_apart(hosts, off, commit, gone):
     """Why COMMIT, which only calls through a coordinator as new, would leave a computer that no other can call:
     all of them and the coordinator have to be in this run. Nothing when none would be."""
     if off:
@@ -523,7 +525,7 @@ def left_apart(hosts, off, commit):
     for host in coordinators:
         if host.after["workers"] is None:
             return "the coordinator does not say which computers it sees"
-        if left := old_ones(host.after["workers"], commit, here):
+        if left := old_ones(host.after["workers"], commit, gone, here):
             if silent := [host.name for host in hosts if not host.coordinator and host.after["link"] is None]:
                 return f"the worker of {', '.join(silent)} does not answer, so which of the coordinator's computers it is is unknown: start it first"
             return f"{', '.join(left)} and is not in this run: update it with the others, or remove it from the coordinator"
@@ -605,7 +607,7 @@ def deploy(args):
     # The computers, their sandboxes, and the coordinator once none is old: an old worker refuses what a new
     # coordinator sends. A computer that speaks a newer link speaks an older one to an old coordinator.
     parts = [[host for host in hosts if not host.coordinator], [host for host in hosts if host.coordinator]]
-    if apart and (why := left_apart(everyone, off, commit)):
+    if apart and (why := left_apart(everyone, off, commit, args.gone)):
         raise Failed(f"nothing changed anywhere: from {commit[:9]} on, computers call each other only through a coordinator as new, and {why}")
     if off and parts[1]:
         off |= {host.name: f"the coordinator goes last, and {', '.join(off)} did not answer" for host in parts[1]}
@@ -641,7 +643,7 @@ def deploy(args):
     failed |= late
     for host in parts[1]:
         try:
-            why = ", ".join(f"{name} is not done" for name in failed) or behind(host, computers, commit)
+            why = ", ".join(f"{name} is not done" for name in failed) or behind(host, computers, commit, args.gone)
         except (Failed, OSError) as error:
             why = str(error)
         if why:
@@ -664,6 +666,8 @@ def main():
     parser.add_argument("commit", nargs="?")
     parser.add_argument("--host", action="append", metavar="NAME[=SSH]", help="only this machine; empty SSH: this one")
     parser.add_argument("--ssh", metavar="COMMAND", help="in place of [deploy] ssh_command, as 'tailscale ssh'")
+    parser.add_argument("--gone", action="append", default=[], metavar="COMPUTER", help="a computer the coordinator still lists that won't come back: "
+                        "while it is unreachable, the coordinator doesn't wait for it")
     parser.add_argument("--dry-run", action="store_true", help="say what would be installed where, or with --back whether going back is free; change nothing")
     parser.add_argument("--look", action="store_true", help="say what runs, what a deploy is at and what the services told of; change nothing")
     parser.add_argument("--back", metavar="COMMIT", help="put back what ran before COMMIT, the last deploy, was installed")
