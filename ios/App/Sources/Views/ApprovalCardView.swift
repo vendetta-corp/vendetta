@@ -17,8 +17,10 @@ struct ApprovalCardView: View {
     @State private var pressed: String?
     /// The Allow that waits on the dialog of a call not shown whole, and since when it asks.
     @State private var allowing: Choice?
+    /// Always allow, waiting for the owner to read what it saves and confirm.
+    @State private var allowingAlways = false
     @State private var asksSince = ContinuousClock.now
-    /// The dialog a plan's Reject asks in, and what is typed there.
+    /// The dialog a plan's Reject or an approval's Deny asks in, and what is typed there.
     @State private var rejecting = false
     @State private var why = ""
 
@@ -33,9 +35,9 @@ struct ApprovalCardView: View {
             }
         }
         .frame(maxWidth: 520, alignment: .leading)
-        .onChange(of: message.buttons) { _, _ in (pressed, allowing, rejecting) = (nil, nil, false) }
-        .onChange(of: card) { _, _ in (allowing, rejecting) = (nil, false) }
-        .onChange(of: buttons) { _, _ in (allowing, rejecting) = (nil, false) }
+        .onChange(of: message.buttons) { _, _ in (pressed, allowing, allowingAlways, rejecting) = (nil, nil, false, false) }
+        .onChange(of: card) { _, _ in (allowing, allowingAlways, rejecting) = (nil, false, false) }
+        .onChange(of: buttons) { _, _ in (allowing, allowingAlways, rejecting) = (nil, false, false) }
         .alert(
             card.partial?.confirm ?? "", isPresented: Binding(get: { allowing != nil }, set: { if !$0 { allowing = nil } }),
             presenting: allowing
@@ -49,14 +51,32 @@ struct ApprovalCardView: View {
         } message: { _ in
             Text(card.partial?.note ?? "")
         }
-        .modifier(AsksWords(title: "Reject the plan", form: "reject \(message.id)", start: "", text: $why, isPresented: $rejecting) {
-            TextField("What should change? Optional.", text: $why, axis: .vertical).accessibilityIdentifier("approval-why")
-            Button("Reject") {
+        .alert(
+            card.always?.confirm ?? "", isPresented: $allowingAlways,
+            presenting: card.always
+        ) { always in
+            Button(always.label) {
+                if Self.stood(since: asksSince) {
+                    press(Choice(text: always.label, data: always.data, role: nil))
+                }
+            }
+            .accessibilityIdentifier("approval-always-confirm")
+            Button("Cancel", role: .cancel) {}
+        } message: { always in
+            Text(Self.alwaysMessage(always, partial: card.partial))
+        }
+        .modifier(AsksWords(
+            title: card.plan != nil ? "Reject the plan" : "Deny",
+            form: "reject \(message.id)", start: "", text: $why, isPresented: $rejecting
+        ) {
+            TextField(card.plan != nil ? "What should change? Optional." : "Why? Optional.", text: $why, axis: .vertical)
+                .accessibilityIdentifier("approval-why")
+            Button(card.plan != nil ? "Reject" : "Deny") {
                 if let reject = message.buttons.joined().first(where: { Self.asksWhy($0, card) }) { press(reject, words: Self.words(why)) }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The agent goes on planning with what you write.")
+            Text(card.plan != nil ? "The agent goes on planning with what you write." : "What you write goes to the agent with the denial.")
         })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(card.open ? "approval-card" : "approval-settled")
@@ -104,13 +124,24 @@ struct ApprovalCardView: View {
     private var actions: some View {
         let buttons = message.buttons.flatMap { $0 }
         let primary = buttons.first { ChoiceRole($0) != .cancel }
-        return HStack(spacing: 8) {
-            ForEach(buttons, id: \.self) { button in
-                let role = ChoiceRole(button)
-                Button(button.text, role: role == .destructive ? .destructive : role == .cancel ? .cancel : nil) { answer(button) }
-                    .buttonStyle(ChatButtonStyle(primary: button == primary, dimmed: pressed != nil))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ForEach(buttons, id: \.self) { button in
+                    let role = ChoiceRole(button)
+                    Button(button.text, role: role == .destructive ? .destructive : role == .cancel ? .cancel : nil) { answer(button) }
+                        .buttonStyle(ChatButtonStyle(primary: button == primary, dimmed: pressed != nil))
+                        .disabled(pressed != nil)
+                        .accessibilityIdentifier("approval-\(button.text)")
+                }
+            }
+            if let always = card.always {
+                Button(always.label) {
+                    asksSince = .now
+                    allowingAlways = true
+                }
+                .buttonStyle(ChatButtonStyle(primary: false, fills: false, dimmed: pressed != nil))
                 .disabled(pressed != nil)
-                .accessibilityIdentifier("approval-\(button.text)")
+                .accessibilityIdentifier("approval-always")
             }
         }
     }
@@ -162,9 +193,14 @@ struct ApprovalCardView: View {
         card.partial != nil && ChoiceRole(button) != .cancel && ChoiceRole(button) != .destructive && !button.data.hasSuffix(":deny")
     }
 
-    /// Whether `button` rejects a plan, which first asks what should change.
+    /// Whether `button` asks for optional words before sending: a plan's Reject, or Deny with `denyWords`.
     static func asksWhy(_ button: Choice, _ card: ApprovalCard) -> Bool {
-        card.plan != nil && ChoiceRole(button) == .cancel
+        card.denyWords && ChoiceRole(button) == .cancel
+    }
+
+    /// What the Always allow confirmation dialog shows: the partial warning first when the card can't show all of its call, then the rules saved.
+    static func alwaysMessage(_ always: AlwaysWords, partial: PartialWords?) -> String {
+        partial.map { "\($0.note)\n\n\(always.says)" } ?? always.says
     }
 
     /// What goes with a plan's rejection: nothing where nothing was typed, and no more than Vendetta takes.

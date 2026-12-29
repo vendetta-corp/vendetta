@@ -662,6 +662,8 @@ impl Chat {
                                 approval.answerable.clone_from(&answerable);
                             }
                         }
+                        m.always = None;
+                        m.deny_words = false;
                         // And a secret request's card: it ended.
                         close_secret(m);
                     });

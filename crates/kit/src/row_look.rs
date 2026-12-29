@@ -222,7 +222,10 @@ pub fn look(message: &Message, target: Option<&Message>, first: bool, last: bool
         kind,
         options: live.map(crate::question::options).unwrap_or_default(),
         submits_on_pick: live.is_some_and(|q| q.submits_on_pick),
-        approval: message.approval.as_ref().map(crate::approval::card),
+        approval: message
+            .approval
+            .as_ref()
+            .map(|a| crate::approval::card(a, message.always.as_ref(), message.deny_words)),
         receipt: message.answered.as_ref().map(crate::question::receipt),
         asked: resolved.map(crate::asked::title),
         asked_note: asked_note(message),

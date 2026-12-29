@@ -96,6 +96,17 @@ enum Dialog {
         message: String,
         data: String,
         reading: Box<Reading>,
+        always: bool,
+    },
+    /// Optional words sent with a plan's Reject or an approval's Deny.
+    DenyWords {
+        topic: Option<String>,
+        message: String,
+        data: String,
+        title: String,
+        prompt: String,
+        action: String,
+        words: String,
     },
     /// A chat menu action that asks first: its words, then the request.
     Confirm {

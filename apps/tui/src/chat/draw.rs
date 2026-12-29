@@ -720,6 +720,7 @@ impl ChatView {
                 .get(&topic.id)
                 .map(|ui| ui.view.clone())
                 .unwrap_or_default();
+            view.always_key = self.keys.label(ChatAction::AlwaysAllow);
             view.shared = topic
                 .shared
                 .as_ref()
@@ -987,6 +988,20 @@ impl ChatView {
                 );
                 return;
             }
+            Dialog::DenyWords {
+                title,
+                prompt,
+                action,
+                words,
+                ..
+            } => (
+                title.as_str(),
+                format!(
+                    "{prompt}\n\n{words}▏\n\nEnter {} · empty sends without words · Esc cancel",
+                    action.to_lowercase()
+                ),
+                false,
+            ),
             Dialog::Rename { name, .. } => (
                 "Rename",
                 format!("{name}▏\n\nEnter rename · an empty name restores its own · Esc cancel"),
@@ -1007,10 +1022,13 @@ impl ChatView {
                     true,
                 )
             }
-            Dialog::Press { reading, .. } => {
+            Dialog::Press {
+                reading, always, ..
+            } => {
+                let verb = if *always { "always allow" } else { "allow" };
                 return reading.draw(frame, |read| {
                     let next = if read {
-                        ("Enter".to_owned(), "allow")
+                        ("Enter".to_owned(), verb)
                     } else {
                         ("↓".to_owned(), "more")
                     };

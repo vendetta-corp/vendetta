@@ -334,7 +334,7 @@ export function handlePress(ws: any, frame: J) {
     later(() => receipt(message, "cancelled"), 200);
     return;
   }
-  if (!message?.buttons?.flat().some((b: J) => b.data === frame.data)) {
+  if (!message || (!message.buttons?.flat().some((b: J) => b.data === frame.data) && message.always?.data !== frame.data)) {
     return out(ws, JSON.stringify({ type: "toast", text: "That choice is no longer available" }));
   }
   if (frame.data.startsWith("x:")) {
@@ -360,10 +360,12 @@ export function handlePress(ws: any, frame: J) {
   if (frame.data.startsWith("q:")) return pressQuestion(ws, message, frame.data);
   if (frame.data.startsWith("s:")) return pressSecret(ws, message, frame.data, frame.vault, frame.value);
   if (frame.data.startsWith("a:")) {
-    // A permission dialog's Allow once or Deny, answered once: its card says how it ended, in place of its buttons.
-    const allowed = /:(allow|approve)$/.test(frame.data);
-    if (message.approval) change({ ...message, buttons: [], approval: { ...message.approval, decision: allowed ? "allowed" : "denied" } });
-    else {
+    // A permission dialog's Allow once, Always allow, or Deny, answered once: its card says how it ended, in place of its buttons.
+    const allowed = /:(allow|always|approve)$/.test(frame.data);
+    if (message.approval) {
+      const { always: _always, deny_words: _denyWords, ...rest } = message;
+      change({ ...rest, buttons: [], approval: { ...message.approval, decision: allowed ? "allowed" : "denied" } });
+    } else {
       message.buttons = [];
       emit({ type: "buttons_cleared", topic: message.topic, id: message.id });
     }

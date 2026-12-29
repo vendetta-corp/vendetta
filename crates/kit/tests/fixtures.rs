@@ -260,8 +260,15 @@ fn approval_cards_fold_commands_and_edits_and_group_in_runs() {
     let cases = fixture("approvals");
     for case in cases["cards"].as_array().unwrap() {
         let wire = serde_json::from_value(case["approval"].clone()).unwrap();
+        let always = case
+            .get("always")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        let deny_words = case
+            .get("deny_words")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         assert_eq!(
-            serde_json::to_value(approval::card(&wire)).unwrap(),
+            serde_json::to_value(approval::card(&wire, always.as_ref(), deny_words)).unwrap(),
             case["card"],
             "{}",
             case["approval"]

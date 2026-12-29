@@ -94,6 +94,8 @@ pub(crate) enum ChatAction {
     MoveUp,
     /// Move the selected chat down one slot among its siblings.
     MoveDown,
+    /// Always allow the approval card on screen, after reading its rules.
+    AlwaysAllow,
 }
 
 use ChatAction::*;
@@ -249,6 +251,12 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
         MoveDown,
         "Move the chat down in its list",
         &["Shift+Down", "Alt+j"],
+    ),
+    (
+        "alwaysAllow",
+        AlwaysAllow,
+        "Always allow the approval on screen",
+        &["Alt+a"],
     ),
 ];
 

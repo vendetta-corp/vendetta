@@ -710,7 +710,7 @@ export const MessageRow = memo(function MessageRow({
   const origin = message.from === "owner" ? message.origin : undefined;
   const owner = !!message.isOwn;
   const card = message.format === "question" ? questionCard(message) : undefined;
-  const approval = cardOf(message.approval);
+  const approval = cardOf(message.approval, message.always, message.denyWords);
   const buttons = showsButtons(message, shared) && !readOnly;
   const imagesOnly = (message.kind === "image" || message.kind === "video" || message.kind === "album") && !message.text && message.blobs.every(isVisual);
   const canListen = !!message.mayBeSpoken;

@@ -286,10 +286,9 @@ impl ChatView {
                 vendetta_kit::rows::is_resolved_question(&message)
                     || transcript::is_team_update(&message)
                     || message.answered.is_some()
-                    || message
-                        .approval
-                        .as_ref()
-                        .is_some_and(|a| !pending || vendetta_kit::approval::card(a).folds())
+                    || message.approval.as_ref().is_some_and(|a| {
+                        !pending || vendetta_kit::approval::card(a, None, false).folds()
+                    })
             });
         if !foldable {
             return false;
@@ -305,6 +304,11 @@ impl ChatView {
     pub(super) fn act(&mut self, action: ChatAction) -> Outcome {
         let open = self.model.open.clone();
         match action {
+            ChatAction::AlwaysAllow => {
+                if self.focus == Focus::Chat {
+                    self.pick_always();
+                }
+            }
             ChatAction::SearchChats => self.focus = Focus::Search,
             ChatAction::AllChats => self.show_saved(),
             ChatAction::NewAgent => return self.new_agent(),
@@ -769,6 +773,29 @@ impl ChatView {
             return;
         }
         match dialog {
+            Dialog::DenyWords {
+                topic,
+                message,
+                data,
+                words,
+                ..
+            } => match key.code {
+                KeyCode::Enter => {
+                    let (topic, message, data, words) =
+                        (topic.clone(), message.clone(), data.clone(), words.clone());
+                    self.dialog = None;
+                    self.model
+                        .press_with(topic.as_deref(), &message, &data, Some(&words));
+                }
+                KeyCode::Backspace => {
+                    words.pop();
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    words.clear()
+                }
+                KeyCode::Char(c) if crate::keys::plain(&key) => words.push(c),
+                _ => {}
+            },
             Dialog::Rename { topic, name } => match key.code {
                 KeyCode::Enter => {
                     let (topic, name) = (topic.clone(), name.clone());

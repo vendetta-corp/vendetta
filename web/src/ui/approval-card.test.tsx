@@ -209,3 +209,61 @@ test("Home: a plan only opens its chat", async () => {
   expect(within(home).queryByRole("button", { name: /Approve|Reject|Allow|Deny/ })).toBeNull();
   expect(home).not.toHaveTextContent("Move the orders");
 });
+
+test("Always allow stands quietly after Allow and Deny, shows its rules whole, and confirms on a second press", async () => {
+  const app = await openApp("#/topic/t4");
+  const presses = sentFrames(["press"]);
+  await mock("/command-approval?topic=t4&call=always");
+  const open = await waitFor(() => screen.getByTestId("approval-card"));
+  const buttons = all(".chat-card__actions button", open);
+  expect(buttons.map((b) => b.textContent)).toEqual(["Allow once", "Deny", "Always allow"]);
+  expect(buttons[2]).toHaveClass("btn--ghost");
+  await app.user.click(buttons[2]);
+  const dialog = screen.getByRole("dialog", { name: "Always allow this?" });
+  expect(dialog).toHaveTextContent("Bash(cargo test) in this project, saved in .claude/settings.local.json");
+  await app.user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(presses).toHaveLength(0);
+  await app.user.click(within(open).getByRole("button", { name: "Always allow" }));
+  await app.user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Always allow" }));
+  await poll(() => presses.map((p) => String(p.data)), (data) => expect(data).toEqual([expect.stringMatching(/:always$/)]));
+  await waitFor(() => expect(screen.queryByTestId("approval-card")).toBeNull());
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("Always allow on a partial card warns that not all of the request is shown beside its rules", async () => {
+  const app = await openApp("#/topic/t4");
+  const presses = sentFrames(["press"]);
+  await mock("/command-approval?topic=t4&call=partial_always");
+  const open = await waitFor(() => screen.getByTestId("approval-card"));
+  await app.user.click(within(open).getByRole("button", { name: "Always allow" }));
+  const dialog = screen.getByRole("dialog", { name: "Always allow a request you can't see all of?" });
+  expect(dialog).toHaveTextContent("Not all of this request is shown here.");
+  expect(dialog).toHaveTextContent("Bash(psql shop *) in this project, saved in .claude/settings.local.json");
+  await app.user.click(within(dialog).getByRole("button", { name: "Always allow" }));
+  await poll(() => presses.map((p) => String(p.data)), (data) => expect(data).toEqual([expect.stringMatching(/:always$/)]));
+});
+
+test("Deny with deny_words asks for optional words, and sends them as value when given or omits value when empty", async () => {
+  const app = await openApp("#/topic/t4");
+  const presses = sentFrames(["press"]);
+  await mock("/command-approval?topic=t4&call=always");
+  const open = await waitFor(() => screen.getByTestId("approval-card"));
+  await app.user.click(within(open).getByRole("button", { name: "Deny" }));
+  expect(within(open).queryByRole("button", { name: "Allow once" })).toBeNull();
+  await app.user.click(within(open).getByRole("button", { name: "Back" }));
+  expect(within(open).getByRole("button", { name: "Allow once" })).toBeInTheDocument();
+  expect(presses).toHaveLength(0);
+  await app.user.click(within(open).getByRole("button", { name: "Deny" }));
+  await app.user.type(within(open).getByRole("textbox", { name: /Why/ }), " Run unit tests only ");
+  await app.user.click(within(open).getByRole("button", { name: "Deny" }));
+  await poll(() => presses.map((p) => `${p.data} ${p.value}`), (sent) => expect(sent).toEqual([expect.stringMatching(/:deny Run unit tests only$/)]));
+
+  // Empty words send no value.
+  await mock("/command-approval?topic=t4&call=always");
+  const second = await waitFor(() => screen.getByTestId("approval-card"));
+  await app.user.click(within(second).getByRole("button", { name: "Deny" }));
+  await app.user.click(within(second).getByRole("button", { name: "Deny" }));
+  await poll(() => presses.slice(1).map((p) => String(p.data)), (data) => expect(data).toEqual([expect.stringMatching(/:deny$/)]));
+  expect(presses[1]).not.toHaveProperty("value");
+});

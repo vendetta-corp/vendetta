@@ -1036,6 +1036,72 @@ fn enter_opens_a_folded_request_and_a_digit_allows_it_where_all_of_it_is_on_scre
 }
 
 #[test]
+fn always_allow_shows_its_rules_before_confirming_and_deny_takes_words() {
+    let mut frames =
+        approving(json!({"tool": "Bash", "code": "cargo test", "answerable": {"by": "now"}}));
+    let message = frames[2]["message"].as_object_mut().unwrap();
+    message.insert(
+        "always".into(),
+        json!({"says": "Bash(cargo test) in this project, saved in .claude/settings.local.json", "data": "a:always"}),
+    );
+    message.insert("deny_words".into(), json!(true));
+    let mut view = view(&frames);
+    press(&mut view, KeyCode::Char('1'));
+    let shown = drawn(&mut view, 100, 30).join("\n");
+    assert!(
+        shown.contains("1 [Allow once]   2 [Deny]   Alt+A [Always allow…]"),
+        "{shown}"
+    );
+    // Alt+a shows the rules whole first; Esc cancels without sending.
+    view.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT));
+    let shown = drawn(&mut view, 100, 30).join("\n");
+    assert!(
+        shown.contains("Always allow this?")
+            && shown
+                .contains("Bash(cargo test) in this project, saved in .claude/settings.local.json")
+            && shown.contains("Enter\u{a0}always\u{a0}allow"),
+        "{shown}"
+    );
+    press(&mut view, KeyCode::Esc);
+    assert!(view.dialog.is_none() && pressed(&view).is_empty());
+    // Confirming sends always.data.
+    view.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT));
+    drawn(&mut view, 100, 30);
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(pressed(&view), ["a:always"]);
+
+    // Deny opens the words prompt; typing words sends value, empty omits value.
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Char('2'));
+    let shown = drawn(&mut view, 100, 30).join("\n");
+    assert!(shown.contains("Why? Optional."), "{shown}");
+    typed(&mut view, "Run unit tests only");
+    press(&mut view, KeyCode::Enter);
+    let sent: Vec<&Value> = view
+        .model
+        .outbox
+        .iter()
+        .filter(|f| f["type"] == "press")
+        .collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["data"], "a:n");
+    assert_eq!(sent[0]["value"], "Run unit tests only");
+
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Char('2'));
+    press(&mut view, KeyCode::Enter);
+    let sent: Vec<&Value> = view
+        .model
+        .outbox
+        .iter()
+        .filter(|f| f["type"] == "press")
+        .collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["data"], "a:n");
+    assert!(sent[0].get("value").is_none());
+}
+
+#[test]
 fn a_digit_brings_a_card_out_of_sight_back_before_it_answers_it() {
     let asked = json!({"tool": "Bash", "code": "rm -rf build", "answerable": {"by": "now"}});
     let mut frames = approving(asked);

@@ -240,8 +240,10 @@ the next chat that needs you.
 
 A Claude Code or omp agent's permission dialog shows as a card with the whole call: the
 command or edit, the file, every other argument, and why it asks, with **Allow once** and
-**Deny**. Allowed, the call runs once; denied, it is refused. A call too long to show whole
-says so, and allowing it asks first. Outside the chat **Allow** stands only beside a request
+**Deny**. Allowed, the call runs once; denied, it is refused. Where a headless Claude dialog
+offers **Always allow**, choosing it shows the exact rule and file it will save before a
+second press confirms; where its **Deny** takes words, you can optionally tell the agent why.
+A call too long to show whole says so, and allowing it asks first. Outside the chat **Allow** stands only beside a request
 you can read whole; **Open** takes you to any other. A Claude subagent's card names the subagent,
 and each open dialog has its own card. One that only the terminal can answer says so and has
 no buttons. Other providers' approvals, and omp's while it has more than one open, wait in the

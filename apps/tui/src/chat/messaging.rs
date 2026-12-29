@@ -355,7 +355,17 @@ impl ChatView {
             self.model.toast = Some(("Read the card, then answer.".into(), true));
             return true;
         }
-        if choice.role.as_deref() == Some("reply") {
+        if let Some(prompt) = &choice.words {
+            self.dialog = Some(Dialog::DenyWords {
+                topic: card.topic.clone(),
+                message: card.message.clone(),
+                data: choice.data.clone(),
+                title: prompt.title.clone(),
+                prompt: prompt.prompt.clone(),
+                action: prompt.action.clone(),
+                words: String::new(),
+            });
+        } else if choice.role.as_deref() == Some("reply") {
             // Other / custom and the note: the reply to the card is the answer.
             self.model
                 .press(card.topic.as_deref(), &card.message, &choice.data);
@@ -382,6 +392,7 @@ impl ChatView {
                 message: card.message.clone(),
                 data: choice.data.clone(),
                 reading: Box::new(Reading::new(&first.call)),
+                always: false,
             });
         } else {
             if choice.toggles
@@ -408,6 +419,43 @@ impl ChatView {
             self.model
                 .press(card.topic.as_deref(), &card.message, &choice.data);
         }
+        true
+    }
+
+    /// Always allow on the open chat's approval card: shows the rules it saves
+    /// whole before a second press confirms.
+    pub(super) fn pick_always(&mut self) -> bool {
+        let Some(open) = &self.model.open else {
+            return false;
+        };
+        if self.drawn.as_ref().is_none_or(|drawn| drawn.topic != *open) {
+            return true;
+        }
+        let Some(card) = self.asking_card().cloned() else {
+            return false;
+        };
+        let Some(always) = card.always.clone() else {
+            return false;
+        };
+        let (in_sight, _) = self.in_sight(&card.lines);
+        let held = self.asked.as_ref().is_some_and(|(asked, since)| {
+            asked.same(&card) && since.is_some_and(|at| at.elapsed() < self.answer_guard)
+        });
+        if held || !in_sight {
+            if !in_sight {
+                self.show_lines(&card.lines);
+                self.asked = Some((card, Some(Instant::now())));
+            }
+            self.model.toast = Some(("Read the card, then answer.".into(), true));
+            return true;
+        }
+        self.dialog = Some(Dialog::Press {
+            topic: card.topic.clone(),
+            message: card.message.clone(),
+            data: always.always.data.clone(),
+            reading: Box::new(Reading::always(&always.call, &always.always)),
+            always: true,
+        });
         true
     }
 
