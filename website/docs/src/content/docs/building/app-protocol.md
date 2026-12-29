@@ -1653,7 +1653,11 @@ for agents on other computers, in sandboxes, and shared ones, where a person has
 The kit does all of this: send what `Chat::live_text_frame(topic)` gives (none for a server without
 it), give it the frames as any other, call `Chat::unlinked()` as the link goes, and draw as ever
 (`draw_logged`, then the rows). A block being written is a message with `writing`, after the newest row, which
-has nothing to press, copy or quote; its row takes its place under the same ID.
+has nothing to press, copy or quote; its row takes its place under the same ID. Clients pace newly appended
+text onto the screen per frame using the kit's `pace` (`pace::advance_tail`), always cutting on grapheme
+boundaries: the initial block on a `reset` frame (opening mid-reply), history, Reduce Motion, and a tab or
+app returning from the background appear at once, while a reply whose `source` or log row arrives drains
+its remaining tail quickly without jumping.
 
 ### Providers
 
