@@ -3203,7 +3203,9 @@ fn the_mod_hears_that_someone_reads_along_and_that_nobody_does_and_its_text_answ
 }
 #[test]
 fn who_waits_as_another_conversation_begins_hears_nothing_of_it() {
+    let fixture = SocketFixture::new();
     let mut host = host();
+    host.hook = fixture.directory.join("native.json");
     let state = |host: &mut Host, seq: u64, session: &str| {
         let state = json!({"v":1,"seq":seq,"session_id":session,"cwd":"/tmp","state":"running",
             "can_submit":true,"live":true,"question":null,"todos":null,"todos_supported":false,"tools":[]});
