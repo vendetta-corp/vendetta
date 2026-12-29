@@ -196,25 +196,48 @@ pub(super) fn try_handle(
         // A refusal answers the call; the connection keeps serving.
         "ui_page" => (|| -> Result<Value> {
             let mut args: vendetta_protocol::rpc::ui::UiPage = serde_json::from_value(params)?;
+            let marked = vendetta_base::link::offers::page_worker(&args.page)
+                .map(|(w, inner)| (w.to_owned(), inner.to_owned()));
             if control.own_alone() {
                 args.page = vendetta_plugins::ui::own_page(&args.plugin, args.page);
             } else if use_fleet(control)
-                && !vendetta_plugins::ui::runs(&args.plugin)
+                && (marked.is_some() || !vendetta_plugins::ui::runs(&args.plugin))
                 && let Some(workers) = crate::worker::fleet::plugin_offers()
             {
-                match vendetta_base::link::offers::pick_ui_plugin(&workers, &args.plugin) {
+                let picked = if let Some((ref target_id, ref inner)) = marked {
+                    args.page = inner.clone();
+                    vendetta_base::link::offers::pick_ui_plugin_at(
+                        &workers,
+                        &args.plugin,
+                        target_id,
+                    )
+                } else {
+                    vendetta_base::link::offers::pick_ui_plugin(&workers, &args.plugin)
+                };
+                match picked {
                     vendetta_base::link::offers::UiPick::Linked { worker_id, .. }
                         if !worker_id.is_empty() =>
                     {
-                        return crate::worker::fleet::call_worker(
+                        let mut answer = crate::worker::fleet::call_worker(
                             &worker_id,
                             "ui_page",
                             serde_json::to_value(&args)?,
                             None,
-                        );
+                        )?;
+                        if marked.is_some() {
+                            vendetta_base::link::offers::mark_page_links(
+                                &mut answer,
+                                &args.plugin,
+                                &worker_id,
+                            );
+                        }
+                        return Ok(answer);
                     }
                     vendetta_base::link::offers::UiPick::Away { message, .. } => {
                         bail!("worker_unreachable: {message}");
+                    }
+                    vendetta_base::link::offers::UiPick::None if marked.is_some() => {
+                        bail!("ui_page_unknown: {} has no page {}", args.plugin, args.page);
                     }
                     _ => {}
                 }
@@ -243,31 +266,70 @@ pub(super) fn try_handle(
         // Any caller of this user's, agents included: the apps act
         // through the plugin serving them, which checks the device's context.
         "ui_call" => (|| -> Result<Value> {
-            let asked: vendetta_protocol::rpc::ui::UiCall = serde_json::from_value(params)?;
+            let mut asked: vendetta_protocol::rpc::ui::UiCall = serde_json::from_value(params)?;
+            let marked = asked
+                .page
+                .as_deref()
+                .and_then(vendetta_base::link::offers::page_worker)
+                .map(|(w, inner)| (w.to_owned(), inner.to_owned()));
+            if let Some((_, ref inner)) = marked {
+                asked.page = Some(inner.clone());
+            }
             let params = serde_json::to_value(&asked)?;
             let chat_worker = vendetta_base::link::offers::context_worker(&params);
             if use_fleet(control)
-                && (chat_worker.is_some() || !vendetta_plugins::ui::runs(&asked.plugin))
+                && (marked.is_some()
+                    || chat_worker.is_some()
+                    || !vendetta_plugins::ui::runs(&asked.plugin))
                 && let Some(workers) = crate::worker::fleet::plugin_offers()
             {
-                match vendetta_base::link::offers::pick_ui_plugin_for_chat(
-                    &workers,
-                    &asked.plugin,
-                    chat_worker,
-                ) {
+                let picked = if let Some((ref target_id, _)) = marked {
+                    vendetta_base::link::offers::pick_ui_plugin_at(
+                        &workers,
+                        &asked.plugin,
+                        target_id,
+                    )
+                } else {
+                    vendetta_base::link::offers::pick_ui_plugin_for_chat(
+                        &workers,
+                        &asked.plugin,
+                        chat_worker,
+                    )
+                };
+                match picked {
                     vendetta_base::link::offers::UiPick::Linked { worker_id, .. }
                         if !worker_id.is_empty() =>
                     {
                         let caller = control.call("caller_identity", json!({}))?;
-                        return crate::worker::fleet::call_worker(
+                        let mut answer = crate::worker::fleet::call_worker(
                             &worker_id,
                             "ui_call",
                             params,
                             Some(caller),
-                        );
+                        )?;
+                        let default_id = match vendetta_base::link::offers::pick_ui_plugin(
+                            &workers,
+                            &asked.plugin,
+                        ) {
+                            vendetta_base::link::offers::UiPick::Linked { worker_id, .. } => {
+                                Some(worker_id)
+                            }
+                            _ => None,
+                        };
+                        if marked.is_some() || default_id.as_deref() != Some(worker_id.as_str()) {
+                            vendetta_base::link::offers::mark_page_links(
+                                &mut answer,
+                                &asked.plugin,
+                                &worker_id,
+                            );
+                        }
+                        return Ok(answer);
                     }
                     vendetta_base::link::offers::UiPick::Away { message, .. } => {
                         bail!("worker_unreachable: {message}");
+                    }
+                    vendetta_base::link::offers::UiPick::None if marked.is_some() => {
+                        bail!("ui_unknown: no plugin {} publishes UI", asked.plugin);
                     }
                     _ => {}
                 }

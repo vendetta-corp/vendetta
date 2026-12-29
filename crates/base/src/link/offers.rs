@@ -63,6 +63,106 @@ pub fn order(workers: &mut [WorkerOffers]) {
     });
 }
 
+/// Priority key for sorting [`WorkerOffers`]:
+/// - `runs = "once"`: caller → coordinator host → Master → join order
+/// - `runs = "every"`: caller → Master → coordinator host → join order
+fn priority(w: &WorkerOffers, every: bool) -> (bool, bool, bool, i64, &str) {
+    if every {
+        (
+            !w.caller,
+            !w.master,
+            !w.coordinator_host,
+            w.enrolled_ms,
+            w.id.as_str(),
+        )
+    } else {
+        (
+            !w.caller,
+            !w.coordinator_host,
+            !w.master,
+            w.enrolled_ms,
+            w.id.as_str(),
+        )
+    }
+}
+
+/// Returns references to `workers` ordered by [`priority`] for `every` vs `once`.
+fn ordered(workers: &[WorkerOffers], every: bool) -> Vec<&WorkerOffers> {
+    let mut list: Vec<&WorkerOffers> = workers.iter().collect();
+    list.sort_by(|a, b| priority(a, every).cmp(&priority(b, every)));
+    list
+}
+
+/// Whether `plugin` declares `runs = "every"` on any computer.
+pub fn is_every_plugin(workers: &[WorkerOffers], plugin: &str) -> bool {
+    workers
+        .iter()
+        .flat_map(|w| &w.plugins)
+        .any(|offer| offer.plugin == plugin && offer.runs == "every")
+}
+
+/// Whether `service` is offered by a `runs = "every"` plugin on any computer.
+fn is_every_service(workers: &[WorkerOffers], service: &str) -> bool {
+    workers
+        .iter()
+        .flat_map(|w| &w.plugins)
+        .any(|offer| offer.runs == "every" && offer.services.iter().any(|s| s.name == service))
+}
+
+/// Marks a plugin page name with the worker id that owns it (`w-<16-hex>-<page>`).
+/// Already-marked names or non-worker ids are returned unchanged.
+pub fn mark_page(worker_id: &str, page: &str) -> String {
+    if page_worker(page).is_some()
+        || !vendetta_protocol::rpc::coordinator::valid_worker_id(worker_id)
+    {
+        return page.to_owned();
+    }
+    format!("w-{worker_id}-{page}")
+}
+
+/// Splits a marked page name `w-<16-hex>-<inner>` into `Some((worker_id, inner))`.
+pub fn page_worker(page: &str) -> Option<(&str, &str)> {
+    let rest = page.strip_prefix("w-")?;
+    let (worker_id, inner) = rest.split_once('-')?;
+    if vendetta_protocol::rpc::coordinator::valid_worker_id(worker_id) && !inner.is_empty() {
+        Some((worker_id, inner))
+    } else {
+        None
+    }
+}
+
+/// Rewrites same-plugin page links inside a `ui_call` answer or `ui_page`
+/// payload so pages opened from a non-default computer stay on `worker_id`.
+pub fn mark_page_links(value: &mut Value, plugin: &str, worker_id: &str) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Object(on)) = map.get_mut("on") {
+                if let Some(Value::String(page)) = on.get_mut("page") {
+                    *page = mark_page(worker_id, page);
+                }
+                if let Some(Value::Object(nav)) = on.get_mut("navigate")
+                    && let Some(Value::Object(pp)) = nav.get_mut("plugin_page")
+                    && pp.get("plugin").and_then(Value::as_str) == Some(plugin)
+                    && let Some(Value::String(page)) = pp.get_mut("page")
+                {
+                    *page = mark_page(worker_id, page);
+                }
+            }
+            for (k, v) in map.iter_mut() {
+                if k != "on" {
+                    mark_page_links(v, plugin, worker_id);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                mark_page_links(item, plugin, worker_id);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Standard message when a plugin or service's computer is offline.
 pub fn away_message(label: &str, worker_name: &str) -> String {
     format!("{label} runs on {worker_name}, which is off")
@@ -152,10 +252,14 @@ fn find_service_method<'a>(
     })
 }
 
-/// Picks where `(service, method)` runs among `workers` (already sorted by [`order`]).
+/// Picks where `(service, method)` runs among `workers`.
+/// `once` services use caller → coordinator host → Master → join order;
+/// `every` services use caller → Master → coordinator host → join order.
 pub fn pick_service(workers: &[WorkerOffers], service: &str, method: &str) -> ServicePick {
+    let every = is_every_service(workers, service);
+    let ordered = ordered(workers, every);
     let mut linked = Vec::new();
-    for worker in workers.iter().filter(|w| w.linked) {
+    for worker in ordered.iter().copied().filter(|w| w.linked) {
         if let Some((offer, found)) = find_service_method(worker, service, method) {
             linked.push(ServiceTarget {
                 worker_id: worker.id.clone(),
@@ -168,7 +272,7 @@ pub fn pick_service(workers: &[WorkerOffers], service: &str, method: &str) -> Se
     if !linked.is_empty() {
         return ServicePick::Linked(linked);
     }
-    for worker in workers.iter().filter(|w| !w.linked) {
+    for worker in ordered.into_iter().filter(|w| !w.linked) {
         if let Some((offer, _)) = find_service_method(worker, service, method) {
             let label = display_label(offer);
             let message = away_message(&label, &worker.name);
@@ -306,9 +410,43 @@ pub fn pick_ui_plugin_for_chat(
     pick_ui_plugin(workers, plugin)
 }
 
-/// Picks which computer runs UI plugin `plugin` among `workers` (sorted by [`order`]).
+/// Picks UI plugin `plugin` strictly on `target_id` (for a marked page that
+/// belongs to that computer and must never silently fall back to another).
+pub fn pick_ui_plugin_at(workers: &[WorkerOffers], plugin: &str, target_id: &str) -> UiPick {
+    let Some(worker) = workers.iter().find(|w| w.id == target_id) else {
+        return UiPick::None;
+    };
+    let Some(offer) = worker
+        .plugins
+        .iter()
+        .find(|offer| offer.plugin == plugin && has_ui(offer))
+    else {
+        return UiPick::None;
+    };
+    if worker.linked {
+        UiPick::Linked {
+            worker_id: worker.id.clone(),
+            worker_name: worker.name.clone(),
+        }
+    } else {
+        let label = display_label(offer);
+        let message = away_message(&label, &worker.name);
+        UiPick::Away {
+            worker_id: worker.id.clone(),
+            worker_name: worker.name.clone(),
+            label,
+            message,
+        }
+    }
+}
+
+/// Picks which computer runs UI plugin `plugin` among `workers`.
+/// `once` plugins use caller → coordinator host → Master → join order;
+/// `every` plugins use caller → Master → coordinator host → join order.
 pub fn pick_ui_plugin(workers: &[WorkerOffers], plugin: &str) -> UiPick {
-    for worker in workers.iter().filter(|w| w.linked) {
+    let every = is_every_plugin(workers, plugin);
+    let ordered = ordered(workers, every);
+    for worker in ordered.iter().copied().filter(|w| w.linked) {
         if worker
             .plugins
             .iter()
@@ -320,7 +458,7 @@ pub fn pick_ui_plugin(workers: &[WorkerOffers], plugin: &str) -> UiPick {
             };
         }
     }
-    for worker in workers.iter().filter(|w| !w.linked) {
+    for worker in ordered.into_iter().filter(|w| !w.linked) {
         if let Some(offer) = worker
             .plugins
             .iter()
@@ -339,45 +477,54 @@ pub fn pick_ui_plugin(workers: &[WorkerOffers], plugin: &str) -> UiPick {
     UiPick::None
 }
 
-/// Merges `ui_contributions` across `workers` (sorted by [`order`]): union over
-/// computers, each plugin once from its picked linked computer, or with `away`
-/// set from the first offline computer whose last-known offer had it.
+/// Merges `ui_contributions` across `workers`: union over computers, each
+/// plugin once from its picked linked computer (respecting `once` vs `every`
+/// priority), or with `away` set from the first offline computer whose
+/// last-known offer had it.
 pub fn merge_contributions(workers: &[WorkerOffers]) -> ContributionList {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut all: Vec<PluginContribution> = Vec::new();
-    // Linked workers first, in priority order.
-    for worker in workers.iter().filter(|w| w.linked) {
+    let mut plugins: BTreeSet<&str> = BTreeSet::new();
+    for worker in workers {
         for offer in &worker.plugins {
-            if offer.runs == "local" || offer.contributions.is_empty() {
-                continue;
-            }
-            if seen.insert(offer.plugin.clone()) {
-                for contribution in &offer.contributions {
-                    let mut contribution = contribution.clone();
-                    contribution.away = None;
-                    all.push(PluginContribution {
-                        contribution,
-                        plugin: offer.plugin.clone(),
-                    });
-                }
+            if offer.runs != "local" && !offer.contributions.is_empty() {
+                plugins.insert(offer.plugin.as_str());
             }
         }
     }
-    // Offline workers for plugins no linked worker runs: stay visible with `away`.
-    for worker in workers.iter().filter(|w| !w.linked) {
-        for offer in &worker.plugins {
-            if offer.runs == "local" || offer.contributions.is_empty() {
-                continue;
+    let mut all: Vec<PluginContribution> = Vec::new();
+    for plugin in plugins {
+        let every = is_every_plugin(workers, plugin);
+        let ordered = ordered(workers, every);
+        let picked_linked = ordered.iter().copied().filter(|w| w.linked).find_map(|w| {
+            w.plugins
+                .iter()
+                .find(|o| o.plugin == plugin && o.runs != "local" && !o.contributions.is_empty())
+        });
+        if let Some(offer) = picked_linked {
+            for contribution in &offer.contributions {
+                let mut contribution = contribution.clone();
+                contribution.away = None;
+                all.push(PluginContribution {
+                    contribution,
+                    plugin: offer.plugin.clone(),
+                });
             }
-            if seen.insert(offer.plugin.clone()) {
-                for contribution in &offer.contributions {
-                    let mut contribution = contribution.clone();
-                    contribution.away = Some(away_message(&contribution.label, &worker.name));
-                    all.push(PluginContribution {
-                        contribution,
-                        plugin: offer.plugin.clone(),
-                    });
-                }
+        } else if let Some((worker, offer)) =
+            ordered.into_iter().filter(|w| !w.linked).find_map(|w| {
+                w.plugins
+                    .iter()
+                    .find(|o| {
+                        o.plugin == plugin && o.runs != "local" && !o.contributions.is_empty()
+                    })
+                    .map(|o| (w, o))
+            })
+        {
+            for contribution in &offer.contributions {
+                let mut contribution = contribution.clone();
+                contribution.away = Some(away_message(&contribution.label, &worker.name));
+                all.push(PluginContribution {
+                    contribution,
+                    plugin: offer.plugin.clone(),
+                });
             }
         }
     }
@@ -398,33 +545,78 @@ pub fn merge_contributions(workers: &[WorkerOffers]) -> ContributionList {
     }
 }
 
-/// Merges `services` across linked `workers` (sorted by [`order`]): union of
-/// services and methods, each method taken from its highest-priority linked worker.
+/// Merges `services` across linked `workers`: union of services and methods,
+/// each method taken from its highest-priority linked worker (`once` vs `every`).
 pub fn merge_services(workers: &[WorkerOffers]) -> ServiceList {
-    let mut by_service: BTreeMap<String, ServiceEntry> = BTreeMap::new();
-    for worker in workers.iter().filter(|w| w.linked) {
+    let mut service_names: BTreeSet<&str> = BTreeSet::new();
+    for worker in workers {
         for offer in &worker.plugins {
-            if offer.runs == "local" {
-                continue;
+            if offer.runs != "local" {
+                for service in &offer.services {
+                    service_names.insert(service.name.as_str());
+                }
             }
-            for service in &offer.services {
-                let entry =
-                    by_service
-                        .entry(service.name.clone())
-                        .or_insert_with(|| ServiceEntry {
-                            name: service.name.clone(),
-                            plugin: service.plugin.clone(),
-                            events: Vec::new(),
-                            methods: Vec::new(),
-                        });
-                for event in &service.events {
-                    if !entry.events.contains(event) {
-                        entry.events.push(event.clone());
+        }
+    }
+    let mut by_service: BTreeMap<String, ServiceEntry> = BTreeMap::new();
+    let mut away: Vec<AwayService> = Vec::new();
+    let mut away_seen: BTreeSet<(String, String)> = BTreeSet::new();
+    for service_name in service_names {
+        let every = is_every_service(workers, service_name);
+        let ordered = ordered(workers, every);
+        for worker in ordered.iter().copied().filter(|w| w.linked) {
+            for offer in &worker.plugins {
+                if offer.runs == "local" {
+                    continue;
+                }
+                for service in offer.services.iter().filter(|s| s.name == service_name) {
+                    let entry =
+                        by_service
+                            .entry(service.name.clone())
+                            .or_insert_with(|| ServiceEntry {
+                                name: service.name.clone(),
+                                plugin: service.plugin.clone(),
+                                events: Vec::new(),
+                                methods: Vec::new(),
+                            });
+                    for event in &service.events {
+                        if !entry.events.contains(event) {
+                            entry.events.push(event.clone());
+                        }
+                    }
+                    for method in &service.methods {
+                        if !entry.methods.iter().any(|m| m.name == method.name) {
+                            entry.methods.push(method.clone());
+                        }
                     }
                 }
-                for method in &service.methods {
-                    if !entry.methods.iter().any(|m| m.name == method.name) {
-                        entry.methods.push(method.clone());
+            }
+        }
+        for worker in ordered.into_iter().filter(|w| !w.linked) {
+            for offer in &worker.plugins {
+                if offer.runs == "local" {
+                    continue;
+                }
+                for service in offer.services.iter().filter(|s| s.name == service_name) {
+                    let mut missing = Vec::new();
+                    for method in &service.methods {
+                        let served_online = by_service
+                            .get(&service.name)
+                            .is_some_and(|s| s.methods.iter().any(|m| m.name == method.name));
+                        if !served_online
+                            && away_seen.insert((service.name.clone(), method.name.clone()))
+                        {
+                            missing.push(method.name.clone());
+                        }
+                    }
+                    if !missing.is_empty() {
+                        let label = display_label(offer);
+                        away.push(AwayService {
+                            service: service.name.clone(),
+                            plugin: offer.plugin.clone(),
+                            methods: missing,
+                            message: away_message(&label, &worker.name),
+                        });
                     }
                 }
             }
@@ -432,38 +624,6 @@ pub fn merge_services(workers: &[WorkerOffers]) -> ServiceList {
     }
     for entry in by_service.values_mut() {
         entry.events.sort();
-    }
-    // Collect methods offered only by offline workers (not by any linked worker).
-    let mut away: Vec<AwayService> = Vec::new();
-    let mut away_seen: BTreeSet<(String, String)> = BTreeSet::new();
-    for worker in workers.iter().filter(|w| !w.linked) {
-        for offer in &worker.plugins {
-            if offer.runs == "local" {
-                continue;
-            }
-            for service in &offer.services {
-                let mut missing = Vec::new();
-                for method in &service.methods {
-                    let served_online = by_service
-                        .get(&service.name)
-                        .is_some_and(|s| s.methods.iter().any(|m| m.name == method.name));
-                    if !served_online
-                        && away_seen.insert((service.name.clone(), method.name.clone()))
-                    {
-                        missing.push(method.name.clone());
-                    }
-                }
-                if !missing.is_empty() {
-                    let label = display_label(offer);
-                    away.push(AwayService {
-                        service: service.name.clone(),
-                        plugin: offer.plugin.clone(),
-                        methods: missing,
-                        message: away_message(&label, &worker.name),
-                    });
-                }
-            }
-        }
     }
     ServiceList {
         services: by_service.into_values().collect(),
@@ -871,6 +1031,114 @@ mod tests {
                 json!({"transcription": "whisper", "narration": true, "piece_chars": 500, "extra": 1})
             ),
             json!({"transcription": "chatgpt", "narration": true, "piece_chars": 500, "extra": 1})
+        );
+    }
+
+    #[test]
+    fn once_prefers_coordinator_host_while_every_prefers_master() {
+        let nav = |id: &str, label: &str| Contribution {
+            id: id.into(),
+            slot: "nav".into(),
+            label: label.into(),
+            on: json!({"page": id}),
+            ..Default::default()
+        };
+        let mut edge = worker(
+            "0123456789abcdef",
+            "edge",
+            true,
+            100,
+            vec![
+                PluginOffer {
+                    plugin: "forges".into(),
+                    runs: "once".into(),
+                    contributions: vec![nav("issues", "Issues")],
+                    ..Default::default()
+                },
+                PluginOffer {
+                    plugin: "diff".into(),
+                    runs: "every".into(),
+                    contributions: vec![nav("changes", "Changes")],
+                    ..Default::default()
+                },
+            ],
+        );
+        edge.coordinator_host = true;
+        let mut master = worker(
+            "fedcba9876543210",
+            "studio",
+            true,
+            200,
+            vec![
+                PluginOffer {
+                    plugin: "forges".into(),
+                    runs: "once".into(),
+                    contributions: vec![nav("issues", "Issues")],
+                    ..Default::default()
+                },
+                PluginOffer {
+                    plugin: "diff".into(),
+                    runs: "every".into(),
+                    contributions: vec![nav("changes", "Changes")],
+                    ..Default::default()
+                },
+            ],
+        );
+        master.master = true;
+        let mut workers = vec![master, edge];
+        order(&mut workers);
+
+        assert_eq!(
+            pick_ui_plugin(&workers, "forges"),
+            UiPick::Linked {
+                worker_id: "0123456789abcdef".into(),
+                worker_name: "edge".into(),
+            }
+        );
+        assert_eq!(
+            pick_ui_plugin(&workers, "diff"),
+            UiPick::Linked {
+                worker_id: "fedcba9876543210".into(),
+                worker_name: "studio".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn marked_pages_round_trip_and_rewrite_same_plugin_links_only() {
+        let id = "0123456789abcdef";
+        let marked = mark_page(id, "agent-1a2b3c");
+        assert_eq!(marked, "w-0123456789abcdef-agent-1a2b3c");
+        assert_eq!(page_worker(&marked), Some((id, "agent-1a2b3c")));
+        assert_eq!(mark_page(id, &marked), marked);
+        assert_eq!(page_worker("agent-1a2b3c"), None);
+
+        let mut payload = json!({
+            "on": {"page": "agent-1a2b3c"},
+            "nodes": {
+                "row": {
+                    "kind": "row",
+                    "on": {"page": "change-99"},
+                    "actions": [
+                        {"on": {"navigate": {"plugin_page": {"plugin": "diff", "page": "team-1"}}}},
+                        {"on": {"navigate": {"plugin_page": {"plugin": "forges", "page": "issues"}}}},
+                    ]
+                }
+            }
+        });
+        mark_page_links(&mut payload, "diff", id);
+        assert_eq!(payload["on"]["page"], "w-0123456789abcdef-agent-1a2b3c");
+        assert_eq!(
+            payload["nodes"]["row"]["on"]["page"],
+            "w-0123456789abcdef-change-99"
+        );
+        assert_eq!(
+            payload["nodes"]["row"]["actions"][0]["on"]["navigate"]["plugin_page"]["page"],
+            "w-0123456789abcdef-team-1"
+        );
+        assert_eq!(
+            payload["nodes"]["row"]["actions"][1]["on"]["navigate"]["plugin_page"]["page"],
+            "issues"
         );
     }
 }

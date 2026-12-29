@@ -841,10 +841,16 @@ fn a_plugin_on_another_computer_hears_who_asks() {
     let _ = srv_handle.join();
 }
 
-/// A chat's own `ui_call` (like `diff`'s "Changes" in a chat menu) whose context
-/// names a chat routes to that chat's computer when the plugin runs there — both
-/// for a chat on the Master and for a chat on another computer — with
-/// `conversation_key` unwrapped.
+/// End-to-end app flow for a `runs = "every"` plugin (`diff`):
+/// - Chat on B: `chat_changes` routes to B with unwrapped `conversation_key`,
+///   answers a marked page `w-<B>-agent-b`, reading it via `ui_page` hits B
+///   and marks inner links `w-<B>-change-b`, a live page update on B delivers
+///   `Event::Ui { plugin: "diff" }` to the coordinator's app, opening the inner
+///   link and calling an action on it both hit B, and disconnecting B answers
+///   `"Changes runs on b, which is off"`.
+/// - Chat on Master (`a`): `chat_changes` returns unmarked `agent-a`, reading
+///   it and its inner link `change-a` stay on Master, and updates deliver
+///   `Event::Ui { plugin: "diff" }`.
 #[test]
 fn chat_context_ui_call_routes_to_chats_computer_unwrapped() {
     timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
@@ -859,7 +865,10 @@ fn chat_context_ui_call_routes_to_chats_computer_unwrapped() {
     a.join(&coordinator, "a");
     b.join(&coordinator, "b");
 
-    let serve_diff = |sock: PathBuf, label: &'static str| {
+    let serve_diff = |sock: PathBuf,
+                      tag: &'static str,
+                      agent_page: &'static str,
+                      change_page: &'static str| {
         let client = connect_plugin(&sock, "diff");
         client.subscribe(&[Topic::UiCalls]).unwrap();
         client
@@ -871,29 +880,71 @@ fn chat_context_ui_call_routes_to_chats_computer_unwrapped() {
                 }]}),
             )
             .unwrap();
+        client
+            .call(
+                "ui_set_page",
+                json!({
+                    "page": agent_page,
+                    "title": format!("Changes on {tag}"),
+                    "root": "top",
+                    "nodes": {
+                        "top": {
+                            "kind": "row",
+                            "title": format!("v1-{tag}"),
+                            "on": {"page": change_page},
+                        }
+                    }
+                }),
+            )
+            .unwrap();
+        client
+            .call(
+                "ui_set_page",
+                json!({
+                    "page": change_page,
+                    "title": format!("Detail on {tag}"),
+                    "root": "detail",
+                    "nodes": {
+                        "detail": {
+                            "kind": "button",
+                            "label": format!("Approve on {tag}"),
+                            "on": {"action": "approve"},
+                        }
+                    }
+                }),
+            )
+            .unwrap();
         let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
         let seen_srv = seen.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_srv = stop.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<Value>();
         let handle = std::thread::spawn(move || {
             while !stop_srv.load(Ordering::Acquire) {
+                while let Ok(page_update) = rx.try_recv() {
+                    let _ = client.call("ui_set_page", page_update);
+                }
                 if let Ok(Some(Event::UiCall { call, .. })) =
                     client.next_event(Duration::from_millis(40))
                     && let Ok(taken) = client.call("ui_take", json!({"call": call}))
                 {
-                    seen_srv.lock().unwrap().push(taken["context"].clone());
-                    let _ = client.call(
-                        "ui_reply",
-                        json!({"call": call, "result": {"notice": label}}),
-                    );
+                    seen_srv.lock().unwrap().push(taken.clone());
+                    let reply = if taken["page"].is_null() {
+                        json!({"on": {"page": agent_page}})
+                    } else {
+                        json!({"notice": format!("approved-{tag}-{}", taken["page"].as_str().unwrap_or(""))})
+                    };
+                    let _ = client.call("ui_reply", json!({"call": call, "result": reply}));
                 }
             }
         });
-        (seen, stop, handle)
+        (tx, seen, stop, handle)
     };
 
-    let (seen_a, stop_a, handle_a) = serve_diff(diff_a_sock, "from-master");
-    let (seen_b, stop_b, handle_b) = serve_diff(diff_b_sock, "from-b");
+    let (diff_a_update, seen_a, stop_a, handle_a) =
+        serve_diff(diff_a_sock, "master", "agent-h1", "change-c1");
+    let (diff_b_update, seen_b, stop_b, handle_b) =
+        serve_diff(diff_b_sock, "b", "agent-h2", "change-c2");
 
     let app = connect_plugin(&app_socket, "app");
     let a_id = a.call("coordinator_status", json!({}))["worker_id"]
@@ -910,6 +961,7 @@ fn chat_context_ui_call_routes_to_chats_computer_unwrapped() {
     let key_b = vendetta_protocol::worker_key(&b_id, &inner_b).unwrap();
 
     // Wait for both `a` and `b` to publish `diff` offers.
+    let expected_b_agent = format!("w-{b_id}-agent-h2");
     wait(
         || "both a and b diff offers ready".into(),
         || {
@@ -923,28 +975,11 @@ fn chat_context_ui_call_routes_to_chats_computer_unwrapped() {
                     }),
                 )
                 .ok()?;
-            (r["notice"] == "from-b").then_some(())
+            (r["on"]["page"] == expected_b_agent).then_some(())
         },
     );
 
-    // Chat on the Master routes to Master (`a`) with unwrapped `conversation_key`.
-    let ans_a = app
-        .call(
-            "ui_call",
-            json!({
-                "plugin": "diff",
-                "node": "chat_changes",
-                "context": {"conversation_key": key_a},
-            }),
-        )
-        .unwrap();
-    assert_eq!(ans_a["notice"], "from-master");
-    assert_eq!(
-        seen_a.lock().unwrap().last().unwrap()["conversation_key"],
-        inner_a
-    );
-
-    // Chat on worker `b` routes to `b` (even though Master also runs `diff`) with unwrapped key.
+    // 1. Chat on B: `chat_changes` arrives unwrapped on B and returns marked page.
     let ans_b = app
         .call(
             "ui_call",
@@ -955,16 +990,134 @@ fn chat_context_ui_call_routes_to_chats_computer_unwrapped() {
             }),
         )
         .unwrap();
-    assert_eq!(ans_b["notice"], "from-b");
+    assert_eq!(ans_b["on"]["page"], expected_b_agent);
     assert_eq!(
-        seen_b.lock().unwrap().last().unwrap()["conversation_key"],
+        seen_b.lock().unwrap().last().unwrap()["context"]["conversation_key"],
         inner_b
     );
 
-    stop_a.store(true, Ordering::Release);
+    // Read B's page via `ui_page` using the marked page name: gets B's content + marked inner link.
+    let page_b = app
+        .call(
+            "ui_page",
+            json!({"plugin": "diff", "page": expected_b_agent}),
+        )
+        .unwrap();
+    assert_eq!(page_b["nodes"]["top"]["title"], "v1-b");
+    let expected_b_change = format!("w-{b_id}-change-c2");
+    assert_eq!(page_b["nodes"]["top"]["on"]["page"], expected_b_change);
+
+    // Live update on B: `Event::Ui { plugin: "diff" }` reaches the coordinator's app.
+    app.subscribe(&[Topic::Ui]).unwrap();
+    while app
+        .next_event(Duration::from_millis(60))
+        .ok()
+        .flatten()
+        .is_some()
+    {}
+    diff_b_update
+        .send(json!({
+            "page": "agent-h2",
+            "title": "Changes on b",
+            "root": "top",
+            "nodes": {
+                "top": {
+                    "kind": "row",
+                    "title": "v2-b",
+                    "on": {"page": "change-c2"},
+                }
+            }
+        }))
+        .unwrap();
+    wait(
+        || "Event::Ui for diff from b".into(),
+        || match app.next_event(Duration::from_millis(100)).ok().flatten() {
+            Some(Event::Ui { plugin }) if plugin == "diff" => Some(()),
+            _ => None,
+        },
+    );
+    let page_b_v2 = app
+        .call(
+            "ui_page",
+            json!({"plugin": "diff", "page": expected_b_agent}),
+        )
+        .unwrap();
+    assert_eq!(page_b_v2["nodes"]["top"]["title"], "v2-b");
+
+    // Open the marked inner link on B and invoke an action on it.
+    let detail_b = app
+        .call(
+            "ui_page",
+            json!({"plugin": "diff", "page": expected_b_change}),
+        )
+        .unwrap();
+    assert_eq!(detail_b["nodes"]["detail"]["label"], "Approve on b");
+    let act_b = app
+        .call(
+            "ui_call",
+            json!({"plugin": "diff", "page": expected_b_change, "node": "detail"}),
+        )
+        .unwrap();
+    assert_eq!(act_b["notice"], "approved-b-change-c2");
+
+    // 2. Chat on Master (`a`): unmarked page names, reads & updates from Master.
+    let ans_a = app
+        .call(
+            "ui_call",
+            json!({
+                "plugin": "diff",
+                "node": "chat_changes",
+                "context": {"conversation_key": key_a},
+            }),
+        )
+        .unwrap();
+    assert_eq!(ans_a["on"]["page"], "agent-h1");
+    assert_eq!(
+        seen_a.lock().unwrap().last().unwrap()["context"]["conversation_key"],
+        inner_a
+    );
+    let page_a = app
+        .call("ui_page", json!({"plugin": "diff", "page": "agent-h1"}))
+        .unwrap();
+    assert_eq!(page_a["nodes"]["top"]["title"], "v1-master");
+    assert_eq!(page_a["nodes"]["top"]["on"]["page"], "change-c1");
+    let detail_a = app
+        .call("ui_page", json!({"plugin": "diff", "page": "change-c1"}))
+        .unwrap();
+    assert_eq!(detail_a["nodes"]["detail"]["label"], "Approve on master");
+
+    // 3. Disconnect B while `diff` is still running on it: reading its marked
+    //    page answers `"Changes runs on b, which is off"`.
+    coordinator.cut();
+    wait(
+        || {
+            format!(
+                "marked page on offline b reports away: {:?}",
+                app.call(
+                    "ui_page",
+                    json!({"plugin": "diff", "page": expected_b_agent})
+                )
+            )
+        },
+        || {
+            let err = app
+                .call(
+                    "ui_page",
+                    json!({"plugin": "diff", "page": expected_b_agent}),
+                )
+                .err()?;
+            let msg = format!("{err:#}");
+            msg.contains("Changes runs on b, which is off")
+                .then_some(())
+        },
+    );
+
     stop_b.store(true, Ordering::Release);
-    let _ = handle_a.join();
     let _ = handle_b.join();
+    drop(diff_b_update);
+    stop_a.store(true, Ordering::Release);
+    let _ = handle_a.join();
+    drop(diff_a_update);
 }
 
 /// 20 page content updates on a plugin write `plugin-offers.json` zero times

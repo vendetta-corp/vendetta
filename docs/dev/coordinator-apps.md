@@ -47,10 +47,15 @@ three ways:
   `awaited`, makes the list `partial` or `incomplete`, so no chat is taken for gone and what is sent waits.
 - **What a worker has** (an agent by its handle or key, a prompt, an alert, a picture, notes between
   people, what `at` names, and any plugin's pages, buttons, and services) is one whole call on the
-  computer that runs it (`vendetta_base::link::offers`: caller's own computer, coordinator's host
-  worker, Master's, then join order; stateful calls stay on the computer that started them by
-  `session_key`, and `fill` methods merge across computers). When its computer is off, the item stays
-  visible naming that computer (`"<Name> runs on WORKER, which is off"`) and calls fail with those words.
+  computer that runs it (`vendetta_base::link::offers`: for `once` plugins, caller's own computer,
+  coordinator's host worker, Master's, then join order; for `every` plugins, caller's own computer,
+  Master's, coordinator's host worker, then join order; stateful calls stay on the computer that
+  started them by `session_key`, and `fill` methods merge across computers). A chat's own `ui_call`
+  goes to that chat's computer when the plugin runs there; pages returned from a non-default computer
+  and same-plugin links inside them are marked `w-<worker_id>-<page>` so `ui_page` and `ui_call.page`
+  stay on that computer statelessly, and `Event::Ui` passes from every owner computer for `every`
+  plugins. When its computer is off, the item stays visible naming that computer
+  (`"<Name> runs on WORKER, which is off"`) and calls fail with those words.
 - **The rest** (teams, order, pins, schedules, `create_agent`,
   `delete_agent`, people, the vault, the services the app declares) goes over a channel to one linked worker,
   the Master's first, which serves it in its own process as plugin `coordinator-NAME`

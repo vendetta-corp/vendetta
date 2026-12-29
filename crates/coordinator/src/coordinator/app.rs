@@ -444,16 +444,36 @@ impl App {
             }
             "ui_page" | "ui_call" => {
                 let plugin = params["plugin"].as_str().unwrap_or_default();
-                let chat_worker = offers::context_worker(params);
-                match offers::pick_ui_plugin_for_chat(&workers, plugin, chat_worker) {
-                    UiPick::Linked { worker_id, .. } => ask(
-                        coordinator,
-                        &self.plugin,
-                        Direct::to(&worker_id, method, params),
-                    )
-                    .map(Some),
+                let mut forward = params.clone();
+                let marked = forward["page"]
+                    .as_str()
+                    .and_then(offers::page_worker)
+                    .map(|(w, inner)| (w.to_owned(), inner.to_owned()));
+                let picked = if let Some((ref target_id, ref inner)) = marked {
+                    forward["page"] = json!(inner);
+                    offers::pick_ui_plugin_at(&workers, plugin, target_id)
+                } else {
+                    let chat_worker = offers::context_worker(&forward);
+                    offers::pick_ui_plugin_for_chat(&workers, plugin, chat_worker)
+                };
+                match picked {
+                    UiPick::Linked { worker_id, .. } => {
+                        let mut answer = ask(
+                            coordinator,
+                            &self.plugin,
+                            Direct::to(&worker_id, method, &forward),
+                        )?;
+                        let default_id = match offers::pick_ui_plugin(&workers, plugin) {
+                            UiPick::Linked { worker_id, .. } => Some(worker_id),
+                            _ => None,
+                        };
+                        if marked.is_some() || default_id.as_deref() != Some(worker_id.as_str()) {
+                            offers::mark_page_links(&mut answer, plugin, &worker_id);
+                        }
+                        Ok(Some(answer))
+                    }
                     UiPick::Away { message, .. } => bail!("worker_unreachable: {message}"),
-                    UiPick::None if has_older => Ok(None),
+                    UiPick::None if has_older && marked.is_none() => Ok(None),
                     UiPick::None if method == "ui_page" => {
                         let page = params["page"].as_str().unwrap_or_default();
                         bail!("ui_page_unknown: {plugin} has no page {page}")
@@ -933,9 +953,15 @@ pub(super) fn heard(coordinator: &Coordinator, id: &str, event: &Event) {
         Event::Sandboxes | Event::Prompts | Event::Services => Some(event.clone()),
         Event::Ui { plugin } if coordinator.registry.is_owner_worker(id) => {
             let workers = coordinator.joined.plugin_offers(coordinator);
-            let ours = match offers::pick_ui_plugin(&workers, plugin) {
-                UiPick::Linked { worker_id, .. } => worker_id == id,
-                _ => false,
+            let ours = if offers::is_every_plugin(&workers, plugin) {
+                workers.iter().any(|w| {
+                    w.id == id && w.linked && w.plugins.iter().any(|o| o.plugin == *plugin)
+                })
+            } else {
+                match offers::pick_ui_plugin(&workers, plugin) {
+                    UiPick::Linked { worker_id, .. } => worker_id == id,
+                    _ => false,
+                }
             };
             ours.then(|| event.clone())
         }
