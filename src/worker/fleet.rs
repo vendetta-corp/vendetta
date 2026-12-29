@@ -916,14 +916,32 @@ fn listed_to_act(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed>
     let known = super::coordinator::workers().workers.into_iter();
     let known = known.map(|worker| worker.id);
     let mut others = known.filter(|id| Some(id) != me.as_ref());
-    if let Some((_, Ok(kept))) = kept(method, args)
-        && others.all(|id| kept.0.iter().any(|(answered, ..)| *answered == id))
-    {
-        return Ok(kept);
-    }
+    let generation = match kept(method, args) {
+        Some((_, Ok(kept)))
+            if others.all(|id| kept.0.iter().any(|(answered, ..)| *answered == id)) =>
+        {
+            return Ok(kept);
+        }
+        Some((key, Err(generation))) => Some((key, generation)),
+        Some((key, Ok(_))) => {
+            let generation = KEPT_ANSWERS
+                .lock()
+                .unwrap()
+                .generations
+                .get(method)
+                .copied()
+                .unwrap_or_default();
+            Some((key, generation))
+        }
+        None => None,
+    };
     // Answered before the time of the work this is part of is over.
     let most = deadline::within(LISTING_TIME).saturating_sub(Duration::from_secs(1));
-    ask_fleet(link, method, args, most)
+    let listed = ask_fleet(link, method, args, most)?;
+    if let Some((key, generation)) = generation {
+        keep(key, generation, &listed);
+    }
+    Ok(listed)
 }
 
 /// The coordinator's `fleet_list`, asked: it may wait for `most`, if at all,
@@ -1025,9 +1043,27 @@ pub(crate) fn others_running() -> OthersRunning {
     }
 }
 
+/// Conversation keys of agents working (`teams::works`) on the workers named in
+/// `needed`, read only from the listing of other computers this worker already
+/// holds (`KEPT_ANSWERS`), with no network call. Returns `None` if no fresh
+/// listing is held or any worker in `needed` is missing from it (fail safe:
+/// treat as working).
+pub(crate) fn working_elsewhere_cached(
+    needed: &std::collections::HashSet<String>,
+) -> Option<std::collections::HashSet<String>> {
+    if needed.is_empty() {
+        return Some(std::collections::HashSet::new());
+    }
+    let (_, Ok(listed)) = kept("list_agents", &json!({}))? else {
+        return None;
+    };
+    working_from_asked(needed, with_silent(Ok(listed)))
+}
+
 /// Conversation keys of agents working (`teams::works`) on the linked workers
-/// named in `needed`, wrapped as `worker:<id>:...`. Returns `None` if any
-/// worker in `needed` could not be reached (fail safe: treat as working).
+/// named in `needed`, wrapped as `worker:<id>:...`, asking the fleet live if
+/// needed. Returns `None` if any worker in `needed` could not be reached
+/// (fail safe: treat as working).
 pub(crate) fn working_elsewhere(
     needed: &std::collections::HashSet<String>,
 ) -> Option<std::collections::HashSet<String>> {
@@ -1035,12 +1071,23 @@ pub(crate) fn working_elsewhere(
         return Some(std::collections::HashSet::new());
     }
     let link = link()?;
-    let Asked {
+    working_from_asked(needed, asked_to_act(&link, "list_agents", &json!({})))
+}
+
+fn working_from_asked(
+    needed: &std::collections::HashSet<String>,
+    Asked {
         answered,
         unanswered,
-    } = asked_to_act(&link, "list_agents", &json!({}));
+    }: Asked,
+) -> Option<std::collections::HashSet<String>> {
     if unanswered.iter().any(|worker| needed.contains(&worker.id)) {
         return None;
+    }
+    for id in needed {
+        if !answered.iter().any(|(answered, ..)| answered == id) {
+            return None;
+        }
     }
     let mut working = std::collections::HashSet::new();
     for (id, _, listing) in answered {
@@ -2476,6 +2523,63 @@ mod tests {
             kept("launch_options", &json!({})),
             Some((_, Err(_)))
         ));
+    }
+
+    #[test]
+    fn working_elsewhere_cached_reads_kept_listing_without_network_and_fails_safe() {
+        let _instance = vendetta_instance::Instance::new("working-cached").enter();
+        let w1_id = "00112233aabbccdd";
+        let w2_id = "8899aabbccddeeff";
+        let w1 = std::collections::HashSet::from([w1_id.to_owned()]);
+        let w1_w2 = std::collections::HashSet::from([w1_id.to_owned(), w2_id.to_owned()]);
+
+        // Cold cache with no link fails safe (returns None without touching network).
+        assert_eq!(working_elsewhere_cached(&w1), None);
+
+        // Populated cache returns working agents on w1 without any coordinator link.
+        let Some((key, Err(generation))) = kept("list_agents", &json!({})) else {
+            panic!("list_agents should be cacheable");
+        };
+        let run_conv = vendetta_protocol::conversation_key("b", "claude", 1, "100", "c1");
+        let run_proc = vendetta_protocol::process_key("b", "claude", 1, "100");
+        let idle_conv = vendetta_protocol::conversation_key("b", "claude", 2, "200", "c2");
+        let idle_proc = vendetta_protocol::process_key("b", "claude", 2, "200");
+        let listing: Listed = (
+            vec![(
+                w1_id.into(),
+                "mac".into(),
+                json!({
+                    "agents": [
+                        {
+                            "state": "running",
+                            "conversation_key": run_conv,
+                            "process_key": run_proc,
+                        },
+                        {
+                            "state": "idle",
+                            "conversation_key": idle_conv,
+                            "process_key": idle_proc,
+                        },
+                    ]
+                }),
+            )],
+            Vec::new(),
+        );
+        keep(key, generation, &listing);
+        let found = working_elsewhere_cached(&w1).expect("cached listing answered w1");
+        let conv = vendetta_protocol::worker_key(w1_id, &run_conv).unwrap();
+        let proc = vendetta_protocol::worker_key(w1_id, &run_proc).unwrap();
+        let idle = vendetta_protocol::worker_key(w1_id, &idle_conv).unwrap();
+        assert!(found.contains(&conv), "found: {found:?}");
+        assert!(found.contains(&proc), "found: {found:?}");
+        assert!(!found.contains(&idle), "found: {found:?}");
+
+        // A needed worker absent from the cached listing fails safe.
+        assert_eq!(working_elsewhere_cached(&w1_w2), None);
+
+        // After Event::Agents invalidates the cache, cached check fails safe again.
+        forget_kept(Some(&Event::Agents));
+        assert_eq!(working_elsewhere_cached(&w1), None);
     }
 
     fn worker(id: &str, name: &str, linked: bool) -> Unanswered {

@@ -512,6 +512,7 @@ impl Control {
         &mut self,
         id: &str,
         recent: bool,
+        remote: RemoteTeamCheck,
     ) -> Result<(history::Entry, String)> {
         let (pane, agent, panes) = self.controllable_from(id, recent)?;
         // One without a terminal is always Vendetta's, and never the Master.
@@ -631,9 +632,9 @@ impl Control {
                 })
                 .collect();
             if !needed_workers.is_empty() {
-                let remote = crate::worker::fleet::working_elsewhere(&needed_workers)
-                    .context("its team is working")?;
-                working.extend(remote);
+                let remote_working =
+                    remote_team_working(remote, &needed_workers).context("its team is working")?;
+                working.extend(remote_working);
                 ensure!(
                     !teams.tree_works(&conversation, &working),
                     "its team is working"
@@ -723,10 +724,11 @@ impl Control {
         &mut self,
         id: &str,
     ) -> vendetta_protocol::rpc::agents::IdleStatus {
-        let (eligible, reason, activity_key) = match self.idle_target(id, true) {
-            Ok((_, key)) => (true, "safely idle".to_owned(), key),
-            Err(error) => (false, error.to_string(), String::new()),
-        };
+        let (eligible, reason, activity_key) =
+            match self.idle_target(id, true, RemoteTeamCheck::Cached) {
+                Ok((_, key)) => (true, "safely idle".to_owned(), key),
+                Err(error) => (false, error.to_string(), String::new()),
+            };
         vendetta_protocol::rpc::agents::IdleStatus {
             id: id.to_owned(),
             eligible,
@@ -782,7 +784,9 @@ impl Control {
         if declared.is_some() != declared_stop {
             return Ok(rejected());
         }
-        let Ok((entry, key)) = self.idle_target(id, false) else {
+        // First pass checks local state and activity_key without a live fleet RPC;
+        // the second pass asks the fleet live once right before stopping.
+        let Ok((entry, key)) = self.idle_target(id, false, RemoteTeamCheck::Skip) else {
             return Ok(rejected());
         };
         if key != args.activity_key {
@@ -803,7 +807,7 @@ impl Control {
         if history::save_before_idle_stop(&entry).is_err() {
             return Ok(rejected());
         }
-        let Ok((current, key)) = self.idle_target(id, false) else {
+        let Ok((current, key)) = self.idle_target(id, false, RemoteTeamCheck::Live) else {
             return Ok(rejected());
         };
         if key != args.activity_key || current.agent_key() != entry.agent_key() {
@@ -1173,6 +1177,28 @@ impl AgentProcess {
     }
 }
 
+/// How `idle_target` checks team members on other computers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RemoteTeamCheck {
+    /// Read only the cached fleet listing already held by the worker (no live RPC).
+    Cached,
+    /// Ask the fleet live once right before closing.
+    Live,
+    /// Defer the remote check to the closing pass.
+    Skip,
+}
+
+fn remote_team_working(
+    mode: RemoteTeamCheck,
+    needed: &std::collections::HashSet<String>,
+) -> Option<std::collections::HashSet<String>> {
+    match mode {
+        RemoteTeamCheck::Skip => Some(std::collections::HashSet::new()),
+        RemoteTeamCheck::Cached => crate::worker::fleet::working_elsewhere_cached(needed),
+        RemoteTeamCheck::Live => crate::worker::fleet::working_elsewhere(needed),
+    }
+}
+
 /// Whether a local live team member counts as working for `idle_target`:
 /// running, needing approval, asking, or still starting.
 fn local_member_working(other: &Agent, start: &str) -> bool {
@@ -1280,6 +1306,14 @@ mod unread_tests {
             ])),
             None
         );
+        // Skip defers without asking; Cached and Live fail safe when no listing is held.
+        let needed = std::collections::HashSet::from(["w1".to_owned()]);
+        assert_eq!(
+            remote_team_working(RemoteTeamCheck::Skip, &needed),
+            Some(std::collections::HashSet::new())
+        );
+        assert_eq!(remote_team_working(RemoteTeamCheck::Cached, &needed), None);
+        assert_eq!(remote_team_working(RemoteTeamCheck::Live, &needed), None);
     }
 
     #[test]
