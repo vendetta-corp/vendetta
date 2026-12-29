@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -494,7 +494,7 @@ so is 1–9.
 | `messageActions`, `copyMessage` | The message's actions / copy it | ., C |
 | `findInChat` | Find in this chat | f |
 | `attachFile`, `pasteImage` | Attach a file / the clipboard's image or files | Ctrl+f, Ctrl+v |
-| `retryHistory` | Try again what failed: a new agent's start, a chat's history, or Chats' link | Ctrl+r |
+| `retryHistory` | Try again what failed: a new agent's start, reading a chat's messages, or Chats' link | Ctrl+r |
 | `selectPrevious`, `selectNext` | The previous / next message | Up and k, Down and j |
 | `scrollUp`, `scrollDown` | Scroll a page | PageUp, PageDown |
 | `halfPageUp`, `halfPageDown` | Scroll half a page | none |

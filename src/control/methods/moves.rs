@@ -79,6 +79,11 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
         "chat_stands is the coordinator's link's"
     );
     let ChatStands { agent } = serde_json::from_value(arguments)?;
+    // An agent missing from a list that is not whole yet would pass for one that ended.
+    crate::control::server::ensure_listed()?;
+    let kept = vendetta_agents::agents::kept::checked().map_err(anyhow::Error::msg)?;
+    let runs = history::recorded(&agent);
+    let kept = kept.contains(&agent) || runs.iter().any(|run| kept.contains(&run.process()));
     let files = vendetta_agents::agents::message_log::files_now(&agent)?;
     let last = last_run(&agent);
     let launch = last.map(|run| vendetta_agents::agents::launch::of_ended(&run));
@@ -88,13 +93,16 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
         modified: file.modified,
     });
     Ok(serde_json::to_value(ChatStood {
-        // Asked last: one that started meanwhile runs.
         files: files.collect(),
         launch: launch.transpose().unwrap_or_else(|error| {
             eprintln!("What a chat that moves was started with can't be told: {error:#}");
             None
         }),
-        runs: control.live_agent(&agent)?.is_some(),
+        kept,
+        declared: vendetta_agents::agents::bindings::is_declared(&agent, ""),
+        master: control.master_conversation(&agent)?,
+        // Asked last: one that started meanwhile runs.
+        runs: control.runs_now(&agent)?,
     })?)
 }
 
@@ -125,7 +133,7 @@ fn may_move(control: &mut Control, key: &str) -> Result<bool> {
         !vendetta_agents::agents::bindings::is_declared(key, ""),
         "declared: its project's vendetta.toml says where it runs"
     );
-    // The coordinator asks this again by the chat's last listing, which another computer's is told by.
+    // The coordinator asks this again of the chat's own computer, which alone knows it now.
     let kept = || vendetta_agents::agents::kept::checked().map_err(anyhow::Error::msg);
     let not_kept = || -> Result<bool> {
         ensure!(

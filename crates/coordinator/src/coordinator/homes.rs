@@ -222,6 +222,13 @@ impl Homes {
         moves.then(|| one.past.last().cloned())?
     }
 
+    /// The worker the conversation is leaving, while it moves.
+    fn leaves(&self, conversation: &str) -> Option<String> {
+        let one = self.of(conversation)?;
+        let moves = one.state == HomeState::Moving;
+        moves.then(|| one.past.last().cloned())?
+    }
+
     /// The worker the conversation lives at, which is `at` with no record; none while it moves.
     fn settled_at(&self, conversation: &str, at: &str) -> Option<String> {
         let saved = self.lock();
@@ -397,28 +404,50 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
         can(coordinator, id)?;
     }
     let mut leaves = Leaving::default();
-    // Asked before anybody hears of the move, and stops the chat; not of one under way, or back.
+    // Asked before anybody hears of the move, and stops the chat; not of one under way.
     if let Some(home) = coordinator.homes.settled_at(conversation, from)
         && home != asked.to
     {
-        let stood = stands_still(coordinator, &home, conversation)?;
+        let stood = stood(coordinator, &home, conversation)?;
+        may(
+            coordinator,
+            &home,
+            conversation,
+            stood.as_ref(),
+            asked.for_manager,
+        )?;
+        let name = coordinator.registry.name(&home).unwrap_or_default();
+        ensure!(
+            !stood.as_ref().is_some_and(|stood| stood.runs),
+            "chat_runs: Its agent runs on {name}: close it there first"
+        );
+        let mut marks = marks(coordinator, &home, conversation);
         let (now, launch) = match stood {
-            Some(stood) => (Some(stood.files), stood.launch),
+            Some(stood) => {
+                marks = marks.map(|marks| ChatMarks {
+                    kept: stood.kept,
+                    ..marks
+                });
+                (Some(stood.files), stood.launch)
+            }
             None => (None, None),
         };
-        ensure!(
-            !asked.for_manager || !kept(coordinator, &home, conversation),
-            "owner_only: The owner keeps this chat, so only they move it"
-        );
         let copy = coordinator.message_logs.whole_of(&home, conversation)?;
         whole_enough(copy.map(|copy| as_of(copy, now)), asked.knowing)?;
         let project = project_of(coordinator, &home, conversation, asked.project.as_deref())?;
         (coordinator.projects).can_start_at(&project, &asked.to)?;
         leaves = Leaving {
             project,
-            marks: marks(coordinator, &home, conversation),
+            marks,
             launch,
         };
+    } else if asked.for_manager
+        && coordinator.homes.source(conversation, &asked.to).is_none()
+        && let Some(home) = coordinator.homes.leaves(conversation)
+    {
+        // It ends a move that may be the owner's.
+        let stood = stood(coordinator, &home, conversation)?;
+        may(coordinator, &home, conversation, stood.as_ref(), true)?;
     }
     let home = (coordinator.homes).begin(conversation, from, &asked.to, asked.term, leaves)?;
     // Nothing fires while it moves; given up, it does where it was.
@@ -429,14 +458,10 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
 /// How long a computer may take to say how a chat of its stands.
 const STANDS: Duration = Duration::from_secs(10);
 
-/// Refuses a chat whose agent runs at a computer that is linked: it would go on writing there until
-/// it heard of the move, and what it says meanwhile is not in the copy. Answers what that
-/// computer has of it now; nothing of one that is not linked, which goes by its copy.
-fn stands_still(
-    coordinator: &Coordinator,
-    home: &str,
-    conversation: &str,
-) -> Result<Option<ChatStood>> {
+/// How the chat stands at its computer now, by that one's own word: an agent that runs would go on
+/// writing there until it heard of the move, and what it says meanwhile is not in the copy. Nothing of
+/// one that is not linked, which goes by its copy.
+fn stood(coordinator: &Coordinator, home: &str, conversation: &str) -> Result<Option<ChatStood>> {
     if coordinator.router.linked(home).is_none() {
         return Ok(None);
     }
@@ -457,11 +482,7 @@ fn stands_still(
             false => error,
         },
     )?;
-    let stood: ChatStood = serde_json::from_value(stood)?;
-    if stood.runs {
-        bail!("chat_runs: Its agent runs on {name}: close it there first");
-    }
-    Ok(Some(stood))
+    Ok(Some(serde_json::from_value(stood)?))
 }
 
 /// `copy`, in which each file that is not as its computer has it `now` is one still to come: a last
@@ -500,9 +521,47 @@ fn marks(coordinator: &Coordinator, home: &str, conversation: &str) -> Option<Ch
     })
 }
 
-/// Whether the owner kept the chat, as its computer listed it last.
-fn kept(coordinator: &Coordinator, home: &str, conversation: &str) -> bool {
-    listed(coordinator, home, conversation, "kept") == Some(Value::Bool(true))
+/// Refuses a chat that stays where it is, whoever asks, or, `for_manager`, that only its owner moves.
+/// A list says none of this for sure: a chat may be missing from it.
+fn may(
+    coordinator: &Coordinator,
+    home: &str,
+    conversation: &str,
+    stood: Option<&ChatStood>,
+    for_manager: bool,
+) -> Result<()> {
+    let name = coordinator.registry.name(home).unwrap_or_default();
+    let (master, declared) = match stood {
+        Some(stood) => (stood.master, stood.declared),
+        None => {
+            ensure!(
+                !for_manager,
+                "worker_unreachable: Only {name} can tell whether the owner keeps this chat, and it \
+                 can't be reached: the owner can move it"
+            );
+            let known = |field: &str| listed(coordinator, home, conversation, field);
+            let runs_master = super::joined::master(coordinator).as_deref() == Some(home);
+            ensure!(
+                !runs_master || known("conversation_key").is_some(),
+                "worker_unreachable: Only {name} can tell whether this chat is the Master's, and it \
+                 can't be reached"
+            );
+            (
+                known("master") == Some(Value::Bool(true)),
+                known("declared").is_some_and(|declared| !declared.is_null()),
+            )
+        }
+    };
+    ensure!(!master, "The Master is never moved");
+    ensure!(
+        !declared,
+        "declared: its project's vendetta.toml says where it runs"
+    );
+    ensure!(
+        !for_manager || !stood.is_some_and(|stood| stood.kept),
+        "owner_only: The owner keeps this chat, so only they move it"
+    );
+    Ok(())
 }
 
 /// The `field` of the chat as its computer listed it last, running or past.

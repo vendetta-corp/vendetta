@@ -316,13 +316,13 @@ fn a_chat_that_names_no_worker_waits_until_every_worker_answered() {
     // Opened, it says so too, once.
     {
         let mut h = harness.lock();
-        h.wants_history = true;
-        h.opened_histories = vec![router.state.topics[0].destination.clone().unwrap()];
+        h.opens_missed = true;
+        h.opened_unnamed = vec![router.state.topics[0].destination.clone().unwrap()];
     }
     router.tick().unwrap();
     router.tick().unwrap();
     assert_eq!(times(&harness, missing), said + 4);
-    harness.lock().wants_history = false;
+    harness.lock().opens_missed = false;
     // Back, B has none of it either.
     harness.lock().workers =
         Some(json!({"workers": [{"id": B, "name": "beta", "state": "linked"}]}));
@@ -355,8 +355,8 @@ fn an_opened_chat_that_is_over_does_not_say_its_computer_is_looked_for() {
     let (_directory, harness, mut router) = held_chat(&[("beta", B, "linked")]);
     {
         let mut h = harness.lock();
-        h.wants_history = true;
-        h.opened_histories = vec![router.state.topics[0].destination.clone().unwrap()];
+        h.opens_missed = true;
+        h.opened_unnamed = vec![router.state.topics[0].destination.clone().unwrap()];
     }
     router.tick().unwrap();
     router.tick().unwrap();

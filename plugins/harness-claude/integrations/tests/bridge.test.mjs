@@ -352,9 +352,51 @@ test('documented rejection can restore startup window but not override interveni
   assert.equal(readiness.rejected(pending, true), false);
 });
 
+// `$.process` with a helper behind `open`: it says hello once it has the first line, then answers
+// each event under its number. `over` settles as it exits.
+function helperProcess({ hello = {}, heard = async () => ({ v: 1, ok: true }), over = () => new Promise(() => {}), closed = () => {}, opened = () => {} } = {}) {
+  const children = new Map();
+  let count = 0;
+  const say = (child, value) => { child.said.push({ stream: 'stdout', text: typeof value === 'string' ? value : JSON.stringify(value) + '\n' }); child.wake.resolve(); };
+  return {
+    open: async request => {
+      const token = `child-${++count}`;
+      const child = { said: [], wake: deferred(), greeted: false };
+      children.set(token, child);
+      child.request = request;
+      return { token };
+    },
+    send: async ({ token, text }) => {
+      const child = children.get(token);
+      if (!child) throw new Error('No such child');
+      for (const line of text.split('\n').filter(Boolean)) {
+        const { n, event, ...body } = JSON.parse(line);
+        if (!child.greeted) {
+          child.greeted = true;
+          opened(child.request, body);
+          say(child, { v: 1, control_socket: '/private/control', identity: { provider: 'claude', pid: 123, process_start: '456', session_id: 'session' }, ...hello });
+          void Promise.resolve(over()).then(() => { child.said.push({ exit: { code: 0, signal: null } }); child.wake.resolve(); });
+          continue;
+        }
+        void heard(event, body, value => say(child, value)).then(reply => { if (n !== undefined && reply) say(child, { ...reply, re: n }); },
+          () => say(child, { v: 1, ok: false, failed: true, re: n }));
+      }
+    },
+    read: async ({ token }) => {
+      const child = children.get(token);
+      if (!child) throw new Error('No such child');
+      while (!child.said.length) { child.wake = deferred(); await child.wake.promise; }
+      const piece = child.said.shift();
+      if (piece.exit) children.delete(token);
+      return piece;
+    },
+    close: async ({ token }) => { if (!children.delete(token)) throw new Error('No such child'); closed(); },
+  };
+}
+
 // Exercise the registered lifecycle hooks and the real poll/dispatch path.
-// Only the declared host API is simulated; bridge state is observed over /state.
-async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {}, decisionHeld = null, interactive = true } = {}) {
+// Only the declared host API is simulated; bridge state is observed as the helper is told it.
+async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {}, decisionHeld = null, interactive = true, pipe = true } = {}) {
   const hooks = [];
   const timers = new Map();
   const pauses = [];
@@ -373,7 +415,29 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
   let queued = null;
   let held = null;
   let helperEnd = deferred();
-  const answerPoll = reply => { const { resolve } = held; held = null; resolve({ ok: true, text: JSON.stringify({ v: 1, ...reply }) }); };
+  const helped = [];
+  const posted = [];
+  let helpersClosed = 0;
+  const answerPoll = reply => { const { resolve } = held; held = null; resolve({ v: 1, ...reply }); };
+  // What the helper does with an event, however it came.
+  const control = async (event, body) => {
+    if (event === 'state') {
+      states.push(body);
+      ready.resolve();
+      for (const waiter of waiters) if (waiter.matches(body)) waiter.resolve(body);
+    } else if (event === 'poll') {
+      // Held until there is a command, as the helper does.
+      polls.push(body);
+      const polled = deferred();
+      held = polled;
+      if (queued) { answerPoll({ command: queued }); queued = null; }
+      return polled.promise;
+    } else if (event === 'settle') { settles.push(body); settled.resolve(body); }
+    else if (event === 'delivery') deliveries.push(body);
+    else if (event === 'row') rows.push(body);
+    else if (event === 'decision') { decisions.push(body); await decisionHeld; }
+    return { v: 1, ok: true };
+  };
   register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
   const $ = {
     session: { id: () => sessionId(), cwd: async () => '/project' },
@@ -382,31 +446,13 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
       every: (ms, fn) => { timers.set(ms, fn); return { cancel: () => timers.delete(ms) }; },
       after: (ms, fn) => { const pause = { ms, fn, live: true }; pauses.push(pause); return { cancel: () => { pause.live = false; } }; },
     },
-    process: { spawn: async function* () {
-      yield { stream: 'stdout', text: JSON.stringify({ v: 1, control_socket: '/private/control', identity: { provider: 'claude', pid: 123, process_start: '456', session_id: 'session' } }) + '\n' };
-      await Promise.race([stopped.promise, helperEnd.promise]);
-      helperEnd = deferred();
-      return { code: 0, signal: null };
-    } },
+    process: helperProcess({
+      hello: { pipe }, heard: async (event, body) => { helped.push(event); return control(event, body); },
+      over: () => Promise.race([stopped.promise, helperEnd.promise]).then(() => { helperEnd = deferred(); }), closed: () => { helpersClosed++; },
+    }),
     http: { fetch: async (url, init) => {
-      const body = JSON.parse(init.body);
-      let response = { v: 1, ok: true };
-      if (url.endsWith('/state')) {
-        states.push(body);
-        ready.resolve();
-        for (const waiter of waiters) if (waiter.matches(body)) waiter.resolve(body);
-      } else if (url.endsWith('/poll')) {
-        // Held until there is a command, as the helper does.
-        polls.push(body);
-        const polled = deferred();
-        held = polled;
-        if (queued) { answerPoll({ command: queued }); queued = null; }
-        return polled.promise;
-      } else if (url.endsWith('/settle')) { settles.push(body); settled.resolve(body); }
-      else if (url.endsWith('/delivery')) deliveries.push(body);
-      else if (url.endsWith('/row')) rows.push(body);
-      else if (url.endsWith('/decision')) { decisions.push(body); await decisionHeld; }
-      return { ok: true, text: JSON.stringify(response) };
+      posted.push(url);
+      return { ok: true, text: JSON.stringify(await control(url.slice(url.lastIndexOf('/') + 1), JSON.parse(init.body))) };
     } },
     prompt: { submit: async ({ text }) => ({ text }) },
     env: { get: async name => variables[name] },
@@ -429,7 +475,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
     async () => { await starting(invoke); return { cwd: '/project' }; });
   if (wait) await ready.promise;
   return {
-    $, hooks, invoke, states, settled, settles, deliveries, polls, rows, decisions, store, pauses, clockNow, timers, ready,
+    $, hooks, invoke, helped, posted, get helpersClosed() { return helpersClosed; }, states, settled, settles, deliveries, polls, rows, decisions, store, pauses, clockNow, timers, ready,
     // The helper ends the poll it held; the Mod's next request takes the command.
     poll(command) { queued = command; if (held) answerPoll({ command: null, again: true }); else timers.get(500)(); },
     // The helper answers the held poll without a command.
@@ -492,12 +538,12 @@ test('root API-error completion restores idle and permits the next remote prompt
   } finally { await harness.close(); }
 });
 
-test('a session no one sits at asks for its poll to end with the turn; one in a terminal does not', { timeout: 2000 }, async () => {
-  for (const interactive of [true, false]) {
-    const harness = await nativeHookHarness({ interactive });
+test('a session no one sits at asks for its request for commands to end with the turn; one in a terminal, or on the pipe, does not', { timeout: 2000 }, async () => {
+  for (const [interactive, pipe] of [[true, false], [false, false], [false, true]]) {
+    const harness = await nativeHookHarness({ interactive, pipe });
     try {
       while (!harness.polls.length) await new Promise(setImmediate);
-      assert.equal(harness.polls[0].turn, !interactive);
+      assert.equal(harness.polls[0].turn, !interactive && !pipe);
     } finally { await harness.close(); }
   }
 });
@@ -2048,9 +2094,7 @@ test('a session Claude started with --name keeps it', { timeout: 2000 }, async (
   const { bridge, $ } = fixture();
   let turns = 0;
   const renames = [];
-  $.process = { spawn: async function* () {
-    yield { stream: 'stdout', text: JSON.stringify({ v: 1, control_socket: '/private/control', named: true, identity: { provider: 'claude', pid: 123, process_start: '456', session_id: 'session' } }) + '\n' };
-  } };
+  $.process = helperProcess({ hello: { named: true } });
   bridge.spawn($);
   await settle();
   assert.equal(bridge.named, 'session');
@@ -4640,7 +4684,7 @@ async function idleHarness() {
   delete counts.timers;
   for (const [noun, methods] of Object.entries($)) for (const [method, fn] of Object.entries(methods)) {
     methods[method] = (...args) => {
-      const name = noun === 'http' ? `post ${args[0].split('/').at(-1)}` : `${noun}.${method}`;
+      const name = method === 'send' ? `tell ${JSON.parse(args[0].text).event}` : `${noun}.${method}`;
       counts[name] = (counts[name] ?? 0) + 1;
       return fn(...args);
     };
@@ -4648,13 +4692,15 @@ async function idleHarness() {
   return { harness, beat, counts };
 }
 
-test('an idle session costs next to nothing: one post and few native calls a minute', { timeout: 4000 }, async () => {
+test('an idle session costs next to nothing: one event and few native calls a minute', { timeout: 4000 }, async () => {
   const { harness, beat, counts } = await idleHarness();
   try {
     await beat(120, true);
-    const posts = Object.entries(counts).filter(([name]) => name.startsWith('post '));
-    // Each makes Claude read the file of every session in its folder: only the polls the helper holds.
-    assert.deepEqual(posts, [['post poll', 1]]);
+    const told = Object.entries(counts).filter(([name]) => name.startsWith('tell '));
+    // Each wakes Claude and the helper: only the polls the helper holds. No request, for which
+    // Claude would read a file of every open session.
+    assert.deepEqual(told, [['tell poll', 1]]);
+    assert.equal(counts['http.fetch'], undefined);
     // Each fired wakes Claude: a heartbeat each 30 s, looked after each 75 s.
     const { timers, ...native } = counts;
     assert.ok(timers <= 3, `${timers} timers in an idle minute`);
@@ -4771,18 +4817,18 @@ test('an idle session takes a command at once, and tells its permission mode as 
     await redraw();
     await redraw();
     assert.equal(harness.states.at(-1).permission_mode, 'plan');
-    assert.equal(counts['post state'], 1);
+    assert.equal(counts['tell state'], 1);
     // The band not drawn, as under another view: Claude says so as well.
     harness.store.set('mode', { value: 'default', version: 3 });
     await harness.invoke('state.set', { value: 'default' }, async () => ({ isSet: true }), { plugin: 'engine', key: 'mode' });
     await settle();
     assert.equal(harness.states.at(-1).permission_mode, 'default');
-    assert.equal(counts['post state'], 2);
+    assert.equal(counts['tell state'], 2);
     // Told of by nothing, it is read by the next quiet heartbeat.
     harness.store.set('mode', { value: 'plan', version: 4 });
     await beat(60);
     assert.equal(harness.states.at(-1).permission_mode, 'plan');
-    assert.equal(counts['post state'], 3);
+    assert.equal(counts['tell state'], 3);
     // No heartbeat between the command and its settlement, nor to the poll after it.
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'next', require_idle: true });
     await settle();
@@ -4795,11 +4841,11 @@ test('an idle session takes a command at once, and tells its permission mode as 
 test('a state the helper did not get, or no longer has, is sent again; one with no poll held at every heartbeat', { timeout: 4000 }, async () => {
   const { harness, beat, counts } = await idleHarness();
   try {
-    const { fetch } = harness.$.http;
+    const { send } = harness.$.process;
     let lost = 1;
-    harness.$.http.fetch = async (url, init) => {
-      if (url.endsWith('/state') && lost-- > 0) throw new Error('lost');
-      return fetch(url, init);
+    harness.$.process.send = async input => {
+      if (JSON.parse(input.text).event === 'state' && lost-- > 0) throw new Error('lost');
+      return send(input);
     };
     harness.store.set('mode', { value: 'plan', version: 2 });
     await harness.invoke('state.set', { value: 'plan' }, async () => ({ isSet: true }), { plugin: 'engine', key: 'mode' });
@@ -4822,10 +4868,10 @@ test('a state the helper did not get, or no longer has, is sent again; one with 
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'next', require_idle: true });
     await settle();
     states = harness.states.length;
-    counts['post poll'] = 0;
+    counts['tell poll'] = 0;
     await beat(4);
     assert.equal(harness.states.length, states + 4);
-    assert.equal(counts['post poll'], 0);
+    assert.equal(counts['tell poll'], 0);
     submitted.resolve({ text: 'next' });
     await settle();
     assert.ok(harness.polled);
@@ -5275,12 +5321,72 @@ test('a post Claude refuses until its organization policy loads tells the helper
 test('the helper starts from /, so a session whose folder was deleted still gets one', { timeout: 2000 }, async () => {
   const { bridge, $ } = fixture();
   const started = [];
-  $.process = { spawn: async function* (request) { started.push(request); } };
+  $.process = helperProcess({ opened: (request, bootstrap) => started.push({ ...request, bootstrap }) });
   bridge.spawn($);
   await settle();
   assert.equal(started.length, 1);
   assert.equal(started[0].cwd, '/');
-  assert.equal(JSON.parse(started[0].input).cwd, '/project');
+  assert.equal(started[0].bootstrap.cwd, '/project');
+});
+
+test('the helper is told everything on its pipe, and one of the release before with requests', { timeout: 4000 }, async () => {
+  for (const pipe of [true, false]) {
+    const harness = await nativeHookHarness({ pipe });
+    try {
+      await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+      await harness.invoke('turn.complete', { turnId: 'turn', reason: 'completed', isAborted: false }, async () => ({ text: '' }));
+      await harness.stateWhere(state => state.state === 'idle');
+      harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'hello' });
+      assert.equal((await harness.settled.promise).status, 'accepted');
+      for (const event of ['state', 'poll', 'settle']) {
+        assert.equal(harness.helped.includes(event), pipe, event);
+        assert.equal(harness.posted.includes(`http://localhost/${event}`), !pipe, event);
+      }
+    } finally { await harness.close(); }
+    assert.equal(harness.helpersClosed, 1);
+  }
+});
+
+test('answers on the pipe are taken by number, in pieces and out of turn; a failure, a silence, and an end each fail what waits', { timeout: 4000 }, async () => {
+  const { bridge, $ } = fixture();
+  $.http.fetch = async () => assert.fail('nothing is posted');
+  const said = [];
+  const over = deferred();
+  $.process = helperProcess({ hello: { pipe: true }, over: () => over.promise,
+    heard: async (event, body, say) => { said.push({ event, body, say }); return null; } });
+  bridge.publish = async () => {};
+  bridge.poll = async () => {};
+  bridge.spawn($);
+  await settle();
+  const asks = ['row', 'delivery', 'settle', 'poll', 'commands'].map(event => bridge.post($, bridge.socket, event, { v: 1, of: event }));
+  const [row, delivery, settleAsk, poll, commands] = asks;
+  await settle();
+  assert.deepEqual(said.map(({ event }) => event), ['row', 'delivery', 'settle', 'poll', 'commands']);
+  assert.deepEqual(said[0].body, { v: 1, of: 'row' });
+  const { say } = said[0];
+  say('{"v":1,"re":2,"ok":true}\n{"v":1,"news":"of a later release"}\n{"v":1,"re"');
+  say(':1,"ok":true,"which":"row"}\n{"v":1,"re":3,"ok":false,"failed":true}\n');
+  assert.deepEqual(await delivery, { v: 1, ok: true });
+  assert.deepEqual(await row, { v: 1, ok: true, which: 'row' });
+  await assert.rejects(settleAsk);
+  // One never answered is given up, a poll later than the rest; not at the first look, just after it was asked.
+  bridge.overdue(30000);
+  assert.equal(bridge.child.waiting.size, 2);
+  bridge.overdue(30000);
+  await assert.rejects(commands);
+  assert.equal(bridge.child.waiting.size, 1);
+  // The helper holds an idle session's poll for 60 s.
+  bridge.overdue(30000);
+  assert.equal(bridge.child.waiting.size, 1);
+  over.resolve();
+  await assert.rejects(poll);
+  assert.equal(bridge.child, null);
+  assert.equal(bridge.socket, null);
+  // More than a line takes is refused before it is sent.
+  const count = said.length;
+  bridge.child = { pipe: true, socket: '/s', asked: 0, waiting: new Map() };
+  await assert.rejects(bridge.post($, '/s', 'state', { pad: 'x'.repeat(262144) }));
+  assert.equal(said.length, count);
 });
 
 test('a prompt that comes again under its id is only told how it stands', { timeout: 4000 }, async () => {

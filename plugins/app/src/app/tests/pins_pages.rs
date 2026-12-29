@@ -420,22 +420,9 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
         origin: None,
         files: Vec::new(),
     };
-    app.show_history(&destination, std::slice::from_ref(&entry))
-        .unwrap();
-    let shown = |hub: &Hub| -> Vec<Value> {
-        hub.lock().messages[&Some(chat.clone())]
-            .iter()
-            .map(|message| serde_json::to_value(message).unwrap())
-            .collect()
-    };
-    assert_eq!(shown(&hub).len(), 1, "the chat already shows it");
-    // A device that never saw it gets the history copy with its page.
-    let (_other, fresh, mut app) = self::hub();
-    let destination = topic(&mut app);
-    let chat = destination.thread.clone().unwrap();
-    app.show_history(&destination, &[entry]).unwrap();
-    let messages: Vec<Value> = fresh.lock().messages[&Some(chat)]
-        .iter()
+    // Its row shows the page it came from.
+    let messages = app.drawn(&destination, &[entry]).unwrap();
+    let messages: Vec<Value> = (messages.iter())
         .map(|message| serde_json::to_value(message).unwrap())
         .collect();
     assert_eq!(messages.len(), 1);

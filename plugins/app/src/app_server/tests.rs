@@ -101,7 +101,6 @@ fn fixture_at(
         idle: IDLE,
         settle_after_ms: None,
         watch_worker: false,
-        chats_from_log: true,
         coordinator: false,
     };
     let options = with(options);

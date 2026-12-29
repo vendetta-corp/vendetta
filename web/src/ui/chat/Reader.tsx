@@ -1,9 +1,7 @@
-// Message reader dialog, history error state, interrupted mark, and day labels.
-import { RefreshCw, Share, Square } from "lucide-react";
-import type { Message } from "../../kit/models";
-import type * as Wire from "../../kit/wire";
-import { store } from "../../model/store";
-import { Button, Dialog, Empty, Spinner, cx } from "../common";
+// Message reader dialog, what a chat lacks, interrupted mark, and day labels.
+import { Share, Square } from "lucide-react";
+import type { Message, Topic } from "../../kit/models";
+import { Dialog, Empty, Spinner, cx } from "../common";
 import { Markdown, StyledText } from "../Markdown";
 import { canShare, shareText } from "../share";
 
@@ -47,32 +45,30 @@ export function Reader({ message, onClose }: { message: Message; onClose: () => 
   );
 }
 
-/** Why a chat with nothing more to load lacks messages. */
-export const LACKS: Partial<Record<Wire.TopicHistory, string>> = {
-  missing: "History not found",
-  unconnected: "Not connected to its agent",
-};
+/** Why a chat lacks messages from before the server started; undefined while that is being found out. */
+export function lacks(topic: Topic): string | undefined {
+  switch (topic.lacks) {
+    case "unsaved":
+      return "This chat's history isn't saved yet";
+    case "away":
+      return `This chat's history can't be known while ${topic.worker?.name ?? "its computer"} is away`;
+    case "missing":
+      return "History not found";
+    case "unreadable":
+      return "This chat's history can't be read";
+    case "unconnected":
+      return "Not connected to its agent";
+  }
+}
 
-/** A chat whose history could not be read: says so with Retry, or that it is being read, or why it has none; `below` its messages, in place of the empty chat without. */
-export function HistoryUnread({ topic, state, below }: { topic: string; state: Wire.TopicHistory; below: boolean }) {
+/** What a chat says while the message log has nothing of it; `below` its messages, in place of the empty chat without. */
+export function HistoryLacks({ topic, below }: { topic: Topic; below: boolean }) {
   // What it has is no lack: only an empty chat says its history is gone.
-  if (state === "missing" && below) return null;
+  if (topic.lacks === "missing" && below) return null;
+  const why = lacks(topic);
   return (
     <div className={cx("chat__history", below && "is-below")} data-testid="chat-history">
-      {state === "retrying" ? (
-        <Empty icon={<Spinner size={22} label="Loading history" />} title="Loading history" />
-      ) : LACKS[state] ? (
-        <Empty title={LACKS[state]} />
-      ) : (
-        <Empty
-          title="Couldn't load this chat's history"
-          action={
-            <Button size="sm" icon={<RefreshCw size={14} />} onClick={() => store.retryHistory(topic)}>
-              Retry
-            </Button>
-          }
-        />
-      )}
+      {why ? <Empty title={why} /> : <Empty icon={<Spinner size={22} label="Loading history" />} title="Loading history" />}
     </div>
   );
 }

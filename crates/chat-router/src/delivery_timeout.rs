@@ -8,8 +8,7 @@ const REPLY_HELD: Duration = Duration::from_secs(15 * 60);
 impl Router {
     /// What an earlier process was showing when it ended, where the chats live
     /// in memory (`Capabilities::shows_from_memory`): nothing of it is left to
-    /// repeat, and a reply is in the history, which the chat reads again even if
-    /// its messages outlived the router. It settles at the first look, so the
+    /// repeat, and a reply is in the message log. It settles at the first look, so the
     /// chat isn't held until the timeout.
     pub(crate) fn settle_earlier_deliveries(&mut self) -> Result<()> {
         if std::mem::replace(&mut self.earlier_settled, true)
@@ -19,7 +18,6 @@ impl Router {
         }
         self.active()?;
         let mut changed = false;
-        let mut lacking = Vec::new();
         for topic in &mut self.state.topics {
             let Some(Pending::Reply { message_id, .. }) = &topic.pending else {
                 continue;
@@ -31,16 +29,12 @@ impl Router {
                 .context("An earlier reply lacks its durable chunk checkpoint")?;
             progress.chunks = progress.total_chunks;
             topic.pending = None;
-            lacking.extend(topic.destination.clone());
             self.state.idle_observations.remove(&topic.conversation_key);
             changed = true;
         }
         if changed {
             // No reconciliation or transport call may precede this checkpoint.
             self.save()?;
-        }
-        for destination in &lacking {
-            self.transport.unrecorded().history_lacking(destination);
         }
         Ok(())
     }

@@ -14,7 +14,7 @@
 use crate::live_log::{self, Composed, Memory, Source};
 use crate::models::Message;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use vendetta_app_wire::{
     ChatInLog, LogArgs, LogChanges, LogChat, LogChats, LogComputers, LogPage, LogPlace, LogRow,
     shared_by,
@@ -1340,6 +1340,85 @@ impl LogBook {
         let mut rows: Vec<_> = rows.into_iter().flat_map(BTreeMap::values).collect();
         rows.sort_by_key(|row| (row.n.is_none(), row.n, row.key));
         rows
+    }
+
+    /// Whether any chat of a computer has the row of what an app sent as `request`.
+    pub(crate) fn has_sent(&self, worker: &str, request: &str) -> bool {
+        let held = self.computers.get(worker).map(|it| &it.held);
+        let mut rows = held.into_iter().flat_map(|held| held.values());
+        rows.any(|held| {
+            let mut rows = held.shown().values();
+            rows.any(|row| row.request.as_deref() == Some(request))
+        })
+    }
+
+    /// Another one each time the rows of any chat change.
+    pub(crate) fn stamp(&self) -> u64 {
+        let held = self.computers.values().flat_map(|it| it.held.values());
+        held.map(|held| held.stamp).max().unwrap_or(0)
+    }
+
+    /// Of `messages`, by their ids, the chat other than `log` of its computer that has the row, where
+    /// `log` has not. One pass over the rows: there are thousands, and it is asked at each change.
+    pub(crate) fn elsewhere(
+        &self,
+        log: &ChatInLog,
+        messages: &[&Message],
+    ) -> HashMap<String, String> {
+        let mut left = HashMap::new();
+        let Some(held) = self.computers.get(&log.worker).map(|it| &it.held) else {
+            return left;
+        };
+        let mut sent: HashMap<&str, Vec<&Message>> = HashMap::new();
+        let mut said: HashMap<&str, Vec<&Message>> = HashMap::new();
+        for message in messages {
+            if let Some(request) = &message.client_id {
+                sent.entry(request).or_default().push(message);
+            }
+            for source in &message.sources {
+                said.entry(source).or_default().push(message);
+            }
+        }
+        fn of<'a, 'm>(
+            by: &'a HashMap<&str, Vec<&'m Message>>,
+            name: Option<&String>,
+        ) -> &'a [&'m Message] {
+            name.and_then(|name| by.get(name.as_str()))
+                .map_or(&[], Vec::as_slice)
+        }
+        let own = held.get(&log.chat);
+        let own_rows = || own.into_iter().flat_map(|own| own.shown().values());
+        let here: HashSet<&str> = own_rows()
+            .flat_map(|row| {
+                let sent = of(&sent, row.request.as_ref());
+                sent.iter().chain(of(&said, row.source.as_ref()))
+            })
+            .map(|message| message.id.as_str())
+            .collect();
+        // A reply names only its record, which the copy of a conversation has too: against a copy,
+        // which has others of its records as well, the chat its server said it is of stands. It does
+        // not against a conversation begun by a `/clear` the server had not seen yet.
+        let sources: HashSet<&str> = own_rows().filter_map(|it| it.source.as_deref()).collect();
+        let is_read = own.is_some_and(|own| own.at.is_some());
+        for (chat, other) in held.iter().filter(|(chat, _)| **chat != log.chat) {
+            let rows = || other.shown().values();
+            let copies = std::cell::LazyCell::new(|| {
+                !is_read || {
+                    let mut others = rows().filter_map(|it| it.source.as_deref());
+                    others.any(|source| sources.contains(source))
+                }
+            });
+            for row in rows() {
+                let said = of(&said, row.source.as_ref()).iter();
+                let said = said.filter(|message| message.log_chat.is_none() || !*copies);
+                for message in of(&sent, row.request.as_ref()).iter().chain(said) {
+                    if !here.contains(message.id.as_str()) && !left.contains_key(&message.id) {
+                        left.insert(message.id.clone(), chat.clone());
+                    }
+                }
+            }
+        }
+        left
     }
 
     /// Draws an app's chat `topic`, which the log has as `log`: its rows, and of its `live` messages

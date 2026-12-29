@@ -758,6 +758,10 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         inbox::saves(provider),
         "unsupported: no message to a {provider} agent is saved"
     );
+    // One of a move given up may wait here still, where nothing was heard of that.
+    take_back_moved(|message| {
+        message.conversation_key() == conversation && message.request != request
+    })?;
     let origin = vendetta_protocol::prompt_lines::Own::Moved.origin();
     let kept = Kept {
         origin,
@@ -891,14 +895,18 @@ fn stage(there: &str, file: &str, beat: &dyn Fn()) -> Result<String> {
 
 /// Takes back what [`save_moved`] saved for a chat that did not come after all.
 pub(crate) fn forget_moved() -> Result<()> {
+    let settled = |home: vendetta_protocol::rpc::homes::ChatHome| {
+        home.state == vendetta_protocol::rpc::homes::HomeState::Settled
+    };
+    take_back_moved(|message| homes::elsewhere(&message.conversation_key()).is_some_and(settled))
+}
+
+fn take_back_moved(which: impl Fn(&Message) -> bool) -> Result<()> {
     let origin = vendetta_protocol::prompt_lines::Own::Moved.origin();
     for message in inbox::unsettled()? {
-        let settled = |home: vendetta_protocol::rpc::homes::ChatHome| {
-            home.state == vendetta_protocol::rpc::homes::HomeState::Settled
-        };
         if message.kept.origin == origin
             && message.state == inbox::State::Waiting
-            && homes::elsewhere(&message.conversation_key()).is_some_and(settled)
+            && which(&message)
         {
             message.settle(inbox::State::Cancelled, None)?;
         }

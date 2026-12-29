@@ -222,6 +222,12 @@ request!(ChatStands = "chat_stands" => ChatStood);
 pub struct ChatStood {
     /// Whether its agent runs.
     pub runs: bool,
+    /// Whether the owner keeps it: only they move it then.
+    pub kept: bool,
+    /// Whether a project's file says where it runs.
+    pub declared: bool,
+    /// Whether it is the Master's.
+    pub master: bool,
     /// Its own files with something in them, without those it shares with its project's others.
     pub files: Vec<ChatFile>,
     /// What it is started with when it goes on.

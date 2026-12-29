@@ -83,8 +83,6 @@ export interface SessionOptions {
   credentials: Credentials;
   pingInterval?: number;
   resume: () => { epoch: string; seq: number };
-  /** Content keys of the messages held: a snapshot leaves out history the client has. */
-  known?: () => string[];
   /** Whether this connection wants live edits; absent means true. */
   liveDiffs?: () => boolean;
   onFrame: (frame: Record<string, unknown>, text?: string) => void;
@@ -323,15 +321,8 @@ export class Session {
       this.lastFrame = Date.now();
       const hello = this.link.token() !== undefined;
       const point = hello && !this.link.fresh() ? this.options.resume() : { epoch: "", seq: 0 };
-      let known: string[] = [];
-      try {
-        if (hello) known = this.options.known?.() ?? [];
-      } catch (error) {
-        // A state that cannot say what it holds asks for everything.
-        console.error("Vendetta: the messages held could not be listed", error);
-      }
       this.link.setLiveDiffs(this.options.liveDiffs?.() ?? true);
-      socket.send(this.link.opened(point.epoch, point.seq, JSON.stringify(known), true));
+      socket.send(this.link.opened(point.epoch, point.seq, true));
       const interval = this.options.pingInterval === undefined ? TIMES.pingIntervalMs : this.options.pingInterval * 1000;
       clearInterval(this.pinger);
       // Each ping gets a pong; a silent link is closed so it reconnects quickly.

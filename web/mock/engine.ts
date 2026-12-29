@@ -159,18 +159,16 @@ function windowed(): { sent: J[]; older: string[] } {
   return { sent, older: [...counts].filter(([k, n]) => n > size || unsent(k)).map(([k]) => k) };
 }
 
-/** The full state, without transcript history the client already holds in the
- *  same conversation (its `fleet_key`, else its id) by content key. */
-export function snapshot(known: Set<string> = new Set()): J {
+/** The full state. */
+export function snapshot(): J {
   const { sent, older } = windowed();
-  const conversation = (m: J) => (m.topic === undefined || m.topic === null ? "" : (topics[m.topic]?.fleet_key ?? m.topic));
   return {
     type: "snapshot",
     epoch,
     seq,
     groups: groups.map(withProjectId),
     topics: Object.values(topics).map(wireTopic),
-    messages: sent.filter((m) => !(m.history && m.same?.length && m.same.every((key: string) => known.has(`${conversation(m)}/${key}`)))),
+    messages: sent,
     ...(older.length ? { older } : {}),
     waiting: [...messages.filter((m) => m.from === "owner" && m.receipt === "waiting"), ...followed].map(({ topic, id, receipt, cancellable }) => ({ topic, id, receipt, cancellable })),
     lines: chatLines(),

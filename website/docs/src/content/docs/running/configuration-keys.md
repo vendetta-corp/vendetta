@@ -1,7 +1,7 @@
 ---
 title: "Configuration keys"
 description: "Every key each config file takes, with its default."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -115,7 +115,6 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[[plugins.NAME.commands]] description` | string |  |  | Its one-line description in `vendetta --help`. |
 | `[[plugins.NAME.commands]] name` | string |  |  | The command, `vendetta NAME`. |
 | `[plugins.app]` | table |  | some | The iPhone and web apps' endpoint: your agents and their chats, pages, and calls on your devices. |
-| `[plugins.app] chats_from_log` | boolean | `true` |  | The apps draw a chat the message log keeps from that log. Off, they draw every chat from the messages they are sent, as they do one no log is kept of. |
 | `[plugins.app] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.app] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.app] listen` | string | `"127.0.0.1:8743"` |  | Where the endpoint listens, a loopback address; Tailscale or a reverse proxy carries it to your devices. |

@@ -17,10 +17,6 @@ use vendetta_protocol::{Destination, InputBlockReason};
 
 /// Owner prompts followed at once; the oldest past this is forgotten.
 const MAX_TRACKED: usize = 256;
-/// Prompts one turn joins at most: what Claude's Mod holds (`MAX_HELD`).
-const MAX_JOINED: usize = 16;
-/// Blank lines past which a turn is not looked through for joined prompts.
-const MAX_BLANKS: usize = 128;
 /// How long until a worker or sandbox that did not answer is asked again, when
 /// nothing says sooner that it is back.
 const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
@@ -47,8 +43,6 @@ pub struct Receipts {
     pub(crate) due: bool,
     /// When a worker or sandbox last did not say what became of a prompt.
     unanswered: Option<Instant>,
-    /// This person's display name, as `people` last said, and when.
-    me: Option<(String, std::time::Instant)>,
 }
 
 struct Tracked {
@@ -158,12 +152,6 @@ pub struct Listed {
     /// Absent for a prompt whose delivery the worker does not follow.
     #[serde(default)]
     delivery: Option<Receipt>,
-    #[serde(default)]
-    conversation_key: String,
-    #[serde(default)]
-    origin: Option<ListedOrigin>,
-    #[serde(default)]
-    text_hash: String,
     /// While it waits, the worker can still keep it from the agent.
     #[serde(default)]
     cancellable: bool,
@@ -315,9 +303,6 @@ fn unknown_fate(count: usize) -> String {
         "Vendetta no longer knows what became of {what}. {it} may still be delivered: check the chat before sending again."
     )
 }
-
-/// How long this person's display name is kept before it is read again.
-const ME_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Router {
     /// Saves which prompts are followed, for a restart.
@@ -969,211 +954,6 @@ impl Router {
         for (destination, count) in unknown {
             let _ = self.notice(&destination, &unknown_fate(count));
         }
-    }
-
-    /// Marks the prompts in `entries` someone else sent in the owner's place
-    /// (another agent, Vendetta, a schedule, dictation), as the worker lists
-    /// them by conversation and the hash of their text. A prompt the worker
-    /// no longer lists, or a failed read, stays the owner's. A turn that
-    /// joined listed prompts is first parted into them.
-    pub(super) fn label_prompts(
-        &mut self,
-        conversation_key: &str,
-        entries: &mut Vec<crate::HistoryEntry>,
-    ) {
-        if !entries.iter().any(|entry| entry.owner) {
-            return;
-        }
-        let listed = self
-            .call("prompts", json!({"conversation_key": conversation_key}))
-            .unwrap_or_default();
-        self.label_listed(conversation_key, entries, listed);
-    }
-
-    /// [`Self::label_prompts`] by what `prompts` answered.
-    pub(super) fn label_listed(
-        &mut self,
-        conversation_key: &str,
-        entries: &mut Vec<crate::HistoryEntry>,
-        mut listed: Value,
-    ) {
-        let listed: Vec<Listed> =
-            serde_json::from_value(listed["prompts"].take()).unwrap_or_default();
-        part_joined(entries, conversation_key, &listed);
-        // A shared conversation's prompts begin with the worker's sender
-        // line: it names who sent each, and people never see it.
-        let lined = entries.iter().any(|entry| {
-            entry.owner && vendetta_protocol::sharing::read_sender(&entry.text).is_some()
-        });
-        let me = lined.then(|| self.my_display_name()).flatten();
-        // Which entries a sender line named: the line, not a listing found by
-        // its text, says which person sent it.
-        let mut named = vec![false; entries.len()];
-        // The worker's listing names each by its whole text.
-        let hashes: Vec<String> = entries
-            .iter()
-            .map(|entry| vendetta_protocol::reference::prompt_hash(&entry.text))
-            .collect();
-        for (entry, named) in entries.iter_mut().zip(&mut named) {
-            if !entry.owner {
-                continue;
-            }
-            *named = read_sender_line(entry, me.as_deref());
-        }
-        for ((entry, named), hash) in entries.iter_mut().zip(named).zip(hashes) {
-            if !entry.owner || named && entry.origin.is_some() {
-                continue;
-            }
-            // The newest first: the latest prompt with this text says who sent it.
-            let found = listed.iter().find(|listed| {
-                listed.conversation_key == conversation_key && listed.text_hash == hash
-            });
-            // A sender line says more than an owner's listing does: one that
-            // names this person is never another person's prompt in the same words.
-            if let Some(origin) = found
-                .and_then(|listed| listed.origin.as_ref())
-                .and_then(ListedOrigin::sender)
-                .filter(|origin| !named || origin.kind != crate::app_wire::OriginKind::Person)
-            {
-                entry.origin = Some(origin);
-            }
-        }
-    }
-
-    /// This person's display name, read from `people` at most once a minute.
-    fn my_display_name(&mut self) -> Option<String> {
-        if let Some((name, at)) = &self.receipts.me
-            && at.elapsed() < ME_FOR
-        {
-            return Some(name.clone());
-        }
-        let name = self
-            .call("people", json!({}))
-            .ok()?
-            .get("me")?
-            .get("display_name")?
-            .as_str()?
-            .to_owned();
-        self.receipts.me = Some((name.clone(), std::time::Instant::now()));
-        Some(name)
-    }
-}
-
-/// Claude's Mod submits the prompts it held as one, a blank line between
-/// them: each such turn in `entries` becomes its prompts again, so a chat
-/// knows the ones it sent.
-fn part_joined(entries: &mut Vec<crate::HistoryEntry>, conversation_key: &str, listed: &[Listed]) {
-    // One cancelled or dropped never reached the agent.
-    let sent: HashSet<&str> = listed
-        .iter()
-        .filter(|listed| {
-            listed.conversation_key == conversation_key
-                && !matches!(listed.delivery, Some(Receipt::Cancelled | Receipt::Dropped))
-        })
-        .map(|listed| listed.text_hash.as_str())
-        .collect();
-    if sent.is_empty() {
-        return;
-    }
-    let mut parted = Vec::with_capacity(entries.len());
-    for entry in entries.drain(..) {
-        let Some(prompts) = (entry.owner && !entry.response)
-            .then(|| joined_prompts(&entry.text, &sent))
-            .flatten()
-        else {
-            parted.push(entry);
-            continue;
-        };
-        // A chat's history id is the time and the key modulo 500: each part
-        // gets its own, in the order sent, the first the turn's, so a later
-        // read of it unparted adds nothing.
-        for (at, text) in (entry.key % 500..).zip(prompts) {
-            parted.push(crate::HistoryEntry {
-                key: at % 500,
-                ts_ms: entry.ts_ms.saturating_add((at / 500) as i64),
-                text: text.to_owned(),
-                // Who sent each is its own first line's to say.
-                origin: vendetta_protocol::prompt_lines::read(text)
-                    .and_then(|origin| serde_json::to_value(origin).ok())
-                    .and_then(|origin| history_origin(origin).ok().flatten()),
-                ..entry.clone()
-            });
-        }
-    }
-    *entries = parted;
-}
-
-/// The two or more prompts of `sent` (by hash) that `text` joined, the fewest
-/// that make it; `None` for one that is sent as it is, or holds anything else.
-fn joined_prompts<'a>(text: &'a str, sent: &HashSet<&str>) -> Option<Vec<&'a str>> {
-    let listed =
-        |part: &str| sent.contains(vendetta_protocol::reference::prompt_hash(part).as_str());
-    let blanks: Vec<usize> = text
-        .as_bytes()
-        .windows(2)
-        .enumerate()
-        .filter_map(|(at, pair)| (pair == b"\n\n").then_some(at))
-        .take(MAX_BLANKS + 1)
-        .collect();
-    if blanks.is_empty() || blanks.len() > MAX_BLANKS || listed(text) {
-        return None;
-    }
-    // Where a next prompt may start, with the parts that led there; breadth
-    // first, so the first way to the end takes the fewest.
-    let mut ways: Vec<(usize, Vec<&str>)> = vec![(0, Vec::new())];
-    let mut reached = HashSet::new();
-    let mut next = 0;
-    while let Some((start, parts)) = ways.get(next).cloned() {
-        next += 1;
-        if !parts.is_empty() && listed(&text[start..]) {
-            return Some([parts, vec![text[start..].trim()]].concat());
-        }
-        // One more here leaves room for the last.
-        if parts.len() + 2 > MAX_JOINED {
-            continue;
-        }
-        for &end in blanks.iter().filter(|&&end| end > start) {
-            if !reached.contains(&(end + 2)) && listed(&text[start..end]) {
-                reached.insert(end + 2);
-                ways.push((
-                    end + 2,
-                    [parts.clone(), vec![text[start..end].trim()]].concat(),
-                ));
-            }
-        }
-    }
-    None
-}
-
-#[cfg(test)]
-mod joined_tests {
-    use super::*;
-
-    #[test]
-    fn a_joined_turn_parts_into_the_prompts_sent() {
-        let hash = vendetta_protocol::reference::prompt_hash;
-        let parts = |text: &str, sent: &[&str]| -> Option<Vec<String>> {
-            let hashes: Vec<String> = sent.iter().map(|sent| hash(sent)).collect();
-            let sent = hashes.iter().map(String::as_str).collect();
-            joined_prompts(text, &sent).map(|parts| parts.into_iter().map(str::to_owned).collect())
-        };
-        let two = ["one", "two"];
-        assert_eq!(parts("one\n\ntwo", &two).unwrap(), two);
-        assert_eq!(parts("two\n\ntwo", &two).unwrap(), ["two", "two"]);
-        // A prompt's own blank lines and trailing ones are its own.
-        let own = ["a\n\nb", "c\n", "d"];
-        assert_eq!(
-            parts("a\n\nb\n\nc\n\n\nd", &own).unwrap(),
-            ["a\n\nb", "c", "d"]
-        );
-        // A turn sent as it is, or holding what was never sent, stays whole.
-        assert!(parts("one\n\ntwo", &["one\n\ntwo", "one", "two"]).is_none());
-        assert!(parts("one\n\ntyped", &two).is_none());
-        assert!(parts("one\ntwo", &two).is_none());
-        assert!(parts("one", &two).is_none());
-        let held = vec!["x"; MAX_JOINED];
-        assert_eq!(parts(&held.join("\n\n"), &["x"]).unwrap(), held);
-        assert!(parts(&[&held[..], &["x"]].concat().join("\n\n"), &["x"]).is_none());
     }
 }
 

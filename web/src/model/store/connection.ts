@@ -88,7 +88,6 @@ export class ConnectionSlice {
       },
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
-      known: () => chat.knownKeys(this.state),
       liveDiffs: () => this.showLiveDiffs,
       onFrame: (frame, text) => this.handle(frame, text),
       onState: (state) => this.linkChanged(state),

@@ -25,7 +25,7 @@ use vendetta_protocol::rpc::{
         ProjectsBindings, ProjectsSet, ProjectsSync, ProjectsSyncReply, ProjectsTrust,
         ProjectsWorkflows, Worker, WorkerPlace,
     },
-    projects::{AUTO, CHATS_ID, Checkout, HOST, ProjectRecord, refusals},
+    projects::{AUTO, CHATS_ID, Checkout, CheckoutState, HOST, ProjectRecord, refusals},
 };
 use vendetta_protocol_rt::write_private;
 
@@ -171,7 +171,10 @@ impl Projects {
     pub(super) fn can_start_at(&self, project: &str, id: &str) -> Result<()> {
         let file = self.file.lock().unwrap();
         let there = |record: &ProjectRecord| {
-            record.id == project && record.checkouts.iter().any(|one| one.worker == id)
+            record.id == project
+                && record.checkouts.iter().any(|one| {
+                    one.worker == id && one.place == HOST && one.state == CheckoutState::Present
+                })
         };
         ensure!(
             project == CHATS_ID || project.starts_with("git:") || file.projects.iter().any(there),
@@ -623,6 +626,23 @@ mod tests {
             "places": [{"place": "host", "os": "linux", "tags": ["gpu"]}],
             "trust": {"git:git.example.dev/o/api": {"trusted_ms": 1}}
         })
+    }
+
+    #[test]
+    fn a_chat_starts_only_in_a_checkout_that_is_there_and_outside_a_sandbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = Projects::open(dir.path().join("projects.json")).unwrap();
+        for (place, state, starts) in [
+            (HOST, CheckoutState::Present, true),
+            (HOST, CheckoutState::Gone, false),
+            ("box", CheckoutState::Present, false),
+        ] {
+            let record = json!({"id": "local:api", "name": "api", "checkouts": [
+                {"worker": "a", "place": place, "path": "/src/api", "state": state, "seen_ms": 1}]});
+            projects.file.lock().unwrap().projects = vec![serde_json::from_value(record).unwrap()];
+            let can = projects.can_start_at("local:api", "a");
+            assert_eq!(can.is_ok(), starts, "{place} {state:?}");
+        }
     }
 
     #[test]

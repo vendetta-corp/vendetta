@@ -61,7 +61,7 @@ Then follow [Install](/start/install/).
 
 | Provider | Version | Live state from | Replies in chat | Questions as buttons | Started and resumed by Vendetta |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.333 or newer | Its native Mod | From its transcript | Yes | Yes |
+| Claude Code | 2.1.336 or newer | Its native Mod | From its transcript | Yes | Yes |
 | Codex | | Hooks, or its rollout files | From its transcript | No | Yes |
 | omp | 18.1.14 or newer for questions | Extension | From its transcript | Yes | Yes |
 | OpenCode | 2.6 or newer | Plugin | Terminal snapshot | Yes | Yes |
