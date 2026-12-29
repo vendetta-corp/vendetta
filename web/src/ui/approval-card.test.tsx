@@ -258,6 +258,7 @@ test("Deny with deny_words asks for optional words, and sends them as value when
   await app.user.type(within(open).getByRole("textbox", { name: /Why/ }), " Run unit tests only ");
   await app.user.click(within(open).getByRole("button", { name: "Deny" }));
   await poll(() => presses.map((p) => `${p.data} ${p.value}`), (sent) => expect(sent).toEqual([expect.stringMatching(/:deny Run unit tests only$/)]));
+  await waitFor(() => expect(screen.queryByTestId("approval-card")).toBeNull());
 
   // Empty words send no value.
   await mock("/command-approval?topic=t4&call=always");

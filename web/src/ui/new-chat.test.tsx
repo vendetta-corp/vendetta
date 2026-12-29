@@ -113,6 +113,8 @@ test("opened from a project, it starts there; a manager takes the text as its re
 test("asks for the launch options on every opening, so a new model shows the next time", async () => {
   const { user, store } = await openApp();
   const options = store as unknown as { call: (tool: string, command: string) => Promise<unknown>; launchOptionsPending?: Promise<void> };
+  // Connecting starts a read of its own: let it finish so the first opening asks anew rather than sharing it.
+  await options.launchOptionsPending;
   const call = vi.spyOn(options, "call");
   // The request is answered before the dialog closes: an opening meanwhile shares it.
   const asked = async (times: number) => {
@@ -211,7 +213,7 @@ test("a harness its place refuses holds Start and the microphone", async () => {
   await user.click(within(await screen.findByRole("main", { name: "homelab" })).getAllByRole("button", { name: "New agent" })[0]);
   await user.type(await chat().findByRole("textbox", { name: "First message" }), "Hello");
   await waitFor(() => expect(chat().getByTestId("new-chat-placement")).toHaveTextContent("Claude can't start here: Nothing runs here"));
-  expect(chat().getByRole("button", { name: "Start the agent in homelab" })).toBeDisabled();
+  await waitFor(() => expect(chat().getByRole("button", { name: "Start the agent in homelab" })).toBeDisabled());
   await user.clear(chat().getByRole("textbox", { name: "First message" }));
   await waitFor(() => expect(chat().getByRole("button", { name: "Record a voice message" })).toHaveAccessibleDescription("Claude can't start here: Nothing runs here"));
 });

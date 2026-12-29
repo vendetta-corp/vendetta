@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import { all, mock, openApp, waitFor } from "../test/app";
 
 /** Every call into the kit's WebAssembly while `on`, by name. */
-const kit = vi.hoisted(() => ({ on: false, calls: [] as string[] }));
+const kit = vi.hoisted(() => ({ on: false, calls: [] as string[], wrapped: new WeakSet<object>() }));
 
 vi.mock("../kit/rust", async (importOriginal) => {
   const real = await importOriginal<Record<string, unknown>>();
@@ -19,8 +19,11 @@ vi.mock("../kit/rust", async (importOriginal) => {
     const proto = typeof value === "function" ? (value as { prototype?: object }).prototype : undefined;
     const methods = proto ? Object.getOwnPropertyNames(proto).filter((m) => m !== "constructor" && typeof Object.getOwnPropertyDescriptor(proto, m)?.value === "function") : [];
     if (proto && methods.length) {
-      // A class (the chat engine): its methods are counted on its prototype.
-      for (const m of methods) Object.defineProperty(proto, m, { value: counted(`${name}.${m}`, (proto as Record<string, (...args: unknown[]) => unknown>)[m]), writable: true, configurable: true });
+      // A class (the chat engine): its methods are counted on its prototype, once across module resets.
+      if (!kit.wrapped.has(proto)) {
+        kit.wrapped.add(proto);
+        for (const m of methods) Object.defineProperty(proto, m, { value: counted(`${name}.${m}`, (proto as Record<string, (...args: unknown[]) => unknown>)[m]), writable: true, configurable: true });
+      }
       out[name] = value;
     } else out[name] = typeof value === "function" ? counted(name, value as (...args: unknown[]) => unknown) : value;
   }
@@ -126,4 +129,24 @@ test("a snoozed chat's row is its title alone, and says the rest again once its 
   await waitFor(() => expect(row).not.toHaveClass("is-over"), { timeout: 4000 });
   expect(row.querySelector(".row__bottom")).not.toBeNull();
   view.unmount();
+});
+
+test("notices are read from the kit once per root-chat change, not on replies in other chats", async () => {
+  const { store } = await openApp("#/");
+  await mock("/alert?topic=&text=Disk+almost+full");
+  await waitFor(() => expect(store.state.messages[""]?.some((m) => m.text === "Disk almost full")).toBe(true));
+  kit.calls.length = 0;
+  kit.on = true;
+  // Another chat changes state: the root chat and its read mark did not move.
+  await mock("/state?topic=t4&state=running");
+  await waitFor(() => expect(store.state.topics.t4.state).toBe("running"));
+  store.changed();
+  const afterOther = kit.calls.filter((name) => name === "ChatEngine.notices").length;
+  // Marking root notices read moves `rootRead`: asked once.
+  kit.calls.length = 0;
+  store.markRead(undefined);
+  const afterRead = kit.calls.filter((name) => name === "ChatEngine.notices").length;
+  kit.on = false;
+  expect(afterOther).toBe(0);
+  expect(afterRead).toBe(1);
 });
