@@ -4,6 +4,7 @@ use super::*;
 impl App {
     /// A countdown to alert `id`, posted quietly: no push, and not unread
     /// until it rings.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn timer_started(
         &mut self,
         destination: Option<&Destination>,
