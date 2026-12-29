@@ -46,10 +46,13 @@ struct Chat {
 
 enum Reader {
     Reads,
-    /// This process of the chat's, if any ran, has no text to read: asked again of another one, or
-    /// as a device opens the chat.
-    None(Option<String>),
+    /// The chat has no text to read: asked again as this changes, or as a device opens it.
+    None(Without),
 }
+
+/// What a chat was as it had no text: its conversation, once it has one, and the process asked, if any
+/// ran.
+type Without = (Option<String>, Option<String>);
 
 impl Texts {
     fn is_shown(&self, topic: &str) -> bool {
@@ -81,6 +84,9 @@ impl Chat {
                 None => {
                     self.last += 1;
                     self.blocks.push((new.block, self.last));
+                    // `Live` holds fewer.
+                    let old = self.blocks.len().saturating_sub(64);
+                    self.blocks.drain(..old);
                     self.last
                 }
             };
@@ -107,24 +113,24 @@ fn texts(shared: &Shared) -> MutexGuard<'_, Texts> {
 }
 
 /// `connection` shows the chat `topic` from now on, from the beginning of what is being written; or
-/// none.
-pub(super) fn look(shared: &Arc<Shared>, connection: u64, topic: Option<String>) {
+/// none. What it is told at once of the one it left: queued, it could come after more of that one.
+pub(super) fn look(shared: &Arc<Shared>, connection: u64, topic: Option<String>) -> Option<Value> {
     let mut texts = texts(shared);
     let left = texts.looks.remove(&connection).map(|(left, _)| left);
-    if let Some(left) = left.filter(|left| topic.as_ref() != Some(left)) {
-        let over = wire::ReplyText {
-            topic: left,
-            reset: true,
-            blocks: Vec::new(),
-        };
-        let over = wire::tagged("reply_text", &over);
-        shared.hub.lock().reply(connection, over);
-    }
+    let left = left.filter(|left| topic.as_ref() != Some(left));
     if let Some(topic) = topic {
         texts.looks.insert(connection, (topic.clone(), None));
         read(shared, &mut texts, topic);
     }
     tidy(&mut texts);
+    left.map(|topic| {
+        let over = wire::ReplyText {
+            topic,
+            reset: true,
+            blocks: Vec::new(),
+        };
+        wire::tagged("reply_text", &over)
+    })
 }
 
 pub(super) fn forget(shared: &Shared, connection: u64) {
@@ -154,7 +160,7 @@ pub(super) fn listed(shared: &Arc<Shared>) {
     let mut texts = texts(shared);
     let without: Vec<_> = (texts.chats.iter())
         .filter_map(|(topic, chat)| match &chat.reader {
-            Reader::None(process) => Some((topic.clone(), process.clone())),
+            Reader::None((_, process)) => Some((topic.clone(), process.clone())),
             Reader::Reads => None,
         })
         .collect();
@@ -163,6 +169,34 @@ pub(super) fn listed(shared: &Arc<Shared>) {
         if runs.is_some() && runs != process {
             read(shared, &mut texts, topic);
         }
+    }
+}
+
+/// Reads the chat `connection` shows if it had no text and is another conversation now, as a new chat
+/// that got its first.
+fn bound(shared: &Arc<Shared>, texts: &mut Texts, connection: u64) {
+    let Some((topic, _)) = texts.looks.get(&connection) else {
+        return;
+    };
+    let Some(Reader::None((was, _))) = texts.chats.get(topic).map(|chat| &chat.reader) else {
+        return;
+    };
+    let is = shared.hub.lock().runs(topic).map(|(key, _)| key);
+    if is.is_some() && is != *was {
+        let topic = topic.clone();
+        read(shared, texts, topic);
+    }
+}
+
+/// A reader ended: the chats shown that had to go without one get theirs.
+fn fill(shared: &Arc<Shared>, texts: &mut Texts) {
+    if shared.stop.load(Ordering::Acquire) {
+        return;
+    }
+    let shown = texts.looks.values().map(|(topic, _)| topic);
+    let without = shown.filter(|topic| !texts.chats.contains_key(*topic));
+    for topic in without.cloned().collect::<Vec<_>>() {
+        read(shared, texts, topic);
     }
 }
 
@@ -186,8 +220,9 @@ fn read(shared: &Arc<Shared>, texts: &mut Texts, topic: String) {
 }
 
 /// The next frame `connection` is due, if something is new past its place.
-pub(super) fn next(shared: &Shared, connection: u64) -> Option<Value> {
+pub(super) fn next(shared: &Arc<Shared>, connection: u64) -> Option<Value> {
     let mut texts = texts(shared);
+    bound(shared, &mut texts, connection);
     let Texts { chats, looks } = &mut *texts;
     let (topic, place) = looks.get_mut(&connection)?;
     let answer = chats.get(topic.as_str())?.live.read(place.as_deref());
@@ -213,7 +248,7 @@ pub(super) fn next(shared: &Shared, connection: u64) -> Option<Value> {
 enum Over {
     /// Nobody shows the chat, or it is another conversation's by now.
     Moved,
-    None(Option<String>),
+    None(Without),
 }
 
 fn run(shared: &Arc<Shared>, topic: &str) {
@@ -224,21 +259,23 @@ fn run(shared: &Arc<Shared>, topic: &str) {
         let is_shown = texts.is_shown(topic) && !shared.stop.load(Ordering::Acquire);
         let Some(chat) = texts.chats.get_mut(topic).filter(|_| is_shown) else {
             texts.chats.remove(topic);
+            fill(shared, &mut texts);
             return;
         };
         // What was being written there is not followed any more.
         chat.clear();
-        let is_over = if let Ok(Over::None(process)) = &over {
-            chat.reader = Reader::None(process.clone());
+        let is_over = if let Ok(Over::None(without)) = &over {
+            chat.reader = Reader::None(without.clone());
             true
         } else {
             false
         };
         wake(shared, &texts, topic);
-        drop(texts);
         if is_over {
+            fill(shared, &mut texts);
             return;
         }
+        drop(texts);
         if over.is_err() {
             let is_new = failed.is_none_or(|at| at.elapsed() > 2 * AGAIN);
             let wait = if is_new { SOON } else { AGAIN };
@@ -257,8 +294,12 @@ fn wake(shared: &Shared, texts: &Texts, topic: &str) {
 /// Reads the reply of the chat `topic` as its agent writes it, while a device shows it.
 fn follow(shared: &Shared, topic: &str) -> Result<Over> {
     let conversation = || shared.hub.lock().runs(topic).map(|(key, _)| key);
+    let is_over = || !texts(shared).is_shown(topic) || shared.stop.load(Ordering::Acquire);
+    if is_over() {
+        return Ok(Over::Moved);
+    }
     let Some(of) = conversation() else {
-        return Ok(Over::None(None));
+        return Ok(Over::None((None, None)));
     };
     // A read holds its connection, and a handle is its connection's own.
     let client = deadline::by(Instant::now() + CALL_TIMEOUT, || {
@@ -268,7 +309,7 @@ fn follow(shared: &Shared, topic: &str) -> Result<Over> {
     let agents = listed["agents"].as_array().context("No agents")?;
     let mut running = agents.iter().filter(|a| a["conversation_key"] == of);
     let (Some(agent), None) = (running.next(), running.next()) else {
-        return Ok(Over::None(None));
+        return Ok(Over::None((Some(of), None)));
     };
     let mut ask = ReadAgentLive {
         id: agent["id"].as_str().context("No handle")?.to_owned(),
@@ -276,7 +317,7 @@ fn follow(shared: &Shared, topic: &str) -> Result<Over> {
         wait_ms: Some(WAIT.as_millis() as u64),
     };
     loop {
-        if !texts(shared).is_shown(topic) || shared.stop.load(Ordering::Acquire) {
+        if is_over() {
             return Ok(Over::Moved);
         }
         let answer = client.request_timeout(&ask, WAIT + CALL_TIMEOUT)?;
@@ -286,7 +327,7 @@ fn follow(shared: &Shared, topic: &str) -> Result<Over> {
         }
         if !answer.supported {
             let process = agent["process_key"].as_str().map(str::to_owned);
-            return Ok(Over::None(process));
+            return Ok(Over::None((Some(of), process)));
         }
         ask.after = answer.cursor.clone();
         let mut texts = texts(shared);

@@ -98,8 +98,7 @@ pub(super) fn handle(
             "live_diffs" => requests::handle_live_diffs(shared, connection, value),
             "live_text" => {
                 let frame: wire::LiveText = read_frame(value, "Invalid live_text")?;
-                live_text::look(shared, connection, frame.topic);
-                Ok(None)
+                Ok(live_text::look(shared, connection, frame.topic))
             }
             "presence" => {
                 let presence: wire::Presence = read_frame(value, "Invalid presence")?;

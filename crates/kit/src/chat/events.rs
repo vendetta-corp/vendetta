@@ -739,7 +739,9 @@ impl Chat {
                         .as_deref()
                         .and_then(|fleet_key| self.claim(fleet_key));
                     let is_logged = topic.log.is_some();
-                    if self.log_of(Some(&k)) != topic.log.as_ref() {
+                    // A new chat gets its log while its first reply is written.
+                    let was = self.log_of(Some(&k));
+                    if was.is_some() && was != topic.log.as_ref() {
                         self.forget_written(&k);
                     }
                     self.switches(&topic);

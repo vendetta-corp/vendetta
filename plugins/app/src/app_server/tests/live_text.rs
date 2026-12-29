@@ -16,15 +16,22 @@ struct Said {
 impl Said {
     /// Waits as the worker does, but a moment only: then nothing is new.
     fn answer(&self, params: &Value) -> Reply {
+        let id = &params["id"];
         let answers = self.answers.lock().unwrap();
         let (mut answers, _) = (self.came)
-            .wait_timeout_while(answers, Duration::from_millis(200), |all| all.is_empty())
+            .wait_timeout_while(answers, Duration::from_millis(200), |all| {
+                all.is_empty() || id != "a"
+            })
             .unwrap();
-        answers.pop_front().unwrap_or_else(|| {
-            Reply::Ok(json!({"id": "a", "supported": true, "cursor": params["after"]}))
+        let mine = answers.pop_front_if(|_| id == "a");
+        mine.unwrap_or_else(|| {
+            Reply::Ok(json!({"id": id, "supported": true, "cursor": params["after"]}))
         })
     }
 }
+
+/// The other agents that run, as many as are read along at once.
+const OTHERS: usize = 16;
 
 struct Desk {
     fixture: Fixture,
@@ -45,11 +52,17 @@ impl Desk {
         let said = Arc::new(Said::default());
         let says = said.clone();
         let worker = Worker::serve(path.clone(), move |method, params| match method {
-            "list_agents" => Reply::Ok(json!({"agents": [
-                {"id": "a", "provider": "claude", "conversation_key": key("conversation", &["claude", "s"]),
-                    "process_key": format!("p{}", says.process.load(Ordering::Relaxed))},
-                {"id": "b", "provider": "claude", "conversation_key": "another", "process_key": "q"},
-            ]})),
+            "list_agents" => {
+                let mut agents = vec![
+                    json!({"id": "a", "provider": "claude", "conversation_key": key("conversation", &["claude", "s"]),
+                        "process_key": format!("p{}", says.process.load(Ordering::Relaxed))}),
+                ];
+                agents.extend((0..OTHERS).map(|n| {
+                    json!({"id": format!("b{n}"), "provider": "claude",
+                        "conversation_key": format!("other{n}"), "process_key": format!("q{n}")})
+                }));
+                Reply::Ok(json!({"agents": agents}))
+            }
             "read_agent_live" => says.answer(params),
             _ => Reply::Ok(json!({})),
         });
@@ -60,17 +73,44 @@ impl Desk {
         let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
         let topic = app.create("✓ shop / One", None).unwrap().thread.unwrap();
         std::mem::forget(directory);
-        fixture.hub.lock().set_chats(vec![BoundChat {
-            topic: topic.clone(),
-            conversation_key: key("conversation", &["claude", "s"]),
-            ..Default::default()
-        }]);
-        Self {
+        let desk = Self {
             fixture,
             worker,
             said,
             topic,
+        };
+        desk.binds(&[]);
+        desk
+    }
+
+    /// The chat has its conversation, and each of `others` that of another agent.
+    fn binds(&self, others: &[String]) {
+        let bound = |topic: &String, conversation_key| BoundChat {
+            topic: topic.clone(),
+            conversation_key,
+            ..Default::default()
+        };
+        let mut chats = vec![bound(&self.topic, key("conversation", &["claude", "s"]))];
+        let others = others.iter().enumerate();
+        chats.extend(others.map(|(n, topic)| bound(topic, format!("other{n}"))));
+        self.fixture.hub.lock().set_chats(chats);
+    }
+
+    /// Other chats, by their topics.
+    fn others(&self, count: usize) -> Vec<String> {
+        let (hub, stop) = (self.fixture.hub.clone(), self.fixture.stop.clone());
+        let mut app = crate::app::App::with_hub(hub, stop);
+        let new = |n| app.create(&format!("✓ shop / Other {n}"), None).unwrap();
+        (0..count).map(new).map(|new| new.thread.unwrap()).collect()
+    }
+
+    /// `socket` shows these one after another, all told before the first is answered.
+    fn clicks(&self, socket: &mut Client, topics: &[&String]) {
+        let hub = self.fixture.hub.lock();
+        for topic in topics {
+            write(socket, json!({"type": "live_text", "topic": topic}));
         }
+        drop(hub);
     }
 
     fn says(&self, answer: Reply) {
@@ -194,6 +234,57 @@ fn one_reader_tells_every_device_that_shows_the_chat_and_ends_with_the_last() {
     // Nothing of it is among the events, which are replayed and saved.
     let snapshot = (desk.fixture.hub.lock()).snapshot_text("d", Default::default());
     assert!(!snapshot.contains("Héll") && !snapshot.contains("More"));
+}
+
+#[test]
+fn a_chat_left_and_shown_again_at_once_goes_on_whole() {
+    let desk = Desk::new();
+    let other = desk.others(1).remove(0);
+    let (mut socket, _, _) = pair(&desk.fixture);
+    desk.shows(&mut socket);
+    desk.writes("1", json!([{"block": "k.1", "at": 0, "text": "Still"}]));
+    Held::default().until(&mut socket, &[("Still", None)]);
+    desk.clicks(&mut socket, &[&other, &desk.topic]);
+    desk.writes(
+        "2",
+        json!([{"block": "k.1", "at": 5, "text": " going", "source": "row"}]),
+    );
+    let mut held = Held::default();
+    // It fails on what goes on from text the device was told to drop.
+    while held.0.first().is_none_or(|(_, _, source)| source.is_none()) {
+        let told = next_of(&mut socket, "reply_text");
+        if told["topic"] == desk.topic {
+            held.takes(&told);
+        }
+    }
+    assert_eq!(held.0[0].1, "Still going");
+}
+
+#[test]
+fn a_chat_that_found_no_free_reader_gets_one_as_another_ends() {
+    let desk = Desk::new();
+    let others = desk.others(OTHERS);
+    desk.binds(&others);
+    let (mut socket, _, _) = pair(&desk.fixture);
+    let mut topics: Vec<&String> = others.iter().collect();
+    topics.push(&desk.topic);
+    desk.clicks(&mut socket, &topics);
+    desk.writes("1", json!([{"block": "k.1", "at": 0, "text": "Here"}]));
+    let is_told = |told: Value| told["topic"] == desk.topic && told["blocks"] != json!([]);
+    while !is_told(next_of(&mut socket, "reply_text")) {}
+}
+
+#[test]
+fn a_new_chat_is_read_once_it_has_its_conversation() {
+    let desk = Desk::new();
+    desk.fixture.hub.lock().set_chats(Vec::new());
+    let (mut socket, _, _) = pair(&desk.fixture);
+    desk.shows(&mut socket);
+    next_of(&mut socket, "reply_text");
+    assert!(desk.asked().is_empty());
+    desk.binds(&[]);
+    desk.writes("1", json!([{"block": "k.1", "at": 0, "text": "First"}]));
+    Held::default().until(&mut socket, &[("First", None)]);
 }
 
 #[test]

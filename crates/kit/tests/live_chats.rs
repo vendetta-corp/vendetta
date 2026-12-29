@@ -1210,6 +1210,40 @@ fn a_reply_shows_as_it_is_written_and_nothing_of_it_stays() {
     }
 }
 
+#[test]
+fn text_that_comes_before_the_chats_rows_or_its_log_is_drawn_with_them() {
+    let hello = json!([{"block": "k.1", "at": 0, "text": "Hel"}]);
+    let more = json!([{"block": "k.1", "at": 3, "text": "lo"}]);
+    // The chat is opened: its text is here before its first page.
+    let (mut chat, mut book) = (Chat::new(), LogBook::default());
+    let snap = snapshot(Some("c"), json!([line(0, 7)]), json!([]));
+    chat.apply(&snap);
+    chat.apply(&text(true, hello.clone()));
+    chat.draw_logged("t1", &mut book, 1);
+    assert!(chat.drawn("t1").iter().all(|m| !m.writing));
+    chat.apply(&text(false, more.clone()));
+    chat.draw_logged("t1", &mut book, 2);
+    read(&mut book, &json!([]));
+    chat.draw_logged("t1", &mut book, 3);
+    assert_eq!(chat.drawn("t1").last().unwrap().text, "Hello");
+
+    // A new chat has no log yet as its first reply begins.
+    let (mut chat, mut book) = (Chat::new(), LogBook::default());
+    chat.apply(&snapshot(None, json!([line(0, 7)]), json!([])));
+    chat.apply(&text(true, hello));
+    chat.draw_logged("t1", &mut book, 1);
+    chat.apply(&event(2, "topic", json!({"topic": snap["topics"][0]})));
+    read(&mut book, &json!([]));
+    chat.apply(&text(false, more));
+    chat.draw_logged("t1", &mut book, 2);
+    assert_eq!(chat.drawn("t1").last().unwrap().text, "Hello");
+
+    // A piece is missing: the name is taken still, by which its row takes the place.
+    let last = json!([{"block": "k.1", "at": 9, "text": "!", "source": "s1"}]);
+    chat.apply(&text(false, last));
+    assert_eq!(chat.state.written["t1"][0].source.as_deref(), Some("s1"));
+}
+
 /// The log's rows are `rows` as of `rev`: `book` hears of it, and asks.
 fn changes(book: &mut LogBook, rev: u64, rows: &[Value]) {
     book.connected();

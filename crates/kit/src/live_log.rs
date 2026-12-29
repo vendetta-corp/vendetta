@@ -73,6 +73,8 @@ struct Waited {
     passed: Option<u64>,
     /// The last drawing that had it.
     drawing: u64,
+    /// Of a block being written: the place of the newest row as it was first here.
+    under: u64,
 }
 
 impl Waits {
@@ -84,6 +86,7 @@ impl Waits {
                 first: self.drawing,
                 passed: None,
                 drawing: 0,
+                under: 0,
             };
             self.all.insert(key.to_owned(), new);
         }
@@ -320,6 +323,8 @@ struct Composer<'a> {
     slots: BTreeMap<usize, Vec<Put>>,
     /// The rows the drawn blocks being written are to become.
     becoming: HashSet<&'a str>,
+    /// The first row that is drawn under another ID now.
+    renamed: Option<usize>,
     /// After all those: cards with no row, then the rows their agent does not have yet, then this
     /// device's own.
     last: Vec<usize>,
@@ -368,6 +373,7 @@ pub fn compose(memory: &mut Memory, drawn: &mut Composed, of: &Source) {
         carded: HashSet::new(),
         slots: BTreeMap::new(),
         becoming: HashSet::new(),
+        renamed: None,
         last: Vec::new(),
         own: Vec::new(),
         marks: Vec::new(),
@@ -390,7 +396,8 @@ pub fn compose(memory: &mut Memory, drawn: &mut Composed, of: &Source) {
     let alike = both.take_while(|(is, was)| is == was).count();
     let differ = [marks.get(alike), kept.marks.get(alike)];
     let differ = differ.into_iter().flatten().map(|(at, _)| *at).min();
-    let from = differ.unwrap_or(same).min(same);
+    let from = [differ, composer.renamed].into_iter().flatten().min();
+    let from = from.unwrap_or(same).min(same);
     let (messages, lines) = (&mut drawn.messages, &mut drawn.lines);
     let (from, state) = kept.stops.back(from, messages, lines);
     let mut stops = std::mem::take(&mut kept.stops);
@@ -661,27 +668,60 @@ impl<'a> Composer<'a> {
             return Vec::new();
         }
         let (mut drawn, mut is_later_here) = (Vec::new(), false);
+        let unnamed = self.of.written.iter().position(|b| b.source.is_none());
         for (at, block) in self.of.written.iter().enumerate().rev() {
-            let source = block.source.as_deref();
-            let is_known = memory.waits.all.contains_key(&block.block);
+            let under = memory.waits.all.get(&block.block).map(|w| w.under);
+            let is_known = under.is_some();
+            let mut source = block.source.as_deref();
+            if let Some(under) = under.filter(|_| unnamed == Some(at)) {
+                source = self.came_before_its_name(block, under, &memory.ids);
+            }
             if let Some(source) = source
                 && (is_known || self.row_of(source) == Row::None)
                 && !memory.ids.contains_key(source)
             {
                 // Its row stays where it is, under the same ID.
                 (memory.ids).insert(source.to_owned(), written_id(block));
+                if let Row::At(at) = self.row_of(source) {
+                    self.renamed = Some(self.renamed.map_or(at, |first| first.min(at)));
+                }
             }
             if source.is_some_and(|source| self.row_of(source) != Row::None) {
                 is_later_here = true;
                 continue;
             }
-            if !memory.waits.take(&block.block, is_later_here).0 {
+            let (is_over, waited) = memory.waits.take(&block.block, is_later_here);
+            if !is_known {
+                waited.under = self.places.above(self.places.end);
+            }
+            if !is_over {
                 self.becoming.extend(source);
                 drawn.push(at);
             }
         }
         drawn.reverse();
         drawn
+    }
+
+    /// The source of a row that came since `block` did, `under` the newest then, and says what it does
+    /// so far, but is not told yet to be that row: the log may be faster.
+    fn came_before_its_name(
+        &self,
+        block: &Written,
+        under: u64,
+        ids: &HashMap<String, String>,
+    ) -> Option<&'a str> {
+        let text = block.text.trim();
+        let new = (self.places.after(under)..self.places.end).map(|at| self.placed(at));
+        let mut new = new.filter(|row| row.kind == "reply" && !text.is_empty());
+        new.find_map(|row| {
+            let source = row.source.as_deref()?;
+            let message = row.message.as_ref()?;
+            let said = message.responses.first().unwrap_or(&message.text);
+            let mut named = self.of.written.iter().filter_map(|b| b.source.as_deref());
+            let is_anothers = ids.contains_key(source) || named.any(|named| named == source);
+            (said.starts_with(text) && !is_anothers).then_some(source)
+        })
     }
 
     /// Puts the messages their agent has, but the log gave no place yet, among what else has none:

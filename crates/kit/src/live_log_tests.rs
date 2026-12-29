@@ -1050,6 +1050,36 @@ fn what_is_being_written_stands_last_and_its_row_takes_its_place() {
 }
 
 #[test]
+fn a_row_that_comes_before_its_block_has_its_name_takes_its_place_all_the_same() {
+    let mut chat = Drawing::new();
+    let mut rows = vec![said(1, "message", "o1", "Do it")];
+    chat.writes("k.1", "Let me", None);
+    chat.says(&rows, &[]);
+    // It says what the block does: never both, and under the ID the block had.
+    rows.push(said(2, "interim", "s1", "Let me look"));
+    let both = ["c.1: Do it", "written~k.1: Let me look"];
+    assert_eq!(chat.says(&rows, &[]), both);
+    assert!(chat.written.is_empty());
+    // Not the row of a block that has its name.
+    chat.writes("k.2", "It works", Some("s2"));
+    chat.writes("k.3", "It", None);
+    chat.says(&rows, &[]);
+    rows.push(said(3, "interim", "s2", "It works"));
+    let says = chat.says(&rows, &[]);
+    assert_eq!(says[2..], ["written~k.2: It works", "written~k.3: It"]);
+    // Nor one from before it, read as someone scrolls up.
+    rows.insert(0, said(0, "reply", "s0", "It was"));
+    let says = chat.says(&rows, &[]);
+    assert_eq!(says.last().unwrap(), "written~k.3: It");
+    // One that says it otherwise is drawn anew as the name comes, as drawing all anew does.
+    rows.push(said(4, "reply", "s3", "Otherwise"));
+    chat.says(&rows, &[]);
+    chat.writes("k.3", "It is", Some("s3"));
+    let says = chat.says(&rows, &[]);
+    assert_eq!(says[4..], ["written~k.3: Otherwise"]);
+}
+
+#[test]
 fn what_was_being_written_goes_though_no_row_comes() {
     // Taken back, or the reader starts over.
     let mut chat = Drawing::new();

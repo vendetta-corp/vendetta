@@ -71,13 +71,13 @@ impl Chat {
                 }
             };
             let block = &mut written[at];
+            block.source = new.source.or(block.source.take());
             // Past what is held there is a gap: the rest of it comes with its row.
             if !block.text.is_char_boundary(new.at as usize) {
                 continue;
             }
             block.text.truncate(new.at as usize);
             block.text.push_str(&new.text);
-            block.source = new.source.or(block.source.take());
         }
         let is_changed = *written != before;
         if written.is_empty() {

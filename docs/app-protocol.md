@@ -1620,8 +1620,8 @@ link, which gets what is new by then in one. The first frame has the block being
 
 - `text` goes at byte `at` (UTF-8) of `block`, in place of what is held past it. A block not held is passed
   over unless `at` is 0.
-- `source`: the block is whole, and is the row of that `source`. It stands until that row is held. The frame
-  that names it comes before the `log` event of the row.
+- `source`: the block is whole, and is the row of that `source`. It stands until that row is held, which
+  may be before this is told.
 - `gone`: the agent took the text back (a request made again, a reply sent back), also after its `source`.
 - `reset`: drop the blocks held without a `source` first. Also sent, with no blocks, for a chat left.
 
