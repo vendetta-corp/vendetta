@@ -140,8 +140,13 @@ fn note_of(key: &str) -> PathBuf {
     notes().join(vendetta_message_log::hash(key.as_bytes()))
 }
 
+pub(crate) fn note_placed(key: &str) -> Result<()> {
+    vendetta_protocol_rt::private_state_directory(&notes())?;
+    vendetta_protocol_rt::write_private(&note_of(key), key.as_bytes())
+}
+
 /// Removes what a move put here of a chat that lives elsewhere after all, and never ran here.
-fn remove_left(under_way: &BTreeSet<String>) -> Result<()> {
+pub(crate) fn remove_left(under_way: &BTreeSet<String>) -> Result<()> {
     #[cfg(test)]
     stays_broken()?;
     let coming = homes::coming();
@@ -153,7 +158,12 @@ fn remove_left(under_way: &BTreeSet<String>) -> Result<()> {
         }
         let (provider, session) =
             conversation_identity(&key).context("A note names no conversation")?;
-        if homes::elsewhere(&key).is_some() && history::forget_moved(&key)? {
+        let elsewhere = homes::elsewhere(&key);
+        // While it moves on from here, this is still where all of it is.
+        if (elsewhere.as_ref()).is_some_and(|home| home.state == HomeState::Moving) {
+            continue;
+        }
+        if elsewhere.is_some() && history::forget_moved(&key)? {
             if let Some(found) = harness::sessions::locate(provider, session, None)? {
                 let beside = found.path.with_extension("");
                 if beside.is_dir() {
@@ -172,6 +182,17 @@ fn ask(method: &str, params: Value) -> Result<Value> {
     vendetta_base::link::ask_coordinator(method, params, ANSWER)
 }
 
+/// Refuses a move that the coordinator is too old for.
+pub(crate) fn ensure_coordinator_moves() -> Result<()> {
+    use vendetta_protocol::rpc::coordinator::MOVES_PROTOCOL;
+    ensure!(
+        vendetta_base::link::link().is_none_or(|link| link.protocol() >= MOVES_PROTOCOL),
+        "coordinator_unreachable: Update Vendetta on the coordinator's computer first: no chat moves \
+         through one this old"
+    );
+    Ok(())
+}
+
 /// Whether a chat of this harness can go on at another computer.
 pub fn moves(provider: &str) -> bool {
     harness::capabilities(provider).transcript_cwd
@@ -187,6 +208,7 @@ fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
         "unsupported: a {provider} chat can't go on on another computer yet"
     );
     harnesses::launchable(Some(provider))?;
+    ensure_coordinator_moves()?;
     let of = json!({"conversation": key, "term": home.term});
     let about: HomeAbout = serde_json::from_value(ask("home_about", of.clone())?)?;
     let mut piece = |method: &str, params: Value| {
@@ -219,8 +241,7 @@ fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
     if history::recorded(key).is_empty()
         && harness::sessions::locate(provider, session, None)?.is_none()
     {
-        vendetta_protocol_rt::private_state_directory(&notes())?;
-        vendetta_protocol_rt::write_private(&note_of(key), key.as_bytes())?;
+        note_placed(key)?;
     }
     let transcript = vendetta_agents::agents::harness_link::held(provider)?
         .get()

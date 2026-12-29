@@ -19,7 +19,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::ErrorKind,
     net::{TcpListener, TcpStream},
     os::{
@@ -46,7 +46,7 @@ use vendetta_protocol::rpc::coordinator::{
     FleetCall, ListWorkersReply, PluginInstallConfirm, PluginInstallRetry, PluginInstalls,
     WorkerSetIcon,
 };
-use vendetta_protocol::rpc::homes::redirect;
+use vendetta_protocol::{rpc::homes::redirect, worker_identity, worker_key};
 
 /// How long a new connection has to say its first line.
 const FIRST_LINE: Duration = Duration::from_secs(10);
@@ -1291,6 +1291,9 @@ fn whole_call(
     }
     // By a key it had before, a chat that moved is reached where it is now.
     let present = |key: &str| coordinator.homes.present(key);
+    if call.method == "list_history" && call.params["conversation_keys"].is_array() {
+        return named_histories(coordinator, id, call);
+    }
     if let Some(now) = call.key.as_deref().and_then(present) {
         call.key = Some(now);
     }
@@ -1401,6 +1404,69 @@ fn hosts_call(
     Ok(Some(answer))
 }
 
+/// `list_history` of a worker's conversations named by its own keys, each asked of the worker that
+/// has it now: a chat left out would pass for one that is gone.
+fn named_histories(coordinator: &Coordinator, id: &str, call: FleetCall) -> Result<Value> {
+    use vendetta_people::people::remote::add_named;
+    let named = call.key.as_deref().and_then(worker_identity);
+    let (of, _) = named.context("Not a worker's key")?;
+    let mut on: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Each that moved, as it is named now and as it was asked for.
+    let mut moved: Vec<(String, String)> = Vec::new();
+    for key in call.params["conversation_keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let key = key.as_str().context("Not a conversation's key")?;
+        let key = match worker_identity(key) {
+            Some(_) => key.to_owned(),
+            None => worker_key(of, key).context("Not a conversation's key")?,
+        };
+        let key = match coordinator.homes.present(&key) {
+            Some(now) => {
+                moved.push((now.clone(), key));
+                now
+            }
+            None => key,
+        };
+        let (worker, own) = worker_identity(&key).context("Not a worker's key")?;
+        on.entry(worker.to_owned())
+            .or_default()
+            .push(own.to_owned());
+    }
+    let mut listing = json!({"entries": []});
+    for (worker, keys) in on {
+        let key = worker_key(&worker, &keys[0]);
+        let mut part = call.clone();
+        part.params["conversation_keys"] = json!(keys);
+        let mut answer = match coordinator.registry.name(&worker) {
+            None => history_of_former(coordinator, &worker, &part.params)?,
+            Some(_) => coordinator
+                .router
+                .call(id, true, &worker, FleetCall { key, ..part })?,
+        };
+        if let Some(rows) = answer["entries"].as_array_mut() {
+            coordinator.homes.arrange(rows);
+        }
+        if let Some(recorded) = answer["recorded"].as_array_mut() {
+            let known = |now: &str| recorded.iter().any(|one| one["conversation_key"] == now);
+            let asked = moved.iter().filter(|(now, _)| known(now));
+            let asked: Vec<Value> = asked
+                .map(|(_, asked)| json!({"conversation_key": asked}))
+                .collect();
+            recorded.extend(asked);
+        }
+        for field in ["entries", "recorded", "deleted"] {
+            add_named(&mut listing, field, answer[field].take());
+        }
+        if answer["incomplete"] == true {
+            listing["incomplete"] = json!(true);
+        }
+    }
+    Ok(listing)
+}
+
 /// `list_history` of a worker that is not enrolled, `args` naming its
 /// conversations by its own keys. One that left may join again with all of them,
 /// so it is only away. A removed one has none any more, and each named counts as
@@ -1452,7 +1518,8 @@ pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool)
     coordinator.installs.drop_worker(id);
     coordinator.router.forget(id);
     coordinator.joined.forget(id);
-    drop_shared(coordinator, id, made)
+    drop_shared(coordinator, id, made)?;
+    super::homes::follow(coordinator)
 }
 
 /// Worker `id`, gone, leaves nothing in the shared stores when it was `made`

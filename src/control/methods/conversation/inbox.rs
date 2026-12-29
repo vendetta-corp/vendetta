@@ -798,6 +798,17 @@ fn starts_after_all(conversation: &str) -> Starts {
     }
 }
 
+vendetta_instance::instance_local! {
+    /// The messages being handed on. One that comes back before it is over here is none of them any
+    /// more: else it would be over at both.
+    static HANDING: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::default();
+}
+
+fn handing() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>> {
+    HANDING.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
 /// Saves a message handed on from the computer the chat was at before, once under its id.
 pub(in crate::control::methods) fn take_waiting(asked: &TakeWaiting) -> Result<()> {
     let (provider, session) = vendetta_protocol::conversation_identity(&asked.agent)
@@ -809,11 +820,14 @@ pub(in crate::control::methods) fn take_waiting(asked: &TakeWaiting) -> Result<(
     let starts = kept.owners || kept.starts.is_some();
     kept.starts = starts.then(|| starts_after_all(&asked.agent));
     let key = (provider.to_owned(), session.to_owned());
-    match inbox::accept(&key, &asked.request, &asked.text, &kept) {
+    let mut handing = handing();
+    match inbox::accept_back(&key, &asked.request, &asked.text, &kept) {
         // Taken before, and over by now.
         Ok(_) | Err(Error::Settled(_)) => {}
         Err(error) => return Err(error.into()),
     }
+    handing.remove(&asked.request);
+    drop(handing);
     inbox::changed();
     Ok(())
 }
@@ -844,11 +858,13 @@ pub(crate) fn hand_on(beat: &dyn Fn()) -> Result<()> {
 fn hand_on_one(message: &Message, there: String, beat: &dyn Fn()) -> Result<()> {
     let (mut text, mut kept) = (message.text.clone(), message.kept.clone());
     for file in &mut kept.files {
-        // One that is gone, or can't go, is named as it was: its agent finds that it lacks.
-        if let Ok(path) = stage(&there, file, beat) {
-            text = text.replace(file.as_str(), &path);
-            *file = path;
+        // One that is gone is named as it was: its owner hears there that it lacks.
+        if !Path::new(file).exists() {
+            continue;
         }
+        let path = stage(&there, file, beat)?;
+        text = text.replace(file.as_str(), &path);
+        *file = path;
     }
     let asked = serde_json::to_value(TakeWaiting {
         agent: there.clone(),
@@ -856,9 +872,13 @@ fn hand_on_one(message: &Message, there: String, beat: &dyn Fn()) -> Result<()> 
         text,
         kept: serde_json::to_value(kept)?,
     })?;
-    crate::worker::fleet::agent_call(&there, TakeWaiting::METHOD, asked)?;
-    message.settle(inbox::State::Cancelled, Some("handed_on"))?;
-    Ok(())
+    handing().insert(message.request.clone());
+    let taken = crate::worker::fleet::agent_call(&there, TakeWaiting::METHOD, asked);
+    let mut handing = handing();
+    if handing.remove(&message.request) && taken.is_ok() {
+        message.settle(inbox::State::Cancelled, Some(inbox::HANDED_ON))?;
+    }
+    taken.map(|_| ())
 }
 
 /// Writes `file` at the computer of the agent `there`: its path there.
@@ -885,7 +905,7 @@ fn stage(there: &str, file: &str, beat: &dyn Fn()) -> Result<String> {
             video: ["mp4", "mov"].contains(&extension),
             extension: extension.to_owned(),
         };
-        let staged = crate::worker::fleet::agent_call(
+        let staged = crate::worker::fleet::chat_call(
             there,
             StageAgentFile::METHOD,
             serde_json::to_value(asked)?,

@@ -449,6 +449,8 @@ pub(super) fn ask(coordinator: &Coordinator, asked: &DeleteAgent) -> Result<Dele
     let now = super::now_ms();
     let kept = (coordinator.deletions).ask(&asked.agent, asked.exited, now, enrolled)?;
     coordinator.homes.deleted(agent, worker)?;
+    // Of a move that ends so, its schedules fire where it stays.
+    super::homes::follow(coordinator)?;
     Ok(DeletionAsked {
         computer: coordinator.registry.name(worker),
         ..kept
@@ -619,12 +621,15 @@ fn step(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Result<bool>
 }
 
 /// Has `worker` delete `one`, unless it was used since the owner asked, or is kept
-/// there: a mark says not when it was set, so it may be the owner's later word.
+/// there: a mark says not when it was set, so it may be the owner's later word. Of a chat that moved
+/// it is an older one, and the chat is deleted where it lived.
 fn delete(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Answer {
     // Its clock may differ, and so may this one from what it was then: the earlier counts.
     let ago = super::now_ms().saturating_sub(one.asked_ms).max(0);
+    let (_, conversation) = worker_identity(&one.agent).unwrap_or_default();
+    let unless_kept = !coordinator.homes.left_over(conversation, worker);
     let asked = json!({"agent": one.agent, "exited": one.exited, "asked_ms_ago": ago,
-        "unused_since_ms": one.asked_ms, "unless_kept": true});
+        "unused_since_ms": one.asked_ms, "unless_kept": unless_kept});
     let answer = call(coordinator, worker, "delete_agent", asked, one.id.clone())
         .and_then(|answer| Ok(serde_json::from_value::<AgentDeleted>(answer)?));
     match answer {

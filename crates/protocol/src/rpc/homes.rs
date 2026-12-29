@@ -75,7 +75,7 @@ pub fn redirect(params: &mut Value, present: impl Fn(&str) -> Option<String>) {
             *key = Value::String(now);
         }
     };
-    for name in NAMES.iter().chain(&["conversation_keys"]) {
+    for name in NAMES.iter().chain(&["conversation_keys", "managed_by"]) {
         match params.get_mut(*name) {
             Some(Value::Array(keys)) => keys.iter_mut().for_each(follow),
             Some(key) => follow(key),

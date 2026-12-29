@@ -42,6 +42,7 @@ pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -
             crate::worker::moves::moves(provider),
             "unsupported: a {provider} chat can't go on on another computer yet"
         );
+        crate::worker::moves::ensure_coordinator_moves()?;
         let workers = crate::worker::coordinator::workers().workers;
         let to = workers
             .into_iter()

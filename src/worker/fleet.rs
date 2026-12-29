@@ -486,11 +486,13 @@ pub fn prompts(
     mut args: ListPrompts,
     local: impl FnOnce(&ListPrompts) -> Prompts,
 ) -> Result<Prompts> {
-    if let Some((worker, _)) = args.conversation_key.as_deref().and_then(worker_identity) {
+    if let Some(key) =
+        (args.conversation_key.as_deref()).filter(|key| worker_identity(key).is_some())
+    {
         let link = link().context(UNLINKED)?;
         let answer = send(
             &link,
-            on_worker(worker, "prompts", serde_json::to_value(&args)?),
+            on_agent(key, "prompts", serde_json::to_value(&args)?),
         )?;
         return Ok(serde_json::from_value(answer)?);
     }
@@ -1257,13 +1259,15 @@ fn others_agents() -> Option<OthersAgents> {
     )
 }
 
-/// The keys of the conversations a listing's `entries` are of.
+/// The keys of the conversations a listing's `entries` are of, with those they had before they moved.
 fn conversations_in(entries: &Value) -> impl Iterator<Item = String> + '_ {
+    let entries = entries.as_array().into_iter().flatten();
     entries
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
+        .flat_map(|entry| {
+            let early = entry["early_keys"].as_array().into_iter().flatten();
+            std::iter::once(&entry["conversation_key"]).chain(early)
+        })
+        .filter_map(|key| key.as_str().map(str::to_owned))
 }
 
 fn listing(
@@ -2031,6 +2035,15 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
         )
     })?;
     send(&link, on_agent(key, method, params))
+}
+
+/// [`agent_call`] about a chat, whether or not its agent runs.
+pub fn chat_call(key: &str, method: &str, params: Value) -> Result<Value> {
+    let call = FleetCall {
+        history: true,
+        ..on_agent(key, method, params)
+    };
+    send(&link().context(UNLINKED)?, call)
 }
 
 /// Leaves the owner's deletion of `key`, whose worker is off, with the

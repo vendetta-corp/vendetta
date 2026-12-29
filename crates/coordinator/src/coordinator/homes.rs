@@ -47,8 +47,9 @@ const LIMIT: usize = 8192;
 struct Saved {
     version: u64,
     value: Vec<ChatHome>,
-    /// The workers whose last link knew of this: any other would go on with a chat that moved.
-    knows: BTreeSet<String>,
+    /// The workers whose last link could move a chat: any other would go on with one that moved, or
+    /// lose what goes along with it.
+    movers: BTreeSet<String>,
     /// What goes along with each that moves now, by its key.
     leaving: BTreeMap<String, Leaving>,
 }
@@ -111,7 +112,7 @@ impl Homes {
             let next = Saved {
                 version: saved.version + 1,
                 value,
-                knows: saved.knows.clone(),
+                movers: saved.movers.clone(),
                 leaving,
             };
             self.save(&mut saved, next)?;
@@ -151,22 +152,22 @@ impl Homes {
         Ok(())
     }
 
-    /// Worker `id` linked; whether it `knows` where its chats live is noted for when it is off.
-    pub fn linked(&self, id: &str, knows: bool) -> Result<()> {
+    /// Worker `id` linked; whether it `moves` chats is noted for when it is off.
+    pub fn linked(&self, id: &str, moves: bool) -> Result<()> {
         let mut saved = self.lock();
-        if saved.knows.contains(id) == knows {
+        if saved.movers.contains(id) == moves {
             return Ok(());
         }
         let mut next = saved.clone();
-        match knows {
-            true => next.knows.insert(id.to_owned()),
-            false => next.knows.remove(id),
+        match moves {
+            true => next.movers.insert(id.to_owned()),
+            false => next.movers.remove(id),
         };
         self.save(&mut saved, next)
     }
 
-    fn knows(&self, id: &str) -> bool {
-        self.lock().knows.contains(id)
+    fn moves(&self, id: &str) -> bool {
+        self.lock().movers.contains(id)
     }
 
     pub fn version(&self) -> u64 {
@@ -207,7 +208,9 @@ impl Homes {
             if home.present(key).is_some() {
                 return false;
             }
-            homes::note_early(row, home.earlier());
+            if worker_identity(key).is_some_and(|(worker, _)| worker == home.place()) {
+                homes::note_early(row, home.earlier());
+            }
             true
         });
     }
@@ -274,6 +277,13 @@ impl Homes {
             over(list);
             Ok(left)
         })
+    }
+
+    /// Whether what worker `id` has of the conversation is only left there: it was deleted where it
+    /// lived last.
+    pub(super) fn left_over(&self, conversation: &str, id: &str) -> bool {
+        self.of(conversation)
+            .is_some_and(|one| one.deleted && one.home != id)
     }
 
     /// The worker that fires a schedule of the conversation: none while it moves; nothing of one
@@ -400,8 +410,11 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
         conversation_identity(conversation).is_some(),
         "It names no conversation"
     );
-    for id in [from, &asked.to] {
-        can(coordinator, id)?;
+    // One that is given up needs nothing of the computer it did not come to.
+    if coordinator.homes.leaves(conversation).as_ref() != Some(&asked.to) {
+        for id in [from, &asked.to] {
+            can(coordinator, id)?;
+        }
     }
     let mut leaves = Leaving::default();
     // Asked before anybody hears of the move, and stops the chat; not of one under way.
@@ -424,13 +437,23 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
         let mut marks = marks(coordinator, &home, conversation);
         let (now, launch) = match stood {
             Some(stood) => {
-                marks = marks.map(|marks| ChatMarks {
+                // A list has the chats of the last week alone.
+                marks = Some(ChatMarks {
                     kept: stood.kept,
-                    ..marks
+                    ..marks.unwrap_or_default()
                 });
                 (Some(stood.files), stood.launch)
             }
-            None => (None, None),
+            None => {
+                // Nobody can say whether it is kept: so that nothing deletes it by itself, it is.
+                marks = marks.or_else(|| {
+                    Some(ChatMarks {
+                        kept: true,
+                        ..ChatMarks::default()
+                    })
+                });
+                (None, None)
+            }
         };
         let copy = coordinator.message_logs.whole_of(&home, conversation)?;
         whole_enough(copy.map(|copy| as_of(copy, now)), asked.knowing)?;
@@ -606,10 +629,13 @@ fn project_of(
 /// `home_about`: what worker `id`, which it moves to, needs to know of the conversation.
 fn about(coordinator: &Coordinator, id: &str, asked: &HomeSettle) -> Result<HomeAbout> {
     let home = (coordinator.homes).moving(&asked.conversation, id, asked.term)?;
+    can(coordinator, id)?;
     let from = home.past.last().map(String::as_str).unwrap_or_default();
     let leaving = coordinator.homes.lock().leaving.clone();
-    let leaves = leaving.get(&asked.conversation).cloned();
-    let leaves = leaves.unwrap_or_default();
+    // An older coordinator, which began the move, kept less.
+    let leaves = leaving.get(&asked.conversation).cloned().context(
+        "What goes along with this chat was not noted: move it back, and then here again",
+    )?;
     let project = Some(leaves.project);
     let chat = coordinator.message_logs.chat(from, &asked.conversation)?;
     Ok(HomeAbout {
@@ -707,8 +733,8 @@ fn can(coordinator: &Coordinator, id: &str) -> Result<()> {
         bail!("It is not one of the owner's computers");
     };
     ensure!(
-        coordinator.homes.knows(id),
-        "worker_unreachable: {name} needs the update"
+        coordinator.homes.moves(id),
+        "worker_unreachable: Update Vendetta on {name} first: the one it has moves no chats"
     );
     Ok(())
 }
@@ -963,10 +989,10 @@ mod tests {
     fn a_worker_is_known_by_its_last_link() {
         let dir = tempfile::tempdir().unwrap();
         let homes = open(&dir);
-        assert!(!homes.knows("a"));
+        assert!(!homes.moves("a"));
         homes.linked("a", true).unwrap();
-        assert!(open(&dir).knows("a"));
+        assert!(open(&dir).moves("a"));
         homes.linked("a", false).unwrap();
-        assert!(!open(&dir).knows("a"));
+        assert!(!open(&dir).moves("a"));
     }
 }

@@ -83,6 +83,12 @@ fn desk() -> Desk {
 
 /// [`desk`], the chat being in the checkout of the repository at `url` that only the first has.
 fn desk_in(project: Option<(&Forge, &str)>) -> Desk {
+    desk_with(project, &[SESSION], true)
+}
+
+/// [`desk`], the first computer having these chats, each with a message that waits when it `says` one;
+/// where it does not, their harness is there too.
+fn desk_with(project: Option<(&Forge, &str)>, sessions: &[&str], says: bool) -> Desk {
     timers(&[
         ("COORDINATOR_POLL", "100"),
         ("INBOX_AGAIN", "100"),
@@ -104,8 +110,11 @@ fn desk_in(project: Option<(&Forge, &str)>) -> Desk {
 
     let coordinator = Coordinator::start("");
     let forge = project.map(|(forge, _)| forge);
-    let mut a = Worker::with_tmux("a", forge, |_| String::new());
-    let b = Worker::with_tmux("b", forge, |_| toml);
+    let mut a = Worker::with_tmux("a", forge, |_| match says {
+        true => String::new(),
+        false => toml.clone(),
+    });
+    let b = Worker::with_tmux("b", forge, |_| toml.clone());
     b.0.launcher(false);
     let large = carried(&a).join("work-at-a").join(SESSION);
     std::fs::create_dir_all(&large).unwrap();
@@ -115,7 +124,7 @@ fn desk_in(project: Option<(&Forge, &str)>) -> Desk {
         forge.clone(url, &checkout);
     }
     let at = project.map_or("", |_| checkout.to_str().unwrap());
-    past_in(&mut a, at, &[SESSION], true);
+    past_in(&mut a, at, sessions, says);
     let transcript = Desk::found(&a).unwrap();
     let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
@@ -663,4 +672,158 @@ fn all_of_a_chat_goes_along_and_its_old_keys_lead_there() {
         || (recorded(&desk.a) + recorded(&desk.b) == 0).then_some(()),
     );
     assert!(listed(&desk.a).is_empty() && listed(&desk.b).is_empty());
+}
+
+/// Says `request` to the chat at `worker`, with a file of that computer's: its path.
+fn says_with_a_file(worker: &Worker, request: &str) -> String {
+    let file = worker.0.run(|| {
+        use std::os::unix::fs::DirBuilderExt;
+        let folder = crate::control::methods::media_folder();
+        let mut made = std::fs::DirBuilder::new();
+        made.recursive(true).mode(0o700).create(&folder).unwrap();
+        folder.join(format!("{request}.txt"))
+    });
+    std::fs::write(&file, request).unwrap();
+    let file = file.to_str().unwrap().to_owned();
+    let entries = worker.call("list_history", json!({}))["entries"].clone();
+    let mut entries = entries.as_array().unwrap().iter();
+    let its = entries.find(|entry| entry["conversation_key"] == *key());
+    let sent = worker.call(
+        "send_message",
+        json!({"id": its.unwrap()["id"], "text": format!("See {file}"), "request": request,
+            "files": [file]}),
+    );
+    assert_eq!(sent["delivery"], "waiting", "{sent}");
+    file
+}
+
+/// How the message `request` stands at `worker`.
+fn at(worker: &Worker, request: &str) -> Option<inbox::Message> {
+    worker.0.run(|| inbox::find(request)).unwrap()
+}
+
+fn over(worker: &Worker, request: &str) -> bool {
+    at(worker, request).is_some_and(|message| message.state == inbox::State::Cancelled)
+}
+
+/// `request` waits at `worker` with its one file there, whose words are its name; that file.
+fn waits_with_its_file(worker: &Worker, request: &str) -> String {
+    let message = wait(
+        || format!("{request} came"),
+        || at(worker, request).filter(|message| message.state != inbox::State::Cancelled),
+    );
+    assert_eq!(message.state, inbox::State::Waiting, "{:?}", message.why);
+    let [file] = &message.kept.files[..] else {
+        panic!("{:?}", message.kept.files)
+    };
+    assert!(message.text.contains(file.as_str()), "{}", message.text);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), request);
+    assert!(
+        std::path::Path::new(file).starts_with(worker.state()),
+        "{file}"
+    );
+    file.clone()
+}
+
+#[test]
+fn a_message_handed_on_has_its_file_there() {
+    let desk = desk();
+    broken(&desk, "folder");
+    let file = says_with_a_file(&desk.a, "meanwhile");
+    desk.b.0.run(|| BREAKS.lock().unwrap().0 = None);
+    waits_with_its_file(&desk.b, "meanwhile");
+    wait(
+        || "it is over at a".into(),
+        || over(&desk.a, "meanwhile").then_some(()),
+    );
+    assert!(!std::path::Path::new(&file).exists());
+}
+
+#[test]
+fn a_message_handed_on_comes_back_with_its_chat() {
+    let desk = desk_with(None, &[SESSION], false);
+    broken(&desk, "folder");
+    says_with_a_file(&desk.a, "meanwhile");
+    desk.b.0.run(|| BREAKS.lock().unwrap().0 = None);
+    waits_with_its_file(&desk.b, "meanwhile");
+    wait(
+        || "it is over at a".into(),
+        || over(&desk.a, "meanwhile").then_some(()),
+    );
+    desk.move_to("a");
+    wait(
+        || format!("it lives at a again: {:?}", desk.stands()),
+        || Desk::writes(&desk.a).then_some(()),
+    );
+    waits_with_its_file(&desk.a, "meanwhile");
+    wait(
+        || "it is over at b".into(),
+        || over(&desk.b, "meanwhile").then_some(()),
+    );
+    assert!(!over(&desk.a, "meanwhile"));
+}
+
+/// The note of what a move put there outlives a restart right after it.
+#[test]
+fn a_chat_that_moves_on_stays_whole_where_it_is() {
+    let desk = desk();
+    let c = Worker::with_tmux("c", None, |_| {
+        format!("[harnesses.carried]\ncommand = [{:?}]\n", desk.starts)
+    });
+    c.0.launcher(false);
+    c.join(&desk.coordinator, "c");
+    desk.move_to("b");
+    desk.settled_at_b();
+    c.0.run(|| BREAKS.lock().unwrap().0 = Some("fetched"));
+    desk.move_to("c");
+    wait(
+        || format!("it moves on: {:?}", desk.stands()),
+        || (!Desk::writes(&desk.b)).then_some(()),
+    );
+    desk.b.0.run(|| {
+        crate::worker::moves::note_placed(&key()).unwrap();
+        crate::worker::moves::remove_left(&Default::default()).unwrap();
+    });
+    assert_eq!(Desk::found(&desk.b).as_ref(), Some(&desk.transcript));
+    desk.move_to("b");
+    wait(
+        || format!("given up, it lives at b: {:?}", desk.stands()),
+        || Desk::writes(&desk.b).then_some(()),
+    );
+    assert_eq!(Desk::found(&desk.b).as_ref(), Some(&desk.transcript));
+}
+
+/// A computer that never had the chat is told nothing of its move.
+#[test]
+fn a_third_computer_finds_a_chat_that_moved_by_its_earlier_key() {
+    use crate::control::methods::Control;
+    let desk = desk_with(None, &[SESSION, "two"], true);
+    let c = Worker::with_tmux("c", None, |_| String::new());
+    c.join(&desk.coordinator, "c");
+    desk.move_to("b");
+    desk.settled_at_b();
+    let of_a = |session: &str| desk.chat.replace(&key(), &key_of(session));
+    let (moved, stays) = (of_a(SESSION), of_a("two"));
+    for named in [[&moved, &stays], [&stays, &moved]] {
+        let keys = [named[0].clone(), named[1].clone(), of_a("never")];
+        let held = wait(
+            || "the others answer c".into(),
+            || {
+                c.0.run(|| {
+                    let tmux = Some(c.tmux_socket().to_owned());
+                    let tmux = vendetta_agents::terminals::terminal::open(tmux).unwrap();
+                    let mut control = Control::new(tmux);
+                    let live = crate::worker::fleet::live_agents(&mut control);
+                    crate::worker::fleet::held(&mut control, &live, &keys)
+                })
+            },
+        );
+        assert!(held.contains(&moved) && held.contains(&stays), "{held:?}");
+        assert!(!held.contains(&keys[2]), "{held:?}");
+    }
+    let prompts = c.owner("prompts", json!({"conversation_key": moved}));
+    assert!(prompts["prompts"].is_array(), "{prompts}");
+
+    let gone = c.owner("delete_agent", json!({"agent": moved, "exited": true}));
+    assert_eq!(gone["deleted"], true, "{gone}");
 }

@@ -303,9 +303,8 @@ fn target_of(entry: &Entry, fleet: &Fleet) -> Option<(String, Option<String>)> {
         && let Some(home) =
             (fleet.homes).get(&vendetta_protocol::logged_key(&schedule.provider, session))
     {
-        let place = schedule.placement.as_ref();
-        let place = place.and_then(|placement| placement.place.as_ref());
-        let there = place.map(|_| vendetta_protocol::rpc::projects::HOST.to_owned());
+        let there = schedule.placement.as_ref();
+        let there = there.map(|_| vendetta_protocol::rpc::projects::HOST.to_owned());
         return home.clone().filter(|id| known(id)).map(|id| (id, there));
     }
     let worker = if schedule.plugin.is_some() {

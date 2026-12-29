@@ -23,9 +23,10 @@ use serde_json::Value;
 /// people who share with it. 12: a whole call with the rights of the
 /// coordinator's own app, and which pictures it drew (`pictures`). 13: which
 /// harnesses a worker can start (`harnesses`). 14: where the chats live that were
-/// moved (`homes`).
+/// moved (`homes`). 15: chats that move (`home_move`). 16: what goes along with one
+/// (`home_about`'s `marks` and `launch`), and the messages that waited for it (`take_waiting`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 15;
+pub const LINK_PROTOCOL: u32 = 16;
 /// The oldest link protocol a worker sends its coordinator calls to other
 /// workers over.
 pub const CALLS_PROTOCOL: u32 = 8;
@@ -372,6 +373,8 @@ pub const HARNESSES_PROTOCOL: u32 = 13;
 /// The first by which a worker leaves alone what lives elsewhere, and goes on with what moves to it
 /// ([`super::homes`]).
 pub const HOMES_PROTOCOL: u32 = 15;
+/// The first by which a chat moves: both computers and the coordinator speak it, or it stays.
+pub const MOVES_PROTOCOL: u32 = 16;
 
 /// A harness of a worker's, and why no agent of it starts on its host now: the
 /// program is missing, a placement rule denies it, or it is signed out.

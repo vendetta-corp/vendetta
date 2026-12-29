@@ -538,6 +538,8 @@ pub(crate) use teams::{ListPart, ListReading, list_order_of};
 mod library;
 mod moves;
 mod uploads;
+#[cfg(test)]
+pub(crate) use uploads::folder as media_folder;
 mod workflows;
 
 /// One worker method: its handler gets the method's name and arguments.
