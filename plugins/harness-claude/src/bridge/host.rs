@@ -4,8 +4,8 @@ use super::pipe::{Event, answer};
 use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
     Asked, Call, CommandList, Compacted, Ended, External, Fate, HeaderEffort, Held, Identity,
-    MAX_OUTPUT_CHARS, Operation, Pending, Poll, Queued, Settle, Settlement, Snapshot, Stored,
-    SwitchLines, Switching, command_id,
+    MAX_OUTPUT_CHARS, Operation, Pending, Poll, Queued, ReplyText, Settle, Settlement, Snapshot,
+    Stored, SwitchLines, Switching, command_id,
 };
 use super::{
     BEAT, BODY_LIMIT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed,
@@ -36,6 +36,9 @@ pub(super) struct Host {
     pub(super) healthy: Option<Instant>,
     pub(super) pending: Option<Pending>,
     pub(super) settled: Option<(String, String, Settlement)>,
+    /// Who reads the reply as it is written.
+    pub(super) reads: super::reads::Reads,
+    pub(super) reads_along: bool,
     pub(super) hook: PathBuf,
     pub(super) hook_inode: Option<(u64, u64)>,
     /// The record last written, its heartbeat left out, and when: a poll that
@@ -94,10 +97,13 @@ impl Host {
     /// The poll `bytes`, answered with `reply`, if it is left open instead.
     /// With no state known it is answered at once, which has the Mod send it.
     pub(super) fn holds(&self, path: &str, bytes: &[u8], reply: &Value) -> Option<Poll> {
-        (path == "/poll" && reply["command"].is_null() && self.snapshot.is_some())
-            .then(|| serde_json::from_slice::<Poll>(bytes).ok())
-            .flatten()
-            .filter(|poll| poll.wait && !(poll.turn && self.rests()))
+        (path == "/poll"
+            && reply["command"].is_null()
+            && reply["again"].is_null()
+            && self.snapshot.is_some())
+        .then(|| serde_json::from_slice::<Poll>(bytes).ok())
+        .flatten()
+        .filter(|poll| poll.wait && !(poll.turn && self.rests()))
     }
     /// Leaves the poll `asked` open until a command comes ([`Host::release`]).
     pub(super) fn hold(&mut self, asked: Asked, poll: &Poll) {
@@ -129,15 +135,56 @@ impl Host {
         let waits = self.pending.as_ref().is_some_and(|p| p.command.is_some());
         if matches!(&held.asked, Asked::Http(stream) if readable(stream)) {
             self.held = None;
-        } else if waits || now >= held.since + self.hold_for(held) {
+        } else if waits || self.untold() || now >= held.since + self.hold_for(held) {
             self.end_held();
         } else if held.turn && self.rests() {
             // Not to be asked again at once, but at the Mod's next heartbeat.
-            self.answer_held(&json!({"v":1,"command":null}));
+            let answer = self.poll_answer(None);
+            self.answer_held(&answer);
         } else {
             return;
         }
         self.healthy = Some(now);
+    }
+    /// Whether the Mod still has to hear that someone reads along, or no longer does.
+    fn untold(&self) -> bool {
+        self.reads.told != self.reads_along
+            && self.snapshot.as_ref().is_some_and(|snapshot| snapshot.live)
+    }
+    /// A poll's answer, which also says whether someone reads the reply along.
+    fn poll_answer(&mut self, command: Option<Value>) -> Value {
+        self.reads.told = self.reads_along;
+        let mut answer = json!({"v":1,"command":command});
+        if self.reads_along {
+            answer["live"] = json!(true);
+        }
+        answer
+    }
+    pub(super) fn serve_reads(&mut self, now: Instant) {
+        self.reads_along = self.reads.answer(now);
+    }
+    /// A read of the reply being written: answered as there is more of it.
+    fn read_live(&mut self, request: External, mut stream: UnixStream) -> Result<()> {
+        let mut response = self.response();
+        let Operation::Live { after, wait_ms } = request.op else {
+            bail!("Invalid live read");
+        };
+        if request.v != 1 || request.identity != self.identity {
+            response["ok"] = json!(false);
+            response["error"] = json!("stale_identity");
+            response["rejected"] = json!(true);
+        } else if !self.live() {
+            response["supported"] = json!(false);
+        } else {
+            self.reads.wait(stream, response, after, wait_ms);
+            return Ok(());
+        }
+        respond_external(&mut stream, &response);
+        Ok(())
+    }
+    /// Whether the Mod sends the reply's text: supposed until its first state says.
+    fn live(&self) -> bool {
+        self.snapshot.as_ref().is_none_or(|snapshot| snapshot.live)
     }
     /// A suspended Claude keeps its poll open and reads nothing: the poll no
     /// longer says that the Mod is there. On the pipe it is answered, which the
@@ -184,7 +231,11 @@ impl Host {
         Ok(())
     }
     fn end_held(&mut self) {
-        self.answer_held(&json!({"v":1,"command":null,"again":true}));
+        if self.held.is_some() {
+            let mut answer = self.poll_answer(None);
+            answer["again"] = json!(true);
+            self.answer_held(&answer);
+        }
     }
     fn answer_held(&mut self, reply: &Value) {
         match self.held.take().map(|held| held.asked) {
@@ -728,6 +779,7 @@ impl Host {
                     self.header = None;
                     self.switching = None;
                     self.compacted = None;
+                    self.reads.clear();
                     self.identity.session_id = snapshot.session_id.clone();
                 }
                 self.seq = snapshot.seq;
@@ -775,7 +827,22 @@ impl Host {
                     command["left_ms"] = json!(left.as_millis() as u64);
                     Some(command)
                 });
-                Ok(json!({"v":1,"command":command}))
+                // One left open would not say it: asked again, it is.
+                let again = command.is_none() && self.untold();
+                let mut answer = self.poll_answer(command);
+                if again {
+                    answer["again"] = json!(true);
+                }
+                Ok(answer)
+            }
+            "/text" => {
+                let reply: ReplyText = serde_json::from_slice(bytes)?;
+                ensure!(
+                    reply.v == 1 && reply.session_id == self.identity.session_id,
+                    "Another session's reply"
+                );
+                self.reads.heard(reply);
+                Ok(json!({"v":1,"ok":true}))
             }
             "/settle" => {
                 let settle: Settle = serde_json::from_slice(bytes)?;
@@ -886,6 +953,9 @@ impl Host {
         if matches!(request.op, Operation::PolicyWait) {
             return self.policy_waits(request, stream);
         }
+        if matches!(request.op, Operation::Live { .. }) {
+            return self.read_live(request, stream);
+        }
         let mut response = self.response();
         let result = self.operation(request, &mut response);
         match result {
@@ -962,8 +1032,9 @@ impl Host {
             "Stale interactive identity"
         );
         match request.op {
-            Operation::PolicyWait => bail!("Invalid external route"),
+            Operation::PolicyWait | Operation::Live { .. } => bail!("Invalid external route"),
             Operation::Inspect => {
+                response["live"] = json!(self.live());
                 response["deliveries"] = json!(
                     self.deliveries
                         .iter()

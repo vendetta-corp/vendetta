@@ -4,7 +4,8 @@
 body and its JSON and returns what the model says: a string,
 `tool(id, name, input)` for one tool call, a list of them for calls Claude
 runs one after another, `held(said, until)` for a reply that stops after its
-blocks and ends only once the event `until` is set, `refused(category)`, or None to leave the
+blocks and ends only once the event `until` is set, `slowly(blocks, every, cut)` for text
+written piece by piece, `refused(category)`, or None to leave the
 request unanswered. Each reply has its own message ID and reports the `usage` given.
 Model listings answer empty and token counts answer 1, as every Claude test
 needs.
@@ -13,7 +14,10 @@ needs.
 import http.server
 import itertools
 import json
+import socket
+import struct
 import threading
+import time
 
 
 def event(name, data):
@@ -33,6 +37,27 @@ class held:
 
     def __init__(self, said, until):
         self.said, self.until = said, until
+
+
+class slowly:
+    """Text blocks written piece by piece, one each `every` seconds; with `cut`, the connection
+    breaks after that many pieces."""
+
+    def __init__(self, blocks, every, cut=None):
+        self.blocks, self.every, self.cut = blocks, every, cut
+
+    def events(self):
+        written = 0
+        for index, pieces in enumerate(self.blocks):
+            yield 0, event('content_block_start', {'type': 'content_block_start', 'index': index,
+                                                   'content_block': {'type': 'text', 'text': ''}})
+            for piece in pieces:
+                if written == self.cut:
+                    raise ConnectionAbortedError
+                written += 1
+                yield self.every, event('content_block_delta', {'type': 'content_block_delta', 'index': index,
+                                                                'delta': {'type': 'text_delta', 'text': piece}})
+            yield 0, event('content_block_stop', {'type': 'content_block_stop', 'index': index})
 
 
 class refused:
@@ -112,6 +137,27 @@ def handler(answer, usage=(1, 1), headers=None):
             self.end_headers()
             self.wfile.write(body)
 
+        def write_slowly(self, said):
+            start, end = stream_parts('', *usage)
+            self.send_response(200)
+            self.send_header('content-type', 'text/event-stream')
+            self.send_header('connection', 'close')
+            self.end_headers()
+            self.close_connection = True
+            try:
+                self.wfile.write(start.split(b'event: content_block_start')[0])
+                for wait, sent in said.events():
+                    time.sleep(wait)
+                    self.wfile.write(sent)
+                    self.wfile.flush()
+                self.wfile.write(end)
+            except ConnectionAbortedError:
+                # A reset, not an end: the reader knows the reply is not whole.
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+                self.connection.close()
+            except OSError:
+                pass  # Claude went, as at Escape.
+
         def do_GET(self):
             if self.path.startswith('/api/claude_code/policy_limits'):
                 # What the API answers an account with no organization policy: without it,
@@ -142,6 +188,10 @@ def handler(answer, usage=(1, 1), headers=None):
                 if said.until.wait(120):
                     self.wfile.write(end)
                 return
+            if isinstance(said, slowly) and request.get('stream'):
+                return self.write_slowly(said)
+            if isinstance(said, slowly):
+                said = ''.join(''.join(pieces) for pieces in said.blocks)
             if isinstance(said, held):
                 said = said.said
             if request.get('stream'):

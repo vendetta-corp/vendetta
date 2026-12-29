@@ -95,7 +95,27 @@ impl Control {
         self.call_reply(name, arguments)?.into_value()
     }
 
-    pub(crate) fn call_reply(&mut self, name: &str, mut arguments: Value) -> Result<Reply> {
+    pub(crate) fn call_reply(&mut self, name: &str, arguments: Value) -> Result<Reply> {
+        if self.depth > 0 || name != "read_agent_live" {
+            return self.call_reply_as_is(name, arguments);
+        }
+        let id = arguments["id"].as_str().unwrap_or_default().to_owned();
+        self.call_reply_as_is(name, arguments).or_else(|error| {
+            let said = format!("{error:#}");
+            // The agent's computer or sharer is of a release before: it has none, which is no error.
+            let before = ["Unknown tool: read_agent_live", "peer_unsupported"];
+            if before.iter().any(|old| said.contains(old)) {
+                let none = vendetta_protocol::rpc::conversation::AgentLive {
+                    id,
+                    ..Default::default()
+                };
+                return Ok(Reply::Value(serde_json::to_value(none)?));
+            }
+            Err(error)
+        })
+    }
+
+    fn call_reply_as_is(&mut self, name: &str, mut arguments: Value) -> Result<Reply> {
         if self.depth == 0
             && self.named_caller.is_none()
             && NAMES_CALLER.contains(&name)

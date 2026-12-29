@@ -1130,3 +1130,45 @@ fn work_has_ended_only_once_the_bridge_says_so() {
     fs::remove_file(fixture.client.socket_path()).unwrap();
     assert!(fixture.client.end().is_err(), "no bridge");
 }
+
+#[test]
+fn a_live_read_says_what_is_new_and_a_bridge_without_one_is_not_asked_twice() {
+    vendetta_layers_testing::serve();
+    let fixture = Fixture::new();
+    let line = |more: Value| {
+        let mut response = fixture.response(None, None);
+        response
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let mut bytes = serde_json::to_vec(&response).unwrap();
+        bytes.push(b'\n');
+        bytes
+    };
+    let read = |answers| {
+        let server = fixture.serve_bytes(answers);
+        let live = (fixture.client).live(Some("k.0.1.1.3".into()), Duration::from_millis(20));
+        (live.unwrap(), server.join().unwrap())
+    };
+    let new = json!({"block":"k.1","at":3,"text":"lo","source":"row"});
+    let (live, asked) = read(vec![line(
+        json!({"supported":true,"cursor":"k.0.2.1.5","reset":false,"blocks":[new]}),
+    )]);
+    assert_eq!(
+        (&asked[0]["op"], &asked[0]["after"], &asked[0]["wait_ms"]),
+        (&json!("live"), &json!("k.0.1.1.3"), &json!(20))
+    );
+    assert!(live.supported && live.cursor.as_deref() == Some("k.0.2.1.5"));
+    assert_eq!(serde_json::to_value(&live.blocks).unwrap(), json!([new]));
+    // A helper of the release before hangs up on it, and doesn't say `live` when inspected.
+    let (live, asked) = read(vec![Vec::new(), line(json!({}))]);
+    assert!(!live.supported);
+    assert_eq!((asked.len(), &asked[1]["op"]), (2, &json!("inspect")));
+    // A bridge that names it unsupported.
+    let refused = json!({"ok":false,"error":"unsupported","rejected":true});
+    assert!(!read(vec![line(refused)]).0.supported);
+    // One replaced meanwhile goes on from the same cursor.
+    let (live, _) = read(vec![Vec::new(), line(json!({"live":true}))]);
+    assert!(live.supported && live.blocks.is_empty());
+    assert_eq!(live.cursor.as_deref(), Some("k.0.1.1.3"));
+}

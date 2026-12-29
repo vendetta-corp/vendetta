@@ -57,6 +57,10 @@ pub(crate) const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 /// together: a sandbox's link has 16 channels, and the owner keeps the rest.
 const PERSON_CALLS: usize = 4;
 const PEOPLE_CALLS: usize = 8;
+/// Of those, the ones that may wait on a reply being written: the rest stay free for what a person
+/// does meanwhile.
+const PERSON_LIVE: usize = 2;
+const PEOPLE_LIVE: usize = 4;
 /// What reading the message log counts as among them: no sandbox's name.
 const LOG: &str = "message log";
 /// The longest `wait_for_agent` across a share, as on this host.
@@ -75,11 +79,21 @@ struct Slot<'a> {
 
 impl Slots {
     fn take(&self, sandbox: &str, person: &str) -> Option<Slot<'_>> {
+        self.take_of(sandbox, person, PERSON_CALLS, PEOPLE_CALLS)
+    }
+
+    fn take_of(
+        &self,
+        sandbox: &str,
+        person: &str,
+        person_most: usize,
+        people_most: usize,
+    ) -> Option<Slot<'_>> {
         let mut all = self.0.lock().unwrap();
         let sandbox_calls = all.entry(sandbox.to_owned()).or_default();
         let total: usize = sandbox_calls.values().sum();
         let theirs = sandbox_calls.entry(person.to_owned()).or_default();
-        if *theirs >= PERSON_CALLS || total >= PEOPLE_CALLS {
+        if *theirs >= person_most || total >= people_most {
             return None;
         }
         *theirs += 1;
@@ -980,6 +994,17 @@ impl Session {
                 vendetta_protocol::sandbox_identity(key).map(|(name, _)| name.to_owned())
             })
             .context("share_none: not a sandbox's")?;
+        let _live = match method {
+            // No sandbox's name.
+            "read_agent_live" => {
+                let live = format!("{sandbox} live");
+                let slot = SLOTS.take_of(&live, &self.person.name, PERSON_LIVE, PEOPLE_LIVE);
+                Some(slot.context(
+                    "sandbox_busy: you read along in as many of this sandbox's chats as one person may at once",
+                )?)
+            }
+            _ => None,
+        };
         let _slot = SLOTS.take(&sandbox, &self.person.name).context(
             "sandbox_busy: you have as many calls into this sandbox as one person may at once; try again",
         )?;
@@ -1414,6 +1439,19 @@ mod tests {
     }
 
     #[test]
+    fn reading_along_leaves_a_person_calls_for_the_rest() {
+        let slots = Slots::default();
+        let along = |person| slots.take_of("box live", person, PERSON_LIVE, PEOPLE_LIVE);
+        let (_one, two) = (along("ana").unwrap(), along("ana").unwrap());
+        assert!(along("ana").is_none());
+        let _others = (along("bob").unwrap(), along("bob").unwrap());
+        assert!(along("eve").is_none());
+        drop(two);
+        assert!(along("eve").is_some());
+        assert!(slots.take("box", "ana").is_some());
+    }
+
+    #[test]
     fn only_a_few_slash_commands_cross_a_share() {
         for text in [
             "Buy milk",
@@ -1451,6 +1489,7 @@ mod tests {
         for method in SHARED.iter().filter(|method| method.starts_with("read_")) {
             // What only a running agent has now.
             let live = [
+                "read_agent_live",
                 "read_agent_progress",
                 "read_agent_tool",
                 "read_agent_todos",

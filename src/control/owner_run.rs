@@ -43,6 +43,7 @@ const HANDLES: &[&str] = &[
     "read_agent_file",
     "read_agent_file_image",
     "read_agent_history",
+    "read_agent_live",
     "read_agent_messages",
     "read_agent_page",
     "read_agent_progress",
