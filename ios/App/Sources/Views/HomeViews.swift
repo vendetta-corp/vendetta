@@ -449,6 +449,7 @@ struct NewAgentSheet: View {
                 }
             }
         }
+        HeadlessChoice(form: $form).disabled(starting != nil)
     }
 
     /// A new manager's team model and effort for the provider chosen above,

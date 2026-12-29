@@ -8,8 +8,11 @@ apps, and the Master all use the same launcher, unless you ask for a
 
 - **`n`** in the chooser opens a form seeded with the selected project and folder, and
   the `[harnesses] default` provider: an omp or Claude profile, a model and effort
-  (←/→ cycles the provider's suggestions, or type any), and the
-  [place](projects.md#starting-an-agent) it runs. Codex, omp, Claude Code, OpenCode,
+  (←/→ cycles the provider's suggestions, or type any), the
+  [place](projects.md#starting-an-agent) it runs, and — when the chosen harness on the
+  chosen computer supports it, outside a sandbox — **Regular** (in a terminal
+  you can open) or **Headless** (without a terminal, lighter, and all in the apps; the
+  web and iPhone apps offer the same choice). Codex, omp, Claude Code, OpenCode,
   and Antigravity can be launched.
 - **`N`** creates an ordinary tmux session (a name and an existing folder) without an
   agent.
@@ -194,6 +197,11 @@ in its project. Messages it still held are sent again once. It asks first, and a
 the agent is mid-turn or has a question or approval open (`--force` from a shell). An
 agent on an older build reads "Claude 2.1.330 · update available" in the chooser and the
 apps. The agent keeps its chat, team, and project.
+
+For a harness that can run headless (and not the Master, a sandbox, a shared chat, or a
+declared agent), **Go on headless** or **Go on in a terminal** beside Restart in a chat's
+menu — or **H** in the chooser — switches a running agent between headless and a terminal
+while keeping its conversation.
 
 ```toml
 [harnesses]

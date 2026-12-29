@@ -105,10 +105,21 @@ impl Control {
                 &format!("{BY_HAND} Someone started it in a terminal; nothing was restarted."),
             ));
         }
+        if let Some(to) = headless
+            && to == agent.headless
+        {
+            return Ok(refused(
+                id,
+                if to {
+                    "already: It runs without a terminal already; nothing was restarted."
+                } else {
+                    "already: It runs in a terminal already; nothing was restarted."
+                },
+            ));
+        }
         if !force && let Some(why) = self.at_work(id, pane.as_ref(), &agent, &identity.start) {
             return Ok(refused(id, why));
         }
-        let headless = headless.filter(|to| *to != agent.headless);
         if let Some(why) = headless.and_then(|to| self.unswitchable(id, to, force, &agent, &pane)) {
             return Ok(refused(id, &why));
         }
@@ -629,6 +640,46 @@ mod tests {
         assert_eq!(restarted["restarted"], false, "{restarted}");
         assert_eq!(restarted["reason"], BUSY);
         assert!(checkpoint.exists(), "it was seen idle before");
+        assert!(!worker.run(|| history::process_exited(agent.pid, &agent.start)));
+    }
+
+    /// Passing `headless` equal to how the agent already runs does nothing and
+    /// refuses `already:`, also when `force` is set.
+    #[test]
+    fn restart_with_same_headless_kind_refuses_already_even_with_force() {
+        let worker = Worker::start("restart-already-kind", "");
+        let command = worker.launcher(false);
+        worker
+            .configure(&format!("[harnesses.fixture]\ncommand = [{command:?}]\n"))
+            .unwrap();
+        let agent = worker.start_agent(&worker.dir, "already");
+        worker.reply(&agent, "Done");
+        worker.status(&agent, json!({"state": "idle"}));
+        let mut listed = Value::Null;
+        wait("the agent listed idle", || {
+            let agents = worker.call("list_agents", json!({})).unwrap()["agents"].take();
+            let found = agents
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|listed| listed["pid"] == agent.pid);
+            listed = found.cloned().unwrap_or_default();
+            listed["state"] == "idle"
+        });
+        for force in [false, true] {
+            let reply = worker
+                .call(
+                    "restart_agent",
+                    json!({"id": listed["id"], "force": force, "headless": false}),
+                )
+                .unwrap();
+            assert_eq!(reply["restarted"], false, "force={force}: {reply}");
+            assert_eq!(reply["rejected"], true, "force={force}: {reply}");
+            assert_eq!(
+                reply["reason"], "already: It runs in a terminal already; nothing was restarted.",
+                "force={force}: {reply}"
+            );
+        }
         assert!(!worker.run(|| history::process_exited(agent.pid, &agent.start)));
     }
 }

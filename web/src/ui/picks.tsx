@@ -9,7 +9,7 @@ import { picksPlace } from "../kit/places";
 import { workerIcon } from "../kit/workers";
 import type * as Wire from "../kit/wire";
 import { useApp } from "../model/store";
-import { ChatPicture, Menu, type MenuItem, MutedMark, PlaceLine, ProviderIcon, TopicGlyph, WorkerGlyph, colorStyle, colored, cx, providerName, useMenu, usePlace, useProjectColor } from "./common";
+import { ChatPicture, Menu, type MenuItem, MutedMark, PlaceLine, ProviderIcon, Segmented, TopicGlyph, WorkerGlyph, colorStyle, colored, cx, providerName, useMenu, usePlace, useProjectColor } from "./common";
 import { highlight } from "./TopicRow";
 
 /** A choice in words with its menu: quiet in a row of them, or with a field's edge under its label (`field`). */
@@ -68,6 +68,28 @@ export function LoginMenu({ form, field, disabled, onPick }: { form: NewAgentFor
         onSelect: () => onPick({ provider: l.provider, source: l.source }),
       }))}
     />
+  );
+}
+
+/** Regular or Headless, with one line under it saying what the chosen one means. */
+export function HeadlessPick({ form, disabled, onChange }: { form: NewAgentForm; disabled?: boolean; onChange: (headless: boolean) => void }) {
+  const choice = form.headless;
+  if (!choice) return null;
+  return (
+    <div className="headless-pick" data-testid="new-agent-headless">
+      <Segmented
+        size="sm"
+        label="Terminal"
+        disabled={disabled}
+        value={choice.headless ? "headless" : "regular"}
+        onChange={(v) => onChange(v === "headless")}
+        options={[
+          { value: "regular", label: "Regular" },
+          { value: "headless", label: "Headless" },
+        ]}
+      />
+      <p className="field__help">{choice.note}</p>
+    </div>
   );
 }
 

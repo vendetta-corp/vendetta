@@ -1848,6 +1848,41 @@ describe("restarting an agent", () => {
     expect(store.toast).toMatchObject({ text: "No live agent has this conversation.", error: true });
     expect(sent).toHaveLength(2);
   });
+
+  it("sends headless: true or false when switching kind, and omits it on a plain restart", async () => {
+    const { store, sent, receive } = connected();
+    const toHeadless = store.restartAgent("t1", false, true);
+    expect(sent[0]).toMatchObject({ type: "agents", action: "restart", args: { topic: "t1", headless: true } });
+    expect(sent[0].args).not.toHaveProperty("force");
+    receive({ type: "agents_result", request: sent[0].request, action: "restart", ok: true, value: { resending: 0 } });
+    await toHeadless;
+    const toTerminal = store.restartAgent("t1", true, false);
+    expect(sent[1]).toMatchObject({ type: "agents", action: "restart", args: { topic: "t1", force: true, headless: false } });
+    receive({ type: "agents_result", request: sent[1].request, action: "restart", ok: true, value: { resending: 0 } });
+    await toTerminal;
+  });
+
+  it("ignores a second restart while one is in flight, shows a forced busy refusal, and closes Terminal inspection when headless", async () => {
+    const { store, sent, receive } = connected();
+    const first = store.restartAgent("t1", false, true);
+    const second = await store.restartAgent("t1", false, true);
+    expect(second).toEqual({ kind: "failed", message: "Already restarting." });
+    expect(sent).toHaveLength(1);
+    receive({ type: "agents_result", request: sent[0].request, action: "restart", ok: true, value: { resending: 0 } });
+    await first;
+    // A forced restart that still gets busy: shows the refusal toast instead of hiding it.
+    const forced = store.restartAgent("t1", true, true);
+    receive({ type: "agents_result", request: sent[1].request, action: "restart", ok: false, uncertain: false, message: "busy: Still working." });
+    await forced;
+    expect(store.toast).toMatchObject({ text: "Still working.", error: true });
+    // Switching a chat to headless closes any open Terminal inspection for it.
+    store.inspectorView = "terminal";
+    store.inspect("t1");
+    expect(store.inspection?.topic).toBe("t1");
+    receive({ type: "topic", seq: (store.state.seq ?? 1) + 1, topic: { id: "t1", title: "Vendetta", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, headless: true } });
+    expect(store.inspection).toBeUndefined();
+    expect(store.inspectorView).toBeUndefined();
+  });
 });
 
 describe("the owner's pins", () => {

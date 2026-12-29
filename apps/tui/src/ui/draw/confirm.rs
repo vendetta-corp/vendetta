@@ -203,6 +203,7 @@ impl App {
         frame: &mut Frame,
         target: &StopTarget,
         force: bool,
+        headless: Option<bool>,
     ) {
         let muted = Style::default().fg(MUTED);
         let (glyph, color) = self.icons.badge(&target.provider);
@@ -230,23 +231,31 @@ impl App {
         if let Some(update) = self.update_label(&key, &target.provider) {
             about.push(update);
         }
+        let body = match (headless, force) {
+            (Some(h), true) => vendetta_kit::restart::force_switch_prompt(h),
+            (Some(h), false) => vendetta_kit::restart::switch_prompt(h),
+            (None, true) => vendetta_kit::restart::FORCE_RESTART_PROMPT,
+            (None, false) => {
+                "Its process stops and its conversation resumes on the installed build of its harness, with its chats and team."
+            }
+        };
         let lines = vec![
             Line::from(spans),
             Line::styled(format!("  {}", about.join(" · ")), muted),
             Line::raw(""),
-            Line::styled(
-                if force {
-                    vendetta_kit::restart::FORCE_RESTART_PROMPT
-                } else {
-                    "Its process stops and its conversation resumes on the installed build of its harness, with its chats and team."
-                },
-                muted,
-            ),
+            Line::styled(body, muted),
         ];
-        let title = if force {
-            "Force restart?"
-        } else {
-            "Restart this agent?"
+        let title = match (headless, force) {
+            (Some(true), _) => "Go on headless?",
+            (Some(false), _) => "Go on in a terminal?",
+            (None, true) => "Force restart?",
+            (None, false) => "Restart this agent?",
+        };
+        let verb = match (headless, force) {
+            (Some(true), _) => "go on headless",
+            (Some(false), _) => "go on in a terminal",
+            (None, true) => "force restart",
+            (None, false) => "restart",
         };
         self.draw_confirm(
             frame,
@@ -258,7 +267,7 @@ impl App {
             } else {
                 crate::dialog::PEACH
             },
-            if force { "force restart" } else { "restart" },
+            verb,
         );
     }
 

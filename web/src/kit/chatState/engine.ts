@@ -30,6 +30,8 @@ export interface ChatState {
   webPushKey?: string;
   /** This device's person is the admin: it manages people. */
   admin?: boolean;
+  /** The server's `agents restart` takes `headless` (`true` without a terminal, `false` in one). */
+  restartHeadless: boolean;
   device?: string;
   /** Messages queued per agent chat for after the agent's turn, as the server holds them. */
   queues: Record<string, MessageQueue>;
@@ -87,6 +89,7 @@ interface Scalars {
   voiceMaxSeconds?: number;
   webPushKey?: string;
   admin: boolean;
+  restartHeadless: boolean;
 }
 
 export type KitEffect =
@@ -142,6 +145,7 @@ function project(state: ChatState, report: Report): ChatState {
     voiceMaxSeconds: s.voiceMaxSeconds ?? undefined,
     webPushKey: s.webPushKey ?? undefined,
     admin: s.admin,
+    restartHeadless: s.restartHeadless,
   };
   const same =
     (Object.keys(scalars) as (keyof ChatState)[]).every((k) => state[k] === scalars[k]) &&
@@ -208,6 +212,7 @@ export function emptyState(): ChatState {
     narrationRewrite: false,
     transcription: false,
     admin: false,
+    restartHeadless: false,
     queues: {},
     progress: {},
     list: {},
@@ -259,6 +264,7 @@ export function sameMeta(a: ChatState, b: ChatState): boolean {
     a.voiceMaxSeconds === b.voiceMaxSeconds &&
     a.webPushKey === b.webPushKey &&
     a.admin === b.admin &&
+    a.restartHeadless === b.restartHeadless &&
     a.groups === b.groups &&
     a.topics === b.topics &&
     a.queues === b.queues &&

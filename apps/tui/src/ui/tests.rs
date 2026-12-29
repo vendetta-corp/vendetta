@@ -2803,10 +2803,15 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
         Some(Action::Restart)
     );
     app.restart_mode();
-    let Mode::Restart { target, force } = &app.mode else {
+    let Mode::Restart {
+        target,
+        force,
+        headless,
+    } = &app.mode
+    else {
         panic!("no restart to confirm: {}", app.error);
     };
-    assert!(!force);
+    assert!(!force && headless.is_none());
     let target = target.clone();
     assert!(rendered(&mut app, 200, 50).contains("Restart this agent?"));
     // A busy refusal asks again, to force it.
@@ -2815,18 +2820,20 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
             "rejected": true, "reason": "busy: It is in a turn"}))
         .unwrap();
     assert!(matches!(
-        keys::restart_outcome(&busy, target.clone(), false),
-        Restarted::Busy(_)
+        keys::restart_outcome(&busy, target.clone(), false, None),
+        Restarted::Busy(_, None)
     ));
     app.mode = Mode::Restart {
         target: target.clone(),
         force: true,
+        headless: None,
     };
     let screen = rendered(&mut app, 200, 50);
     assert!(screen.contains("Force restart?"), "{screen}");
     assert!(screen.contains("Restart it anyway?"), "{screen}");
     // Forced, busy is only a refusal; others say why, without their code.
-    let Restarted::Failed(message) = keys::restart_outcome(&busy, target.clone(), true) else {
+    let Restarted::Failed(message) = keys::restart_outcome(&busy, target.clone(), true, None)
+    else {
         panic!("a forced restart asked again");
     };
     assert!(
@@ -2837,7 +2844,8 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
         serde_json::from_value(serde_json::json!({"id": "a", "restarted": false,
             "rejected": true, "reason": "gone: It is no longer running"}))
         .unwrap();
-    let Restarted::Failed(message) = keys::restart_outcome(&gone, target.clone(), false) else {
+    let Restarted::Failed(message) = keys::restart_outcome(&gone, target.clone(), false, None)
+    else {
         panic!("a gone agent was offered force");
     };
     assert!(
@@ -2850,11 +2858,120 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
             "target": "%1", "conversation_key": "c", "resending": 1,
             "continues": "Its turn may go on."}))
         .unwrap();
-    let Restarted::Done(message) = keys::restart_outcome(&done, target, false) else {
+    let Restarted::Done(message) = keys::restart_outcome(&done, target, false, None) else {
         panic!("a restart read as refused");
     };
     assert!(message.starts_with("Restarted "), "{message}");
     assert!(message.ends_with(". Its turn may go on."), "{message}");
+}
+
+#[test]
+fn switch_headless_uses_h_key_confirms_and_forces_when_busy_and_refuses_ineligible() {
+    crate::harnesses::tests::defaults();
+    let mut app = App::new(Config {
+        view: View::All,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    for pane in &mut app.panes {
+        pane.agents[0].pid = std::process::id();
+        pane.agents[0].provider = vendetta_protocol::ProviderId::new("claude").unwrap();
+    }
+    app.rebuild();
+    let first = app
+        .rows
+        .iter()
+        .position(|row| row.kind != Kind::Session && row.members.len() == 1)
+        .unwrap();
+    app.selected = first;
+    // H is SwitchHeadless and shows in help.
+    assert_eq!(
+        app.config.keys.action(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('H'),
+            crossterm::event::KeyModifiers::SHIFT,
+        )),
+        Some(Action::SwitchHeadless)
+    );
+    app.switch_headless_mode();
+    let Mode::Restart {
+        target,
+        force,
+        headless,
+    } = &app.mode
+    else {
+        panic!("no switch to confirm: {}", app.error);
+    };
+    assert!(!force && *headless == Some(true));
+    let target = target.clone();
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("Go on headless?"), "{screen}");
+    assert!(screen.contains("without a terminal"), "{screen}");
+    // Busy refusal preserves headless: Some(true) and asks with the force wording.
+    let busy: vendetta_protocol::rpc::agents::Restarted =
+        serde_json::from_value(serde_json::json!({"id": "a", "restarted": false,
+            "rejected": true, "reason": "busy: It is in a turn"}))
+        .unwrap();
+    assert!(matches!(
+        keys::restart_outcome(&busy, target.clone(), false, Some(true)),
+        Restarted::Busy(_, Some(true))
+    ));
+    app.mode = Mode::Restart {
+        target: target.clone(),
+        force: true,
+        headless: Some(true),
+    };
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("Go on headless?"), "{screen}");
+    assert!(screen.contains("current turn stops"), "{screen}");
+    // A harness without headless capability is refused.
+    app.mode = Mode::Normal;
+    for pane in &mut app.panes {
+        pane.agents[0].provider = vendetta_protocol::ProviderId::new("codex").unwrap();
+    }
+    app.switch_headless_mode();
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(app.error.contains("headless"), "{}", app.error);
+    // An answered RPC error is a refusal (older worker -> runs_older), never "outcome unknown".
+    let older = keys::restart_rpc_refusal(
+        "Claude",
+        &target,
+        &anyhow::anyhow!("unknown field `headless`, expected `id` or `force`"),
+    );
+    assert!(older.contains("older Vendetta"), "{older}");
+    assert!(!older.contains("outcome unknown"), "{older}");
+    let sandbox_err = keys::restart_rpc_refusal(
+        "Claude",
+        &target,
+        &anyhow::anyhow!("sandbox_unsupported: Sandboxes cannot run headless"),
+    );
+    assert_eq!(
+        sandbox_err,
+        "Claude was not restarted: Sandboxes cannot run headless"
+    );
+    // A sandbox agent on another linked worker (worker:...:machine:...) is recognized as a sandbox.
+    for pane in &mut app.panes {
+        pane.agents[0].provider = vendetta_protocol::ProviderId::new("claude").unwrap();
+    }
+    app.teams.sandboxes.insert(
+        std::process::id(),
+        crate::sandboxes_ui::SandboxAgent {
+            name: "box".into(),
+            process_key: "worker:vm:machine:box:proc-1".into(),
+            ..Default::default()
+        },
+    );
+    app.switch_headless_mode();
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(app.error.contains("Sandbox"), "{}", app.error);
+    // A stopping agent is refused immediately.
+    app.teams.sandboxes.remove(&std::process::id());
+    app.teams
+        .live
+        .insert(("claude".into(), std::process::id()), "conv-1".into());
+    app.teams.stopping.insert("conv-1".into(), 1_000);
+    app.switch_headless_mode();
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(app.error, "It is being stopped.");
 }
 
 #[test]
@@ -5025,15 +5142,24 @@ fn a_sandbox_conversation_resumes_into_its_attach_pane_never_the_receipts_place(
         Some("vendetta:machine:v1/7:project/5:inner")
     );
     assert_eq!(
-        (opened.server.as_str(), opened.target.as_str()),
-        ("host,1", "$1:@2.%3")
+        opened,
+        crate::launch_ui::LaunchedTarget::Pane(TerminalRef::new(
+            "host,1".into(),
+            "$1:@2.%3".into(),
+        ))
     );
     let host = restored(
         &resumed(serde_json::json!({"server_key": "host,1", "target": "$1:@1.%1"})),
         |_| panic!("a host conversation never opens through a sandbox"),
     )
     .unwrap();
-    assert_eq!(host.target, "$1:@1.%1");
+    assert_eq!(
+        host,
+        crate::launch_ui::LaunchedTarget::Pane(TerminalRef::new(
+            "host,1".into(),
+            "$1:@1.%1".into(),
+        ))
+    );
 
     // Resumed but not listed yet: the host attach pane its receipt names.
     let unlisted = resumed(serde_json::json!({
@@ -5041,12 +5167,27 @@ fn a_sandbox_conversation_resumes_into_its_attach_pane_never_the_receipts_place(
         "process_key": null, "server_key": "host,1", "target": "$1:@2.%41",
     }));
     let opened = restored(&unlisted, |_| panic!("no key to focus")).unwrap();
-    assert_eq!(opened.target, "$1:@2.%41");
+    assert_eq!(
+        opened,
+        crate::launch_ui::LaunchedTarget::Pane(TerminalRef::new(
+            "host,1".into(),
+            "$1:@2.%41".into(),
+        ))
+    );
     let detached = resumed(serde_json::json!({
         "sandbox": {"name": "project"}, "process_key": null,
         "server_key": "", "target": "",
     }));
     assert!(restored(&detached, |_| panic!("no key to focus")).is_err());
+
+    // A headless conversation resumes without a target and is revealed by process_key.
+    let headless = resumed(serde_json::json!({
+        "server_key": "", "target": "", "process_key": "boot:claude:77:1",
+    }));
+    assert_eq!(
+        restored(&headless, |_| panic!("headless never opens a sandbox")).unwrap(),
+        crate::launch_ui::LaunchedTarget::Process("boot:claude:77:1".into())
+    );
 }
 
 fn resumed(receipt: serde_json::Value) -> vendetta_protocol::rpc::launch::Resumed {
@@ -6597,6 +6738,101 @@ fn the_selection_follows_a_member_whose_team_is_dissolved_and_back() {
         "{}",
         app.rows[app.selected].label
     );
+}
+
+#[test]
+fn headless_launch_is_revealed_by_process_key_and_shows_headless_details() {
+    let mut app = App::new(Config::default());
+    app.icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    app.panes = panes();
+    app.rebuild();
+    app.launched_target = Some(crate::launch_ui::LaunchedTarget::Process(
+        "boot:claude:42:1".into(),
+    ));
+    // Not listed yet: target stays pending.
+    app.reveal_launched();
+    assert!(app.launched_target.is_some());
+
+    // Listed as a headless agent in unplaced: selected and expanded by process_key.
+    app.unplaced.push(vendetta_protocol::agent::Agent {
+        provider: "claude".parse().unwrap(),
+        title: "Quiet worker".into(),
+        pid: 42,
+        session_id: "s42".into(),
+        state: State::Idle,
+        question_pending: false,
+        detail: "ready".into(),
+        updated_ms: 1,
+        source: "hook".into(),
+        cwd: "/tmp/shop".into(),
+        bridge_stale_ms: None,
+        limit_resets_ms: None,
+        auth_failed: None,
+        background: None,
+        turn_started_ms: None,
+        permission_mode: None,
+        choice_ms: None,
+        compacting_ms: None,
+        headless: true,
+    });
+    app.teams = Teams::listed(
+        &[serde_json::json!({
+            "provider": "claude",
+            "pid": 42,
+            "title": "Quiet worker",
+            "process_key": "boot:claude:42:1",
+            "conversation_key": "conv:s42",
+            "headless": true,
+        })],
+        &[],
+    );
+    app.rebuild();
+    app.reveal_launched();
+    assert!(app.launched_target.is_none());
+    assert_eq!(app.selected_hostless().map(|a| a.pid), Some(42));
+    assert!(
+        app.chat_only()
+            .is_some_and(|why| why.contains("Headless") && !why.contains("outside tmux"))
+    );
+    let screen = rendered(&mut app, 160, 30);
+    assert!(
+        screen.contains("Headless · pid 42; no terminal to open."),
+        "{screen}"
+    );
+    assert!(!screen.contains("Hyprland"), "{screen}");
+    assert!(!screen.contains("Runs outside tmux"), "{screen}");
+
+    // Enter on a headless agent opens its chat panel rather than refusing or focusing a window.
+    let terminals = crate::terminal::tests::terminals(std::path::PathBuf::new());
+    assert!(app.open_selected(&terminals).is_none());
+    assert!(app.error.is_empty(), "{}", app.error);
+    assert!(app.chat_panel_shown());
+
+    // History's live_unplaced recognizes a headless entry (non-empty server "headless", empty pane).
+    let entry = vendetta_protocol::history::Entry {
+        project: "shop".into(),
+        cwd: "/tmp/shop".into(),
+        boot: "boot".into(),
+        server: "headless".into(),
+        managed: true,
+        pane: String::new(),
+        tmux_session: String::new(),
+        provider: "claude".into(),
+        pid: 42,
+        process_start: "1".into(),
+        session_id: "s42".into(),
+        session_file: String::new(),
+        session_profile_id: None,
+        exited: false,
+        state: State::Idle,
+        activity: None,
+        detail: String::new(),
+        updated_ms: 1,
+        title: "Quiet worker".into(),
+        tab: String::new(),
+        background: Vec::new(),
+    };
+    assert!(live_unplaced(&entry));
 }
 
 #[test]

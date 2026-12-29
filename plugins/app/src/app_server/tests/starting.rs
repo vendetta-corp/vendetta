@@ -1991,6 +1991,36 @@ fn a_create_on_an_older_vendetta_says_so_and_opens_no_chat() {
     assert_eq!(created.count(), 1, "only the check");
 }
 
+#[test]
+fn launch_options_names_relayed_workers_host_in_headless() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket_path = dir.path().join("control.sock");
+    let _calls = fake_control(socket_path.clone(), move |method, _| match method {
+        "launch_options" => Some(Ok(json!({
+            "default_provider": "claude",
+            "ephemeral_after_ms": 1_800_000,
+            "providers": [],
+            "headless": {"host": {"claude": true}, "mac": {"claude": false}}
+        }))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    fixture.hub.lock().set_own_worker(Some(wire::TopicWorker {
+        id: "1".repeat(16),
+        name: "alpha".into(),
+    }));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"o","action":"options","args":{}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["value"]["headless"]["alpha"]["claude"], true);
+    assert_eq!(reply["value"]["headless"]["mac"]["claude"], false);
+    assert!(reply["value"]["headless"].get("host").is_none());
+}
+
 /// The conversation of a Claude started for `chat`.
 fn begun_for(chat: &Value) -> String {
     vendetta_protocol::conversation_key("", "claude", 0, "", chat.as_str().unwrap())

@@ -169,10 +169,11 @@ enum Mode {
     },
     Stop(Vec<StopTarget>),
     /// Confirming a restart of one agent; `force` once the worker refused it
-    /// as busy.
+    /// as busy; `headless` when switching between headless and a terminal.
     Restart {
         target: StopTarget,
         force: bool,
+        headless: Option<bool>,
     },
     /// Confirming that `manager` manages the tagged `members`.
     Absorb {
@@ -272,7 +273,7 @@ struct App {
     session_dialog: Option<crate::session_ui::Dialog>,
     /// The selected project's editor: its name, colour, and default place.
     project_dialog: Option<crate::project_ui::Dialog>,
-    launched_target: Option<TerminalRef>,
+    launched_target: Option<crate::launch_ui::LaunchedTarget>,
     // The project the chooser was opened from keeps its header even without agents.
     origin_project: Option<String>,
     server: String,
@@ -905,7 +906,11 @@ impl App {
         let by = clean(&shared.by);
         let unreachable = shared.state == vendetta_protocol::SharedState::Unreachable;
         Some(match action {
-            Action::Close | Action::CloseTagged | Action::Stop | Action::Restart => format!(
+            Action::Close
+            | Action::CloseTagged
+            | Action::Stop
+            | Action::Restart
+            | Action::SwitchHeadless => format!(
                 "{by} stops and deletes their own agents; you can leave the share in the apps."
             ),
             Action::Rename

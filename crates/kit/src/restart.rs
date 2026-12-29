@@ -13,6 +13,24 @@ pub fn update_label(provider: &str, running: Option<&str>) -> String {
 pub const FORCE_RESTART_PROMPT: &str =
     "It is working or waiting on a question. Restart it anyway? Its current turn stops.";
 
+/// What a forced switch to headless or a terminal asks when the agent is busy.
+pub fn force_switch_prompt(headless: bool) -> &'static str {
+    if headless {
+        "It is working or waiting on a question. Its current turn stops, and the chat goes on with all it knows, without a terminal."
+    } else {
+        "It is working or waiting on a question. Its current turn stops, and the chat goes on with all it knows, in a terminal."
+    }
+}
+
+/// What switching to headless or a terminal does, for confirmations before running.
+pub fn switch_prompt(headless: bool) -> &'static str {
+    if headless {
+        "Its process stops and the chat goes on with all it knows, without a terminal."
+    } else {
+        "Its process stops and the chat goes on with all it knows, in a terminal."
+    }
+}
+
 /// Whether a refused restart's message asks to offer Force restart.
 pub fn offers_force(message: &str) -> bool {
     message.starts_with("busy: ")

@@ -165,8 +165,9 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Sandboxes {
             .get("worker")
             .filter(|worker| worker.is_object())
             .map(|worker| worker["name"].as_str().unwrap_or_default().to_owned());
-        let paneless =
-            sandbox_is_null(value) && value["worker"]["pane"].as_str().is_some_and(str::is_empty);
+        let paneless = value["headless"] == true
+            || (sandbox_is_null(value)
+                && value["worker"]["pane"].as_str().is_some_and(str::is_empty));
         let null = Value::Null;
         let sandbox = value
             .get("sandbox")

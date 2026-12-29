@@ -1333,6 +1333,11 @@ export interface Topic {
 	 */
 	permission_mode?: string;
 	/**
+	 * Its agent runs without a terminal: no pane to attach to or view.
+	 * Live state, never history.
+	 */
+	headless?: boolean;
+	/**
 	 * When the model or effort its agent's next prompt runs with last changed, or
 	 * its context was compacted: a client that shows them reads `info` again when
 	 * this moves; live state, never history.
@@ -1626,6 +1631,8 @@ export interface Features {
 	send_age?: boolean;
 	/** The server takes the `live_text` frame. */
 	live_text?: boolean;
+	/** `agents` `restart` takes `headless` (`true` without a terminal, `false` in one). */
+	restart_headless?: boolean;
 }
 
 /** `voice_start`: opens a voice call; one at a time per owner. */
@@ -2259,6 +2266,13 @@ export interface LaunchOptions {
 	 * with something denied.
 	 */
 	placement?: Record<string, Record<string, PlacementVerdict>>;
+	/**
+	 * Per place (`host`, or another worker `WORKER`), per harness that can run
+	 * headless there, whether headless is that computer's default (`true`) or
+	 * regular is (`false`). Absent for a place or harness: headless is not
+	 * offered there.
+	 */
+	headless?: Record<string, Record<string, boolean>>;
 }
 
 /** One message of an overview peek, as one plain paragraph. */

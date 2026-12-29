@@ -38,6 +38,10 @@ pub struct Context {
     pub root: bool,
     /// Its harness supports moving and at least one other linked computer exists.
     pub can_move: bool,
+    /// The chat's harness declares `headless`.
+    pub harness_headless: bool,
+    /// The server's `agents restart` takes `headless`.
+    pub restart_headless: bool,
 }
 
 /// What the menu reads of the chat itself.
@@ -86,6 +90,8 @@ pub struct Chat {
     pub sandbox: bool,
     /// Its agent is in the middle of a turn (running, asking, waiting on approval, or starting).
     pub in_turn: bool,
+    /// Its agent runs without a terminal.
+    pub headless: bool,
 }
 
 impl Chat {
@@ -125,6 +131,7 @@ impl Chat {
                     | AgentState::Question
                     | AgentState::Starting
             ),
+            headless: topic.headless,
         }
     }
 }
@@ -137,7 +144,7 @@ pub struct Item {
     /// `mute`, `unmute`, `teamUpdatesOn`, `teamUpdatesOff`, `snooze`, `unsnooze`, `settle`, `unsettle`, `keep`, `unkeep`, `ephemeral`, `notEphemeral`,
     /// `usage`, `terminal`, `voiceMode`, `rename`, `picture`,
     /// `removeFromManager`, `managers`, `teamChoices`, `stopManaging`,
-    /// `start`, `retry`, `restart`, `pause`, `stop`, `delete`, `takeBack`.
+    /// `start`, `retry`, `restart`, `goHeadless`, `goTerminal`, `pause`, `stop`, `delete`, `takeBack`.
     pub action: &'static str,
     pub title: String,
     /// Stopping and deleting end the agent; both ask first.
@@ -156,6 +163,8 @@ const STARTING_HIDDEN: &[&str] = &[
     "voiceNote",
     "voiceMode",
     "restart",
+    "goHeadless",
+    "goTerminal",
     "stop",
     "pause",
 ];
@@ -185,6 +194,7 @@ fn base(action: &str) -> &str {
         "unsnooze" => "snooze",
         "unsettle" => "settle",
         "notEphemeral" => "ephemeral",
+        "goHeadless" | "goTerminal" => "restart",
         "pause" => "stop",
         other => other,
     }
@@ -224,6 +234,8 @@ pub fn title(action: &str) -> &'static str {
         "retry" => "Retry start",
         "start" => "Start",
         "restart" => "Restart",
+        "goHeadless" => "Go on headless",
+        "goTerminal" => "Go on in a terminal",
         "pause" => "Pause agent",
         "stop" => "Stop agent",
         "delete" => "Delete agent…",
@@ -306,7 +318,10 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
     let mute = if topic.muted { "unmute" } else { "mute" };
     let declared = topic.declared;
     if !manages {
-        rest.extend([mute, "usage", "terminal"]);
+        rest.extend([mute, "usage"]);
+        if !topic.headless {
+            rest.push("terminal");
+        }
         if c.voice_mode && hears {
             rest.push("voiceMode");
         }
@@ -328,7 +343,10 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
                 });
             }
         }
-        rest.extend(["usage", "terminal"]);
+        rest.push("usage");
+        if !topic.headless {
+            rest.push("terminal");
+        }
         if c.voice_mode && hears {
             rest.push("voiceMode");
         }
@@ -362,7 +380,11 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
             rest.push("retry");
         }
         if !topic.exited {
-            rest.extend(["restart", if declared { "pause" } else { "stop" }]);
+            rest.push("restart");
+            if can_switch_headless(topic, c) {
+                rest.push(switch_action(topic));
+            }
+            rest.push(if declared { "pause" } else { "stop" });
         }
         if !topic.master {
             rest.extend(deletion(topic));
@@ -425,7 +447,7 @@ fn item(
             // Only a running turn can end.
             "interrupt" => topic.running,
             // Not while its Stop is on its way.
-            "restart" => !topic.stopping,
+            "restart" | "goHeadless" | "goTerminal" => !topic.stopping,
             // An exited agent has nothing left to stop.
             "stop" | "pause" => !topic.exited,
             // Can move only once the turn has ended (or when its computer is off).
@@ -463,6 +485,28 @@ fn restartable(topic: &Chat, unreachable: bool) -> bool {
     !topic.exited && !topic.starting && topic.shared.is_none() && !unreachable
 }
 
+/// Whether a live agent's chat can switch between headless and a terminal:
+/// the server supports it, the harness declares `headless`, and the chat is
+/// not the Master's, not in a sandbox, not shared by another person, and not
+/// declared by a project file.
+pub fn can_switch_headless(topic: &Chat, c: &Context) -> bool {
+    restartable(topic, c.unreachable)
+        && c.restart_headless
+        && c.harness_headless
+        && !topic.master
+        && !topic.sandbox
+        && !topic.declared
+}
+
+/// The switch action for a chat: Go on in a terminal when headless, Go on headless otherwise.
+pub fn switch_action(topic: &Chat) -> &'static str {
+    if topic.headless {
+        "goTerminal"
+    } else {
+        "goHeadless"
+    }
+}
+
 /// Whether the open chat's bar offers Restart, enabled, for an agent's chat,
 /// without building the menu.
 pub fn restart_offered(topic: &Chat, unreachable: bool) -> bool {
@@ -491,7 +535,7 @@ pub fn bar_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
     if c.voice_mode && drives && !topic.over && !away {
         reads.push("voiceMode");
     }
-    if agent && !away {
+    if agent && !away && !topic.headless {
         reads.push("terminal");
     }
     reads.extend(["photos", "refresh", "search"]);
@@ -547,6 +591,9 @@ pub fn bar_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
             }
             if restartable && !topic.update {
                 changes.push("restart");
+            }
+            if agent && can_switch_headless(topic, c) {
+                changes.push(switch_action(topic));
             }
             if !(topic.exited && declared) {
                 changes.push(if declared { "pause" } else { "stop" });
@@ -769,5 +816,157 @@ mod tests {
                     .all(|i| i.action != "move")
             );
         }
+    }
+
+    #[test]
+    fn headless_chat_omits_view_terminal_from_menus() {
+        let regular = Chat::default();
+        let headless = Chat {
+            headless: true,
+            ..Chat::default()
+        };
+        let c = Context::default();
+        assert!(
+            actions(&regular, &c)
+                .iter()
+                .flatten()
+                .any(|a| *a == "terminal")
+        );
+        assert!(
+            !actions(&headless, &c)
+                .iter()
+                .flatten()
+                .any(|a| *a == "terminal")
+        );
+        assert!(
+            bar_actions(&regular, &c)
+                .iter()
+                .flatten()
+                .any(|a| *a == "terminal")
+        );
+        assert!(
+            !bar_actions(&headless, &c)
+                .iter()
+                .flatten()
+                .any(|a| *a == "terminal")
+        );
+    }
+
+    #[test]
+    fn switch_headless_shows_only_when_allowed_and_matches_current_kind() {
+        let allowed = Context {
+            harness_headless: true,
+            restart_headless: true,
+            ..Context::default()
+        };
+        let regular = Chat::default();
+        let headless = Chat {
+            headless: true,
+            ..Chat::default()
+        };
+        // Regular -> "Go on headless" right beside Restart in both menus.
+        for shown in [menu(&regular, &allowed, &|_| None), bar(&regular, &allowed)] {
+            let flat: Vec<&Item> = shown.iter().flatten().collect();
+            let pos = flat.iter().position(|i| i.action == "restart").unwrap();
+            assert_eq!(flat[pos + 1].action, "goHeadless");
+            assert_eq!(flat[pos + 1].title, "Go on headless");
+            assert!(flat[pos + 1].enabled);
+            assert!(!flat[pos + 1].destructive);
+        }
+        // Headless -> "Go on in a terminal" right beside Restart in both menus.
+        for shown in [
+            menu(&headless, &allowed, &|_| None),
+            bar(&headless, &allowed),
+        ] {
+            let flat: Vec<&Item> = shown.iter().flatten().collect();
+            let pos = flat.iter().position(|i| i.action == "restart").unwrap();
+            assert_eq!(flat[pos + 1].action, "goTerminal");
+            assert_eq!(flat[pos + 1].title, "Go on in a terminal");
+            assert!(flat[pos + 1].enabled);
+        }
+        // Hidden when server or harness lacks support, or chat is excluded.
+        let has_switch = |t: &Chat, c: &Context| {
+            let in_menu = actions(t, c)
+                .iter()
+                .flatten()
+                .any(|a| *a == "goHeadless" || *a == "goTerminal");
+            let in_bar = bar_actions(t, c)
+                .iter()
+                .flatten()
+                .any(|a| *a == "goHeadless" || *a == "goTerminal");
+            in_menu || in_bar
+        };
+        assert!(!has_switch(
+            &regular,
+            &Context {
+                harness_headless: true,
+                restart_headless: false,
+                ..Context::default()
+            }
+        ));
+        assert!(!has_switch(
+            &regular,
+            &Context {
+                harness_headless: false,
+                restart_headless: true,
+                ..Context::default()
+            }
+        ));
+        for excluded in [
+            Chat {
+                master: true,
+                ..Chat::default()
+            },
+            Chat {
+                sandbox: true,
+                ..Chat::default()
+            },
+            Chat {
+                shared: Some(true),
+                ..Chat::default()
+            },
+            Chat {
+                declared: true,
+                ..Chat::default()
+            },
+            Chat {
+                exited: true,
+                ..Chat::default()
+            },
+            Chat {
+                starting: true,
+                ..Chat::default()
+            },
+        ] {
+            assert!(!has_switch(&excluded, &allowed), "{excluded:?}");
+        }
+        assert!(!has_switch(
+            &regular,
+            &Context {
+                unreachable: true,
+                ..allowed.clone()
+            }
+        ));
+        // Disabled while stopping or while a restart is already pending.
+        let stopping = Chat {
+            stopping: true,
+            ..Chat::default()
+        };
+        let item = menu(&stopping, &allowed, &|_| None)
+            .into_iter()
+            .flatten()
+            .find(|i| i.action == "goHeadless")
+            .unwrap();
+        assert!(!item.enabled);
+        let pending = Context {
+            pending: vec!["restart".into()],
+            ..allowed
+        };
+        let item = menu(&regular, &pending, &|_| None)
+            .into_iter()
+            .flatten()
+            .find(|i| i.action == "goHeadless")
+            .unwrap();
+        assert!(!item.enabled);
     }
 }

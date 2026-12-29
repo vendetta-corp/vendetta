@@ -463,4 +463,10 @@ pub struct LaunchOptions {
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub placement:
         std::collections::HashMap<String, std::collections::HashMap<String, PlacementVerdict>>,
+    /// Per place (`host`, or another worker `WORKER`), per harness that can run
+    /// headless there, whether headless is that computer's default (`true`) or
+    /// regular is (`false`). Absent for a place or harness: headless is not
+    /// offered there.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub headless: std::collections::HashMap<String, std::collections::HashMap<String, bool>>,
 }

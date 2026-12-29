@@ -1,5 +1,5 @@
 // What an agent's chat offers wherever it shows (row, chat, overview, canvas): its menu's actions and the confirmations they ask.
-import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, OctagonX, Pencil, Pin, PinOff, Play, RefreshCw, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserRoundMinus, UsersRound } from "lucide-react";
+import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Cloud, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, OctagonX, Pencil, Pin, PinOff, Play, RefreshCw, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserRoundMinus, UsersRound } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, type ChatMenuItem, chatLeaving, chatMenu } from "../kit/chatMenu";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
@@ -7,7 +7,7 @@ import * as chat from "../kit/chatState";
 import { deletionWords, resumeNote } from "../kit/launch";
 import { fileKey } from "../kit/projectFiles";
 import { type StopControl, stopControl } from "../kit/stop";
-import { forceRestartPrompt, restartOffersForce, updateLabel } from "../kit/restart";
+import { forceRestartPrompt, forceSwitchPrompt, restartOffersForce, updateLabel } from "../kit/restart";
 import { providerName } from "../kit/usage";
 import { type Topic, unreachableWorker } from "../kit/models";
 import { outOfReach } from "../kit/rowLook";
@@ -96,21 +96,22 @@ export const forceStopConfirmation = (topic: string): Confirmation => ({
 });
 
 /** Asks before restarting an agent that works or waits on a question: its current turn stops. */
-export const forceRestartConfirmation = (topic: string): Confirmation => ({
-  title: "Restart this agent?",
-  message: forceRestartPrompt(),
-  confirm: "Restart",
+export const forceRestartConfirmation = (topic: string, headless?: boolean): Confirmation => ({
+  title: headless === undefined ? "Restart this agent?" : headless ? "Go on headless?" : "Go on in a terminal?",
+  message: headless === undefined ? forceRestartPrompt() : forceSwitchPrompt(headless),
+  confirm: headless === undefined ? "Restart" : headless ? "Go on headless" : "Go on in a terminal",
   danger: true,
-  onConfirm: () => void store.restartAgent(topic, true),
+  onConfirm: () => void store.restartAgent(topic, true, headless),
 });
 
 /**
- * Restarts a chat's agent on the harness build a launch starts now; refused as busy,
+ * Restarts a chat's agent on the harness build a launch starts now (or switches
+ * between headless and a terminal when `headless` is set); refused as busy,
  * it asks through `onConfirm` and, confirmed, restarts it anyway.
  */
-export async function restartAgent(topic: string, onConfirm: (c: Confirmation) => void): Promise<void> {
-  const outcome = await store.restartAgent(topic);
-  if (outcome.kind === "failed" && restartOffersForce(outcome.message)) onConfirm(forceRestartConfirmation(topic));
+export async function restartAgent(topic: string, onConfirm: (c: Confirmation) => void, headless?: boolean): Promise<void> {
+  const outcome = await store.restartAgent(topic, false, headless);
+  if (outcome.kind === "failed" && restartOffersForce(outcome.message)) onConfirm(forceRestartConfirmation(topic, headless));
 }
 
 /** "Claude 2.1.330 · update available" while a chat's agent runs an older build of its harness. */
@@ -295,6 +296,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     start: <Play size={15} />,
     retry: <RefreshCw size={15} />,
     restart: <RefreshCw size={15} />,
+    goHeadless: <Cloud size={15} />,
+    goTerminal: <SquareTerminal size={15} />,
     pause: <StopCircle size={15} />,
     stop: <StopCircle size={15} />,
     delete: <Trash2 size={15} />,
@@ -356,6 +359,10 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return void store.retryStart(topic.id);
       case "restart":
         return void restartAgent(topic.id, onConfirm);
+      case "goHeadless":
+        return void restartAgent(topic.id, onConfirm, true);
+      case "goTerminal":
+        return void restartAgent(topic.id, onConfirm, false);
       case "stop":
       case "pause":
         return onConfirm(stopConfirmation(topic));
@@ -375,6 +382,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   };
   const away = useApp((s) => outOfReach(topic, s.endpoints));
   const hostAway = useApp((s) => !!unreachableWorker(topic, s.endpoints));
+  const restartHeadless = useApp((s) => s.state.restartHeadless);
+  useApp((s) => s.harnesses);
   const takingBack = useApp((s) => s.takingBack.has(topic.id));
   const pluginItems = useChatMenuItems(topic.id, topic.state !== "exited");
   const leads = useApp((s) => memberTags(s.state, topic.id, under).map((t) => `${t.id}\t${t.name}`).join("\n"));
@@ -393,7 +402,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const hasOpen = !!open;
   const controlPhase = control.phase;
   const controlLabel = control.label;
-  const context = { window: !!open, interrupt, voice: voiceOn, voiceMode: voiceOn, unreachable: away, hostAway, pinned, under, pending };
+  const context = { window: !!open, interrupt, voice: voiceOn, voiceMode: voiceOn, unreachable: away, hostAway, pinned, under, pending, restartHeadless };
   // Built only when they open: the menu on a click, a right-click or a held press; the swipes when a swipe starts.
   const items = (): MenuItem[] => {
     const unread = unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] }));

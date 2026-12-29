@@ -31,6 +31,7 @@ pub struct KitMenuChat {
     pub delete_sent: bool,
     pub sandbox: bool,
     pub in_turn: bool,
+    pub headless: bool,
 }
 
 /// [`chat_menu::Context`].
@@ -48,6 +49,8 @@ pub struct KitMenuContext {
     pub pending: Vec<String>,
     pub root: bool,
     pub can_move: bool,
+    pub harness_headless: bool,
+    pub restart_headless: bool,
 }
 
 /// Which of a chat's menus.
@@ -145,6 +148,7 @@ pub fn chat_menu(
         delete_sent: chat.delete_sent,
         sandbox: chat.sandbox,
         in_turn: chat.in_turn,
+        headless: chat.headless,
     };
     let context = chat_menu::Context {
         window: context.window,
@@ -159,6 +163,8 @@ pub fn chat_menu(
         pending: context.pending,
         root: context.root,
         can_move: context.can_move,
+        harness_headless: context.harness_headless,
+        restart_headless: context.restart_headless,
     };
     let sections = match kind {
         KitMenuKind::Row => chat_menu::menu(&chat, &context, &|id| names.get(id).cloned()),

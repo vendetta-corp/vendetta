@@ -151,6 +151,14 @@ impl Dialog {
                 }
                 Input::Model => dialog::Field::text("Model", &self.model),
                 Input::Effort => dialog::Field::choice("Effort", &effort),
+                Input::Headless => dialog::Field::choice(
+                    "Terminal",
+                    if form.headless.as_ref().is_some_and(|c| c.headless) {
+                        "Headless"
+                    } else {
+                        "Regular"
+                    },
+                ),
                 Input::TeamModel if self.team_model.is_empty() => {
                     dialog::Field::choice("Team model", &team_model)
                 }
@@ -242,7 +250,11 @@ impl Dialog {
             (false, true, count) => format!("New manager for {count} agents"),
             (false, false, _) => "New agent".to_owned(),
         };
-        let field_height = fields.len() as u16;
+        let headless_at = inputs.iter().position(|input| *input == Input::Headless);
+        let headless_note = headless_at
+            .and(form.headless.as_ref())
+            .map(|choice| choice.note.as_str());
+        let field_height = fields.len() as u16 + u16::from(headless_note.is_some());
         let inner = dialog::modal(
             frame,
             &title,
@@ -265,10 +277,12 @@ impl Dialog {
             Constraint::Length(1),
         ])
         .split(inner);
-        frame.render_widget(
-            Paragraph::new(dialog::fields(&fields, focused, editing, areas[0].width)),
-            areas[0],
-        );
+        let mut field_lines = dialog::fields(&fields, focused, editing, areas[0].width);
+        if let (Some(at), Some(note)) = (headless_at, headless_note) {
+            let line = Line::styled(format!("  {note}"), Style::default().fg(dialog::MUTED));
+            field_lines.insert((at + 1).min(field_lines.len()), line);
+        }
+        frame.render_widget(Paragraph::new(field_lines), areas[0]);
         if members_height > 0 {
             let area = areas[1];
             frame.render_widget(

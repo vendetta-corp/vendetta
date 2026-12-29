@@ -95,6 +95,12 @@ pub struct LaunchChoices {
     /// has no login there: only places and harnesses with something denied.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub placement: BTreeMap<String, BTreeMap<String, crate::rpc::ui::PlacementVerdict>>,
+    /// Per place (`host`, or another worker `WORKER`), per harness that can run
+    /// headless there, whether headless is that computer's default (`true`) or
+    /// regular is (`false`). Absent for a place or harness: headless is not
+    /// offered there.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headless: BTreeMap<String, BTreeMap<String, bool>>,
 }
 
 /// One provider a new agent can run.

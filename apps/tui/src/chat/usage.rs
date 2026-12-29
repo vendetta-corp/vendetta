@@ -407,6 +407,8 @@ enum Picking {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsageDialog {
     pub topic: String,
+    /// The agent runs without a terminal.
+    headless: bool,
     picking: Option<Picking>,
 }
 
@@ -424,9 +426,10 @@ pub(crate) enum Asked {
 }
 
 impl UsageDialog {
-    pub(crate) fn new(topic: &str) -> Self {
+    pub(crate) fn new(topic: &str, headless: bool) -> Self {
         Self {
             topic: topic.to_owned(),
+            headless,
             picking: None,
         }
     }
@@ -596,6 +599,9 @@ impl UsageDialog {
                 None => Span::styled("Not recorded", muted),
             }];
             spans.push(Span::styled(format!("  {by}"), muted));
+            if self.headless {
+                spans.push(Span::styled(" · Headless", muted));
+            }
             if let Some(effort) = info.model.as_ref().and_then(|m| m.effort.clone()) {
                 spans.push(Span::styled(format!(" · {effort} effort"), fg));
             }
@@ -828,7 +834,9 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
         terminal
-            .draw(|frame| UsageDialog::new("t1").draw(frame, "P", Some(&read), None, None, 0))
+            .draw(|frame| {
+                UsageDialog::new("t1", false).draw(frame, "P", Some(&read), None, None, 0)
+            })
             .unwrap();
         let screen: String = terminal
             .backend()
@@ -881,7 +889,7 @@ mod tests {
             efforts: vec!["low".into(), "high".into()],
         };
         let key = |c| KeyEvent::new(c, KeyModifiers::empty());
-        let mut view = UsageDialog::new("t1");
+        let mut view = UsageDialog::new("t1", false);
         // Nothing to switch when the provider doesn't change it live.
         assert_eq!(view.key(key(KeyCode::Char('m')), None), Asked::Stay);
         assert!(view.picking.is_none());

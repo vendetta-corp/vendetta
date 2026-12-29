@@ -160,7 +160,7 @@ struct ChatApprovalBanner: View {
     let info: Topic
 
     var body: some View {
-        ApprovalBanner(kicker: model.runsIn(info))
+        ApprovalBanner(kicker: model.runsIn(info), headless: info.headless)
     }
 }
 
@@ -422,6 +422,8 @@ struct JumpButton: View {
 struct ApprovalBanner: View {
     /// Where the agent runs, as `project · provider`, when known.
     var kicker: [String?] = []
+    /// Headless agents have no terminal to answer in.
+    var headless = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -433,7 +435,9 @@ struct ApprovalBanner: View {
                     .lineLimit(1)
             }
             Text("Approval required").font(Quiet.Fonts.heading).foregroundStyle(Quiet.ink)
-            Text("Answer it in the agent's terminal. Messages you send wait until its call is done.")
+            Text(headless
+                ? "Messages you send wait until its call is done."
+                : "Answer it in the agent's terminal. Messages you send wait until its call is done.")
                 .font(.footnote)
                 .foregroundStyle(Quiet.ink2)
                 .fixedSize(horizontal: false, vertical: true)

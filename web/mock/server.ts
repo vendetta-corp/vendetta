@@ -412,6 +412,14 @@ const served = Bun.serve<J>({
       (hiddenManagers[member] ??= []).push(url.searchParams.get("manager")!);
       return new Response("added");
     }
+    if (url.pathname === "/headless") {
+      // The chat's agent runs without a terminal.
+      const topic = topics[url.searchParams.get("topic") ?? ""];
+      if (!topic) return new Response("no such topic", { status: 404 });
+      topic.headless = true;
+      emit({ type: "topic", topic });
+      return new Response("headless");
+    }
     if (url.pathname === "/live" && request.method === "POST") {
       // A live message (`{message}`), an edit of one by ID (`{edit}`, its fields replaced), or a chat's
       // pinned pages (`{topic, pins}`), as the router sends them.

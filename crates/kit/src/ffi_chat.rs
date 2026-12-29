@@ -343,6 +343,7 @@ pub struct KitTopic {
     pub background_since_ms: Option<i64>,
     pub turn_started_ms: Option<i64>,
     pub permission_mode: Option<String>,
+    pub headless: bool,
     pub choice_ms: Option<i64>,
     pub compacting_ms: Option<i64>,
     pub stopping_ms: Option<i64>,
@@ -432,6 +433,7 @@ fn topic(chat: &Chat, t: &Topic) -> KitTopic {
         background_since_ms: t.background_since_ms,
         turn_started_ms: t.turn_started_ms,
         permission_mode: t.permission_mode.clone(),
+        headless: t.headless,
         choice_ms: t.choice_ms,
         compacting_ms: t.compacting_ms,
         stopping_ms: t.stopping_ms,
@@ -519,6 +521,7 @@ pub struct KitScalars {
     pub voice_max_seconds: Option<u32>,
     pub web_push_key: Option<String>,
     pub admin: bool,
+    pub restart_headless: bool,
     pub awaiting_copies: u32,
 }
 
@@ -985,6 +988,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
             voice_max_seconds: f.voice_max_seconds,
             web_push_key: f.web_push_key.clone(),
             admin: f.admin,
+            restart_headless: f.restart_headless,
             awaiting_copies: state.awaiting.len() as u32,
         },
         topics,

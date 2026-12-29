@@ -710,6 +710,7 @@ extension MockSocket {
                     return
                 }
                 Self.restarted[topic] = force
+                if let headless = frame["args"]["headless"].bool { Self.restartedHeadless[topic] = headless }
                 value = ["resending": 0]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "interrupt":

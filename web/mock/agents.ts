@@ -608,6 +608,10 @@ export function handleAgents(ws: any, frame: J) {
       return later(() => {
         if (!topics[topic.id]) return;
         delete topics[topic.id].stale_build;
+        if (typeof frame.args?.headless === "boolean") {
+          if (frame.args.headless) topics[topic.id].headless = true;
+          else delete topics[topic.id].headless;
+        }
         setState(topic.id, "idle");
         ok({ resending: 0 });
       }, 300);

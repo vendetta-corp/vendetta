@@ -49,6 +49,9 @@ pub struct Features {
     /// The server takes the `live_text` frame.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live_text: bool,
+    /// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart_headless: bool,
 }
 
 /// Where a voice call is.

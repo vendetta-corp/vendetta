@@ -292,4 +292,69 @@ final class NewAgentFormTests: XCTestCase {
         XCTAssertNil(form.shown.refused)
         XCTAssertEqual(form.create, ["project_id": "p1", "place": "vm"])
     }
+
+    /// Regular or Headless follows the computer's default, always sends placement when shown,
+    /// resets when changing project or place, shows for managers too, and is hidden before a
+    /// project is chosen or for sandboxes, unsupported harnesses, and older computers.
+    func testHeadlessChoiceFollowsDefaultAndExclusions() throws {
+        let raw = """
+        {"default_provider":"claude","ephemeral_after_ms":1800000,
+         "providers":[{"provider":"claude","models":[],"team":{}},{"provider":"codex","models":[],"team":{}}],
+         "headless":{"vm":{"claude":false},"mac":{"claude":true}}}
+        """
+        let p = ProjectSession(name: "shop", cwd: "", record: "p1", defaultPlace: "vm", places: [place("vm"), place("mac"), place("old"), place("vm/shop", sandbox: true, on: "vm")])
+        let other = ProjectSession(name: "other", cwd: "", record: "p2", defaultPlace: "mac", places: [place("mac")])
+        var state = try known([p, other])
+        state.options = try XCTUnwrap(LaunchOptions(try JSON.parse(raw), harnesses: state.harnesses))
+
+        // Before a project is chosen, the sheet does not show the choice.
+        var sheet = NewAgentForm(elseChats: false)
+        sheet.know(state)
+        XCTAssertNil(sheet.shown.headless)
+        XCTAssertNil(sheet.create["placement"])
+
+        var form = NewAgentForm(opened: "shop")
+        form.know(state)
+        XCTAssertEqual(form.shown.headless?.headless, false)
+        XCTAssertEqual(form.shown.headless?.note, "Runs in a terminal you can open.")
+        XCTAssertEqual(form.create["placement"], .string("tmux"))
+
+        form.pick(headless: true)
+        XCTAssertEqual(form.shown.headless?.headless, true)
+        XCTAssertEqual(form.shown.headless?.note, "Runs without a terminal. Lighter, and all in the apps.")
+        XCTAssertEqual(form.create["placement"], .string("headless"))
+
+        // Switching project resets the pick to the new project's computer default.
+        form.pick(project: other)
+        XCTAssertEqual(form.shown.headless?.headless, true)
+        form.pick(headless: false)
+        XCTAssertEqual(form.create["placement"], .string("tmux"))
+        form.pick(project: p)
+        XCTAssertEqual(form.shown.headless?.headless, false)
+        XCTAssertEqual(form.create["placement"], .string("tmux"))
+
+        // Switching place resets the pick and adopts mac's Headless default.
+        form.pick(headless: true)
+        form.pick(place: "mac")
+        XCTAssertEqual(form.shown.headless?.headless, true)
+        XCTAssertEqual(form.create["placement"], .string("headless"))
+        form.pick(headless: false)
+        XCTAssertEqual(form.create["placement"], .string("tmux"))
+
+        // Older computer, sandbox, and Codex omit the choice and placement; managers keep it.
+        form.pick(place: "old")
+        XCTAssertNil(form.shown.headless)
+        XCTAssertNil(form.create["placement"])
+        form.pick(place: "vm/shop")
+        XCTAssertNil(form.shown.headless)
+        form.pick(place: "vm")
+        form.pick(provider: "codex")
+        XCTAssertNil(form.shown.headless)
+        form.pick(provider: "claude")
+        form.manager = true
+        XCTAssertEqual(form.shown.headless?.headless, false)
+        form.pick(headless: true)
+        XCTAssertEqual(form.create["placement"], .string("headless"))
+        XCTAssertNil(form.create["team"])
+    }
 }

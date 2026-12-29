@@ -664,7 +664,7 @@ const plugin = (id: string, dark: boolean) =>
 export const HARNESSES = [
   { id: "codex", name: "Codex", logo: plugin("codex", true), capabilities: ["launch", "transcripts", "usage_limits"], efforts: ["minimal", "low", "medium", "high", "xhigh"], launchable: true, running: true },
   { id: "omp", name: "OMP", logo: plugin("omp", true), capabilities: ["launch", "transcripts", "native_images", "native_interaction", "delivers_now", "changes_model_live", "session_profiles"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
-  { id: "claude", name: "Claude", logo: plugin("claude", false), capabilities: ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "sandboxes"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
+  { id: "claude", name: "Claude", logo: plugin("claude", false), capabilities: ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "sandboxes", "headless"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
   { id: "opencode", name: "OpenCode", logo: plugin("opencode", true), capabilities: ["launch", "native_images", "native_interaction"], efforts: [], launchable: true, running: true },
   { id: "agy", name: "Antigravity", logo: logo("agy", "plugins/harness-agy/src/logo.svg"), capabilities: [], efforts: [], launchable: false, running: true },
 ];
@@ -729,6 +729,12 @@ export const LAUNCH_OPTIONS = {
         default_login: { provider: "claude", source: "coordinator" },
       },
     },
+  },
+  headless: {
+    host: { claude: false },
+    desk: { claude: false },
+    vm: { claude: false },
+    lab: { claude: true },
   },
 };
 
@@ -916,6 +922,7 @@ export const projectFiles: J[] = structuredClone(INITIAL_PROJECT_FILES);
 
 export const INITIAL_FEATURES = {
   send_age: true,
+  restart_headless: true,
   live_text: true,
   personal_hub: true,
   narration: true,

@@ -175,6 +175,7 @@ final class AppModel {
     var listing = Listing() {
         didSet {
             lateListing = nil
+            if let inspected = inspection?.topic, listing.topics[inspected]?.headless == true { inspection = nil }
             if homeCovered { regroup() } else if homeListing != listing { homeListing = listing }
             placeDeclared()
             if listing.groups != oldValue.groups { offerProjects() }
@@ -589,7 +590,7 @@ final class AppModel {
     /// Why the last read of the projects failed; nil once one succeeds.
     var projectsError: String?
     /// The server's harnesses, as its snapshot, welcome, or latest `harnesses` event lists them.
-    var harnesses: [WireHarness] = []
+    var harnesses: [WireHarness] = [] { didSet { if harnesses != oldValue { refreshMenus(feeds.keys) } } }
     /// What a new agent can run with; nil until the server lists it.
     var launchOptions: LaunchOptions?
     /// The owner's pinned chats and projects, as the server keeps them for every device.

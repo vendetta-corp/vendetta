@@ -42,9 +42,9 @@ pub(in crate::ui) fn sandbox_entries_exited<'a>(
 }
 
 /// Whether a history entry is a live agent in no host pane: one outside tmux,
-/// or a sandbox's, whose `server` names its sandbox.
+/// a headless agent, or a sandbox's, whose `server` names its sandbox.
 pub(in crate::ui) fn live_unplaced(entry: &vendetta_protocol::history::Entry) -> bool {
-    !entry.exited && (entry.server.is_empty() || crate::sandboxes_ui::is_handle(entry.pid))
+    !entry.exited && (entry.pane.is_empty() || crate::sandboxes_ui::is_handle(entry.pid))
 }
 
 pub(in crate::ui) fn archive_location(
@@ -89,6 +89,11 @@ pub(in crate::ui) struct StopTarget {
     /// When a Stop reached it, while it has not exited: past
     /// `FORCE_STOP_AFTER_MS`, confirming force stops it (`kill_agent`).
     pub(super) stopping_ms: Option<i64>,
+    pub(super) headless: bool,
+    pub(super) master: bool,
+    pub(super) sandbox: bool,
+    pub(super) shared: bool,
+    pub(super) declared: bool,
 }
 
 /// A target's name for a notice: its title, else its provider.
@@ -105,7 +110,7 @@ pub(in crate::ui) enum Restarted {
     /// It resumed, as the notice says.
     Done(String),
     /// Refused as busy: confirming again forces it.
-    Busy(StopTarget),
+    Busy(StopTarget, Option<bool>),
     /// Refused or failed, and why.
     Failed(String),
 }
@@ -349,7 +354,7 @@ pub(in crate::ui) fn restore(
     socket: &std::path::Path,
     server_key: &str,
     entry: &vendetta_protocol::history::Entry,
-) -> Result<TerminalRef> {
+) -> Result<crate::launch_ui::LaunchedTarget> {
     let server = crate::server::shared(socket)?;
     let id = history_id(&server, entry)?;
     let receipt = server.request(&ResumeAgent { id, cwd: None })?;
@@ -402,10 +407,10 @@ pub(super) fn history_id(
 pub(in crate::ui) fn restored(
     receipt: &vendetta_protocol::rpc::launch::Resumed,
     open_sandbox: impl FnOnce(&str) -> Result<TerminalRef>,
-) -> Result<TerminalRef> {
+) -> Result<crate::launch_ui::LaunchedTarget> {
     if receipt.sandbox.is_some() {
         if let Some(key) = &receipt.process_key {
-            return open_sandbox(key);
+            return Ok(crate::launch_ui::LaunchedTarget::Pane(open_sandbox(key)?));
         }
         // Not listed yet: the host attach pane the receipt names, as the sandbox last selected it.
         anyhow::ensure!(
@@ -413,14 +418,22 @@ pub(in crate::ui) fn restored(
             "It resumed in its sandbox, which has no attach pane open here yet"
         );
     }
+    if receipt.target.is_empty() {
+        let key = receipt
+            .process_key
+            .as_deref()
+            .filter(|key| !key.is_empty())
+            .context("Restore receipt has no target")?;
+        return Ok(crate::launch_ui::LaunchedTarget::Process(key.to_owned()));
+    }
     let field = |key: &str, value: &str| {
         anyhow::ensure!(!value.is_empty(), "Restore receipt has no {key}");
         Ok(value.to_owned())
     };
-    Ok(TerminalRef::new(
+    Ok(crate::launch_ui::LaunchedTarget::Pane(TerminalRef::new(
         field("server_key", &receipt.server_key)?,
         field("target", &receipt.target)?,
-    ))
+    )))
 }
 
 /// "deletes in 2d": whole days, hours under a day, minutes under an hour,

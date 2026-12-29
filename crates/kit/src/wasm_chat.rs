@@ -333,6 +333,7 @@ fn topic(t: &Topic) -> Value {
     set("backgroundSinceMs", json!(t.background_since_ms));
     set("turnStartedMs", json!(t.turn_started_ms));
     set("permissionMode", json!(t.permission_mode));
+    set("headless", json!(t.headless));
     set("choiceMs", json!(t.choice_ms));
     set("compactingMs", json!(t.compacting_ms));
     set("stoppingMs", json!(t.stopping_ms));
@@ -432,7 +433,7 @@ fn report(
             "epoch": state.epoch, "seq": state.seq, "rootRead": state.root_read, "device": state.device,
             "personalHub": f.personal_hub, "narration": f.narration, "narrationRewrite": f.narration_rewrite,
             "transcription": f.transcription, "voiceMaxSeconds": f.voice_max_seconds, "webPushKey": f.web_push_key,
-            "admin": f.admin, "awaitingCopies": state.awaiting.len(),
+            "admin": f.admin, "restartHeadless": f.restart_headless, "awaitingCopies": state.awaiting.len(),
         }),
     );
     let (mut topics, mut removed) = (vec![], vec![]);

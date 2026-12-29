@@ -2075,6 +2075,9 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// Its harness's permission mode (`default`, `plan`, …) as it reports it,
 	/// for the composer; absent where the harness reports none.
 	public let permission_mode: String?
+	/// Its agent runs without a terminal: no pane to attach to or view.
+	/// Live state, never history.
+	public let headless: Bool?
 	/// When the model or effort its agent's next prompt runs with last changed, or
 	/// its context was compacted: a client that shows them reads `info` again when
 	/// this moves; live state, never history.
@@ -2154,7 +2157,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, lacks: WireTopicLacks?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, headless: Bool?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, lacks: WireTopicLacks?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2178,6 +2181,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.background = background
 		self.turn_started_ms = turn_started_ms
 		self.permission_mode = permission_mode
+		self.headless = headless
 		self.choice_ms = choice_ms
 		self.compacting_ms = compacting_ms
 		self.stopping_ms = stopping_ms
@@ -2462,8 +2466,10 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	public let send_age: Bool?
 	/// The server takes the `live_text` frame.
 	public let live_text: Bool?
+	/// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
+	public let restart_headless: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?, restart_headless: Bool? = nil) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -2477,6 +2483,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.deflate_stream = deflate_stream
 		self.send_age = send_age
 		self.live_text = live_text
+		self.restart_headless = restart_headless
 	}
 }
 
@@ -3372,13 +3379,19 @@ public struct WireLaunchOptions: Codable, Equatable, Sendable {
 	/// harness, what placement rules deny there: only places and harnesses
 	/// with something denied.
 	public let placement: [String: [String: WirePlacementVerdict]]?
+	/// Per place (`host`, or another worker `WORKER`), per harness that can run
+	/// headless there, whether headless is that computer's default (`true`) or
+	/// regular is (`false`). Absent for a place or harness: headless is not
+	/// offered there.
+	public let headless: [String: [String: Bool]]?
 
-	public init(default_provider: String, ephemeral_after_ms: Int64, providers: [WireLaunchProvider], project_teams: [String: [String: WireLaunchChoice]]?, placement: [String: [String: WirePlacementVerdict]]?) {
+	public init(default_provider: String, ephemeral_after_ms: Int64, providers: [WireLaunchProvider], project_teams: [String: [String: WireLaunchChoice]]?, placement: [String: [String: WirePlacementVerdict]]?, headless: [String: [String: Bool]]?) {
 		self.default_provider = default_provider
 		self.ephemeral_after_ms = ephemeral_after_ms
 		self.providers = providers
 		self.project_teams = project_teams
 		self.placement = placement
+		self.headless = headless
 	}
 }
 

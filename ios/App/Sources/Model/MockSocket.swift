@@ -157,6 +157,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var historyKept = Int(ProcessInfo.processInfo.environment["MUX_HISTORY_KEEP"] ?? "") ?? 0
     /// Chats the restart action restarted: whether each was forced.
     nonisolated(unsafe) static var restarted: [String: Bool] = [:]
+    /// Chats the restart action switched to headless (`true`) or a terminal (`false`).
+    nonisolated(unsafe) static var restartedHeadless: [String: Bool] = [:]
     /// How many times the app read `history`.
     nonisolated(unsafe) static var historyReads = 0
     /// Conversations the owner keeps from auto-delete, by conversation key: the coach is.
@@ -332,7 +334,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
          "capabilities": ["launch", "transcripts", "native_images", "native_interaction", "delivers_now", "changes_model_live", "session_profiles"],
          "efforts": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
         ["id": "claude", "name": "Claude", "logo": logo("claude", dark: false),
-         "capabilities": ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "sandboxes"],
+         "capabilities": ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "sandboxes", "headless"],
          "efforts": ["low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
         ["id": "opencode", "name": "OpenCode", "logo": logo("opencode", dark: true), "capabilities": ["launch", "native_images", "native_interaction"],
          "efforts": [], "launchable": true, "running": true],

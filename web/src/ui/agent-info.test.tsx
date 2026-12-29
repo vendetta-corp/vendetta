@@ -251,3 +251,33 @@ test("a host that takes no agent of its project says why and starts none", async
   expect(item).toBeDisabled();
   expect(item).toHaveTextContent("forge.example does not answer from desk");
 });
+
+test("a headless agent shows Headless beside its harness and hides Terminal in its details", async () => {
+  const { user } = await openApp("#/topic/t2");
+  await screen.findByRole("main", { name: "Fix the HUD resize" });
+  expect(screen.getByRole("tab", { name: "Terminal" })).toBeInTheDocument();
+  await mock("/headless?topic=t2");
+  await waitFor(() => expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull());
+  await openAbout(user, "Fix the HUD resize");
+  expect(about("Fix the HUD resize")).toHaveTextContent("Headless");
+});
+
+test("Go on headless and Go on in a terminal send restart with headless true and false", async () => {
+  const frames = sentFrames(["agents"]);
+  const { user } = await openApp("#/topic/t7");
+  const chat = await screen.findByRole("main", { name: "Training coach" });
+  const title = () => chat.querySelector<HTMLElement>(".chat__about")!;
+  await user.click(title());
+  await user.click(await screen.findByRole("menuitem", { name: "Go on headless" }));
+  await waitFor(() =>
+    expect(frames).toContainEqual(expect.objectContaining({ type: "agents", action: "restart", args: { topic: "t7", headless: true } })),
+  );
+  // Once headless, the menu offers Go on in a terminal, which sends headless: false; not while it still changes.
+  await user.click(title());
+  const back = await screen.findByRole("menuitem", { name: "Go on in a terminal" });
+  await waitFor(() => expect(back).toBeEnabled());
+  await user.click(back);
+  await waitFor(() =>
+    expect(frames).toContainEqual(expect.objectContaining({ type: "agents", action: "restart", args: { topic: "t7", headless: false } })),
+  );
+});

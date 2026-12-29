@@ -45,4 +45,27 @@ final class ChatMenuTests: XCTestCase {
         let bar = ChatAction.items(.bar, for: nil)
         XCTAssertEqual(bar.map { $0.map(\.action) }, [[.photos, .refresh, .search, .agents]])
     }
+
+    func testHeadlessChatOmitsViewTerminal() {
+        let headless = engineTopic("t", "Fix", "idle", ["headless": .bool(true)])
+        XCTAssertTrue(headless.headless)
+        XCTAssertFalse(ChatAction.menu(for: headless, interrupt: false).joined().contains(.terminal))
+        XCTAssertFalse(ChatAction.items(.bar, for: headless).joined().map(\.action).contains(.terminal))
+    }
+
+    func testSwitchHeadlessShowsBesideRestartWhenAllowed() {
+        let regular = engineTopic("t", "Fix", "idle")
+        let headless = engineTopic("t", "Fix", "idle", ["headless": .bool(true)])
+        let regItems = ChatAction.items(.row, for: regular, harnessHeadless: true, restartHeadless: true).joined()
+        XCTAssertEqual(regItems.first { $0.action == .goHeadless }?.title, "Go on headless")
+        let headItems = ChatAction.items(.bar, for: headless, harnessHeadless: true, restartHeadless: true).joined()
+        XCTAssertEqual(headItems.first { $0.action == .goTerminal }?.title, "Go on in a terminal")
+        // Hidden when server or harness lacks support, or for excluded chats.
+        XCTAssertFalse(ChatAction.menu(for: regular, interrupt: false, harnessHeadless: true, restartHeadless: false).joined().contains(.goHeadless))
+        XCTAssertFalse(ChatAction.menu(for: regular, interrupt: false, harnessHeadless: false, restartHeadless: true).joined().contains(.goHeadless))
+        let sandbox = engineTopic("s", "Box", "idle", ["sandbox": ["name": "box", "state": "running"]])
+        XCTAssertFalse(ChatAction.menu(for: sandbox, interrupt: false, harnessHeadless: true, restartHeadless: true).joined().contains(.goHeadless))
+        let master = engineTopic("m", "Master", "idle", ["master": .bool(true)])
+        XCTAssertFalse(ChatAction.menu(for: master, interrupt: false, harnessHeadless: true, restartHeadless: true).joined().contains(.goHeadless))
+    }
 }

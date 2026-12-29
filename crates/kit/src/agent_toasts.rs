@@ -60,7 +60,7 @@ fn toast(text: impl Into<String>, tone: &str) -> Option<AgentToast> {
 
 /// The codes a refusal begins with: a start's, given before anything starts,
 /// and a busy agent's.
-const REFUSAL_CODES: [&str; 19] = [
+const REFUSAL_CODES: [&str; 24] = [
     "harness_denied",
     "harness_not_ready",
     "login_denied",
@@ -80,6 +80,11 @@ const REFUSAL_CODES: [&str; 19] = [
     "share_none",
     "share_revoked",
     "busy",
+    "already",
+    "unsupported",
+    "gone",
+    "master",
+    "stopped",
 ];
 
 /// A refusal's words without its leading code; none for any other message,
@@ -299,6 +304,26 @@ mod tests {
         for [message, words] in fixture().refusals {
             assert_eq!(refusal_words(&message), words);
         }
+        assert_eq!(
+            refusal_words("already: It runs without a terminal already; nothing was restarted."),
+            "It runs without a terminal already; nothing was restarted."
+        );
+        assert_eq!(
+            refusal_words("unsupported: No terminal is there to start it in."),
+            "No terminal is there to start it in."
+        );
+        assert_eq!(
+            refusal_words("gone: It is no longer running; nothing was restarted."),
+            "It is no longer running; nothing was restarted."
+        );
+        assert_eq!(
+            refusal_words("master: The Master is not restarted this way; nothing was restarted."),
+            "The Master is not restarted this way; nothing was restarted."
+        );
+        assert_eq!(
+            refusal_words("stopped: It is being stopped; nothing was restarted."),
+            "It is being stopped; nothing was restarted."
+        );
     }
 
     #[test]

@@ -33,6 +33,7 @@ impl From<chat_menu::Chat> for KitMenuChat {
             delete_sent: chat.delete_sent,
             sandbox: chat.sandbox,
             in_turn: chat.in_turn,
+            headless: chat.headless,
         }
     }
 }
@@ -55,6 +56,8 @@ pub struct KitRowMenuAsk {
     pub names: HashMap<String, String>,
     /// The actions on their way to the server.
     pub pending: Vec<String>,
+    /// The chat's harness declares `headless`.
+    pub harness_headless: bool,
 }
 
 /// A row's menu drawn beneath `under`, a manager of its, or none.
@@ -92,6 +95,8 @@ impl ChatEngine {
                         pinned: ask.pinned,
                         under,
                         pending: ask.pending.clone(),
+                        harness_headless: ask.harness_headless,
+                        restart_headless: chat.state.features.restart_headless,
                         ..chat_menu::Context::default()
                     };
                     // Swipes offer a voice note wherever the chat drives, as iOS's always did.
@@ -185,6 +190,7 @@ mod tests {
             voice_mode: false,
             names: HashMap::from([("lead".into(), "Lead".into())]),
             pending: vec![],
+            harness_headless: false,
         };
         let menus = engine.row_menus(vec![ask("api"), ask("gone"), ask("lead")], 4000);
         assert_eq!(

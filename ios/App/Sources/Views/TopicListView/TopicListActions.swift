@@ -43,6 +43,8 @@ extension ChatAction {
         case .retry: "arrow.clockwise"
         case .start: "play.circle"
         case .restart: RestartSymbol.name
+        case .goHeadless: "cloud"
+        case .goTerminal: "apple.terminal"
         case .pause: "pause.circle"
         case .stop: "stop.circle"
         case .delete: "trash"
@@ -87,7 +89,7 @@ final class ChatModalPresenter {
     enum Dialog: Equatable {
         case delete(topic: String, title: String)
         case dissolve(topic: String, title: String)
-        case restart(String)
+        case restart(RestartAsk)
     }
 
     var sheet: Sheet?
@@ -116,7 +118,12 @@ struct ChatModalHost: ViewModifier {
         switch presenter.dialog {
         case .delete(let topic, let title): AgentDeletion.question([.chat(topic, title: title)])
         case .dissolve(_, let title): "Stop managing \(title)'s team?"
-        case .restart(let topic): "Restart \(model.listing.displayName(topic))?"
+        case .restart(let ask):
+            switch ask.headless {
+            case true?: "Go on headless?"
+            case false?: "Go on in a terminal?"
+            case nil: "Restart \(model.listing.displayName(ask.topic))?"
+            }
         case nil: ""
         }
     }
@@ -152,8 +159,11 @@ struct ChatModalHost: ViewModifier {
                     Button("Delete", role: .destructive) { Task { await model.delete([.chat(topic, title: title)]) } }
                 case .dissolve(let topic, _):
                     Button("Stop managing", role: .destructive) { Task { await model.release([topic]) } }
-                case .restart(let topic):
-                    Button("Restart", role: .destructive) { Task { await model.restart(topic: topic, force: true) } }
+                case .restart(let ask):
+                    Button(
+                        ask.headless == true ? "Go on headless" : ask.headless == false ? "Go on in a terminal" : "Restart",
+                        role: .destructive
+                    ) { Task { await model.restart(topic: ask.topic, force: true, headless: ask.headless) } }
                 case nil:
                     EmptyView()
                 }
@@ -163,8 +173,8 @@ struct ChatModalHost: ViewModifier {
                     Text(AgentDeletion.message([.chat(topic, title: title)]))
                 case .dissolve(_, let title):
                     Text("Its members keep running, each on its own. Vendetta tells \(title).")
-                case .restart:
-                    Text(forceRestartPrompt())
+                case .restart(let ask):
+                    Text(ask.headless.map { forceSwitchPrompt(headless: $0) } ?? forceRestartPrompt())
                 case nil:
                     EmptyView()
                 }
@@ -273,7 +283,19 @@ struct ChatActions: ViewModifier {
             if let declared = topic.declared { Task { await model.startDeclared(declared) } }
         case .restart:
             Task {
-                if await model.restart(topic: topic.id) { modals?.dialog = .restart(topic.id) }
+                if await model.restart(topic: topic.id) { modals?.dialog = .restart(RestartAsk(topic: topic.id)) }
+            }
+        case .goHeadless:
+            Task {
+                if await model.restart(topic: topic.id, headless: true) {
+                    modals?.dialog = .restart(RestartAsk(topic: topic.id, headless: true))
+                }
+            }
+        case .goTerminal:
+            Task {
+                if await model.restart(topic: topic.id, headless: false) {
+                    modals?.dialog = .restart(RestartAsk(topic: topic.id, headless: false))
+                }
             }
         case .stop, .pause: stop(topic)
         case .delete: modals?.dialog = .delete(topic: topic.id, title: title)
@@ -435,28 +457,45 @@ enum RestartSymbol {
     static let name = "arrow.triangle.2.circlepath"
 }
 
+/// A restart or switch to headless/terminal waiting for force confirmation.
+struct RestartAsk: Equatable {
+    var topic: String
+    var headless: Bool? = nil
+}
+
 /// Restarts the chat `topic`'s agent; a refusal as busy sets `asking`, for
 /// `RestartConfirmation` to ask before forcing it.
-@MainActor func requestRestart(_ topic: String, asking: Binding<String?>, model: AppModel) {
-    Task { if await model.restart(topic: topic) { asking.wrappedValue = topic } }
+@MainActor func requestRestart(_ topic: String, headless: Bool? = nil, asking: Binding<RestartAsk?>, model: AppModel) {
+    Task { if await model.restart(topic: topic, headless: headless) { asking.wrappedValue = RestartAsk(topic: topic, headless: headless) } }
 }
 
 /// Asks before forcing a Restart the worker refused as busy (its agent works,
 /// or a question or approval is open), cleared as it closes.
 struct RestartConfirmation: ViewModifier {
     @Environment(AppModel.self) private var model
-    @Binding var topic: String?
+    @Binding var ask: RestartAsk?
+
+    private var title: String {
+        switch ask?.headless {
+        case true?: "Go on headless?"
+        case false?: "Go on in a terminal?"
+        case nil: "Restart \(ask.map { model.listing.displayName($0.topic) } ?? "")?"
+        }
+    }
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
-            "Restart \(topic.map { model.listing.displayName($0) } ?? "")?",
-            isPresented: Binding(get: { topic != nil }, set: { if !$0 { topic = nil } }), titleVisibility: .visible
+            title,
+            isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), titleVisibility: .visible
         ) {
-            if let topic {
-                Button("Restart", role: .destructive) { Task { await model.restart(topic: topic, force: true) } }
+            if let ask {
+                Button(
+                    ask.headless == true ? "Go on headless" : ask.headless == false ? "Go on in a terminal" : "Restart",
+                    role: .destructive
+                ) { Task { await model.restart(topic: ask.topic, force: true, headless: ask.headless) } }
             }
         } message: {
-            Text(forceRestartPrompt())
+            Text(ask?.headless.map { forceSwitchPrompt(headless: $0) } ?? forceRestartPrompt())
         }
     }
 }

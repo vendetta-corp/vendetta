@@ -70,6 +70,7 @@ pub(super) fn command_request(
     if kind == "agents" && action == "restart" {
         let conversation = stop_args(shared, args, "restart")?;
         let force = args["force"] == true;
+        let headless = args["headless"].as_bool();
         spawn_request_as(
             shared,
             connection,
@@ -77,7 +78,7 @@ pub(super) fn command_request(
             kind,
             request,
             action,
-            move |worker| restart_agent(worker, &conversation, force),
+            move |worker| restart_agent(worker, &conversation, force, headless),
         )?;
         return Ok(None);
     }
@@ -592,10 +593,14 @@ pub(in super::super) fn spawn_call(
                 worker.hub.changed.notify_all();
                 value = json!(projects);
             } else if method == "launch_options" {
-                value = json!(
-                    serde_json::from_value::<wire::LaunchOptions>(value)
-                        .context("Invalid launch options")?
-                );
+                let mut options = serde_json::from_value::<wire::LaunchOptions>(value)
+                    .context("Invalid launch options")?;
+                if let Some(own) = worker.hub.lock().own_worker()
+                    && let Some(host) = options.headless.remove("host")
+                {
+                    options.headless.insert(own.name.clone(), host);
+                }
+                value = json!(options);
             } else if method == "agent_commands" {
                 let harnesses = worker.hub.lock().harnesses.clone();
                 value = chat_commands(&value, &harnesses);

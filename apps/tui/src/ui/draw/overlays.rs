@@ -19,9 +19,13 @@ impl App {
                 let targets = targets.clone();
                 self.draw_stop(frame, &targets);
             }
-            Mode::Restart { target, force } => {
-                let (target, force) = (target.clone(), *force);
-                self.draw_restart(frame, &target, force);
+            Mode::Restart {
+                target,
+                force,
+                headless,
+            } => {
+                let (target, force, headless) = (target.clone(), *force, *headless);
+                self.draw_restart(frame, &target, force, headless);
             }
             Mode::Name { .. } => self.draw_name(frame),
             Mode::Peek(_) => self.draw_peek(frame),
