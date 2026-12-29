@@ -318,8 +318,9 @@ impl Looks {
 
     pub(crate) fn happened(&self, event: &Event) {
         let mut state = self.lock();
+        let topic = event.topic();
         for (list, look) in LISTS.iter().zip(&mut state.lists) {
-            look.changed |= list.events.contains(event);
+            look.changed |= list.events.contains(&topic);
         }
         self.woken.notify_all();
     }

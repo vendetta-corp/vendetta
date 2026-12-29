@@ -713,6 +713,33 @@ pub fn forget(connection: u64) -> Option<String> {
     Some(plugin)
 }
 
+/// Every plugin's UI offer: contributions, published page names (never content),
+/// and on-demand page prefixes.
+pub fn plugin_offers() -> BTreeMap<
+    String,
+    (
+        Vec<vendetta_protocol::rpc::ui::Contribution>,
+        Vec<String>,
+        Vec<String>,
+    ),
+> {
+    let registry = registry().lock().unwrap();
+    registry
+        .plugins
+        .iter()
+        .map(|(plugin, published)| {
+            let contributions = published
+                .contributions
+                .iter()
+                .filter_map(|c| serde_json::from_value(c.clone()).ok())
+                .collect();
+            let pages = published.pages.keys().cloned().collect();
+            let on_demand = published.on_demand.clone();
+            (plugin.clone(), (contributions, pages, on_demand))
+        })
+        .collect()
+}
+
 /// Every contribution, each with its plugin, by slot, order, plugin, id.
 pub fn contributions() -> ContributionList {
     let registry = registry().lock().unwrap();

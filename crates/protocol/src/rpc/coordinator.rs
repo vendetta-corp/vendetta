@@ -25,8 +25,11 @@ use serde_json::Value;
 /// harnesses a worker can start (`harnesses`). 14: where the chats live that were
 /// moved (`homes`). 15: chats that move (`home_move`). 16: what goes along with one
 /// (`home_about`'s `marks` and `launch`), and the messages that waited for it (`take_waiting`).
+/// 17: a worker's `plugin_offers` list (services, UI contributions, page names).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 16;
+pub const LINK_PROTOCOL: u32 = 17;
+/// The first link protocol that tells a worker's `plugin_offers` list.
+pub const OFFERS_PROTOCOL: u32 = 17;
 /// The oldest link protocol a worker sends its coordinator calls to other
 /// workers over.
 pub const CALLS_PROTOCOL: u32 = 8;

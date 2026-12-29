@@ -138,6 +138,10 @@ pub struct Contribution {
     /// What a click does: one of `page`, `navigate`, `action` (with `args`),
     /// `filter`, `url`, or `copy` (docs/dev/plugin-ui.md).
     pub on: Value,
+    /// When the computer running this plugin is off: why it cannot be opened
+    /// or called now (e.g. "Issues runs on laptop, which is off").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

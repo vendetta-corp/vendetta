@@ -159,6 +159,9 @@ fn declaration() -> ServiceDeclaration {
         people: None,
         limits: Default::default(),
         remote: Vec::new(),
+        fill: false,
+        session_key: None,
+        session_end: false,
     };
     ServiceDeclaration {
         name: service_for(pass::SCHEME),
