@@ -393,6 +393,10 @@ def main() -> None:
         out = deploy("--host", "edge", "--host", "me", ok=False)
         assert "beside it runs" not in out, out
         assert f"old one runs {OLD[:9]}" in out and "does not list me" in out, out
+        # One that won't come back is not waited for, unless it is linked after all.
+        write(top / "odd", json.dumps([{"id": name, "name": name, "state": state, "revision": OLD} for name, state in (("w", "unreachable"), ("x", "linked"))]))
+        out = deploy("--host", "edge", "--gone", "w", "--gone", "x", ok=False)
+        assert f"the coordinator goes last: x runs {OLD[:9]}\n" in out, out
         (top / "odd").unlink()
         write(top / "mute", OLD)
         assert "does not say which computers it sees" in deploy("--host", "edge", ok=False)
@@ -504,6 +508,7 @@ def main() -> None:
         write(top / "odd", json.dumps([*listed, away]))
         out = deploy(*awake, ok=False)
         assert f"old one runs {OLD[:9]} and is not in this run: update it with the others, or remove it" in out, out
+        assert f"{NEW[:9]}: me + desk + lap + air, then edge\n" in deploy(*awake, "--gone", "old one", "--dry-run")
         # One of this run whose worker does not answer is named as that, not as missing.
         write(top / "odd", json.dumps(listed))
         (top / "no link").touch()
