@@ -223,6 +223,24 @@ impl Turns {
         })
     }
 
+    /// Whether `command` is a message this Claude was given.
+    pub(super) fn had(&mut self, command: &Value) -> bool {
+        self.fate(command["id"].as_str().unwrap_or_default())
+            .is_some()
+    }
+
+    /// `/plan` is done: the message that came with it goes now.
+    pub(super) fn planned(&mut self, desk: &mut Desk, command: &Value) {
+        if command["text"] != "" {
+            return self.submit(desk, command);
+        }
+        let id = command["id"].as_str().unwrap_or_default().to_owned();
+        self.note(id.clone(), Delivery::Read);
+        desk.host
+            .finish(Settlement::Accepted, Some(Delivery::Read), None);
+        desk.host.report(id, Delivery::Read);
+    }
+
     pub(super) fn submit(&mut self, desk: &mut Desk, command: &Value) {
         let id = command["id"].as_str().unwrap_or_default().to_owned();
         let text = command["text"].as_str().unwrap_or_default();
@@ -275,7 +293,7 @@ impl Turns {
 }
 
 /// The id of the command that waits for its answer.
-fn waiting(desk: &Desk) -> Option<String> {
+pub(super) fn waiting(desk: &Desk) -> Option<String> {
     desk.host.pending.as_ref().map(|pending| pending.id.clone())
 }
 

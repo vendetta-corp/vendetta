@@ -13,6 +13,7 @@
 
 mod adopt;
 mod asks;
+mod forms;
 mod hooks;
 mod live;
 mod pipes;
@@ -101,7 +102,7 @@ struct Keeper {
     joining: bool,
     /// Why this Claude cannot be kept, once known.
     unfit: Option<String>,
-    asks: asks::Asks,
+    asks: asks::Asked,
     turns: turns::Turns,
     work: work::Work,
     hooks: hooks::Hooks,
@@ -199,7 +200,9 @@ impl Keeper {
             }
         }
         let desk = &mut self.desk;
-        self.asks.heard(desk, line);
+        if let Some(command) = self.asks.heard(desk, line) {
+            self.turns.planned(desk, &command);
+        }
         self.turns.heard(desk, line);
         self.work.heard(desk, line);
         self.hooks.heard(desk, line);
@@ -216,7 +219,7 @@ impl Keeper {
         let Some(id) = id.as_str() else { return };
         match request["subtype"].as_str().unwrap_or_default() {
             "can_use_tool" => self.asks.tool(&mut self.desk, id, request),
-            "elicitation" => self.asks.form(&mut self.desk, id),
+            "elicitation" => self.asks.form(&mut self.desk, id, request),
             "hook_callback" => {
                 let _sent_back = self.hooks.callback(&mut self.desk, id, request);
             }
@@ -233,12 +236,14 @@ impl Keeper {
     fn asked(&mut self, command: &Value) {
         let desk = &mut self.desk;
         match command["op"].as_str().unwrap_or_default() {
+            "submit" if !self.turns.had(command) && self.asks.plans(desk, command) => {}
             "submit" => self.turns.submit(desk, command),
             "interrupt" if command["held"] != true => self.turns.interrupt(desk),
             "interrupt" => desk.refuse(
                 "An agent without a terminal has no Send now yet. The message goes with its turn.",
             ),
             "approve" => self.asks.approve(desk, command),
+            "answer" => self.asks.answer(desk, command),
             // The worker says it is already with the agent, as it is.
             "withdraw" => desk.host.finish(Settlement::Rejected, None, None),
             _ => desk.refuse("An agent without a terminal can't do this yet."),
@@ -250,11 +255,14 @@ impl Keeper {
     fn settle(&mut self) {
         let desk = &mut self.desk;
         let (running, open) = (desk.running, self.opening.is_some());
+        let asks = self.asks.questions();
         let snapshot = desk.snapshot();
         // One it has and has not begun starts a turn at any moment.
         snapshot.goes_on = self.work.goes_on() || self.turns.waits();
         snapshot.state = if !snapshot.approvals.is_empty() {
             State::Approval
+        } else if asks {
+            State::Input
         } else if open {
             State::Unknown
         } else if running {

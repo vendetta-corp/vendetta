@@ -1116,6 +1116,14 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_live_text.py"
+tier = "nightly"
+paths = ["plugins/harness-claude/integrations/hooks/live.js", "plugins/harness-claude/src/bridge/reads.rs", "crates/harness/src/live.rs", "plugins/app/src/app_server/live_text.rs", "crates/kit/src/chat/written.rs", "tests/claude_live_text.py"]
+before = ["itest"]
+needs = "claude"
+note = "A real Claude Code reply streams over the app plugin's live_text / reply_text frames as it is written, becomes its message-log row under the same source, and stops once the client leaves the chat."
+
+[[test]]
 run = "python3 tests/claude_links.py"
 tier = "nightly"
 paths = ["plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/main.rs", "plugins/harness-claude/src/lib.rs", "crates/harness/src/native.rs", "crates/harness/src/served/transcripts.rs", "src/control/methods/links.rs", "tests/claude_links.py"]
@@ -1332,7 +1340,15 @@ tier = "nightly"
 paths = ["plugins/harness-claude/src/bridge/keep/hooks.rs", "plugins/harness-claude/src/bridge/keep/mod.rs", "plugins/harness-claude/src/lib.rs", "crates/harness/src/native.rs", "crates/agents/src/terminals/headless.rs", "crates/projects/src/workflows/launch.rs", "src/control/methods/launch.rs", "src/control/methods/agent_ops.rs", "crates/chat-router/src/idle_timeout.rs", "tests/claude_headless_hooks.py", "tests/fixtures/anthropic_model.py"]
 before = ["itest"]
 needs = "claude"
-note = "A real headless Claude Code on a synthetic model: appendSystemPrompt (owner note and workflows), PostToolUse vendetta.toml check, Stop broken vendetta:// link check, prompt origin attribution, and a headless manager creating regular and headless members, running vendetta agent tools, receiving team updates only when idle, and staying protected from idle stop while its team works."
+note = "A real headless Claude Code on a synthetic model: appendSystemPrompt (owner note and workflows), PostToolUse vendetta.toml check, Stop broken vendetta:// link check, and a headless manager creating regular and headless members, running vendetta agent tools and staying protected from idle stop while its team works."
+
+[[test]]
+run = "python3 tests/claude_headless_asks.py"
+tier = "nightly"
+paths = ["plugins/harness-claude/src/bridge/keep/*.rs", "src/control/methods/conversation/interaction.rs", "tests/claude_headless_asks.py", "tests/fixtures/elicit_mcp.py", "tests/fixtures/anthropic_model.py"]
+before = ["itest"]
+needs = "claude"
+note = "What a real Claude Code without a terminal asks its owner, on a synthetic model: questions over a restart of the worker, a plan rejected with words and approved, a rule allowed for good, an MCP server's form, a sub-agent's prompt. Fails when Claude's `can_use_tool`, `elicitation` or `set_permission_mode` lines change."
 
 [[test]]
 run = "python3 tests/claude_copy.py"

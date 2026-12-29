@@ -547,6 +547,11 @@ extension AppModel {
             if event["type"] == "log" { log.told(event["worker"].string) }
             if let (request, grant) = MediaGrant.parse(event, endpoint: server) { settleMedia(request, grant) }
         }
+        if frame["type"] == "reply_text" {
+            let applied = chat.applying(frame, text: text)
+            if !applied.changes.chats.isEmpty { log.changed(written: applied.changes.chats) }
+            return
+        }
         // Applied in place; only what the engine says changed redraws, so a
         // frame that changes nothing redraws no view.
         let (epoch, seq) = (chat.epoch, chat.seq)
@@ -622,6 +627,7 @@ extension AppModel {
             liveSupported = supported
             if turnedOn { ensureLiveStatus() }
             sendLiveActivities()
+            log.syncLiveText()
             offersKnown = true
             runAsked()
         }

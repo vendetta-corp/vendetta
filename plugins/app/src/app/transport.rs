@@ -113,6 +113,7 @@ impl App {
         if std::mem::take(&mut current.buttons).is_empty() {
             return Ok(());
         }
+        (current.always, current.deny_words) = (None, false);
         if let Some(question) = current.question.as_mut() {
             question.resolved = true;
             if answerable.is_some() {
@@ -278,6 +279,9 @@ pub(super) struct Content {
     secret: Option<wire::SecretCard>,
     /// The tool call a card asks for, by its key.
     call: Option<String>,
+    /// An approval's Always allow, and whether its Deny takes words.
+    always: Option<wire::AlwaysAllow>,
+    deny_words: bool,
 }
 
 impl Content {
@@ -294,6 +298,8 @@ impl Content {
             message.sources = self.sources;
             message.said = self.said;
         }
+        message.always = self.always;
+        message.deny_words = self.deny_words;
         if self.call.is_some() {
             message.call = self.call;
         }
@@ -406,6 +412,11 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .transpose()
             .context("Invalid secret card")?,
         call: payload["call"].as_str().map(str::to_owned),
+        always: parse("always")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("Invalid approval rule")?,
+        deny_words: payload["deny_words"] == true,
     })
 }
 
@@ -1041,6 +1052,7 @@ impl Transport for App {
         };
         let before = current.clone();
         current.buttons.clear();
+        (current.always, current.deny_words) = (None, false);
         if let Some(approval) = current.approval.as_mut() {
             approval.decision = Some(decision);
             if answerable.is_some() {

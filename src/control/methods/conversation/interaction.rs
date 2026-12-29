@@ -37,6 +37,35 @@ pub(super) fn read_agent_question(
     })?)
 }
 
+/// Whether another than the owner may answer the question `id` of an agent without a terminal: one
+/// its bridge shows now, asked by a call. An MCP server's form names none, and is the owner's alone.
+fn others_may_answer(
+    open: Option<&vendetta_agents::agents::interactive::Inspection>,
+    id: &str,
+) -> bool {
+    open.is_some_and(|open| {
+        open.question_call.is_some() && open.question.as_ref().is_some_and(|shown| shown.id == id)
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn others_answer_only_the_open_question_of_a_call() {
+    let id = "a".repeat(32);
+    let open = |call: Option<&str>| -> vendetta_agents::agents::interactive::Inspection {
+        serde_json::from_value(json!({"images_supported": false, "question_call": call,
+            "question": {"id": id, "questions": []}}))
+        .unwrap()
+    };
+    assert!(others_may_answer(Some(&open(Some("call"))), &id));
+    assert!(!others_may_answer(
+        Some(&open(Some("call"))),
+        &"b".repeat(32)
+    ));
+    assert!(!others_may_answer(Some(&open(None)), &id));
+    assert!(!others_may_answer(None, &id));
+}
+
 /// The permission dialogs a natively bridged agent has open, its subagents'
 /// too, each of which the owner can answer from the app unless it is `terminal`.
 pub(super) fn read_agent_approval(
@@ -201,7 +230,7 @@ pub(super) fn answer_agent_approval(
     control.require_owner_decision(name)?;
     let args: AnswerAgentApproval = serde_json::from_value(arguments)?;
     if let Some(words) = &args.words {
-        ensure!(!args.allow, "Words go only with a plan's rejection");
+        ensure!(!args.allow, "Words go only with a refusal");
         ensure!(
             words.chars().count() <= vendetta_protocol::relayed::MAX_PLAN_WORDS,
             "The words are too long"
@@ -233,6 +262,7 @@ pub(super) fn answer_agent_approval(
         &args.approval_id,
         args.allow,
         args.words.as_deref(),
+        args.always,
     ) {
         Ok(()) => Ok(serde_json::to_value(ApprovalAnswered {
             id: args.id.clone(),
@@ -250,7 +280,7 @@ pub(super) fn answer_agent_approval(
 
 pub(super) fn answer_agent_question(
     control: &mut Control,
-    _name: &str,
+    name: &str,
     arguments: Value,
 ) -> Result<Value> {
     let args: AnswerAgentQuestion = serde_json::from_value(arguments)?;
@@ -272,6 +302,12 @@ pub(super) fn answer_agent_question(
         .get(&args.id)
         .context("Agent identity unavailable")?
         .start;
+    if agent.headless {
+        let open = vendetta_agents::agents::interactive::inspect(&agent, start)?;
+        if !others_may_answer(open.as_ref(), &args.question_id) {
+            control.require_owner_decision(name)?;
+        }
+    }
     match vendetta_agents::agents::interactive::answer(
         &agent,
         start,

@@ -22,6 +22,8 @@ pub(crate) struct Live {
     page: Option<String>,
     /// When it draws otherwise, though nothing comes.
     pub due: Option<Instant>,
+    /// The topic `live_text` last asked this connection for.
+    pub live_text: Option<String>,
 }
 
 /// How the open chat stood before an answer.
@@ -171,12 +173,36 @@ impl Model {
     }
 
     /// The link came or went: what was asked over it is not on its way.
-    pub(super) fn live_link(&mut self) -> Changed {
-        (self.log.live.older, self.log.live.page) = (None, None);
+    pub(super) fn live_link(&mut self, online: bool) -> Changed {
+        (
+            self.log.live.older,
+            self.log.live.page,
+            self.log.live.live_text,
+        ) = (None, None, None);
+        if !online {
+            self.chat.unlinked();
+        }
         Changed {
             open: self.log.live.name.is_some(),
             ..Changed::default()
         }
+    }
+
+    /// Asks for the open logged chat's reply as it is written while it is on screen, or stops asking.
+    pub(crate) fn sync_live_text(&mut self, shown: bool) {
+        let topic = (self.online() && shown && !self.log.shown)
+            .then_some(self.open.as_deref())
+            .flatten()
+            .filter(|topic| self.chat.log_of(Some(topic)).is_some())
+            .map(str::to_owned);
+        if topic == self.log.live.live_text {
+            return;
+        }
+        let Some(frame) = self.chat.live_text_frame(topic.as_deref()) else {
+            return;
+        };
+        self.outbox.push(frame);
+        self.log.live.live_text = topic;
     }
 
     /// Marks a chat read and gives the mark to send, if it advanced; `all`: also past what is

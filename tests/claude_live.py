@@ -163,7 +163,7 @@ def main():
                     if row.get('type') == 'assistant' and not row.get('isSidechain'):
                         for block in row['message']['content']:
                             if block['type'] == 'text':
-                                found[row['uuid']] = block['text']
+                                found[f"{row['uuid']}/0"] = block['text']
                 return found
 
             def told(stored):

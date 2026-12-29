@@ -719,6 +719,7 @@ export const MessageRow = memo(function MessageRow({
   // Asks for the whole chat's media: only once its menu opens.
   const markable = menu.at ? message.blobs.find((b) => markableItems(message.topic, b.id))?.id : undefined;
   const toggle = preview ? undefined : () => store.toggleCollapsed(message.id);
+  const inert = preview || !!message.writing;
   const onLink: LinkHandler = (href) => {
     // `@Photo N` is the message's own Nth attachment: the viewer opens on it.
     const photo = photoLink(href);
@@ -847,11 +848,11 @@ export const MessageRow = memo(function MessageRow({
       data-message={message.id}
       onPointerDown={(event) => {
         // A press held on a touch screen opens the menu, as a long press does on iOS: Safari sends no contextmenu for one.
-        if (!preview && event.pointerType === "touch" && !(event.target as HTMLElement).closest("a[href]")) menu.fromHold(event);
+        if (!inert && event.pointerType === "touch" && !(event.target as HTMLElement).closest("a[href]")) menu.fromHold(event);
       }}
       onContextMenu={(event) => {
         // A held or right-clicked link gets the browser's own menu for that link.
-        if (!preview && !(event.target as HTMLElement).closest("a[href]")) menu.fromContext(event);
+        if (!inert && !(event.target as HTMLElement).closest("a[href]")) menu.fromContext(event);
       }}
     >
       <div className="message__stack">
@@ -886,7 +887,7 @@ export const MessageRow = memo(function MessageRow({
           {loading ? <Loader2 className="spin" size={14} aria-hidden /> : <span className={cx("eq", paused && "is-paused")} aria-hidden><span /><span /><span /></span>}
         </span>
       )}
-      {!preview && (
+      {!inert && (
         <div className="message__actions">
           {onReply && (
             <button type="button" className="icon-button" onClick={() => onReply(message)} aria-label="Reply" title="Reply">

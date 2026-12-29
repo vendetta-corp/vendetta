@@ -1,6 +1,6 @@
 ---
 title: "iOS and web apps"
-description: "The iPhone app and the web app show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio files,…"
+description: "The iPhone app and the web app show the Master and each project's agents as chats: live state, replies as they are written (with Claude for now), questions and approvals as cards, voice notes,…"
 lastUpdated: 2026-12-29
 lead: false
 ---
@@ -14,7 +14,7 @@ lead: false
 ![The web app: a running agent's chat between the list and its changes](../../../assets/product/web-chat.png)
 
 The iPhone app and the web app show the Master and each project's agents as chats:
-live state, replies as they stream, questions and approvals as cards, voice notes,
+live state, replies as they are written (with Claude for now), questions and approvals as cards, voice notes,
 photos, videos, audio files, documents, and pages, along with the
 [overview](/using/overview/#in-the-apps), history, [schedules](/using/scheduling/),
 [tasks](/using/tasks/), [changes](/using/changes/), managers, and models. Both talk to the

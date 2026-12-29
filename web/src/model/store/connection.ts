@@ -245,6 +245,9 @@ export class ConnectionSlice {
     }
     this.link = state;
     if (state.kind !== "online") {
+      chat.unlinked(this.state);
+      this.liveTextSent = undefined;
+      this.notifyLiveText(this.textListeners.keys());
       this.log.disconnected();
       // Sends the old connection carried will hear nothing more: each goes again on the
       // next, under its own ID, and those never written wait, and say so.
@@ -275,6 +278,7 @@ export class ConnectionSlice {
       if (this.command) this.sendCommand();
       this.sendPresence();
       this.sendKeys();
+      this.syncLiveText();
       // The old connection's follows ended with it: follow again, and hear what changed meanwhile.
       this.rewatchPages();
       // Changes made while disconnected aren't replayed, so lists shown before are reread.
@@ -370,6 +374,11 @@ export class ConnectionSlice {
   }
 
   handle(this: AppStore, frame: Record<string, unknown>, text?: string) {
+    if (frame.type === "reply_text") {
+      const changed = chat.applyLiveText(this.state, frame, text);
+      if (changed.length) this.notifyLiveText(changed);
+      return;
+    }
     // A batch's events are applied in one pass, so views redraw once.
     const events = frame.type === "events" && Array.isArray(frame.events) ? (frame.events as Record<string, unknown>[]) : [frame];
     for (const event of events) this.observeInspection(event);
@@ -585,6 +594,7 @@ export class ConnectionSlice {
     // Another server's notices name other chats by the same ids.
     if (this.pushEnabled && pushesFromHere()) webPush.closeShown(clears).catch(() => {});
     this.updateBadge();
+    this.syncLiveText();
     if (this.state !== stateBefore) this.scheduleSave(3000, 15_000);
     this.changed();
   }

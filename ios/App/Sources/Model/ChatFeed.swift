@@ -31,19 +31,22 @@ final class ChatFeed {
     var isRead: Bool { !isLogged || log?.live?.read == true }
 
     /// It was drawn anew from the log, or goes over to it or back.
-    func drew(_ state: ChatState) {
+    /// `writingOnly`: only a reply being written changed, so already-prerendered rows stay ready.
+    func drew(_ state: ChatState, writingOnly: Bool = false) {
         let logged = state.drawsLog(id)
         if isLogged != logged { isLogged = logged }
-        forgetDrawn()
-        quotedRevision = nil
-        requote(state)
+        forgetDrawn(keepPrerendered: writingOnly)
+        if !writingOnly {
+            quotedRevision = nil
+            requote(state)
+        }
         drawings += 1
     }
 
-    private func forgetDrawn() {
+    private func forgetDrawn(keepPrerendered: Bool = false) {
         drawn = [:]
         mediaItems = nil
-        prerendered = []
+        if !keepPrerendered { prerendered = [] }
     }
 
     /// The chat, without its tool calls; nil for the root chat or one that is gone.
