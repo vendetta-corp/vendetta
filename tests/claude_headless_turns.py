@@ -8,13 +8,17 @@ runs a tool until the test lets it end:
 - While the tool runs, one message joins its turn, read, once, under its sender's name; one is withdrawn and
   never reaches Claude; `/compact` waits, and runs after the turn; "After this turn" gets a turn of its own.
 - Send now ends the turn for a message that waits.
+- From a paired device of the app, a picture and a text file sent into a running turn reach it once, each as
+  a saved file that holds the very bytes sent.
 - A message longer than a pipe holds arrives whole.
 - `/model` and `/effort` change the next request, and what the agent is said to run on; the owner's choice
   of a model does the same. `/clear`, `/login` and `!ls` are refused in a sentence.
 - A forced restart gives the message that waited once, and one that had joined no second time.
 
 Run after the itest build: python3 tests/claude_headless_turns.py"""
+import base64
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -27,6 +31,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from app_transport import Client, free_port, png  # noqa: E402
 from fixtures import anthropic_model, build, git_env, tmux_end  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
@@ -58,11 +63,12 @@ class Model:
     """What it was asked, by the words new in each request, and on which model and effort."""
 
     def __init__(self, go):
-        self.go, self.known, self.turns, self.tools = go, set(), [], 0
+        self.go, self.known, self.turns, self.tools, self.asked = go, set(), [], 0, ''
 
     def __call__(self, text, request):
         if not request.get('tools'):
             return '{"title": "Owned title"}'
+        self.asked = text
         new = [word for word in dict.fromkeys(WORD.findall(text)) if word not in self.known]
         self.known.update(new)
         effort = (request.get('output_config') or {}).get('effort')
@@ -98,8 +104,10 @@ def main():
                 'hasCompletedOnboarding': True, 'theme': 'dark',
                 'projects': {str(project): {'hasTrustDialogAccepted': True}},
                 'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
-            worker_config = root / 'config.toml'
+            worker_config, port = root / 'config.toml', free_port()
             worker_config.write_text(owned_worker.tmux_table(socket) + '\n[plugins.harness-claude]\n'
+                                     f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
+                                     f'public_url = "wss://example.invalid:{port}/v1"\n'
                                      '[harnesses.claude]\nargs = ["--dangerously-skip-permissions"]\n')
             (root / 'run').mkdir(mode=0o700)
             env = {key: value for key, value in os.environ.items()
@@ -201,6 +209,43 @@ def main():
             wait(lambda: model.of('URGENT') and agent('idle'), now)
             assert not go.exists() and len(rows('URGENT')) == 1, rows('URGENT')
             print('PASS one goes after the turn, and one ends it to go now', flush=True)
+
+            def device():
+                with contextlib.suppress(OSError):
+                    return Client(port)
+
+            def pairing():
+                ran = subprocess.run([str(BINARY.with_name('vendetta-app')), 'pair'], env=env, capture_output=True,
+                                     text=True, timeout=20)
+                return re.search(r'Pairing code: ([A-Z0-9-]+)', ran.stdout)
+            code = wait(pairing, now).group(1)
+            phone = wait(device, now)
+            stack.callback(phone.close)
+            phone.send({'type': 'pair', 'device_name': 'Owned test device', 'code': code})
+            token = phone.until(lambda frame: frame['type'] == 'paired', 'paired')['token']
+            phone.close()
+            phone = wait(device, now)
+            stack.callback(phone.close)
+            phone.send({'type': 'hello', 'token': token})
+            snapshot = phone.until(lambda frame: frame['type'] == 'snapshot', 'snapshot')
+            hashed = hashlib.sha256(agent()['conversation_key'].encode()).hexdigest()[:32]
+            topic = next(one['id'] for one in snapshot['topics'] if one.get('conversation') == hashed)
+            begins('TOOLP')
+            sent = {'PICTURE': ('photo', 'image/png', 'owned.png', png(16)),
+                    'FILE': ('document', 'text/plain', 'owned.txt', b'Owned line\n' * 2_000)}
+            for word, (kind, mime, name, data) in sent.items():
+                phone.send({'type': 'send', 'client_id': f'owned-{word}', 'topic': topic, 'text': f'WORD {word}',
+                            'attachments': [{'kind': kind, 'mime': mime, 'file_name': name,
+                                             'data': base64.b64encode(data).decode()}]})
+                wait(lambda: logged(word), now)
+            ends(*sent)
+            # Every path the request names, so the files Claude can read.
+            named = {path for path in map(Path, re.findall(r'/[^\s"\\\\]+', model.asked)) if path.is_file()}
+            for word, (_, _, _, data) in sent.items():
+                assert [path for path in named if path.read_bytes() == data], f'{word} is no file: {named}'
+                wait(lambda: [row['state'] for row in logged(word)] == ['read'], lambda: f'{logged(word)}\n{now()}')
+                assert len(rows(word)) == 1, rows(word)
+            print('PASS a picture and a text file from a device join a turn, whole and once', flush=True)
 
             long = 'WORD LONG ' + 'x' * 64_000
             assert send(long).get('submitted') is True

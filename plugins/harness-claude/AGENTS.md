@@ -147,13 +147,13 @@ plan or other dialog, or close a panel.
 
 ## Without a terminal
 
-`src/bridge/keep/`: `vendetta-harness-claude keep` starts `claude -p`; the Mod stays out.
+`src/bridge/keep/`: `… keep` starts `claude -p`, without the Mod.
 
-- Claude holds both its pipes, so it outlives its keeper. Half a line written to it ends it.
-- Refuse what it can't do with a sentence; decline what Claude asks that nobody can answer.
+- Claude holds its pipes and outlives its keeper. Half a line written ends it.
+- Refuse what it can't do in a sentence; decline what nobody can answer.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
 - Never start a Claude on a conversation another one has.
-- "After this turn" is the message log's, never Claude's `later`; Send now ends no turn that took another message.
+- After this turn: never Claude's `later`. Send now ends no turn that took another.
 
 ## Validation
 
