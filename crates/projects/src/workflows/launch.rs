@@ -49,48 +49,26 @@ pub(crate) fn roles_of(key: &str) -> Vec<Role> {
     roles
 }
 
-/// The composed workflow text and digest for `roles` and `named` in `project`, or
+/// The composed workflow text for `roles` and `named` in `project`, or
 /// none when nothing applies. Used for headless launches, which pass it to `initialize`.
-pub fn text(project: &str, roles: &[Role], named: Option<&str>) -> Option<(String, String)> {
+pub fn text(project: &str, roles: &[Role], named: Option<&str>) -> Option<String> {
     let roles = with_base(project, roles.to_vec(), named);
     let named: Vec<String> = named.map(str::to_owned).into_iter().collect();
     let effective = resolve::effective(project, &roles, &named);
-    (!effective.text.is_empty()).then_some((effective.text, effective.digest))
+    (!effective.text.is_empty()).then_some(effective.text)
 }
 
 /// Runs `launch` with the composed workflow text handed to any headless keeper it
-/// starts (when `headless` is true), returning `(result, digest)` so the caller can
-/// note [`carried`] once the launched agent's key is known.
+/// starts (when `headless` is true).
 pub fn with_headless<T>(
     headless: bool,
     project: &str,
     roles: &[Role],
     named: Option<&str>,
     launch: impl FnOnce() -> T,
-) -> (T, Option<String>) {
-    let (instructions, digest) = match headless.then(|| text(project, roles, named)).flatten() {
-        Some((text, digest)) => (Some(text), Some(digest)),
-        None => (None, None),
-    };
-    let result = vendetta_agents::terminals::headless::with_instructions(instructions, launch);
-    (result, digest)
-}
-
-/// Like [`with_headless`], taking roles and named role from an existing `conversation`.
-pub fn with_headless_conversation<T>(
-    headless: bool,
-    project: &str,
-    conversation: &str,
-    launch: impl FnOnce() -> T,
-) -> (T, Option<String>) {
-    let named = super::assigned::of(conversation, "");
-    with_headless(
-        headless,
-        project,
-        &roles_of(conversation),
-        named.as_deref(),
-        launch,
-    )
+) -> T {
+    let instructions = headless.then(|| text(project, roles, named)).flatten();
+    vendetta_agents::terminals::headless::with_instructions(instructions, launch)
 }
 
 /// The arguments that give `provider`'s new process in `project` its

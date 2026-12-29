@@ -679,6 +679,21 @@ pub fn project_file_notice(path: &str, error: &str) -> String {
     )
 }
 
+/// Calls the worker's `method` with `arguments`, bounding both connect and call
+/// inside `timeout` via [`vendetta_protocol_rt::deadline::by`].
+fn call_worker(
+    label: &str,
+    method: &str,
+    arguments: serde_json::Value,
+    timeout: std::time::Duration,
+) -> anyhow::Result<serde_json::Value> {
+    vendetta_protocol_rt::deadline::by(std::time::Instant::now() + timeout, || {
+        let socket = vendetta_protocol_rt::socket_path()?;
+        let client = vendetta_protocol_rt::Client::connect(&socket, label)?;
+        client.call_timeout(method, arguments, timeout)
+    })
+}
+
 /// Calls the worker's `check_links` on `text` (bounded at 256 KiB and 3 s).
 /// Any failure returns an empty `unresolved` list so the reply passes through.
 fn call_check_links(text: &str) -> serde_json::Value {
@@ -686,31 +701,42 @@ fn call_check_links(text: &str) -> serde_json::Value {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    vendetta_protocol_rt::socket_path()
-        .and_then(|socket| vendetta_protocol_rt::Client::connect(&socket, "check-links"))
-        .and_then(|client| {
-            client.call_timeout(
-                "check_links",
-                serde_json::json!({ "text": &text[..end] }),
-                std::time::Duration::from_secs(3),
-            )
-        })
-        .unwrap_or_else(|_| serde_json::json!({ "unresolved": [] }))
+    call_worker(
+        "check-links",
+        "check_links",
+        serde_json::json!({ "text": &text[..end] }),
+        std::time::Duration::from_secs(3),
+    )
+    .unwrap_or_else(|_| serde_json::json!({ "unresolved": [] }))
 }
 
 /// Calls the worker's `check_project_file` on `path` (bounded at 3 s).
 /// Any failure returns a null `error` so the check stays silent.
 fn call_check_project(path: &str) -> serde_json::Value {
-    vendetta_protocol_rt::socket_path()
-        .and_then(|socket| vendetta_protocol_rt::Client::connect(&socket, "check-project"))
-        .and_then(|client| {
-            client.call_timeout(
-                "check_project_file",
-                serde_json::json!({ "path": path }),
-                std::time::Duration::from_secs(3),
-            )
-        })
-        .unwrap_or_else(|_| serde_json::json!({ "path": path, "error": null }))
+    call_worker(
+        "check-project",
+        "check_project_file",
+        serde_json::json!({ "path": path }),
+        std::time::Duration::from_secs(3),
+    )
+    .unwrap_or_else(|_| serde_json::json!({ "path": path, "error": null }))
+}
+
+/// Reads the owner's composed workflows for `key` (or the calling agent when
+/// `None`) from the worker, bounded at 3 s; `None` when the worker cannot answer.
+pub fn agent_instructions(key: Option<&str>) -> Option<String> {
+    let args = match key {
+        Some(key) => serde_json::json!({ "key": key }),
+        None => serde_json::json!({}),
+    };
+    let answer = call_worker(
+        "workflows",
+        "agent_instructions",
+        args,
+        std::time::Duration::from_secs(3),
+    )
+    .ok()?;
+    answer["text"].as_str().map(str::to_owned)
 }
 
 /// The `vendetta://` links in `reply` that open nothing, as the worker finds

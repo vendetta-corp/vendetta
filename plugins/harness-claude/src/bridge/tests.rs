@@ -83,6 +83,7 @@ fn host() -> Host {
             permission_mode: None,
             turn: None,
             compacting: false,
+            title: None,
         }),
         healthy: Some(Instant::now()),
         pending: None,

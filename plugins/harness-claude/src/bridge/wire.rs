@@ -408,6 +408,9 @@ pub(super) struct Snapshot {
     pub(super) turn: Option<String>,
     /// The main conversation is being compacted.
     pub(super) compacting: bool,
+    /// The conversation's display name as the keeper knows it (from `--name` or
+    /// `session_title_changed`), until the transcript has it.
+    pub(super) title: Option<String>,
 }
 impl Snapshot {
     pub(super) fn read(bytes: &[u8]) -> Result<Self> {
@@ -448,6 +451,7 @@ impl Snapshot {
             permission_mode: token(wire.permission_mode),
             turn: token(wire.turn),
             compacting: part::<bool>(wire.compacting).unwrap_or(false),
+            title: None,
         })
     }
 }

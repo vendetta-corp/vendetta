@@ -4,6 +4,10 @@
 Tests on a synthetic loopback model with an isolated CLAUDE_CONFIG_DIR:
 - `appendSystemPrompt` delivers the owner note and workflows (including manager instructions)
   at start.
+- `--name` shows as the agent's title before any message is sent.
+- `UserPromptSubmit` delivers updated workflows/role (over 20,000 characters whole across
+  multiple hook slots) on the next prompt when a running agent becomes a manager, and does not
+  repeat them on the prompt after.
 - `PostToolUse` checks a written `vendetta.toml` and feeds its error back to the model.
 - `Stop` sends back a final reply whose `vendetta://` link opens nothing, once per turn, and
   lets the fixed reply through.
@@ -32,6 +36,7 @@ PROGRAMS = ('vendetta', 'vendetta-harness-claude', 'vendetta-terminal-tmux')
 KEY = 'sk-ant-api03-' + 'x' * 80
 SYSTEMS = []
 SEEN = []
+LAST_TURN = []
 HOLD = threading.Event()
 TOOL_COMMANDS = {}
 
@@ -47,6 +52,11 @@ def reply(text, request):
     ]
     # Whole: what a hook adds comes as a message of its own, not always the user's.
     SEEN.append(json.dumps(request['messages'][-3:]))
+    last_asst = max(
+        (i for i, m in enumerate(request['messages']) if m.get('role') == 'assistant'),
+        default=-1,
+    )
+    LAST_TURN.append(json.dumps(request['messages'][last_asst + 1:]))
 
     # If the Stop hook sent back a broken link, fix it on the second attempt.
     if 'Vendetta: these links in your reply open nothing:' in json.dumps(request['messages'][-1]):
@@ -55,7 +65,10 @@ def reply(text, request):
     words = [
         (at, word)
         for at, block in enumerate(said)
-        for word in ('CHECK_SYSTEM', 'BAD_LINK', 'WRITE_TOML', 'HOLD_MEMBER', *TOOL_COMMANDS)
+        for word in (
+            'CHECK_SYSTEM', 'BAD_LINK', 'WRITE_TOML', 'HOLD_MEMBER',
+            'CHECK_UPDATED_WF', 'CHECK_NO_REPEAT', *TOOL_COMMANDS,
+        )
         if f'WORD {word}' in block
     ]
     if not words:
@@ -114,12 +127,23 @@ def main():
             }))
             # What the regular member would ask of its terminal at its start.
             (config / 'settings.json').write_text(json.dumps({'skipDangerousModePermissionPrompt': True}))
+            wf_dir = root / 'bigwf'
+            wf_dir.mkdir()
+            all_body = 'BIG_ALL_START\n' + ('all-rule-line-01234\n' * 500) + 'BIG_ALL_END\n'
+            mgr_body = 'BIG_MGR_START\n' + ('mgr-rule-line-01234\n' * 520) + 'BIG_MGR_END\n'
+            (wf_dir / 'vendetta-workflow.toml').write_text(
+                'vendetta_workflow = 1\nname = "bigwf"\nversion = "1.0.0"\n\n'
+                '[instructions]\nall = "all.md"\nmanager = "manager.md"\n'
+            )
+            (wf_dir / 'all.md').write_text(all_body)
+            (wf_dir / 'manager.md').write_text(mgr_body)
             worker_config = root / 'config.toml'
             worker_config.write_text(
                 owned_worker.tmux_table(socket)
                 + '\n[plugins.harness-claude]\n'
                 + '[harnesses.claude]\n'
                 + 'args = ["--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions"]\n'
+                + f'\n[workflows.bigwf]\npath = "{wf_dir}"\n'
             )
             (root / 'run').mkdir(mode=0o700)
             env = {
@@ -225,6 +249,8 @@ def main():
             sub_r = wait(lambda: by_title('RegularSub', 'idle'), members, timeout=60)
             kept_pids.extend([sub_h['pid'], sub_r['pid']])
             assert sub_h['headless'] is True and sub_r.get('headless', False) is False
+            assert history_texts(sub_h['id']) == [], 'HeadlessSub should show its --name before any message'
+            print('PASS --name shows on a headless agent before its first message', flush=True)
             got = rpc.call('send_message', {'id': mgr['id'], 'text': 'WORD MGR_TEAM'})
             assert got.get('submitted') is True, got
             wait(lambda: any('SYNTHETIC REPLY MGR_TEAM' in t for t in history_texts(mgr['id'])),
@@ -249,6 +275,26 @@ def main():
             wait(lambda: by_title('HeadlessSub', 'idle'), members)
             wait(lambda: idle()['eligible'], idle)
             print('PASS headless manager is never ended for idleness while its team works', flush=True)
+
+            # 7. Promoting a running headless agent to manager gives it the new >20,000-char
+            #    workflow text whole, once, with its next prompt (the brief on its team).
+            SEEN.clear()
+            LAST_TURN.clear()
+            assigned = rpc.call(
+                'assign_agents',
+                {'manager': sub_h['conversation_key'], 'members': [sub_r['conversation_key']]},
+            )
+            assert assigned, assigned
+            for word in ('CHECK_UPDATED_WF', 'CHECK_NO_REPEAT'):
+                got = rpc.call('send_message', {'id': sub_h['id'], 'text': f'WORD {word}'})
+                assert got.get('submitted') is True, got
+                wait(lambda: any(f'SYNTHETIC REPLY {word}' in t for t in history_texts(sub_h['id'])), tail)
+            carrying = [turn for turn in LAST_TURN if 'BIG_MGR_START' in turn]
+            assert len(carrying) == 1, [turn[:300] for turn in LAST_TURN]
+            for marker in ('BIG_ALL_START', 'BIG_ALL_END', 'BIG_MGR_END'):
+                assert marker in carrying[0], f'{marker} missing from the changed workflow'
+            assert carrying[0].count('all-rule-line-01234') == 500 and carrying[0].count('mgr-rule-line-01234') == 520
+            print('PASS updated >20,000-char workflow arrives whole on next prompt and does not repeat', flush=True)
     finally:
         HOLD.set()
         for pid in kept_pids:
