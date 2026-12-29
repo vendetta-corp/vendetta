@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, VecDeque};
 use vendetta_harness::edits::key_of;
 use vendetta_harness::native::{Approval, DialogEnd, MAX_APPROVAL_ARGUMENTS, MAX_APPROVAL_BYTES};
 use vendetta_protocol::Answer;
+use vendetta_protocol::prompt_lines::{ends_planning, plan_command};
 use vendetta_protocol::relayed::MAX_PLAN_BYTES;
 
 const REFUSED: &str =
@@ -128,19 +129,15 @@ impl Asked {
     /// `/plan`, which Claude has in its terminal alone: `/plan` and `/plan WORDS` begin planning,
     /// `/plan off` ends it. Whether `command` is one.
     pub(super) fn plans(&mut self, desk: &mut Desk, command: &Value) -> bool {
-        let text = command["text"].as_str().unwrap_or_default().trim();
-        let Some(words) = text.strip_prefix("/plan") else {
+        let text = command["text"].as_str().unwrap_or_default();
+        let Some(words) = plan_command(text) else {
             return false;
         };
-        if words.starts_with(|c: char| !c.is_whitespace()) {
-            return false;
-        }
-        let words = words.trim();
         if words == "open" {
             desk.refuse("/plan open needs a terminal. Nothing was sent.");
             return true;
         }
-        let off = words == "off";
+        let off = ends_planning(text);
         let mode = match off {
             true => self.before.as_deref().unwrap_or("default"),
             false => "plan",
@@ -248,8 +245,12 @@ impl Asked {
         if self.has(request_id) {
             return;
         }
-        let card = Asks::Card(forms::form(request_id, request));
-        self.opens(desk, request_id, &Value::Null, card);
+        let card = forms::form(request_id, request);
+        // One the worker would not take is no card at all, and Claude does not wait on it.
+        if card.question.validate().is_err() {
+            return desk.reply(request_id, card.dismissed());
+        }
+        self.opens(desk, request_id, &Value::Null, Asks::Card(card));
     }
 
     /// The owner's answer to a question or a form.
@@ -362,7 +363,8 @@ fn always(request: &Value) -> Option<(Vec<Value>, String)> {
         if offer["type"] != "addRules" || offer["behavior"] != "allow" {
             continue;
         }
-        let kept = match offer["destination"].as_str() {
+        let destination = offer["destination"].as_str();
+        let kept = match destination {
             Some("session") => "until this agent ends",
             Some("localSettings") => "in this project, saved in .claude/settings.local.json",
             Some("projectSettings") => {
@@ -372,12 +374,17 @@ fn always(request: &Value) -> Option<(Vec<Value>, String)> {
             _ => continue,
         };
         let named = offer["rules"].as_array()?.iter().map(|rule| {
-            let tool = rule["toolName"].as_str()?;
-            Some(match &rule["ruleContent"] {
-                Value::Null => format!("every {tool} call"),
-                Value::String(what) => format!("{tool}({what})"),
-                _ => return None,
-            })
+            let tool = rule["toolName"]
+                .as_str()
+                .filter(|tool| !tool.trim().is_empty())?;
+            match &rule["ruleContent"] {
+                Value::Null => Some((json!({"toolName": tool}), format!("every {tool} call"))),
+                Value::String(what) if !what.trim().is_empty() => Some((
+                    json!({"toolName": tool, "ruleContent": what}),
+                    format!("{tool}({what})"),
+                )),
+                _ => None,
+            }
         });
         let Some(named) = named
             .collect::<Option<Vec<_>>>()
@@ -385,8 +392,13 @@ fn always(request: &Value) -> Option<(Vec<Value>, String)> {
         else {
             continue;
         };
+        let (saved, named): (Vec<_>, Vec<_>) = named.into_iter().unzip();
         says.push(format!("{} {kept}", named.join(", ")));
-        rules.push(offer.clone());
+        // Of what is told alone, whatever else the offer has.
+        rules.push(
+            json!({"type": "addRules", "behavior": "allow", "destination": destination,
+            "rules": saved}),
+        );
     }
     let says = says.join("; ");
     let whole = !says.is_empty()

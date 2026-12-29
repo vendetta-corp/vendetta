@@ -9,6 +9,8 @@ const ACCEPT: &str = "Accept";
 const DECLINE: &str = "Decline";
 /// What an optional field of a form is answered with where it is to stay out.
 const EMPTY: &str = "Leave empty";
+/// The most characters of a server's name on a card that shows nothing else of it.
+const MAX_SERVER: usize = 100;
 const DISMISSED: &str = "The owner dismissed the question from Vendetta without an answer.";
 
 /// What the answer to one item becomes.
@@ -243,53 +245,82 @@ fn field(name: &str, field: &Value, required: bool) -> Option<(QuestionItem, Tak
 pub(super) fn form(request_id: &str, request: &Value) -> Card {
     let server = text(&request["mcp_server_name"]).unwrap_or_else(|| "An MCP server".into());
     let message = text(&request["message"]).unwrap_or_else(|| format!("{server} asks"));
-    let card = |mut fields: Vec<(String, QuestionItem, Takes)>, asked| {
-        for (at, (_, item, _)) in fields.iter_mut().enumerate() {
-            item.id = at.to_string();
-            item.header = Some(server.clone());
-        }
-        let first = &mut fields[0].1.question;
-        *first = [message.as_str(), first.as_str()]
-            .join("\n\n")
-            .trim_end()
-            .to_owned();
-        let mut questions = Vec::new();
-        let mut items = Vec::new();
-        for (name, item, takes) in fields {
-            questions.push(item);
-            items.push((name, takes));
-        }
-        let id = plain(request_id);
-        Card {
-            question: Question { id, questions },
-            items,
-            asked,
-        }
+    shown(request_id, request, &server, &message)
+        .filter(|card| card.question.validate().is_ok())
+        .unwrap_or_else(|| {
+            let server: String = server.chars().take(MAX_SERVER).collect();
+            let message = format!("{server} asks");
+            let no = "Vendetta can't show this form, so it can only be declined.";
+            consent(request_id, &server, &message, no.into(), &[DECLINE])
+        })
+}
+
+/// `fields` under what the server says, as a card.
+fn card(
+    request_id: &str,
+    server: &str,
+    message: &str,
+    mut fields: Vec<(String, QuestionItem, Takes)>,
+    asked: Asked,
+) -> Card {
+    for (at, (_, item, _)) in fields.iter_mut().enumerate() {
+        item.id = at.to_string();
+        item.header = Some(server.to_owned());
+    }
+    let first = &mut fields[0].1.question;
+    *first = [message, first.as_str()].join("\n\n").trim_end().to_owned();
+    let mut questions = Vec::new();
+    let mut items = Vec::new();
+    for (name, item, takes) in fields {
+        questions.push(item);
+        items.push((name, takes));
+    }
+    let id = plain(request_id);
+    Card {
+        question: Question { id, questions },
+        items,
+        asked,
+    }
+}
+
+/// A card that takes one of `options` alone.
+fn consent(
+    request_id: &str,
+    server: &str,
+    message: &str,
+    question: String,
+    options: &[&str],
+) -> Card {
+    let item = QuestionItem {
+        id: String::new(),
+        question,
+        header: None,
+        options: options.iter().map(|label| option(label)).collect(),
+        multi: false,
+        recommended: None,
+        custom: false,
     };
-    let consent = |question: String, options: &[&str]| {
-        let item = QuestionItem {
-            id: String::new(),
-            question,
-            header: None,
-            options: options.iter().map(|label| option(label)).collect(),
-            multi: false,
-            recommended: None,
-            custom: false,
-        };
-        card(vec![(String::new(), item, Takes::Words)], Asked::Consent)
-    };
+    let fields = vec![(String::new(), item, Takes::Words)];
+    card(request_id, server, message, fields, Asked::Consent)
+}
+
+/// The form as the server asks it; none for one no app can show.
+fn shown(request_id: &str, request: &Value, server: &str, message: &str) -> Option<Card> {
+    let consent =
+        |question, options: &[&str]| consent(request_id, server, message, question, options);
     let schema = &request["requested_schema"];
-    let none = Map::new();
-    let fields = schema["properties"].as_object().unwrap_or(&none);
-    let shown = match request["mode"].as_str().unwrap_or("form") {
-        "url" => text(&request["url"]).map(|url| {
+    let fields = schema["properties"].as_object();
+    match (request["mode"].as_str().unwrap_or("form"), fields) {
+        ("url", _) => text(&request["url"]).map(|url| {
             consent(
                 format!("Open this address, then accept:\n{url}"),
                 &[ACCEPT, DECLINE],
             )
         }),
-        "form" if fields.is_empty() => Some(consent(String::new(), &[ACCEPT, DECLINE])),
-        "form" => {
+        ("form", Some(fields)) if fields.is_empty() => {
+            Some(consent(String::new(), &[ACCEPT, DECLINE]))
+        }
+        ("form", Some(fields)) => {
             // As the server wrote them, where Claude says so.
             let order = request["property_order"].as_array().into_iter().flatten();
             let mut names: Vec<&str> = order.filter_map(Value::as_str).collect();
@@ -310,14 +341,10 @@ pub(super) fn form(request_id: &str, request: &Value) -> Card {
                     Some((name.to_owned(), item, takes))
                 })
                 .collect();
-            items.map(|items| card(items, Asked::Form))
+            items.map(|items| card(request_id, server, message, items, Asked::Form))
         }
         _ => None,
-    };
-    let no = "Vendetta can't show this form, so it can only be declined.";
-    shown
-        .filter(|card| card.question.validate().is_ok())
-        .unwrap_or_else(|| consent(no.into(), &[DECLINE]))
+    }
 }
 
 impl Card {
@@ -334,7 +361,8 @@ impl Card {
         for (item, (name, takes)) in self.question.questions.iter().zip(&self.items) {
             let answer = answers.iter().find(|answer| answer.id == item.id)?;
             let (picked, own) = (&answer.selected_options, answer.custom_input.as_deref());
-            if picked.is_empty() && own.is_none() {
+            // None of a list is an answer, where the list may be empty.
+            if picked.is_empty() && own.is_none() && !matches!(takes, Takes::Many(..)) {
                 return None;
             }
             if let Some(note) = &answer.note {

@@ -338,7 +338,11 @@ fn a_plan_is_shown_whole_and_approved_without_what_its_card_leaves_out() {
 #[test]
 fn always_allow_saves_only_the_rule_it_tells_of() {
     let (mut keeper, _folder) = keeper();
-    hears(&mut keeper, ASKS);
+    let mut offered: Value = serde_json::from_str(ASKS).unwrap();
+    // What the card does not tell of is not saved.
+    offered["request"]["permission_suggestions"][0]["more"] = json!("untold");
+    offered["request"]["permission_suggestions"][0]["rules"][0]["more"] = json!("untold");
+    keeper.heard(&offered);
     let shown = snapshot(&keeper).approvals[0].clone();
     assert_eq!(
         shown.always.as_deref(),
@@ -355,9 +359,15 @@ fn always_allow_saves_only_the_rule_it_tells_of() {
             "rules": [{"toolName": "Bash", "ruleContent": "touch made.txt && echo hi"}]}])
     );
     // One that can't be told whole is not offered.
-    for rule in [json!("touch\nmade"), json!("x".repeat(700)), json!(7)] {
+    for (of, rule) in [
+        ("ruleContent", json!("touch\nmade")),
+        ("ruleContent", json!("x".repeat(700))),
+        ("ruleContent", json!(7)),
+        ("ruleContent", json!("")),
+        ("toolName", json!("")),
+    ] {
         let mut asked: Value = serde_json::from_str(ASKS).unwrap();
-        asked["request"]["permission_suggestions"][0]["rules"][0]["ruleContent"] = rule;
+        asked["request"]["permission_suggestions"][0]["rules"][0][of] = rule;
         keeper.heard(&asked);
         assert!(keeper.asks_nothing_for_good());
         keeper.asks = Default::default();
@@ -454,6 +464,7 @@ fn a_form_open_as_the_keeper_changes_can_be_declined() {
     assert!(!noted.contains("It asks"), "{noted}");
     let (mut keeper, _folder) = next(&was, Default::default(), "requires_action", json!([]));
     assert_eq!(state(&keeper), State::Input);
+    only_declines(&keeper);
     gives(&mut keeper, &[json!(["Decline"])]);
     let reply = keeper.desk.out.pop().unwrap();
     assert_eq!(
@@ -463,6 +474,67 @@ fn a_form_open_as_the_keeper_changes_can_be_declined() {
     // Over by now, it is asked no more.
     let (keeper, _folder) = next(&was, Default::default(), "idle", json!([]));
     assert_eq!(state(&keeper), State::Idle);
+}
+
+/// The form on the card is one that can only be declined, and the worker takes the card.
+fn only_declines(keeper: &Keeper) {
+    let question = snapshot(keeper).question.as_ref().unwrap();
+    question.validate().unwrap();
+    let [item] = &question.questions[..] else {
+        panic!("one item")
+    };
+    let labels: Vec<_> = item.options.iter().map(|one| &*one.label).collect();
+    assert_eq!(labels, ["Decline"]);
+    assert!(item.question.contains("can't show this form"));
+}
+
+#[test]
+fn a_form_too_long_or_without_its_fields_is_declined_only() {
+    let long = "x".repeat(70_000);
+    let elicits = |server: &str, message: &str, schema: Value| {
+        json!({"subtype": "elicitation", "mcp_server_name": server, "message": message,
+            "mode": "form", "requested_schema": schema})
+    };
+    let whole = json!({"type": "object", "properties": {}});
+    for request in [
+        elicits(&long, "It asks", whole.clone()),
+        elicits("el", &long, whole.clone()),
+        elicits("el", "It asks", json!({"type": "object"})),
+    ] {
+        let (mut keeper, _folder) = keeper();
+        asks(&mut keeper, request);
+        only_declines(&keeper);
+        gives(&mut keeper, &[json!(["Decline"])]);
+        assert_eq!(replied(&mut keeper), json!({"action": "decline"}));
+    }
+    // No card has this name: it is declined at once, and holds nothing up.
+    let (mut keeper, _folder) = keeper();
+    keeper.heard(&json!({"type": "control_request", "request_id": "no id",
+        "request": elicits("el", "It asks", whole)}));
+    assert!(snapshot(&keeper).question.is_none());
+    assert_eq!(replied(&mut keeper), json!({"action": "decline"}));
+}
+
+#[test]
+fn a_list_is_left_with_nothing_chosen_where_it_may_be() {
+    let list =
+        |least: Value| json!({"type": "array", "minItems": least, "items": {"enum": ["a", "b"]}});
+    for required in [json!(["of"]), Value::Null] {
+        let (mut keeper, _folder) = keeper();
+        form(&mut keeper, json!({"of": list(json!(1))}), required.clone());
+        gives(&mut keeper, &[json!([])]);
+        assert!(
+            snapshot(&keeper).question.is_some(),
+            "it takes at least one"
+        );
+        let (mut keeper, _folder) = self::keeper();
+        form(&mut keeper, json!({"of": list(Value::Null)}), required);
+        gives(&mut keeper, &[json!([])]);
+        assert_eq!(
+            replied(&mut keeper),
+            json!({"action": "accept", "content": {"of": []}})
+        );
+    }
 }
 
 #[test]

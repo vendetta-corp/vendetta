@@ -7,7 +7,7 @@ A program in the owner's terminal stands in for the chooser.
 - Two questions, open as the worker restarts, are answered with a pick, a note and several picks.
   One dismissed ends its turn.
 - `/plan WORDS` plans first; the plan is rejected with words, then approved, and the mode from
-  before comes back. `/plan off` ends planning.
+  before comes back. `/plan off` ends planning, for the owner alone.
 - "Always allow" saves the rule it tells of: the next call of that tool asks nothing.
 - An MCP server's form takes all its fields, and only from the owner.
 - A sub-agent's prompt names its task; refused with words, the command never runs, and the
@@ -27,9 +27,12 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from claude_headless import BINARY, HARNESS, KEY, alive  # noqa: E402
-from fixtures import anthropic_model, git_env, tmux_end  # noqa: E402
+from claude_headless import KEY, alive  # noqa: E402
+from fixtures import anthropic_model, build, git_env, tmux_end  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
+
+BINARY = build.BIN / 'vendetta'
+HARNESS = BINARY.with_name('vendetta-harness-claude')
 
 PLANS = iter(['# The first plan', '# The second plan'])
 SEEN = []
@@ -231,7 +234,15 @@ def main():
             wait(lambda: agent()['permission_mode'] == (before or 'default'), now)
             send('/plan')
             wait(lambda: agent()['permission_mode'] == 'plan', now)
-            send('/plan off')
+            # A program with no terminal is not the owner: it may have Claude plan, and not end that.
+            wait(lambda: agent('idle'), now)
+            got = subprocess.run([str(BINARY), '--config', str(worker_config), 'agent', 'send',
+                                  agent()['conversation_key'], '/plan off'], env=env, capture_output=True, text=True,
+                                 stdin=subprocess.DEVNULL, start_new_session=True)
+            assert "/plan off is the owner's" in got.stdout + got.stderr, (got.stdout, got.stderr)
+            assert agent()['permission_mode'] == 'plan', agent()
+            took = owns('send_message', text='/plan off')
+            assert took.get('submitted') is True, took
             wait(lambda: agent()['permission_mode'] == (before or 'default'), now)
             print('PASS a plan is rejected with words, then approved, and the mode from before is back', flush=True)
 

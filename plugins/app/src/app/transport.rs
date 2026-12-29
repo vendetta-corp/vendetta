@@ -113,6 +113,7 @@ impl App {
         if std::mem::take(&mut current.buttons).is_empty() {
             return Ok(());
         }
+        (current.always, current.deny_words) = (None, false);
         if let Some(question) = current.question.as_mut() {
             question.resolved = true;
             if answerable.is_some() {
@@ -1051,6 +1052,7 @@ impl Transport for App {
         };
         let before = current.clone();
         current.buttons.clear();
+        (current.always, current.deny_words) = (None, false);
         if let Some(approval) = current.approval.as_mut() {
             approval.decision = Some(decision);
             if answerable.is_some() {
