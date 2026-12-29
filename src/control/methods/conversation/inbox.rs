@@ -598,6 +598,11 @@ fn written(
     } else {
         vendetta_protocol::prompt_lines::written(&origin, &args.text)
     };
+    let ends_planning = !said && vendetta_protocol::prompt_lines::ends_planning(&text);
+    ensure!(
+        !ends_planning || owners || !control.resolve(&args.id).is_ok_and(|(_, to)| to.headless),
+        super::prompts::PLAN_OFF
+    );
     if !said && never_taken(&text) {
         return Ok(Err(InputBlockReason::NativeInspection));
     }

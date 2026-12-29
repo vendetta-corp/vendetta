@@ -237,7 +237,7 @@ pub(crate) fn drawn(
         previous = row.messages.last().map(|&at| &rows.shown[at]);
         let start = out.lines.len();
         out.headed = !joined && !continues;
-        let row_spanned = out.message(&rows.shown[row.messages[0]]);
+        let row_spanned = out.message(first);
         out.headed = false;
         // One mark a row, as the apps draw it.
         if row
@@ -251,7 +251,7 @@ pub(crate) fn drawn(
             out.lines
                 .push(Line::styled("Not in the message log", dim()));
         }
-        if !row_spanned {
+        if !row_spanned && !first.writing {
             out.spans.push((row.id.clone(), start..out.lines.len()));
         }
         out.quiet(under.get(&Some(row.id.as_str())));

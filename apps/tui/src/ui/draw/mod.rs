@@ -15,6 +15,13 @@ const EPHEMERAL: Color = YELLOW;
 
 impl App {
     pub(super) fn draw(&mut self, frame: &mut Frame) {
+        self.draw_frame(frame);
+        if let Some(chats) = self.chats.as_mut() {
+            chats.sync_live_text();
+        }
+    }
+
+    fn draw_frame(&mut self, frame: &mut Frame) {
         let area = frame.area();
         if let Some(chats) = self.chats.as_mut() {
             chats.off_screen();

@@ -190,6 +190,14 @@ export interface Answered {
 	items: AnsweredItem[];
 }
 
+/** What Always allow does on a permission dialog that offers it. */
+export interface AlwaysAllow {
+	/** What is allowed from then on, and where that is saved: shown with it. */
+	says: string;
+	/** What its press sends. */
+	data: string;
+}
+
 /** How the owner's answer to a permission dialog ended. */
 export type ApprovalDecision = "allowed" | "denied" | "closed";
 
@@ -653,6 +661,10 @@ export interface Message {
 	 * `call`. Absent where the harness names no call.
 	 */
 	call?: string;
+	/** The approval's Always allow, beside its buttons. */
+	always?: AlwaysAllow;
+	/** The approval's Deny takes the owner's words as its press's `value`, as a plan's Reject does. */
+	deny_words?: boolean;
 	/** The agent waits for a typed reply to this message. */
 	reply_prompt?: boolean;
 	reply_to?: string;

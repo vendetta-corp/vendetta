@@ -17,6 +17,8 @@ use vendetta_protocol::rpc::conversation::{
 pub(in crate::control::methods) const NOT_HEARD: &str =
     "Recordings are not taken for this message: transcribe them first";
 
+pub(in crate::control::methods) const PLAN_OFF: &str = "owner_only: /plan off is the owner's to send: only they end an agent's planning. Nothing was sent.";
+
 /// `send_message`: from the owner (their terminal, the app, Telegram,
 /// Discord), a read-only panel holding a Mod-bridged agent's terminal is
 /// closed with Esc and the message sent then, its receipt naming the panel;
@@ -254,7 +256,7 @@ fn enter_stopped(
 
 fn send_once(
     control: &mut Control,
-    _name: &str,
+    name: &str,
     arguments: Value,
     typing_lock: &mut Option<vendetta_agents::agents::screen_input::TypingLock>,
     message: &mut Sending,
@@ -270,6 +272,17 @@ fn send_once(
         args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
     }
     message.from(&origin);
+    // One saved for it before it had no terminal, too: who wrote it is known still.
+    if vendetta_protocol::prompt_lines::ends_planning(&args.text)
+        && control.resolve(&args.id)?.1.headless
+        && !owners_own(control, name, args.origin.as_ref())?
+    {
+        return Ok(serde_json::to_value(Sent {
+            reason: Some(SendRefusal::Blocked(InputBlockReason::TerminalOnly)),
+            message: Some(PLAN_OFF.into()),
+            ..Sent::refused(&args.id)
+        })?);
+    }
     let valid_text = vendetta_protocol::text_ok(&args.text, 64 * 1024);
     let ready = if valid_text {
         control.typing_preflight(

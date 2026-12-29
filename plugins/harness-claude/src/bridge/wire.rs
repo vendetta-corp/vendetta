@@ -453,16 +453,16 @@ impl Snapshot {
 /// The dialogs that can be shown, as far as an inspection's answer holds them:
 /// any other is answered in the terminal, and the state still counts.
 fn approvals(sent: Vec<Value>) -> Vec<Approval> {
-    fitting(sent.into_iter().filter_map(|value| {
+    let open = sent.into_iter().filter_map(|value| {
         let mut approval: Approval = serde_json::from_value(value).ok()?;
         approval.call = approval.call.map(|id| key_of(&id));
         approval.validate().ok()?;
         Some(approval)
-    }))
+    });
+    fitting(open, MAX_APPROVALS_BYTES)
 }
-/// As many of `open` as an inspection's answer holds.
-pub(super) fn fitting(open: impl Iterator<Item = Approval>) -> Vec<Approval> {
-    let mut left = MAX_APPROVALS_BYTES;
+/// As many of `open` as an inspection's answer holds in `left` bytes.
+pub(super) fn fitting(open: impl Iterator<Item = Approval>, mut left: usize) -> Vec<Approval> {
     open.filter(|approval| {
         // With the comma or bracket after it.
         let bytes = serde_json::to_vec(approval).map_or(usize::MAX, |said| said.len() + 1);
@@ -714,6 +714,9 @@ pub(super) enum Operation {
         allow: bool,
         #[serde(default)]
         words: Option<String>,
+        /// Saves the rules it offers too.
+        #[serde(default)]
+        always: bool,
     },
     Withdraw {
         prompt: String,

@@ -7,7 +7,10 @@ use std::{
     os::unix::net::UnixStream,
     time::{Duration, Instant},
 };
-use vendetta_harness::live::{Answer, LINGER, Live, MAX_LIVE_WAIT_MS};
+use vendetta_harness::{
+    live::{Answer, LINGER, Live, MAX_LIVE_WAIT_MS},
+    wire::row_source,
+};
 
 /// Reads waiting at once: one more has the oldest answered as it stands.
 const WAITING: usize = 8;
@@ -67,7 +70,7 @@ impl Reads {
                 self.live.take_back(piece.block);
             }
             if let Some(source) = piece.source {
-                self.live.stored(piece.block, &source);
+                self.live.stored(piece.block, &row_source(&source, 0));
             }
         }
     }

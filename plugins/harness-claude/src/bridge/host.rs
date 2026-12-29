@@ -1278,6 +1278,7 @@ impl Host {
                 approval_id,
                 allow,
                 words,
+                always,
             } => {
                 // The Mod repeats these guards against its own open dialog.
                 ensure!(
@@ -1291,12 +1292,19 @@ impl Host {
                     .context("That permission dialog is not open")?;
                 ensure!(!approval.terminal, "The terminal's approval");
                 ensure!(
-                    words.is_none() || approval.plan.is_some() && !allow,
-                    "Words for no rejected plan"
+                    words.is_none() || (approval.plan.is_some() || approval.words) && !allow,
+                    "Words it does not take"
+                );
+                ensure!(
+                    !always || allow && approval.always.is_some(),
+                    "No rule is offered"
                 );
                 let mut command = json!({"op":"approve","approval_id":approval_id,"allow":allow});
                 if let Some(words) = words {
                     command["words"] = json!(words);
+                }
+                if always {
+                    command["always"] = json!(true);
                 }
                 Ok(Some(command))
             }
