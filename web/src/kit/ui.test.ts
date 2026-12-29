@@ -72,6 +72,15 @@ describe("plugin UI", () => {
     expect(rows.inline).toBe(false);
   });
 
+  it("preserves the away message when a plugin's computer is off", () => {
+    const [away, online] = parseContributions([
+      { plugin: "forges", id: "forges", slot: "nav", label: "Issues", away: "Issues runs on studio, which is off", on: { page: "forges" } },
+      { plugin: "usage", id: "usage", slot: "nav", label: "Usage", away: "", on: { page: "usage" } },
+    ]);
+    expect(away.away).toBe("Issues runs on studio, which is off");
+    expect(online.away).toBeUndefined();
+  });
+
   it("follows only known clicks and routes", () => {
     expect(readOf({ kind: "button", on: { navigate: { chat: { topic: "t1" } } } }).on).toEqual({ navigate: { chat: { topic: "t1" } } });
     expect(readOf({ kind: "button", on: { navigate: { hologram: {} } } }).on).toBeUndefined();

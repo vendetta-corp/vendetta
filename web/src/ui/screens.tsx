@@ -25,6 +25,8 @@ export interface Screen {
   home?: boolean;
   /** The usage plugin's: the rail keeps it at its foot, as a gauge. */
   usage?: boolean;
+  /** When the computer running this plugin is off. */
+  away?: string;
   run: () => void;
 }
 
@@ -59,12 +61,13 @@ export function useScreens(): Screen[] {
         id: c === home ? "overview" : navId(c.plugin, c.id),
         label: c.label,
         icon: (size) => navIcon(c, size),
-        count: c.badge,
-        status: c.status,
+        count: c.away ? 0 : c.badge,
+        status: c.status ?? (c.away ? { text: "Off", tone: "muted", dot: false } : undefined),
         current: navCurrent(c, route),
         plugin: true,
         home: c === home,
         usage: c.plugin === "usage",
+        away: c.away,
         run: () => runContribution(c),
       }),
     ),

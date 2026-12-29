@@ -475,7 +475,10 @@ pub(in super::super) fn spawn_narration(
             });
             let (parts, message) = match result {
                 Ok(()) => (Some(parts), None),
-                Err(error) => (None, Some(error.to_string())),
+                Err(error) => {
+                    eprintln!("Narration failed: {error:#}");
+                    (None, Some(error.to_string()))
+                }
             };
             let payload = wire::tagged(
                 "narration_result",

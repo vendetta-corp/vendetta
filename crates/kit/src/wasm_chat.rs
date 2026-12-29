@@ -431,8 +431,9 @@ fn report(
         "scalars".into(),
         json!({
             "epoch": state.epoch, "seq": state.seq, "rootRead": state.root_read, "device": state.device,
-            "personalHub": f.personal_hub, "narration": f.narration, "narrationRewrite": f.narration_rewrite,
-            "transcription": f.transcription, "voiceMaxSeconds": f.voice_max_seconds, "webPushKey": f.web_push_key,
+            "personalHub": f.personal_hub, "narration": f.narration, "narrationAway": f.narration_away,
+            "narrationRewrite": f.narration_rewrite, "transcription": f.transcription,
+            "transcriptionAway": f.transcription_away, "voiceMaxSeconds": f.voice_max_seconds, "webPushKey": f.web_push_key,
             "admin": f.admin, "restartHeadless": f.restart_headless, "awaitingCopies": state.awaiting.len(),
         }),
     );
