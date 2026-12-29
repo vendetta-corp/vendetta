@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -872,6 +872,8 @@ longer than the server knows (before this device was paired, or before the oldes
 its record nor the chat has the ID, it answers `send_failed` with `unsure: true`: the message may have arrived. The client shows it,
 unless it had a `sent` for it, as not confirmed and never sends it by itself; when the owner does, it goes without `ago_ms` and runs. To a server
 without `send_age`, a client sends one again for 23 hours, as the same device, and then shows it as not confirmed.
+One whose row in the log is `may_have_arrived` reads so too. Under its `client_id` it runs no more, so when the owner
+sends it again it goes as a new message under a new one, which takes its place on the device (the kit's `goes_anew`).
 
 Clients send an unanswered `stop` or `interrupt` again once when they reconnect, under the same ID.
 

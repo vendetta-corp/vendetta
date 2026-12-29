@@ -66,6 +66,8 @@ pub struct Fleet {
     pub master: Option<String>,
     /// Each held lease's holder, by job.
     pub holders: HashMap<String, String>,
+    /// The worker each chat that ever moved is at, by its conversation; none while it moves.
+    pub homes: HashMap<String, Option<String>>,
 }
 
 /// One change as a worker sends it.
@@ -294,6 +296,17 @@ fn target_of(entry: &Entry, fleet: &Fleet) -> Option<(String, Option<String>)> {
     let schedule = &entry.record.schedule;
     let known = |id: &str| fleet.names.values().any(|known| known == id);
     let origin = || known(&entry.origin).then(|| entry.origin.clone());
+    // One that prompts a chat fires where that is.
+    if schedule.plugin.is_none()
+        && schedule.source.is_none()
+        && let Some(session) = entry.record.target()
+        && let Some(home) =
+            (fleet.homes).get(&vendetta_protocol::logged_key(&schedule.provider, session))
+    {
+        let there = schedule.placement.as_ref();
+        let there = there.map(|_| vendetta_protocol::rpc::projects::HOST.to_owned());
+        return home.clone().filter(|id| known(id)).map(|id| (id, there));
+    }
     let worker = if schedule.plugin.is_some() {
         entry
             .job
@@ -373,6 +386,7 @@ mod tests {
                 .iter()
                 .map(|(job, holder)| ((*job).to_owned(), (*holder).to_owned()))
                 .collect(),
+            homes: HashMap::new(),
         }
     }
 
@@ -468,6 +482,19 @@ mod tests {
             put(&schedules, A, exact, &moved).unwrap().target,
             on(A, 1, None)
         );
+        // Of a chat that moved, it fires where that is, and nowhere on the way.
+        let mut moves = moved;
+        let chat = vendetta_protocol::logged_key("fixture", "s");
+        for (home, target_now) in [
+            (None, None),
+            (Some(B.to_owned()), on(B, 2, None)),
+            (Some(A.to_owned()), on(A, 3, None)),
+        ] {
+            moves.homes.insert(chat.clone(), home);
+            schedules.retarget(&moves).unwrap();
+            assert_eq!(target("exact"), target_now);
+        }
+        let moved = fleet(Some(B), &[("personal-hub", A)]);
         // A worker's place no worker has is refused.
         let refused = put(&schedules, A, record("x", Some("c/lab"), None), &moved).unwrap_err();
         assert!(

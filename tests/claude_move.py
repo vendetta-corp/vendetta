@@ -4,7 +4,7 @@
 Two owned workers, `a` and `b`, each with folders, a tmux server and a CLAUDE_CONFIG_DIR of its own,
 on one owned coordinator. The conversation moves with nothing but the coordinator's copy, while b's
 worker is killed again and again: as soon as it hears, once the transcript is there, and once the
-chat lives there. Claude is told on b, once, where it is now; it knows what was said on a; the file
+chat lives there. What is sent by its key at a goes along. Claude is told on b, once, where it is now; it knows what was said on a; the file
 on a stays as it was. Then it moves back, where that file is replaced by the longer one. It fails when
 Claude no longer resumes a transcript that began in another folder. A synthetic model.
 """
@@ -35,7 +35,7 @@ def reply(text, request):
     if not request.get('tools'):
         return 'title'
     # Which of the words it was told it still knows, and how often it was told that it moved.
-    known = ' '.join(word for word in ('FIRSTWORD', 'SECONDWORD', 'THIRDWORD') if word in text)
+    known = ' '.join(word for word in ('FIRSTWORD', 'SECONDWORD', 'THIRDWORD', 'FOURTHWORD') if word in text)
     return f'KNOWS {known} MOVED {text.count(MOVED)}'
 
 
@@ -182,6 +182,8 @@ def main():
 
             answer = moved(a, key, 'b')
             assert answer['computer'] == 'b' and answer['state'] == 'moving', answer
+            # Sent by its key at a while it moves, it is given at b.
+            a.cli('agent', 'send', key, 'SECONDWORD')
             b.killed()
             wait(lambda: b.transcripts(), b.why, SOON)
             b.killed()
@@ -189,7 +191,12 @@ def main():
             b.killed()
             wait(lambda: ('assistant', 'KNOWS FIRSTWORD MOVED 1') in b.said(), lambda: f'Not told on b\n{b.why()}', SOON)
             assert b.agent()['cwd'].startswith(str(b.root)), b.agent()
-            b.told('SECONDWORD', 'KNOWS FIRSTWORD SECONDWORD MOVED 1')
+            wait(lambda: ('assistant', 'KNOWS FIRSTWORD SECONDWORD MOVED 1') in b.said(),
+                 lambda: f'What was sent meanwhile is not on b\n{b.why()}\n{a.why()}', SOON)
+            # That key still leads there.
+            a.cli('agent', 'send', key, 'THIRDWORD')
+            wait(lambda: ('assistant', 'KNOWS FIRSTWORD SECONDWORD THIRDWORD MOVED 1') in b.said(),
+                 lambda: f'What was sent by its old key is not on b\n{b.why()}', SOON)
             assert a.transcripts()[0].read_bytes() == left, 'The file on a changed'
             assert a.agent() is None, a.agent()
             assert b.transcripts()[0].read_bytes().startswith(left), 'It does not go on from the file of a'
@@ -197,9 +204,9 @@ def main():
 
             b.close()
             moved(b, key, 'a')
-            wait(lambda: ('assistant', 'KNOWS FIRSTWORD SECONDWORD MOVED 2') in a.said(),
+            wait(lambda: ('assistant', 'KNOWS FIRSTWORD SECONDWORD THIRDWORD MOVED 2') in a.said(),
                  lambda: f'Not told on a\n{a.why()}', SOON)
-            a.told('THIRDWORD', 'KNOWS FIRSTWORD SECONDWORD THIRDWORD MOVED 2')
+            a.told('FOURTHWORD', 'KNOWS FIRSTWORD SECONDWORD THIRDWORD FOURTHWORD MOVED 2')
             assert a.transcripts()[0].read_bytes().startswith(b.transcripts()[0].read_bytes()), 'Something of b is lost'
             print('PASS it comes back with all that was said on b, in the file it had')
     finally:

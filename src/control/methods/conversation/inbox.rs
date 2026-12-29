@@ -20,6 +20,7 @@ use vendetta_people::people::sandboxes::route::saved as sandboxes;
 use vendetta_protocol::rpc::conversation::{
     Cancelled, EditPrompt, Edited, GivenRow, Origin, OriginKind, SendMessage, SendRefusal, Sent,
 };
+use vendetta_protocol::rpc::{Request, homes::TakeWaiting};
 
 /// How soon one that waits is tried again, and how seldom at last: the longer it has waited, the
 /// less often. `VENDETTA_TEST_INBOX_AGAIN_MS` and `VENDETTA_TEST_INBOX_RARELY_MS` in a test.
@@ -472,7 +473,7 @@ fn save(
             return Ok(Some(refused(&args.id, reason)));
         }
     };
-    homes::ensure_here(&conversation)?;
+    homes::ensure_takes(&conversation)?;
     // Updates that wait for a manager go together, in one turn.
     if args.request.is_none()
         && is_team_update(&kept)
@@ -521,6 +522,7 @@ fn save(
         return Ok(Some(named(stands(control, &args.id, &message), &message)));
     }
     let first = claim.is_some()
+        && homes::ensure_here(&conversation).is_ok()
         && !ended
         && !control.archives.contains_key(&args.id)
         && message.state == inbox::State::Waiting
@@ -790,9 +792,6 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         message.conversation_key() == conversation && message.request != request
     })?;
     let origin = vendetta_protocol::prompt_lines::Own::Moved.origin();
-    // After the run it had here before it left: whoever closed that one did not close this.
-    let runs = vendetta_agents::agents::history::recorded(conversation);
-    let last = runs.iter().max_by_key(|run| run.updated_ms);
     let kept = Kept {
         origin,
         owners: false,
@@ -804,11 +803,7 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         cancelled: false,
         after_turn: None,
         starts_by: None,
-        starts: Some(Starts {
-            after: last.map(|run| run.process()).unwrap_or_default(),
-            times: 0,
-            at_ms: 0,
-        }),
+        starts: Some(starts_after_all(conversation)),
         about: Vec::new(),
         files: Vec::new(),
         recordings: Vec::new(),
@@ -820,6 +815,138 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         &kept,
     )?;
     Ok(())
+}
+
+/// For a message that starts its agent here, whoever closed the run the chat had here before.
+fn starts_after_all(conversation: &str) -> Starts {
+    let last = super::super::moves::last_run(conversation);
+    Starts {
+        after: last.map(|run| run.process()).unwrap_or_default(),
+        times: 0,
+        at_ms: 0,
+    }
+}
+
+vendetta_instance::instance_local! {
+    /// The messages being handed on. One that comes back before it is over here is none of them any
+    /// more: else it would be over at both.
+    static HANDING: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::default();
+}
+
+fn handing() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>> {
+    HANDING.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Saves a message handed on from the computer the chat was at before, once under its id.
+pub(in crate::control::methods) fn take_waiting(asked: &TakeWaiting) -> Result<()> {
+    let (provider, session) = vendetta_protocol::conversation_identity(&asked.agent)
+        .context("It names no conversation")?;
+    homes::ensure_here(&asked.agent)?;
+    let mut kept: Kept = serde_json::from_value(asked.kept.clone())?;
+    // What was tried there says nothing here.
+    (kept.to, kept.given_ms) = (None, None);
+    let starts = kept.owners || kept.starts.is_some();
+    kept.starts = starts.then(|| starts_after_all(&asked.agent));
+    let key = (provider.to_owned(), session.to_owned());
+    let mut handing = handing();
+    match inbox::accept_back(&key, &asked.request, &asked.text, &kept) {
+        // Taken before, and over by now.
+        Ok(_) | Err(Error::Settled(_)) => {}
+        Err(error) => return Err(error.into()),
+    }
+    handing.remove(&asked.request);
+    drop(handing);
+    inbox::changed();
+    Ok(())
+}
+
+/// Hands on what waits here for chats that another computer has now. Each goes under its own id, so
+/// one whose answer was lost is one there still; it is over here once that computer has it.
+pub(crate) fn hand_on(beat: &dyn Fn()) -> Result<()> {
+    let mut stays = Ok(());
+    for message in inbox::unsettled()? {
+        let key = message.conversation_key();
+        let settled = homes::elsewhere(&key).is_some_and(|home| {
+            home.state == vendetta_protocol::rpc::homes::HomeState::Settled && !home.deleted
+        });
+        // The words still to come are sent here.
+        if settled
+            && message.state == inbox::State::Waiting
+            && message.kept.recordings.is_empty()
+            && let Some(there) = homes::present(&key)
+        {
+            beat();
+            // One that can't go holds up no other.
+            stays = hand_on_one(&message, there, beat).and(stays);
+        }
+    }
+    stays
+}
+
+fn hand_on_one(message: &Message, there: String, beat: &dyn Fn()) -> Result<()> {
+    let (mut text, mut kept) = (message.text.clone(), message.kept.clone());
+    for file in &mut kept.files {
+        // One that is gone is named as it was: its owner hears there that it lacks.
+        if !Path::new(file).exists() {
+            continue;
+        }
+        let path = stage(&there, file, beat)?;
+        text = text.replace(file.as_str(), &path);
+        *file = path;
+    }
+    let asked = serde_json::to_value(TakeWaiting {
+        agent: there.clone(),
+        request: message.request.clone(),
+        text,
+        kept: serde_json::to_value(kept)?,
+    })?;
+    handing().insert(message.request.clone());
+    let taken = crate::worker::fleet::agent_call(&there, TakeWaiting::METHOD, asked);
+    let mut handing = handing();
+    if handing.remove(&message.request) && taken.is_ok() {
+        message.settle(inbox::State::Cancelled, Some(inbox::HANDED_ON))?;
+    }
+    taken.map(|_| ())
+}
+
+/// Writes `file` at the computer of the agent `there`: its path there.
+fn stage(there: &str, file: &str, beat: &dyn Fn()) -> Result<String> {
+    use base64::Engine as _;
+    use std::io::Read as _;
+    use vendetta_protocol::rpc::people::{MAX_STAGED_PIECE, StageAgentFile, StagedAgentFile};
+    let mut source = std::fs::File::open(file)?;
+    let size = source.metadata()?.len();
+    ensure!(size > 0, "An empty file cannot be sent");
+    let extension = Path::new(file).extension().and_then(|end| end.to_str());
+    let extension = extension.context("A file without an extension cannot be sent")?;
+    let (mut upload, mut offset) = (None, 0);
+    loop {
+        beat();
+        let mut piece = vec![0; (size - offset).min(MAX_STAGED_PIECE as u64) as usize];
+        source.read_exact(&mut piece)?;
+        let asked = StageAgentFile {
+            id: String::new(),
+            upload,
+            offset,
+            size,
+            data: base64::engine::general_purpose::STANDARD.encode(&piece),
+            video: ["mp4", "mov"].contains(&extension),
+            extension: extension.to_owned(),
+        };
+        let staged = crate::worker::fleet::chat_call(
+            there,
+            StageAgentFile::METHOD,
+            serde_json::to_value(asked)?,
+        )?;
+        let staged: StagedAgentFile = serde_json::from_value(staged)?;
+        if let Some(path) = staged.path {
+            return Ok(path.to_string_lossy().into_owned());
+        }
+        offset += piece.len() as u64;
+        ensure!(offset < size, "The file was not taken");
+        upload = Some(staged.upload);
+    }
 }
 
 /// Takes back what [`save_moved`] saved for a chat that did not come after all.

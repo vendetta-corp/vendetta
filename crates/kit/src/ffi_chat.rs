@@ -1167,10 +1167,16 @@ impl ChatEngine {
         self.with(|chat| chat.ago(&client_id, now_ms))
     }
 
-    /// The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
-    pub fn again(&self, client_id: String, now_ms: i64) -> KitReport {
+    /// Whether Send again sends a message as a new one (`Chat::goes_anew`).
+    pub fn goes_anew(&self, client_id: String) -> bool {
+        self.with(|chat| chat.goes_anew(&client_id))
+    }
+
+    /// The owner sends a failed message again, as `new_id` where it goes anew; it still shows failed
+    /// when too little is kept (`Chat::again`).
+    pub fn again(&self, client_id: String, new_id: String, now_ms: i64) -> KitReport {
         self.with(|chat| {
-            chat.again(&client_id, now_ms);
+            chat.again(&client_id, &new_id, now_ms);
             report(chat, vec![], false)
         })
     }

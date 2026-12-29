@@ -429,6 +429,13 @@ impl<'a> Composer<'a> {
 
         for (at, one) in live.iter().enumerate() {
             let source = one.pieces.first().and_then(|piece| piece.source.as_deref());
+            // One not confirmed names no row; what its row can't tell, this device can.
+            let of_own = || {
+                let own = is_local(&one.message) && one.message.is_unconfirmed();
+                let request = one.message.client_id.as_ref().filter(|_| own)?;
+                places.sent(of.rows, request)?.source.as_deref()
+            };
+            let source = source.or_else(of_own);
             if one.message.responses.is_none()
                 && let Some(source) = source
             {
@@ -1049,6 +1056,9 @@ fn fill(message: &mut Message, live: &Message) {
         None => None::<Delivery>,
     });
     message.reason.clone_from(&live.reason);
+    message.error.clone_from(&live.error);
+    message.went_to.clone_from(&live.went_to);
+    message.first_ms = live.first_ms;
     message.refusal = live.refusal;
 }
 

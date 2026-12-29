@@ -58,6 +58,9 @@ fn process_gone(_control: &mut Control, _name: &str, arguments: Value) -> Result
         gone,
         project_removed,
         ended: vendetta_agents::agents::stopping::ended(&args.process_key),
+        conversation_key: gone
+            .then(|| vendetta_agents::agents::early_keys::conversation_of(&args.process_key))
+            .flatten(),
     })?)
 }
 
@@ -448,6 +451,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     vendetta_agents::agents::auto_delete::mark(&mut agents, control.master_project());
     vendetta_agents::agents::bindings::mark(&mut agents);
     vendetta_agents::agents::early_keys::mark(&mut agents);
+    vendetta_agents::agents::homes::arrange(&mut agents, true);
     let now_ms = chrono::Utc::now().timestamp_millis();
     vendetta_agents::agents::relay::observe_quiet(&mut agents, now_ms);
     vendetta_agents::agents::idle_members::observe(&mut agents, now_ms);
@@ -1208,6 +1212,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 }
                 control.archives.insert(id, entry.clone());
             }
+            vendetta_agents::agents::homes::arrange(&mut values, false);
             return Ok(json!({ "entries": values }));
         }
         let listed = history::refresh(&panes, &control.unplaced, limit);
@@ -1356,6 +1361,9 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 sorted.clone(),
             ));
         }
+        if let Some(entries) = listing["entries"].as_array_mut() {
+            vendetta_agents::agents::homes::arrange(entries, false);
+        }
         return Ok(listing);
     }
     let unread = history::unread();
@@ -1488,6 +1496,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     vendetta_agents::agents::bindings::mark(&mut entries);
     vendetta_agents::agents::stopping::mark_closed(&mut entries);
     vendetta_agents::agents::early_keys::mark(&mut entries);
+    vendetta_agents::agents::homes::arrange(&mut entries, true);
     vendetta_agents::agents::annotations::mark(&mut entries);
     vendetta_agents::agents::waiting_deletions::mark(&mut entries);
     vendetta_agents::agents::message_log::mark(&mut entries);

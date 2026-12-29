@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -224,6 +224,32 @@ A relative path or `~` counts where you type it, also for a chat on another comp
 The whole conversation goes on there, in the same transcript, and so does every later resume:
 yours, a message to it, a schedule, or the one after an idle stop. Only you can do this, not an
 agent, and not for one a `vendetta.toml` declares, which runs where that file says.
+
+## On another computer
+
+A Claude Code conversation can go on at another of your computers on the same
+[coordinator](/running/coordinator/). Close its agent, then:
+
+```sh
+vendetta agent move KEY studio    # the computer's name
+vendetta agent move KEY           # how it stands
+```
+
+It goes on from the coordinator's copy, so the computer it leaves may be off; what the copy
+lacks is said first. There it runs in the folder it had before, else its project's checkout,
+cloned if there is none, else a new folder in Chats. The agent starts and is told where it is.
+
+- Its name, team, mute, pin, schedules, model and effort go along. Other launch options stay,
+  and its agent is told so.
+- Links and keys of before open it at the new place, and lists show it there alone.
+- A message sent while it moves waits, and is given at the new place. A schedule of it due
+  meanwhile waits too.
+- Work that was not pushed stays where it is.
+- Moving it to the computer it is leaving gives the move up.
+- Deleting it deletes what is left of it at the other computers too, once they are on.
+
+An agent may move only members of its own team, and none you keep. The Master, and an agent a
+`vendetta.toml` declares, stay where they are.
 
 ## Usage limits
 

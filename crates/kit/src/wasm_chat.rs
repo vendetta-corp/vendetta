@@ -684,9 +684,16 @@ impl WebChatEngine {
             .map(|ago| ago as f64)
     }
 
-    /// The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
-    pub fn again(&mut self, client_id: &str, now_ms: f64) -> String {
-        self.chat.again(client_id, now_ms as i64);
+    /// Whether Send again sends a message as a new one (`Chat::goes_anew`).
+    #[wasm_bindgen(js_name = goesAnew)]
+    pub fn goes_anew(&self, client_id: &str) -> bool {
+        self.chat.goes_anew(client_id)
+    }
+
+    /// The owner sends a failed message again, as `new_id` where it goes anew; it still shows failed
+    /// when too little is kept (`Chat::again`).
+    pub fn again(&mut self, client_id: &str, new_id: &str, now_ms: f64) -> String {
+        self.chat.again(client_id, new_id, now_ms as i64);
         report(&mut self.chat, vec![], false, Map::new())
     }
 

@@ -19,7 +19,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::ErrorKind,
     net::{TcpListener, TcpStream},
     os::{
@@ -46,6 +46,7 @@ use vendetta_protocol::rpc::coordinator::{
     FleetCall, ListWorkersReply, PluginInstallConfirm, PluginInstallRetry, PluginInstalls,
     WorkerSetIcon,
 };
+use vendetta_protocol::{rpc::homes::redirect, worker_identity, worker_key};
 
 /// How long a new connection has to say its first line.
 const FIRST_LINE: Duration = Duration::from_secs(10);
@@ -214,6 +215,7 @@ impl Coordinator {
                 .filter(|grant| !grant.holder.is_empty())
                 .map(|grant| (grant.job, grant.holder))
                 .collect(),
+            homes: self.homes.fires(),
         }
     }
 }
@@ -380,6 +382,8 @@ pub fn serve() -> Result<()> {
                     .run(|keys| super::plugins::delete_chats(&coordinator, keys));
             })?;
     }
+    // What a move that ended just before it stopped still names by the old computer.
+    super::homes::follow(&coordinator)?;
     {
         let coordinator = coordinator.clone();
         vendetta_instance::Builder::new()
@@ -1071,7 +1075,7 @@ pub(super) fn worker_call(
     answer
 }
 
-fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> Result<Value> {
+fn call_of(coordinator: &Coordinator, id: &str, method: &str, mut params: Value) -> Result<Value> {
     let contained = super::policy::admit(coordinator, id, method)?;
     // An older one asks in words of its own: it hears of its update, and why.
     if method.starts_with("fleet_") {
@@ -1085,6 +1089,7 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
         return Ok(serde_json::to_value(picked)?);
     }
     if method == "fleet_delete_later" {
+        redirect(&mut params, |key| coordinator.homes.present(key));
         let asked = super::waiting_deletions::ask(coordinator, &serde_json::from_value(params)?)?;
         return Ok(serde_json::to_value(asked)?);
     }
@@ -1092,6 +1097,7 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
         return super::homes::call(coordinator, id, method, params);
     }
     if method == "fleet_take_back_deletion" {
+        redirect(&mut params, |key| coordinator.homes.present(key));
         return super::waiting_deletions::take_back(coordinator, params);
     }
     if method == "fleet_chats_deleted" {
@@ -1120,9 +1126,11 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
             (coordinator.joined).wait(coordinator, listing, most, |of| {
                 of != id && (!theirs || coordinator.registry.is_owner_worker(of))
             });
-            return Ok((coordinator.joined).others(coordinator, id, listing, asked));
+            let others = (coordinator.joined).others(coordinator, id, listing, asked);
+            return Ok(arranged(coordinator, others));
         }
-        return (coordinator.router).handle(id, !contained, method, params);
+        let others = (coordinator.router).handle(id, !contained, method, params)?;
+        return Ok(arranged(coordinator, others));
     }
     if method.starts_with("shared_") {
         let name = hello_name(coordinator, id);
@@ -1130,7 +1138,10 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
             return (coordinator.shared).serve_made(id, &name, method, &params);
         }
         let made = coordinator.registry.all_provisioned();
-        return (coordinator.shared).serve(id, &name, Some(&made), method, &params);
+        let answer = (coordinator.shared).serve(id, &name, Some(&made), method, &params)?;
+        // It may have named a chat by where it was.
+        super::homes::follow_shared(coordinator)?;
+        return Ok(answer);
     }
     if method.starts_with("projects_") {
         // The projects a schedule runs in, which keep their records.
@@ -1248,6 +1259,18 @@ fn said(record: &Value) -> usize {
         .sum()
 }
 
+/// The other workers' lists, in which a chat that moved is where it is now alone.
+fn arranged(coordinator: &Coordinator, mut others: Value) -> Value {
+    for worker in others["workers"].as_array_mut().into_iter().flatten() {
+        for list in ["agents", "entries"] {
+            if let Some(rows) = worker["result"].get_mut(list).and_then(Value::as_array_mut) {
+                coordinator.homes.arrange(rows);
+            }
+        }
+    }
+    others
+}
+
 /// Worker `id`'s `fleet_call`: one whole call on the worker it names. A
 /// `contained` one tells a manager of its agents a team update, and no more.
 fn whole_call(
@@ -1257,7 +1280,7 @@ fn whole_call(
     params: Value,
 ) -> Result<Value> {
     let router = &coordinator.router;
-    let call: FleetCall = match serde_json::from_value(params) {
+    let mut call: FleetCall = match serde_json::from_value(params) {
         // What it may say is told by what it may do, before how it says it.
         Err(_) if contained => FleetCall::default(),
         call => call?,
@@ -1266,6 +1289,15 @@ fn whole_call(
         let host = hello_name(coordinator, id);
         return router.team_update(&coordinator.shared, id, &host, call);
     }
+    // By a key it had before, a chat that moved is reached where it is now.
+    let present = |key: &str| coordinator.homes.present(key);
+    if call.method == "list_history" && call.params["conversation_keys"].is_array() {
+        return named_histories(coordinator, id, call);
+    }
+    if let Some(now) = call.key.as_deref().and_then(present) {
+        call.key = Some(now);
+    }
+    redirect(&mut call.params, present);
     let master = coordinator.master.resolve(&coordinator.registry);
     let to = router.named(&call, master.as_ref().map(|master| master.id.as_str()))?;
     if call.method == "list_history" && coordinator.registry.name(&to).is_none() {
@@ -1275,7 +1307,13 @@ fn whole_call(
         let deletes = (call.method == "delete_agent")
             .then(|| call.key.clone())
             .flatten();
-        let answer = router.call(id, true, &to, call)?;
+        let lists = call.method == "list_history";
+        let mut answer = router.call(id, true, &to, call)?;
+        if let Some(rows) = answer.get_mut("entries").filter(|_| lists)
+            && let Some(rows) = rows.as_array_mut()
+        {
+            coordinator.homes.arrange(rows);
+        }
         if let Some(key) = deletes.filter(|_| answer["deleted"] == true) {
             coordinator.joined.deleted(&to, &key);
             coordinator
@@ -1366,6 +1404,69 @@ fn hosts_call(
     Ok(Some(answer))
 }
 
+/// `list_history` of a worker's conversations named by its own keys, each asked of the worker that
+/// has it now: a chat left out would pass for one that is gone.
+fn named_histories(coordinator: &Coordinator, id: &str, call: FleetCall) -> Result<Value> {
+    use vendetta_people::people::remote::add_named;
+    let named = call.key.as_deref().and_then(worker_identity);
+    let (of, _) = named.context("Not a worker's key")?;
+    let mut on: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Each that moved, as it is named now and as it was asked for.
+    let mut moved: Vec<(String, String)> = Vec::new();
+    for key in call.params["conversation_keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let key = key.as_str().context("Not a conversation's key")?;
+        let key = match worker_identity(key) {
+            Some(_) => key.to_owned(),
+            None => worker_key(of, key).context("Not a conversation's key")?,
+        };
+        let key = match coordinator.homes.present(&key) {
+            Some(now) => {
+                moved.push((now.clone(), key));
+                now
+            }
+            None => key,
+        };
+        let (worker, own) = worker_identity(&key).context("Not a worker's key")?;
+        on.entry(worker.to_owned())
+            .or_default()
+            .push(own.to_owned());
+    }
+    let mut listing = json!({"entries": []});
+    for (worker, keys) in on {
+        let key = worker_key(&worker, &keys[0]);
+        let mut part = call.clone();
+        part.params["conversation_keys"] = json!(keys);
+        let mut answer = match coordinator.registry.name(&worker) {
+            None => history_of_former(coordinator, &worker, &part.params)?,
+            Some(_) => coordinator
+                .router
+                .call(id, true, &worker, FleetCall { key, ..part })?,
+        };
+        if let Some(rows) = answer["entries"].as_array_mut() {
+            coordinator.homes.arrange(rows);
+        }
+        if let Some(recorded) = answer["recorded"].as_array_mut() {
+            let known = |now: &str| recorded.iter().any(|one| one["conversation_key"] == now);
+            let asked = moved.iter().filter(|(now, _)| known(now));
+            let asked: Vec<Value> = asked
+                .map(|(_, asked)| json!({"conversation_key": asked}))
+                .collect();
+            recorded.extend(asked);
+        }
+        for field in ["entries", "recorded", "deleted"] {
+            add_named(&mut listing, field, answer[field].take());
+        }
+        if answer["incomplete"] == true {
+            listing["incomplete"] = json!(true);
+        }
+    }
+    Ok(listing)
+}
+
 /// `list_history` of a worker that is not enrolled, `args` naming its
 /// conversations by its own keys. One that left may join again with all of them,
 /// so it is only away. A removed one has none any more, and each named counts as
@@ -1417,7 +1518,8 @@ pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool)
     coordinator.installs.drop_worker(id);
     coordinator.router.forget(id);
     coordinator.joined.forget(id);
-    drop_shared(coordinator, id, made)
+    drop_shared(coordinator, id, made)?;
+    super::homes::follow(coordinator)
 }
 
 /// Worker `id`, gone, leaves nothing in the shared stores when it was `made`

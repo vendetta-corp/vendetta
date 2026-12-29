@@ -26,6 +26,8 @@ const OPENS: Duration = Duration::from_secs(5);
 /// How long a log that does not open is waited for at all: past one more try (`AGAIN`), nobody can
 /// say when it will.
 const GIVEN_UP: Duration = Duration::from_secs(120);
+/// Why a message is over here that waits at the computer its chat moved to.
+pub const HANDED_ON: &str = "handed_on";
 /// In a row's data: what giving it needs besides its words.
 const KEPT: &str = "kept";
 /// There too, of one that its chat does not show.
@@ -291,10 +293,37 @@ fn read(log: &Log, row: Row) -> Result<Option<Message>, Error> {
 /// this returns it is on the disk. One taken before under the same
 /// request is answered as it is now, whatever `text` says; one cancelled before it came is refused.
 pub fn accept(key: &super::Key, request: &str, text: &str, kept: &Kept) -> Result<Message, Error> {
+    accept_as(key, request, text, kept, false)
+}
+
+/// [`accept`], of one that another computer hands on: one that was handed on from here before waits
+/// here again.
+pub fn accept_back(
+    key: &super::Key,
+    request: &str,
+    text: &str,
+    kept: &Kept,
+) -> Result<Message, Error> {
+    accept_as(key, request, text, kept, true)
+}
+
+fn accept_as(
+    key: &super::Key,
+    request: &str,
+    text: &str,
+    kept: &Kept,
+    back: bool,
+) -> Result<Message, Error> {
     let log = log()?;
     let mut log = lock(&log);
-    if let Some(row) = log.sent(request)? {
-        return read(&log, row)?.ok_or(Error::Tied);
+    let before = log.sent(request)?;
+    let left = |row: &Row| {
+        back && row.state == Some(State::Cancelled) && row.why.as_deref() == Some(HANDED_ON)
+    };
+    if let Some(row) = &before
+        && !left(row)
+    {
+        return read(&log, row.clone())?.ok_or(Error::Tied);
     }
     if is_never_taken(request) {
         return Err(Error::Settled(State::Cancelled));
@@ -323,14 +352,15 @@ pub fn accept(key: &super::Key, request: &str, text: &str, kept: &Kept) -> Resul
         data = data_with(Some(&data), "command", true.into());
     }
     content.data = Some(data);
-    let row = log.accept(
-        &chat,
-        &Sent {
-            request: request.to_owned(),
-            why: None,
-            content,
-        },
-    )?;
+    let message = Sent {
+        request: request.to_owned(),
+        why: None,
+        content,
+    };
+    let row = match before {
+        Some(before) => log.accept_again(&before.chat, before.key, &message)?,
+        None => log.accept(&chat, &message)?,
+    };
     attached::follow(State::Waiting, &kept.files);
     read(&log, row)?.ok_or(Error::NoRow)
 }

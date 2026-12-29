@@ -537,7 +537,9 @@ pub enum Command {
     },
     /// Have a chat whose agent ended go on at another of your computers, from the copy the
     /// coordinator keeps; without one, say how its move stands.
-    #[command(hide = true)]
+    ///
+    /// Its name, team, schedules, model and effort go along, and what waits for it. Its links open
+    /// it there. Work that was not pushed stays where it is.
     Move {
         /// The conversation, by key.
         agent: String,

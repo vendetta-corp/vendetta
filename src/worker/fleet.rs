@@ -486,11 +486,13 @@ pub fn prompts(
     mut args: ListPrompts,
     local: impl FnOnce(&ListPrompts) -> Prompts,
 ) -> Result<Prompts> {
-    if let Some((worker, _)) = args.conversation_key.as_deref().and_then(worker_identity) {
+    if let Some(key) =
+        (args.conversation_key.as_deref()).filter(|key| worker_identity(key).is_some())
+    {
         let link = link().context(UNLINKED)?;
         let answer = send(
             &link,
-            on_worker(worker, "prompts", serde_json::to_value(&args)?),
+            on_agent(key, "prompts", serde_json::to_value(&args)?),
         )?;
         return Ok(serde_json::from_value(answer)?);
     }
@@ -1061,6 +1063,15 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
     joins::entry(&mut entry, id, name, master);
     joins::managed(&mut entry, &vendetta_agents::agents::teams::current());
     vendetta_agents::agents::waiting_deletions::mark([&mut entry]);
+    // One that a chat had here is this worker's own.
+    let own = vendetta_base::enrollment::worker_id();
+    for early in entry["early_keys"].as_array_mut().into_iter().flatten() {
+        if let Some((worker, key)) = early.as_str().and_then(worker_identity)
+            && own.as_deref() == Some(worker)
+        {
+            *early = json!(key);
+        }
+    }
     let key = text(&entry, field).to_owned();
     if entry.get("id").is_some() {
         entry["id"] = if worker_identity(&key).is_some() {
@@ -1139,12 +1150,21 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
                 listing["incomplete"] = json!(true);
             }
             for entry in answer["entries"].as_array().cloned().unwrap_or_default() {
-                if keys
-                    .iter()
-                    .any(|key| entry["conversation_key"] == key.as_str())
+                let early = |key: &String| {
+                    let mut early = entry["early_keys"].as_array().into_iter().flatten();
+                    early.any(|early| early == key.as_str())
+                };
+                if !(keys.iter()).any(|key| entry["conversation_key"] == key.as_str() || early(key))
                 {
-                    added.push(adopt(control, &id, &name, entry, true));
+                    continue;
                 }
+                // A chat that moved is of the computer that has it now.
+                let of = worker_identity(text(&entry, "conversation_key"));
+                let (id, name) = match of.filter(|(of, _)| *of != id) {
+                    Some((of, _)) => (of.to_owned(), names.get(of).cloned().unwrap_or_default()),
+                    None => (id.clone(), name.clone()),
+                };
+                added.push(adopt(control, &id, &name, entry, true));
             }
         }
     }
@@ -1239,13 +1259,15 @@ fn others_agents() -> Option<OthersAgents> {
     )
 }
 
-/// The keys of the conversations a listing's `entries` are of.
+/// The keys of the conversations a listing's `entries` are of, with those they had before they moved.
 fn conversations_in(entries: &Value) -> impl Iterator<Item = String> + '_ {
+    let entries = entries.as_array().into_iter().flatten();
     entries
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
+        .flat_map(|entry| {
+            let early = entry["early_keys"].as_array().into_iter().flatten();
+            std::iter::once(&entry["conversation_key"]).chain(early)
+        })
+        .filter_map(|key| key.as_str().map(str::to_owned))
 }
 
 fn listing(
@@ -2013,6 +2035,15 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
         )
     })?;
     send(&link, on_agent(key, method, params))
+}
+
+/// [`agent_call`] about a chat, whether or not its agent runs.
+pub fn chat_call(key: &str, method: &str, params: Value) -> Result<Value> {
+    let call = FleetCall {
+        history: true,
+        ..on_agent(key, method, params)
+    };
+    send(&link().context(UNLINKED)?, call)
 }
 
 /// Leaves the owner's deletion of `key`, whose worker is off, with the

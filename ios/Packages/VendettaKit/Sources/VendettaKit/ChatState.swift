@@ -347,9 +347,16 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// How long ago a message was first written, for its `send`'s `ago_ms`; none for one that goes for the first time.
     public func ago(clientId: String) -> Int64? { engine.engine.ago(clientId: clientId, nowMs: Self.nowMs) }
 
-    /// The owner sends a failed message again, as it first went; it stays failed when too little of it is kept.
+    /// Whether Send again sends a message as a new one: its row says that it may have arrived, so under its own ID
+    /// it runs no more.
+    public func goesAnew(clientId: String) -> Bool { engine.engine.goesAnew(clientId: clientId) }
+
+    /// The owner sends a failed message again, as it first went, as `newId` where it `goesAnew`; it stays failed when
+    /// too little of it is kept.
     @discardableResult
-    public mutating func again(clientId: String) -> Changes { take(own().again(clientId: clientId, nowMs: Self.nowMs)) }
+    public mutating func again(clientId: String, as newId: String) -> Changes {
+        take(own().again(clientId: clientId, newId: newId, nowMs: Self.nowMs))
+    }
 
     private static var nowMs: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 

@@ -498,7 +498,7 @@ const ANY_PLUGIN: &str = "
     set_agent_plan set_command_mode set_declared set_harness set_managers set_pin
     set_providers set_services set_team_choice set_team_updates share_items_report shares
     sharing_sources skill_list skill_review stage_agent_file start_master start_scheduler
-    stop_scheduler subscribe tailnet team team_update teams test_notification tools_caller
+    stop_scheduler subscribe tailnet take_waiting team team_update teams test_notification tools_caller
     tools_report tools_status tools_targets transcript_part trigger_schedule ui_call
     ui_contributions ui_page ui_page_keys ui_remove_page ui_reply ui_set_contributions
     ui_set_page ui_take update_schedule wait_for_agent waiting_deletions window_viewports worker_memory
