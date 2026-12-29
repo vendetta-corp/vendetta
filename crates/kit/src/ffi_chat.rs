@@ -285,6 +285,8 @@ impl Pack {
         self.ostr(m.row.as_deref());
         self.bool(m.unlogged);
         self.bool(m.writing);
+        self.u32(m.writing_settled);
+        self.bool(m.writing_done);
     }
 }
 
@@ -1760,6 +1762,8 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         row: None,
         unlogged: false,
         writing: false,
+        writing_settled: 0,
+        writing_done: false,
         page: m.page,
         anchor: m.anchor,
         rev: m.rev,

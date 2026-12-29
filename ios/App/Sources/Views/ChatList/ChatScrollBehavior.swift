@@ -43,6 +43,12 @@ extension ChatScroll {
     /// The list came on screen.
     func appeared() {
         lastMoved = CACurrentMediaTime() + Self.appearRest
+        pacer.snapAllAndNotify()
+    }
+
+    /// The list left the window: stop any pacing timers until it returns.
+    func disappeared() {
+        pacer.pauseForBackground()
     }
 
     /// Measures entries not measured yet in turns, a turn a frame, from the next frame on,

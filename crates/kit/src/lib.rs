@@ -54,6 +54,7 @@ pub mod names;
 pub mod new_agent;
 pub mod notices;
 pub mod overview;
+pub mod pace;
 pub mod page_links;
 pub mod page_marks;
 pub mod pages;
