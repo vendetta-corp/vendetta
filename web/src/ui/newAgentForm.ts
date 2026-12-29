@@ -46,6 +46,7 @@ export interface NewAgentPicks {
   placed?: { project: string; place: string; seen?: Wire.ProjectPlace; /** The kinds of run then. */ runs?: readonly Wire.RunKind[]; /** The name typed for the new run it makes. */ runName?: string };
   provider: string;
   picks: { harness: string; login?: Login; choice: Choice; team: Choice };
+  headless?: boolean;
 }
 
 /**
@@ -63,6 +64,7 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
   const [placed, setPlaced] = useState<NewAgentPicks["placed"]>(back ? back.placed : startOn);
   const [provider, setProvider] = useState(() => back?.provider ?? readLocal(PROVIDER, ""));
   const [picks, setPicks] = useState<NewAgentPicks["picks"]>(back?.picks ?? { harness: "", choice: { model: "", effort: "" }, team: { model: "", effort: "" } });
+  const [headless, setHeadless] = useState<boolean | undefined>(back?.headless);
   const mine = placed && placed.project === key ? placed : undefined;
   const listed = mine && project && placesOf(project).find((p) => p.place === mine.place);
   // Kept as last listed: once it is gone, it reads as it did.
@@ -79,8 +81,8 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
   }, [key]);
 
   const ask: Ask = useMemo(
-    () => ({ project: asked, sandbox, place: mine?.place, seen: mine?.seen, runName: mine?.runName, runWorkers, provider, pickedFor: picks.harness, login: picks.login, pick: wire(picks.choice), team: wire(picks.team), manager, own }),
-    [asked, sandbox, mine?.place, mine?.seen, mine?.runName, runWorkers, provider, picks, manager, own],
+    () => ({ project: asked, sandbox, place: mine?.place, seen: mine?.seen, runName: mine?.runName, runWorkers, provider, pickedFor: picks.harness, login: picks.login, pick: wire(picks.choice), team: wire(picks.team), manager, headless, own }),
+    [asked, sandbox, mine?.place, mine?.seen, mine?.runName, runWorkers, provider, picks, manager, headless, own],
   );
   const form = useMemo(() => newAgentForm(ask, options, harnesses), [ask, options, harnesses]);
   /** The picks as the form keeps them, which a new one joins. */
@@ -105,7 +107,7 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
     provider,
     choices,
     /** All of it as it stands, for a form that takes this one's place. */
-    picked: { placed: mine, provider, picks } satisfies NewAgentPicks,
+    picked: { placed: mine, provider, picks, headless } satisfies NewAgentPicks,
     choice: kept.choice,
     team: kept.team,
     /** The place picked once its project lists it no more, for its picker to show. */
@@ -116,12 +118,18 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
     runName: mine?.runName ?? "",
     nameRun: (runName: string) => key !== undefined && form.place && setPlaced({ project: key, place: form.place.place, seen: mine?.seen, runs: mine?.runs, runName }),
     /** Picked again, a place keeps what was typed for it. */
-    pickPlace: (place: string) => key !== undefined && place !== mine?.place && setPlaced({ project: key, place }),
+    pickPlace: (place: string) => {
+      if (key === undefined || place === mine?.place) return;
+      setPlaced({ project: key, place });
+      setHeadless(undefined);
+    },
     pickProvider: (value: string) => {
       if (form.harnesses.find((h) => h.id === value)?.reason) return;
       setProvider(value);
+      setHeadless(undefined);
       writeLocal(PROVIDER, value);
     },
+    pickHeadless: (value: boolean) => setHeadless(value === form.headless?.default_headless ? undefined : value),
     pickLogin: (login: Login) => setPicks({ ...kept, login }),
     setChoice: (choice: Choice) => setPicks({ ...kept, choice }),
     setTeam: (team: Choice) => setPicks({ ...kept, team }),

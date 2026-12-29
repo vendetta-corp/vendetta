@@ -489,7 +489,7 @@ fn a_shared_project_launch_names_its_sharer_and_opens_nothing_here() {
         |_| panic!("nothing of another person's opens here"),
     )
     .unwrap();
-    assert!(started.receipt.is_none());
+    assert!(started.target.is_none());
     assert!(started.warning.unwrap().contains("sharer's sandbox"));
 }
 
@@ -512,10 +512,12 @@ fn a_sandbox_agent_opens_through_its_attach_pane_never_its_own_receipt() {
     })
     .unwrap();
     assert_eq!(asked.as_deref(), Some("vendetta:machine:v1/1:g/5:inner"));
-    let receipt = opened.receipt.unwrap();
     assert_eq!(
-        (receipt.server_key.as_str(), receipt.target.as_str()),
-        ("host,1", "$1:@2.%3")
+        opened.target,
+        Some(LaunchedTarget::Pane(crate::terminal::TerminalRef::new(
+            "host,1".into(),
+            "$1:@2.%3".into(),
+        )))
     );
 
     // Opening refused, it says so and opens nothing; a host launch never asks the sandbox.
@@ -524,7 +526,7 @@ fn a_sandbox_agent_opens_through_its_attach_pane_never_its_own_receipt() {
         |_| anyhow::bail!("sandbox_unreachable: The sandbox g is not answering."),
     )
     .unwrap();
-    assert!(refused.receipt.is_none());
+    assert!(refused.target.is_none());
     let warning = refused.warning.unwrap();
     assert!(
         warning.ends_with(": The sandbox g is not answering."),
@@ -535,7 +537,13 @@ fn a_sandbox_agent_opens_through_its_attach_pane_never_its_own_receipt() {
         |_| panic!("a host agent is never a sandbox's"),
     )
     .unwrap();
-    assert_eq!(host.receipt.unwrap().target, "$1:@1.%1");
+    assert_eq!(
+        host.target,
+        Some(LaunchedTarget::Pane(crate::terminal::TerminalRef::new(
+            "host,1".into(),
+            "$1:@1.%1".into(),
+        )))
+    );
     assert_eq!(host.on, None);
 }
 
@@ -564,12 +572,10 @@ fn a_manager_without_its_brief_says_so_and_never_launches_again() {
     dialog.set_pending_for_test(receiver);
     sender
         .send(Ok(Launched {
-            receipt: Some(LaunchReceipt {
-                target: "$1:@1.%1".into(),
-                server_key: "test,1".into(),
-                launch_token: None,
-                process: None,
-            }),
+            target: Some(LaunchedTarget::Pane(crate::terminal::TerminalRef::new(
+                "test,1".into(),
+                "$1:@1.%1".into(),
+            ))),
             warning: Some(
                 "The manager started, but it did not take its brief: The manager is not running."
                     .into(),
@@ -1883,7 +1889,7 @@ fn words(text: &str) -> String {
 }
 
 /// `dialog` once its launch is known.
-fn ended(dialog: &mut Dialog) -> Result<Option<LaunchReceipt>, String> {
+fn ended(dialog: &mut Dialog) -> Result<Option<LaunchedTarget>, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Some(outcome) = dialog.outcome() {
@@ -2166,4 +2172,99 @@ fn a_launch_that_may_have_started_offers_no_retry() {
         assert_eq!(asked.len(), if retried { 2 } else { 1 }, "{error}");
         assert_eq!(asked[0]["place"], "github-going");
     }
+}
+
+#[test]
+fn headless_choice_renders_follows_default_and_sends_placement_only_when_changed() {
+    crate::launch_options::tests::placed(serde_json::json!({
+        "headless": {
+            "host": { "claude": false },
+            "mac": { "claude": true }
+        }
+    }));
+    let folder = crate::test_support::tempdir().unwrap();
+    let path = folder.path().display().to_string();
+    let project: ListedProject = serde_json::from_value(serde_json::json!({
+        "id": "p1",
+        "name": "shop",
+        "default_place": "host",
+        "checkouts": [{"place": "host", "path": path}],
+        "places": [
+            {"place": "host", "os": "linux", "checkout": path},
+            {"place": "mac", "os": "macos", "checkout": "/w/shop"}
+        ]
+    }))
+    .unwrap();
+    let mut dialog = Dialog::new("shop".into(), path, Vec::new()).with_projects(vec![project]);
+    dialog.provider = "claude".into();
+    dialog.picked = "claude".into();
+
+    // Default Regular on host: renders Regular + explanation, omits placement.
+    let screen = shown(&dialog);
+    assert!(
+        screen.contains("Terminal") && screen.contains("Regular"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("Runs in a terminal you can open."),
+        "{screen}"
+    );
+    assert!(dialog.arguments().unwrap().get("placement").is_none());
+
+    // Focus Terminal and toggle to Headless.
+    dialog.field = dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Headless)
+        .unwrap();
+    press(&mut dialog, KeyCode::Right);
+    let screen = shown(&dialog);
+    assert!(screen.contains("Headless"), "{screen}");
+    assert!(
+        screen.contains("Runs without a terminal. Lighter, and all in the apps."),
+        "{screen}"
+    );
+    assert_eq!(dialog.arguments().unwrap()["placement"], "headless");
+
+    // Switch place to mac (default Headless): resets override, shows Headless, omits placement.
+    dialog.field = dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Place)
+        .unwrap();
+    press(&mut dialog, KeyCode::Right);
+    let screen = shown(&dialog);
+    assert!(screen.contains("Headless"), "{screen}");
+    assert!(dialog.arguments().unwrap().get("placement").is_none());
+
+    // Toggle mac to Regular -> sends placement: "tmux".
+    dialog.field = dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Headless)
+        .unwrap();
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.arguments().unwrap()["placement"], "tmux");
+
+    // Hidden for Codex, manager, and window launches.
+    dialog.provider = "codex".into();
+    assert!(!dialog.inputs().contains(&Input::Headless));
+    dialog.provider = "claude".into();
+    dialog.manager = true;
+    assert!(!dialog.inputs().contains(&Input::Headless));
+    dialog.manager = false;
+    dialog.window = true;
+    assert!(!dialog.inputs().contains(&Input::Headless));
+
+    // A headless launch receipt (explicit or by computer default, with empty target) carries process_key.
+    for receipt in [
+        serde_json::json!({"placement": "headless", "target": "", "process_key": "boot:claude:42:1"}),
+        serde_json::json!({"target": "", "server_key": "", "process_key": "boot:claude:43:1"}),
+    ] {
+        let want = receipt["process_key"].as_str().unwrap().to_owned();
+        let result = launched(&receipt, |_| unreachable!()).unwrap();
+        assert_eq!(result.target, Some(LaunchedTarget::Process(want)));
+    }
+
+    crate::launch_options::tests::defaults();
 }

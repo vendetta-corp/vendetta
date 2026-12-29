@@ -313,3 +313,45 @@ test("a manager starts in one's own projects only, and a shared project says so"
   await user.click(button(/^Project: /));
   expect(row(/^recipes.*A manager starts in your own projects only/)).toBeDisabled();
 });
+
+test("Regular and Headless show for a supporting harness and computer, follow its default, and send placement only when changed", async () => {
+  const { user, sent, create } = await world(record("shop", "vm", host("vm"), host("lab"), box("vm/shop", "vm")));
+  await newAgent(user);
+  await pickProject(user, "shop");
+  const control = () => within(form().getByTestId("new-agent-headless"));
+  expect(control().getByRole("radio", { name: "Regular" })).toBeChecked();
+  expect(control().getByText("Runs in a terminal you can open.")).toBeInTheDocument();
+
+  // Switch to Headless: note updates and create sends placement: "headless".
+  await user.click(control().getByRole("radio", { name: "Headless" }));
+  expect(control().getByText("Runs without a terminal. Lighter, and all in the apps.")).toBeInTheDocument();
+  await user.type(form().getByRole("textbox", { name: "First message" }), "Go");
+  await user.click(button("Start the agent in shop"));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(sent()).toMatchObject({ project_id: "shop", place: "vm", placement: "headless" });
+
+  // On lab (default Headless): switching place resets the override, shows Headless, and switching to Regular sends "tmux".
+  await pickHost(user, "shop", /^lab/);
+  expect(control().getByRole("radio", { name: "Headless" })).toBeChecked();
+  await user.click(control().getByRole("radio", { name: "Regular" }));
+  await user.click(button("Start the agent in shop"));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  expect(sent()).toMatchObject({ project_id: "shop", place: "lab", placement: "tmux" });
+
+  // Hidden for Codex, sandbox, and manager.
+  await pickHost(user, "shop", /^vm/);
+  expect(form().getByTestId("new-agent-headless")).toBeInTheDocument();
+  await user.click(button(/^Harness: /));
+  await user.click(await screen.findByRole("menuitemradio", { name: "Codex" }));
+  expect(form().queryByTestId("new-agent-headless")).toBeNull();
+  await user.click(button(/^Harness: /));
+  await user.click(await screen.findByRole("menuitemradio", { name: "Claude" }));
+  expect(form().getByTestId("new-agent-headless")).toBeInTheDocument();
+  await pickHost(user, "shop", /^shop/);
+  expect(form().queryByTestId("new-agent-headless")).toBeNull();
+  await pickHost(user, "shop", /^vm/);
+  expect(form().getByTestId("new-agent-headless")).toBeInTheDocument();
+  await user.click(button("Type: Agent"));
+  await user.click(await screen.findByRole("menuitemradio", { name: /^Manager/ }));
+  expect(form().queryByTestId("new-agent-headless")).toBeNull();
+});

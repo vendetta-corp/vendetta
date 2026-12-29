@@ -6598,3 +6598,75 @@ fn the_selection_follows_a_member_whose_team_is_dissolved_and_back() {
         app.rows[app.selected].label
     );
 }
+
+#[test]
+fn headless_launch_is_revealed_by_process_key_and_shows_headless_details() {
+    let mut app = App::new(Config::default());
+    app.icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    app.panes = panes();
+    app.rebuild();
+    app.launched_target = Some(crate::launch_ui::LaunchedTarget::Process(
+        "boot:claude:42:1".into(),
+    ));
+    // Not listed yet: target stays pending.
+    app.reveal_launched();
+    assert!(app.launched_target.is_some());
+
+    // Listed as a headless agent in unplaced: selected and expanded by process_key.
+    app.unplaced.push(vendetta_protocol::agent::Agent {
+        provider: "claude".parse().unwrap(),
+        title: "Quiet worker".into(),
+        pid: 42,
+        session_id: "s42".into(),
+        state: State::Idle,
+        question_pending: false,
+        detail: "ready".into(),
+        updated_ms: 1,
+        source: "hook".into(),
+        cwd: "/tmp/shop".into(),
+        bridge_stale_ms: None,
+        limit_resets_ms: None,
+        auth_failed: None,
+        background: None,
+        turn_started_ms: None,
+        permission_mode: None,
+        choice_ms: None,
+        compacting_ms: None,
+        headless: true,
+    });
+    app.teams = Teams::listed(
+        &[serde_json::json!({
+            "provider": "claude",
+            "pid": 42,
+            "title": "Quiet worker",
+            "process_key": "boot:claude:42:1",
+            "conversation_key": "conv:s42",
+            "headless": true,
+        })],
+        &[],
+    );
+    app.rebuild();
+    app.reveal_launched();
+    assert!(app.launched_target.is_none());
+    assert_eq!(app.selected_hostless().map(|a| a.pid), Some(42));
+    assert!(
+        app.chat_only()
+            .is_some_and(|why| why.contains("Headless") && !why.contains("outside tmux"))
+    );
+    let screen = rendered(&mut app, 160, 30);
+    assert!(
+        screen.contains("Headless · pid 42; no terminal to open."),
+        "{screen}"
+    );
+    assert!(!screen.contains("Hyprland"), "{screen}");
+    assert!(!screen.contains("Runs outside tmux"), "{screen}");
+
+    // Opening its terminal is refused cleanly rather than trying to focus a window.
+    let terminals = crate::terminal::tests::terminals(std::path::PathBuf::new());
+    assert!(app.open_selected(&terminals).is_none());
+    assert!(
+        app.error.contains("headless") && app.error.contains("no terminal"),
+        "{}",
+        app.error
+    );
+}

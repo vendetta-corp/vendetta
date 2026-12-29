@@ -577,6 +577,21 @@ impl App {
         }
     }
 
+    /// A headless launch from the Chats view reached its agent: its chat opens
+    /// once the app lists it.
+    pub(super) fn launched_unplaced_chat(&mut self, index: usize) {
+        if !std::mem::take(&mut self.chats_launch) {
+            return;
+        }
+        let Some(agent) = self.unplaced.get(index) else {
+            return;
+        };
+        let key = live_key(agent.provider.as_str(), agent.pid, &agent.session_id);
+        if let Some(chats) = self.chats.as_mut() {
+            chats.open_conversation(&key);
+        }
+    }
+
     /// Draws the Chats view in place of the agents.
     pub(super) fn draw_chats(&mut self, frame: &mut Frame) {
         let area = frame.area();

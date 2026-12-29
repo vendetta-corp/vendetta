@@ -255,7 +255,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "schedule_history" => past_runs(control, Some(&link), args).map(Some),
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
-        "launch_options" => options(control, args).map(Some),
+        "launch_options" => options(control, &link, args).map(Some),
         "agent_instructions" if names_elsewhere(control, args) => {
             may_ask(control, name, Asker::Owner)?;
             let mut result = by_keys(control, &link, name, args, &["key"])?;
@@ -1573,7 +1573,7 @@ fn offer_auto(listing: &mut Value, runs: &[String]) {
 
 /// What a launch takes, with every place it can name: this worker's own
 /// (`host` and its sandboxes), then each other linked worker and its sandboxes.
-fn options(control: &mut Control, args: &Value) -> Result<Value> {
+fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut options: vendetta_protocol::rpc::agents::LaunchChoices =
         serde_json::from_value(control.call_inner("launch_options", args.clone())?)?;
     let mut places = vec![vendetta_protocol::rpc::projects::HOST.to_owned()];
@@ -1593,6 +1593,15 @@ fn options(control: &mut Control, args: &Value) -> Result<Value> {
         let sandboxes: Vec<String> = theirs.filter(|place| *place != worker.name).collect();
         places.push(worker.name);
         places.extend(sandboxes);
+    }
+    for (_, name, answer) in fleet(link, "launch_options", &json!({})) {
+        if let Ok(theirs) =
+            serde_json::from_value::<vendetta_protocol::rpc::agents::LaunchChoices>(answer)
+            && let Some(host) = theirs.headless.get(vendetta_protocol::rpc::projects::HOST)
+            && !host.is_empty()
+        {
+            options.headless.insert(name, host.clone());
+        }
     }
     crate::control::methods::agents::placement(&mut options, &places);
     places.extend(

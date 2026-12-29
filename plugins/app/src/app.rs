@@ -233,6 +233,8 @@ pub(crate) struct Live {
     pub(crate) choice_ms: Option<i64>,
     /// When the compaction its agent is in began.
     pub(crate) compacting_ms: Option<i64>,
+    /// Its agent runs without a terminal.
+    pub(crate) headless: bool,
 }
 
 pub(crate) struct State {

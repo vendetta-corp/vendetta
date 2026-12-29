@@ -79,6 +79,10 @@ impl App {
             return None;
         }
         if let Some(pid) = hostless {
+            if self.selected_hostless().is_some_and(|agent| agent.headless) {
+                self.error = "This agent runs headless, with no terminal to open.".into();
+                return None;
+            }
             match crate::ui::focus_window(pid) {
                 Ok(()) => self.close = true,
                 Err(error) => {
@@ -341,10 +345,17 @@ impl App {
                 self.delete_elsewhere_mode(agents);
             }
             Action::Close if placed.is_none() => {
-                self.error = format!(
-                    "It runs outside tmux, with no terminal here to close; {} stops it.",
-                    self.config.keys.label(Action::Stop)
-                );
+                self.error = if self.selected_hostless().is_some_and(|agent| agent.headless) {
+                    format!(
+                        "It runs headless, with no terminal to close; {} stops it.",
+                        self.config.keys.label(Action::Stop)
+                    )
+                } else {
+                    format!(
+                        "It runs outside tmux, with no terminal here to close; {} stops it.",
+                        self.config.keys.label(Action::Stop)
+                    )
+                };
             }
             Action::Close => self.kill_mode(false),
             Action::Stop => {

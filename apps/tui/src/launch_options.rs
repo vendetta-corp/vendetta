@@ -246,7 +246,12 @@ pub(crate) mod tests {
                 provider[key] = value.clone();
             }
         }
-        options["placement"] = wire["placement"].clone();
+        if let Some(placement) = wire.get("placement") {
+            options["placement"] = placement.clone();
+        }
+        if let Some(headless) = wire.get("headless") {
+            options["headless"] = headless.clone();
+        }
         set(options);
     }
 

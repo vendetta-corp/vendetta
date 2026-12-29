@@ -110,6 +110,16 @@
   margin: 0;
 }
 
+.headless-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.headless-pick .field__help {
+  margin: 0;
+}
+
 /* What a dialog is for, in a sentence. */
 .dialog__lead {
   color: var(--ink-2);

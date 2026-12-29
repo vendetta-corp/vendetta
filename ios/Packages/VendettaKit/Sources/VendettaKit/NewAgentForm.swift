@@ -77,6 +77,8 @@ public struct NewAgentForm: Equatable, Sendable {
     private var login: Login?
     private var pick = LaunchPick()
     private var team = LaunchPick()
+    /// The owner's choice of headless (`true` = Headless, `false` = Regular); nil takes the default.
+    private var headless: Bool?
     private var optionsJSON = ""
     private var harnessesJSON = "[]"
     /// The harnesses `rows` speak of: the one picked, and the one shown.
@@ -133,7 +135,7 @@ public struct NewAgentForm: Equatable, Sendable {
     }
 
     private mutating func choose(_ place: String?) {
-        (chosen, seen, seenRuns, typedRun) = (place, nil, nil, "")
+        (chosen, seen, seenRuns, typedRun, headless) = (place, nil, nil, "", nil)
     }
 
     /// The name typed for the new run the place makes.
@@ -151,6 +153,15 @@ public struct NewAgentForm: Equatable, Sendable {
     public mutating func pick(provider: String) {
         guard provider != self.provider, shown.harnesses.first(where: { $0.id == provider })?.reason == nil else { return }
         self.provider = provider
+        headless = nil
+        read()
+    }
+
+    /// Picks Regular (`false`) or Headless (`true`); picking the computer's default clears the override.
+    public mutating func pick(headless value: Bool) {
+        let next: Bool? = value == shown.headless?.defaultHeadless ? nil : value
+        guard next != headless else { return }
+        headless = next
         read()
     }
 
@@ -225,6 +236,7 @@ public struct NewAgentForm: Equatable, Sendable {
         var pick = LaunchPick()
         var team = LaunchPick()
         var manager = false
+        var headless: Bool?
         var own: String?
     }
 
@@ -262,7 +274,7 @@ public struct NewAgentForm: Equatable, Sendable {
         shown = newAgentForm(
             ask: Self.json(Ask(
                 project: asked.map { $0.launch(sandbox: inSandbox($0), gone: gone, unshared: gone && unshared) }, place: chosen, seen: seen,
-                run_name: typedRun, run_workers: known.runWorkers, provider: provider, picked_for: pickedFor, login: login, pick: pick, team: team, manager: manager, own: known.own)) ?? "{}",
+                run_name: typedRun, run_workers: known.runWorkers, provider: provider, picked_for: pickedFor, login: login, pick: pick, team: team, manager: manager, headless: headless, own: known.own)) ?? "{}",
             options: optionsJSON, harnesses: harnessesJSON)
         // What the form dropped stays dropped, back where it would stand too. In a sandbox the harness is the
         // sandbox's, not the owner's.

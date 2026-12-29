@@ -199,6 +199,9 @@ pub struct Topic {
     /// Its harness's permission mode, shown after the effort.
     #[serde(default)]
     pub permission_mode: Option<String>,
+    /// Its agent runs without a terminal: no pane to attach to or view.
+    #[serde(default)]
+    pub headless: bool,
     /// When its model or effort last changed: what shows them reads `info` again.
     pub choice_ms: Option<i64>,
     /// While its agent compacts its conversation: since when.
@@ -312,6 +315,7 @@ impl Topic {
                 .turn_started_ms
                 .filter(|_| state == AgentState::Running && topic.background.is_none()),
             permission_mode: topic.permission_mode.clone(),
+            headless: topic.headless && state != AgentState::Exited,
             choice_ms: topic.choice_ms,
             compacting_ms: topic.compacting_ms.filter(|_| state != AgentState::Exited),
             stopping_ms: topic.stopping_ms,

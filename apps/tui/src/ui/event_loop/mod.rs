@@ -219,7 +219,7 @@ pub fn run(
             if let Some(dialog) = &mut app.launch_dialog
                 && let Some(Ok(target)) = dialog.outcome()
             {
-                app.launched_target = target.map(|target| target.location());
+                app.launched_target = target;
                 // A manager without its brief keeps the dialog open to say so.
                 if dialog.manager() && !dialog.warned() {
                     app.notice = "The new manager has its brief.".into();

@@ -25,6 +25,8 @@ export interface Ask {
   pick: Wire.LaunchChoice;
   team: Wire.LaunchChoice;
   manager: boolean;
+  /** The owner's choice of headless (`true` = Headless, `false` = Regular); undefined takes the default. */
+  headless?: boolean;
   /** The app's own computer by name. */
   own?: string;
 }
@@ -56,6 +58,7 @@ export interface LaunchArgs {
   effort?: string;
   login?: Login;
   team?: Record<string, Wire.LaunchChoice>;
+  placement?: "headless" | "tmux" | "terminal";
 }
 
 /** The form for what was picked. */
@@ -77,6 +80,7 @@ export interface NewAgentForm {
   models: number[];
   pick: { model: string | null; effort: string | null };
   team: { model: string | null; effort: string | null };
+  headless: { headless: boolean; default_headless: boolean; note: string } | null;
   note: string;
   notes: string[];
   refused: string | null;
@@ -108,7 +112,7 @@ function json(value: object | undefined): string {
 
 const projectOf = (p: LaunchProject, sandbox: boolean) => ({ name: p.name, cwd: p.cwd, record: p.id, group: p.group, by: p.by, default_place: p.defaultPlace ?? "", places: placesOf(p), runs: runWords(p.runs), chats: !!p.chats, sandbox, gone: !!p.gone, unshared: !!p.unshared });
 const askOf = (ask: Ask) =>
-  JSON.stringify({ project: ask.project && projectOf(ask.project, !!ask.sandbox), place: ask.place, seen: ask.seen, run_name: ask.runName, run_workers: ask.runWorkers, provider: ask.provider, picked_for: ask.pickedFor, login: ask.login, pick: ask.pick, team: ask.team, manager: ask.manager, own: ask.own });
+  JSON.stringify({ project: ask.project && projectOf(ask.project, !!ask.sandbox), place: ask.place, seen: ask.seen, run_name: ask.runName, run_workers: ask.runWorkers, provider: ask.provider, picked_for: ask.pickedFor, login: ask.login, pick: ask.pick, team: ask.team, manager: ask.manager, headless: ask.headless, own: ask.own });
 
 export function newAgentForm(ask: Ask, options: LaunchOptions | undefined, harnesses: Wire.Harness[]): NewAgentForm {
   const form = JSON.parse(kit.newAgentForm(askOf(ask), json(options), json(harnesses))) as Omit<NewAgentForm, "create"> & { create: string };

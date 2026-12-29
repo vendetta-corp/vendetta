@@ -31,6 +31,9 @@ impl Dialog {
         for field in ["project", "cwd", "group", "project_id", "place"] {
             value.remove(field);
         }
+        if self.window {
+            value.remove("placement");
+        }
         value.insert("provider".into(), self.provider.as_str().into());
         for (field, at) in self.destination(place)? {
             value.insert(field.into(), at.into());
@@ -173,7 +176,7 @@ impl Dialog {
 
     /// The launch outcome once known; `Ok(None)` started in a terminal window.
     /// A manager that started without its brief keeps the dialog open to say so.
-    pub fn outcome(&mut self) -> Option<Result<Option<LaunchReceipt>, String>> {
+    pub fn outcome(&mut self) -> Option<Result<Option<LaunchedTarget>, String>> {
         let result = match self.receiver.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return None,
@@ -186,7 +189,7 @@ impl Dialog {
                     self.warning = warning;
                 }
                 self.started_on = launched.on;
-                Ok(launched.receipt)
+                Ok(launched.target)
             }
             // A refusal started nothing: its message, without its code.
             Err(error) => {
@@ -314,9 +317,11 @@ impl Dialog {
                     Input::Provider => self.switch_provider(backwards),
                     Input::Place => {
                         self.cycle_place(backwards);
+                        self.headless = None;
                         self.settle_place();
                     }
                     Input::Login => self.cycle_login(backwards),
+                    Input::Headless => self.toggle_headless(),
                     Input::Model => {
                         self.model = cycled_model(&self.models(), &self.model, backwards);
                     }

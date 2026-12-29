@@ -43,6 +43,7 @@ pub const HARNESS_LIMITS: &str = "harness_limits";
 /// conversations named by key.
 pub(crate) const LISTINGS: &[&str] = &[
     HARNESS_LIMITS,
+    "launch_options",
     "list_agents",
     "list_history",
     "list_sandboxes",

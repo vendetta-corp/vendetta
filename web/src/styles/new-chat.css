@@ -131,6 +131,10 @@
   flex-basis: 100%;
   padding: 4px 7px;
 }
+.new-chat__choices .headless-pick {
+  flex-basis: 100%;
+  padding: 6px 7px 2px;
+}
 /* A manager's team takes a line of its own under what the manager runs on. */
 .new-chat__whose {
   flex: none;

@@ -349,6 +349,7 @@ struct AgentInfoSheet: View {
                 FactRow(label: "Harness") {
                     ProviderIcon(provider: harness, size: 14).accessibilityHidden(true)
                     Text(model.harnessName(harness))
+                    if info.headless { Text("Headless").foregroundStyle(Quiet.muted) }
                     if info.staleBuild != nil { Text("update available").foregroundStyle(Quiet.muted) }
                 }
             }

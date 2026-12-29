@@ -35,6 +35,7 @@ function StartMark({ view, size }: { view: StartView; size: number }) {
 export function StartCard({ topic, start }: { topic: string; start: Wire.Start }) {
   const view = useStartView(start);
   const retrying = useApp((s) => s.startRetries.has(topic));
+  const headless = useApp((s) => s.state.topics[topic]?.headless);
   if (!view) return null;
   return (
     <div className={cx("start", `tone-${startTone[view.tone]}`)} data-phase={view.phase}>
@@ -43,7 +44,7 @@ export function StartCard({ topic, start }: { topic: string; start: Wire.Start }
         <span className="start__title">{view.title}</span>
         {view.detail && <span className="start__detail">{view.detail}</span>}
       </div>
-      {view.phase === "needs_you" && (
+      {view.phase === "needs_you" && !headless && (
         // Its terminal holds the prompt: a read-only look at it, beside where to answer.
         <Button size="sm" variant="secondary" icon={<SquareTerminal size={14} />} onClick={() => store.inspect(topic)}>
           Open terminal

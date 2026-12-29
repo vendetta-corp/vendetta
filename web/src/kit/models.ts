@@ -118,6 +118,8 @@ export interface Topic {
   ephemeral: boolean;
   /** Its session reloads for new tools the admin shared once it is idle: live state, never a state of its own. */
   reloadPending: boolean;
+  /** Its agent runs without a terminal: no pane to attach to or view. */
+  headless?: boolean;
   /** When its status was last reported, while it reports no more (its native bridge stopped). */
   staleMs?: number;
   /** While limited: when its provider's usage limit resets, where that is known. */

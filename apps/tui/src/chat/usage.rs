@@ -63,6 +63,8 @@ pub(crate) struct Info {
     pub credits: Option<Option<String>>,
     /// Where its running agent takes its logins: "Claude: Coordinator · Codex: This worker".
     pub logins: Option<String>,
+    /// The agent runs without a terminal.
+    pub headless: bool,
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -162,6 +164,7 @@ pub(crate) fn parse(value: &Value) -> Option<Info> {
         plan: text(&value["plan"]),
         credits,
         logins: logins_line(&value["logins"]),
+        headless: value["headless"] == true,
     })
 }
 
@@ -596,6 +599,9 @@ impl UsageDialog {
                 None => Span::styled("Not recorded", muted),
             }];
             spans.push(Span::styled(format!("  {by}"), muted));
+            if info.headless {
+                spans.push(Span::styled(" · Headless", muted));
+            }
             if let Some(effort) = info.model.as_ref().and_then(|m| m.effort.clone()) {
                 spans.push(Span::styled(format!(" · {effort} effort"), fg));
             }

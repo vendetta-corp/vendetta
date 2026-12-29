@@ -78,6 +78,11 @@ impl State {
                 .live_states
                 .get(&topic.id)
                 .and_then(|live| live.permission_mode.clone()),
+            headless: (state != TopicState::Exited)
+                && self
+                    .live_states
+                    .get(&topic.id)
+                    .is_some_and(|live| live.headless),
             choice_ms: self
                 .live_states
                 .get(&topic.id)
@@ -1601,6 +1606,7 @@ impl State {
                 topic.state,
                 topic.turn_started_ms,
                 topic.permission_mode,
+                topic.headless,
                 topic.choice_ms,
                 topic.compacting_ms,
             )

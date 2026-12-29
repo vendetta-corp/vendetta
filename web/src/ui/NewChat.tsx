@@ -22,7 +22,7 @@ import { PlacePicker } from "./Places";
 import { CHATS } from "../kit/constants";
 import { type NewAgentPicks, useChosenProject, useNewAgent, useProjectRows } from "./newAgentForm";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
-import { HostPick, LoginMenu, MenuButton, ProjectOption, ProjectSquare, ProviderMenu, RunName } from "./picks";
+import { HostPick, LoginMenu, MenuButton, ProjectOption, ProjectSquare, ProviderMenu, RunName, HeadlessPick } from "./picks";
 import { finePointer } from "./viewport";
 
 const DRAFT = "newChatDraft";
@@ -134,7 +134,7 @@ export function NewChat({ project: from, place: startOn, draft, inTeam: joins, o
   const project = useChosenProject(projects, picked, projects && defaultProject(projects, from), from !== undefined);
   const managing = kind === "manager";
   const [startsAt] = useState(() => (startOn ? { project: from ?? CHATS, place: startOn } : undefined));
-  const { form, provider, choices, choice, team, picked: picks, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, place: startsAt, back: resumed?.picks });
+  const { form, provider, choices, choice, team, picked: picks, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickHeadless, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, place: startsAt, back: resumed?.picks });
   const rowOf = useProjectRows(projects, provider, form.provider, managing);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
   const filled = !!text.trim() || attachments.length > 0;
@@ -333,6 +333,7 @@ export function NewChat({ project: from, place: startOn, draft, inTeam: joins, o
             {form.logins.length > 1 && <LoginMenu form={form} onPick={pickLogin} />}
             {choices && <ChoicePicker key={choices.provider} quiet provider={choices} choice={choice} onChange={setChoice} onModelEnter={toMessage} />}
           </div>
+          <HeadlessPick form={form} disabled={busy !== null} onChange={pickHeadless} />
           {managing && choices && (
             <div className="new-chat__team-row" role="group" aria-label="Its team">
               <span className="new-chat__whose" aria-hidden>

@@ -21,6 +21,8 @@ pub(super) type Located = (String, Option<CheckoutRef>);
 pub(in crate::ui) struct Teams {
     /// Each live agent's conversation, by provider and PID.
     pub(super) live: HashMap<(String, u32), String>,
+    /// Each live agent's `(provider, pid)`, by its `process_key`.
+    pub(super) processes: HashMap<String, (String, u32)>,
     /// Conversations that manage a team.
     pub(super) managers: HashSet<String>,
     /// Each member's managers, oldest first, by conversation.
@@ -344,18 +346,26 @@ impl Teams {
                 .or_insert_with(|| clean(name));
         }
         for value in agents {
-            if let (Some(provider), Some(pid), Some(key)) = (
+            if let (Some(provider), Some(pid)) = (
                 value["provider"]
                     .as_str()
                     .filter(|provider| !provider.is_empty()),
                 value["pid"]
                     .as_u64()
                     .and_then(|pid| u32::try_from(pid).ok()),
-                value["conversation_key"].as_str(),
             ) {
-                teams
-                    .live
-                    .insert((provider.to_owned(), pid), key.to_owned());
+                if let Some(key) = value["conversation_key"].as_str() {
+                    teams
+                        .live
+                        .insert((provider.to_owned(), pid), key.to_owned());
+                }
+                if let Some(process_key) =
+                    value["process_key"].as_str().filter(|key| !key.is_empty())
+                {
+                    teams
+                        .processes
+                        .insert(process_key.to_owned(), (provider.to_owned(), pid));
+                }
             }
         }
         // A link on a loop, which the worker never makes, nests nowhere.

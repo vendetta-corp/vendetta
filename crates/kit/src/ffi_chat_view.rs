@@ -29,6 +29,7 @@ pub struct KitMenuChat {
     pub update: bool,
     pub delete_waits: bool,
     pub delete_sent: bool,
+    pub headless: bool,
 }
 
 /// [`chat_menu::Context`].
@@ -140,6 +141,7 @@ pub fn chat_menu(
         update: chat.update,
         delete_waits: chat.delete_waits,
         delete_sent: chat.delete_sent,
+        headless: chat.headless,
     };
     let context = chat_menu::Context {
         window: context.window,

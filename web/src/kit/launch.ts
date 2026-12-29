@@ -97,6 +97,21 @@ function parsePlacement(value: unknown): { placement: NonNullable<Wire.LaunchOpt
   return Object.keys(placement).length ? { placement } : undefined;
 }
 
+/** Per place, per harness that can run headless there, whether headless is the default. */
+function parseHeadless(value: unknown): { headless: NonNullable<Wire.LaunchOptions["headless"]> } | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const headless: NonNullable<Wire.LaunchOptions["headless"]> = {};
+  for (const [place, harnesses] of Object.entries(value as Record<string, unknown>)) {
+    if (!harnesses || typeof harnesses !== "object" || Array.isArray(harnesses)) continue;
+    const entries: Record<string, boolean> = {};
+    for (const [harness, raw] of Object.entries(harnesses as Record<string, unknown>)) {
+      if (typeof raw === "boolean") entries[harness] = raw;
+    }
+    if (Object.keys(entries).length) headless[place] = entries;
+  }
+  return Object.keys(headless).length ? { headless } : undefined;
+}
+
 export const sameLogin = (a: Login | undefined, b: Login | undefined): boolean => !!a && !!b && a.provider === b.provider && a.source === b.source;
 
 /** An agent's logins as `info` gives them, on `host`: "Claude on the coordinator · Codex on desk". */
@@ -114,7 +129,7 @@ function parseChoice(value: unknown): Wire.LaunchChoice {
 
 /** `agents options`, keeping only well-formed providers, with what `harnesses` say of each. */
 export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harness[] = []): LaunchOptions {
-  const raw = (value ?? {}) as { default_provider?: unknown; ephemeral_after_ms?: unknown; providers?: unknown; project_teams?: unknown; placement?: unknown };
+  const raw = (value ?? {}) as { default_provider?: unknown; ephemeral_after_ms?: unknown; providers?: unknown; project_teams?: unknown; placement?: unknown; headless?: unknown };
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
@@ -129,6 +144,7 @@ export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harn
       providers,
       ...(parseProjectTeams(raw.project_teams) ?? {}),
       ...(parsePlacement(raw.placement) ?? {}),
+      ...(parseHeadless(raw.headless) ?? {}),
     },
     harnesses,
   );

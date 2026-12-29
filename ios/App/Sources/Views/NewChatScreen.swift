@@ -430,6 +430,7 @@ struct NewChatScreen: View {
                 }
                 if let choices = form.choices { runs(choices, $form.agentPick, team: false) }
             }
+            HeadlessChoice(form: $form).disabled(starting)
             if managing, let choices = form.choices {
                 FlowLayout(spacing: 16, lineSpacing: 0) {
                     Text("Its team runs on").secondLine().frame(minHeight: choiceHeight).accessibilityHidden(true)
@@ -858,6 +859,33 @@ struct RunNameField: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, row ? 0 : 4)
+        }
+    }
+}
+
+/// Regular or Headless, with one line under it saying what the chosen one means.
+struct HeadlessChoice: View {
+    @Binding var form: NewAgentForm
+
+    var body: some View {
+        if let choice = form.shown.headless {
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Terminal", selection: Binding(get: { choice.headless }, set: { form.pick(headless: $0) })) {
+                    Text("Regular").tag(false)
+                    Text("Headless").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityIdentifier("new-agent-headless")
+                Text(choice.note)
+                    .font(Quiet.Fonts.meta)
+                    .foregroundStyle(Quiet.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("new-agent-headless-note")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 6)
         }
     }
 }

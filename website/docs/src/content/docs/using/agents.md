@@ -15,8 +15,11 @@ apps, and the Master all use the same launcher, unless you ask for a
 
 - **`n`** in the chooser opens a form seeded with the selected project and folder, and
   the `[harnesses] default` provider: an omp or Claude profile, a model and effort
-  (←/→ cycles the provider's suggestions, or type any), and the
-  [place](/using/projects/#starting-an-agent) it runs. Codex, omp, Claude Code, OpenCode,
+  (←/→ cycles the provider's suggestions, or type any), the
+  [place](/using/projects/#starting-an-agent) it runs, and — when the chosen harness on the
+  chosen computer supports it, outside a manager or sandbox — **Regular** (in a terminal
+  you can open) or **Headless** (without a terminal, lighter, and all in the apps; the
+  web and iPhone apps offer the same choice). Codex, omp, Claude Code, OpenCode,
   and Antigravity can be launched.
 - **`N`** creates an ordinary tmux session (a name and an existing folder) without an
   agent.

@@ -17,6 +17,7 @@ impl Dialog {
             team_model: String::new(),
             team_effort: 0,
             login: None,
+            headless: None,
             field: 0,
             reviewed: None,
             dispatched: false,
@@ -460,6 +461,7 @@ impl Dialog {
             pick: pick(&self.model, self.effort),
             team: pick(&self.team_model, self.team_effort),
             manager: self.asks_team(),
+            headless: (!self.window).then_some(self.headless).flatten(),
             keep,
             ..NewAgentAsk::default()
         })
@@ -838,7 +840,17 @@ impl Dialog {
             .collect();
         let next = cycled_provider(offered, &self.provider, backwards);
         self.picked.clone_from(&next);
+        self.headless = None;
         self.take(&next, true);
+    }
+
+    /// Toggles between Regular and Headless; returning to the default clears the override.
+    pub(super) fn toggle_headless(&mut self) {
+        let Some(choice) = self.form().headless else {
+            return;
+        };
+        let next = !choice.headless;
+        self.headless = (next != choice.default_headless).then_some(next);
     }
 
     /// Whether the dialog asks for a new manager's team model and effort.
@@ -883,6 +895,9 @@ impl Dialog {
         inputs.extend([Input::Folder, Input::Profile, Input::Model]);
         if !self.efforts().is_empty() {
             inputs.push(Input::Effort);
+        }
+        if !self.window && self.form().headless.is_some() {
+            inputs.push(Input::Headless);
         }
         if self.members.is_empty() {
             inputs.push(Input::Type);

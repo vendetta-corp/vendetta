@@ -10,7 +10,7 @@ import { store, useApp } from "../model/store";
 import { Button, Dialog, Empty, Segmented, Spinner, cx } from "./common";
 import { finePointer } from "./viewport";
 import { ChoicePicker, PickField, teamDefaults } from "./TeamChoices";
-import { AgentPick, HostPick, LoginMenu, ProjectOption, ProviderMenu, RunName } from "./picks";
+import { AgentPick, HeadlessPick, HostPick, LoginMenu, ProjectOption, ProviderMenu, RunName } from "./picks";
 import { PlacePicker } from "./Places";
 import { offersPlaces } from "../kit/places";
 import { useChosenProject, useNewAgent, useProjectRows } from "./newAgentForm";
@@ -111,7 +111,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const managing = kind === "manager";
   // A project is chosen for a manager, for an agent whose project was named, and once one that asks where is.
   const picking = managing || project !== undefined || (!!chosenProject && offersPlaces(chosenProject));
-  const { form, provider, choices, choice, team, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickLogin, setChoice, setTeam, formFor } = useNewAgent({ project: chosenProject, manager: managing });
+  const { form, provider, choices, choice, team, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickHeadless, pickLogin, setChoice, setTeam, formFor } = useNewAgent({ project: chosenProject, manager: managing });
   const rowOf = useProjectRows(projects, provider, form.provider, managing);
   /** Whether a press on a project's row picks it; else it starts an agent there. */
   const picks = (p: LaunchProject) => managing || offersPlaces(p);
@@ -290,6 +290,13 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         {choices && (
           <div className="picks">
             <ChoicePicker key={choices.provider} provider={choices} choice={choice} onChange={setChoice} onModelEnter={toProject} />
+          </div>
+        )}
+        {form.headless && (
+          <div className="picks">
+            <div className="is-wide">
+              <HeadlessPick form={form} disabled={starting !== null} onChange={pickHeadless} />
+            </div>
           </div>
         )}
         {managing && (

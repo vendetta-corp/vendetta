@@ -292,4 +292,47 @@ final class NewAgentFormTests: XCTestCase {
         XCTAssertNil(form.shown.refused)
         XCTAssertEqual(form.create, ["project_id": "p1", "place": "vm"])
     }
+
+    /// Regular or Headless follows the computer's default and sends placement only when changed;
+    /// hidden for managers, sandboxes, unsupported harnesses, and older computers.
+    func testHeadlessChoiceFollowsDefaultAndExclusions() throws {
+        let raw = """
+        {"default_provider":"claude","ephemeral_after_ms":1800000,
+         "providers":[{"provider":"claude","models":[],"team":{}},{"provider":"codex","models":[],"team":{}}],
+         "headless":{"vm":{"claude":false},"mac":{"claude":true}}}
+        """
+        let p = ProjectSession(name: "shop", cwd: "", record: "p1", defaultPlace: "vm", places: [place("vm"), place("mac"), place("old"), place("vm/shop", sandbox: true, on: "vm")])
+        var form = NewAgentForm(opened: "shop")
+        var state = try known([p])
+        state.options = try XCTUnwrap(LaunchOptions(try JSON.parse(raw), harnesses: state.harnesses))
+        form.know(state)
+        XCTAssertEqual(form.shown.headless?.headless, false)
+        XCTAssertEqual(form.shown.headless?.note, "Runs in a terminal you can open.")
+        XCTAssertNil(form.create["placement"])
+
+        form.pick(headless: true)
+        XCTAssertEqual(form.shown.headless?.headless, true)
+        XCTAssertEqual(form.shown.headless?.note, "Runs without a terminal. Lighter, and all in the apps.")
+        XCTAssertEqual(form.create["placement"], .string("headless"))
+
+        // Switching place resets override and adopts mac's Headless default.
+        form.pick(place: "mac")
+        XCTAssertEqual(form.shown.headless?.headless, true)
+        XCTAssertNil(form.create["placement"])
+        form.pick(headless: false)
+        XCTAssertEqual(form.create["placement"], .string("tmux"))
+
+        // Older computer, sandbox, Codex, and manager omit the choice.
+        form.pick(place: "old")
+        XCTAssertNil(form.shown.headless)
+        XCTAssertNil(form.create["placement"])
+        form.pick(place: "vm/shop")
+        XCTAssertNil(form.shown.headless)
+        form.pick(place: "vm")
+        form.pick(provider: "codex")
+        XCTAssertNil(form.shown.headless)
+        form.pick(provider: "claude")
+        form.manager = true
+        XCTAssertNil(form.shown.headless)
+    }
 }
