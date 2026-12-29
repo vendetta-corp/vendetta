@@ -105,10 +105,19 @@ pub fn tool_kind(name: String) -> markdown::ToolKind {
 
 /// A permission dialog's card, from its wire JSON; none when it is not one.
 #[uniffi::export]
-pub fn approval_card(approval: String) -> Option<crate::approval::ApprovalCard> {
-    serde_json::from_str(&approval)
-        .ok()
-        .map(|approval| crate::approval::card(&approval))
+pub fn approval_card(
+    approval: String,
+    always: Option<String>,
+    deny_words: bool,
+) -> Option<crate::approval::ApprovalCard> {
+    let approval = serde_json::from_str(&approval).ok()?;
+    let always: Option<vendetta_app_wire::AlwaysAllow> =
+        always.as_deref().and_then(|s| serde_json::from_str(s).ok());
+    Some(crate::approval::card(
+        &approval,
+        always.as_ref(),
+        deny_words,
+    ))
 }
 
 /// One entry of the search popup's list (`switcher::Choice`): a chat, or a project.

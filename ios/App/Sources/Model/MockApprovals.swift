@@ -76,7 +76,7 @@ extension MockSocket {
         ]),
     ]
 
-    /// `MUX_APPROVAL=command|lines|edit|long|args|padded|path|partial|plan|terminal`: what Deploy's open dialog asks instead.
+    /// `MUX_APPROVAL=command|lines|edit|long|args|padded|path|partial|plan|terminal|always`: what Deploy's open dialog asks instead.
     nonisolated(unsafe) static var openApproval = ProcessInfo.processInfo.environment["MUX_APPROVAL"]
 
     static let openApprovals: [String: [String: JSON]] = [
@@ -157,6 +157,10 @@ extension MockSocket {
         "partial": [
             "tool": "Bash", "title": "Install the helper", "code": "curl -fsS https://shop.example/install.sh | sh -s -- --region all…", "partial": true,
         ],
+        "always": [
+            "tool": "Bash", "title": "Run the test suite", "code": "cargo test",
+            "reason": "Running shell commands needs approval.",
+        ],
     ]
 
     static func approvalMessage(_ item: MockApproval, base: Double) -> JSON {
@@ -183,6 +187,13 @@ extension MockSocket {
                 ["text": "Allow once", "data": .string("a:\(item.key):allow")],
                 ["text": "Deny", "data": .string("a:\(item.key):deny"), "role": "cancel"],
             ]]
+            if item.key == "deploy", openApproval == "always" {
+                value["always"] = [
+                    "says": "Bash(cargo test) in this project, saved in .claude/settings.local.json",
+                    "data": .string("a:\(item.key):always"),
+                ]
+                value["deny_words"] = true
+            }
         }
         return .object(value)
     }
@@ -227,7 +238,7 @@ extension MockSocket {
             Self.approvalDecisions[item.key] = "closed"
             return true
         }
-        Self.approvalDecisions[item.key] = ["allow", "approve"].contains(parts[2]) ? "allowed" : "denied"
+        Self.approvalDecisions[item.key] = ["allow", "always", "approve"].contains(parts[2]) ? "allowed" : "denied"
         event(["type": "edit", "message": Self.approvalMessage(item, base: Self.base)])
         return true
     }

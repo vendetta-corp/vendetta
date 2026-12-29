@@ -5619,6 +5619,121 @@ public func FfiConverterTypeAgentToast_lower(_ value: AgentToast) -> RustBuffer 
 }
 
 
+/**
+ * Always allow on a permission dialog that offers it: its button's label,
+ * what pressing it allows from then on, what its press sends, and the
+ * question over confirming it.
+ */
+public struct AlwaysWords {
+    /**
+     * The button's words ("Always allow").
+     */
+    public var label: String
+    /**
+     * What is allowed from then on, and where that is saved: shown whole before confirming.
+     */
+    public var says: String
+    /**
+     * What its press sends.
+     */
+    public var data: String
+    /**
+     * The question over confirming it; names the partial call too when the card can't show all of it.
+     */
+    public var confirm: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The button's words ("Always allow").
+         */label: String, 
+        /**
+         * What is allowed from then on, and where that is saved: shown whole before confirming.
+         */says: String, 
+        /**
+         * What its press sends.
+         */data: String, 
+        /**
+         * The question over confirming it; names the partial call too when the card can't show all of it.
+         */confirm: String) {
+        self.label = label
+        self.says = says
+        self.data = data
+        self.confirm = confirm
+    }
+}
+
+#if compiler(>=6)
+extension AlwaysWords: Sendable {}
+#endif
+
+
+extension AlwaysWords: Equatable, Hashable {
+    public static func ==(lhs: AlwaysWords, rhs: AlwaysWords) -> Bool {
+        if lhs.label != rhs.label {
+            return false
+        }
+        if lhs.says != rhs.says {
+            return false
+        }
+        if lhs.data != rhs.data {
+            return false
+        }
+        if lhs.confirm != rhs.confirm {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(label)
+        hasher.combine(says)
+        hasher.combine(data)
+        hasher.combine(confirm)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAlwaysWords: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AlwaysWords {
+        return
+            try AlwaysWords(
+                label: FfiConverterString.read(from: &buf), 
+                says: FfiConverterString.read(from: &buf), 
+                data: FfiConverterString.read(from: &buf), 
+                confirm: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AlwaysWords, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterString.write(value.says, into: &buf)
+        FfiConverterString.write(value.data, into: &buf)
+        FfiConverterString.write(value.confirm, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAlwaysWords_lift(_ buf: RustBuffer) throws -> AlwaysWords {
+    return try FfiConverterTypeAlwaysWords.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAlwaysWords_lower(_ value: AlwaysWords) -> RustBuffer {
+    return FfiConverterTypeAlwaysWords.lower(value)
+}
+
+
 public struct ApprovalCard {
     /**
      * For the tool's icon.
@@ -5667,6 +5782,14 @@ public struct ApprovalCard {
      * Some of the call is not on the card: what it says of that, and what its Allow asks first.
      */
     public var partial: PartialWords?
+    /**
+     * Always allow, when the dialog offers it and can be answered here.
+     */
+    public var always: AlwaysWords?
+    /**
+     * Whether Deny (or a plan's Reject) takes the owner's words as its press's `value`.
+     */
+    public var denyWords: Bool
     public var reason: String?
     /**
      * The subagent whose call asks, by its task.
@@ -5724,7 +5847,13 @@ public struct ApprovalCard {
          */plan: String?, 
         /**
          * Some of the call is not on the card: what it says of that, and what its Allow asks first.
-         */partial: PartialWords?, reason: String?, 
+         */partial: PartialWords?, 
+        /**
+         * Always allow, when the dialog offers it and can be answered here.
+         */always: AlwaysWords?, 
+        /**
+         * Whether Deny (or a plan's Reject) takes the owner's words as its press's `value`.
+         */denyWords: Bool, reason: String?, 
         /**
          * The subagent whose call asks, by its task.
          */agent: String?, 
@@ -5751,6 +5880,8 @@ public struct ApprovalCard {
         self.argsFolded = argsFolded
         self.plan = plan
         self.partial = partial
+        self.always = always
+        self.denyWords = denyWords
         self.reason = reason
         self.agent = agent
         self.`open` = `open`
@@ -5802,6 +5933,12 @@ extension ApprovalCard: Equatable, Hashable {
         if lhs.partial != rhs.partial {
             return false
         }
+        if lhs.always != rhs.always {
+            return false
+        }
+        if lhs.denyWords != rhs.denyWords {
+            return false
+        }
         if lhs.reason != rhs.reason {
             return false
         }
@@ -5833,6 +5970,8 @@ extension ApprovalCard: Equatable, Hashable {
         hasher.combine(argsFolded)
         hasher.combine(plan)
         hasher.combine(partial)
+        hasher.combine(always)
+        hasher.combine(denyWords)
         hasher.combine(reason)
         hasher.combine(agent)
         hasher.combine(`open`)
@@ -5862,6 +6001,8 @@ public struct FfiConverterTypeApprovalCard: FfiConverterRustBuffer {
                 argsFolded: FfiConverterOptionString.read(from: &buf), 
                 plan: FfiConverterOptionString.read(from: &buf), 
                 partial: FfiConverterOptionTypePartialWords.read(from: &buf), 
+                always: FfiConverterOptionTypeAlwaysWords.read(from: &buf), 
+                denyWords: FfiConverterBool.read(from: &buf), 
                 reason: FfiConverterOptionString.read(from: &buf), 
                 agent: FfiConverterOptionString.read(from: &buf), 
                 open: FfiConverterBool.read(from: &buf), 
@@ -5883,6 +6024,8 @@ public struct FfiConverterTypeApprovalCard: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.argsFolded, into: &buf)
         FfiConverterOptionString.write(value.plan, into: &buf)
         FfiConverterOptionTypePartialWords.write(value.partial, into: &buf)
+        FfiConverterOptionTypeAlwaysWords.write(value.always, into: &buf)
+        FfiConverterBool.write(value.denyWords, into: &buf)
         FfiConverterOptionString.write(value.reason, into: &buf)
         FfiConverterOptionString.write(value.agent, into: &buf)
         FfiConverterBool.write(value.`open`, into: &buf)
@@ -12102,6 +12245,8 @@ public struct KitMessage {
     public var question: String?
     public var answered: String?
     public var approval: String?
+    public var always: String?
+    public var denyWords: Bool
     public var secret: String?
     public var links: [String]?
     public var same: [String]?
@@ -12127,7 +12272,7 @@ public struct KitMessage {
          */quiet: Bool, 
         /**
          * A manager's unflagged reply to a team update while its updates are quiet.
-         */routine: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, secret: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
+         */routine: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, always: String?, denyWords: Bool, secret: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
         self.id = id
         self.topic = topic
         self.from = from
@@ -12161,6 +12306,8 @@ public struct KitMessage {
         self.question = question
         self.answered = answered
         self.approval = approval
+        self.always = always
+        self.denyWords = denyWords
         self.secret = secret
         self.links = links
         self.same = same
@@ -12286,6 +12433,12 @@ extension KitMessage: Equatable, Hashable {
         if lhs.approval != rhs.approval {
             return false
         }
+        if lhs.always != rhs.always {
+            return false
+        }
+        if lhs.denyWords != rhs.denyWords {
+            return false
+        }
         if lhs.secret != rhs.secret {
             return false
         }
@@ -12371,6 +12524,8 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(question)
         hasher.combine(answered)
         hasher.combine(approval)
+        hasher.combine(always)
+        hasher.combine(denyWords)
         hasher.combine(secret)
         hasher.combine(links)
         hasher.combine(same)
@@ -12432,6 +12587,8 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 question: FfiConverterOptionString.read(from: &buf), 
                 answered: FfiConverterOptionString.read(from: &buf), 
                 approval: FfiConverterOptionString.read(from: &buf), 
+                always: FfiConverterOptionString.read(from: &buf), 
+                denyWords: FfiConverterBool.read(from: &buf), 
                 secret: FfiConverterOptionString.read(from: &buf), 
                 links: FfiConverterOptionSequenceString.read(from: &buf), 
                 same: FfiConverterOptionSequenceString.read(from: &buf), 
@@ -12485,6 +12642,8 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.question, into: &buf)
         FfiConverterOptionString.write(value.answered, into: &buf)
         FfiConverterOptionString.write(value.approval, into: &buf)
+        FfiConverterOptionString.write(value.always, into: &buf)
+        FfiConverterBool.write(value.denyWords, into: &buf)
         FfiConverterOptionString.write(value.secret, into: &buf)
         FfiConverterOptionSequenceString.write(value.links, into: &buf)
         FfiConverterOptionSequenceString.write(value.same, into: &buf)
@@ -26967,6 +27126,30 @@ fileprivate struct FfiConverterOptionTypeAgentToast: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeAlwaysWords: FfiConverterRustBuffer {
+    typealias SwiftType = AlwaysWords?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeAlwaysWords.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeAlwaysWords.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeApprovalCard: FfiConverterRustBuffer {
     typealias SwiftType = ApprovalCard?
 
@@ -30731,10 +30914,12 @@ public func answerableNote(answerable: String) -> String?  {
 /**
  * A permission dialog's card, from its wire JSON; none when it is not one.
  */
-public func approvalCard(approval: String) -> ApprovalCard?  {
+public func approvalCard(approval: String, always: String?, denyWords: Bool) -> ApprovalCard?  {
     return try!  FfiConverterOptionTypeApprovalCard.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_approval_card(
-        FfiConverterString.lower(approval),$0
+        FfiConverterString.lower(approval),
+        FfiConverterOptionString.lower(always),
+        FfiConverterBool.lower(denyWords),$0
     )
 })
 }
@@ -33697,7 +33882,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_answerable_note() != 24306) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_approval_card() != 59587) {
+    if (uniffi_vendetta_kit_checksum_func_approval_card() != 44937) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_blob_aspect_ratio() != 2880) {

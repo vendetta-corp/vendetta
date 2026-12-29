@@ -233,7 +233,9 @@ In the message box:
 In a chat, a number answers the card on screen, a question's option or an approval's
 button; a card out of sight is shown first, and one that just came takes no number for a
 moment. An approval its card or the screen cuts opens in full, and Enter allows it at its
-end. **Other / custom** puts your answer in the box under the question. Attachments show
+end. When an approval offers **Always allow**, **Alt+a** shows the rules it will save whole
+before Enter confirms; when **Deny** or a plan's **Reject** takes words, pressing its number
+asks for them first (optional). **Other / custom** puts your answer in the box under the question. Attachments show
 as chips above the box (↑ picks one, Del removes it): photos up to 8 MiB, other files up
 to 256 MiB. In Kitty, and tmux inside Kitty with passthrough on, photos show inline. A
 draft stays with its chat across restarts. The box's top line ends with the agent's model,
@@ -481,6 +483,7 @@ so is 1–9.
 | `markAllRead`, `markRead` | Mark every chat / this chat as read | R, Alt+r |
 | `nextChat`, `previousChat` | The next / previous chat | Alt+Down and J, Alt+Up and K |
 | `moveUp`, `moveDown` | Move the chat up / down among its siblings: same manager, same group (pinned, declared, live, exited) | Shift+Up and Alt+k, Shift+Down and Alt+j |
+| `alwaysAllow` | Always allow the approval on screen, after reading the rules it saves | Alt+a |
 | `nextWaiting`, `previousWaiting` | The next / previous chat needing you | Alt+Shift+Down and Tab, Alt+Shift+Up and Shift+Tab |
 | `focusComposer` | The message box | Enter |
 | `sendDraft` | Send the draft from outside the box | Shift+Enter, Ctrl+s |

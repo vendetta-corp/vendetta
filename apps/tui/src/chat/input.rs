@@ -3,12 +3,27 @@ use super::{
     ChatAction, ChatView, Dialog, Focus, Outcome, Start, chat_actions, list, nav, now_ms, planning,
     queue, snooze, transcript, usage,
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use vendetta_kit::models::AgentState;
 use vendetta_kit::waiting;
 
 impl ChatView {
     pub(crate) fn paste(&mut self, text: &str) {
+        if let Some(dialog) = self.dialog.as_mut() {
+            match dialog {
+                Dialog::DenyWords { words, .. } => {
+                    words.push_str(&crate::dialog::one_line(text));
+                }
+                Dialog::Rename { name, .. } => {
+                    name.push_str(&crate::dialog::one_line(text));
+                }
+                Dialog::Picture { input, .. } => {
+                    input.push_str(&crate::dialog::one_line(text));
+                }
+                _ => {}
+            }
+            return;
+        }
         match self.focus {
             Focus::Search if self.model.log.shown => {
                 self.search_saved(|query| query.push_str(&crate::dialog::one_line(text)));
@@ -286,10 +301,9 @@ impl ChatView {
                 vendetta_kit::rows::is_resolved_question(&message)
                     || transcript::is_team_update(&message)
                     || message.answered.is_some()
-                    || message
-                        .approval
-                        .as_ref()
-                        .is_some_and(|a| !pending || vendetta_kit::approval::card(a).folds())
+                    || message.approval.as_ref().is_some_and(|a| {
+                        !pending || vendetta_kit::approval::card(a, None, false).folds()
+                    })
             });
         if !foldable {
             return false;
@@ -305,6 +319,11 @@ impl ChatView {
     pub(super) fn act(&mut self, action: ChatAction) -> Outcome {
         let open = self.model.open.clone();
         match action {
+            ChatAction::AlwaysAllow => {
+                if self.focus == Focus::Chat {
+                    self.pick_always();
+                }
+            }
             ChatAction::SearchChats => self.focus = Focus::Search,
             ChatAction::AllChats => self.show_saved(),
             ChatAction::NewAgent => return self.new_agent(),
@@ -769,6 +788,31 @@ impl ChatView {
             return;
         }
         match dialog {
+            Dialog::DenyWords {
+                topic,
+                message,
+                data,
+                words,
+                ..
+            } => match key.code {
+                KeyCode::Enter => {
+                    let (topic, message, data, words) =
+                        (topic.clone(), message.clone(), data.clone(), words.clone());
+                    self.dialog = None;
+                    if self.card_still_offers(topic.as_deref(), &message, &data, None) {
+                        self.model
+                            .press_with(topic.as_deref(), &message, &data, Some(&words));
+                    }
+                }
+                KeyCode::Backspace => {
+                    words.pop();
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    words.clear()
+                }
+                KeyCode::Char(c) if crate::keys::plain(&key) => words.push(c),
+                _ => {}
+            },
             Dialog::Rename { topic, name } => match key.code {
                 KeyCode::Enter => {
                     let (topic, name) = (topic.clone(), name.clone());
@@ -847,16 +891,22 @@ impl ChatView {
                 self.dialog = None;
                 self.model.stop(&topic);
             }
-            // Only once its end was on screen.
-            Dialog::Press { reading, .. }
-                if (confirm || key.code == KeyCode::Char('y')) && reading.read() =>
+            // Only once its end was on screen, the answer guard has elapsed, and not from key repeat.
+            Dialog::Press {
+                reading, opened, ..
+            } if (confirm || key.code == KeyCode::Char('y'))
+                && key.kind != KeyEventKind::Repeat
+                && opened.elapsed() >= self.answer_guard
+                && reading.read() =>
             {
                 if let Some(Dialog::Press {
                     topic,
                     message,
                     data,
+                    says,
                     ..
                 }) = self.dialog.take()
+                    && self.card_still_offers(topic.as_deref(), &message, &data, says.as_deref())
                 {
                     self.model.press(topic.as_deref(), &message, &data);
                 }
@@ -886,6 +936,9 @@ impl ChatView {
 
     /// Keys from the preview: the open chat's, never the list's.
     pub(crate) fn panel_key(&mut self, key: KeyEvent) -> Outcome {
+        if self.overlay_open() {
+            return self.key(key);
+        }
         if matches!(self.focus, Focus::List | Focus::Search) {
             self.focus = Focus::Chat;
         }

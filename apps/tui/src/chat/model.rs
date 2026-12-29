@@ -1119,12 +1119,31 @@ impl Model {
 
     /// A button on a message: a card's choice, Send now (`n:now`), or Cancel (`n:cancel`).
     pub(crate) fn press(&mut self, topic: Option<&str>, message: &str, data: &str) {
+        self.press_with(topic, message, data, None);
+    }
+
+    /// A button on a message, optionally carrying the owner's words as `value`.
+    pub(crate) fn press_with(
+        &mut self,
+        topic: Option<&str>,
+        message: &str,
+        data: &str,
+        value: Option<&str>,
+    ) {
         if !self.online() {
             self.toast = Some(("Offline. Nothing was sent.".into(), true));
             return;
         }
         let request = self.next_id("press");
-        self.outbox.push(json!({"type": "press", "topic": topic, "message": message, "data": data, "request": request}));
+        let value = value
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| v.chars().take(4_000).collect::<String>());
+        let mut frame = json!({"type": "press", "topic": topic, "message": message, "data": data, "request": request});
+        if let Some(value) = value {
+            frame["value"] = json!(value);
+        }
+        self.outbox.push(frame);
     }
 
     pub(crate) fn rename(&mut self, topic: &str, name: &str) {

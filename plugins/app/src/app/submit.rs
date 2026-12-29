@@ -873,12 +873,13 @@ impl Hub {
         let asks = target.secret.as_ref().is_some_and(|secret| {
             secret.ask.is_some() && secret.choices.iter().any(|choice| choice.data == data)
         });
-        // Why a plan is rejected: optional, and with nothing else.
-        let rejects = data.ends_with(":reject")
+        // Why a plan is rejected or an approval is denied: optional, and with nothing else.
+        let rejects = (data.ends_with(":reject")
             && target
                 .approval
                 .as_ref()
-                .is_some_and(|approval| approval.plan);
+                .is_some_and(|approval| approval.plan))
+            || (target.deny_words && data.ends_with(":deny"));
         let value = match value {
             Some(words) if rejects => {
                 ensure!(

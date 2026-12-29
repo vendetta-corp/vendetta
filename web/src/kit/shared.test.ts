@@ -62,9 +62,9 @@ describe("the shared kit's cases", () => {
   });
 
   it("folds approval cards' commands and edits", () => {
-    const { cards } = fixture("approvals") as { cards: { approval: Wire.Approval; card: unknown }[] };
+    const { cards } = fixture("approvals") as { cards: { approval: Wire.Approval; always?: Wire.AlwaysAllow; deny_words?: boolean; card: unknown }[] };
     expect(cards.length).toBeGreaterThan(0);
-    for (const { approval, card } of cards) expect(cardOf(approval), approval.tool).toEqual(card);
+    for (const { approval, always, deny_words, card } of cards) expect(cardOf(approval, always, deny_words ?? false), approval.tool).toEqual(card);
   });
 
   it("splits Markdown into blocks", () => {

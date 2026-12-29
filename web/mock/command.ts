@@ -108,6 +108,15 @@ const CALLS: Record<string, J> = {
   },
   /** More than its harness can say. */
   partial: { tool: "Bash", title: "Import the customer list", code: numbered(8, (n) => `psql shop -c "insert into customers values (${n})" &&`), partial: true, reason: "Writing to the database needs approval." },
+  /** Headless Claude: Always allow with its rules, and Deny taking the owner's words. */
+  always: { tool: "Bash", title: "Run the test suite", code: "cargo test", reason: "Running shell commands needs approval." },
+  /** Both partial and Always allow. */
+  partial_always: { tool: "Bash", title: "Import the customer list", code: numbered(8, (n) => `psql shop -c "insert into customers values (${n})" &&`), partial: true, reason: "Writing to the database needs approval." },
+};
+
+const ALWAYS_SAYS: Record<string, string> = {
+  always: "Bash(cargo test) in this project, saved in .claude/settings.local.json",
+  partial_always: "Bash(psql shop *) in this project, saved in .claude/settings.local.json",
 };
 
 /** `/command-approval?topic=&call=`: the agent opens a permission dialog now, with Allow once and Deny bound to it where they answer it. */
@@ -116,6 +125,7 @@ export function commandApproval(topic: string, call = "deploy"): string {
   if (!CALLS[call]) return "no such call";
   setState(topic, "approval");
   const id = `${topic}dialog${Date.now()}`;
+  const alwaysSays = ALWAYS_SAYS[call];
   emit({
     type: "message",
     message: add({
@@ -125,6 +135,7 @@ export function commandApproval(topic: string, call = "deploy"): string {
       text: CALLS[call].plan ? "Approval needed\n\nIts plan is ready." : `Approval needed\n\n${CALLS[call].tool}: ${CALLS[call].code ?? CALLS[call].path ?? ""}\n${CALLS[call].title ?? ""}`,
       format: "plain",
       approval: CALLS[call],
+      ...(alwaysSays ? { always: { says: alwaysSays, data: `a:${id}:always` }, deny_words: true } : {}),
       buttons: CALLS[call].terminal ? [] : CALLS[call].plan
         ? [[{ text: "Approve", data: `a:${id}:approve` }, { text: "Reject", data: `a:${id}:reject`, role: "cancel" }]]
         : [[{ text: "Allow once", data: `a:${id}:allow` }, { text: "Deny", data: `a:${id}:deny`, role: "cancel" }]],

@@ -98,7 +98,21 @@ enum Dialog {
         topic: Option<String>,
         message: String,
         data: String,
+        /// The exact Always allow rule text shown when opened; None for a plain Allow.
+        says: Option<String>,
+        opened: std::time::Instant,
         reading: Box<Reading>,
+        always: bool,
+    },
+    /// Optional words sent with a plan's Reject or an approval's Deny.
+    DenyWords {
+        topic: Option<String>,
+        message: String,
+        data: String,
+        title: String,
+        prompt: String,
+        action: String,
+        words: String,
     },
     /// A chat menu action that asks first: its words, then the request.
     Confirm {

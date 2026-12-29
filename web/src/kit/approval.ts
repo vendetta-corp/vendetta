@@ -8,6 +8,13 @@ export interface DiffLine {
   text: string;
 }
 
+export interface AlwaysWords {
+  label: string;
+  says: string;
+  data: string;
+  confirm: string;
+}
+
 export interface ApprovalCard {
   kind: ToolKind;
   tool: string;
@@ -26,6 +33,10 @@ export interface ApprovalCard {
   args_folded: string | null;
   /** Some of the call is not on the card: what it says of that, and what its Allow asks first. */
   partial: { note: string; confirm: string } | null;
+  /** Always allow, when the dialog offers it and can be answered here. */
+  always: AlwaysWords | null;
+  /** Whether Deny (or a plan's Reject) takes the owner's words as its press's `value`. */
+  deny_words: boolean;
   /** The plan it asks to approve, whole, in Markdown; its card shows this and no call. */
   plan: string | null;
   reason: string | null;
@@ -39,16 +50,17 @@ export interface ApprovalCard {
   note: string | null;
 }
 
-const cards = new WeakMap<Wire.Approval, ApprovalCard | undefined>();
+const cards = new WeakMap<Wire.Approval, { always: Wire.AlwaysAllow | undefined; denyWords: boolean; card: ApprovalCard | undefined }>();
 
 /** The card of a message's permission dialog; undefined for any other message. */
-export function cardOf(approval: Wire.Approval | undefined): ApprovalCard | undefined {
+export function cardOf(approval: Wire.Approval | undefined, always?: Wire.AlwaysAllow, denyWords = false): ApprovalCard | undefined {
   if (!approval) return undefined;
-  if (!cards.has(approval)) {
-    const json = approvalCard(JSON.stringify(approval));
-    cards.set(approval, json ? (JSON.parse(json) as ApprovalCard) : undefined);
-  }
-  return cards.get(approval);
+  const cached = cards.get(approval);
+  if (cached && cached.always === always && cached.denyWords === denyWords) return cached.card;
+  const json = approvalCard(JSON.stringify(approval), always ? JSON.stringify(always) : undefined, denyWords);
+  const card = json ? (JSON.parse(json) as ApprovalCard) : undefined;
+  cards.set(approval, { always, denyWords, card });
+  return card;
 }
 
 /** How a question or approval can still be answered, or why not; undefined while it can be answered now. */

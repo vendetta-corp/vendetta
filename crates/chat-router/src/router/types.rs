@@ -361,6 +361,9 @@ pub(super) struct ApprovalMenu {
     /// Shown without buttons: only the agent's terminal answers it.
     #[serde(default)]
     pub(super) terminal: bool,
+    /// Always allow was offered on this card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) always: bool,
 }
 
 /// A dialog the agent waits on in its terminal that the chat was told of.
