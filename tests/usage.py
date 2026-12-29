@@ -106,10 +106,10 @@ def page(control):
 
 class StandIn:
     """A worker for the plugin alone, to see what it asks and when: `looking` is whether a
-    client has the page open, and `answer` what the other computers say, after `hang` seconds."""
+    client has the page open, and `answer` what the other computers say, once `free` is set."""
 
-    def __init__(self, root: Path, answer: dict, hang: float = 0):
-        self.answer, self.hang = answer, hang
+    def __init__(self, root: Path, answer: dict):
+        self.answer, self.free = answer, threading.Event()
         self.looking, self.used, self.seq = False, 0, 0
         self.asked, self.sets, self.events = [], [], []
         root.mkdir(mode=0o700)
@@ -151,9 +151,14 @@ class StandIn:
             return {'read_ms': 100} if self.looking else {'read_ms': 60_000}
         if method == 'harness_limits':
             self.asked.append(time.monotonic())
-            time.sleep(self.hang)
+            self.free.wait(20)
             return self.answer
         return {}
+
+    def backstops(self, count):
+        """Waits for so many more: each sets the page, as its figures changed."""
+        until = len(self.sets) + 2 * count
+        wait(lambda: len(self.sets) >= until, lambda: 'the plugin sets no more pages', timeout=30)
 
     def open(self, name):
         """A client reads the page whole: how long until the plugin set it, as the worker waits for."""
@@ -170,35 +175,39 @@ def others_are_asked_only_while_someone_looks(root: Path):
     later = int(time.time() * 1000) + 3_600_000
     there = [{'name': '5-hour', 'scope': 'Gemini Models', 'used_percent': 77.0, 'window_minutes': 300,
               'resets_at_ms': later, 'as_of_ms': later - 3_600_000}]
-    worker = StandIn(root / 'a', {'name': 'desk', 'workers': [{'id': 'b', 'name': 'attic', 'limits': there}]}, hang=4)
+    worker = StandIn(root / 'a', {'name': 'desk', 'workers': [{'id': 'b', 'name': 'attic', 'limits': there}]})
     silent = StandIn(root / 'b', {'name': 'desk', 'workers': [{'id': 'b', 'name': 'attic', 'limits': []}]})
+    silent.free.set()
     try:
         for each in (worker, silent):
             wait(lambda: len(each.sets) > 3, lambda: 'the plugin set no pages', timeout=20)
         # One that never reads anything is asked again three times, not for ever.
         assert silent.open('usage') < 2
-        time.sleep(4)
+        worker.backstops(3)
         assert not worker.asked, 'nobody looks, and others were asked'
         assert worker.open('usage-own') < 2
-        time.sleep(1)
+        worker.backstops(1)
         assert not worker.asked, "this computer's own app had others asked"
 
         # Opened: what is known at once, this computer's figures while the other hangs, then the other's.
         worker.looking = True
         assert worker.open('usage') < 2
-        asked = wait(lambda: worker.asked and worker.asked[0], lambda: 'opening asked nobody', timeout=5)
-        shown = wait(lambda: next((at for at, page, nodes in worker.sets if page == 'usage' and '77%' in nodes), None),
-                     lambda: "the other's limits never came", timeout=10)
-        between = [at for at, page, _ in worker.sets if page == 'usage' and asked + 1 < at < shown - 0.5]
-        assert between, 'a computer that hangs held back this one'
+        wait(lambda: worker.asked, lambda: 'opening asked nobody', timeout=5)
+        worker.backstops(2)
+        assert not any('77%' in nodes for _, _, nodes in worker.sets)
+        worker.free.set()
+        wait(lambda: any('77%' in nodes for _, page, nodes in worker.sets if page == 'usage'),
+             lambda: "the other's limits never came", timeout=10)
         assert not any('77%' in nodes for _, page, nodes in worker.sets if page == 'usage-own')
         wait(lambda: len(worker.asked) >= 3, lambda: 'an open page asked no more', timeout=15)
 
         worker.looking = False
-        time.sleep(6)  # What was asked before the backstop that finds nobody.
+        worker.backstops(3)  # The first finds nobody; what was asked before it ends.
         asked = len(worker.asked)
-        time.sleep(5)
+        worker.backstops(3)
         assert len(worker.asked) == asked, 'others are still asked once nobody looks'
+        wait(lambda: len(silent.asked) >= 4, lambda: 'it was not asked again', timeout=15)
+        silent.backstops(3)
         assert len(silent.asked) == 4, silent.asked
     finally:
         for each in (worker, silent):
