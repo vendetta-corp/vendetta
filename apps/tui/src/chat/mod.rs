@@ -571,6 +571,9 @@ impl ChatView {
 
     fn absorb(&mut self, incoming: session::Incoming, changed: &mut Changed) {
         let applied = self.model.apply(incoming);
+        for (topic, text) in std::mem::take(&mut self.model.returned) {
+            self.give_back(&topic, text);
+        }
         // Only what the chat on screen shows is built again.
         if if self.model.log.shown {
             applied.log_open

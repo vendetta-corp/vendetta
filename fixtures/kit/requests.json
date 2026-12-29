@@ -88,6 +88,11 @@
  ],
  "resent": [
   [
+   "queue",
+   "add",
+   true
+  ],
+  [
    "agents",
    "stop",
    true

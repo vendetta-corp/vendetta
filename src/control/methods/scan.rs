@@ -376,12 +376,20 @@ impl Control {
                     vendetta_protocol_rt::process::executable(pid).unwrap_or_default()
                 })
         };
+        // Without a terminal, its launch is saved by its own process.
+        let root = match agent.headless {
+            true => Some(agent.pid),
+            false => pane.map(|pane| pane.pid),
+        };
         Identity {
             boot: vendetta_ui_common::process::boot_id().to_owned(),
-            server: pane.map(|pane| pane.server.clone()).unwrap_or_default(),
+            server: match agent.headless {
+                true => vendetta_agents::terminals::headless::server(),
+                false => pane.map(|pane| pane.server.clone()).unwrap_or_default(),
+            },
             pane: pane.map(|pane| pane.id.clone()).unwrap_or_default(),
-            pane_pid: pane.map_or(0, |pane| pane.pid),
-            pane_start: pane.map(|pane| start_of(pane.pid)).unwrap_or_default(),
+            pane_pid: root.unwrap_or_default(),
+            pane_start: root.map(start_of).unwrap_or_default(),
             pid: agent.pid,
             start: start_of(agent.pid),
             provider: agent.provider.clone(),
@@ -490,6 +498,7 @@ impl Control {
             permission_mode: agent.permission_mode.clone(),
             choice_ms: agent.choice_ms,
             compacting_ms: agent.compacting_ms,
+            headless: agent.headless,
             saves_messages: !agent.session_id.is_empty()
                 && vendetta_agents::agents::message_log::inbox::saves(agent.provider.as_str()),
             saves_voice: !agent.session_id.is_empty()

@@ -205,7 +205,6 @@ impl App {
             state.subagents.remove(&topic);
         }
         state.emit_topic(&meta);
-        state.observe_state(&topic, current);
         if current == TopicState::Approval && previous_state != Some(TopicState::Approval) {
             let notice = wire::Message::new(
                 String::new(),

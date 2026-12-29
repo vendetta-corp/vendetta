@@ -62,6 +62,8 @@ fn kept(log: &str, n: u64, at_ms: i64, said: &str) -> KeptChat {
         at_ms,
         created_ms: 1,
         said: Some((at_ms, said.into())),
+        queue: Vec::new(),
+        queue_only: false,
     }
 }
 
@@ -470,4 +472,59 @@ fn a_chat_of_another_computer_names_that_one_s_log() {
     assert_eq!(desk.log(0).as_deref(), Some("theirs"));
     desk.hub.lock().logs_listed(WORKER, Vec::new(), true);
     assert_eq!(desk.log(0), None);
+}
+
+/// The queue is what the log says of it, told once per change; a log that has that alone draws no
+/// chat.
+#[test]
+fn a_queue_is_shown_as_the_log_has_it() {
+    use vendetta_protocol::rpc::chat_log::QueuedRow;
+    let desk = Desk::new();
+    let one = desk.chats[0].clone();
+    let row = |prompt: &str, state: &str, paused| QueuedRow {
+        prompt: prompt.into(),
+        text: format!("words of {prompt}"),
+        state: state.into(),
+        paused,
+    };
+    let list = |queue: Vec<QueuedRow>| {
+        let chat = KeptChat {
+            queue,
+            queue_only: true,
+            ..kept("log-1", 3, 10, "")
+        };
+        let from = desk.hub.lock().seq;
+        desk.list("one", chat);
+        let state = desk.hub.lock();
+        let told = state.events.iter().filter(|(seq, _)| *seq > from);
+        told.filter(|(_, event)| {
+            let event: Value = serde_json::from_str(&event.text()).unwrap();
+            event["type"] == "queue"
+        })
+        .count()
+    };
+    let rows = || {
+        vec![
+            row("sent", "given", false),
+            row("lost", "may_have_arrived", false),
+            row("next", "waiting", true),
+        ]
+    };
+    assert_eq!(list(rows()), 1);
+    assert_eq!(list(rows()), 0, "nothing changed");
+    let queue = serde_json::to_value(desk.hub.lock().queue(&one)).unwrap();
+    let expected = json!({"topic": one, "sending": "sent", "paused": true, "items": [
+        {"id": "lost", "text": "words of lost", "unconfirmed": true},
+        {"id": "next", "text": "words of next"},
+    ]});
+    assert_eq!(queue, expected);
+    assert!(desk.hub.lock().topic_log(&one).is_none());
+    let chat = Destination {
+        channel: CHANNEL.into(),
+        thread: Some(one),
+        group: None,
+    };
+    assert!(desk.hub.lock().owner_not_done(&chat));
+    assert_eq!(list(Vec::new()), 1);
+    assert!(!desk.hub.lock().owner_not_done(&chat));
 }

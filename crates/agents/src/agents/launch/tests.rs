@@ -30,6 +30,7 @@ fn a_restore_requires_matching_persisted_metadata() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
         command: vec![
             "env".into(),
             "--".into(),
@@ -142,6 +143,22 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
 }
 
 #[test]
+fn a_launch_that_started_nothing_leaves_no_claim() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let stub = crate::agents::any_terminal_tests::Stub::new(None);
+    let launched = |command| {
+        let guard = reacquire(dir.path(), "thread");
+        let destination = LaunchDestination::New { name: "project" };
+        place(&stub, "/", destination, &[command], Some(&guard)).unwrap_err()
+    };
+    let refused = launched("refused");
+    assert_eq!(refused.to_string(), "Taken. Nothing was started.");
+    // Free for the next try, which is not answered: that one stays fenced.
+    launched("lost");
+    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+}
+
+#[test]
 fn rejected_launch_does_not_consume_resume() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();
@@ -191,6 +208,7 @@ fn saved_profile_cannot_be_missing_or_substituted() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
         command: vec![
             "env".into(),
             "--".into(),
@@ -232,6 +250,7 @@ fn a_resume_launch_names_its_conversation_for_that_process_alone() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
         command: vec!["/bin/claude".into()],
     };
     let path = dir.path().join(process_launch_name("server", 7, "70"));
@@ -262,6 +281,7 @@ fn a_launch_remembers_the_conversation_or_schedule_that_launched_it() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
         command: vec!["/bin/claude".into()],
     };
     save_launch_value(&path, &saved).unwrap();
@@ -299,6 +319,7 @@ fn saved_launch_rejects_corruption_symlinks_and_conversation_changes() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
         command: vec![std::env::current_exe().unwrap().to_str().unwrap().into()],
     };
     save_launch_value(&path, &saved).unwrap();
@@ -358,6 +379,7 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
         permission_mode: None,
         choice_ms: None,
         compacting_ms: None,
+        headless: false,
     });
     let processes = [
         (100, (1, "fish".into())),
@@ -612,6 +634,7 @@ fn a_resume_takes_the_configured_flags_and_variables_as_they_are_now() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        headless: false,
     };
     let policy = crate::agents::harnesses::LaunchPolicy {
         arguments: strings(&["--skip", "--verbose"]),

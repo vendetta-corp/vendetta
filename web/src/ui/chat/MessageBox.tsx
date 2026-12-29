@@ -48,7 +48,7 @@ function useWaiting(topic: string, running: boolean) {
     setBusy(card.id);
     // One that waits in this browser goes at once; another waiting prompt's card stays pressed until the agent answers; a queue item's returns when the worker has.
     if (card.waits === "queue") {
-      await store.queue("remove", topic, { id: card.id });
+      await store.queue(action === "again" ? "again" : "remove", topic, { id: card.id });
       setBusy(undefined);
     } else {
       const message = messages?.find((m) => m.id === card.id);
@@ -66,7 +66,7 @@ function QueuedMessages({ cards, busy, act, away, headed = false }: Pick<Waiting
     <ul className="queued" aria-label="Queued messages">
       {cards.map((card) => (
         <li key={card.id} className="queued__card">
-          {(card.sending || card.reason || !headed) && <span className="queued__label">{card.sending ? "Sending" : (card.reason ?? "Queued")}</span>}
+          {(card.reason || !headed) && <span className="queued__label">{card.reason ?? "Queued"}</span>}
           <span className="queued__text">{card.text}</span>
           {card.actions.length > 0 && (!away || card.waits === "device") && (
             <span className="queued__actions">
@@ -78,6 +78,11 @@ function QueuedMessages({ cards, busy, act, away, headed = false }: Pick<Waiting
               {card.actions.includes("edit") && (
                 <button type="button" onClick={() => void act(card, "edit")}>
                   Edit
+                </button>
+              )}
+              {card.actions.includes("again") && (
+                <button type="button" title="Nobody knows whether it arrived: this queues it once more" disabled={busy === card.id} onClick={() => void act(card, "again")}>
+                  Send again
                 </button>
               )}
               {card.actions.includes("remove") && (
@@ -106,7 +111,7 @@ function Group({ title, action, children }: { title: string; action?: ReactNode;
 }
 
 /** What the strip opens: the plan, the messages waiting, the subagents. */
-function Details({ topic, info, away, progress, waiting, lost }: { topic: string; info: Topic; away: boolean; progress?: Progress; waiting: Waiting; lost: number }) {
+function Details({ topic, info, away, progress, waiting }: { topic: string; info: Topic; away: boolean; progress?: Progress; waiting: Waiting }) {
   const { cards, paused } = waiting;
   return (
     <div className="details">
@@ -115,21 +120,21 @@ function Details({ topic, info, away, progress, waiting, lost }: { topic: string
           <ProgressList progress={progress} topic={topic} replyable={() => true} />
         </Group>
       )}
-      {(cards.length > 0 || paused || lost > 0) && (
+      {(cards.length > 0 || paused) && (
         <Group
           title="Queued"
           action={
             !away &&
-            (cards.some((c) => c.waits === "queue") || lost > 0) && (
+            cards.some((c) => c.waits === "queue") && (
               <button type="button" className="details__action" onClick={() => waiting.setOrdering(true)}>
-                {lost > 0 && !cards.length ? "Restore…" : "Reorder or clear…"}
+                Reorder or clear…
               </button>
             )
           }
         >
           {paused && (
             <p className="details__paused">
-              A queued message was refused, so the queue stopped.
+              The queue is paused.
               {!away && (
                 <Button size="sm" onClick={() => void store.queue("resume", topic)}>
                   Resume
@@ -157,20 +162,18 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
   const said = info.start ? null : at;
   const progress = useApp((s) => s.state.progress[topic]);
   const queue = useApp((s) => s.state.queues[topic]);
-  const lost = useApp((s) => s.state.droppedQueues[topic]?.length ?? 0);
   const waiting = useWaiting(topic, running);
   const [open, setOpen] = useState<boolean>(() => readLocal("progressExpanded", false));
   // The plan as one line, as the kit counts it.
   const plan = useMemo(() => (progress ? chat.planBar(store.state, topic) : undefined), [topic, progress]);
   const { cards, paused } = waiting;
   const helpers = info.subagents?.length ?? 0;
-  const held = paused || lost > 0;
   // One message waiting shows as itself, beneath the strip.
-  const queued = held || (!running && queue && !cards.length) ? chat.queueSummary(queue?.items.length ?? 0, queue?.paused, lost) : cards.length > 1 ? chat.queueSummary(cards.length) : undefined;
+  const queued = paused || (!running && queue && !cards.length) ? chat.queueSummary(queue?.items.length ?? 0, queue?.paused) : cards.length > 1 ? chat.queueSummary(cards.length) : undefined;
   // One thing in words, the first that holds; the rest as figures at its right.
   const says: { kind: "state" | "queue" | "plan" | "helpers"; icon: ReactNode; text: string } | undefined = said
     ? { kind: "state", icon: <StateGlyph state={said.state} size={14} />, text: said.text }
-    : held
+    : paused
       ? { kind: "queue", icon: <Pause size={14} />, text: queued! }
       : plan
         ? { kind: "plan", icon: <ListChecks size={14} />, text: plan.says }
@@ -179,13 +182,13 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
           : queued
             ? { kind: "queue", icon: <ListOrdered size={14} />, text: queued }
             : undefined;
-  const opens = !!progress || cards.length > 0 || held || helpers > 0;
+  const opens = !!progress || cards.length > 0 || paused || helpers > 0;
   const shown = open && opens;
   const newest = cards.at(-1);
   if (!says && !newest) return null;
   const beside = [
     helpers > 0 && says?.kind !== "helpers" && { text: count(helpers, "subagent") },
-    queued && says?.kind !== "queue" && { text: queued, className: held ? "tone-ask" : undefined },
+    queued && says?.kind !== "queue" && { text: queued, className: paused ? "tone-ask" : undefined },
     plan?.blocked && { text: `${progress?.summary.blocked ?? 1} blocked`, className: "strip__blocked" },
   ].filter((fact) => !!fact);
   const done = plan && `${plan.done} of ${plan.total} done`;
@@ -219,12 +222,12 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
   const label = says && [`${shown ? "Hide" : "Show"} ${progress ? "Progress" : "details"}: ${says.text}`, since, ...beside.map(({ text }) => text), done].filter(Boolean).join(", ");
   return (
     <>
-      {shown && <Details topic={topic} info={info} away={away} progress={progress} waiting={waiting} lost={lost} />}
+      {shown && <Details topic={topic} info={info} away={away} progress={progress} waiting={waiting} />}
       {says &&
         (opens ? (
           <button
             type="button"
-            className={cx("strip", says.kind === "queue" && held && "is-held")}
+            className={cx("strip", says.kind === "queue" && paused && "is-held")}
             aria-expanded={shown}
             aria-label={label}
             onClick={() => {

@@ -12,7 +12,7 @@ mod messages;
 mod state;
 mod written;
 
-pub use held::Held;
+pub use held::{Held, STARTING};
 pub use messages::{Asking, last_active, named};
 pub(crate) use state::strip_nulls;
 pub use state::{
@@ -179,6 +179,10 @@ impl Chat {
                     self.update_local(&client_id, |m| (m.due, m.unheard) = (false, 0));
                     return pass;
                 }
+                let starting = frame["reason"] == "starting";
+                if starting && self.hold_for_start(&client_id) {
+                    return pass;
+                }
                 self.update_local(&client_id, |m| {
                     m.stop_waiting();
                     m.fail(if unsure { UNCONFIRMED } else { &message });
@@ -193,12 +197,7 @@ impl Chat {
                         m.went_to.pop();
                     }
                 });
-                let reason = text(frame, "reason").filter(|reason| !reason.is_empty());
-                vec![Effect::SendFailed {
-                    client_id,
-                    message,
-                    reason,
-                }]
+                vec![Effect::SendFailed { client_id, message }]
             }
             "reply_text" => {
                 self.apply_text(frame);

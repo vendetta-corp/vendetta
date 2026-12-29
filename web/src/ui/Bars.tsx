@@ -1,7 +1,7 @@
 // Lines around the chat: connection, find, the queue, and the listening player.
 import { ChevronDown, ChevronUp, GripVertical, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { MessageQueue, QueueItem } from "../kit/chatState";
+import type { MessageQueue } from "../kit/chatState";
 import { queuedEdited, queuedShown } from "../kit/mentions";
 import { clock } from "../kit/time";
 import { placeHere, places } from "../model/servers";
@@ -149,10 +149,9 @@ export function Dots() {
   );
 }
 
-/** The chat's queue: drag to reorder, edit in place, remove, resume, or clear. */
+/** The chat's queue: drag to reorder, edit in place, send again, remove, resume, or clear. */
 export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
   const queue = useApp((s) => s.state.queues[topic]) as MessageQueue | undefined;
-  const dropped = useApp((s) => s.state.droppedQueues[topic]) as QueueItem[] | undefined;
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [dragging, setDragging] = useState<string | null>(null);
@@ -179,7 +178,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
     >
       {queue?.paused && (
         <div className="notice notice--warning">
-          <p>A queued message was refused, so the queue stopped.</p>
+          <p>The queue is paused.</p>
           <Button size="sm" onClick={() => change("resume")} busy={busy("resume")}>
             Resume queue
           </Button>
@@ -193,7 +192,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
           <li
             key={item.id}
             className={cx("queue-item", dragging === item.id && "is-dragging")}
-            draggable={editing !== item.id}
+            draggable={editing !== item.id && !item.unconfirmed}
             onDragStart={(e) => {
               setDragging(item.id);
               e.dataTransfer.effectAllowed = "move";
@@ -229,21 +228,29 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
               </form>
             ) : (
               <>
-                <span className="queue-item__text">{queuedShown(item.text)}</span>
+                <span className="queue-item__text">
+                  {item.unconfirmed && <span className="queued__label">Not confirmed</span>} {queuedShown(item.text)}
+                </span>
                 {busy("edit", item.id) && <Spinner size={13} label="Saving" />}
                 <span className="row-actions">
-                  <Button variant="ghost" size="sm" label="Move up" icon={<ChevronUp size={15} />} disabled={index === 0} onClick={() => change("move", { id: item.id, index: index - 1 })} />
-                  <Button variant="ghost" size="sm" label="Move down" icon={<ChevronDown size={15} />} disabled={index === items.length - 1} onClick={() => change("move", { id: item.id, index: index + 1 })} />
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    label="Edit"
-                    icon={<Pencil size={15} />}
-                    onClick={() => {
-                      setDraft(queuedShown(item.text));
-                      setEditing(item.id);
-                    }}
-                  />
+                  <Button variant="ghost" size="sm" label="Move up" icon={<ChevronUp size={15} />} disabled={item.unconfirmed || index === 0} onClick={() => change("move", { id: item.id, index: index - 1 })} />
+                  <Button variant="ghost" size="sm" label="Move down" icon={<ChevronDown size={15} />} disabled={item.unconfirmed || index === items.length - 1} onClick={() => change("move", { id: item.id, index: index + 1 })} />
+                  {item.unconfirmed ? (
+                    <Button size="sm" onClick={() => change("again", { id: item.id })} busy={busy("again", item.id)}>
+                      Send again
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      label="Edit"
+                      icon={<Pencil size={15} />}
+                      onClick={() => {
+                        setDraft(queuedShown(item.text));
+                        setEditing(item.id);
+                      }}
+                    />
+                  )}
                   <Button variant="ghost" size="sm" label="Remove" icon={<Trash2 size={15} />} onClick={() => change("remove", { id: item.id })} busy={busy("remove", item.id)} />
                 </span>
               </>
@@ -251,24 +258,6 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
           </li>
         ))}
       </ol>
-      {dropped && dropped.length > 0 && (
-        <div className="notice">
-          <p className="section-label">Lost when Vendetta restarted. These were never sent.</p>
-          <ul className="dropped">
-            {dropped.map((item) => (
-              <li key={item.id}>{queuedShown(item.text)}</li>
-            ))}
-          </ul>
-          <div className="row-actions">
-            <Button size="sm" variant="primary" onClick={() => store.restoreDropped(topic, true)}>
-              Queue them again
-            </Button>
-            <Button size="sm" variant="danger" onClick={() => store.restoreDropped(topic, false)}>
-              Discard
-            </Button>
-          </div>
-        </div>
-      )}
     </Dialog>
   );
 }

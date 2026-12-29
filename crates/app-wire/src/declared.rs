@@ -227,7 +227,7 @@ pub enum Refusal {
     /// Only the admin's devices manage people.
     #[serde(rename = "admin_only")]
     AdminOnly,
-    /// The chat's agent is still starting: clients queue the message instead.
+    /// The chat's agent is still starting: clients keep the message until it is ready.
     #[serde(rename = "starting")]
     Starting,
     /// Only the owner changes this, never an agent.
@@ -324,9 +324,7 @@ impl Refusal {
             Self::NotSandbox => "Only sandbox projects and their chats can be shared.",
             Self::NotGit => "This folder is not a git repository.",
             Self::AdminOnly => "Only the admin's devices can do this.",
-            Self::Starting => {
-                "This agent is still starting. Queue your message; it goes once the agent is up."
-            }
+            Self::Starting => "This agent is still starting. Send your message once it is ready.",
             Self::OwnerOnly => "Only you can change this, not an agent.",
             Self::SharingNotHere => "This can't be shared there.",
             Self::SharingChats => "Their Chats gets what they have.",

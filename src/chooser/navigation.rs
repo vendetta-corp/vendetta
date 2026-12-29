@@ -301,6 +301,7 @@ mod tests {
             permission_mode: None,
             choice_ms: None,
             compacting_ms: None,
+            headless: false,
         };
         let mut shell = master_pane();
         shell.active = true;
@@ -399,6 +400,7 @@ mod tests {
             permission_mode: None,
             choice_ms: None,
             compacting_ms: None,
+            headless: false,
         };
         let pane = |id: &str, agent: Option<&Agent>| {
             let mut pane = master_pane();

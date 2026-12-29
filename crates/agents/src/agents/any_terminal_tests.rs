@@ -126,8 +126,12 @@ impl Terminal for Stub {
     fn launch_project(&self, _: &LaunchDestination<'_>) -> Result<String> {
         unreachable!()
     }
-    fn place(&self, _: &str, _: LaunchDestination<'_>, _: &[&str]) -> Result<LaunchReceipt> {
-        unreachable!()
+    /// `refused` surely starts nothing; of anything else that is not known.
+    fn place(&self, _: &str, _: LaunchDestination<'_>, command: &[&str]) -> Result<LaunchReceipt> {
+        if command == ["refused"] {
+            return Err(super::launch::NothingStarted("Taken".into()).into());
+        }
+        anyhow::bail!("no answer")
     }
     fn master_receipt(&self, _: &TerminalRef) -> Result<super::master_start::Receipt> {
         unreachable!()

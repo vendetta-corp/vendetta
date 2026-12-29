@@ -543,26 +543,6 @@ extension AppModel {
         send(text: text, topic: message.topic)
     }
 
-    /// A send refused because its chat's agent is still starting (`reason:
-    /// "starting"`) goes to the chat's queue instead, which goes on after the
-    /// agent's first turn; its failed copy leaves the chat. Text only: a send
-    /// with attachments stays failed, with Resend, as the queue holds text.
-    func queueStarting(_ client: String) -> Bool {
-        guard let message = state.messages.values.lazy.compactMap({ $0.last { $0.clientId == client && $0.from == .owner } }).first,
-            let topic = message.topic, message.blobs.isEmpty, !message.text.isEmpty
-        else { return false }
-        let text = message.text
-        change { $0.discard(clientId: client) }
-        keep(client)
-        toast = Toast(text: "Queued: it goes once the agent is ready.")
-        Task { @MainActor in
-            if await queue("add", topic: topic, text: text) == false {
-                toast = Toast(text: "It wasn't queued: send it again once the agent is ready.", isError: true)
-            }
-        }
-        return true
-    }
-
     /// Puts a message no chat shows (`unplaced`) in the chat the owner picked, and opens it: it waits there
     /// for Send again or Discard. It is a new message there, with its files: under its old ID Vendetta would answer
     /// with what it did in the other chat.

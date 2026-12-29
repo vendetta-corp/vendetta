@@ -283,6 +283,10 @@ pub struct SendMessage {
     /// listed with `saves_voice`: the message is saved and waits until `hear_prompt` brings them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recordings: Vec<Recording>,
+    /// The owner's own words for a turn of their own, once the agent's turn has ended: they are saved
+    /// whatever its harness, and stand in the chat's queue until then (`queue_prompt`).
+    #[serde(default, skip_serializing_if = "off")]
+    pub after_turn: bool,
 }
 
 /// A recording of a message, and where its words go.
@@ -517,6 +521,32 @@ pub struct EditPrompt {
 }
 
 request!(EditPrompt = "edit_prompt" => Edited);
+
+/// Changes a chat's queue, by the `prompt` id of a message in it (`LogChat.queue`).
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QueuePrompt {
+    pub prompt: String,
+    pub action: QueueAction,
+    /// For `move`: its new place, from 0.
+    #[serde(default)]
+    pub to: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueAction {
+    Move,
+    /// The whole queue stands still.
+    Pause,
+    Resume,
+    /// Queues again one that nobody can say arrived, and has the queue go on.
+    Again,
+    /// Takes all out.
+    Clear,
+}
+
+request!(QueuePrompt = "queue_prompt" => Edited);
 
 /// What came of transcribing the recordings of a saved message, by its `prompt` id.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]

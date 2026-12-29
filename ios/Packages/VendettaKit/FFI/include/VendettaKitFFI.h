@@ -357,11 +357,6 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_fail_local(void*_Nonnull ptr
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_fail_unconfirmed(void*_Nonnull ptr, RustBuffer keep, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FORGET_DROPPED
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FORGET_DROPPED
-RustBuffer uniffi_vendetta_kit_fn_method_chatengine_forget_dropped(void*_Nonnull ptr, RustBuffer topic, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_GO
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_GO
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_go(void*_Nonnull ptr, RustBuffer client_id, int64_t now_ms, RustCallStatus *_Nonnull out_status
@@ -2382,7 +2377,7 @@ int8_t uniffi_vendetta_kit_fn_func_push_cleared(RustBuffer topic, RustBuffer mes
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_QUEUE_SUMMARY
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_QUEUE_SUMMARY
-RustBuffer uniffi_vendetta_kit_fn_func_queue_summary(uint32_t items, int8_t paused, uint32_t dropped, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_queue_summary(uint32_t items, int8_t paused, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RANK_HITS
@@ -5195,12 +5190,6 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_fail_local(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_FAIL_UNCONFIRMED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_FAIL_UNCONFIRMED
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_fail_unconfirmed(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_FORGET_DROPPED
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_FORGET_DROPPED
-uint16_t uniffi_vendetta_kit_checksum_method_chatengine_forget_dropped(void
     
 );
 #endif

@@ -1715,16 +1715,19 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
 
 Each agent chat can hold up to 50 messages for after the agent's turn.
 `queue` actions are `add {text}` (replies with the new `id`), `edit {id, text}`,
-`remove {id}`, `move {id, index}`, `resume`, and `clear`. The `queue` event
-`{topic, items:[{id,text}], sending?, paused}` follows every change and is in
+`remove {id}`, `move {id, index}`, `again {id}`, `pause`, `resume`, and `clear`. The `queue` event
+`{topic, items:[{id, text, unconfirmed?}], sending?, paused}` follows every change and is in
 snapshots under `queues`. An item's `text` keeps its references block; clients
 show it without the block, and an edit of that shown text sends the edit with
-the block's lines for each `@Name` it still has.
+the block's lines for each `@Name` it still has. The same `request` again changes nothing and
+answers the same, so clients ask once more after a dropped connection.
 
-Once the agent has been idle for a few seconds with no other input pending,
-the first item is sent as an ordinary owner message; the next waits until the
-agent has run and stopped running again, however its turn ended. A refused message pauses the queue until
-`resume`. Queues live in memory only and are lost when the plugin restarts.
+The queue stands in the message log of the agent's computer, over a restart of everything here. Once
+the agent has been idle for a few seconds with no other input pending, the first item goes; the next
+waits until the agent has run and stopped running again, however its turn ended. A refused message goes
+back in its place and pauses the queue until `resume`, as stopping the agent does. `unconfirmed: true` says that
+nobody knows whether an item arrived: it pauses the queue and never goes by itself; `again` queues it
+once more. A refused `add` queued nothing: clients put its text back in the message box.
 
 ### Transcribing
 
@@ -1966,8 +1969,8 @@ not take it, the chat is ready and the message `dropped`, with Resend. Nothing i
 sent twice: a send whose outcome is unknown is `dropped` too. After a restart of the server a start whose
 first message was not saved is `failed`, and Retry starts the agent without it.
 
-While `start` is present, a `send` to the chat is refused (`reason: "starting"`); clients
-put the composer in queue mode, and the [queue](#queue) goes on after the agent's first turn.
+While `start` is present, a `send` to the chat is refused (`reason: "starting"`), and so is a
+[queue](#queue) `add`; clients keep what the owner sends and write it once `start` is gone.
 Commands that only read are answered all the same, until the router binds the chat: `/read`
 shows the agent's terminal as its snapshot reply does elsewhere ("Terminal snapshot …") as
 soon as the start has a process, `waiting` and `needs_you` above all, and says it has no

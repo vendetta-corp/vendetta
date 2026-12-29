@@ -273,7 +273,8 @@ fn chats(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::L
         true => shared.hub.lock().own_id().map(str::to_owned),
         false => (!worker.is_empty()).then(|| worker.to_owned()),
     };
-    let chats = chats.into_iter().map(|chat| wire::LogChat {
+    let chats = chats.into_iter().filter(|chat| !chat.queue_only);
+    let chats = chats.map(|chat| wire::LogChat {
         fleet_key: (chat.conversation.as_ref())
             .map(|key| vendetta_protocol::reference::place_hash(key, own.as_deref())),
         id: chat.id,

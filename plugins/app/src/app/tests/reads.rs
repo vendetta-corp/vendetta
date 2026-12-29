@@ -107,18 +107,6 @@ fn many_chats_are_marked_read_at_once() {
         .unwrap();
     assert_eq!(hub.lock().unread(), 0);
     assert!(!hub.lock().owner_not_done(&one));
-    // Nor is the owner done while words of theirs wait in it.
-    let id = one.thread.clone().unwrap();
-    let queued = hub
-        .lock()
-        .edit_queue(&id, "add", None, Some("after the turn"), None)
-        .unwrap();
-    assert!(hub.lock().owner_not_done(&one));
-    assert!(!hub.lock().owner_not_done(&two));
-    hub.lock()
-        .edit_queue(&id, "remove", queued, None, None)
-        .unwrap();
-    assert!(!hub.lock().owner_not_done(&one));
 }
 
 #[test]

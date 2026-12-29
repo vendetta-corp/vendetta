@@ -175,6 +175,7 @@ impl Plugin for Claude {
                 NamesMessages,
                 SavesMessages,
                 RestartsUnknown,
+                Headless,
             ],
             detect: Detect {
                 names: owned(&["claude"]),

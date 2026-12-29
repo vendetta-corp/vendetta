@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -221,7 +221,7 @@ In the message box:
 | --- | --- |
 | Enter / Ctrl+Enter | Send / queue for after the turn |
 | Shift+Enter, Alt+Enter, Ctrl+J | New line |
-| Q | The chat's queue: edit, reorder, remove, resume, requeue what a restart dropped |
+| Q | The chat's queue: edit, reorder, remove, resume, send again what is not confirmed |
 | @ | Name another agent (this project's first, in its order), an open task, an attachment (`@Photo 2`), or in a shared chat a person (a note only they see) |
 | Up | In an empty box, what you sent before |
 | Ctrl+V / Ctrl+F | Attach the clipboard's image or files / a file by path, Tab completing it |

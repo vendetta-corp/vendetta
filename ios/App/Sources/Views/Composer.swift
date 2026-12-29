@@ -46,9 +46,8 @@ struct Composer: View {
     @State private var editing: EditingPhoto?
     /// The agent's turn runs: Stop ends it, and Queue keeps what is typed for after it.
     var running = false
-    /// The agent is starting: what is typed goes to the chat's queue, which
-    /// goes on after its first turn; photos, files, and voice wait until it is ready.
-    var queues = false
+    /// The agent is starting: what is sent waits here until it is ready.
+    var starting = false
 
     /// Something is typed or attached: Send shows, enabled once it can go.
     private var drafted: Bool {
@@ -59,7 +58,6 @@ struct Composer: View {
         if let note {
             return note.blocked == nil && !model.notesSending.contains(topic ?? "")
         }
-        if queues { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty }
         // A video still preparing goes with the message, so it waits for it.
         return drafted && model.preparing == 0
     }
@@ -68,7 +66,7 @@ struct Composer: View {
     private var buttons: ComposerButtons {
         ComposerButtons(
             recording: recorder.active, running: running && topic != nil, drafted: drafted, canSend: canSend,
-            attached: !attachments.isEmpty, note: note != nil, queues: queues,
+            attached: !attachments.isEmpty, note: note != nil,
             transcription: model.listing.transcription)
     }
 
@@ -79,7 +77,7 @@ struct Composer: View {
 
     /// Talking instead of typing: while nothing is written and no talk is on.
     private var offersVoice: Bool {
-        model.voiceModeOn && !drafted && !queues && model.voiceMode?.topic != topic && !model.callTalks(to: topic)
+        model.voiceModeOn && !drafted && !starting && model.voiceMode?.topic != topic && !model.callTalks(to: topic)
     }
 
     /// One row is all the box may be.
@@ -206,12 +204,12 @@ struct Composer: View {
                             }
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                         } else {
-                            if !queues { AttachButton(attachments: $attachments) }
+                            AttachButton(attachments: $attachments)
                             // The agent never sees a note: what it runs with makes room for who does.
                             if short, let note {
                                 NoteWarning(blocked: note.blocked, beside: true)
                             } else {
-                                ComposerSettings(facts: facts, mode: model.feed(topic).topic?.permissionMode, open: inspect).padding(.leading, queues ? 10 : 0)
+                                ComposerSettings(facts: facts, mode: model.feed(topic).topic?.permissionMode, open: inspect)
                             }
                             // Beside the text they are as wide as they need to be.
                             if !short { Spacer(minLength: 4) }
@@ -243,7 +241,7 @@ struct Composer: View {
             ExpandedComposer(
                 text: $text, attachments: $attachments, placeholder: placeholder,
                 title: topic.map { model.listing.displayName($0) } ?? "Vendetta", send: send,
-                voice: model.listing.transcription && !queues ? { note in
+                voice: model.listing.transcription ? { note in
                     model.send(text: "", topic: topic, replyTo: replyTo?.replyID, progressItem: replyItem, attachments: [note])
                     replyTo = nil
                     replyItem = nil
@@ -356,15 +354,15 @@ struct Composer: View {
         if shown.contains(.send) {
             // Where Vendetta transcribes nothing, Send stands in for the voice button.
             Button(action: send) {
-                Image(systemName: queues ? "text.badge.plus" : "arrow.up")
+                Image(systemName: "arrow.up")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(canSend ? Color.onApp : Quiet.muted)
                     .composerDisc(canSend ? Color.app : Quiet.paper3)
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
-            .accessibilityLabel(queues ? "Queue" : note == nil ? "Send" : "Send note")
-            .accessibilityHint(queues ? "Sends it once the agent is ready" : note == nil ? "" : "Only the people it names see it")
+            .accessibilityLabel(note == nil ? "Send" : "Send note")
+            .accessibilityHint(note == nil ? "" : "Only the people it names see it")
             .accessibilityIdentifier("send")
             .transition(.scale.combined(with: .opacity))
         } else if shown.contains(.voice) {
@@ -383,7 +381,6 @@ struct Composer: View {
 
     private var placeholder: String {
         if replyTo?.replyPrompt == true || replyTo?.question != nil { return "Your answer" }
-        if queues { return "Queue a message" }
         // Who else reads what is written here.
         if let readers = model.feed(topic).topic?.shares.map(\.name), !readers.isEmpty {
             return "\(readers.formatted(.list(type: .and))) can read this chat"
@@ -402,7 +399,8 @@ struct Composer: View {
         mentioned = []
         Task {
             if await model.queue("add", topic: topic, text: typed, mentions: mentions) == false {
-                text = typed
+                // Before what was typed since.
+                text = text.isEmpty ? typed : "\(typed)\n\n\(text)"
             }
         }
     }
@@ -432,10 +430,6 @@ struct Composer: View {
     }
 
     private func send() {
-        if queues {
-            enqueue()
-            return
-        }
         if let note {
             sendNote(note)
             return
@@ -494,11 +488,11 @@ struct ComposerButtons: OptionSet {
     /// Once text is typed: Queue beside Send; with attachments, Send alone.
     /// Where Vendetta transcribes nothing, Send stands in for the voice button.
     init(recording: Bool, running: Bool, drafted: Bool, canSend: Bool, attached: Bool,
-         note: Bool, queues: Bool, transcription: Bool) {
+         note: Bool, transcription: Bool) {
         var shown: ComposerButtons = []
         if !recording, running, !drafted { shown.insert(.stop) }
         if !recording, running, canSend, !attached, !note { shown.insert(.queue) }
-        if !recording && (drafted || queues || (!transcription && !running)) {
+        if !recording && (drafted || (!transcription && !running)) {
             shown.insert(.send)
         } else if transcription || recording {
             shown.insert(.voice)

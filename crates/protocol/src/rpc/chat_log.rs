@@ -113,6 +113,25 @@ pub struct LogChat {
     /// updates, unless it has only those. Its text is cut to 2,000 characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<LogRow>,
+    /// Its queue, in order: what waits for a turn of its own (`waiting`), what is being handed on
+    /// (`given`), and what nobody can say arrived (`may_have_arrived`). Never a person's to read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<QueuedRow>,
+    /// It has no row but those of its queue, now or before: its messages are in another log.
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub queue_only: bool,
+}
+
+/// A message of a chat's queue.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct QueuedRow {
+    /// What `edit_prompt`, `cancel_prompt` and `queue_prompt` name it by.
+    pub prompt: String,
+    pub text: String,
+    pub state: String,
+    /// The queue stands still until its owner has it go on.
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub paused: bool,
 }
 
 /// Up to `limit` rows (50, 200 at most) before the place `before`, or the newest. A page of long

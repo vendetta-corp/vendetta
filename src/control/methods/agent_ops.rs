@@ -130,8 +130,9 @@ impl Control {
             "Cannot establish control process ancestry"
         );
         ensure!(
-            vendetta_protocol_rt::process::foreground(agent.pid)
-                .context("The agent's process is gone")?,
+            agent.headless
+                || vendetta_protocol_rt::process::foreground(agent.pid)
+                    .context("The agent's process is gone")?,
             InputBlockReason::NotForeground
         );
         Ok((pane, agent, panes))

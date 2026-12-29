@@ -75,8 +75,6 @@ pub struct State {
     #[serde(skip)]
     pub messages: BTreeMap<String, Vec<Message>>,
     pub queues: BTreeMap<String, wire::Queue>,
-    /// Queued messages a server restart dropped before they were sent.
-    pub dropped: BTreeMap<String, Vec<wire::QueueItem>>,
     /// Each chat's Progress, by topic, while its agent has a plan.
     #[serde(default)]
     pub progress: BTreeMap<String, wire::Progress>,
@@ -233,7 +231,6 @@ pub struct Changes {
     pub topics: BTreeSet<String>,
     pub groups: bool,
     pub queues: bool,
-    pub dropped: bool,
     /// What `Chat::unplaced` lists.
     pub unplaced: bool,
     pub progress: bool,
@@ -251,7 +248,6 @@ impl Changes {
         self.topics.is_empty()
             && !self.groups
             && !self.queues
-            && !self.dropped
             && !self.unplaced
             && !self.progress
             && !self.list
@@ -303,9 +299,6 @@ pub enum Effect {
     SendFailed {
         client_id: String,
         message: String,
-        /// The refusal's code, as the frame named it: `starting` says to
-        /// queue the message instead.
-        reason: Option<String>,
     },
     /// A new agent message, live.
     Incoming {

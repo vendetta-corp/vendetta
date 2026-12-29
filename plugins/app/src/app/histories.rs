@@ -142,6 +142,7 @@ impl State {
             self.went_again.retain(|_, last| *last != message.id);
         }
         self.histories.says.remove(topic);
+        self.logs.queues.remove(topic);
     }
 
     /// Whether the chat has something unread, or words of the owner that wait here: queued for
@@ -151,8 +152,7 @@ impl State {
         topic.is_some_and(|topic| {
             let mut incoming = self.incoming.iter();
             topic.unread.iter().any(|id| *id > topic.read)
-                || (self.queues.get(&topic.id)).is_some_and(|queue| !queue.is_empty())
-                || self.flights.contains_key(&topic.id)
+                || !self.queued_rows(&topic.id).is_empty()
                 || incoming
                     .any(|update| self.topic_key_of(update).flatten().as_ref() == Some(&topic.id))
         })

@@ -404,7 +404,6 @@ fn report(
         changes.progress = true;
         changes.list = true;
         changes.pinned = true;
-        changes.dropped = true;
         changes.messages = state
             .messages
             .iter()
@@ -473,9 +472,6 @@ fn report(
     }
     if changes.pinned {
         out.insert("pinned".into(), json!(state.pinned));
-    }
-    if changes.dropped {
-        out.insert("dropped".into(), json!(state.dropped));
     }
     let chats: Vec<Value> = changes
         .messages
@@ -584,7 +580,7 @@ pub(crate) fn rows_json(
 }
 
 /// The store's one chat engine. Every call answers with a report, as JSON:
-/// `{effects, scalars, topics, removedTopics, groups?, queues?, progress?, dropped?,
+/// `{effects, scalars, topics, removedTopics, groups?, queues?, progress?,
 /// chats: [{key, gone?, order?, changed, updated?, appended?}]}`.
 #[wasm_bindgen(js_name = ChatEngine)]
 pub struct WebChatEngine {
@@ -815,12 +811,6 @@ impl WebChatEngine {
             extra.insert("logChat".into(), json!(log_chat));
         }
         report(&mut self.chat, vec![], false, extra)
-    }
-
-    #[wasm_bindgen(js_name = forgetDropped)]
-    pub fn forget_dropped(&mut self, topic: &str) -> String {
-        self.chat.forget_dropped(topic);
-        report(&mut self.chat, vec![], false, Map::new())
     }
 
     #[wasm_bindgen(js_name = saveMeta)]

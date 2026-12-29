@@ -47,7 +47,8 @@ pub struct Resumed {
     pub conversation_key: Option<String>,
 }
 
-/// Where a new agent starts: a tmux Agents window, or a new terminal window.
+/// Where a new agent starts: a tmux Agents window, a new terminal window, or no terminal at all
+/// (`headless`, for a harness that declares it).
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -56,6 +57,7 @@ pub enum Placement {
     #[default]
     Tmux,
     Terminal,
+    Headless,
 }
 
 /// A launch's model and effort; one left out takes the harness's own default.
@@ -359,7 +361,7 @@ pub struct InTerminal {
 /// An agent started in a host's pane.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Managed {
-    /// `session:window.pane`.
+    /// `session:window.pane`; empty, as the three after it, for a headless one.
     pub target: String,
     pub tmux_session_id: String,
     pub window: String,

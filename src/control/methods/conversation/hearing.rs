@@ -75,7 +75,7 @@ pub(super) fn holds(message: &Message) -> Option<Duration> {
 
 /// Whether those behind `message` go ahead of it.
 pub(super) fn steps_aside(message: &Message) -> bool {
-    holds(message).is_some_and(|left| left.is_zero())
+    message.is_queued() || holds(message).is_some_and(|left| left.is_zero())
 }
 
 /// Forgets those that are not among `messages` any more.
