@@ -25,6 +25,9 @@ pub struct Harness {
     /// The login a new agent starts on when the create names none; unset,
     /// the first its harness runs on.
     pub login: Option<vendetta_protocol::LoginProvider>,
+    /// Start new agents of this harness headless (without a terminal) by
+    /// default when no placement is named.
+    pub headless: bool,
 }
 
 /// One harness, by id: the program, arguments, environment, models, and
@@ -48,6 +51,10 @@ pub struct Overrides {
     /// `codex`, `google`, `native`); its source is `logins`'. Unset: the
     /// first its harness runs on.
     pub login: Option<String>,
+    /// Start new agents of this harness headless (without a terminal) by
+    /// default when no placement is named; refused on harnesses that cannot
+    /// run headless.
+    pub headless: Option<bool>,
     /// Gone: team defaults are a workflow's `[team]`; refused, naming that.
     #[schemars(skip)]
     pub team: Option<toml::Value>,
@@ -122,6 +129,7 @@ impl Settings {
             unattended: self.sandbox,
             logins: crate::logins::Logins::new(),
             login: None,
+            headless: false,
         }
     }
 
@@ -216,6 +224,9 @@ impl<'de> Deserialize<'de> for Settings {
                     },
                 )?);
             }
+            if let Some(headless) = overrides.headless {
+                harness.headless = headless;
+            }
             if overrides.team.is_some() {
                 return Err(D::Error::custom(format!(
                     "harnesses.{provider}.team moved: set it as [workflows.default.team] \
@@ -276,6 +287,12 @@ pub fn validate(settings: &Settings, plugins: &[String], off: &[String]) -> anyh
                     crate::logins::used(&known.declaration.logins)
                 );
             }
+            if harness.headless {
+                anyhow::ensure!(
+                    known.capabilities.headless,
+                    "harnesses.{provider}.headless: {provider} agents can't run without a terminal"
+                );
+            }
         }
     }
     Ok(())
@@ -302,4 +319,67 @@ pub fn launchable_ids() -> String {
         .map(|harness| harness.id().as_str())
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headless_default_parses_and_refuses_unsupported_harnesses() {
+        let settings: Settings = toml::from_str("[claude]\nheadless = true\n").unwrap();
+        assert!(settings.harnesses["claude"].headless);
+        assert!(!settings.default_harness().headless);
+
+        // Register a non-headless launchable harness and a headless launchable harness.
+        struct Stub {
+            id: &'static str,
+            headless: bool,
+        }
+        impl vendetta_harness::Plugin for Stub {
+            fn id(&self) -> &'static str {
+                self.id
+            }
+            fn declaration(&self) -> vendetta_protocol::Declaration {
+                let mut capabilities = vec![vendetta_protocol::Capability::Launch];
+                if self.headless {
+                    capabilities.push(vendetta_protocol::Capability::Headless);
+                }
+                let mut decl: vendetta_protocol::Declaration =
+                    serde_json::from_value(serde_json::json!({
+                        "id": self.id,
+                        "name": self.id,
+                        "icon": {"glyph": "x", "fallback": "x", "color": "#000000"},
+                        "capabilities": [],
+                        "detect": {},
+                    }))
+                    .unwrap();
+                decl.capabilities = capabilities;
+                decl
+            }
+        }
+        static OK: Stub = Stub {
+            id: "stub-headless",
+            headless: true,
+        };
+        static NO: Stub = Stub {
+            id: "stub-regular",
+            headless: false,
+        };
+        crate::harnesses::serve_in_process(vec![&OK, &NO]);
+
+        let allowed: Settings = toml::from_str("[stub-headless]\nheadless = true\n").unwrap();
+        validate(&allowed, &[], &[]).unwrap();
+
+        let refused: Settings = toml::from_str("[stub-regular]\nheadless = true\n").unwrap();
+        let error = validate(&refused, &[], &[]).unwrap_err().to_string();
+        assert!(
+            error.contains("harnesses.stub-regular.headless"),
+            "expected key in error: {error}"
+        );
+        assert!(
+            error.contains("can't run without a terminal"),
+            "expected reason in error: {error}"
+        );
+    }
 }

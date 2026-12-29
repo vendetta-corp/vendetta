@@ -4236,6 +4236,7 @@ fn finished_one_time_schedules_fold_under_a_browsable_group() {
                 guard: None,
                 source: None,
                 plugin: None,
+                headless: None,
                 placement: None,
             },
             created_minute: 0,

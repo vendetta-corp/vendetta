@@ -63,6 +63,14 @@ pub(crate) fn check_declared(agents: &Tables, schedules: &Tables, roles: &[&str]
         raw.schedules.len() <= MAX_SCHEDULES,
         "At most {MAX_SCHEDULES} schedules"
     );
+    let managers: std::collections::BTreeSet<&str> = raw
+        .agents
+        .values()
+        .filter_map(|agent| match &agent.manager {
+            Some(RawManager::Of(of)) => Some(of.as_str()),
+            _ => None,
+        })
+        .collect();
     for (id, agent) in &raw.agents {
         check_id("Agent", id)?;
         let what = format!("agents.{id}");
@@ -85,6 +93,12 @@ pub(crate) fn check_declared(agents: &Tables, schedules: &Tables, roles: &[&str]
                 "{what}.manager names {of:?}, which is not another of the workflow's agents"
             );
         }
+        let is_manager =
+            matches!(agent.manager, Some(RawManager::Is(true))) || managers.contains(id.as_str());
+        ensure!(
+            !(agent.headless == Some(true) && is_manager),
+            "{what}.headless: a manager can't run without a terminal yet"
+        );
         if let Some(on) = &agent.on {
             on.check(&what)?;
         }
@@ -97,6 +111,10 @@ pub(crate) fn check_declared(agents: &Tables, schedules: &Tables, roles: &[&str]
             ensure!(
                 raw.agents.contains_key(name),
                 "{what}.agent names {name:?}, which is not one of the workflow's agents"
+            );
+            ensure!(
+                schedule.headless.is_none(),
+                "{what}: a schedule for a declared agent takes its provider and folder; leave out headless"
             );
         }
         ensure!(

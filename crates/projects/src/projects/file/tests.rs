@@ -495,3 +495,67 @@ fn adopting_leaves_whose_file_a_folder_means_to_the_worker_unless_named() {
             .starts_with("Vendetta has found no vendetta.toml in /p/blog on lab")
     );
 }
+
+#[test]
+fn project_file_headless_parses_and_refuses_invalid_combinations() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+
+    // [team] headless parses; [agents.ID] headless = false parses for any resumable provider.
+    let parsed = check(
+        &root,
+        "[team]\nheadless = true\n[agents.worker]\nprovider = \"fixture\"\nheadless = false\n",
+        None,
+        Some("shop"),
+    )
+    .unwrap();
+    assert_eq!(parsed.team_headless, Some(true));
+    assert_eq!(parsed.agents[0].headless, Some(false));
+
+    // A non-headless harness refuses headless = true on an agent and on a schedule.
+    let err = check(
+        &root,
+        "[agents.worker]\nprovider = \"fixture\"\nheadless = true\n",
+        None,
+        Some("shop"),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(err.contains("agents.worker.headless"), "{err}");
+
+    let err = check(
+        &root,
+        "[schedules.daily]\ncron = \"0 9 * * *\"\nprovider = \"fixture\"\nheadless = true\nprompt = \"hi\"\n",
+        None,
+        Some("shop"),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(err.contains("schedules.daily.headless"), "{err}");
+
+    // A schedule targeting a declared agent refuses headless.
+    let err = check(
+        &root,
+        "[agents.worker]\nprovider = \"fixture\"\n[schedules.daily]\ncron = \"0 9 * * *\"\nagent = \"worker\"\nheadless = false\nprompt = \"hi\"\n",
+        None,
+        Some("shop"),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(
+        err.contains("leave out provider, cwd, new, reuse, and headless"),
+        "{err}"
+    );
+
+    // Workflow declared agent check refuses headless = true on a manager.
+    let agents: Tables = toml::from_str("[lead]\nmanager = true\nheadless = true\n").unwrap();
+    let err = check_declared(&agents, &Tables::new(), &[])
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("agents.lead.headless"), "{err}");
+    assert!(err.contains("manager"), "{err}");
+}

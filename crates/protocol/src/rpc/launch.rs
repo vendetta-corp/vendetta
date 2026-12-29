@@ -116,8 +116,10 @@ pub struct CreateAgent {
     pub on_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_profile: Option<Profile>,
-    #[serde(default)]
-    pub placement: Placement,
+    /// Where the agent starts: `tmux` (regular, in a terminal), `terminal` (a new terminal
+    /// window), or `headless` (without a terminal). Absent takes the team's or computer's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
     /// The terminal, such as tmux or kitty, when not `[launch] terminal`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,

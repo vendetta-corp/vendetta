@@ -117,6 +117,7 @@ fn next_run_follows_the_zone_and_skips_paused_and_consumed_schedules() {
             guard: None,
             source: None,
             plugin: None,
+            headless: None,
             placement: None,
         },
         created_minute: 0,
@@ -282,6 +283,7 @@ fn file_schedule(id: &str, cron: Option<&str>, at: Option<&str>, prompt: &str) -
             quiet: false,
         }),
         plugin: None,
+        headless: None,
         placement: None,
     }
 }
@@ -433,6 +435,8 @@ fn plugin_schedules_are_their_plugins_alone() {
         place: None,
         subdir: None,
         on_host: None,
+        headless: false,
+        regular: false,
     });
     let error = request_at(&Fake, &paths, &socket, update, None).err();
     assert!(
@@ -514,6 +518,8 @@ fn file_schedules_are_read_only_but_pause_and_run() {
         place: None,
         subdir: None,
         on_host: None,
+        headless: false,
+        regular: false,
     });
     let error = request_at(&Fake, &paths, &socket, add, None).err().unwrap();
     assert!(
@@ -546,6 +552,7 @@ fn setup() -> (tempfile::TempDir, Paths) {
         guard: None,
         source: None,
         plugin: None,
+        headless: None,
         placement: None,
     };
     paths
@@ -594,6 +601,8 @@ fn omitted_provider_uses_the_default_only_for_new_conversations() {
             place: None,
             subdir: None,
             on_host: None,
+            headless: false,
+            regular: false,
         })
     };
     request_at(&Fake, &paths, &socket, add("fresh", None), None).unwrap();
@@ -642,6 +651,8 @@ fn a_schedule_names_a_project_and_place_or_a_folder_never_both() {
             place: Some("lab".into()),
             subdir: subdir.map(str::to_owned),
             on_host: None,
+            headless: false,
+            regular: false,
         })
     };
     request_at(
@@ -703,6 +714,8 @@ fn reusing(id: &str, provider: &str, cwd: &Path) -> Command {
         place: None,
         subdir: None,
         on_host: None,
+        headless: false,
+        regular: false,
     })
 }
 
@@ -1291,6 +1304,8 @@ fn add_rejects_invalid_timing_atomically_and_normalizes_explicit_offsets() {
             place: None,
             subdir: None,
             on_host: None,
+            headless: false,
+            regular: false,
         })
     };
     let saved = fs::read(paths.dir.join("state.json")).unwrap();
@@ -1900,6 +1915,7 @@ fn zoned_cron_keeps_local_time_across_daylight_saving_shifts() {
         guard: None,
         source: None,
         plugin: None,
+        headless: None,
         placement: None,
     };
     assert!(validate(&schedule("Europe/Athens")).is_ok());
@@ -2162,6 +2178,8 @@ fn update_command(schedule: &Schedule) -> Command {
         place: None,
         subdir: None,
         on_host: None,
+        headless: false,
+        regular: false,
     })
 }
 
@@ -2487,4 +2505,174 @@ fn given_times_take_rfc3339_or_plain_local_ones() {
     let delta = soon.timestamp() - Utc::now().timestamp();
     assert!((7190..=7201).contains(&delta), "{delta}");
     assert!(normalize_given_at("yesterday 9am").is_err());
+}
+
+#[test]
+fn schedule_headless_and_regular_flags_parse_and_validate() {
+    struct HeadlessFake;
+    impl Agents for HeadlessFake {
+        fn knows_harness(&self, provider: &str) -> bool {
+            Fake.knows_harness(provider)
+        }
+        fn capabilities(&self, provider: &str) -> Capabilities {
+            Capabilities {
+                headless: provider == "fixture",
+                ..Fake.capabilities(provider)
+            }
+        }
+        fn while_starting(
+            &self,
+            provider: &str,
+            attempt: &mut dyn FnMut() -> Result<Capabilities>,
+        ) -> Result<Capabilities> {
+            Fake.while_starting(provider, attempt)
+        }
+        fn default_provider(&self) -> Result<String> {
+            Fake.default_provider()
+        }
+        fn session_file_of(&self, provider: &str, session_id: &str) -> Option<String> {
+            Fake.session_file_of(provider, session_id)
+        }
+        fn conversation_deleted(&self, provider: &str, session_id: &str) -> Result<bool> {
+            Fake.conversation_deleted(provider, session_id)
+        }
+        fn reusable(
+            &self,
+            schedule: &Schedule,
+            session_id: &str,
+            hint: Option<&Path>,
+        ) -> Result<Option<PathBuf>> {
+            Fake.reusable(schedule, session_id, hint)
+        }
+        fn dispatch(
+            &self,
+            socket: &Path,
+            schedule: &Schedule,
+            beat: &dyn Fn(),
+        ) -> Result<serde_json::Value> {
+            Fake.dispatch(socket, schedule, beat)
+        }
+        fn resolve_socket(&self, socket: Option<PathBuf>) -> Result<PathBuf> {
+            Fake.resolve_socket(socket)
+        }
+        fn config_path(&self) -> Option<PathBuf> {
+            Fake.config_path()
+        }
+        fn keep_finished(&self) -> Result<usize> {
+            Fake.keep_finished()
+        }
+    }
+
+    let (_root, paths) = setup();
+    let socket = paths.dir.join("absent.sock");
+    let mut headless = parsed(&[
+        "--cron",
+        "0 9 * * *",
+        "--new",
+        "--headless",
+        "--provider",
+        "fixture",
+        "--cwd",
+        paths.dir.to_str().unwrap(),
+        "--tmux-session",
+        "work",
+    ]);
+    headless.id = "hl".into();
+    request_at(&HeadlessFake, &paths, &socket, Command::Add(headless), None).unwrap();
+    let saved = paths.state().unwrap();
+    assert_eq!(
+        saved
+            .records
+            .iter()
+            .find(|r| r.schedule.id == "hl")
+            .unwrap()
+            .schedule
+            .headless,
+        Some(true)
+    );
+
+    let mut regular = parsed(&[
+        "--cron",
+        "0 9 * * *",
+        "--new",
+        "--regular",
+        "--provider",
+        "fixture",
+        "--cwd",
+        paths.dir.to_str().unwrap(),
+        "--tmux-session",
+        "work",
+    ]);
+    regular.id = "reg".into();
+    request_at(&HeadlessFake, &paths, &socket, Command::Add(regular), None).unwrap();
+    let saved = paths.state().unwrap();
+    assert_eq!(
+        saved
+            .records
+            .iter()
+            .find(|r| r.schedule.id == "reg")
+            .unwrap()
+            .schedule
+            .headless,
+        Some(false)
+    );
+
+    // Unsupported provider refuses --headless.
+    let mut unsupported = parsed(&[
+        "--cron",
+        "0 9 * * *",
+        "--new",
+        "--headless",
+        "--provider",
+        "strict",
+        "--cwd",
+        paths.dir.to_str().unwrap(),
+        "--tmux-session",
+        "work",
+    ]);
+    unsupported.id = "bad".into();
+    let err = request_at(
+        &HeadlessFake,
+        &paths,
+        &socket,
+        Command::Add(unsupported),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("can't run without a terminal"), "{err}");
+
+    // --headless conflicts with --session-id and --regular at CLI parsing, and validate() refuses it too.
+    use clap::Parser;
+    assert!(
+        Cli::try_parse_from([
+            "add",
+            "--prompt",
+            "p",
+            "--cron",
+            "0 9 * * *",
+            "--provider",
+            "fixture",
+            "--session-id",
+            "s1",
+            "--headless"
+        ])
+        .is_err()
+    );
+    assert!(
+        Cli::try_parse_from([
+            "add",
+            "--prompt",
+            "p",
+            "--cron",
+            "0 9 * * *",
+            "--new",
+            "--headless",
+            "--regular"
+        ])
+        .is_err()
+    );
+    let mut with_session = paths.state().unwrap().records[0].schedule.clone();
+    with_session.headless = Some(true);
+    assert!(validate(&with_session).is_err());
 }

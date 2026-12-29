@@ -49,15 +49,26 @@ const WORKER_CALL: Duration = Duration::from_secs(60);
 const WORKER_AGAIN: Duration = Duration::from_millis(200);
 
 fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
+    let pane = agent["pane"].as_str().unwrap_or_default();
+    let window = agent["window"].as_str().unwrap_or_default();
+    let target = if pane.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{}:{}.{}",
+            field(agent, "tmux_session_id")?,
+            field(agent, "window")?,
+            field(agent, "pane")?
+        )
+    };
     Ok(json!({
         "completed": false, "action": action,
         "provider": field(agent, "provider")?, "session_id": field(agent, "session_id")?,
         "server_key": field(agent, "server_key")?,
-        "conversation_key": agent["conversation_key"], "pane": field(agent, "pane")?,
+        "conversation_key": agent["conversation_key"], "pane": pane,
         "session_file": agent["session_file"],
-        "window": field(agent, "window")?, "tmux_session": field(agent, "project")?,
-        "target": format!("{}:{}.{}", field(agent, "tmux_session_id")?,
-            field(agent, "window")?, field(agent, "pane")?),
+        "window": window, "tmux_session": field(agent, "project")?,
+        "target": target,
         "requested_tmux_session": schedule.tmux_session,
         "placement": if action == "live" { "existing_live_agent" } else { "managed" },
     }))
@@ -81,7 +92,10 @@ fn exact_match<'a>(
         agent["provider"].as_str() == Some(provider)
             && agent["session_id"].as_str() == Some(session)
     }) {
-        let key = (field(agent, "process_key")?, field(agent, "pane")?);
+        let key = (
+            field(agent, "process_key")?,
+            agent["pane"].as_str().unwrap_or_default(),
+        );
         if !seen.insert(key) {
             continue;
         }
@@ -93,6 +107,7 @@ fn exact_match<'a>(
         found = Some(agent);
     }
     if let Some(agent) = found
+        && !agent["pane"].as_str().unwrap_or_default().is_empty()
         && agents.iter().any(|other| {
             other["pane"] == agent["pane"]
                 && other["server_key"] == agent["server_key"]
@@ -924,21 +939,31 @@ fn wake_declared(
             )
         })?
         .clone();
-    refuse_headless(schedule.provider.as_str(), session)?;
     let mut startup_receipt = json!({
         "provider": schedule.provider, "expected_session_id": session,
         "requested_tmux_session": schedule.tmux_session, "action": "resumed",
     });
     let resumed = control.call("resume_agent", json!({"id": entry["id"]}))?;
-    let location = TerminalRef::new(
-        field(&resumed, "server_key")?.to_owned(),
-        field(&resumed, "target")?.to_owned(),
-    );
-    startup_receipt["target"] = json!(location.target);
-    startup_receipt["server_key"] = json!(location.server);
+    let server = field(&resumed, "server_key")?.to_owned();
+    let target = resumed["target"].as_str().unwrap_or_default().to_owned();
+    let process_key = resumed["process_key"]
+        .as_str()
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned);
+    startup_receipt["target"] = json!(target);
+    startup_receipt["server_key"] = json!(server);
+    let awaited = if target.is_empty() {
+        Awaited::Headless {
+            server,
+            process_key,
+            session_id: Some(session.to_owned()),
+        }
+    } else {
+        Awaited::Pane(TerminalRef::new(server, target))
+    };
     let mut resuming = schedule.clone();
     resuming.session_id = Some(session.to_owned());
-    await_startup(control, &resuming, before, &location, &mut startup_receipt)
+    await_startup(control, &resuming, before, &awaited, &mut startup_receipt)
         .map_err(|error| uncertain(error, startup_receipt))
 }
 
@@ -1164,12 +1189,13 @@ fn new_in_sandbox(
     }
     // A refusal is certain; an ended connection may have started the run,
     // which is never replayed.
+    let mut create =
+        json!({"project": sandbox, "provider": schedule.provider, "cwd": schedule.cwd});
+    if schedule.headless == Some(true) {
+        create["placement"] = json!("headless");
+    }
     let created = client
-        .call_timeout(
-            "create_agent",
-            json!({"project": sandbox, "provider": schedule.provider, "cwd": schedule.cwd}),
-            Duration::from_secs(240),
-        )
+        .call_timeout("create_agent", create, Duration::from_secs(240))
         .map_err(|error| {
             if vendetta_protocol_rt::uncertain(&error) {
                 uncertain(error, receipt.clone())
@@ -1240,15 +1266,6 @@ fn dispatch_declared_sandbox(
     send_in_sandbox(schedule, &agent, receipt)
 }
 
-/// Schedules can't follow a chat without a terminal yet, running or stopped.
-fn refuse_headless(provider: &str, session: &str) -> Result<()> {
-    ensure!(
-        !vendetta_agents::agents::launch::ran_headless(provider, session),
-        "This chat runs without a terminal, which schedules don't support yet. Nothing was sent."
-    );
-    Ok(())
-}
-
 fn dispatch_target(
     host: &Arc<vendetta_agents::terminals::terminal::Terminals>,
     schedule: &Schedule,
@@ -1286,9 +1303,6 @@ fn dispatch_target(
             schedule.session_id.is_some(),
             "A Master schedule cannot create a fresh conversation"
         );
-    }
-    if let Some(id) = &schedule.session_id {
-        refuse_headless(&schedule.provider, id)?;
     }
     if let Some(id) = &schedule.session_id
         && let Some(agent) = exact_match(&before, &schedule.provider, id)?
@@ -1362,6 +1376,30 @@ fn dispatch_target(
         "requested_tmux_session": schedule.tmux_session,
         "action": if schedule.session_id.is_some() { "resumed" } else { "new" },
     });
+    let headless = if schedule.master {
+        false
+    } else if let Some(id) = &schedule.session_id {
+        vendetta_agents::agents::launch::ran_headless(provider, id)
+    } else {
+        let in_sandbox = vendetta_base::settings::sandboxes::inside();
+        let supports = vendetta_agents::agents::harness::capabilities(provider).headless;
+        match schedule.headless {
+            Some(true) => {
+                ensure!(
+                    !in_sandbox,
+                    "sandbox_unsupported: a sandbox's agents can't run without a terminal yet"
+                );
+                ensure!(supports, "{provider} agents can't run without a terminal");
+                true
+            }
+            Some(false) => false,
+            None => {
+                !in_sandbox
+                    && supports
+                    && vendetta_agents::agents::harnesses::default_headless(provider)
+            }
+        }
+    };
     let launch = if schedule.master {
         launch_master(
             host,
@@ -1369,7 +1407,9 @@ fn dispatch_target(
             saved.as_deref().context("No exact master session file")?,
         )
     } else {
-        host.schedule_launch(
+        let without = vendetta_agents::terminals::headless::Headless(host);
+        let terminal: &dyn Terminal = if headless { &without } else { &**host };
+        terminal.schedule_launch(
             provider,
             &schedule.cwd,
             &schedule.tmux_session,
@@ -1390,55 +1430,159 @@ fn dispatch_target(
     startup_receipt["target"] = json!(launch.target);
     startup_receipt["server_key"] = json!(launch.server_key);
     startup_receipt["launch_token"] = json!(launch.launch_token);
+    let awaited = if launch.target.is_empty() {
+        let process_key = launch.process.as_ref().map(|root| {
+            vendetta_protocol::process_key(
+                vendetta_ui_common::process::boot_id(),
+                provider,
+                root.pid,
+                &root.start,
+            )
+        });
+        Awaited::Headless {
+            server: launch.server_key.clone(),
+            process_key,
+            session_id: schedule.session_id.clone(),
+        }
+    } else {
+        Awaited::Pane(launch.location())
+    };
     await_startup(
         &mut *control,
         schedule,
         &before,
-        &launch.location(),
+        &awaited,
         &mut startup_receipt,
     )
     .map_err(|error| uncertain(error, startup_receipt))
+}
+
+/// How [`await_startup`] recognizes the agent a schedule launch started:
+/// by its pane in a terminal, or by its process and session without one.
+enum Awaited {
+    Pane(TerminalRef),
+    Headless {
+        server: String,
+        process_key: Option<String>,
+        session_id: Option<String>,
+    },
+}
+
+/// What [`await_ready`] asks of the worker while waiting for a launched agent.
+trait StartupProbe {
+    fn list(&mut self) -> Result<Vec<Value>>;
+    fn read_input(&mut self, id: &str) -> Result<Value>;
+}
+
+impl StartupProbe for dyn Handle + '_ {
+    fn list(&mut self) -> Result<Vec<Value>> {
+        agents(self)
+    }
+    fn read_input(&mut self, id: &str) -> Result<Value> {
+        self.call(
+            "read_agent",
+            json!({"id": id, "lines": 1, "check_input": true}),
+        )
+    }
 }
 
 fn await_startup(
     control: &mut dyn Handle,
     schedule: &Schedule,
     before: &[Value],
-    location: &TerminalRef,
+    awaited: &Awaited,
     startup_receipt: &mut Value,
 ) -> Result<Value> {
-    let pane = location
-        .target
-        .rsplit_once('.')
-        .context("Missing launched pane identity")?
-        .1;
+    let agent = await_ready(control, schedule, before, awaited, startup_receipt)?;
+    submit(
+        control,
+        schedule,
+        &agent,
+        if schedule.session_id.is_some() {
+            "resumed"
+        } else {
+            "new"
+        },
+    )
+}
+
+/// Waits for the launched agent to appear with a durable conversation and take
+/// input, returning its listed entry; nothing is sent yet.
+fn await_ready(
+    probe: &mut (impl StartupProbe + ?Sized),
+    schedule: &Schedule,
+    before: &[Value],
+    awaited: &Awaited,
+    startup_receipt: &mut Value,
+) -> Result<Value> {
+    let (pane, server, process_key, expected_session) = match awaited {
+        Awaited::Pane(location) => {
+            let pane = location
+                .target
+                .rsplit_once('.')
+                .context("Missing launched pane identity")?
+                .1;
+            (Some(pane), location.server.as_str(), None, None)
+        }
+        Awaited::Headless {
+            server,
+            process_key,
+            session_id,
+        } => {
+            ensure!(
+                process_key.is_some() || session_id.is_some(),
+                "Missing launched process or session identity"
+            );
+            (
+                None,
+                server.as_str(),
+                process_key.as_deref(),
+                session_id.as_deref(),
+            )
+        }
+    };
+    let where_label = match pane {
+        Some(pane) => format!("launched pane {pane}"),
+        None => "launched headless agent".to_owned(),
+    };
     let deadline = Instant::now() + startup_timeout();
     let mut last_reason = String::from("No exact durable conversation was discovered.");
     loop {
-        let current = agents(control)?;
+        let current = probe.list()?;
         let mut launched = current.iter().filter(|agent| {
-            agent["pane"].as_str() == Some(pane)
-                && agent["server_key"].as_str() == Some(location.server.as_str())
+            if agent["server_key"].as_str() != Some(server) {
+                return false;
+            }
+            if let Some(pane) = pane {
+                agent["pane"].as_str() == Some(pane)
+            } else if let Some(pk) = process_key {
+                agent["process_key"].as_str() == Some(pk)
+            } else {
+                agent["provider"].as_str() == Some(schedule.provider.as_str())
+                    && agent["session_id"].as_str() == expected_session
+            }
         });
         if let Some(agent) = launched.next() {
             ensure!(
                 launched.next().is_none(),
-                "Multiple agents appeared in launched pane {pane}"
+                "Multiple agents appeared for {where_label}"
             );
             ensure!(
                 agent["provider"].as_str() == Some(schedule.provider.as_str()),
-                "Unexpected provider in launched pane {pane}"
+                "Unexpected provider for {where_label}"
             );
-            let actual_target = format!(
-                "{}:{}.{}",
-                field(agent, "tmux_session_id")?,
-                field(agent, "window")?,
-                field(agent, "pane")?
-            );
-            ensure!(
-                actual_target == location.target,
-                "Launched tmux placement changed; no prompt sent"
-            );
+            if let Awaited::Pane(location) = awaited {
+                let actual_target = format!(
+                    "{}:{}.{}",
+                    field(agent, "tmux_session_id")?,
+                    field(agent, "window")?,
+                    field(agent, "pane")?
+                );
+                ensure!(
+                    actual_target == location.target,
+                    "Launched tmux placement changed; no prompt sent"
+                );
+            }
             if let Some(id) = agent["session_id"].as_str().filter(|id| !id.is_empty()) {
                 *startup_receipt = receipt(
                     schedule,
@@ -1467,12 +1611,7 @@ fn await_startup(
                 }
                 exact_match(&current, &schedule.provider, id)?
                     .context("Launched conversation disappeared")?;
-                let status = match control.call(
-                    "read_agent",
-                    json!({
-                        "id": field(agent, "id")?, "lines": 1, "check_input": true,
-                    }),
-                ) {
+                let status = match probe.read_input(field(agent, "id")?) {
                     Ok(status) => status,
                     // Listed as a wrapper that has since exec'd the provider,
                     // or gone: nothing was sent, so list again.
@@ -1484,7 +1623,7 @@ fn await_startup(
                         last_reason = "The launched process changed before it took input.".into();
                         ensure!(
                             Instant::now() < deadline,
-                            "Timed out waiting for safe input on launched pane {pane}; no prompt sent. {last_reason}"
+                            "Timed out waiting for safe input on {where_label}; no prompt sent. {last_reason}"
                         );
                         thread::sleep(Duration::from_millis(200));
                         continue;
@@ -1492,16 +1631,7 @@ fn await_startup(
                     Err(error) => return Err(error),
                 };
                 if status["input_ready"] == true {
-                    return submit(
-                        control,
-                        schedule,
-                        agent,
-                        if schedule.session_id.is_some() {
-                            "resumed"
-                        } else {
-                            "new"
-                        },
-                    );
+                    return Ok(agent.clone());
                 }
                 last_reason = blocked_words(&status);
                 ensure!(
@@ -1515,7 +1645,7 @@ fn await_startup(
         }
         ensure!(
             Instant::now() < deadline,
-            "Timed out waiting for safe input on launched pane {pane}; no prompt sent. {last_reason}"
+            "Timed out waiting for safe input on {where_label}; no prompt sent. {last_reason}"
         );
         thread::sleep(Duration::from_millis(200));
     }
@@ -1562,6 +1692,7 @@ mod tests {
             guard: None,
             source: None,
             plugin: Some("hub".into()),
+            headless: None,
             placement: None,
         })
     }
@@ -1585,6 +1716,7 @@ mod tests {
             guard: None,
             source: None,
             plugin: Some("hub".into()),
+            headless: None,
             placement: None,
         };
         assert_eq!(
@@ -1696,6 +1828,7 @@ mod tests {
             guard: None,
             source: None,
             plugin: None,
+            headless: None,
             placement: None,
         };
         let starting = |cwd: &str| {
@@ -2109,5 +2242,92 @@ mod tests {
         );
         assert!(!outcome.unwrap_err().is::<DispatchUncertain>());
         assert_eq!(sent.len(), 1, "{sent:?}");
+    }
+
+    #[test]
+    fn await_startup_finds_headless_launch_without_a_pane_and_exact_match_allows_peers() {
+        struct MockProbe {
+            agents: Vec<Value>,
+            ready: bool,
+        }
+        impl StartupProbe for MockProbe {
+            fn list(&mut self) -> Result<Vec<Value>> {
+                Ok(self.agents.clone())
+            }
+            fn read_input(&mut self, _id: &str) -> Result<Value> {
+                Ok(json!({"input_ready": self.ready}))
+            }
+        }
+
+        let server = "headless:keeper,1,1,boot1";
+        let peer = json!({
+            "id": "agent-other",
+            "provider": "claude",
+            "session_id": "sess-other",
+            "process_key": "pk-other",
+            "conversation_key": "ck-other",
+            "server_key": server,
+            "pane": "",
+            "window": "",
+            "tmux_session_id": "",
+            "project": "Work",
+            "headless": true,
+        });
+        let target = json!({
+            "id": "agent-1",
+            "provider": "claude",
+            "session_id": "sess-1",
+            "process_key": "pk-1",
+            "conversation_key": "ck-1",
+            "server_key": server,
+            "pane": "",
+            "window": "",
+            "tmux_session_id": "",
+            "project": "Work",
+            "headless": true,
+        });
+        // Two headless agents share empty pane and server_key without tripping the same-pane guard.
+        let list = [peer.clone(), target.clone()];
+        assert_eq!(
+            exact_match(&list, "claude", "sess-1").unwrap().unwrap()["process_key"],
+            "pk-1"
+        );
+
+        let mut probe = MockProbe {
+            agents: vec![peer, target],
+            ready: true,
+        };
+        let mut schedule = nightly();
+        schedule.provider = "claude".into();
+        schedule.session_id = None;
+        let mut startup_receipt = json!({});
+        let awaited = Awaited::Headless {
+            server: server.into(),
+            process_key: Some("pk-1".into()),
+            session_id: None,
+        };
+        let found =
+            await_ready(&mut probe, &schedule, &[], &awaited, &mut startup_receipt).unwrap();
+        assert_eq!(found["process_key"], "pk-1");
+        assert_eq!(startup_receipt["session_id"], "sess-1");
+        assert_eq!(startup_receipt["pane"], "");
+        assert_eq!(startup_receipt["target"], "");
+
+        // Resumed headless agent known only by session_id also resolves.
+        schedule.session_id = Some("sess-1".into());
+        let resumed_awaited = Awaited::Headless {
+            server: server.into(),
+            process_key: None,
+            session_id: Some("sess-1".into()),
+        };
+        let found = await_ready(
+            &mut probe,
+            &schedule,
+            &[],
+            &resumed_awaited,
+            &mut startup_receipt,
+        )
+        .unwrap();
+        assert_eq!(found["session_id"], "sess-1");
     }
 }

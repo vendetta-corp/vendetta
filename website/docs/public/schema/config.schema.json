@@ -135,6 +135,14 @@
             ],
             "x-shared": "yes"
           },
+          "headless": {
+            "default": null,
+            "description": "Start new agents of this harness headless (without a terminal) by\ndefault when no placement is named; refused on harnesses that cannot\nrun headless.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "login": {
             "default": null,
             "description": "The login a new agent starts on when its create names none (`claude`,\n`codex`, `google`, `native`); its source is `logins`'. Unset: the\nfirst its harness runs on.",
@@ -5312,6 +5320,14 @@
                 "description": "The harness a manager's new agents run on, by id.",
                 "type": [
                   "string",
+                  "null"
+                ],
+                "x-shared": "yes"
+              },
+              "headless": {
+                "description": "Whether a manager's new agents start headless (without a terminal) or\nregular (in a terminal) by default.",
+                "type": [
+                  "boolean",
                   "null"
                 ],
                 "x-shared": "yes"

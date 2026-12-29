@@ -104,6 +104,10 @@ restart_stale_when_idle = false
 # logins = { claude = "own", codex = "coordinator" }
 [harnesses.claude]
 # command = ["claude1"]
+# Start new Claude agents headless (without a terminal) by default; pass --regular
+# (or placement = "tmux") to start one regular (in a terminal). The Master and
+# sandboxes stay regular.
+# headless = true
 # args = ["--dangerously-skip-permissions"]
 # Claude still asks before an rm it finds dangerous. This runs those too, even `rm -rf ~`,
 # and lets it act in any Chrome connected to your Claude account without asking:
