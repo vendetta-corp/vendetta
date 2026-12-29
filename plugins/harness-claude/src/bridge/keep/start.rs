@@ -30,6 +30,7 @@ const TALK: &[&str] = &[
     "--verbose",
     "--include-partial-messages",
     "--replay-user-messages",
+    // `stdio` is undocumented: `tests/claude_headless.py` watches it.
     "--permission-prompt-tool",
     "stdio",
     // Our Mod alone stays out: the keeper is its helper here.

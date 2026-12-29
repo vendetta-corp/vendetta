@@ -147,18 +147,12 @@ plan or other dialog, or close a panel.
 
 ## Without a terminal
 
-`src/bridge/keep/`: `vendetta-harness-claude keep` starts `claude -p` and is its helper; the Mod stays out.
+`src/bridge/keep/`: `vendetta-harness-claude keep` starts `claude -p`; the Mod stays out.
 
-- Claude holds both its pipes open itself, so it outlives its keeper; the keeper has a session of its own,
-  and on Linux a scope, so both outlive the worker.
-- `Keeper::heard` alone hands Claude's lines to the parts.
-- Give whole lines only: half a line with another after it ends Claude.
-- A message goes under our id as its `uuid`; `command_lifecycle` alone says it was given and read.
-- What it can't do yet is refused with a sentence for the owner; what Claude asks that nobody can
-  answer is declined, so no turn waits.
-- Never set `CLAUDE_CODE_ENTRYPOINT`: Claude sets it, and it decides what an account may use.
-- Never start a Claude on a conversation another one has: neither refuses, and both write its transcript.
-- `--permission-prompt-tool stdio` is undocumented: `tests/claude_headless.py` watches it.
+- Claude holds both its pipes, so it outlives its keeper. Half a line written to it ends it.
+- Refuse what it can't do with a sentence; decline what Claude asks that nobody can answer.
+- Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
+- Never start a Claude on a conversation another one has.
 
 ## Validation
 

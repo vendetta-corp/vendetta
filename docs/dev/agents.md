@@ -15,7 +15,7 @@ Discovering, launching, and controlling agents (`agents`, `src/control/methods*`
 
 ## Behavior to preserve
 
-- Every Vendetta launch (`vendetta agent create`, the TUI, schedules, Telegram, Master startup) uses one launcher: a fresh native pane in the real project's owned `Agents` window, index zero, same tmux socket. No hidden backing servers or projection terminals. Alone `placement: "headless"` has no pane (`terminals/headless.rs`): its harness's keeper holds it, and nothing that reads a screen or types may reach it.
+- Every Vendetta launch (`vendetta agent create`, the TUI, schedules, Telegram, Master startup) uses one launcher: a fresh native pane in the real project's owned `Agents` window, index zero, same tmux socket. No hidden backing servers or projection terminals. Only `placement: "headless"` has no pane (`terminals/headless.rs`): nothing that reads a screen or types may reach it.
 - Keep physical session/window/pane IDs separate from managed ownership, which is tied to PID and start time.
 - Selecting an agent zooms its native pane and keeps that selection across chooser closes; native scrollback and controls stay usable. Ordinary project windows and panes are preserved.
 - Manual and existing live agents stay where started; never adopt one by name, cwd, or title.
