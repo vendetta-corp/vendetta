@@ -920,8 +920,12 @@ fn next(
         "request_id": id, "pending_permission_requests": open,
         "response": {"claude_code_version": "2.1.358", "commands": [], "session_state": state}}}),
     );
-    // But for that, and what Claude was asked since.
+    // But for that, what every keeper asks at its start, and what Claude was asked since.
     keeper.desk.out.remove(0);
+    let asks = |line: &Value| {
+        (line["request"]["subtype"].as_str()).is_some_and(|asked| asked.starts_with("get_"))
+    };
+    keeper.desk.out.retain(|line| !asks(line));
     (keeper, folder)
 }
 
