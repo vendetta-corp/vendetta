@@ -191,7 +191,7 @@ impl Model {
     /// Asks for the open logged chat's reply as it is written while it is on screen, or stops asking.
     pub(crate) fn sync_live_text(&mut self, shown: bool) {
         let topic = (self.online() && shown && !self.log.shown)
-            .then(|| self.open.as_deref())
+            .then_some(self.open.as_deref())
             .flatten()
             .filter(|topic| self.chat.log_of(Some(topic)).is_some())
             .map(str::to_owned);
