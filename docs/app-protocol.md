@@ -360,13 +360,14 @@ preamble, provider, project, or conversation key the manager's copy carries. A l
 whose wording they don't know shows as written, beside the members they can read.
 Without `origin`, the owner sent it, or no one knows.
 An agent-side alert or timer message (`alert` or `timer` set) in the root chat
-carries `origin` `{kind,name,computer?,target?}` naming what sounded it: `process` (`name` its systemd
-unit or program, such as `bambu-watch-p1p`, or `vendetta` for a worker's own alert) or `plugin`
-(`name` the plugin's name), `computer` the computer that raised it when known, and `target`
-`{kind,name?}` what a tap opens (`resources` for Resources, `project` with the project's name,
-or `topic` with a chat ID). The apps draw the root chat as a **Notices** screen (open decisions
-on top, then alerts newest first, with no message box); a client that does not know `target.kind`
-shows the text without a tap. Alerts in an agent's own chat carry none: the chat is the agent.
+carries `origin` `{kind,name}` naming what sounded it (`process` with `name` its systemd
+unit or program, such as `bambu-watch-p1p`, or `vendetta` for a worker's own alert; or `plugin`
+with `name` the plugin's name) and `notice` `{computer?,target?}` with `computer` the computer
+that raised it when known and `target` `{kind,name?}` what a tap opens (`resources` for Resources,
+`project` with the project's name, or `topic` with a chat ID). The apps draw the root chat as a
+**Notices** screen (open decisions on top, then alerts and timers newest first, with no message
+box); a client that does not know `target.kind` shows the text without a tap. Alerts in an agent's
+own chat carry none: the chat is the agent.
 Clients derive what agent text reads aloud when they read it, with the shared kit
 (`crates/kit`), as the server's narration does; `fixtures/kit/speakable.json` holds cases.
 
