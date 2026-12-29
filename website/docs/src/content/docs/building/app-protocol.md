@@ -73,7 +73,7 @@ cannot inflate breaks the stream: it reconnects. Both apps ask for it.
 transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seconds`:
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
-[Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `send_age`: a send may carry `ago_ms`; `live_text`: it takes [`live_text`](#a-reply-as-it-is-written); `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
+[Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `send_age`: a send may carry `ago_ms`; `live_text`: it takes [`live_text`](#a-reply-as-it-is-written); `restart_headless`: `agents` `restart` takes `headless` to go on without a terminal or in one; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages` (the root chat's from its oldest open [secret card](#secret-requests) on, when that is older), `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers`, `self_worker` and `coordinator_web` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, `coordinator_web`, and `list`. Every later change is an event with a strictly increasing `seq`;
@@ -2124,12 +2124,14 @@ Clients show the control as "Stopping 0:07", counting from `stopping_ms`, and on
 approval open. It replies `{}` once the process exited; `ok: false` when the chat's agent
 is not the process the Stop reached, such as a new run of its conversation.
 
-`restart {topic, force?}` stops the chat's agent and resumes its conversation in the same
+`restart {topic, force?, headless?}` stops the chat's agent and resumes its conversation in the same
 chat on the harness build a launch starts now (`restart_agent`); messages it still held
-are sent again once it takes input. It replies `{resending, continues?}`: how many, and
-`continues` as `stop`'s. Refused, `ok: false` with a message starting `busy:`, while it
-works or a question or approval is open: clients ask (the kit's `force_restart_prompt`)
-and send `restart {topic, force: true}`.
+are sent again once it takes input. Optional `headless` switches it to headless without a
+terminal (`true`) or to a terminal (`false`), and when absent keeps how it ran. It replies
+`{resending, continues?}`: how many, and `continues` as `stop`'s. Refused, `ok: false` with
+a message starting `busy:`, while it works or a question or approval is open: clients ask
+(the kit's `force_restart_prompt`, or `force_switch_prompt` when switching) and send
+`restart {topic, force: true, headless?}`.
 
 `interrupt {topic}` ends the agent's current turn, as Escape does in its
 terminal (`interrupt_agent`); the agent keeps running and waits for the next

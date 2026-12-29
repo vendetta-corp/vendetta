@@ -79,10 +79,11 @@ impl State {
                 .get(&topic.id)
                 .and_then(|live| live.permission_mode.clone()),
             headless: (state != TopicState::Exited)
-                && self
-                    .live_states
-                    .get(&topic.id)
-                    .is_some_and(|live| live.headless),
+                && (self.live_headless.contains(&topic.id)
+                    || self
+                        .live_states
+                        .get(&topic.id)
+                        .is_some_and(|live| live.headless)),
             choice_ms: self
                 .live_states
                 .get(&topic.id)
@@ -1635,6 +1636,43 @@ impl State {
                 self.emit_topic(&topic);
             }
         }
+    }
+
+    /// Records which live listed conversations run headless, including agents
+    /// whose state is Unknown (which `set_live_states` leaves to the router).
+    pub(crate) fn set_live_headless(&mut self, keys: &HashSet<String>) {
+        self.hold_list();
+        let next: HashSet<String> = self
+            .conversation_keys
+            .iter()
+            .filter(|(_, key)| keys.contains(*key))
+            .map(|(topic, _)| topic.clone())
+            .collect();
+        let mut changed: Vec<String> = self
+            .live_headless
+            .symmetric_difference(&next)
+            .cloned()
+            .collect();
+        changed.sort();
+        let before: Vec<Option<bool>> = changed
+            .iter()
+            .map(|id| {
+                self.persisted
+                    .topics
+                    .get(id)
+                    .map(|topic| self.wire_topic(topic).headless)
+            })
+            .collect();
+        self.live_headless = next;
+        for (id, before) in changed.iter().zip(before) {
+            if let Some(topic) = self.persisted.topics.get(id).cloned()
+                && !topic.deleted
+                && Some(self.wire_topic(&topic).headless) != before
+            {
+                self.emit_topic(&topic);
+            }
+        }
+        self.release_list();
     }
 
     pub(crate) fn set_teams(&mut self, teams: HashMap<String, Placement>) {

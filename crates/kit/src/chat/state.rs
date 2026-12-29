@@ -42,6 +42,8 @@ pub struct Features {
     pub send_age: bool,
     /// It tells a reply as it is written.
     pub live_text: bool,
+    /// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
+    pub restart_headless: bool,
 }
 
 impl Features {
@@ -57,6 +59,7 @@ impl Features {
         self.admin = features.admin;
         self.send_age = features.send_age;
         self.live_text = features.live_text;
+        self.restart_headless = features.restart_headless;
     }
 }
 

@@ -2,6 +2,7 @@
 // on a chat row, in the overview, and on the board, where its window's menu puts the chat and a voice note first;
 // in the open chat's bar; and as a row's swipe actions.
 import * as kit from "./rust";
+import { knownHarnesses } from "./harnesses";
 import type { Topic } from "./models";
 
 /** One of a chat's actions; a toggle names what it does now (`unpin`, `unmute`, …). */
@@ -38,6 +39,8 @@ export type ChatAction =
   | "start"
   | "retry"
   | "restart"
+  | "goHeadless"
+  | "goTerminal"
   | "pause"
   | "stop"
   | "delete"
@@ -86,6 +89,10 @@ export interface ChatMenuContext {
   pending?: ChatAction[];
   /** The bar's chat is the root chat, with no agent. */
   root?: boolean;
+  /** The chat's harness declares `headless`. */
+  harnessHeadless?: boolean;
+  /** The server's `agents restart` takes `headless`. */
+  restartHeadless?: boolean;
 }
 
 /** Which menu: a row's (the default), the open chat's bar, or a row's swipes (leading, then trailing). */
@@ -93,7 +100,10 @@ export type ChatMenuKind = "row" | "bar" | "swipes";
 
 /** The chat's menu in sections, a rule between each, as the kit reads the chat (none for the root chat); `names` are its managers' titles. */
 export function chatMenu(topic: Topic | undefined, context: ChatMenuContext, names: Record<string, string> = {}, kind: ChatMenuKind = "row"): ChatMenuItem[][] {
-  return JSON.parse(kit.chatMenu(kind, topic && JSON.stringify(topic), JSON.stringify(context), JSON.stringify(names))) as ChatMenuItem[][];
+  const full = context.harnessHeadless === undefined && topic?.provider
+    ? { ...context, harnessHeadless: kit.harnessSupportsHeadless(knownHarnesses(), topic.provider) }
+    : context;
+  return JSON.parse(kit.chatMenu(kind, topic && JSON.stringify(topic), JSON.stringify(full), JSON.stringify(names))) as ChatMenuItem[][];
 }
 
 /** The manager whose team Remove from manager leaves, for a row drawn beneath `under`: that one, else its only one; none for every team. */

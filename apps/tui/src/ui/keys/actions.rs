@@ -66,9 +66,8 @@ impl App {
             if targets.iter().any(|t| t.pid == agent.pid) {
                 return;
             }
-            let process_key = sandboxes
-                .get(&agent.pid)
-                .map(|sandbox| sandbox.process_key.clone());
+            let sandbox_entry = sandboxes.get(&agent.pid);
+            let process_key = sandbox_entry.map(|sandbox| sandbox.process_key.clone());
             let start = match &process_key {
                 Some(_) => String::new(),
                 None => vendetta_ui_common::process::process_start(agent.pid),
@@ -76,6 +75,18 @@ impl App {
             if start.is_empty() && process_key.is_none() {
                 return;
             }
+            let sandbox = sandbox_entry.is_some_and(|entry| {
+                !entry.name.is_empty()
+                    || crate::sandboxes_ui::sandbox_like(vendetta_protocol::on_its_worker(
+                        &entry.process_key,
+                    ))
+            });
+            let shared = sandbox_entry.is_some_and(|entry| entry.shared.is_some());
+            let declared = self
+                .teams
+                .live
+                .get(&(agent.provider.to_string(), agent.pid))
+                .is_some_and(|key| self.teams.declared.contains_key(key));
             targets.push(StopTarget {
                 provider: agent.provider.to_string(),
                 pid: agent.pid,
@@ -85,6 +96,11 @@ impl App {
                 project: project.to_owned(),
                 state: agent.state,
                 stopping_ms: None,
+                headless: agent.headless,
+                master: self.is_master(agent),
+                sandbox,
+                shared,
+                declared,
             });
         };
         if self.focus == Focus::History && !tagged {
@@ -142,6 +158,73 @@ impl App {
         self.mode = Mode::Restart {
             target,
             force: false,
+            headless: None,
+        };
+    }
+
+    /// Asks to switch the selected agent between headless and a terminal.
+    /// Uses the kit's `chat_menu::can_switch_headless` rule.
+    pub(in crate::ui) fn switch_headless_mode(&mut self) {
+        if self.restarting.is_some() {
+            self.error = "An agent is still restarting.".into();
+            return;
+        }
+        let mut targets = self.live_targets(false);
+        let Some(target) = targets.pop().filter(|_| targets.is_empty()) else {
+            self.error = if targets.is_empty() {
+                "No running agent is selected.".into()
+            } else {
+                "Select one agent to switch.".into()
+            };
+            return;
+        };
+        let stopping = self
+            .teams
+            .live
+            .get(&(target.provider.clone(), target.pid))
+            .is_some_and(|key| self.teams.stopping.contains_key(key));
+        if stopping {
+            self.error = "It is being stopped.".into();
+            return;
+        }
+        let chat = vendetta_kit::chat_menu::Chat {
+            master: target.master,
+            sandbox: target.sandbox,
+            shared: target.shared.then_some(true),
+            declared: target.declared,
+            headless: target.headless,
+            ..vendetta_kit::chat_menu::Chat::default()
+        };
+        let context = vendetta_kit::chat_menu::Context {
+            harness_headless: crate::harnesses::has(
+                &target.provider,
+                vendetta_protocol::Capability::Headless,
+            ),
+            restart_headless: true,
+            ..vendetta_kit::chat_menu::Context::default()
+        };
+        if !vendetta_kit::chat_menu::can_switch_headless(&chat, &context) {
+            self.error = if target.master {
+                "The Master cannot switch between headless and a terminal.".into()
+            } else if target.sandbox {
+                "Sandbox agents cannot run headless.".into()
+            } else if target.shared {
+                "Shared agents can only be switched by their owner.".into()
+            } else if target.declared {
+                "Declared agents follow their vendetta.toml.".into()
+            } else {
+                format!(
+                    "{} does not support running headless.",
+                    crate::harnesses::name(&target.provider)
+                )
+            };
+            return;
+        }
+        let to_headless = !target.headless;
+        self.mode = Mode::Restart {
+            target,
+            force: false,
+            headless: Some(to_headless),
         };
     }
 

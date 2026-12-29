@@ -7,7 +7,7 @@ mod workers;
 
 use super::*;
 #[cfg(test)]
-pub(super) use workers::restart_outcome;
+pub(super) use workers::{restart_outcome, restart_rpc_refusal};
 
 /// What the loop does after an event.
 pub(super) enum Flow {
@@ -397,6 +397,7 @@ fn handle(
         Some(Action::CloseTagged) => app.kill_mode(true),
         Some(Action::Stop) => app.stop_mode(),
         Some(Action::Restart) => app.restart_mode(),
+        Some(Action::SwitchHeadless) => app.switch_headless_mode(),
         Some(Action::Absorb) => app.absorb_mode(),
         Some(Action::Mute) => app.toggle_mark(Mark::Mute, terminals.socket(), true),
         Some(Action::Pin) => app.toggle_pin(terminals.socket()),

@@ -11813,10 +11813,11 @@ public struct KitMenuChat {
     public var deleteWaits: Bool
     public var deleteSent: Bool
     public var headless: Bool
+    public var sandbox: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(master: Bool, manager: Bool, teamUpdates: Bool, managers: [String], muted: Bool, kept: Bool, ephemeral: Bool, snoozed: Bool, settled: Bool, declared: Bool, startable: Bool, starting: Bool, retry: Bool, running: Bool, exited: Bool, over: Bool, shared: Bool?, stopping: Bool, update: Bool, deleteWaits: Bool, deleteSent: Bool, headless: Bool) {
+    public init(master: Bool, manager: Bool, teamUpdates: Bool, managers: [String], muted: Bool, kept: Bool, ephemeral: Bool, snoozed: Bool, settled: Bool, declared: Bool, startable: Bool, starting: Bool, retry: Bool, running: Bool, exited: Bool, over: Bool, shared: Bool?, stopping: Bool, update: Bool, deleteWaits: Bool, deleteSent: Bool, headless: Bool, sandbox: Bool) {
         self.master = master
         self.manager = manager
         self.teamUpdates = teamUpdates
@@ -11839,6 +11840,7 @@ public struct KitMenuChat {
         self.deleteWaits = deleteWaits
         self.deleteSent = deleteSent
         self.headless = headless
+        self.sandbox = sandbox
     }
 }
 
@@ -11915,6 +11917,9 @@ extension KitMenuChat: Equatable, Hashable {
         if lhs.headless != rhs.headless {
             return false
         }
+        if lhs.sandbox != rhs.sandbox {
+            return false
+        }
         return true
     }
 
@@ -11941,6 +11946,7 @@ extension KitMenuChat: Equatable, Hashable {
         hasher.combine(deleteWaits)
         hasher.combine(deleteSent)
         hasher.combine(headless)
+        hasher.combine(sandbox)
     }
 }
 
@@ -11974,7 +11980,8 @@ public struct FfiConverterTypeKitMenuChat: FfiConverterRustBuffer {
                 update: FfiConverterBool.read(from: &buf), 
                 deleteWaits: FfiConverterBool.read(from: &buf), 
                 deleteSent: FfiConverterBool.read(from: &buf), 
-                headless: FfiConverterBool.read(from: &buf)
+                headless: FfiConverterBool.read(from: &buf), 
+                sandbox: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -12001,6 +12008,7 @@ public struct FfiConverterTypeKitMenuChat: FfiConverterRustBuffer {
         FfiConverterBool.write(value.deleteWaits, into: &buf)
         FfiConverterBool.write(value.deleteSent, into: &buf)
         FfiConverterBool.write(value.headless, into: &buf)
+        FfiConverterBool.write(value.sandbox, into: &buf)
     }
 }
 
@@ -12035,10 +12043,12 @@ public struct KitMenuContext {
     public var under: String?
     public var pending: [String]
     public var root: Bool
+    public var harnessHeadless: Bool
+    public var restartHeadless: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(window: Bool, interrupt: Bool, voice: Bool, voiceMode: Bool, unread: Bool, unreachable: Bool, hostAway: Bool, pinned: Bool, under: String?, pending: [String], root: Bool) {
+    public init(window: Bool, interrupt: Bool, voice: Bool, voiceMode: Bool, unread: Bool, unreachable: Bool, hostAway: Bool, pinned: Bool, under: String?, pending: [String], root: Bool, harnessHeadless: Bool, restartHeadless: Bool) {
         self.window = window
         self.interrupt = interrupt
         self.voice = voice
@@ -12050,6 +12060,8 @@ public struct KitMenuContext {
         self.under = under
         self.pending = pending
         self.root = root
+        self.harnessHeadless = harnessHeadless
+        self.restartHeadless = restartHeadless
     }
 }
 
@@ -12093,6 +12105,12 @@ extension KitMenuContext: Equatable, Hashable {
         if lhs.root != rhs.root {
             return false
         }
+        if lhs.harnessHeadless != rhs.harnessHeadless {
+            return false
+        }
+        if lhs.restartHeadless != rhs.restartHeadless {
+            return false
+        }
         return true
     }
 
@@ -12108,6 +12126,8 @@ extension KitMenuContext: Equatable, Hashable {
         hasher.combine(under)
         hasher.combine(pending)
         hasher.combine(root)
+        hasher.combine(harnessHeadless)
+        hasher.combine(restartHeadless)
     }
 }
 
@@ -12130,7 +12150,9 @@ public struct FfiConverterTypeKitMenuContext: FfiConverterRustBuffer {
                 pinned: FfiConverterBool.read(from: &buf), 
                 under: FfiConverterOptionString.read(from: &buf), 
                 pending: FfiConverterSequenceString.read(from: &buf), 
-                root: FfiConverterBool.read(from: &buf)
+                root: FfiConverterBool.read(from: &buf), 
+                harnessHeadless: FfiConverterBool.read(from: &buf), 
+                restartHeadless: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -12146,6 +12168,8 @@ public struct FfiConverterTypeKitMenuContext: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.under, into: &buf)
         FfiConverterSequenceString.write(value.pending, into: &buf)
         FfiConverterBool.write(value.root, into: &buf)
+        FfiConverterBool.write(value.harnessHeadless, into: &buf)
+        FfiConverterBool.write(value.restartHeadless, into: &buf)
     }
 }
 
@@ -15968,6 +15992,10 @@ public struct KitRowMenuAsk {
      * The actions on their way to the server.
      */
     public var pending: [String]
+    /**
+     * The chat's harness declares `headless`.
+     */
+    public var harnessHeadless: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -15986,7 +16014,10 @@ public struct KitRowMenuAsk {
          */names: [String: String], 
         /**
          * The actions on their way to the server.
-         */pending: [String]) {
+         */pending: [String], 
+        /**
+         * The chat's harness declares `headless`.
+         */harnessHeadless: Bool) {
         self.topic = topic
         self.unread = unread
         self.marked = marked
@@ -15997,6 +16028,7 @@ public struct KitRowMenuAsk {
         self.voiceMode = voiceMode
         self.names = names
         self.pending = pending
+        self.harnessHeadless = harnessHeadless
     }
 }
 
@@ -16037,6 +16069,9 @@ extension KitRowMenuAsk: Equatable, Hashable {
         if lhs.pending != rhs.pending {
             return false
         }
+        if lhs.harnessHeadless != rhs.harnessHeadless {
+            return false
+        }
         return true
     }
 
@@ -16051,6 +16086,7 @@ extension KitRowMenuAsk: Equatable, Hashable {
         hasher.combine(voiceMode)
         hasher.combine(names)
         hasher.combine(pending)
+        hasher.combine(harnessHeadless)
     }
 }
 
@@ -16072,7 +16108,8 @@ public struct FfiConverterTypeKitRowMenuAsk: FfiConverterRustBuffer {
                 voice: FfiConverterBool.read(from: &buf), 
                 voiceMode: FfiConverterBool.read(from: &buf), 
                 names: FfiConverterDictionaryStringString.read(from: &buf), 
-                pending: FfiConverterSequenceString.read(from: &buf)
+                pending: FfiConverterSequenceString.read(from: &buf), 
+                harnessHeadless: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -16087,6 +16124,7 @@ public struct FfiConverterTypeKitRowMenuAsk: FfiConverterRustBuffer {
         FfiConverterBool.write(value.voiceMode, into: &buf)
         FfiConverterDictionaryStringString.write(value.names, into: &buf)
         FfiConverterSequenceString.write(value.pending, into: &buf)
+        FfiConverterBool.write(value.harnessHeadless, into: &buf)
     }
 }
 
@@ -16347,11 +16385,12 @@ public struct KitScalars {
     public var voiceMaxSeconds: UInt32?
     public var webPushKey: String?
     public var admin: Bool
+    public var restartHeadless: Bool
     public var awaitingCopies: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, awaitingCopies: UInt32) {
+    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, restartHeadless: Bool, awaitingCopies: UInt32) {
         self.epoch = epoch
         self.seq = seq
         self.rootRead = rootRead
@@ -16363,6 +16402,7 @@ public struct KitScalars {
         self.voiceMaxSeconds = voiceMaxSeconds
         self.webPushKey = webPushKey
         self.admin = admin
+        self.restartHeadless = restartHeadless
         self.awaitingCopies = awaitingCopies
     }
 }
@@ -16407,6 +16447,9 @@ extension KitScalars: Equatable, Hashable {
         if lhs.admin != rhs.admin {
             return false
         }
+        if lhs.restartHeadless != rhs.restartHeadless {
+            return false
+        }
         if lhs.awaitingCopies != rhs.awaitingCopies {
             return false
         }
@@ -16425,6 +16468,7 @@ extension KitScalars: Equatable, Hashable {
         hasher.combine(voiceMaxSeconds)
         hasher.combine(webPushKey)
         hasher.combine(admin)
+        hasher.combine(restartHeadless)
         hasher.combine(awaitingCopies)
     }
 }
@@ -16449,6 +16493,7 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
                 voiceMaxSeconds: FfiConverterOptionUInt32.read(from: &buf), 
                 webPushKey: FfiConverterOptionString.read(from: &buf), 
                 admin: FfiConverterBool.read(from: &buf), 
+                restartHeadless: FfiConverterBool.read(from: &buf), 
                 awaitingCopies: FfiConverterUInt32.read(from: &buf)
         )
     }
@@ -16465,6 +16510,7 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
         FfiConverterOptionUInt32.write(value.voiceMaxSeconds, into: &buf)
         FfiConverterOptionString.write(value.webPushKey, into: &buf)
         FfiConverterBool.write(value.admin, into: &buf)
+        FfiConverterBool.write(value.restartHeadless, into: &buf)
         FfiConverterUInt32.write(value.awaitingCopies, into: &buf)
     }
 }
@@ -31067,6 +31113,16 @@ public func forceRestartPrompt() -> String  {
 })
 }
 /**
+ * What a forced switch to headless or a terminal asks before it runs.
+ */
+public func forceSwitchPrompt(headless: Bool) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_force_switch_prompt(
+        FfiConverterBool.lower(headless),$0
+    )
+})
+}
+/**
  * An RFC 3339 instant in milliseconds, with any number of fractional
  * digits, which are dropped: `2026-11-13T09:30:00.123+02:00`.
  */
@@ -33739,6 +33795,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_force_restart_prompt() != 4199) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_force_switch_prompt() != 25136) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_instant_parse() != 51158) {

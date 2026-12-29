@@ -540,11 +540,12 @@ bridge still held are withdrawn first and sent again, once, as their senders sen
 the new run takes input. It replies `{id, restarted: true, target, conversation_key,
 resending, continues?}`, `continues` as `close_agent`'s, or `{id, restarted: false,
 rejected: true, reason}` with nothing stopped; the reason starts with `busy:`, `gone:`,
-`unsupported:`, or `master:`. The worker's own restarts after a refused login or a lost state
+`unsupported:`, `already:`, or `master:`. The worker's own restarts after a refused login or a lost state
 take only agents Vendetta launched. A SIGTERM the agent outlives for 5 s is followed by SIGKILL.
-`vendetta agent restart KEY [--force]` calls it.
+`vendetta agent restart KEY [--force] [--headless|--regular]` calls it.
 `headless` says how it runs next, without a terminal (`true`) or in one (`false`); left out,
-as it did. A change of kind is refused with nothing stopped for a harness that can't, an agent
+as it did. Passing the kind it already runs as does nothing and refuses `already:`, also with
+`force`. A change of kind is refused with nothing stopped for a harness that can't, an agent
 of a project file or in a sandbox, or, without `force`, text not sent yet in its terminal. If
 the new kind doesn't start, the conversation resumes as it was, and a note in its chat says why.
 

@@ -525,10 +525,10 @@ pub enum Command {
         /// Even mid-turn, or with a question or approval open.
         #[arg(long)]
         force: bool,
-        /// Without any terminal from now on.
+        /// Without any terminal from now on (refused if already headless).
         #[arg(long, hide = true, conflicts_with = "regular")]
         headless: bool,
-        /// In a terminal from now on.
+        /// In a terminal from now on (refused if already in a terminal).
         #[arg(long, hide = true)]
         regular: bool,
     },

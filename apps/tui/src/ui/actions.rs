@@ -378,6 +378,11 @@ impl App {
                 self.restart_mode();
                 self.tags = tags;
             }
+            Action::SwitchHeadless => {
+                let tags = std::mem::take(&mut self.tags);
+                self.switch_headless_mode();
+                self.tags = tags;
+            }
             Action::Mute => self.toggle_mark(Mark::Mute, socket, false),
             Action::Keep => self.toggle_mark(Mark::Keep, socket, false),
             // The agent's own name, which every app shows.

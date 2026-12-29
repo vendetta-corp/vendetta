@@ -780,9 +780,15 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(V
 
 /// Restart: the core's `restart_agent`, the owner's. The exact process stops
 /// and its conversation resumes in the same chat on the harness build a
-/// launch starts now; messages it held are sent again once. Refused mid-turn
-/// or with a question or approval open, unless `force`.
-pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) -> Result<Value> {
+/// launch starts now; messages it held are sent again once. `headless` switches
+/// it to headless (`true`) or a terminal (`false`), or keeps how it ran when
+/// absent. Refused mid-turn or with a question or approval open, unless `force`.
+pub(super) fn restart_agent(
+    shared: &Shared,
+    conversation: &str,
+    force: bool,
+    headless: Option<bool>,
+) -> Result<Value> {
     const UNDONE: &str = "Nothing was restarted.";
     ensure!(
         !shared_by_another(conversation),
@@ -795,13 +801,15 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
             "The restart's outcome is unknown; check the agent before trying again.".into(),
         ))
     };
+    let mut params = json!({"id": id, "force": force});
+    if let Some(headless) = headless {
+        params["headless"] = json!(headless);
+    }
     let receipt = client
-        .call_timeout(
-            "restart_agent",
-            json!({"id": id, "force": force}),
-            run_time(),
-        )
-        .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
+        .call_timeout("restart_agent", params, run_time())
+        .map_err(|error| {
+            restart_error(shared, conversation, &error, UNDONE).unwrap_or_else(uncertain)
+        })?;
     if receipt["id"] != id {
         return Err(uncertain());
     }
@@ -818,6 +826,43 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
     let reason = receipt["reason"].as_str().unwrap_or_default();
     // `busy:` asks the device to offer Force restart.
     bail!("{}", if reason.is_empty() { UNDONE } else { reason })
+}
+
+/// An error the worker answered on `restart_agent`: an older worker refusing
+/// `headless` gets `runs_older`, and any other answered refusal keeps its words
+/// with `undone`. None when the restart may have run ([`vendetta_protocol_rt::may_have_run`]).
+fn restart_error(
+    shared: &Shared,
+    conversation: &str,
+    error: &anyhow::Error,
+    undone: &str,
+) -> Option<anyhow::Error> {
+    if vendetta_protocol_rt::may_have_run(error) {
+        return None;
+    }
+    let said = error.to_string();
+    if said.contains("unknown field `headless`") {
+        let worker = vendetta_protocol::worker_identity(conversation)
+            .map(|(id, _)| format!("computer {id}"))
+            .or_else(|| {
+                shared
+                    .hub
+                    .lock()
+                    .serving_worker()
+                    .map(|name| format!("computer {name}"))
+            })
+            .unwrap_or_else(|| "computer it runs on".to_owned());
+        return Some(anyhow::anyhow!(vendetta_protocol::rpc::launch::runs_older(
+            &worker
+        )));
+    }
+    if said.ends_with(undone) || said.ends_with("nothing was restarted.") {
+        Some(anyhow::anyhow!("{said}"))
+    } else if said.ends_with('.') {
+        Some(anyhow::anyhow!("{said} {undone}"))
+    } else {
+        Some(anyhow::anyhow!("{said}. {undone}"))
+    }
 }
 
 /// One read-only worker call: its error ends with `undone`, such as "Nothing was stopped.".

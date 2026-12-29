@@ -98,6 +98,7 @@ extension ChatState {
         let voice = s.voiceMaxSeconds.map(Int.init)
         if voiceMaxSeconds != voice { voiceMaxSeconds = voice }
         if admin != s.admin { admin = s.admin }
+        if restartHeadless != s.restartHeadless { restartHeadless = s.restartHeadless }
         if awaitingCopies != Int(s.awaitingCopies) { awaitingCopies = Int(s.awaitingCopies) }
         for topic in report.topics {
             topics[topic.id] = Topic(kit: topic)

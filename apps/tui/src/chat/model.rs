@@ -84,9 +84,9 @@ pub(crate) enum Pending {
     /// A note to a shared chat's people.
     Note(String),
     /// An `agents` action from the chat menu or its dialogs: the chat, the
-    /// action, and what its toast names (`agent_toasts`). A restart refused
-    /// as busy offers Force restart.
-    Agent(String, String, ToastSubject),
+    /// action, what its toast names (`agent_toasts`), and for `restart` its
+    /// optional `headless` target and whether `force` was already set.
+    Agent(String, String, ToastSubject, Option<bool>, bool),
     /// A plugin's item in the chat menu: the chat, the plugin.
     Plugin(String, String),
     /// Usage & context's read of a chat's agent.
@@ -163,9 +163,9 @@ pub(crate) struct Model {
     pub infos: HashMap<String, Info>,
     /// A plugin page an action's result asked to open: plugin, page.
     pub follow: Option<(String, String)>,
-    /// The chat whose restart the worker refused as busy: the view asks
-    /// whether to force it.
-    pub force_restart: Option<String>,
+    /// The chat whose restart the worker refused as busy, with its optional
+    /// `headless` target: the view asks whether to force it.
+    pub force_restart: Option<(String, Option<bool>)>,
     tasks_asked: bool,
     /// Each chat's slash commands, as `agents commands` listed them.
     pub commands: HashMap<String, Vec<(String, String)>>,
@@ -774,12 +774,12 @@ impl Model {
             link: figures,
             ..Changed::default()
         };
-        if let Pending::Agent(topic, action, subject) = &request.kind {
+        if let Pending::Agent(topic, action, subject, headless, forced) = &request.kind {
             let outcome = match &outcome {
                 Ok(value) => Ok(value),
                 Err((message, uncertain)) => Err((message.as_str(), *uncertain)),
             };
-            self.agent_settled(topic, action, subject.clone(), outcome);
+            self.agent_settled(topic, action, subject.clone(), *headless, *forced, outcome);
             return changed;
         }
         let mut changed = changed;
@@ -1123,8 +1123,18 @@ impl Model {
         args: Value,
         subject: ToastSubject,
     ) {
+        let headless = (action == "restart")
+            .then(|| args["headless"].as_bool())
+            .flatten();
+        let forced = action == "restart" && args["force"] == true;
         self.request(
-            Pending::Agent(topic.to_owned(), action.to_owned(), subject),
+            Pending::Agent(
+                topic.to_owned(),
+                action.to_owned(),
+                subject,
+                headless,
+                forced,
+            ),
             json!({"type": "agents", "action": action, "args": args}),
             false,
         );
@@ -1136,6 +1146,8 @@ impl Model {
         topic: &str,
         action: &str,
         mut subject: ToastSubject,
+        headless: Option<bool>,
+        forced: bool,
         outcome: Result<&Value, (&str, bool)>,
     ) {
         use vendetta_kit::agent_toasts::{Outcome, agent_toast};
@@ -1163,9 +1175,11 @@ impl Model {
                 (Outcome::Done, "")
             }
             Err((message, _))
-                if action == "restart" && vendetta_kit::restart::offers_force(message) =>
+                if !forced
+                    && action == "restart"
+                    && vendetta_kit::restart::offers_force(message) =>
             {
-                self.force_restart = Some(topic.to_owned());
+                self.force_restart = Some((topic.to_owned(), headless));
                 return;
             }
             Err((message, true)) => (Outcome::Uncertain, message),
@@ -1191,7 +1205,7 @@ impl Model {
                 Pending::ForceStop(t) if t == topic => busy.force_stopping = true,
                 Pending::Interrupt(t) if t == topic => busy.interrupting = true,
                 Pending::Rename(t) if t == topic => busy.renaming = true,
-                Pending::Agent(t, action, _) if t == topic => match action.as_str() {
+                Pending::Agent(t, action, _, _, _) if t == topic => match action.as_str() {
                     "restart" => busy.restarting = true,
                     "mute" => busy.muting = true,
                     "keep" => busy.keeping = true,
@@ -1212,7 +1226,7 @@ impl Model {
                 Pending::Delete(t) if t == topic => "delete",
                 Pending::Stop(t) | Pending::ForceStop(t) if t == topic => "stop",
                 Pending::Interrupt(t) if t == topic => "interrupt",
-                Pending::Agent(t, action, _) if t == topic => match action.as_str() {
+                Pending::Agent(t, action, _, _, _) if t == topic => match action.as_str() {
                     "start_declared" => "start",
                     "set_team_updates" => "teamUpdates",
                     "take_back_deletion" => "takeBack",

@@ -536,15 +536,18 @@ extension AppModel {
     }
 
     /// Restarts a chat's agent: it stops, and its conversation resumes in the
-    /// same chat on the harness build a launch starts now. True when the
-    /// worker refused it as busy (working, or a question or approval open):
-    /// the caller asks with `forceRestartPrompt()`, then sends it with `force`.
+    /// same chat on the harness build a launch starts now; `headless` switches
+    /// it to headless (`true`) or a terminal (`false`). True when the worker
+    /// refused it as busy (working, or a question or approval open): the caller
+    /// asks with `forceRestartPrompt()` or `forceSwitchPrompt`, then sends it
+    /// with `force`.
     @discardableResult
-    func restart(topic: String, force: Bool = false) async -> Bool {
+    func restart(topic: String, force: Bool = false, headless: Bool? = nil) async -> Bool {
         guard restarting.insert(topic).inserted else { return false }
         defer { restarting.remove(topic) }
         var args: [String: JSON] = ["topic": .string(topic)]
         if force { args["force"] = .bool(true) }
+        if let headless { args["headless"] = .bool(headless) }
         switch await request("agents", "restart", .object(args), timeout: Self.runTimeout) {
         case .done(let value):
             Haptics.success()

@@ -521,6 +521,7 @@ pub struct KitScalars {
     pub voice_max_seconds: Option<u32>,
     pub web_push_key: Option<String>,
     pub admin: bool,
+    pub restart_headless: bool,
     pub awaiting_copies: u32,
 }
 
@@ -987,6 +988,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
             voice_max_seconds: f.voice_max_seconds,
             web_push_key: f.web_push_key.clone(),
             admin: f.admin,
+            restart_headless: f.restart_headless,
             awaiting_copies: state.awaiting.len() as u32,
         },
         topics,

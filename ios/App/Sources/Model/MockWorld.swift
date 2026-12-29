@@ -182,6 +182,7 @@ extension MockSocket {
         if running.contains(id) { topic["state"] = "running" }
         if topic["state"] == "running" { topic["tools"] = tools[id] }
         if topic["state"] != "exited" { topic["subagents"] = subagents[id] }
+        if restartedHeadless[id] == true, topic["state"] != "exited" { topic["headless"] = true }
         // Cart totals and Deploy reload for the admin's new tools once idle.
         if ["t-thinking", "t-approval"].contains(id), ["running", "question", "approval"].contains(topic["state"]?.string ?? "") {
             topic["reload_pending"] = true
@@ -563,7 +564,7 @@ extension MockSocket {
         snapshot["progress"] = Self.progressSnapshot()
         snapshot["harnesses"] = Self.harnesses
         snapshot["features"] = [
-            "send_age": true, "live_text": true, "personal_hub": true, "live_activities": .bool(MockSocket.showsLive), "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
+            "send_age": true, "live_text": true, "restart_headless": true, "personal_hub": true, "live_activities": .bool(MockSocket.showsLive), "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,
             // `-UITestVoiceLimit 8`: voice notes stop and send after 8 seconds.
             "voice_max_seconds": .number(Double(UITestScenario.argument("-UITestVoiceLimit").flatMap(Int.init) ?? 900)),

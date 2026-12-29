@@ -243,6 +243,7 @@ impl Shared {
             deflate_stream: false,
             send_age: true,
             live_text: true,
+            restart_headless: true,
         }
     }
 }

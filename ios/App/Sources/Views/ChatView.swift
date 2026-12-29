@@ -44,7 +44,7 @@ struct ChatView: View {
     /// Force stop, asked once its agent ran on after a Stop.
     @State private var confirmForceStop = false
     /// A Restart the worker refused as busy, asking to force it.
-    @State private var restartAsking: String?
+    @State private var restartAsking: RestartAsk?
     @State private var confirmDelete = false
     @State private var renaming = false
     @State private var picturing = false

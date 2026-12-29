@@ -412,6 +412,9 @@ pub(crate) struct State {
     /// agent, shown before the router's saved name catches up
     /// (`watch_states`). Never persisted.
     live_states: HashMap<String, Live>,
+    /// Topics whose live listed agent runs headless, including while its state
+    /// is Unknown (which `live_states` leaves to the router).
+    live_headless: HashSet<String>,
     /// Each listed conversation's process, as last read.
     processes: HashMap<String, String>,
     /// Chats whose agent a Stop here ended, with that process: exited until
@@ -685,6 +688,7 @@ impl Hub {
                 conversation_keys: HashMap::new(),
                 link_keys: HashMap::new(),
                 live_states: HashMap::new(),
+                live_headless: HashSet::new(),
                 processes: HashMap::new(),
                 stopped: HashMap::new(),
                 worker_id: None,

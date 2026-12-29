@@ -313,13 +313,21 @@ pub(super) fn handle_mode(
             }
             Some(Flow::Stay)
         }
-        Mode::Restart { target, force } => {
+        Mode::Restart {
+            target,
+            force,
+            headless,
+        } => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
                 Some(Action::Confirm) => {
-                    let (target, force) = (target.clone(), *force);
-                    app.notice = format!("Restarting {}…", target_name(&target));
-                    app.restarting = Some(restart_agent(terminals, target, force));
+                    let (target, force, headless) = (target.clone(), *force, *headless);
+                    app.notice = match headless {
+                        Some(true) => format!("Moving {} headless…", target_name(&target)),
+                        Some(false) => format!("Moving {} to a terminal…", target_name(&target)),
+                        None => format!("Restarting {}…", target_name(&target)),
+                    };
+                    app.restarting = Some(restart_agent(terminals, target, force, headless));
                     app.mode = Mode::Normal;
                 }
                 _ => {}

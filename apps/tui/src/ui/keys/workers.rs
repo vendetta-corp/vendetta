@@ -120,11 +120,13 @@ fn listed_id(listed: &serde_json::Value, target: &StopTarget) -> Option<String> 
 }
 
 /// Restarts one agent through the worker's `restart_agent`: its exact process
-/// stops and its conversation resumes on the installed build. Never retried.
+/// stops and its conversation resumes on the installed build, or switches
+/// between headless and a terminal when `headless` is set. Never retried.
 pub(super) fn restart_agent(
     terminals: &Terminals,
     target: StopTarget,
     force: bool,
+    headless: Option<bool>,
 ) -> mpsc::Receiver<Restarted> {
     let socket = terminals.socket().to_path_buf();
     crate::background(move || {
@@ -135,12 +137,20 @@ pub(super) fn restart_agent(
             let Some(id) = listed_id(&listed, &target) else {
                 return Ok(Restarted::Failed(format!("{name} is no longer running.")));
             };
-            let reply = control.request(&vendetta_protocol::rpc::agents::RestartAgent {
+            let reply = match control.request(&vendetta_protocol::rpc::agents::RestartAgent {
                 id,
                 force,
-                headless: None,
-            })?;
-            Ok(restart_outcome(&reply, target, force))
+                headless,
+            }) {
+                Ok(reply) => reply,
+                Err(error) if !vendetta_protocol_rt::may_have_run(&error) => {
+                    return Ok(Restarted::Failed(restart_rpc_refusal(
+                        &name, &target, &error,
+                    )));
+                }
+                Err(error) => return Err(error),
+            };
+            Ok(restart_outcome(&reply, target, force, headless))
         })();
         result.unwrap_or_else(|error| {
             Restarted::Failed(format!(
@@ -150,24 +160,57 @@ pub(super) fn restart_agent(
     })
 }
 
+/// An RPC error the worker answered on `restart_agent` (not a lost connection):
+/// an older worker refusing `headless` gets `runs_older`; any other keeps its
+/// words without its leading code.
+pub(in crate::ui) fn restart_rpc_refusal(
+    name: &str,
+    target: &StopTarget,
+    error: &anyhow::Error,
+) -> String {
+    let said = error.to_string();
+    if said.contains("unknown field `headless`") {
+        let where_it_runs = target
+            .process_key
+            .as_deref()
+            .and_then(vendetta_protocol::worker_identity)
+            .map_or_else(
+                || "this computer".to_owned(),
+                |(id, _)| format!("computer {id}"),
+            );
+        return vendetta_protocol::rpc::launch::runs_older(&where_it_runs);
+    }
+    let clean = said
+        .split_once(": ")
+        .map_or(said.as_str(), |(_, rest)| rest)
+        .trim();
+    if clean.is_empty() {
+        format!("{name} was not restarted.")
+    } else {
+        format!("{name} was not restarted: {clean}")
+    }
+}
+
 /// What `restart_agent`'s reply means for `target`: a busy refusal asks to
 /// force it; another says why, without its code.
 pub(in crate::ui) fn restart_outcome(
     reply: &vendetta_protocol::rpc::agents::Restarted,
     target: StopTarget,
     force: bool,
+    headless: Option<bool>,
 ) -> Restarted {
     let name = target_name(&target);
     if reply.restarted {
         let resending = reply.resending.unwrap_or(0);
+        let base = match headless {
+            Some(true) => format!("{name} goes on headless"),
+            Some(false) => format!("{name} goes on in a terminal"),
+            None => format!("Restarted {name} on the installed build"),
+        };
         let mut done = match resending {
-            0 => format!("Restarted {name} on the installed build."),
-            1 => format!(
-                "Restarted {name} on the installed build; it gets its pending message again."
-            ),
-            n => format!(
-                "Restarted {name} on the installed build; it gets its {n} pending messages again."
-            ),
+            0 => format!("{base}."),
+            1 => format!("{base}; it gets its pending message again."),
+            n => format!("{base}; it gets its {n} pending messages again."),
         };
         if let Some(why) = &reply.continues {
             done += &format!(" {why}");
@@ -176,7 +219,7 @@ pub(in crate::ui) fn restart_outcome(
     }
     let reason = reply.reason.as_deref().unwrap_or_default();
     if !force && vendetta_kit::restart::offers_force(reason) {
-        return Restarted::Busy(target);
+        return Restarted::Busy(target, headless);
     }
     let said = reason
         .split_once(": ")

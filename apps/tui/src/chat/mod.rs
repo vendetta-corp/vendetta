@@ -616,7 +616,7 @@ impl ChatView {
             self.refresh_menu();
         }
         // A restart refused as busy asks before forcing it, as Ctrl+r does.
-        if let Some(topic) = self.model.force_restart.take() {
+        if let Some((topic, headless)) = self.model.force_restart.take() {
             let subject = vendetta_kit::agent_toasts::ToastSubject {
                 name: self
                     .model
@@ -625,11 +625,29 @@ impl ChatView {
                     .unwrap_or_default(),
                 ..Default::default()
             };
+            let mut args = serde_json::json!({"topic": topic, "force": true});
+            if let Some(h) = headless {
+                args["headless"] = serde_json::json!(h);
+            }
+            let (title, body) = match headless {
+                Some(true) => (
+                    "Go on headless?".into(),
+                    vendetta_kit::restart::force_switch_prompt(true).into(),
+                ),
+                Some(false) => (
+                    "Go on in a terminal?".into(),
+                    vendetta_kit::restart::force_switch_prompt(false).into(),
+                ),
+                None => (
+                    "Force restart?".into(),
+                    vendetta_kit::restart::FORCE_RESTART_PROMPT.into(),
+                ),
+            };
             self.dialog = Some(Dialog::Confirm {
-                args: serde_json::json!({"topic": topic, "force": true}),
+                args,
                 topic,
-                title: "Force restart?".into(),
-                body: vendetta_kit::restart::FORCE_RESTART_PROMPT.into(),
+                title,
+                body,
                 action: "restart",
                 subject,
             });

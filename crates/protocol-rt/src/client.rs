@@ -56,6 +56,12 @@ pub fn uncertain(error: &anyhow::Error) -> bool {
     error.downcast_ref::<Uncertain>().is_some()
 }
 
+/// Whether a write may have run although it failed: this link was lost, or the
+/// answer is that the one to the computer it was for was ([`WORKER_UNCERTAIN`]).
+pub fn may_have_run(error: &anyhow::Error) -> bool {
+    uncertain(error) || error.to_string().split(':').next() == Some(WORKER_UNCERTAIN)
+}
+
 /// What a refusal starts with when the place asked was not reached, or was and
 /// did not answer.
 const UNANSWERED: &[&str] = &[
