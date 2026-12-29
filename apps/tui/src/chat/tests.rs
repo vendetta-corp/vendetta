@@ -2875,6 +2875,7 @@ fn restart_asks_first_and_again_with_force_when_the_agent_is_busy() {
 #[test]
 fn switch_headless_from_chat_menu_sends_headless_and_forces_when_busy() {
     crate::harnesses::tests::defaults();
+    crate::launch_options::tests::placed(json!({"headless": {"host": {"claude": false}}}));
     let mut frames = fixture("sync.json")[..1].to_vec();
     frames[0]["features"]["restart_headless"] = json!(true);
     for topic in frames[0]["topics"].as_array_mut().unwrap() {

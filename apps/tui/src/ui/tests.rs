@@ -2868,6 +2868,9 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
 #[test]
 fn switch_headless_uses_h_key_confirms_and_forces_when_busy_and_refuses_ineligible() {
     crate::harnesses::tests::defaults();
+    crate::launch_options::tests::placed(
+        serde_json::json!({"headless": {"host": {"claude": false}}}),
+    );
     let mut app = App::new(Config {
         view: View::All,
         ..tree()
