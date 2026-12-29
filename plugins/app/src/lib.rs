@@ -82,10 +82,6 @@ pub struct Settings {
     /// or `1d12h`; `off` settles only what the owner settles or what finishes.
     #[serde(default = "settle_after")]
     pub settle_after: String,
-    /// The apps draw a chat the message log keeps from that log. Off, they draw every chat from the
-    /// messages they are sent, as they do one no log is kept of.
-    #[serde(default = "on")]
-    pub chats_from_log: bool,
     /// Secret requests' approval cards show here; the apps' policy can turn
     /// them off too.
     #[serde(default = "on")]
@@ -288,7 +284,6 @@ pub fn start(
         idle: app_server::IDLE,
         watch_worker: true,
         coordinator: app_server::coordinator::own_app(),
-        chats_from_log: settings.chats_from_log,
     });
     // References that open nowhere else link to the web app.
     let web = settings.web_client();

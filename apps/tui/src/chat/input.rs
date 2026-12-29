@@ -4,7 +4,6 @@ use super::{
     queue, snooze, transcript, usage,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use vendetta_app_wire::TopicHistory;
 use vendetta_kit::models::AgentState;
 use vendetta_kit::waiting;
 
@@ -452,14 +451,6 @@ impl ChatView {
                     .is_some_and(|topic| self.model.retry_start(topic));
                 if !started {
                     self.model.retry_live();
-                }
-                if let Some(topic) = self
-                    .open()
-                    .filter(|t| !started && t.history == Some(TopicHistory::Failed))
-                    .filter(|t| !self.model.is_logged(&t.id))
-                {
-                    let topic = topic.id.clone();
-                    self.model.retry_history(&topic);
                 }
             }
             ChatAction::ToggleView => {

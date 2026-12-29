@@ -82,8 +82,8 @@ impl Router {
             }
             self.transport.unrecorded().agents_listed(agents);
             crate::trace::phase("sync_chats");
-            self.read_histories(agents);
-            crate::trace::phase("history");
+            self.tell_opened();
+            self.looked = true;
         }
         // An uncertain operation holds back only its own chat, never the others.
         self.say_unconfirmed();

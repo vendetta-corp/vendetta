@@ -263,27 +263,32 @@ pub struct ProgressDelta {
     pub edited: Millis,
 }
 
-/// Why a chat may lack messages (`Topic::history`).
+/// Why a chat may lack messages (`Topic::lacks`): one from before the server started, which the
+/// message log has nothing of.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum TopicHistory {
-    /// The read failed; the server reads it again later, or now at `retry_history`.
-    Failed,
-    /// Not read yet, or being read again; it ends read (absent) or `failed`.
-    Retrying,
-    /// The chat had messages, and no worker has its conversation any more.
+pub enum TopicLacks {
+    /// The server does not know yet whether the log has it.
+    Loading,
+    /// The log does not have it yet; its conversation may still be read.
+    Unsaved,
+    /// The log has nothing of it, and its computer (`Topic::worker`) is away: whether it has the
+    /// conversation can't be known until it is back.
+    Away,
+    /// No worker has its conversation any more.
     Missing,
+    /// The log of its computer can't be read, so whether it has the chat is not known.
+    Unreadable,
     /// The chat has no agent: the one started for it is gone, or was never joined to it.
     Unconnected,
 }
 
-/// The owner's Retry on a chat whose `history` is `failed`: the server reads
-/// its history again at once. No reply; the topic's `history` says how it went.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct RetryHistory {
-    pub topic: String,
+impl TopicLacks {
+    /// Whether its log has yet to be read.
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Loading | Self::Unreadable)
+    }
 }
 
 /// A client's request for a message's current copy, when a `progress` event

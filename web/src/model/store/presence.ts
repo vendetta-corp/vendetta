@@ -62,11 +62,6 @@ export class PresenceSlice {
     this.changed();
   }
 
-  /** The owner's Retry on a chat whose history could not be read: the topic's `history` says how it goes. */
-  retryHistory(this: AppStore, topic: string) {
-    this.sendFrame({ type: "retry_history", topic });
-  }
-
   /** Its `older_result` answers on this connection; a new one asks again for a gap. */
   askOlder(this: AppStore, topic: string | undefined, before: string) {
     this.sendFrame({ type: "older", request: `older-${Math.random().toString(36).slice(2, 10)}`, topic: topic ?? null, before, limit: 50 });

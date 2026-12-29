@@ -161,12 +161,6 @@ impl Router {
             for edit in batch.edits {
                 merge_edit(&mut live.edits, edit);
             }
-            if batch.turn_id.is_some()
-                && live.turn_id != batch.turn_id
-                && let Some(destination) = self.state.topics[index].destination.clone()
-            {
-                self.show_prompts(&destination, agent);
-            }
             live.cursor = Some(batch.cursor);
             live.fresh_start = false;
             let master = self.state.topics[index]
@@ -577,9 +571,7 @@ impl Router {
                 .destination
                 .clone()
                 .context("Agent topic is unbound")?;
-            // A turn too short to be seen running still shows what started it.
             if !batch.messages.is_empty() {
-                self.show_prompts(&destination, agent);
                 self.flush_running(index, agent);
             }
             for message in &batch.messages {

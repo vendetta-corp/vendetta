@@ -946,7 +946,7 @@ fn a_router_opened_chat_takes_its_conversations_creation_time() {
 }
 
 #[test]
-fn startup_keeps_fleet_key_for_known_and_skips_unchanged_topic_reannouncement() {
+fn startup_keeps_fleet_key_and_skips_unchanged_topic_reannouncement() {
     let (directory, hub, mut app) = hub();
     let destination = topic(&mut app);
     let chat = destination.thread.clone().unwrap();
@@ -965,48 +965,17 @@ fn startup_keeps_fleet_key_for_known_and_skips_unchanged_topic_reannouncement() 
     drop(hub);
 
     let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
-    let mut app = crate::app::App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
-    app.show_history(
-        &destination,
-        &[crate::HistoryEntry {
-            source: None,
-            owner: false,
-            text: "Earlier".into(),
-            ts_ms: 1_700_000_000_001,
-            key: 1,
-            response: false,
-            thinking: false,
-            anchor: None,
-            origin: None,
-            files: Vec::new(),
-        }],
-    )
-    .unwrap();
     let mut state = reopened.lock();
     state.set_chats(vec![crate::app::BoundChat {
         topic: chat.clone(),
         conversation_key,
         ..Default::default()
     }]);
-    let known: Vec<String> = state.messages[&Some(chat.clone())]
-        .iter()
-        .flat_map(|message| {
-            message
-                .same
-                .iter()
-                .map(|key| wire::known_key(&fleet_key, key))
-        })
-        .collect();
-    let snapshot = state.snapshot("d", wire::Features::default(), &Known::new(known, i64::MAX));
+    let snapshot = state.snapshot("d", wire::Features::default());
     assert_eq!(
         snapshot.topics[0].fleet_key.as_deref(),
         Some(fleet_key.as_str())
     );
-    assert!(
-        snapshot.messages.is_empty(),
-        "known history must be omitted even before set_worker_id runs"
-    );
-
     let (epoch, seq) = (state.epoch.clone(), state.seq);
     state.set_worker_id(Some("55e5406ca6170074".into()));
     let reannounced: Vec<Value> = state

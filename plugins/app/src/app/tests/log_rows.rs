@@ -172,6 +172,26 @@ fn a_reply_s_row_has_its_files_and_one_that_was_not_kept_none() {
     assert!(draw(&None, text).is_empty(), "no app chat of it");
 }
 
+/// They are kept as each was copied, a converted video after what the reply names later.
+#[test]
+fn a_reply_s_row_has_its_files_in_the_order_the_reply_names_them() {
+    let (_directory, hub, mut app) = hub();
+    let topic = topic(&mut app).thread;
+    let text = "![first](/work/first.png), ![second](out/second.png) and ![third](/work/third.png)";
+    let anchor = vendetta_protocol::reference::reply_anchor(text);
+    for (name, width) in [("third", 4), ("other", 5), ("out/second", 3), ("first", 2)] {
+        let image = vendetta_media::Image::from_bytes(png(width, 3)).unwrap();
+        let mut media = hub.media();
+        let id = (media.pin_image(&image, None, topic.as_deref(), false)).unwrap();
+        let path = PathBuf::from(format!("/work/{name}.png"));
+        (media.record_export(topic.as_deref(), &anchor, &path, &id)).unwrap();
+    }
+    let row = row("reply", text, json!({}));
+    let shown = hub.log_message(&hub.lock(), &topic, &row).unwrap();
+    let widths: Vec<_> = shown.blobs.iter().map(|blob| blob.width).collect();
+    assert_eq!(widths, [Some(2), Some(3), Some(4), Some(5)]);
+}
+
 #[test]
 fn a_question_draws_what_it_asks_and_a_tool_call_nothing() {
     let (_directory, hub, _app) = hub();

@@ -8,6 +8,14 @@ use typeshare::typeshare;
 /// Force stop (`Topic::stopping_ms`); the worker's `FORCE_STOP_AFTER_MS`.
 pub const FORCE_STOP_AFTER_MS: i64 = 10_000;
 
+/// [`Topic::lacks`], none where a later version has a reason this one does not know: the chat stays.
+pub fn known_lacks<'de, D: serde::Deserializer<'de>>(
+    given: D,
+) -> Result<Option<TopicLacks>, D::Error> {
+    let given = serde_json::Value::deserialize(given)?;
+    Ok(serde_json::from_value(given).unwrap_or_default())
+}
+
 /// An agent chat.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -107,20 +115,22 @@ pub struct Topic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletion: Option<TopicDeletion>,
     /// The chat is kept in the message log: an app draws it from there, and of what comes live only
-    /// what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness
-    /// keeps no log, or the server took this back, which it may do at any time.
+    /// what is not a row yet. Absent, it is drawn from its messages, which are those since the
+    /// server started: the log has nothing of it yet, or no more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<ChatInLog>,
     /// The same of a chat someone shares, in their log: of its rows an app keeps nothing on the device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_log: Option<ChatInLog>,
-    /// Its conversation's history could not be read from its transcript
-    /// (`failed`), or is not read yet, as after a restart or `retry_history`
-    /// (`retrying`); absent once read. Clients show "Couldn't load this chat's
-    /// history" with Retry, or "Loading history", never an empty chat; live
-    /// state, never history.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history: Option<TopicHistory>,
+    /// Why its messages from before the server started are not there, while the message log has
+    /// nothing of it. Clients say so, never show an empty chat; live state, never history. A reason
+    /// a reader does not know is none.
+    #[serde(
+        default,
+        deserialize_with = "known_lacks",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub lacks: Option<TopicLacks>,
     /// Its agent exited and its conversation can't continue (its saved
     /// conversation or project is gone): why, as a sentence. Clients show it
     /// with Delete in place of the composer; live state, never history.

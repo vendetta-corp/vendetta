@@ -742,11 +742,6 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      */
     func keeps(clientId: String)  -> Bool
     
-    /**
-     * What is held, for a hello's `known` (`Chat::known_keys`).
-     */
-    func knownKeys()  -> [String]
-    
     func loadChat(key: String, json: String)  -> Bool
     
     func loadMeta(json: String)  -> Bool
@@ -839,6 +834,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      * message's refs as JSON (`references::topic_of`).
      */
     func referenceTopic(hash: String, linked: String?)  -> String?
+    
+    /**
+     * What a reply to a message names (`Chat::replied`).
+     */
+    func replied(topic: String?, id: String)  -> String
     
     /**
      * How many rows a chat's messages from `from` on draw.
@@ -1316,16 +1316,6 @@ open func keeps(clientId: String) -> Bool  {
 })
 }
     
-    /**
-     * What is held, for a hello's `known` (`Chat::known_keys`).
-     */
-open func knownKeys() -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_method_chatengine_known_keys(self.uniffiClonePointer(),$0
-    )
-})
-}
-    
 open func loadChat(key: String, json: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_load_chat(self.uniffiClonePointer(),
@@ -1543,6 +1533,18 @@ open func referenceTopic(hash: String, linked: String?) -> String?  {
     uniffi_vendetta_kit_fn_method_chatengine_reference_topic(self.uniffiClonePointer(),
         FfiConverterString.lower(hash),
         FfiConverterOptionString.lower(linked),$0
+    )
+})
+}
+    
+    /**
+     * What a reply to a message names (`Chat::replied`).
+     */
+open func replied(topic: String?, id: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_replied(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),
+        FfiConverterString.lower(id),$0
     )
 })
 }
@@ -2751,7 +2753,7 @@ public protocol KitLinkProtocol: AnyObject, Sendable {
     /**
      * A connection opened: its first frame, as JSON.
      */
-    func opened(epoch: String, seq: UInt64, known: [String], stream: Bool)  -> String
+    func opened(epoch: String, seq: UInt64, stream: Bool)  -> String
     
     func resync() 
     
@@ -2881,12 +2883,11 @@ open func nudged()  {try! rustCall() {
     /**
      * A connection opened: its first frame, as JSON.
      */
-open func opened(epoch: String, seq: UInt64, known: [String], stream: Bool) -> String  {
+open func opened(epoch: String, seq: UInt64, stream: Bool) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_kitlink_opened(self.uniffiClonePointer(),
         FfiConverterString.lower(epoch),
         FfiConverterUInt64.lower(seq),
-        FfiConverterSequenceString.lower(known),
         FfiConverterBool.lower(stream),$0
     )
 })
@@ -17934,10 +17935,10 @@ public struct KitTopic {
      */
     public var deletion: KitDeletionNote?
     /**
-     * "failed" while its history could not be read, "retrying" until it is read, "missing"
-     * when it is found nowhere, "unconnected" when the chat has no agent.
+     * "loading" until the server knows whether its messages are saved, "unsaved" where they are not
+     * yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unreadable" when its computer's log is, "unconnected" when the chat has no agent.
      */
-    public var history: String?
+    public var lacks: String?
     /**
      * Why its exited conversation can't continue.
      */
@@ -18006,9 +18007,9 @@ public struct KitTopic {
          * What it says of its deletion that waits for its computer.
          */deletion: KitDeletionNote?, 
         /**
-         * "failed" while its history could not be read, "retrying" until it is read, "missing"
-         * when it is found nowhere, "unconnected" when the chat has no agent.
-         */history: String?, 
+         * "loading" until the server knows whether its messages are saved, "unsaved" where they are not
+         * yet, "away" where its computer is and can't say, "missing" when they are found nowhere, "unreadable" when its computer's log is, "unconnected" when the chat has no agent.
+         */lacks: String?, 
         /**
          * Why its exited conversation can't continue.
          */ended: String?, deletesMs: Int64?, sandbox: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
@@ -18070,7 +18071,7 @@ public struct KitTopic {
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.deletion = deletion
-        self.history = history
+        self.lacks = lacks
         self.ended = ended
         self.deletesMs = deletesMs
         self.sandbox = sandbox
@@ -18192,7 +18193,7 @@ extension KitTopic: Equatable, Hashable {
         if lhs.deletion != rhs.deletion {
             return false
         }
-        if lhs.history != rhs.history {
+        if lhs.lacks != rhs.lacks {
             return false
         }
         if lhs.ended != rhs.ended {
@@ -18284,7 +18285,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(stoppingMs)
         hasher.combine(staleBuild)
         hasher.combine(deletion)
-        hasher.combine(history)
+        hasher.combine(lacks)
         hasher.combine(ended)
         hasher.combine(deletesMs)
         hasher.combine(sandbox)
@@ -18346,7 +18347,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 staleBuild: FfiConverterOptionString.read(from: &buf), 
                 deletion: FfiConverterOptionTypeKitDeletionNote.read(from: &buf), 
-                history: FfiConverterOptionString.read(from: &buf), 
+                lacks: FfiConverterOptionString.read(from: &buf), 
                 ended: FfiConverterOptionString.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
                 sandbox: FfiConverterOptionString.read(from: &buf), 
@@ -18400,7 +18401,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionString.write(value.staleBuild, into: &buf)
         FfiConverterOptionTypeKitDeletionNote.write(value.deletion, into: &buf)
-        FfiConverterOptionString.write(value.history, into: &buf)
+        FfiConverterOptionString.write(value.lacks, into: &buf)
         FfiConverterOptionString.write(value.ended, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
         FfiConverterOptionString.write(value.sandbox, into: &buf)
@@ -34238,9 +34239,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_keeps() != 34019) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_known_keys() != 22435) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_vendetta_kit_checksum_method_chatengine_load_chat() != 23874) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -34296,6 +34294,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_reference_topic() != 59005) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_replied() != 20243) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_row_count() != 49583) {
@@ -34463,7 +34464,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_kitlink_nudged() != 43650) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_kitlink_opened() != 12901) {
+    if (uniffi_vendetta_kit_checksum_method_kitlink_opened() != 43057) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitlink_resync() != 52029) {

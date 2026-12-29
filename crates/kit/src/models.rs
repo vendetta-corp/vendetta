@@ -213,10 +213,9 @@ pub struct Topic {
     /// The owner deleted it while its computer was off ([`Topic::deletion_note`]).
     #[serde(default)]
     pub deletion: Option<wire::TopicDeletion>,
-    /// Its history could not be read (`failed`: "Couldn't load this chat's
-    /// history" with Retry), or is not read yet.
-    #[serde(default)]
-    pub history: Option<wire::TopicHistory>,
+    /// Why its earlier messages are not there.
+    #[serde(default, deserialize_with = "wire::known_lacks")]
+    pub lacks: Option<wire::TopicLacks>,
     /// Its exited conversation can't continue: why, shown with Delete in
     /// place of the composer.
     #[serde(default)]
@@ -318,7 +317,7 @@ impl Topic {
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
             deletion: topic.deletion,
-            history: topic.history,
+            lacks: topic.lacks,
             ended: topic.ended.filter(|_| state == AgentState::Exited),
             deletes_ms: topic
                 .deletes_ms

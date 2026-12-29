@@ -42,7 +42,7 @@ fn seen(entries: Vec<Value>) -> (TempDir, Arc<Mutex<Harness>>, Router, Arc<Inbox
     router.set_inbox(inbox.clone());
     {
         let mut h = harness.lock();
-        h.wants_history = true;
+        h.opens_missed = true;
         h.history = entries;
     }
     for _ in 0..3 {

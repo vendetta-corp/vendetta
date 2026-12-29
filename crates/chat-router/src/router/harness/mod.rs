@@ -148,10 +148,10 @@ pub struct Harness {
     pub silent_places: bool,
     /// The reads left unanswered for those two, and the agents they were about.
     pub hung: Vec<(String, String)>,
-    /// Its chats show what their transcripts have, as the apps' do.
-    pub wants_history: bool,
-    /// The chats an app opened whose history is still to be read.
-    pub opened_histories: Vec<Destination>,
+    /// It opens a chat for what ended while the router was away, as the apps' do.
+    pub opens_missed: bool,
+    /// The chats without a computer's name an app opened.
+    pub opened_unnamed: Vec<Destination>,
     /// How long each page asked of a worker may still take; it hands over none.
     pub silent_pages: Option<Vec<std::time::Duration>>,
     /// The platform's root chat, when it has one.
@@ -202,8 +202,6 @@ pub struct Harness {
     pub silent_renames: bool,
     /// Its messages kept in memory, as the app's are: commits before its deliveries are queued.
     pub shows_from_memory: bool,
-    /// The chats whose history the transport was told to read again.
-    pub lacking: Vec<Destination>,
     pub started_agents: Option<Vec<Value>>,
     pub fail_master_start: bool,
     pub fail_list_sessions: bool,
