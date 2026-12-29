@@ -1416,15 +1416,16 @@ mod layer_tests {
             assert!(named.contains("plugins.speech.rate"), "{named}");
 
             // 6. Unreadable / syntax-broken coordinator.toml is ignored so config.toml
-            //    and shared.toml keep working, and coordinator_problem() records why.
+            //    and shared.toml keep working, and layered_text_with_problem records why.
             std::fs::write(&coord_path, "[plugins.speech\nbroken").unwrap();
-            let merged = table(&layered_text(&config_path, own).unwrap());
+            let (text, problem) = layered_text_with_problem(&config_path, own).unwrap();
+            let merged = table(&text);
             assert_eq!(
                 merged["plugins"]["speech"]["voice"].as_str(),
                 Some("own-voice")
             );
             assert_eq!(merged["plugins"]["speech"]["lang"].as_str(), Some("en"));
-            assert!(coordinator_problem().is_some());
+            assert!(problem.is_some());
         });
     }
 }

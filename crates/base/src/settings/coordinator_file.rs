@@ -284,15 +284,15 @@ mod tests {
     fn tolerant_parse_skips_invalid_worker_plugin_tables_but_keeps_coordinator_plugins_strict() {
         let mixed = "[plugins.app]\nenabled = true\n\
                      [plugins.speech]\nenabled = true\n\
-                     [plugins.not-shipped]\nenabled = true\n";
-        // Strict parse (used by config check) refuses a non-shipped plugin with no command.
+                     [plugins.telegram]\nenabled = 'yes'\n";
+        // Strict parse (used by config check) refuses an invalid worker plugin table.
         assert!(Config::parse(mixed).is_err());
         // Tolerant parse (used by coordinator run) skips the invalid worker plugin table
         // while keeping valid coordinator and worker plugin tables.
         let loaded = Config::parse_tolerant(mixed).unwrap();
         assert!(loaded.coordinator_plugins().contains_key("app"));
         assert!(loaded.worker_plugins().contains_key("speech"));
-        assert!(!loaded.worker_plugins().contains_key("not-shipped"));
+        assert!(!loaded.worker_plugins().contains_key("telegram"));
         // Invalid coordinator-owned plugin table still fails tolerant parse.
         assert!(Config::parse_tolerant("[plugins.places]\nenabled = true\n").is_err());
         assert!(Config::parse_tolerant("[plugins.app]\nenabled = 'yes'\n").is_err());
