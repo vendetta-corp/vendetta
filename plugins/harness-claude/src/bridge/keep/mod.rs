@@ -210,7 +210,9 @@ impl Keeper {
         if let Some(command) = self.asks.heard(desk, line) {
             self.turns.planned(desk, &command);
         }
-        self.turns.heard(desk, line);
+        if let Some(switch) = self.turns.heard(desk, line) {
+            self.work.switched(desk, switch);
+        }
         self.work.heard(desk, line);
         self.hooks.heard(desk, line);
         self.live.heard(desk, line);

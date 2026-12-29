@@ -12,6 +12,7 @@ use vendetta_harness::native::{self, RateLimit, Subagent, SubagentStatus, Usage}
 use vendetta_harness::status::{Background, BackgroundKind, MAX_BACKGROUND};
 use vendetta_harness::usage::{ContextUse, model_name};
 use vendetta_harness::wire::ToolCall;
+use vendetta_harness_claude::Switch;
 
 const MAX_LIMITS: usize = 8;
 const MAX_SHOWN_TOOLS: usize = 4;
@@ -38,9 +39,11 @@ pub(super) struct Work {
     context_req: Option<String>,
     usage_req: Option<String>,
     settings_req: Option<String>,
-    /// Last applied model and effort reported by Claude.
+    /// Last model and effort reported by Claude or a switch:
+    /// `effort` is `None` when unknown, `Some(None)` for the model's default, `Some(Some(level))`
+    /// when set.
     model: Option<String>,
-    effort: Option<String>,
+    effort: Option<Option<String>>,
     /// Whether Claude is currently compacting.
     compacting: bool,
     /// Last turn's running state, to detect a new turn starting.
@@ -222,7 +225,7 @@ impl Work {
         match line["type"].as_str().unwrap_or_default() {
             "system" => self.heard_system(desk, line),
             "assistant" => self.heard_assistant(desk, line),
-            "user" => self.heard_user(desk, line),
+            "user" => self.heard_user(line),
             "result" => self.heard_result(desk, line),
             "rate_limit_event" => self.heard_rate_limit(desk, line),
             "control_request" => self.heard_control_request(line),
@@ -251,12 +254,24 @@ impl Work {
         }
     }
 
-    fn ask_settings(&mut self, desk: &mut Desk) {
-        if self.settings_req.is_none()
-            && let Ok(id) = desk.ask(json!({"subtype": "get_settings"}))
-        {
-            self.settings_req = Some(id);
+    /// A `/model` or `/effort` command answered with `switch`: show it at once and ask
+    /// `get_settings` so the applied model and effort are known without waiting for a turn.
+    pub(super) fn switched(&mut self, desk: &mut Desk, switch: Switch) {
+        match switch {
+            Switch::Model(name) => {
+                self.model = Some(model_name(&name));
+                self.effort = None;
+            }
+            Switch::Effort(level) => {
+                self.effort = Some(level);
+            }
         }
+        self.set_header(desk);
+        self.ask_settings(desk);
+    }
+
+    fn ask_settings(&mut self, desk: &mut Desk) {
+        self.settings_req = desk.ask(json!({"subtype": "get_settings"})).ok();
     }
 
     fn handle_responses(&mut self, desk: &mut Desk, line: &Value) {
@@ -294,24 +309,25 @@ impl Work {
         }
         if let Some(answered) = answer(line, self.settings_req.as_deref()) {
             self.settings_req = None;
-            if let Ok(resp) = answered
-                && let Some(model) = resp["applied"]["model"].as_str().filter(|m| !m.is_empty())
-            {
-                let effort = resp["applied"]["effort"].as_str().map(str::to_owned);
-                self.update_model_effort(desk, model, effort);
+            if let Ok(resp) = answered {
+                if let Some(model) = resp["applied"]["model"].as_str().filter(|m| !m.is_empty()) {
+                    self.model = Some(model_name(model));
+                }
+                if resp["applied"].is_object() {
+                    self.effort = Some(resp["applied"]["effort"].as_str().map(str::to_owned));
+                    self.set_header(desk);
+                }
             }
         }
     }
 
-    fn update_model_effort(&mut self, desk: &mut Desk, raw_model: &str, effort: Option<String>) {
-        let display = model_name(raw_model);
-        let changed = self.model.is_some()
-            && (self.model.as_deref() != Some(display.as_str()) || self.effort != effort);
-        self.model = Some(display.clone());
-        self.effort = effort.clone();
-        desk.snapshot().effort = HeaderEffort::from_applied(display, effort);
-        if changed {
-            bump_choice_ms(desk);
+    fn set_header(&mut self, desk: &mut Desk) {
+        let Some(model) = self.model.clone() else {
+            return;
+        };
+        if let Some(header) = HeaderEffort::named(model, self.effort.clone()) {
+            desk.snapshot().effort = Some(header);
+            desk.host.note_header();
         }
     }
 
@@ -329,11 +345,10 @@ impl Work {
                     let display = model_name(raw_model);
                     if self.model.as_deref() != Some(display.as_str()) {
                         let had = self.model.is_some();
-                        self.model = Some(display.clone());
-                        desk.snapshot().effort =
-                            HeaderEffort::from_applied(display, self.effort.clone());
+                        self.model = Some(display);
+                        self.effort = None;
+                        self.set_header(desk);
                         if had {
-                            bump_choice_ms(desk);
                             self.ask_settings(desk);
                         }
                     }
@@ -343,14 +358,10 @@ impl Work {
                 let was = self.compacting;
                 self.compacting = line["status"] == "compacting";
                 if was && !self.compacting {
-                    bump_choice_ms(desk);
                     self.ask_context(desk);
                 }
             }
-            "compact_boundary" => {
-                bump_choice_ms(desk);
-                self.ask_context(desk);
-            }
+            "compact_boundary" => self.ask_context(desk),
             "background_tasks_changed" => self.heard_background_tasks(desk, line),
             "task_started" => {
                 if line["ambient"] != true
@@ -550,16 +561,8 @@ impl Work {
         }
     }
 
-    fn heard_user(&mut self, desk: &mut Desk, line: &Value) {
+    fn heard_user(&mut self, line: &Value) {
         if is_root(line) {
-            if let Some(content) = line["message"]["content"].as_str()
-                && (content.starts_with("<local-command-stdout>Set model to `")
-                    || content.starts_with("<local-command-stdout>Set effort level to ")
-                    || content.starts_with("<local-command-stdout>Effort level set to auto"))
-            {
-                self.ask_settings(desk);
-            }
-
             let result = &line["tool_use_result"];
             if let (Some(agent_id), Some(resolved)) = (
                 result["agentId"].as_str(),
@@ -732,11 +735,6 @@ fn limit_message(kind: &str) -> String {
         "seven_day_sonnet" => "You've hit your Sonnet weekly limit".into(),
         _ => "Rate limit reached".into(),
     }
-}
-
-fn bump_choice_ms(desk: &mut Desk) {
-    let now = Utc::now().timestamp_millis();
-    desk.host.choice_ms = Some(desk.host.choice_ms.map_or(now, |was| now.max(was + 1)));
 }
 
 fn unix_secs_rfc3339(secs: i64) -> Option<String> {

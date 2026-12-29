@@ -1344,12 +1344,10 @@ fn context_cost_model_and_effort_refresh_on_change_not_timer() {
     assert!(find_req(&keeper.desk.out, "get_usage").is_some());
     keeper.desk.out.clear();
 
-    // Model switch triggers get_settings and bumps choice_ms when applied model changes.
-    hears(
-        &mut keeper,
-        r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `opus (claude-opus-5-6)`</local-command-stdout>"},"parent_tool_use_id":null}"#,
-    );
+    // A turn's init with a different model updates header, notes switching, and asks get_settings.
+    keeper.heard(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}));
     let next_settings = find_req(&keeper.desk.out, "get_settings").unwrap();
+    assert!(keeper.desk.host.switching.is_some());
     keeper.heard(&json!({
         "type": "control_response",
         "response": {
@@ -1370,7 +1368,155 @@ fn context_cost_model_and_effort_refresh_on_change_not_timer() {
         .running(None);
     assert_eq!(running.model, "Opus 5.6");
     assert_eq!(running.effort.as_deref(), Some("high"));
-    assert!(keeper.desk.host.choice_ms.is_some());
+}
+
+#[test]
+fn model_and_effort_switches_show_at_once_and_ignore_stale_settings() {
+    let folder = tempfile::tempdir().unwrap();
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: 999_999_999,
+        process_start: "1".into(),
+        session_id: UUID.into(),
+    };
+    let mut host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    host.headless = true;
+    let mut keeper = Keeper::new(host, Default::default(), None).unwrap();
+    let list = json!({"type": "system", "subtype": "commands_changed", "commands": [
+        {"name": "model", "builtin": true}, {"name": "effort", "builtin": true}]});
+    let runs_on = |keeper: &Keeper| {
+        let now = keeper
+            .desk
+            .host
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .effort
+            .as_ref()
+            .unwrap()
+            .running(None);
+        (now.model, now.effort)
+    };
+    let find_settings = |out: &[Value]| {
+        out.iter()
+            .rev()
+            .find(|line| line["request"]["subtype"] == "get_settings")
+            .and_then(|line| line["request_id"].as_str())
+            .map(str::to_owned)
+    };
+    let settings_reply = |keeper: &mut Keeper, id: &str, model: &str, effort: Option<&str>| {
+        keeper.heard(&json!({
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": id,
+                "response": {"applied": {"model": model, "effort": effort}}
+            }
+        }));
+    };
+
+    let run_cmd = |keeper: &mut Keeper, text: &str, init_model: &str, said: &str| {
+        let worker = submit(keeper, text);
+        runs(keeper, "running");
+        lifecycle(keeper, "queued");
+        lifecycle(keeper, "started");
+        keeper.heard(&json!({"type": "system", "subtype": "init", "model": init_model}));
+        keeper.heard(&json!({"type": "result", "num_turns": 0, "result": said}));
+        lifecycle(keeper, "completed");
+        runs(keeper, "idle");
+        answered(worker).unwrap()
+    };
+
+    // Opening asks get_settings; leave that first request unanswered to simulate a late reply.
+    let opening = keeper.desk.out.remove(0)["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    keeper.heard(&json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": opening,
+            "response": {
+                "claude_code_version": "2.1.358",
+                "commands": [
+                    {"name": "model", "builtin": true},
+                    {"name": "effort", "builtin": true}
+                ]
+            }
+        }
+    }));
+    let stale_before_model = find_settings(&keeper.desk.out).unwrap();
+    keeper.desk.out.clear();
+
+    // /model shows the new model at once and asks for settings.
+    run_cmd(
+        &mut keeper,
+        "/model opus",
+        "claude-sonnet-5-6",
+        "Set model to `Opus 5.6` for this session only",
+    );
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), None));
+    assert!(keeper.desk.host.switching.is_some());
+    let after_model = find_settings(&keeper.desk.out).unwrap();
+    assert_ne!(after_model, stale_before_model);
+    keeper.desk.out.clear();
+
+    // A late answer to the earlier get_settings must not undo the /model switch.
+    settings_reply(
+        &mut keeper,
+        &stale_before_model,
+        "claude-sonnet-5-6",
+        Some("low"),
+    );
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), None));
+
+    // The newest get_settings answer fills in the new model's effort.
+    settings_reply(&mut keeper, &after_model, "claude-opus-5-6", Some("medium"));
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("medium".into())));
+
+    // /effort shows the new level at once and asks for settings; a second /effort supersedes it.
+    keeper.turns = turns::Turns::default();
+    keeper.heard(&list);
+    run_cmd(
+        &mut keeper,
+        "/effort low",
+        "claude-opus-5-6",
+        "Set effort level to low (this session only): less",
+    );
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("low".into())));
+    let stale_before_high = find_settings(&keeper.desk.out).unwrap();
+    keeper.desk.out.clear();
+
+    keeper.turns = turns::Turns::default();
+    keeper.heard(&list);
+    run_cmd(
+        &mut keeper,
+        "/effort high",
+        "claude-opus-5-6",
+        "Set effort level to high (this session only): much",
+    );
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("high".into())));
+    let after_high = find_settings(&keeper.desk.out).unwrap();
+    assert_ne!(after_high, stale_before_high);
+    keeper.desk.out.clear();
+
+    // A late answer to the earlier /effort's get_settings must not undo "high".
+    settings_reply(
+        &mut keeper,
+        &stale_before_high,
+        "claude-opus-5-6",
+        Some("low"),
+    );
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("high".into())));
+    settings_reply(&mut keeper, &after_high, "claude-opus-5-6", Some("high"));
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("high".into())));
+
+    // A turn's init with the same model leaves the effort untouched and asks no settings.
+    keeper.desk.out.clear();
+    keeper.heard(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}));
+    assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), Some("high".into())));
+    assert!(find_settings(&keeper.desk.out).is_none());
 }
 
 #[test]
