@@ -633,9 +633,10 @@ pub(super) fn handle_narrate(
     let narrate: wire::Narrate = read_frame(value, "Invalid narration")?;
     let request = short_field(narrate.request.as_deref(), "Missing request ID")?.to_owned();
     let text = narrate.text.as_deref().context("Missing text")?;
-    let narrator = shared
-        .narrator()
-        .context("No voice service is configured")?;
+    let narrator = shared.narrator().ok_or_else(|| {
+        let away = shared.narration_away();
+        anyhow::anyhow!(away.unwrap_or_else(|| "No voice service is configured".to_owned()))
+    })?;
     // A rewrite reads the reply whole; otherwise only its prose is read.
     let text = if narrator.rewrites() {
         text.to_owned()
@@ -677,7 +678,14 @@ pub(super) fn handle_transcribe(
     let result = move |heard: Result<String>| {
         let (text, message) = match heard {
             Ok(text) => (Some(text), None),
-            Err(error) => (None, Some(format!("{error:#}"))),
+            Err(error) => {
+                let raw = format!("{error:#}");
+                let clean = raw
+                    .strip_prefix("worker_unreachable: ")
+                    .unwrap_or(&raw)
+                    .to_owned();
+                (None, Some(clean))
+            }
         };
         wire::tagged(
             "transcribe_result",
@@ -701,7 +709,12 @@ pub(super) fn handle_transcribe(
                 worker.control.clone(),
                 "messaging",
             )?
-            .context("Voice needs transcription, which is not set up")?;
+            .ok_or_else(|| {
+                let away = worker.transcription_away();
+                anyhow::anyhow!(away.unwrap_or_else(|| {
+                    "Voice needs transcription, which is not set up".to_owned()
+                }))
+            })?;
             let heard = vendetta_transcription::Transcriber::transcribe_up_to(
                 &transcriber,
                 vendetta_transcription::Audio::from_bytes(bytes)?,

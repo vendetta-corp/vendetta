@@ -448,6 +448,10 @@ only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 ```toml
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log"]
+runs = "once"             # where it runs in a fleet: "once" (one computer for everyone;
+                          # coordinator's host, Master, then join order), "every" (every computer,
+                          # shown as one; Master, coordinator's host, then join order), or "local"
+                          # (default; only where used)
 host_only = true          # works on this host's terminals or desktop, or serves you alone:
                           # a person's Vendetta (docs/people.md) refuses to run it
 delivers_alerts = true    # it calls deliver_notifications: `vendetta notify test` fails
@@ -612,9 +616,13 @@ owner_id = "me"
 ```
 
 Elsewhere the plugin reads `standby` and is not started; it starts when its worker gets
-the lease and stops when it loses it. `chat`, `telegram-group`, and `forges` keep running while the
-coordinator is unreachable; `personal-hub` stops within a minute. Without a
-`[coordinator]` table, `lease` is ignored and the plugin runs as any other.
+the lease and stops when it loses it. A leased plugin configured in `coordinator.toml`
+belongs on the coordinator's own computer's worker whenever that worker is linked and
+wants it: a holder on another worker stops its plugin at its next renewal and releases
+the lease once the plugin has exited, so two never run at once. `chat`, `telegram-group`,
+and `forges` keep running while the coordinator is unreachable; `personal-hub` stops
+within a minute. Without a `[coordinator]` table, `lease` is ignored and the plugin runs
+as any other.
 
 Before a write the lease guards, such as telling an outside service what ran, a
 leased plugin asks its worker `lease_fence {}`: it is refused `lease_stale` once its

@@ -42,8 +42,9 @@ Vendetta reads two config files:
 
 - **`~/.config/vendetta/config.toml`**: every worker's own. Agents, harnesses, plugins,
   sandboxes, and everything else this host runs.
-- **`~/.config/vendetta/coordinator.toml`**: the [coordinator](/running/coordinator/)'s, read only
-  by `vendetta coordinator run`. Workers never read it.
+- **`~/.config/vendetta/coordinator.toml`**: the [coordinator](/running/coordinator/)'s, read
+  by `vendetta coordinator run`; the worker on the coordinator's own computer also reads
+  its non-coordinator `[plugins.*]` tables (`config.toml` > `coordinator.toml` > `shared.toml`).
 
 Each file takes only its own keys, and a table of the same name means different things
 in each: `[coordinator]` in `config.toml` names the coordinator this worker joined, in
@@ -286,7 +287,7 @@ says how to run and reach it. It takes these keys, and refuses any other section
 | `[[placement]] on.tag` | string |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
 | `[[placement]] on.worker` | string |  | A worker's name: its host and its sandboxes. |
 | `[[placement]] reason` | string |  | What a refused start says. |
-| `[plugins.NAME]` | table |  | The plugins the coordinator runs, each `enabled` and its own keys. NAME is one of `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. |
+| `[plugins.NAME]` | table |  | Plugins on the coordinator's computer: the eight the coordinator's process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other plugin, which runs on the worker of the coordinator's computer. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |

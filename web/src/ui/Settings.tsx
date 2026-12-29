@@ -237,6 +237,7 @@ export function Settings({ section }: { section?: "shortcuts" }) {
   const alertSounds = useApp((s) => s.alertSounds);
   const matchProjects = useApp((s) => s.matchProjects);
   const narration = useApp((s) => s.state.narration);
+  const narrationAway = useApp((s) => s.state.narrationAway);
   const place = placeHere();
   const [confirm, setConfirm] = useState<Confirmation>();
   useEffect(() => {
@@ -427,7 +428,7 @@ export function Settings({ section }: { section?: "shortcuts" }) {
             </SettingRow>
           </SettingGroup>
           <SettingGroup title="Listening">
-            <SettingRow title="Voice">{narration ? "The server's voice reads replies. This browser keeps them, so a replay is instant." : "The server has no voice service, so the browser's own voice reads replies."}</SettingRow>
+            <SettingRow title="Voice">{narration ? "The server's voice reads replies. This browser keeps them, so a replay is instant." : (narrationAway ?? "The server has no voice service, so the browser's own voice reads replies.")}</SettingRow>
           </SettingGroup>
           <SettingGroup title="This browser">
             <SettingRow

@@ -140,33 +140,40 @@ pub(super) fn received(mut homes: Vec<ChatHome>) {
 }
 
 vendetta_instance::instance_local! {
-    /// How often the coordinator told where the chats live, for whoever waits for that.
-    static CAME: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+    /// How often the coordinator told where the chats live (or an agent changed), plus a wake flag
+    /// that interrupts `rest` without advancing [`seen`].
+    static CAME: (Mutex<(u64, bool)>, Condvar) = (Mutex::new((0, false)), Condvar::new());
 }
 
 fn word_came() {
-    let (times, changed) = &*CAME;
-    *times.lock().unwrap_or_else(|poison| poison.into_inner()) += 1;
+    let (state, changed) = &*CAME;
+    state.lock().unwrap_or_else(|poison| poison.into_inner()).0 += 1;
     changed.notify_all();
 }
 
 /// How many times the coordinator has told where the chats live (or an agent changed).
 pub fn seen() -> u64 {
-    *CAME.0.lock().unwrap_or_else(|poison| poison.into_inner())
+    CAME.0.lock().unwrap_or_else(|poison| poison.into_inner()).0
 }
 
-/// Wakes the moving-chats loop immediately.
+/// Wakes the moving-chats loop immediately without advancing [`seen`].
 pub fn wake() {
-    word_came();
+    let (state, changed) = &*CAME;
+    state.lock().unwrap_or_else(|poison| poison.into_inner()).1 = true;
+    changed.notify_all();
 }
 
-/// Waits until the coordinator says more than it had `seen` times, at most for `rests`; how often it
-/// did by now.
+/// Waits until the coordinator says more than it had `seen` times or [`wake`] was called, at most
+/// for `rests`; returns how often real words came by now.
 pub fn rest(seen: u64, rests: Duration) -> u64 {
-    let (times, changed) = &*CAME;
-    let times = times.lock().unwrap_or_else(|poison| poison.into_inner());
-    let waited = changed.wait_timeout_while(times, rests, |times| *times == seen);
-    *waited.unwrap_or_else(|poison| poison.into_inner()).0
+    let (state, changed) = &*CAME;
+    let state = state.lock().unwrap_or_else(|poison| poison.into_inner());
+    let mut waited = changed
+        .wait_timeout_while(state, rests, |state| state.0 == seen && !state.1)
+        .unwrap_or_else(|poison| poison.into_inner())
+        .0;
+    waited.1 = false;
+    waited.0
 }
 
 /// The conversations that move here now.
@@ -616,6 +623,17 @@ mod tests {
         *told() = None;
         assert_eq!(elsewhere(&key("wait")), None);
         assert_eq!(elsewhere(&key("left")), Some(left));
+    }
+
+    #[test]
+    fn wake_interrupts_rest_without_advancing_seen() {
+        let (_dir, instance) = desk("homes-wake-flag");
+        let _entered = instance.enter();
+        let before = seen();
+        wake();
+        assert_eq!(seen(), before);
+        assert_eq!(rest(before, Duration::from_secs(5)), before);
+        assert_eq!(seen(), before);
     }
 
     #[test]

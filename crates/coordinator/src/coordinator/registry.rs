@@ -383,13 +383,19 @@ impl Registry {
     }
 
     /// The workers linked as the last coordinator stopped that may be about to link.
-    fn awaited(&self) -> HashSet<String> {
+    /// The workers the coordinator still waits on after a restart.
+    pub(super) fn awaited(&self) -> HashSet<String> {
         let awaited = self.awaited.lock().unwrap();
         if Instant::now() < awaited.1 {
             awaited.0.clone()
         } else {
             HashSet::new()
         }
+    }
+
+    /// Whether worker `id` runs on the coordinator's own computer.
+    pub(super) fn is_coordinator_host(&self, id: &str) -> bool {
+        super::local_worker(self).as_deref() == Some(id)
     }
 
     /// Whether worker `id` is about to be reached: it is awaited, or said hello.
@@ -400,6 +406,16 @@ impl Registry {
     /// The workers as leases see them: which are linked, since when the
     /// others are gone, and the Master's worker: `master`, its id, as
     /// `master.rs` resolves it.
+    /// Whether an active (enrolled) worker has `id` and `token_sha256`.
+    pub fn has_active_token(&self, id: &str, token_sha256: &str) -> bool {
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|record| record.id == id && record.token_sha256 == token_sha256)
+    }
+
+    /// What the registry says of the workers when a lease is asked for.
     pub fn fleet(&self, master: Option<&str>) -> super::leases::Fleet {
         let live = self.live.lock().unwrap().clone();
         let gone = self.gone.lock().unwrap().clone();
@@ -424,6 +440,8 @@ impl Registry {
                 .collect(),
             linked: live.into_keys().collect(),
             preferred,
+            local_worker: None,
+            local_jobs: HashSet::new(),
         }
     }
 

@@ -37,6 +37,8 @@ export interface UiContribution {
   live?: boolean;
   /** `people`: its page drawn in each person's card rather than a row opening it. */
   inline: boolean;
+  /** When the computer running this plugin is off (e.g. "Issues runs on laptop, which is off"). */
+  away?: string;
   on: UiOn;
 }
 

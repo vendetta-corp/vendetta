@@ -229,6 +229,9 @@ pub struct Contribution {
     /// `when.live`: only chats whose agent is live (true) or gone (false).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live: Option<bool>,
+    /// When the computer running this plugin is off (e.g. "Issues runs on laptop, which is off").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub away: Option<String>,
     pub on: On,
 }
 
@@ -267,6 +270,7 @@ pub fn contributions(value: &Value) -> Vec<Contribution> {
                     .filter(|o| o.is_finite())
                     .unwrap_or(0.0),
                 live: item["when"]["live"].as_bool(),
+                away: some_text(&item["away"]),
             })
         })
         .collect()

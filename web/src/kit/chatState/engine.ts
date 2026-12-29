@@ -20,10 +20,14 @@ export interface ChatState {
   personalHub: boolean;
   /** The server reads replies aloud with a voice service. */
   narration: boolean;
+  /** When the computer running narration is off (e.g. "Voice runs on NAME, which is off"). */
+  narrationAway?: string;
   /** The server rewrites replies for listening, so it wants them whole. */
   narrationRewrite: boolean;
   /** The server transcribes voice: without it, nothing records voice notes. */
   transcription: boolean;
+  /** When the computer running transcription is off. */
+  transcriptionAway?: string;
   /** The most voice one send carries, in seconds, as the server last said. */
   voiceMaxSeconds?: number;
   /** The server's Web Push key (base64url), while it offers Web Push. */
@@ -84,8 +88,10 @@ interface Scalars {
   device?: string;
   personalHub: boolean;
   narration: boolean;
+  narrationAway: string | null;
   narrationRewrite: boolean;
   transcription: boolean;
+  transcriptionAway: string | null;
   voiceMaxSeconds?: number;
   webPushKey?: string;
   admin: boolean;
@@ -140,8 +146,10 @@ function project(state: ChatState, report: Report): ChatState {
     device: s.device ?? undefined,
     personalHub: s.personalHub,
     narration: s.narration,
+    narrationAway: s.narrationAway ?? undefined,
     narrationRewrite: s.narrationRewrite,
     transcription: s.transcription,
+    transcriptionAway: s.transcriptionAway ?? undefined,
     voiceMaxSeconds: s.voiceMaxSeconds ?? undefined,
     webPushKey: s.webPushKey ?? undefined,
     admin: s.admin,
@@ -209,8 +217,10 @@ export function emptyState(): ChatState {
     rootRead: 0,
     personalHub: false,
     narration: false,
+    narrationAway: undefined,
     narrationRewrite: false,
     transcription: false,
+    transcriptionAway: undefined,
     admin: false,
     restartHeadless: false,
     queues: {},
@@ -259,8 +269,10 @@ export function sameMeta(a: ChatState, b: ChatState): boolean {
     a.device === b.device &&
     a.personalHub === b.personalHub &&
     a.narration === b.narration &&
+    a.narrationAway === b.narrationAway &&
     a.narrationRewrite === b.narrationRewrite &&
     a.transcription === b.transcription &&
+    a.transcriptionAway === b.transcriptionAway &&
     a.voiceMaxSeconds === b.voiceMaxSeconds &&
     a.webPushKey === b.webPushKey &&
     a.admin === b.admin &&

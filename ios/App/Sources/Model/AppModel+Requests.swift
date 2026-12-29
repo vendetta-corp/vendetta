@@ -82,8 +82,8 @@ extension AppModel {
 
     // MARK: Voice mode
 
-    /// Voice mode can start: a call, or turns transcribed.
-    var voiceModeOn: Bool { voiceConversation || listing.transcription }
+    /// Voice mode can start: a call, turns transcribed, or voice away (stays shown to say so).
+    var voiceModeOn: Bool { voiceConversation || listing.transcription || listing.transcriptionAway != nil }
 
     /// Why the microphone stays off: the agent's conversation can't go on, or its host, sandbox or share is out of
     /// reach. The root chat always hears: talking there starts the Master.
@@ -101,7 +101,7 @@ extension AppModel {
         }
         if voiceConversation, input == nil { return startVoiceCall(topic: topic) }
         guard state.transcription else {
-            toast = Toast(text: "Voice is off: Vendetta has no transcription set up.", isError: true)
+            toast = Toast(text: state.transcriptionAway ?? "Voice is off: Vendetta has no transcription set up.", isError: true)
             return
         }
         // Talking to one agent ends the open line.

@@ -67,7 +67,7 @@ struct Composer: View {
         ComposerButtons(
             recording: recorder.active, running: running && topic != nil, drafted: drafted, canSend: canSend,
             attached: !attachments.isEmpty, note: note != nil,
-            transcription: model.listing.transcription)
+            transcription: model.listing.transcription || model.listing.transcriptionAway != nil)
     }
 
     /// The draft names a person of this shared chat: it goes to them as a note.
@@ -241,7 +241,7 @@ struct Composer: View {
             ExpandedComposer(
                 text: $text, attachments: $attachments, placeholder: placeholder,
                 title: topic.map { model.listing.displayName($0) } ?? "Vendetta", send: send,
-                voice: model.listing.transcription ? { note in
+                voice: (model.listing.transcription || model.listing.transcriptionAway != nil) ? { note in
                     model.send(text: "", topic: topic, replyTo: replyTo?.replyID, progressItem: replyItem, attachments: [note])
                     replyTo = nil
                     replyItem = nil
@@ -370,13 +370,32 @@ struct Composer: View {
         }
     }
 
+    @ViewBuilder
     private var voiceButton: some View {
-        VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, boxed: true) { note in
-            model.send(text: "", topic: topic, replyTo: replyTo?.replyID, progressItem: replyItem, attachments: [note])
-            replyTo = nil
-            replyItem = nil
+        if !model.listing.transcription, let away = model.listing.transcriptionAway {
+            Button {
+                Haptics.error()
+                model.toast = AppModel.Toast(text: away, isError: true)
+            } label: {
+                Image(systemName: "mic")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Quiet.muted)
+                    .composerDisc(Quiet.paper3)
+                    .opacity(0.45)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Voice note unavailable")
+            .accessibilityHint(away)
+            .accessibilityIdentifier("voice-away")
+            .transition(.scale.combined(with: .opacity))
+        } else {
+            VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, boxed: true) { note in
+                model.send(text: "", topic: topic, replyTo: replyTo?.replyID, progressItem: replyItem, attachments: [note])
+                replyTo = nil
+                replyItem = nil
+            }
+            .transition(.scale.combined(with: .opacity))
         }
-        .transition(.scale.combined(with: .opacity))
     }
 
     private var placeholder: String {

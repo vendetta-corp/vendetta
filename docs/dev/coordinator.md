@@ -84,11 +84,12 @@ reading for the peer's write deadline is dropped and every call in flight turns 
 - `enrolled` closes every gate before any plugin starts on a joined worker.
 - Leases are in memory: a worker restarted while the coordinator is down holds nothing.
 - `fence` answers a plugin's `lease_fence` before a write its lease guards.
+- A leased plugin configured in `coordinator.toml` belongs on the coordinator's own computer's worker (`coordinator::local_worker`): when that worker is linked and wants it, a present holder's renewal is refused `lease_handover` without extending or dropping the grant; the holder stops its plugin first and calls `lease_release` only after the plugin process has exited (or the old grant expires), so two never run at once.
 
 ## Where things live
 
-- `coordinator.toml` takes `[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy|tools|local-secrets|webhooks|places]` only;
-  `places` is the owner's own program (`auto.rs`).
+- `coordinator.toml` takes `[coordinator]`, `[[shared]]`, `[[placement]]`, and `[plugins.NAME]` for any plugin: the eight (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`) run in the coordinator's process; every other plugin table is read by the worker on the coordinator's own computer (`config.toml` > `coordinator.toml` `[plugins.*]` > `shared.toml` > defaults). `places` is the owner's own program (`auto.rs`).
+- `coordinator::local_worker(&registry)` is the one function that says which enrolled worker is on the coordinator's own computer (by matching `enrollment.json`'s id and token digest against `registry`).
 - The coordinator asks no worker for a list it joins (`joined.rs`): each tells its own as they
   change (`base::link::lists`), whole only after a gap. A list more is a line in `LISTS`, with the
   events after which it may be another. The other workers read these copies, and hear

@@ -640,6 +640,9 @@ def main() -> None:
         write(edge / ".config/vendetta/coordinator.toml", "[[shared]]\n[shared.settings.harnesses.codex]\nargs = ['x']\n")
         out = deploy("--back", NEW, "--dry-run", "--host", "edge", ok=False)
         assert "harnesses.codex.args" in out and "failed on edge" in out, out
+        write(edge / ".config/vendetta/coordinator.toml", "[plugins.speech]\nenabled = true\n")
+        out = deploy("--back", NEW, "--dry-run", "--host", "edge", ok=False)
+        assert "speech" in out and "failed on edge" in out, out
         (edge / ".config/vendetta/coordinator.toml").unlink()
         all_run(OLD)
         # Going back takes out what the old version can't read, with no word of anyone's.
@@ -726,6 +729,50 @@ def main() -> None:
         assert running(air) == NEW and "install\\ ended" in state(air), state(air)
         deploy("--back", NEW, "--host", "air")
         all_run(OLD)
+
+        # A computer running both coordinator and worker at once: installs with install.sh,
+        # checks both coordinator and worker facts, restarts coordinator before worker,
+        # stops worker before coordinator on --back, and restores install.toml.
+        for unit in (NOTIFY, SCHEDULE):
+            write(edge / "units" / unit, f"77 {(edge / '.local/bin/vendetta').stat().st_ino}")
+        write(edge / ".config/vendetta/install.toml", f'plugins = "app"\nrevision = "{OLD}"\n')
+        write(edge / ".config/vendetta/config.toml", '[coordinator]\nurl = "http://127.0.0.1:8760"\n')
+        write(top / "odd", json.dumps([{"id": name, "state": "linked", "revision": NEW} for name in names if name != "edge"]))
+        (edge / "calls").unlink(missing_ok=True)
+        out = deploy(NEW, "--host", "edge")
+        assert "the coordinator and worker" in out and "1 agents" in out, out
+        assert running(edge) == NEW and f'revision = "{NEW}"' in (edge / ".config/vendetta/install.toml").read_text()
+        assert "runs " in deploy("--look", "--host", "edge")
+        calls = (edge / "calls").read_text().splitlines()
+        restarts = [line.split()[-1] for line in calls if " restart " in line]
+        assert restarts.index("vendetta-coordinator.service") < restarts.index(NOTIFY), calls
+        (edge / "calls").unlink(missing_ok=True)
+        deploy("--back", NEW, "--host", "edge")
+        (top / "odd").unlink()
+        assert running(edge) == OLD
+        back_calls = (edge / "calls").read_text().splitlines()
+        stops = [line.split()[-1] for line in back_calls if " stop " in line]
+        restarts = [line.split()[-1] for line in back_calls if " restart " in line]
+        assert stops.index(NOTIFY) < stops.index("vendetta-coordinator.service"), back_calls
+        assert restarts.index("vendetta-coordinator.service") < restarts.index(NOTIFY), back_calls
+        assert f'revision = "{OLD}"' in (edge / ".config/vendetta/install.toml").read_text()
+
+        # A coordinator that got its worker via `vendetta coordinator worker` has no install.toml:
+        # updates only the programs already in ~/.local/bin, never runs install.sh or creates install.toml.
+        (edge / ".config/vendetta/install.toml").unlink()
+        write(edge / ".local/bin/vendetta-web", f"# old web {OLD}\n")
+        before_bins = sorted(p.name for p in (edge / ".local/bin").iterdir() if not p.name.startswith("."))
+        write(top / "odd", json.dumps([{"id": name, "state": "linked", "revision": NEW} for name in names if name != "edge"]))
+        out = deploy(NEW, "--host", "edge")
+        assert "the coordinator and worker" in out and running(edge) == NEW, out
+        assert not (edge / ".config/vendetta/install.toml").exists(), "install.toml must not be created"
+        after_bins = sorted(p.name for p in (edge / ".local/bin").iterdir() if not p.name.startswith("."))
+        assert after_bins == before_bins, (before_bins, after_bins)
+        assert NEW in (edge / ".local/bin/vendetta-web").read_text()
+        deploy("--back", NEW, "--host", "edge")
+        (top / "odd").unlink()
+        assert running(edge) == OLD and OLD in (edge / ".local/bin/vendetta-web").read_text()
+        assert not (edge / ".config/vendetta/install.toml").exists()
     print("deploy_commit: ok")
 
 

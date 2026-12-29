@@ -59,7 +59,10 @@ const WORKER_CALLS: &[&str] = &[
     "create_agent",
     "read_final",
     "run_schedule",
+    "service_call",
     "trigger_schedule",
+    "ui_call",
+    "ui_page",
 ];
 /// What another worker asks of the Master's: starting it, and the command
 /// feed's prompt to it.
@@ -453,6 +456,7 @@ impl Router {
             key: agent,
             worker: None,
             master: false,
+            caller: owner_caller.then_some(call.caller).flatten(),
             request_id: call.request_id.map(|id| scoped(caller, &id)),
             ..call
         })?;
@@ -709,6 +713,13 @@ pub(super) fn unwrap_keys(id: &str, args: &mut Value) -> Result<()> {
                 }
             }
             _ => {}
+        }
+    }
+    if let Some(ctx) = args.get_mut("context").and_then(Value::as_object_mut) {
+        for field in ["conversation_key", "process_key"] {
+            if let Some(key) = ctx.get_mut(field) {
+                own_again(id, key);
+            }
         }
     }
     Ok(())

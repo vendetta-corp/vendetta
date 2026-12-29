@@ -26,6 +26,8 @@ pub(crate) struct Row {
     pub(crate) installed: bool,
     /// What it is doing, in words: `running`, `off`, `runs on demand`.
     pub(crate) state: String,
+    /// Where it runs in a fleet (`once`, `every`, `local`).
+    pub(crate) runs: vendetta_plugins::Runs,
     /// The install it came from, for one Vendetta does not ship.
     pub(crate) record: Option<Record>,
 }
@@ -111,12 +113,18 @@ pub(crate) fn rows(config_path: &Path) -> Result<Vec<Row>> {
                 Some(record) => format!("{} {}", record.source.text, record.version),
                 None => summary(&name),
             };
+            let runs = plugins
+                .get(&name)
+                .map(|plugin| plugin.manifest(&name).runs)
+                .or_else(|| shipped.map(|manifest| manifest.runs))
+                .unwrap_or_default();
             Row {
                 name,
                 summary,
                 on,
                 installed: here,
                 state,
+                runs,
                 record,
             }
         })
@@ -162,6 +170,7 @@ fn as_json(row: &Row) -> serde_json::Value {
     value["enabled"] = row.on.into();
     value["installed"] = row.installed.into();
     value["state"] = row.state.clone().into();
+    value["runs"] = row.runs.as_str().into();
     value["shipped"] = vendetta_plugins::shipped_manifest(&row.name)
         .is_some()
         .into();
@@ -183,6 +192,11 @@ pub(crate) fn list(config_path: &Path, json: bool) -> Result<()> {
         .map(|row| row.state.chars().count())
         .max()
         .unwrap_or(0);
+    let runs_width = rows
+        .iter()
+        .map(|row| row.runs.label().chars().count())
+        .max()
+        .unwrap_or(0);
     for (title, wanted) in [("On", 0), ("Off", 1), ("Not installed", 2)] {
         let group = |row: &&Row| match (row.on, row.installed) {
             (true, _) => wanted == 0,
@@ -198,13 +212,14 @@ pub(crate) fn list(config_path: &Path, json: bool) -> Result<()> {
                 Some(why) => format!("{} ({why})", row.summary),
                 None => row.summary.clone(),
             };
+            let runs = row.runs.label();
             if row.on {
                 println!(
-                    "  {:width$}  {:state_width$}  {summary}",
-                    row.name, row.state
+                    "  {:width$}  {:runs_width$}  {:state_width$}  {summary}",
+                    row.name, runs, row.state
                 );
             } else {
-                println!("  {:width$}  {summary}", row.name);
+                println!("  {:width$}  {:runs_width$}  {summary}", row.name, runs);
             }
         }
         println!();

@@ -3,12 +3,13 @@
 //! version whenever they change, which `session.rs` sends each link
 //! (`shared_settings`): of the entries, those that select its worker.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{collections::HashSet, path::PathBuf, sync::Mutex};
 use vendetta_base::settings::{placement::Rule, shared::Entry};
 
 pub struct SharedSettings {
     config: PathBuf,
     held: Mutex<Held>,
+    worker_leases: Mutex<(HashSet<String>, bool)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -18,8 +19,31 @@ pub struct Held {
     pub placement: Vec<Rule>,
 }
 
+/// The lease jobs of enabled worker plugins configured in `coordinator.toml`
+/// (every plugin outside `COORDINATOR_PLUGINS` that declares a `lease`).
+pub fn worker_lease_jobs(config: &super::Config) -> HashSet<String> {
+    let Ok(plugins): Result<vendetta_plugins::Plugins, _> =
+        toml::Value::Table(config.worker_plugins()).try_into()
+    else {
+        return HashSet::new();
+    };
+    plugins
+        .iter()
+        .filter(|(_, plugin)| plugin.enabled)
+        .filter_map(|(name, plugin)| plugin.lease_job(name))
+        .collect()
+}
+
 impl SharedSettings {
     pub fn new(config: PathBuf, entries: Vec<Entry>, placement: Vec<Rule>) -> Self {
+        let (jobs, has_worker) = super::Config::load_tolerant(&config)
+            .map(|loaded| {
+                (
+                    worker_lease_jobs(&loaded),
+                    loaded.has_enabled_worker_plugins(),
+                )
+            })
+            .unwrap_or_default();
         Self {
             config,
             held: Mutex::new(Held {
@@ -27,6 +51,7 @@ impl SharedSettings {
                 entries,
                 placement,
             }),
+            worker_leases: Mutex::new((jobs, has_worker)),
         }
     }
 
@@ -38,10 +63,26 @@ impl SharedSettings {
         if !written {
             return;
         }
-        match super::Config::load(&self.config) {
-            Ok(config) => self.take(config.shared, config.placement),
+        match super::Config::load_tolerant(&self.config) {
+            Ok(config) => {
+                *self.worker_leases.lock().unwrap() = (
+                    worker_lease_jobs(&config),
+                    config.has_enabled_worker_plugins(),
+                );
+                self.take(config.shared, config.placement);
+            }
             Err(error) => eprintln!("Coordinator: coordinator.toml: {error:#}"),
         }
+    }
+
+    /// The lease jobs configured for the coordinator's computer's worker in `coordinator.toml`.
+    pub fn worker_lease_jobs(&self) -> HashSet<String> {
+        self.worker_leases.lock().unwrap().0.clone()
+    }
+
+    /// Whether `coordinator.toml` has any enabled plugin table for the coordinator's computer's worker.
+    pub fn has_enabled_worker_plugins(&self) -> bool {
+        self.worker_leases.lock().unwrap().1
     }
 
     /// `entries` and `placement` as they are now: a new version when they

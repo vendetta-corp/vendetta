@@ -211,9 +211,16 @@ pub(crate) fn say(changed: &crate::worker::config_edit::Changed) {
 pub(crate) fn applied(path: &Path, parts: &[String]) {
     let layers = vendetta_base::settings::shared::Layers::read(path).unwrap_or_default();
     let at: Vec<&str> = parts.iter().map(String::as_str).collect();
-    if !at.is_empty() && layers.source(&at) == vendetta_base::settings::shared::Source::Coordinator
-    {
-        println!("The coordinator's value applies now");
+    if !at.is_empty() {
+        match layers.source(&at) {
+            vendetta_base::settings::shared::Source::Coordinator => {
+                println!("The coordinator's value applies now");
+            }
+            vendetta_base::settings::shared::Source::CoordinatorFile => {
+                println!("The coordinator.toml value applies now");
+            }
+            _ => {}
+        }
     }
     match at.first() {
         Some(&"tui") => {
@@ -309,7 +316,45 @@ fn check_shared(path: &Path) -> Result<()> {
     }
     let coordinator = vendetta_base::settings::coordinator_file::config_path();
     if coordinator.exists() {
-        vendetta_base::settings::coordinator_file::Config::load(&coordinator)?;
+        let loaded = vendetta_base::settings::coordinator_file::Config::load(&coordinator)?;
+        let table = toml::Table::from_iter([(
+            "plugins".to_owned(),
+            toml::Value::Table(loaded.plugins.clone()),
+        )]);
+        let mut broken = Vec::new();
+        let mut off_warnings = Vec::new();
+        for (name, problem) in crate::worker::config_check::plugins(&table) {
+            let enabled = loaded
+                .plugins
+                .get(&name)
+                .and_then(toml::Value::as_table)
+                .and_then(|t| t.get("enabled"))
+                .and_then(toml::Value::as_bool)
+                != Some(false);
+            if enabled {
+                broken.push(format!("{}: {problem}", coordinator.display()));
+            } else {
+                off_warnings.push(format!("{}: {problem} (it is off)", coordinator.display()));
+            }
+        }
+        for warning in &off_warnings {
+            eprintln!("Warning: {warning}");
+        }
+        if !broken.is_empty() {
+            anyhow::bail!(
+                "{} loads, but not all of its plugins work with it:\n  {}",
+                coordinator.display(),
+                broken.join("\n  ")
+            );
+        }
+        if loaded.has_enabled_worker_plugins()
+            && !vendetta_protocol_rt::config::same_host_coordinator()
+        {
+            eprintln!(
+                "Warning: {} has plugins that run on this computer's worker, but no worker is joined to this coordinator yet: run `vendetta coordinator worker`",
+                coordinator.display()
+            );
+        }
         println!("{} is valid", coordinator.display());
     }
     Ok(())
@@ -599,9 +644,23 @@ fn watch(path: &Path, asks: &Asks) {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
         .to_owned();
-    // The config and the coordinator's shared layer beside it.
+    // The config, the coordinator's shared layer, and (on the coordinator's
+    // computer) coordinator.toml beside it. Enrollment is tracked by the
+    // boolean `same_host_coordinator()` result so unrelated writes to
+    // workers.json reload nothing and restart no plugin.
     let shared = vendetta_protocol::config::shared_path(path);
-    let read = || (std::fs::read(path).ok(), std::fs::read(&shared).ok());
+    let coordinator = vendetta_protocol::config::coordinator_path(path);
+    let read = || {
+        let same_host = vendetta_protocol_rt::config::same_host_coordinator();
+        (
+            std::fs::read(path).ok(),
+            std::fs::read(&shared).ok(),
+            same_host,
+            same_host
+                .then(|| std::fs::read(&coordinator).ok())
+                .flatten(),
+        )
+    };
     let mut wake = vendetta_base::file_wake::Wake::new();
     let mut last = read();
     loop {

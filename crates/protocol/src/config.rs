@@ -77,6 +77,28 @@ pub enum Icons {
 /// coordinator shares, never by hand.
 pub const SHARED_FILE: &str = "shared.toml";
 
+/// The coordinator's own config, beside `config.toml`
+/// (`~/.config/vendetta/coordinator.toml`).
+pub const COORDINATOR_FILE: &str = "coordinator.toml";
+
+/// The plugins a coordinator's own process serves; every other `[plugins.NAME]`
+/// table in `coordinator.toml` runs on the worker of the coordinator's computer.
+pub const COORDINATOR_PLUGINS: &[&str] = &[
+    "app",
+    "ntfy",
+    "claude-proxy",
+    "git-proxy",
+    "tools",
+    "local-secrets",
+    "webhooks",
+    crate::rpc::coordinator::PLACES,
+];
+
+/// Whether `name` is one of the plugins the coordinator's own process serves.
+pub fn is_coordinator_plugin(name: &str) -> bool {
+    COORDINATOR_PLUGINS.contains(&name)
+}
+
 /// The keys only the shared layer sets while the worker is joined: the
 /// worker's own are ignored then.
 pub const ENFORCED: &[&str] = &["placement"];
@@ -84,6 +106,30 @@ pub const ENFORCED: &[&str] = &["placement"];
 /// The shared layer beside the config file at `config`.
 pub fn shared_path(config: &std::path::Path) -> PathBuf {
     config.with_file_name(SHARED_FILE)
+}
+
+/// `coordinator.toml` beside the config file at `config`.
+pub fn coordinator_path(config: &std::path::Path) -> PathBuf {
+    config.with_file_name(COORDINATOR_FILE)
+}
+
+/// The `[plugins.*]` tables of `coordinator` (a parsed `coordinator.toml`)
+/// that belong to the worker on the coordinator's computer: every plugin
+/// outside [`COORDINATOR_PLUGINS`], wrapped as `{ plugins = { ... } }`.
+/// Returns an empty table when there are none.
+pub fn worker_plugins_from_coordinator(coordinator: &toml::Table) -> toml::Table {
+    let Some(plugins) = coordinator.get("plugins").and_then(toml::Value::as_table) else {
+        return toml::Table::new();
+    };
+    let worker: toml::Table = plugins
+        .iter()
+        .filter(|(name, _)| !is_coordinator_plugin(name))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    if worker.is_empty() {
+        return toml::Table::new();
+    }
+    toml::Table::from_iter([("plugins".to_owned(), toml::Value::Table(worker))])
 }
 
 /// `over` laid over `base`: tables merged key by key, any other value

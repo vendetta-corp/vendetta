@@ -200,13 +200,16 @@ impl Session {
         };
         // Another worker's whole call is taken as the call it holds.
         control.set_for_agent(false);
-        let (method, mut params, whole) = if method == "fleet_call" {
+        let (method, mut params, whole, fleet_caller) = if method == "fleet_call" {
             match crate::worker::one_call::arrived(own, params) {
                 Ok(mut call) => {
                     let mut params = call.params.take();
                     let for_agent = crate::worker::one_call::for_agent(&mut params);
                     control.set_for_agent(for_agent && coordinator);
-                    (call.method.clone(), params, Some(call))
+                    let fleet_caller = (coordinator && control.is_linked_owner())
+                        .then(|| call.caller.take())
+                        .flatten();
+                    (call.method.clone(), params, Some(call), fleet_caller)
                 }
                 Err(error) => {
                     respond(writer, &mut *reply_buf, id, Err(error))?;
@@ -214,7 +217,7 @@ impl Session {
                 }
             }
         } else {
-            (method, params, None)
+            (method, params, None, None)
         };
         let allowed = super::auth::refuse_linked(control, &method)
             .and_then(|()| super::auth::refuse_log(peer, &method, &params));
@@ -318,6 +321,7 @@ impl Session {
                     connection,
                     reporter,
                     as_proxy,
+                    fleet_caller,
                     hub,
                     supervision,
                     stop,

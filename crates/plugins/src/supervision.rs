@@ -4,8 +4,10 @@
 
 use crate::Manifest;
 use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -23,14 +25,91 @@ pub struct Supervision {
     health: Arc<Mutex<HashMap<String, String>>>,
     harness: Option<Arc<HarnessHooks>>,
     leases: Option<Arc<LeaseGate>>,
+    lease_lifecycle: Option<Arc<LeaseLifecycle>>,
+    lease_unwanted: Option<Arc<LeaseUnwanted>>,
     elsewhere: Option<(&'static [&'static str], Arc<Elsewhere>)>,
     /// Told each time a plugin's reported health changes.
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// When set, the live supervised processes are written here for other
+    /// processes on the same computer to check.
+    state_file: Option<PathBuf>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct SupervisedEntry {
+    pid: u32,
+    start: String,
+    name: String,
+    approves_secrets: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileStamp {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+struct CachedSupervisedFile {
+    path: PathBuf,
+    stamp: Option<FileStamp>,
+    entries: Vec<SupervisedEntry>,
+}
+
+static SUPERVISED_FILE_CACHE: Mutex<Option<CachedSupervisedFile>> = Mutex::new(None);
+
+/// The name and `approves_secrets` flag of live process `pid` if it is listed
+/// in `path` (written by [`Supervision::with_state_file`]) with its current
+/// process start time.
+pub fn supervised_in_file(path: &Path, pid: u32) -> Option<(String, bool)> {
+    let start = vendetta_protocol_rt::process::process_start(pid);
+    if start.is_empty() {
+        return None;
+    }
+    let stamp = file_stamp(path);
+    let mut cache = SUPERVISED_FILE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entries = if let Some(cached) = cache.as_ref()
+        && cached.path == path
+        && cached.stamp == stamp
+    {
+        &cached.entries
+    } else {
+        let entries = stamp
+            .as_ref()
+            .and_then(|_| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<Vec<SupervisedEntry>>(&bytes).ok())
+            .unwrap_or_default();
+        *cache = Some(CachedSupervisedFile {
+            path: path.to_path_buf(),
+            stamp,
+            entries,
+        });
+        &cache.as_ref().unwrap().entries
+    };
+    entries
+        .iter()
+        .find(|entry| entry.pid == pid && entry.start == start)
+        .map(|entry| (entry.name.clone(), entry.approves_secrets))
 }
 
 /// Whether this worker holds a job's lease now, asked by the plugin that
 /// runs the job each time its supervisor looks (docs/plugins.md, "Leases").
 pub type LeaseGate = dyn Fn(&str) -> bool + Send + Sync;
+
+/// Hook told when a leased plugin process starts (`true`) or exits (`false`).
+pub type LeaseLifecycle = dyn Fn(&str, bool) + Send + Sync;
+
+/// Hook told when a leased plugin stops wanting its lease after repeated crashes.
+pub type LeaseUnwanted = dyn Fn(&str) + Send + Sync;
 
 /// Whether another process runs a plugin for this worker now, such as its
 /// coordinator's proxies (docs/dev/coordinator-proxies.md): it waits in
@@ -59,9 +138,38 @@ impl Supervision {
         self
     }
 
+    /// Told when a leased plugin process actually starts (`true`) and after it
+    /// has exited (`false`), so a lease handover releases only once stopped.
+    pub fn with_lease_lifecycle(mut self, hook: Arc<LeaseLifecycle>) -> Self {
+        self.lease_lifecycle = Some(hook);
+        self
+    }
+
+    /// Told when a leased plugin backs off after repeated failures so this
+    /// worker releases and stops asking for `job`'s lease immediately.
+    pub fn with_lease_unwanted(mut self, hook: Arc<LeaseUnwanted>) -> Self {
+        self.lease_unwanted = Some(hook);
+        self
+    }
+
     /// Whether `job` may run here: always, without a gate.
     pub fn leased(&self, job: &str) -> bool {
         self.leases.as_ref().is_none_or(|gate| gate(job))
+    }
+
+    /// Records that a plugin process running under `job`'s lease started or exited.
+    pub fn lease_running(&self, job: &str, running: bool) {
+        if let Some(hook) = &self.lease_lifecycle {
+            hook(job, running);
+        }
+    }
+
+    /// Tells the lease manager that this worker no longer wants `job` (e.g.
+    /// after repeated crash failures), releasing it at once.
+    pub fn lease_unwanted(&self, job: &str) {
+        if let Some(hook) = &self.lease_unwanted {
+            hook(job);
+        }
     }
 
     /// The worker's, with plugins `names` run elsewhere while `gate` says so.
@@ -75,6 +183,33 @@ impl Supervision {
     pub fn with_health_changed(mut self, changed: Arc<dyn Fn() + Send + Sync>) -> Self {
         self.changed = Some(changed);
         self
+    }
+
+    /// Writes the live supervised processes to `path` on each change.
+    pub fn with_state_file(mut self, path: PathBuf) -> Self {
+        self.state_file = Some(path);
+        let trusted = self.trusted.lock().unwrap();
+        self.persist_locked(&trusted);
+        drop(trusted);
+        self
+    }
+
+    fn persist_locked(&self, trusted: &HashMap<(u32, String), Supervised>) {
+        let Some(path) = &self.state_file else {
+            return;
+        };
+        let entries: Vec<SupervisedEntry> = trusted
+            .iter()
+            .map(|((pid, start), (name, manifest))| SupervisedEntry {
+                pid: *pid,
+                start: start.clone(),
+                name: name.clone(),
+                approves_secrets: manifest.approves_secrets,
+            })
+            .collect();
+        if let Ok(bytes) = serde_json::to_vec(&entries) {
+            let _ = vendetta_protocol_rt::write_private(path, &bytes);
+        }
     }
 
     /// Whether plugin `name` may run elsewhere: its supervisor then looks often.
@@ -92,10 +227,11 @@ impl Supervision {
     }
 
     pub fn trust(&self, plugin: &str, manifest: Manifest, pid: u32, start: String) {
-        self.trusted
-            .lock()
-            .unwrap()
-            .insert((pid, start), (plugin.to_owned(), manifest));
+        {
+            let mut trusted = self.trusted.lock().unwrap();
+            trusted.insert((pid, start), (plugin.to_owned(), manifest));
+            self.persist_locked(&trusted);
+        }
         if manifest.harness
             && let Some(hooks) = &self.harness
         {
@@ -104,11 +240,12 @@ impl Supervision {
     }
 
     pub fn revoke(&self, pid: u32, start: &str) {
-        let revoked = self
-            .trusted
-            .lock()
-            .unwrap()
-            .remove(&(pid, start.to_owned()));
+        let revoked = {
+            let mut trusted = self.trusted.lock().unwrap();
+            let revoked = trusted.remove(&(pid, start.to_owned()));
+            self.persist_locked(&trusted);
+            revoked
+        };
         if let Some((plugin, manifest)) = revoked
             && manifest.harness
             && let Some(hooks) = &self.harness
@@ -199,5 +336,49 @@ impl Supervision {
 
     pub fn forget_health(&self, plugin: &str) {
         self.health.lock().unwrap().remove(plugin);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_trust_writes_every_plugin_to_the_state_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("supervised.json");
+        let supervision = Supervision::default().with_state_file(path.clone());
+        let barrier = Arc::new(std::sync::Barrier::new(20));
+
+        let threads: Vec<_> = (0..20u32)
+            .map(|i| {
+                let supervision = supervision.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    supervision.trust(
+                        &format!("plugin-{i}"),
+                        Manifest::default(),
+                        10_000 + i,
+                        format!("start-{i}"),
+                    );
+                })
+            })
+            .collect();
+        for handle in threads {
+            handle.join().unwrap();
+        }
+
+        let bytes = std::fs::read(&path).unwrap();
+        let entries: Vec<SupervisedEntry> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(entries.len(), 20);
+        for i in 0..20u32 {
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.pid == 10_000 + i && e.name == format!("plugin-{i}")),
+                "missing plugin-{i}"
+            );
+        }
     }
 }

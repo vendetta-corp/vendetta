@@ -852,6 +852,8 @@ final class AppModel {
         keepVoiceNotesBounded()
         Staging.tidy()
         speaker.narrate = { [weak self] text, piece in await self?.narrate(text, piece: piece) ?? false }
+        speaker.away = { [weak self] in self?.state.narrationAway }
+        speaker.onAway = { [weak self] message in self?.toast = Toast(text: message, isError: true) }
         logos = HarnessLogos(cache: blobs) { [weak self] in await self?.blobURL($0) }
         if let credentials = keychain.load() {
             server = address(credentials)

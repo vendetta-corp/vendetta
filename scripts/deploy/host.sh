@@ -28,12 +28,18 @@ step="$1" commit="${2:-}" run="${3:-}" with_log="${4:-}"
 root="$HOME/.cache/vendetta-deploy" here="$HOME/.cache/vendetta-deploy/$commit"
 bin="$HOME/.local/bin" config="$HOME/.config/vendetta" share="$HOME/.local/share/vendetta"
 state="$HOME/.local/state" units="$HOME/.config/systemd/user" agents="$HOME/Library/LaunchAgents"
-coordinator="" mac=""
+coordinator="" worker="" mac=""
 [[ "$(uname -s)" != Darwin ]] || mac=1
 [[ -n "$mac" ]] || export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-# By its service, up or down: a computer that once was the coordinator still has its files.
-if [[ -n "$mac" ]]; then ! launchctl print "gui/$(id -u)/dev.vendetta.coordinator" >/dev/null 2>&1 || coordinator=1
-else ! systemctl --user is-enabled vendetta-coordinator.service >/dev/null 2>&1 || coordinator=1; fi
+# By their services, up or down: a computer that once was the coordinator still has its files.
+if [[ -n "$mac" ]]; then
+    ! launchctl print "gui/$(id -u)/dev.vendetta.coordinator" >/dev/null 2>&1 || coordinator=1
+    ! launchctl print "gui/$(id -u)/dev.vendetta.notify" >/dev/null 2>&1 || worker=1
+else
+    ! systemctl --user is-enabled vendetta-coordinator.service >/dev/null 2>&1 || coordinator=1
+    ! systemctl --user is-enabled vendetta-notify.service >/dev/null 2>&1 || worker=1
+fi
+[[ -n "$coordinator" || -n "$worker" ]] || worker=1
 export SHELL="${SHELL:-/bin/bash}" GIT_TERMINAL_PROMPT=0
 
 # The worker's own PATH: an install finds the providers with it, and on a Mac writes it into the launchd jobs.
@@ -93,13 +99,20 @@ replaced() {
 }
 
 # Starts what ran before on the programs there now: `all`, or only what is down or runs an old program.
+# When both run on one computer, the coordinator starts first so the worker links at once.
 bring_up() {
-    local name good
+    local name good ordered="" rest=""
     [[ -n "$mac" ]] || systemctl --user daemon-reload
     good=" $(services | sed 's/=.*//' | tr '\n' ' ') "
     [[ "$1" != all ]] || good=""
     for name in $(replaced); do good="${good/ $name / }"; done
     for name in $ran; do
+        case "$name" in
+            coordinator|vendetta-coordinator.service) ordered="$ordered $name" ;;
+            *) rest="$rest $name" ;;
+        esac
+    done
+    for name in $ordered $rest; do
         [[ "$good" != *" $name "* ]] || continue
         # One that kept ending is started again only once that is forgotten.
         [[ -n "$mac" ]] || systemctl --user reset-failed "$name" 2>/dev/null || true
@@ -116,7 +129,7 @@ record() { sed -n "s/^$1 = \"\\(.*\\)\"\$/\\1/p" "$config/install.toml" 2>/dev/n
 running() {
     local commit
     commit="$(cat "$bin/.vendetta-commit" 2>/dev/null || true)"
-    [[ -n "$coordinator" || -z "$(record revision)" ]] || commit="$(record revision)"
+    [[ -z "$worker" || -n "$coordinator" || -z "$(record revision)" ]] || commit="$(record revision)"
     echo "$commit"
 }
 
@@ -127,6 +140,7 @@ facts() {
     echo "@@state"; (load; echo "$asked $open")
     echo "@@services"; services
     echo "@@coordinator"; echo "$coordinator"
+    echo "@@worker"; echo "$worker"
     echo "@@people"; ls -d "$state"/vendetta/people/*/state 2>/dev/null | wc -l || true
     echo "@@replaced"; replaced
     echo "@@differs"  # programs that are not the commit's
@@ -136,14 +150,20 @@ facts() {
         done
     fi
     echo "@@link"; brief "$bin/vendetta" coordinator status --json 2>/dev/null || true; echo
-    if [[ -n "$coordinator" ]]; then
-        echo "@@plugins"; ps -o args= --ppid "$(systemctl --user show vendetta-coordinator.service -p MainPID --value)" 2>/dev/null \
+    echo "@@plugins"
+    if [[ -n "$coordinator" && -z "$mac" ]]; then
+        ps -o args= --ppid "$(systemctl --user show vendetta-coordinator.service -p MainPID --value)" 2>/dev/null \
             | sed -n 's|.*/\(vendetta-[a-z-]*\)$|\1=running|p' | sort -u || true
-        echo "@@workers"; brief "$bin/vendetta" coordinator workers --json 2>/dev/null || true
-    else
-        echo "@@plugins"; brief "$bin/vendetta" notify status 2>/dev/null | grep -oE '[a-z-]+=[a-z]+' | sort -u || true
-        echo "@@agents"; brief "$bin/vendetta" agent list 2>/dev/null || true
-        echo; echo "@@pids"; ps -axo pid= | tr -d ' '
+    fi
+    if [[ -n "$worker" ]]; then
+        brief "$bin/vendetta" notify status 2>/dev/null | grep -oE '[a-z-]+=[a-z]+' | sort -u || true
+    fi
+    if [[ -n "$coordinator" ]]; then
+        echo "@@workers"; brief "$bin/vendetta" coordinator workers --json 2>/dev/null || true; echo
+    fi
+    if [[ -n "$worker" ]]; then
+        echo "@@agents"; brief "$bin/vendetta" agent list 2>/dev/null || true; echo
+        echo "@@pids"; ps -axo pid= | tr -d ' '
     fi
     # The web app's own service, at its one port.
     echo; echo "@@web"; ! services | grep -qE '^(web|vendetta-web.service)=' || ! curl -fs -m 5 -o /dev/null http://127.0.0.1:8742/ || echo answers
@@ -240,9 +260,9 @@ take() {
     done
     [[ ! -s repair ]] || ./repair --try || { echo "the repair for going back does not run here"; exit 1; }
     programs/vendetta --version
-    [[ -n "$coordinator" ]] || programs/vendetta config check
+    [[ -z "$worker" ]] || programs/vendetta config check
     # Before anything changes, as the install would read it.
-    [[ -n "$coordinator" ]] || (. kit/install.sh; record_value "$config/install.toml" plugins >/dev/null) || exit 1
+    [[ -z "$worker" || ( -n "$coordinator" && ! -e "$config/install.toml" ) ]] || (. kit/install.sh; record_value "$config/install.toml" plugins >/dev/null) || exit 1
     echo "$run" >taken  # the state is the install's to write: until then the deploy before it can go back
 }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
@@ -308,32 +328,62 @@ install_here() {
     trap 'trap - EXIT; exit 143' TERM
     [[ -z "$with_log" ]] || keep_logs
     cd "$here/kit"
-    if [[ -n "$coordinator" ]]; then
-        for name in ../programs/*; do
-            [[ -e "$bin/${name##*/}" ]] || continue
-            cp "$name" "$bin/.${name##*/}.new"; mv -f "$bin/.${name##*/}.new" "$bin/${name##*/}"; echo "installed ${name##*/}"
-        done
-        [[ -n "$mac" ]] || cp integrations/vendetta-coordinator.service "$units/"  # bring_up has it read
-        bring_up all
-    else
+    if [[ -n "$worker" && ( -z "$coordinator" || -e "$config/install.toml" ) ]]; then
         source="$(record source)"
         VENDETTA_RELEASE_URL="file://$here" bash ./install.sh --release "main-${commit:0:9}"
         # GitHub has no such release: plugins are built from the checkout, which must be at the commit.
         [[ -e "$source/.git" ]] || source="$here/kit"
         [[ ! -e "$source/.git" ]] || checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
         (. ./install.sh; save_record "$config/install.toml" "$(record plugins)" "$source" "$commit")
-        bring_up needed
+        if [[ -n "$coordinator" ]]; then
+            for name in vendetta-app vendetta-ntfy vendetta-claude-proxy vendetta-git-proxy vendetta-tools vendetta-local-secrets vendetta-webhooks vendetta-web; do
+                [[ -e "$bin/$name" && -e "../programs/$name" ]] || continue
+                cp "../programs/$name" "$bin/.$name.new"; mv -f "$bin/.$name.new" "$bin/$name"; echo "installed $name"
+            done
+            [[ -n "$mac" ]] || cp integrations/vendetta-coordinator.service "$units/"
+            bring_up all
+        else
+            bring_up needed
+        fi
+    else
+        for name in ../programs/*; do
+            [[ -e "$bin/${name##*/}" ]] || continue
+            cp "$name" "$bin/.${name##*/}.new"; mv -f "$bin/.${name##*/}.new" "$bin/${name##*/}"; echo "installed ${name##*/}"
+        done
+        if [[ -z "$mac" ]]; then
+            cp integrations/vendetta-coordinator.service "$units/"  # bring_up has it read
+            if [[ -n "$worker" ]]; then
+                [[ ! -e integrations/vendetta-notify.service ]] || cp integrations/vendetta-notify.service "$units/"
+                [[ ! -e integrations/vendetta-schedule.service ]] || cp integrations/vendetta-schedule.service "$units/"
+            fi
+        fi
+        bring_up all
     fi
     echo "$commit" >"$bin/.vendetta-commit.new"; mv -f "$bin/.vendetta-commit.new" "$bin/.vendetta-commit"  # before/ links the old one
     trap - EXIT TERM
 }
 
 stop_services() {
-    local name i
+    local name i coord="" others=""
     for name in $(services | sed 's/=.*//'); do
-        if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi || true &
+        case "$name" in
+            coordinator|vendetta-coordinator.service) coord="$coord $name" ;;
+            *) others="$others $name" ;;
+        esac
     done
-    wait
+    # Stop worker services before the coordinator so worker plugins end cleanly first.
+    if [[ -n "$others" ]]; then
+        for name in $others; do
+            if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi || true &
+        done
+        wait
+    fi
+    if [[ -n "$coord" ]]; then
+        for name in $coord; do
+            if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi || true &
+        done
+        wait
+    fi
     for ((i = 0; i < STOP * 10; i++)); do [[ -n "$(services)" ]] || return 0; sleep 0.1; done
     echo "still running: $(services | sed 's/=.*//' | tr '\n' ' ')"; return 1
 }
@@ -373,7 +423,7 @@ back() {
             rm -rf "${share:?}/$file"; mkdir -p "$(dirname "$share/$file")"; mv "share/$file" "$share/$file"
         fi
         [[ -n "$mac" ]] || cp -Pp units/* "$units/" 2>/dev/null || true
-        if [[ -z "$coordinator" ]]; then
+        if [[ -n "$worker" ]]; then
             if [[ -e install.toml ]]; then
                 cp -p install.toml "$config/install.toml"
                 checkout_at "$(record source)" "$(record revision)" || true

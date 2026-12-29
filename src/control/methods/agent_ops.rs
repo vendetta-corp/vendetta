@@ -622,7 +622,22 @@ impl Control {
         // `--now` withdraws prompts the bridge still holds so they return to the inbox and are
         // handed on to the new computer, as `restart.rs` does.
         if now {
-            let _ = self.withdraw_for_restart(id, None);
+            let (resend, _waiting) = match self.withdraw_for_restart(id, None) {
+                Ok(withdrawn) => withdrawn,
+                Err(_) => return Ok(rejected()),
+            };
+            for prompt in resend {
+                match self.send_as(id, &prompt.text, prompt.origin) {
+                    Ok(sent) if sent["submitted"] == true => {}
+                    Ok(sent) => eprintln!(
+                        "Moving chats: a message to {id} not sent again: {}",
+                        vendetta_protocol::InputBlockReason::told(&sent).unwrap_or("refused")
+                    ),
+                    Err(error) => {
+                        eprintln!("Moving chats: a message to {id} not sent again: {error:#}")
+                    }
+                }
+            }
         }
         let terminate = || {
             let ended = stopping::begin(&key, &provider, &stopped, &*terminals);

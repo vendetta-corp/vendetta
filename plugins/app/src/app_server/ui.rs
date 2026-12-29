@@ -444,8 +444,9 @@ fn gone_frame(plugin: &str, page: &str, request: Option<&str>) -> Value {
 }
 
 fn word(value: Option<&str>, field: &str) -> Result<String> {
+    let limit = if field == "page" { 96 } else { 64 };
     value
-        .filter(|text| !text.is_empty() && text.len() <= 64)
+        .filter(|text| !text.is_empty() && text.len() <= limit)
         .map(str::to_owned)
         .with_context(|| format!("Missing {field}"))
 }

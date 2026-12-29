@@ -29,6 +29,14 @@ pub(crate) fn broken(path: &Path) -> Result<Vec<String>> {
         .filter(|(name, _)| on(&config, name))
         .map(|(_, problem)| problem)
         .collect();
+    if let Some(coordinator) = &layers.coordinator {
+        let coord_name = vendetta_protocol::config::COORDINATOR_FILE;
+        for (name, problem) in plugins(coordinator) {
+            if on(&config, &name) {
+                found.push(format!("{coord_name}: {problem}"));
+            }
+        }
+    }
     let effective = layers.effective();
     for name in vendetta_plugins::shipped_with_settings() {
         if !on(&config, name) {
@@ -85,6 +93,14 @@ pub(crate) fn warnings(path: &Path) -> Result<Vec<String>> {
         .filter(|(name, _)| !on(&config, name))
         .map(|(_, problem)| format!("{problem} (it is off)"))
         .collect();
+    if let Some(coordinator) = &layers.coordinator {
+        let coord_name = vendetta_protocol::config::COORDINATOR_FILE;
+        for (name, problem) in plugins(coordinator) {
+            if !on(&config, &name) {
+                found.push(format!("{coord_name}: {problem} (it is off)"));
+            }
+        }
+    }
     let value =
         |table: &str, key: &str| layers.own.get(table)?.get(key)?.as_str().map(str::to_owned);
     if let Some(terminal) = value("launch", "terminal").filter(|name| !name.is_empty()) {

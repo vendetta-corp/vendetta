@@ -368,8 +368,9 @@ extension MarkEditor {
             VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, limit: limit, send: recorded)
                 .accessibilityIdentifier("note-voice")
         } else {
+            let reason = model.listing.transcriptionAway ?? Self.noVoice
             Button {
-                model.toast = AppModel.Toast(text: Self.noVoice)
+                model.toast = AppModel.Toast(text: reason, isError: model.listing.transcriptionAway != nil)
             } label: {
                 Image(systemName: "mic.slash")
                     .font(.title3)
@@ -377,7 +378,7 @@ extension MarkEditor {
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("Voice notes unavailable")
-            .accessibilityHint(Self.noVoice)
+            .accessibilityHint(reason)
         }
     }
 

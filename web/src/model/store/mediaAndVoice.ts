@@ -206,7 +206,7 @@ export class MediaAndVoiceSlice {
     if (unheard) return this.showToast(unheard, true);
     if (this.voiceConversation && !options) return this.startVoiceCall(topic);
     // Without transcription nothing said reaches an agent.
-    if (!this.state.transcription) return this.showToast("Voice is off: Vendetta has no transcription set up.", true);
+    if (!this.state.transcription) return this.showToast(this.state.transcriptionAway ?? "Voice is off: Vendetta has no transcription set up.", true);
     // Talking to one agent ends the open line and leaves its screen.
     if (this.command && !options) this.leaveCommand();
     this.voiceMode?.end();
@@ -287,7 +287,7 @@ export class MediaAndVoiceSlice {
       this.showToast("Command mode needs the Master running.", true);
       return this.show({ kind: "home" }, true);
     }
-    const refused = this.state.transcription ? this.unheard(master) : "Command mode needs voice: Vendetta has no transcription set up.";
+    const refused = this.state.transcription ? this.unheard(master) : (this.state.transcriptionAway ?? "Command mode needs voice: Vendetta has no transcription set up.");
     if (refused) {
       this.showToast(refused, true);
       return this.show({ kind: "topic", topic: master }, true);

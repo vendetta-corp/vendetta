@@ -17129,8 +17129,10 @@ public struct KitScalars {
     public var device: String?
     public var personalHub: Bool
     public var narration: Bool
+    public var narrationAway: String?
     public var narrationRewrite: Bool
     public var transcription: Bool
+    public var transcriptionAway: String?
     public var voiceMaxSeconds: UInt32?
     public var webPushKey: String?
     public var admin: Bool
@@ -17139,15 +17141,17 @@ public struct KitScalars {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, restartHeadless: Bool, awaitingCopies: UInt32) {
+    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationAway: String?, narrationRewrite: Bool, transcription: Bool, transcriptionAway: String?, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, restartHeadless: Bool, awaitingCopies: UInt32) {
         self.epoch = epoch
         self.seq = seq
         self.rootRead = rootRead
         self.device = device
         self.personalHub = personalHub
         self.narration = narration
+        self.narrationAway = narrationAway
         self.narrationRewrite = narrationRewrite
         self.transcription = transcription
+        self.transcriptionAway = transcriptionAway
         self.voiceMaxSeconds = voiceMaxSeconds
         self.webPushKey = webPushKey
         self.admin = admin
@@ -17181,10 +17185,16 @@ extension KitScalars: Equatable, Hashable {
         if lhs.narration != rhs.narration {
             return false
         }
+        if lhs.narrationAway != rhs.narrationAway {
+            return false
+        }
         if lhs.narrationRewrite != rhs.narrationRewrite {
             return false
         }
         if lhs.transcription != rhs.transcription {
+            return false
+        }
+        if lhs.transcriptionAway != rhs.transcriptionAway {
             return false
         }
         if lhs.voiceMaxSeconds != rhs.voiceMaxSeconds {
@@ -17212,8 +17222,10 @@ extension KitScalars: Equatable, Hashable {
         hasher.combine(device)
         hasher.combine(personalHub)
         hasher.combine(narration)
+        hasher.combine(narrationAway)
         hasher.combine(narrationRewrite)
         hasher.combine(transcription)
+        hasher.combine(transcriptionAway)
         hasher.combine(voiceMaxSeconds)
         hasher.combine(webPushKey)
         hasher.combine(admin)
@@ -17237,8 +17249,10 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
                 device: FfiConverterOptionString.read(from: &buf), 
                 personalHub: FfiConverterBool.read(from: &buf), 
                 narration: FfiConverterBool.read(from: &buf), 
+                narrationAway: FfiConverterOptionString.read(from: &buf), 
                 narrationRewrite: FfiConverterBool.read(from: &buf), 
                 transcription: FfiConverterBool.read(from: &buf), 
+                transcriptionAway: FfiConverterOptionString.read(from: &buf), 
                 voiceMaxSeconds: FfiConverterOptionUInt32.read(from: &buf), 
                 webPushKey: FfiConverterOptionString.read(from: &buf), 
                 admin: FfiConverterBool.read(from: &buf), 
@@ -17254,8 +17268,10 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.device, into: &buf)
         FfiConverterBool.write(value.personalHub, into: &buf)
         FfiConverterBool.write(value.narration, into: &buf)
+        FfiConverterOptionString.write(value.narrationAway, into: &buf)
         FfiConverterBool.write(value.narrationRewrite, into: &buf)
         FfiConverterBool.write(value.transcription, into: &buf)
+        FfiConverterOptionString.write(value.transcriptionAway, into: &buf)
         FfiConverterOptionUInt32.write(value.voiceMaxSeconds, into: &buf)
         FfiConverterOptionString.write(value.webPushKey, into: &buf)
         FfiConverterBool.write(value.admin, into: &buf)

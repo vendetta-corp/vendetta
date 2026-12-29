@@ -21,6 +21,7 @@ export function useHome(): (UiContribution & { on: { page: string } }) | undefin
 
 /** Runs a contribution: its page, an app page, or its plugin's action with `context`. */
 export function runContribution(c: UiContribution, context?: Record<string, unknown>) {
+  if (c.away) return void store.showToast(c.away, true);
   if ("action" in c.on) return void store.uiAction(c.plugin, c.id, context ? { context } : {});
   if ("url" in c.on) return void window.open(c.on.url, "_blank", "noopener,noreferrer");
   if ("copy" in c.on) return void copyToClipboard(c.on.copy);

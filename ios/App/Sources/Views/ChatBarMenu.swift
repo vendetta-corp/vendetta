@@ -77,7 +77,13 @@ struct ChatBarMenu {
     private func plugins(live: Bool) -> [UIMenuElement] {
         guard let topic else { return [] }
         return model.uiSlot("chat_menu").filter { $0.shows(live: live) }.map { item in
-            UIAction(item.label, symbol: UiSymbol.system(item.symbol), id: "chat-menu-\(item.name)") {
+            if let away = item.away {
+                return UIAction(
+                    title: item.label, subtitle: away, image: UIImage(systemName: UiSymbol.system(item.symbol)),
+                    identifier: UIAction.Identifier("chat-menu-\(item.name)"), attributes: .disabled
+                ) { _ in }
+            }
+            return UIAction(item.label, symbol: UiSymbol.system(item.symbol), id: "chat-menu-\(item.name)") {
                 model.run(item, context: ["topic": .string(topic)])
             }
         }

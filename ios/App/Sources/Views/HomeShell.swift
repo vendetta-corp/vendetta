@@ -415,9 +415,18 @@ extension AppModel {
     func offers(_ place: HomeTabID) -> Bool {
         switch place {
         case .tasks, .calendar: homeListing.personalHub
-        case .voice, .command: homeListing.transcription
+        case .voice, .command: homeListing.transcription || homeListing.transcriptionAway != nil
         case .plugin(let id): navKnown ? entry(id) != nil : navPages.contains { $0.id == id }
         case .inbox, .schedules, .history, .pins, .settings, .more: true
+        }
+    }
+
+    /// Why a place is unavailable right now (its computer is away), if so.
+    func away(_ place: HomeTabID) -> String? {
+        switch place {
+        case .plugin(let id): entry(id)?.away
+        case .voice, .command: homeListing.transcription ? nil : homeListing.transcriptionAway
+        default: nil
         }
     }
 
@@ -517,7 +526,9 @@ extension AppModel {
 
     /// Whether it does something where the owner is, and is no screen to stay on.
     func acts(_ place: HomeTabID) -> Bool {
-        if case .plugin(let id) = place { route(place) == nil || entry(id).map { NavPage($0) == nil } == true } else { place.acts }
+        if away(place) != nil { return true }
+        if case .plugin(let id) = place { return route(place) == nil || entry(id).map { NavPage($0) == nil } == true }
+        return place.acts
     }
 
     /// The screen a place is, where it is one of its own.
@@ -555,15 +566,20 @@ struct MoreContent: View {
     }
 
     private func row(_ place: HomeTabID, rule: Bool) -> some View {
-        Button {
+        let away = model.away(place)
+        return Button {
             Haptics.select()
             go(place)
         } label: {
-            IconRow(model.title(place), symbol: model.symbol(place), rule: rule) {
+            IconRow(
+                model.title(place), symbol: model.symbol(place), rule: rule,
+                under: away.map { Text($0).foregroundStyle(Quiet.muted) }
+            ) {
                 if let status = model.status(place) { DockStatus(status: status) }
                 let badge = model.badge(place)
                 if badge > 0 { Text("\(badge)").font(Quiet.Fonts.time).foregroundStyle(Quiet.muted) }
             }
+            .opacity(away == nil ? 1 : 0.5)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(Self.identifier(place))
@@ -608,7 +624,7 @@ extension AppModel {
             homeAction = .editPins
         case .command: enterCommand()
         case .plugin(let id):
-            if let route = route(place) { wide ? show(route) : push(route) } else if let entry = entry(id) { run(entry) }
+            if let entry = entry(id), entry.away != nil { run(entry) } else if let route = route(place) { wide ? show(route) : push(route) } else if let entry = entry(id) { run(entry) }
         case .schedules, .history, .settings: route(place).map { wide ? show($0) : push($0) }
         case .more: break
         }
@@ -843,7 +859,7 @@ struct HomeTabBar: View {
                 let badge = model.badge(place)
                 tab(
                     place == .command ? "Command" : model.title(place), symbol: model.symbol(place), id: place.key, selected: place == .inbox,
-                    badge: badge, value: badge == 0 ? "" : place == .inbox ? "\(badge) need you" : "\(badge)"
+                    away: model.away(place) != nil, badge: badge, value: badge == 0 ? "" : place == .inbox ? "\(badge) need you" : "\(badge)"
                 ) {
                     switch place {
                     // The list this bar stands under.
@@ -860,7 +876,7 @@ struct HomeTabBar: View {
     }
 
     private func tab(
-        _ label: String, symbol: String, id: String, selected: Bool, badge: Int, value: String, action: @escaping () -> Void
+        _ label: String, symbol: String, id: String, selected: Bool, away: Bool = false, badge: Int, value: String, action: @escaping () -> Void
     ) -> some View {
         Button {
             Haptics.select()
@@ -876,6 +892,7 @@ struct HomeTabBar: View {
                 Text(label).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(selected ? Quiet.ink : Quiet.muted)
+            .opacity(away ? 0.45 : 1)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }

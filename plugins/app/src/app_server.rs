@@ -157,6 +157,10 @@ struct Shared {
     /// The voice that reads replies aloud, while the speech service offers
     /// one: this worker's, or, for a person without one, the admin's.
     narrator: Mutex<Option<Arc<crate::narration::Narrator>>>,
+    /// When the computer running narration is off: e.g. `"Voice runs on NAME, which is off"`.
+    narration_away: Mutex<Option<String>>,
+    /// When the computer running transcription is off.
+    transcription_away: Mutex<Option<String>>,
     /// `[plugins.app.narration.rewrite]`, for each narrator.
     rewrite: Option<crate::narration::RewriteSettings>,
     directory: PathBuf,
@@ -220,15 +224,29 @@ impl Shared {
         self.narrator.lock().unwrap().clone()
     }
 
+    fn narration_away(&self) -> Option<String> {
+        self.narration_away.lock().unwrap().clone()
+    }
+
+    fn transcription_away(&self) -> Option<String> {
+        self.transcription_away.lock().unwrap().clone()
+    }
+
     fn features(&self) -> wire::Features {
+        let narration = self.narrator().is_some();
+        let transcription = self
+            .hub
+            .transcription
+            .load(std::sync::atomic::Ordering::Relaxed);
         wire::Features {
             personal_hub: self.tasks.load(Ordering::Relaxed),
-            narration: self.narrator().is_some(),
+            narration,
+            narration_away: (!narration).then(|| self.narration_away()).flatten(),
             narration_rewrite: self.narrator().is_some_and(|narrator| narrator.rewrites()),
-            transcription: self
-                .hub
-                .transcription
-                .load(std::sync::atomic::Ordering::Relaxed),
+            transcription,
+            transcription_away: (!transcription)
+                .then(|| self.transcription_away())
+                .flatten(),
             voice_max_seconds: self
                 .hub
                 .voice_max_seconds
@@ -331,6 +349,8 @@ pub(crate) fn start(
         idle: options.idle,
         coordinator: options.coordinator,
         narrator: Mutex::new(narrator),
+        narration_away: Mutex::new(None),
+        transcription_away: Mutex::new(None),
         rewrite: options.rewrite.clone(),
         directory: options.directory.clone(),
         store: crate::app_devices::store_for(&options.directory),

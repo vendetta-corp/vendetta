@@ -948,29 +948,100 @@ fn only_moving_gives_up_a_move_without_starting_one_after_settling() {
 struct LiveCarried {
     pid: u32,
     start: String,
+    session: String,
     cwd: String,
     record: PathBuf,
 }
 
 impl LiveCarried {
     fn start(desk: &Desk, state: &str, background: Value) -> Self {
-        let exe = desk._programs.path().join("carried-agent");
-        let pid_file = desk._programs.path().join("carried-agent.pid");
+        Self::start_for(desk, SESSION, state, background, false)
+    }
+
+    fn start_for(
+        desk: &Desk,
+        session: &str,
+        state: &str,
+        background: Value,
+        bridged: bool,
+    ) -> Self {
+        let conv = key_of(session);
+        let exe = desk
+            ._programs
+            .path()
+            .join(format!("carried-agent-{session}"));
+        let pid_file = desk
+            ._programs
+            .path()
+            .join(format!("carried-agent-{session}.pid"));
+        let sock_spec = desk
+            ._programs
+            .path()
+            .join(format!("carried-agent-{session}.sockpath"));
+        let ready_file = desk
+            ._programs
+            .path()
+            .join(format!("carried-agent-{session}.ready"));
         let _ = std::fs::remove_file(&pid_file);
-        std::fs::write(
-            &exe,
+        let _ = std::fs::remove_file(&sock_spec);
+        let _ = std::fs::remove_file(&ready_file);
+        let script = if bridged {
+            format!(
+                r#"#!/usr/bin/env python3
+import json, os, signal, socket, sys, time
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+open({:?}, 'w').write(str(os.getpid()))
+while not os.path.exists({:?}):
+    time.sleep(0.02)
+path = open({:?}).read().strip()
+os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+if os.path.exists(path):
+    os.unlink(path)
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(path)
+os.chmod(path, 0o600)
+srv.listen(8)
+open({:?}, 'w').write('ok')
+held = {{'cmd-held-now'}}
+while True:
+    conn, _ = srv.accept()
+    data = b''
+    while not data.endswith(b'\n'):
+        chunk = conn.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+    if data:
+        req = json.loads(data.decode())
+        op = req.get('op')
+        if op == 'withdraw':
+            held.discard(req.get('prompt'))
+        resp = {{'v': 1, 'identity': req['identity'], 'ok': True, 'images_supported': False}}
+        if op == 'withdraw':
+            resp['submitted'] = True
+        if op == 'inspect':
+            resp['deliveries'] = [{{'id': i, 'state': 'waiting'}} for i in sorted(held)]
+        conn.sendall((json.dumps(resp) + '\n').encode())
+    conn.close()
+"#,
+                pid_file.to_str().unwrap(),
+                sock_spec.to_str().unwrap(),
+                sock_spec.to_str().unwrap(),
+                ready_file.to_str().unwrap(),
+            )
+        } else {
             format!(
                 "#!/usr/bin/env python3\nimport os, signal, sys, time\n\
                  signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n\
                  open({:?}, 'w').write(str(os.getpid()))\n\
                  while True:\n    time.sleep(0.5)\n",
                 pid_file.to_str().unwrap()
-            ),
-        )
-        .unwrap();
+            )
+        };
+        std::fs::write(&exe, script).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let cwd = desk.a.0.run(|| history::recorded(&key()).remove(0).cwd);
+        let cwd = desk.a.0.run(|| history::recorded(&conv).remove(0).cwd);
         let tmux = desk.a.tmux_socket().to_path_buf();
         let xdg_state = desk
             .a
@@ -1004,20 +1075,33 @@ impl LiveCarried {
                 (!s.is_empty()).then_some(s)
             },
         );
+        if bridged {
+            let dir = desk
+                .a
+                .0
+                .run(vendetta_agents::agents::interactive::directory)
+                .unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let sock = dir.join(format!("{CARRIED}-{pid}-{start}.sock"));
+            std::fs::write(&sock_spec, sock.to_string_lossy().as_bytes()).unwrap();
+            wait(
+                || "bridged carried process bound its socket".into(),
+                || std::fs::metadata(&ready_file).ok().map(|_| ()),
+            );
+        }
         let hooks = desk.a.0.run(vendetta_agents::agents::hooks::directory);
         std::fs::create_dir_all(&hooks).unwrap();
         let record = hooks.join(format!("{pid}.json"));
         let agent = Self {
             pid,
             start,
+            session: session.to_owned(),
             cwd,
             record,
         };
         agent.set(state, background);
-        wait(
-            || "carried agent is listed".into(),
-            || live(&desk.a, &key()),
-        );
+        wait(|| "carried agent is listed".into(), || live(&desk.a, &conv));
         agent
     }
 
@@ -1031,7 +1115,7 @@ impl LiveCarried {
             "provider": CARRIED,
             "pid": self.pid,
             "process_start": self.start,
-            "session_id": SESSION,
+            "session_id": self.session,
             "cwd": self.cwd,
             "state": state,
             "detail": "Carried fixture",
@@ -1714,4 +1798,168 @@ fn a_compacting_agent_waits_for_when_done_until_idle() {
     agent.set_with("idle", json!([]), None);
     desk.settled_at_b();
     assert!(agent.exited(&desk));
+}
+
+/// A prompt held in memory alone by the bridge when `--now` stops the agent is withdrawn, saved
+/// into the inbox, and arrives once on the other computer.
+#[test]
+fn a_prompt_held_by_the_bridge_at_now_arrives_once_on_the_other_computer() {
+    use vendetta_agents::agents::prompts::{Delivery, Origin, Target, Watch};
+    let desk = desk();
+    let agent = LiveCarried::start_for(&desk, SESSION, "running", json!([]), true);
+    let target = Target {
+        boot: vendetta_ui_common::process::boot_id().to_owned(),
+        provider: CARRIED.parse().unwrap(),
+        pid: agent.pid,
+        start: agent.start.clone(),
+        session_id: SESSION.to_owned(),
+        conversation_key: key(),
+    };
+    desk.a.0.run(|| {
+        let prompts = vendetta_agents::agents::prompts::installed().unwrap();
+        prompts.lock().unwrap().track(
+            target,
+            Some(Delivery::Waiting),
+            Some(Watch::Bridge {
+                command: "cmd-held-now".into(),
+            }),
+            Origin::owner(),
+            "held-by-bridge-word",
+            chrono::Utc::now().timestamp_millis(),
+        );
+    });
+    let moved = desk.a.owner(
+        "move_agent",
+        json!({"agent": key(), "to": "b", "stop": "now"}),
+    );
+    assert_eq!(moved["state"], "waiting", "{moved}");
+    desk.settled_at_b();
+    assert!(agent.exited(&desk));
+
+    let texts = wait(
+        || {
+            let a_msgs: Vec<_> = desk
+                .a
+                .0
+                .run(|| inbox::unsettled().unwrap())
+                .into_iter()
+                .map(|m| (m.text, m.state))
+                .collect();
+            let b_msgs: Vec<_> = desk
+                .b
+                .0
+                .run(|| inbox::unsettled().unwrap())
+                .into_iter()
+                .map(|m| (m.text, m.state))
+                .collect();
+            let a_prompts: Vec<_> = desk.a.0.run(|| {
+                vendetta_agents::agents::prompts::installed()
+                    .unwrap()
+                    .lock()
+                    .unwrap()
+                    .list()
+                    .into_iter()
+                    .map(|p| (p.prompt, p.delivery))
+                    .collect()
+            });
+            format!(
+                "held prompt arrived at b (a={a_msgs:?}, b={b_msgs:?}, a_prompts={a_prompts:?})"
+            )
+        },
+        || {
+            let messages = desk.b.0.run(|| inbox::unsettled().unwrap());
+            let matched: Vec<_> = messages
+                .into_iter()
+                .filter(|m| m.conversation_key() == key() && m.text == "held-by-bridge-word")
+                .collect();
+            (!matched.is_empty()).then_some(matched)
+        },
+    );
+    assert_eq!(texts.len(), 1, "prompt must arrive once on b");
+}
+
+/// Two chats permanently refused at the same time stay stalled and do not wake each other in a loop.
+#[test]
+fn two_chats_refused_for_good_at_once_stop_retrying() {
+    let desk = desk_with(None, &[SESSION, "two"], false);
+    let key1 = key_of(SESSION);
+    let key2 = key_of("two");
+    let a1 = LiveCarried::start_for(&desk, SESSION, "running", json!([]), false);
+    let a2 = LiveCarried::start_for(&desk, "two", "running", json!([]), false);
+
+    let m1 = desk
+        .a
+        .owner("move_agent", json!({"agent": key1, "to": "b"}));
+    let m2 = desk
+        .a
+        .owner("move_agent", json!({"agent": key2, "to": "b"}));
+    assert_eq!(m1["state"], "waiting", "{m1}");
+    assert_eq!(m2["state"], "waiting", "{m2}");
+
+    // Mark both chats declared on `a` after they entered `Waiting` so `chat_stands_local`
+    // permanently refuses both at the same time once their turns end.
+    let declared = json!({
+        "agents": [
+            {"folder": "/tmp/p", "id": "one", "provider": CARRIED, "cwd": "/tmp/p", "conversation_key": key1, "spec": {}},
+            {"folder": "/tmp/p", "id": "two", "provider": CARRIED, "cwd": "/tmp/p", "conversation_key": key2, "spec": {}}
+        ]
+    });
+    let bindings_path = desk.a.state().join("project-agents.json");
+    std::fs::write(&bindings_path, serde_json::to_string(&declared).unwrap()).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&bindings_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    a1.set("idle", json!([]));
+    a2.set("idle", json!([]));
+
+    let a_id = desk.a.0.run(vendetta_base::enrollment::worker_id).unwrap();
+    let stands_of = |conv: &str| -> HomeStands {
+        let chat = vendetta_protocol::worker_key(&a_id, conv);
+        let raw = ask(&desk.a, "home_stands", json!({"chat": chat})).unwrap();
+        serde_json::from_value(raw).unwrap()
+    };
+    wait(
+        || {
+            format!(
+                "both declared chats report trouble: s1={:?}, s2={:?}",
+                stands_of(&key1),
+                stands_of(&key2),
+            )
+        },
+        || {
+            let s1 = stands_of(&key1);
+            let s2 = stands_of(&key2);
+            (s1.trouble
+                .as_deref()
+                .is_some_and(|t| t.contains("declared:"))
+                && s2
+                    .trouble
+                    .as_deref()
+                    .is_some_and(|t| t.contains("declared:")))
+            .then_some(())
+        },
+    );
+    // Wait until `a`'s scan has already seen both agents idle, then confirm neither `Done::drop`
+    // nor `wake()` keeps advancing `homes::seen()` in a loop.
+    wait(
+        || "a lists both declared agents idle".into(),
+        || {
+            let agents = desk.a.call("list_agents", json!({}))["agents"].clone();
+            let list = agents.as_array()?;
+            let idle = |k: &str| {
+                list.iter()
+                    .any(|e| e["conversation_key"] == k && e["state"] == "idle")
+            };
+            (idle(&key1) && idle(&key2)).then_some(())
+        },
+    );
+    let before = desk.a.0.run(homes::seen);
+    let after = desk
+        .a
+        .0
+        .run(|| homes::rest(before, std::time::Duration::from_millis(250)));
+    assert!(
+        after <= before + 1,
+        "permanently refused chats must not wake each other in a loop (before={before}, after={after})"
+    );
 }

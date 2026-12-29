@@ -82,7 +82,7 @@ fn settings(table: Table) -> Result<brain::Settings> {
 }
 
 fn declaration() -> ServiceDeclaration {
-    let method = |name: &str, deadline_ms: u64| MethodDeclaration {
+    let method = |name: &str, deadline_ms: u64, session_end: bool| MethodDeclaration {
         name: name.into(),
         callers: vec![CallerKind::Plugin],
         deadline_ms: Some(deadline_ms),
@@ -92,14 +92,17 @@ fn declaration() -> ServiceDeclaration {
         people: None,
         limits: Default::default(),
         remote: Vec::new(),
+        fill: false,
+        session_key: Some("call".into()),
+        session_end,
     };
     ServiceDeclaration {
         name: SERVICE.into(),
         methods: vec![
-            method("open", 10_000),
-            method("turn", 1_000),
-            method("focus", 2_000),
-            method("close", 2_000),
+            method("open", 10_000, false),
+            method("turn", 1_000, false),
+            method("focus", 2_000, false),
+            method("close", 2_000, true),
         ],
         events: Vec::new(),
     }

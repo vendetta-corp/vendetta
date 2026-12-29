@@ -23,6 +23,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<ProviderTargets>(),
         typed::<SetServices>(),
         typed::<ListServices>(),
+        typed::<PluginOffers>(),
         typed::<CallService>(),
         typed::<TakeServiceCall>(),
         typed::<ReplyServiceCall>(),
@@ -258,6 +259,20 @@ request!(ListServices = "services" => ServiceList);
 pub struct ServiceList {
     #[serde(default)]
     pub services: Vec<ServiceEntry>,
+    /// Services or methods whose computer is currently off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<AwayService>,
+}
+
+/// A service (or subset of its methods) whose computer is offline.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AwayService {
+    pub service: String,
+    pub plugin: String,
+    #[serde(default)]
+    pub methods: Vec<String>,
+    /// Human-readable message, e.g. `"Voice runs on NAME, which is off"`.
+    pub message: String,
 }
 
 /// A service as `services` lists it.
@@ -294,6 +309,47 @@ pub struct ServiceMethod {
     pub limits: BTreeMap<String, u64>,
     #[serde(default)]
     pub remote: Vec<crate::Remote>,
+    #[serde(default, skip_serializing_if = "off")]
+    pub fill: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_key: Option<String>,
+    #[serde(default, skip_serializing_if = "off")]
+    pub session_end: bool,
+}
+
+/// What this worker's running plugins offer to the fleet: services, methods,
+/// contributions, and page names (never page content).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginOffers {}
+
+request!(PluginOffers = "plugin_offers" => PluginOffersReply);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginOffersReply {
+    #[serde(default)]
+    pub plugins: Vec<PluginOffer>,
+}
+
+/// One running plugin's offer on a worker.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginOffer {
+    pub plugin: String,
+    /// Where it runs: `"once"`, `"every"`, or `"local"`.
+    pub runs: String,
+    /// Human-readable label for status/away messages (e.g. `"Voice"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<ServiceEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contributions: Vec<super::ui::Contribution>,
+    /// Published page ids (names only, never content).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<String>,
+    /// On-demand page id prefixes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_demand: Vec<String>,
 }
 
 /// Call a service's method, as whoever the method's `callers` name; with

@@ -213,10 +213,14 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var personalHub = false
     /// The server reads replies aloud with a voice service.
     public var narration = false
+    /// Why the voice service is off right now (its computer is away), if so.
+    public var narrationAway: String?
     /// The server rewrites replies for listening, so it wants them whole.
     public var narrationRewrite = false
     /// Vendetta can transcribe voice, which spoken mark notes need.
     public var transcription = false
+    /// Why transcription is off right now (its computer is away), if so.
+    public var transcriptionAway: String?
     /// The most voice one send carries, in seconds, as the server last said;
     /// nil until it has.
     public var voiceMaxSeconds: Int?
@@ -249,7 +253,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     public static func == (a: ChatState, b: ChatState) -> Bool {
         a.epoch == b.epoch && a.seq == b.seq && a.groups == b.groups && a.topics == b.topics && a.messages == b.messages
             && a.rootRead == b.rootRead && a.personalHub == b.personalHub && a.narration == b.narration
-            && a.narrationRewrite == b.narrationRewrite && a.transcription == b.transcription
+            && a.narrationAway == b.narrationAway && a.narrationRewrite == b.narrationRewrite
+            && a.transcription == b.transcription && a.transcriptionAway == b.transcriptionAway
             && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
             && a.progress == b.progress
             && a.unplaced == b.unplaced && a.projectFiles == b.projectFiles && a.admin == b.admin

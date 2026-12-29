@@ -6,10 +6,57 @@ pub const APP: &str = "app";
 /// Transcription and narration, served to plugins as the `speech` service.
 pub const SPEECH: &str = "speech";
 
+/// Where a plugin runs in a fleet (issue #1620): once for everyone, on every
+/// computer shown as one, or only where it is used.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Runs {
+    /// One computer runs it for the whole fleet; calls and pages go there.
+    Once,
+    /// Every computer runs it, and the apps show them as one.
+    Every,
+    /// Only where it is used; offers nothing to another computer.
+    #[default]
+    Local,
+}
+
+impl Runs {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Once => "once",
+            Self::Every => "every",
+            Self::Local => "local",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Once => "once",
+            Self::Every => "every computer",
+            Self::Local => "local",
+        }
+    }
+}
+
 /// What the core must know of a plugin before it runs it: Vendetta's for the
 /// plugins it ships, the plugin's table's for any other (docs/plugins.md).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Manifest {
+    /// Where it runs in a fleet: once for everyone, on every computer, or only
+    /// where it is used.
+    pub runs: Runs,
+    /// Human-readable name for status/away messages (e.g. "Voice" for `speech`).
+    pub label: Option<&'static str>,
     /// It works on the host's terminals or desktop, or serves the admin
     /// alone: a person's Vendetta never runs it.
     pub host_only: bool,
@@ -76,6 +123,8 @@ pub struct Manifest {
 pub const LEASES: [&str; 4] = ["chat", "personal-hub", "forges", "telegram-group"];
 
 const NONE: Manifest = Manifest {
+    runs: Runs::Local,
+    label: None,
     host_only: false,
     delivers_alerts: false,
     exposes: false,
@@ -97,9 +146,25 @@ const NONE: Manifest = Manifest {
     on_demand: false,
     drain_on_stop: false,
 };
+const ONCE: Manifest = Manifest {
+    runs: Runs::Once,
+    ..NONE
+};
+const EVERY: Manifest = Manifest {
+    runs: Runs::Every,
+    ..NONE
+};
 const HOST_ONLY: Manifest = Manifest {
     host_only: true,
     ..NONE
+};
+const HOST_ONCE: Manifest = Manifest {
+    runs: Runs::Once,
+    ..HOST_ONLY
+};
+const HOST_EVERY: Manifest = Manifest {
+    runs: Runs::Every,
+    ..HOST_ONLY
 };
 /// A harness plugin: it declares one harness (`set_harness`).
 const HARNESS: Manifest = Manifest {
@@ -135,6 +200,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     (
         "telegram",
         Manifest {
+            runs: Runs::Once,
             approves_secrets: true,
             commands: &[(
                 "telegram",
@@ -148,6 +214,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     (
         "telegram-group",
         Manifest {
+            runs: Runs::Once,
             lease: Some("telegram-group"),
             ..HOST_ONLY
         },
@@ -155,6 +222,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     (
         "discord",
         Manifest {
+            runs: Runs::Once,
             approves_secrets: true,
             commands: &[(
                 "discord",
@@ -171,7 +239,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     ("terminal-kitty", KEYS),
     (vendetta_protocol_rt::TERMINAL_TMUX, KEYS),
     ("shortcuts", KEYS),
-    ("webhooks", HOST_ONLY),
+    ("webhooks", HOST_ONCE),
     (
         "claude-proxy",
         Manifest {
@@ -215,7 +283,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
             ..HOST_ONLY
         },
     ),
-    ("github", NONE),
+    ("github", ONCE),
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     (
         "proton-pass",
@@ -233,7 +301,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
             ..NONE
         },
     ),
-    ("dashboard", NONE),
+    ("dashboard", ONCE),
     (
         "pictures",
         Manifest {
@@ -242,14 +310,15 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
         },
     ),
     // A voice call's brain: it runs the owner's own model login.
-    ("voice-brain", HOST_ONLY),
+    ("voice-brain", HOST_ONCE),
     // Resources: this host's figures, read where the worker runs.
-    ("resources", HOST_ONLY),
+    ("resources", HOST_EVERY),
     // Usage: provider quotas, shared-login splits, and top-consumer agents.
-    ("usage", NONE),
+    ("usage", EVERY),
     (
         "forges",
         Manifest {
+            runs: Runs::Once,
             lease: Some("forges"),
             ..NONE
         },
@@ -257,6 +326,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     (
         "diff",
         Manifest {
+            runs: Runs::Every,
             commands: &[(
                 "diff",
                 "Changes: open and keep your committed work on a branch for the owner to review",
@@ -269,6 +339,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     (
         "apps",
         Manifest {
+            runs: Runs::Every,
             commands: &[(
                 "apps",
                 "Apps: ready-made pages from the marketplace, used by your chat",
@@ -281,6 +352,7 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     (
         "ntfy",
         Manifest {
+            runs: Runs::Once,
             delivers_alerts: true,
             ..NONE
         },
@@ -294,13 +366,22 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
     ),
     // Agent scopes: on this host's own systemd user manager.
     ("scopes", HOST_ONLY),
-    (SPEECH, NONE),
+    (
+        SPEECH,
+        Manifest {
+            runs: Runs::Once,
+            label: Some("Voice"),
+            ..NONE
+        },
+    ),
     // Voice calls' audio, for the app plugin's `[plugins.app.voice] provider`;
     // calls are the admin's alone, as the brain's are.
-    ("voice-elevenlabs", HOST_ONLY),
+    ("voice-elevenlabs", HOST_ONCE),
     (
         "personal-hub",
         Manifest {
+            runs: Runs::Once,
+            label: Some("Personal Hub"),
             lease: Some("personal-hub"),
             ..HOST_ONLY
         },

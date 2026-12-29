@@ -101,6 +101,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says how a
 | `[plugins.NAME] live_keys` | boolean | `false` | confirm | Manifest: it reads its `keys` table again itself when it changes, so a change to them alone does not restart it. |
 | `[plugins.NAME] proxies` | boolean | `false` | confirm | Manifest: it proxies Claude for sandboxes and instances (a role). |
 | `[plugins.NAME] proxies_git` | boolean | `false` | confirm | Manifest: it proxies git for sandboxes and instances (a role). |
+| `[plugins.NAME] runs` | `"once"`, `"every"`, `"local"` | `"local"` | confirm | Manifest, for a plugin Vendetta does not ship: where it runs in a fleet (`once`, `every`, or `local`). |
 | `[plugins.NAME] serves_apps` | boolean | `false` | confirm | Manifest: it serves the apps (a role). |
 | `[plugins.NAME] shares_tools` | boolean | `false` | confirm | Manifest: it shares skills and MCP tools (a role). |
 | `[plugins.NAME] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
@@ -584,7 +585,7 @@ Every key the coordinator's `~/.config/vendetta/coordinator.toml` takes.
 | `[[placement]] on.tag` | string |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
 | `[[placement]] on.worker` | string |  | A worker's name: its host and its sandboxes. |
 | `[[placement]] reason` | string |  | What a refused start says. |
-| `[plugins.NAME]` | table |  | The plugins the coordinator runs, each `enabled` and its own keys. NAME is one of `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. |
+| `[plugins.NAME]` | table |  | Plugins on the coordinator's computer: the eight the coordinator's process serves itself (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`), and every other plugin, which runs on the worker of the coordinator's computer. |
 | `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
 | `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
 | `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |
