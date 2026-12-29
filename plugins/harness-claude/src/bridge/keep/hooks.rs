@@ -44,25 +44,40 @@ enum Done {
     Workflows { batch: u64, text: Option<String> },
 }
 
+struct PendingCommit {
+    /// Pieces to deliver on slots `0..pieces.len()`.
+    pieces: Vec<String>,
+    /// Piece-carrying slots not yet answered; committed once empty.
+    remaining: HashSet<usize>,
+    next_hash: String,
+    next_via_prompt: bool,
+    /// True when no state change should commit (no change, worker failed, or a piece was cancelled).
+    aborted: bool,
+}
+
 struct PromptBatch {
     id: u64,
     prompt_id: Option<String>,
-    /// `None` while the worker thread is still running; `Some(pieces)` once answered.
-    pieces: Option<Vec<String>>,
+    /// `None` while the worker thread is still running; `Some(pending)` once answered.
+    pending: Option<PendingCommit>,
     /// `(request_id, slot_index)` waiting for the worker thread to finish.
     waiting: Vec<(String, usize)>,
     /// Slots already seen in this batch, so a new `u0` starts the next prompt's batch.
     seen: HashSet<usize>,
+    /// Slots cancelled before they were answered.
+    cancelled: HashSet<usize>,
 }
 
 pub(super) struct Hooks {
     /// The turn or prompt whose final reply was already checked for broken links.
     checked_turn: Option<String>,
+    /// Whether `appendSystemPrompt` carried non-empty workflows at start.
+    had_system: bool,
     /// SHA-256 hex of the workflows text Claude currently has; empty string when none.
     workflows_hash: String,
-    /// Whether the current workflows text came via `UserPromptSubmit` (not `appendSystemPrompt`).
+    /// Whether the current workflow state (text or cleared notice) was delivered via prompt.
     workflows_via_prompt: bool,
-    /// After compaction, a prompt-delivered workflow text must be given again on the next prompt.
+    /// After compaction, prompt-delivered workflow state must be given again on the next prompt.
     reapply: bool,
     /// In-flight hook request ids (`Stop`, `PostToolUse`, or `UserPromptSubmit`).
     in_flight: HashSet<String>,
@@ -118,9 +133,11 @@ impl Hooks {
     pub(super) fn new(initial_workflows: Option<&str>) -> Self {
         let (tx, rx) = mpsc::channel();
         let (wake_rx, wake_tx) = wake_pair();
+        let workflows_hash = initial_workflows.map(workflow_hash).unwrap_or_default();
         Self {
             checked_turn: None,
-            workflows_hash: initial_workflows.map(workflow_hash).unwrap_or_default(),
+            had_system: !workflows_hash.is_empty(),
+            workflows_hash,
             workflows_via_prompt: false,
             reapply: false,
             in_flight: HashSet::new(),
@@ -156,15 +173,22 @@ impl Hooks {
         self.wake_rx.as_ref().map(AsRawFd::as_raw_fd)
     }
 
-    /// Whether no background check is in flight (safe to hand over to a new build).
+    /// Whether no background check or partial workflow batch is open (safe to hand over).
     pub(super) fn rests(&self) -> bool {
         self.in_flight.is_empty()
+            && !self.batch.as_ref().is_some_and(|batch| {
+                batch
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| !pending.aborted && !pending.remaining.is_empty())
+            })
     }
 
     /// For the next keeper ([`super`]): only ids, hashes, and flags — never any words.
     pub(super) fn noted(&self) -> Value {
         json!({
             "checked_turn": self.checked_turn,
+            "had_system": self.had_system,
             "workflows_hash": self.workflows_hash,
             "workflows_via_prompt": self.workflows_via_prompt,
             "reapply": self.reapply,
@@ -173,6 +197,7 @@ impl Hooks {
 
     pub(super) fn restore(&mut self, _desk: &mut Desk, noted: &Value) {
         self.checked_turn = noted["checked_turn"].as_str().map(str::to_owned);
+        self.had_system = noted["had_system"] == true;
         self.workflows_hash = noted["workflows_hash"]
             .as_str()
             .unwrap_or_default()
@@ -183,22 +208,61 @@ impl Hooks {
 
     pub(super) fn rejoined(&mut self, _desk: &mut Desk, _claude: &Value) {}
 
-    pub(super) fn heard(&mut self, _desk: &mut Desk, line: &Value) {
+    pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) {
         if line["type"] == "control_cancel_request"
             && let Some(id) = line["request_id"].as_str()
         {
             self.in_flight.remove(id);
-            if let Some(batch) = &mut self.batch {
-                batch.waiting.retain(|(req, _)| req != id);
+            if let Some(batch) = &mut self.batch
+                && let Some(pos) = batch.waiting.iter().position(|(req, _)| req == id)
+            {
+                let (_, slot) = batch.waiting.remove(pos);
+                batch.cancelled.insert(slot);
             }
         }
         if line["type"] == "system"
             && line["subtype"] == "compact_boundary"
             && self.workflows_via_prompt
-            && !self.workflows_hash.is_empty()
         {
             self.reapply = true;
         }
+        if line["type"] == "result"
+            || (line["type"] == "system"
+                && line["subtype"] == "session_state_changed"
+                && line["state"] == "idle")
+        {
+            self.close_batch(desk);
+        }
+    }
+
+    /// Closes any open `UserPromptSubmit` batch, replying `{}` to waiting slots without committing.
+    fn close_batch(&mut self, desk: &mut Desk) {
+        if let Some(old) = self.batch.take() {
+            for (req_id, _) in old.waiting {
+                if self.in_flight.remove(&req_id) {
+                    desk.reply(&req_id, json!({}));
+                }
+            }
+        }
+    }
+
+    /// Runs a check on its own thread with `catch_unwind`; returns `false` if the thread could not
+    /// be spawned so the caller replies `{}` immediately.
+    fn spawn_check<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + std::panic::UnwindSafe + Send + 'static,
+        done: impl FnOnce(Option<T>) -> Done + Send + 'static,
+    ) -> bool {
+        let tx = self.tx.clone();
+        let wake = self.wake_tx.as_ref().and_then(|s| s.try_clone().ok());
+        std::thread::Builder::new()
+            .name("keep-hook".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(work).ok();
+                let _ = tx.send(done(result));
+                signal(&wake);
+            })
+            .is_ok()
     }
 
     /// Drains any completed background hook checks and queues their replies on `desk`.
@@ -262,24 +326,27 @@ impl Hooks {
         let req_id = request_id.to_owned();
         self.in_flight.insert(req_id.clone());
         let check = self.check_links;
-        let tx = self.tx.clone();
-        let wake = self.wake_tx.as_ref().and_then(|s| s.try_clone().ok());
-        std::thread::spawn(move || {
-            let unresolved = check(&reply_text);
-            let answer = if unresolved.is_empty() {
-                json!({})
-            } else {
-                json!({
-                    "decision": "block",
-                    "reason": native::links_notice(&unresolved),
-                })
-            };
-            let _ = tx.send(Done::Reply {
-                request_id: req_id,
-                reply: answer,
-            });
-            signal(&wake);
-        });
+        if !self.spawn_check(
+            move || check(&reply_text),
+            move |unresolved| {
+                let unresolved = unresolved.unwrap_or_default();
+                let answer = if unresolved.is_empty() {
+                    json!({})
+                } else {
+                    json!({
+                        "decision": "block",
+                        "reason": native::links_notice(&unresolved),
+                    })
+                };
+                Done::Reply {
+                    request_id: req_id,
+                    reply: answer,
+                }
+            },
+        ) {
+            self.in_flight.remove(request_id);
+            desk.reply(request_id, json!({}));
+        }
     }
 
     fn post_tool_use(&mut self, desk: &mut Desk, request_id: &str, input: &Value) {
@@ -290,24 +357,28 @@ impl Hooks {
         let req_id = request_id.to_owned();
         self.in_flight.insert(req_id.clone());
         let check = self.check_project;
-        let tx = self.tx.clone();
-        let wake = self.wake_tx.as_ref().and_then(|s| s.try_clone().ok());
-        std::thread::spawn(move || {
-            let answer = match check(&path) {
-                Some(error) => json!({
-                    "hookSpecificOutput": {
-                        "hookEventName": "PostToolUse",
-                        "additionalContext": native::project_file_notice(&path, &error),
-                    }
-                }),
-                None => json!({}),
-            };
-            let _ = tx.send(Done::Reply {
-                request_id: req_id,
-                reply: answer,
-            });
-            signal(&wake);
-        });
+        let path_for_reply = path.clone();
+        if !self.spawn_check(
+            move || check(&path),
+            move |result| {
+                let answer = match result.flatten() {
+                    Some(error) => json!({
+                        "hookSpecificOutput": {
+                            "hookEventName": "PostToolUse",
+                            "additionalContext": native::project_file_notice(&path_for_reply, &error),
+                        }
+                    }),
+                    None => json!({}),
+                };
+                Done::Reply {
+                    request_id: req_id,
+                    reply: answer,
+                }
+            },
+        ) {
+            self.in_flight.remove(request_id);
+            desk.reply(request_id, json!({}));
+        }
     }
 
     fn user_prompt(&mut self, desk: &mut Desk, request_id: &str, slot: usize, input: &Value) {
@@ -318,20 +389,18 @@ impl Hooks {
                 (prompt_id.is_some() && batch.prompt_id != prompt_id) || batch.seen.contains(&slot)
             }
         };
+        let mut spawn_failed = None;
         if starts_new {
-            if let Some(old) = self.batch.take() {
-                for (req_id, _) in old.waiting {
-                    self.in_flight.remove(&req_id);
-                }
-            }
+            self.close_batch(desk);
             self.next_batch += 1;
             let batch_id = self.next_batch;
             self.batch = Some(PromptBatch {
                 id: batch_id,
                 prompt_id,
-                pieces: None,
+                pending: None,
                 waiting: Vec::new(),
                 seen: HashSet::new(),
+                cancelled: HashSet::new(),
             });
             let id = &desk.host.identity;
             let key = vendetta_protocol::process_key(
@@ -341,24 +410,37 @@ impl Hooks {
                 &id.process_start,
             );
             let fetch = self.fetch_workflows;
-            let tx = self.tx.clone();
-            let wake = self.wake_tx.as_ref().and_then(|s| s.try_clone().ok());
-            std::thread::spawn(move || {
-                let text = fetch(&key);
-                let _ = tx.send(Done::Workflows {
+            if !self.spawn_check(
+                move || fetch(&key),
+                move |text| Done::Workflows {
                     batch: batch_id,
-                    text,
-                });
-                signal(&wake);
-            });
+                    text: text.flatten(),
+                },
+            ) {
+                spawn_failed = Some(batch_id);
+            }
         }
         let batch = self.batch.as_mut().expect("batch initialized above");
         batch.seen.insert(slot);
-        if let Some(pieces) = &batch.pieces {
-            desk.reply(request_id, prompt_piece_reply(pieces.get(slot)));
+        if let Some(pending) = &mut batch.pending {
+            if pending.aborted {
+                desk.reply(request_id, json!({}));
+            } else {
+                desk.reply(request_id, prompt_piece_reply(pending.pieces.get(slot)));
+                pending.remaining.remove(&slot);
+                if pending.remaining.is_empty() {
+                    self.workflows_hash = std::mem::take(&mut pending.next_hash);
+                    self.workflows_via_prompt = pending.next_via_prompt;
+                    self.reapply = false;
+                    pending.aborted = true;
+                }
+            }
         } else {
             self.in_flight.insert(request_id.to_owned());
             batch.waiting.push((request_id.to_owned(), slot));
+            if let Some(batch_id) = spawn_failed {
+                self.finish_workflows(desk, batch_id, None);
+            }
         }
     }
 
@@ -371,41 +453,78 @@ impl Hooks {
             self.batch = None;
             return false;
         }
-        let pieces = match text {
-            None => Vec::new(),
+        let update = match text {
+            None => None,
             Some(text) => {
                 let trimmed = text.trim();
                 let hash = workflow_hash(trimmed);
                 if hash == self.workflows_hash && !self.reapply {
-                    Vec::new()
+                    None
                 } else if trimmed.is_empty() {
-                    let had = !self.workflows_hash.is_empty();
-                    self.workflows_hash.clear();
-                    self.workflows_via_prompt = false;
-                    self.reapply = false;
-                    if had {
-                        vec![CLEARED_NOTICE.to_owned()]
-                    } else {
-                        Vec::new()
-                    }
+                    let send = !self.workflows_hash.is_empty() || self.reapply;
+                    send.then(|| {
+                        (
+                            vec![CLEARED_NOTICE.to_owned()],
+                            String::new(),
+                            self.had_system,
+                        )
+                    })
                 } else {
-                    self.workflows_hash = hash;
-                    self.workflows_via_prompt = true;
-                    self.reapply = false;
-                    split_pieces(trimmed)
+                    Some((split_pieces(trimmed), hash, true))
                 }
             }
         };
+        let mut pending = match update {
+            Some((pieces, next_hash, next_via_prompt)) => {
+                let cancelled = (0..pieces.len()).any(|slot| batch.cancelled.contains(&slot));
+                if cancelled {
+                    PendingCommit {
+                        pieces: Vec::new(),
+                        remaining: HashSet::new(),
+                        next_hash: String::new(),
+                        next_via_prompt: false,
+                        aborted: true,
+                    }
+                } else {
+                    let remaining = (0..pieces.len()).collect();
+                    PendingCommit {
+                        pieces,
+                        remaining,
+                        next_hash,
+                        next_via_prompt,
+                        aborted: false,
+                    }
+                }
+            }
+            None => PendingCommit {
+                pieces: Vec::new(),
+                remaining: HashSet::new(),
+                next_hash: String::new(),
+                next_via_prompt: false,
+                aborted: true,
+            },
+        };
         let waiting = std::mem::take(&mut batch.waiting);
-        batch.pieces = Some(pieces);
-        let pieces = batch.pieces.as_ref().unwrap();
         let mut changed = false;
         for (req_id, slot) in waiting {
             if self.in_flight.remove(&req_id) {
-                desk.reply(&req_id, prompt_piece_reply(pieces.get(slot)));
+                let reply = if pending.aborted {
+                    json!({})
+                } else {
+                    pending.remaining.remove(&slot);
+                    prompt_piece_reply(pending.pieces.get(slot))
+                };
+                desk.reply(&req_id, reply);
                 changed = true;
             }
         }
+        if !pending.aborted && pending.remaining.is_empty() {
+            self.workflows_hash = std::mem::take(&mut pending.next_hash);
+            self.workflows_via_prompt = pending.next_via_prompt;
+            self.reapply = false;
+            pending.aborted = true;
+        }
+        batch.pending = Some(pending);
         changed
     }
 }
