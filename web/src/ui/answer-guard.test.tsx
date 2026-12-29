@@ -571,3 +571,16 @@ test("Chat: something growing above that the chat follows in the same frame hold
     vi.stubGlobal("ResizeObserver", Original);
   }
 });
+
+test("Chat: a scroll that cancels growth above so the card never moves on screen holds nothing", async () => {
+  const { user, presses, scroller, option, state, nextFrame } = await scrolledQuestion();
+  // Content above grows by 296 px and the scroller scrolls +296 px outside scrollOurselves
+  // (e.g. browser scrollIntoView before ResizeObserver runs), leaving cardY at 400.
+  state.scrollHeight = 1496;
+  state.scrollTop = 996;
+  fireEvent.scroll(scroller);
+  await nextFrame();
+  expect(option()).not.toHaveAttribute("aria-disabled");
+  await user.click(option());
+  await poll(() => presses.length, (n) => expect(n).toBe(1));
+});

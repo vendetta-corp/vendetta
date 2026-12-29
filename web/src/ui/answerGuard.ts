@@ -148,16 +148,18 @@ function standOf(box: Element): Stand {
   return { rect: box.getBoundingClientRect(), scrolls };
 }
 
-/** How far it moved between two looks but for the reader's scrolling: across, down, and in its size. */
+/** How far it moved on screen between two looks, bounded by what was not the reader's scrolling: across, down, and in its size. */
 function shifted(was: Stand, now: Stand): number[] {
-  let [across, down] = [now.rect.left - was.rect.left, now.rect.top - was.rect.top];
+  const [screenAcross, screenDown] = [now.rect.left - was.rect.left, now.rect.top - was.rect.top];
+  let [across, down] = [screenAcross, screenDown];
   for (const [i, at] of now.scrolls.entries()) {
     const from = was.scrolls[i];
     if (!from) break;
     across += at.left - from.left;
     down += at.top - from.top - (at.ours - from.ours);
   }
-  return [across, down, now.rect.width - was.rect.width, now.rect.height - was.rect.height];
+  const bound = (screen: number, content: number) => (Math.abs(screen) <= Math.abs(content) ? screen : content);
+  return [bound(screenAcross, across), bound(screenDown, down), now.rect.width - was.rect.width, now.rect.height - was.rect.height];
 }
 
 /**
