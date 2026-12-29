@@ -23,6 +23,7 @@ pub struct Supervision {
     health: Arc<Mutex<HashMap<String, String>>>,
     harness: Option<Arc<HarnessHooks>>,
     leases: Option<Arc<LeaseGate>>,
+    lease_lifecycle: Option<Arc<dyn Fn(&str, bool) + Send + Sync>>,
     elsewhere: Option<(&'static [&'static str], Arc<Elsewhere>)>,
     /// Told each time a plugin's reported health changes.
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -59,9 +60,23 @@ impl Supervision {
         self
     }
 
+    /// Told when a leased plugin process actually starts (`true`) and after it
+    /// has exited (`false`), so a lease handover releases only once stopped.
+    pub fn with_lease_lifecycle(mut self, hook: Arc<dyn Fn(&str, bool) + Send + Sync>) -> Self {
+        self.lease_lifecycle = Some(hook);
+        self
+    }
+
     /// Whether `job` may run here: always, without a gate.
     pub fn leased(&self, job: &str) -> bool {
         self.leases.as_ref().is_none_or(|gate| gate(job))
+    }
+
+    /// Records that a plugin process running under `job`'s lease started or exited.
+    pub fn lease_running(&self, job: &str, running: bool) {
+        if let Some(hook) = &self.lease_lifecycle {
+            hook(job, running);
+        }
     }
 
     /// The worker's, with plugins `names` run elsewhere while `gate` says so.

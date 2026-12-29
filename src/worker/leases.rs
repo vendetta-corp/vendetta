@@ -19,7 +19,7 @@ use std::{
 use vendetta_coordinator::coordinator::leases::{renew_every, ttl};
 use vendetta_protocol::{
     Frame,
-    rpc::coordinator::{Expiry, LEASE_STALE, Lease, lease_expiry},
+    rpc::coordinator::{Expiry, LEASE_HANDOVER, LEASE_STALE, Lease, lease_expiry},
 };
 
 /// A job its plugin stopped asking about this long is let go.
@@ -49,6 +49,11 @@ struct State {
     me: Option<String>,
     wanted: BTreeMap<String, Instant>,
     held: BTreeMap<String, Held>,
+    /// Jobs handed over to the coordinator's worker: `gate` is closed and
+    /// `lease_release` is sent only once no plugin process runs for the job.
+    handover: BTreeMap<String, u64>,
+    /// Live plugin processes currently running under each lease job.
+    running: BTreeMap<String, usize>,
     asked: BTreeMap<String, Instant>,
     pending: HashMap<u64, (String, Op, Instant)>,
     next: u64,
@@ -63,6 +68,22 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
     f(state.get_or_insert_with(State::default))
 }
 
+/// Records that a plugin process running under `job`'s lease started (`true`)
+/// or has exited (`false`).
+pub fn plugin_running(job: &str, is_running: bool) {
+    with(|state| {
+        let count = state.running.entry(job.to_owned()).or_default();
+        if is_running {
+            *count += 1;
+        } else {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                state.running.remove(job);
+            }
+        }
+    })
+}
+
 /// Whether this worker may run `job` now; asking says a plugin here runs it.
 pub fn gate(job: &str) -> bool {
     with(|state| {
@@ -70,6 +91,9 @@ pub fn gate(job: &str) -> bool {
         state.wanted.insert(job.to_owned(), now);
         if state.me.is_none() {
             return true;
+        }
+        if state.handover.contains_key(job) {
+            return false;
         }
         state
             .held
@@ -88,6 +112,7 @@ pub fn enrolled(id: Option<&str>) {
         if state.me.as_deref() != id {
             state.me = id.map(str::to_owned);
             state.held.clear();
+            state.handover.clear();
             state.pending.clear();
             state.asked.clear();
         }
@@ -157,9 +182,24 @@ pub fn calls() -> (Vec<Frame>, bool) {
             let params = json!({"job": job, "epoch": held.lease.epoch});
             calls.push(state.call(job, Op::Release, "lease_release", params, now));
         }
+        // Handed-over jobs release only once their plugin process has exited.
+        let ready_handover: Vec<(String, u64)> = state
+            .handover
+            .iter()
+            .filter(|(job, _)| {
+                state.running.get(*job).copied().unwrap_or(0) == 0 && !busy(state, job)
+            })
+            .map(|(job, epoch)| (job.clone(), *epoch))
+            .collect();
+        for (job, epoch) in ready_handover {
+            state.handover.remove(&job);
+            state.asked.remove(&job);
+            let params = json!({"job": job, "epoch": epoch});
+            calls.push(state.call(job, Op::Release, "lease_release", params, now));
+        }
         let wanted: Vec<String> = state.wanted.keys().cloned().collect();
         for job in wanted {
-            if busy(state, &job) {
+            if busy(state, &job) || state.handover.contains_key(&job) {
                 continue;
             }
             if let Some(held) = state.held.get(&job) {
@@ -204,7 +244,15 @@ pub fn answered(id: u64, result: Option<Value>, error: Option<String>) -> bool {
         }
         let grant = match (result, error) {
             (_, Some(error)) => {
+                if error.starts_with(LEASE_HANDOVER) {
+                    if let Some(held) = state.held.remove(&job) {
+                        state.handover.insert(job, held.lease.epoch);
+                        return true;
+                    }
+                    return false;
+                }
                 if error.starts_with(LEASE_STALE) {
+                    state.handover.remove(&job);
                     return state.held.remove(&job).is_some();
                 }
                 eprintln!("Coordinator: lease {job}: {error}");
@@ -244,6 +292,11 @@ pub fn told(grants: &[Lease]) -> bool {
                 &grant.job == job
                     && Some(&grant.holder) == me.as_ref()
                     && grant.epoch == held.lease.epoch
+            })
+        });
+        state.handover.retain(|job, epoch| {
+            grants.iter().any(|grant| {
+                &grant.job == job && Some(&grant.holder) == me.as_ref() && grant.epoch == *epoch
             })
         });
         let wanted: Vec<String> = state.wanted.keys().cloned().collect();
@@ -310,5 +363,67 @@ mod tests {
         // A stale answer drops the job, and a worker leaving forgets all.
         enrolled(None);
         assert!(gate("forges"));
+    }
+
+    #[test]
+    fn handover_waits_for_the_plugin_to_exit_before_releasing() {
+        let instance = vendetta_instance::Instance::new("lease-handover-wait");
+        instance.run(|| {
+            enrolled(Some("00112233aabbccdd"));
+            assert!(!gate("forges"));
+            let (asked, _) = calls();
+            let id = match &asked[0] {
+                Frame::Request { id, .. } => *id,
+                other => panic!("{other:?}"),
+            };
+            answered(
+                id,
+                Some(json!({"job": "forges", "holder": "00112233aabbccdd", "epoch": 1, "expires_ms": 0})),
+                None,
+            );
+            assert!(gate("forges"));
+            // Plugin starts running under the lease.
+            plugin_running("forges", true);
+            // Force a renewal call and simulate `lease_handover` refusal.
+            let renew_id = with(|state| {
+                state
+                    .held
+                    .get_mut("forges")
+                    .unwrap()
+                    .renewed = Instant::now() - renew_every() - Duration::from_secs(1);
+                0u64
+            });
+            let _ = renew_id;
+            let (renew_calls, _) = calls();
+            assert_eq!(renew_calls.len(), 1);
+            let renew_id = match &renew_calls[0] {
+                Frame::Request { id, method, .. } => {
+                    assert_eq!(method, "lease_renew");
+                    *id
+                }
+                other => panic!("{other:?}"),
+            };
+            assert!(answered(
+                renew_id,
+                None,
+                Some(format!("{LEASE_HANDOVER}: forges belongs on the coordinator's worker"))
+            ));
+            // Gate closes at once so the supervisor begins stopping the plugin,
+            // but NO lease_release is sent while the plugin is still running!
+            assert!(!gate("forges"));
+            assert!(calls().0.is_empty(), "must not release while plugin still runs");
+            // Once the plugin exits, lease_release is sent for epoch 1.
+            plugin_running("forges", false);
+            let (release_calls, _) = calls();
+            assert_eq!(release_calls.len(), 1);
+            match &release_calls[0] {
+                Frame::Request { method, params, .. } => {
+                    assert_eq!(method, "lease_release");
+                    assert_eq!(params["job"], "forges");
+                    assert_eq!(params["epoch"], 1);
+                }
+                other => panic!("{other:?}"),
+            }
+        });
     }
 }

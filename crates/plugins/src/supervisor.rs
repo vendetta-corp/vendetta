@@ -527,6 +527,9 @@ fn supervise(run: &Run) {
         };
         match spawn(&launch, supervision, allow_scope) {
             Ok((child, stdin, pid, start, ack, used_scope)) => {
+                if let Some(job) = launch.lease.as_deref() {
+                    supervision.lease_running(job, true);
+                }
                 {
                     let mut slot = run.slot.lock().unwrap();
                     slot.spawned = true;
@@ -561,6 +564,9 @@ fn supervise(run: &Run) {
                 );
                 supervision.revoke(pid, &start);
                 supervision.forget_health(&launch.name);
+                if let Some(job) = launch.lease.as_deref() {
+                    supervision.lease_running(job, false);
+                }
                 let left = take_last_error(&last_error, pid);
                 let by_itself = ended.is_some();
                 {
