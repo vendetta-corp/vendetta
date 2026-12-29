@@ -43,7 +43,7 @@ pub(crate) const BUSY: &str = "busy: It is in a turn, or a question or approval 
 /// is offered.
 const MAYBE_BUSY: &str = "busy: What it is doing is not known, so a turn, a question or an \
      approval may be open; nothing was restarted. Force restarts it anyway.";
-/// As [`BUSY`], of one at rest.
+/// As [`BUSY`], where something goes on behind it.
 const GOES_ON: &str = "busy: Something it started runs in the background, or wakes it later; \
      nothing was restarted. Force restarts it anyway.";
 
@@ -354,7 +354,9 @@ impl Control {
             && !question
             && self.shutdown_target(id, true).is_ok();
         if !rests {
-            return Some(BUSY);
+            // Work in the background alone reads as running too.
+            let behind = agent.background.is_some() && !question;
+            return Some(if behind { GOES_ON } else { BUSY });
         }
         // Of one without a terminal only its keeper says this.
         match vendetta_agents::agents::interactive::inspect(agent, start) {

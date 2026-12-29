@@ -153,6 +153,8 @@ def main():
                 VENDETTA_CONFIG=str(worker_config),
                 DISABLE_AUTOUPDATER='1',
                 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
+                # A refused login is tried again up to ten times, for minutes, before the turn ends.
+                CLAUDE_CODE_MAX_RETRIES='1',
             )
             if sys.platform == 'darwin':
                 env['XDG_RUNTIME_DIR'] = str(root / 'run')
