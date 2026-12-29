@@ -114,7 +114,9 @@ fn a_message_goes_under_its_id_and_is_given_then_read() {
     assert!(keeper.desk.host.pending.is_some());
     let fate = |keeper: &Keeper| keeper.desk.host.deliveries.back().cloned().unwrap().1;
     assert_eq!(fate(&keeper), Delivery::Waiting);
+    assert!(keeper.desk.snapshot().goes_on, "it begins at any moment");
     lifecycle(&mut keeper, "started");
+    assert!(!keeper.desk.snapshot().goes_on);
     assert_eq!(fate(&keeper), Delivery::Read);
     let said = answered(worker).unwrap();
     assert!(
@@ -227,9 +229,10 @@ fn only_a_state_that_is_known_says_what_became_of_a_message() {
     let first = submit(&mut keeper, "words");
     lifecycle(&mut keeper, "mislaid");
     assert!(answered(first).is_none());
-    // Claude has not said it has it: no try is told that it waits.
+    // Claude has not said it has it: no try is told that it waits, also once its time is up.
     let again = submit(&mut keeper, "words");
-    assert!(answered(again).unwrap().contains("uncertain"));
+    assert!(!keeper.turns.overdue(&mut keeper.desk));
+    assert!(answered(again).is_none());
     lifecycle(&mut keeper, "queued");
     let again = submit(&mut keeper, "words");
     assert!(answered(again).unwrap().contains("waiting"));
@@ -419,11 +422,8 @@ fn held(folder: &std::path::Path, seconds: &str) -> Held {
         .process_group(0)
         .spawn()
         .unwrap();
-    Held {
-        claude,
-        pipes: Pipes::make(folder, &nonce().unwrap()).unwrap(),
-        told: false,
-    }
+    let pipes = Pipes::make(folder, &nonce().unwrap()).unwrap();
+    Held::started(claude, pipes)
 }
 
 #[test]
@@ -434,16 +434,16 @@ fn a_claude_nobody_was_told_of_ends_and_a_known_one_goes_on() {
     // SAFETY: signal 0 only asks.
     let runs = |pid: u32| unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
     let untold = held(&folder, "60");
-    let pid = untold.claude.id();
-    assert_eq!(pipes(), 2);
+    let pid = untold.pid;
+    assert_eq!(pipes(), 3);
     drop(untold);
     assert!(!runs(pid) && pipes() == 0);
 
     let mut known = held(&folder, "60");
-    let pid = known.claude.id();
+    let pid = known.pid;
     known.told = true;
     drop(known);
-    assert!(runs(pid) && pipes() == 2);
+    assert!(runs(pid) && pipes() == 3);
     // SAFETY: the process this test started, which nothing else reaps.
     unsafe {
         libc::kill(pid as libc::pid_t, libc::SIGKILL);
@@ -452,9 +452,13 @@ fn a_claude_nobody_was_told_of_ends_and_a_known_one_goes_on() {
 
     let mut ended = held(&folder, "0");
     ended.told = true;
-    ended.claude.wait().unwrap();
+    ended.child.as_mut().unwrap().wait().unwrap();
     drop(ended);
-    assert_eq!(pipes(), 2, "only those of the one that was left");
+    assert_eq!(
+        pipes(),
+        6,
+        "the worker reads what is noted of both, and clears them away"
+    );
 }
 
 #[test]
@@ -592,6 +596,10 @@ fn the_next_keeper_knows_what_became_of_a_message() {
     let (said, sent) = fate(&mut keeper);
     assert!(said.is_none() && sent == 1);
     assert_eq!(keeper.desk.out[0]["uuid"], UUID);
+    // It had it after all, and reads it now.
+    lifecycle(&mut keeper, "started");
+    let (said, _) = fate(&mut keeper);
+    assert!(said.unwrap().contains("read"));
     // Unless its transcript has it.
     let before = HashSet::from([u128::from_str_radix(MESSAGE, 16).unwrap()]);
     let (mut keeper, _folder) = next(&given(false), before, "running", json!([]));

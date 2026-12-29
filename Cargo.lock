@@ -4734,6 +4734,7 @@ dependencies = [
  "vendetta-app-wire",
  "vendetta-chat-router",
  "vendetta-credentials",
+ "vendetta-harness",
  "vendetta-http",
  "vendetta-instance",
  "vendetta-kit",

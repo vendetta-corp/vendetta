@@ -361,6 +361,8 @@ pub(super) struct Snapshot {
     pub(super) cwd: String,
     pub(super) state: State,
     pub(super) can_submit: bool,
+    /// Something its session started runs on or wakes it, whatever its state says.
+    pub(super) goes_on: bool,
     /// The Mod knows a message that comes again by its id.
     pub(super) keeps_ids: bool,
     /// It sends the reply's text while someone reads along ([`super::reads`]).
@@ -414,6 +416,7 @@ impl Snapshot {
             seq: wire.seq,
             session_id: wire.session_id,
             cwd: wire.cwd,
+            goes_on: false,
             state: wire.state,
             can_submit: wire.can_submit,
             keeps_ids: part::<bool>(wire.keeps_ids).unwrap_or(false),

@@ -73,7 +73,7 @@ cannot inflate breaks the stream: it reconnects. Both apps ask for it.
 transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seconds`:
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
-[Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `send_age`: a send may carry `ago_ms`; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
+[Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `send_age`: a send may carry `ago_ms`; `live_text`: it takes [`live_text`](#a-reply-as-it-is-written); `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages` (the root chat's from its oldest open [secret card](#secret-requests) on, when that is older), `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers`, `self_worker` and `coordinator_web` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, `coordinator_web`, and `list`. Every later change is an event with a strictly increasing `seq`;
@@ -298,8 +298,8 @@ spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a 
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `interrupted` (the owner interrupted the turn from an app after this message; see `interrupt`),
 `quiet` (a worker's note in an agent's chat, such as a reload for new tools, or what a muted agent's chat gets but an approval: shown, never pushed or counted unread),
-`routine` (with `quiet`, a manager's reply to a team update it did not flag while its updates are quiet; clients fold each run of them with the team updates that started them), `links` (web links in the text), `same`, content keys: a history copy
-sharing one with a live message is the same message, `alert`, `page`,
+`routine` (with `quiet`, a manager's reply to a team update it did not flag while its updates are quiet; clients fold each run of them with the team updates that started them), `links` (web links in the text), `same`, content keys, by
+which the server and the kit know a message and its row for one, `alert`, `page`,
 `timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), `progress`, `progress_update`, and
 `progress_item` (see [Progress](#progress)), `secret` (see [Secret requests](#secret-requests)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
@@ -810,6 +810,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 | `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
 | `presence {foreground, topic?}` | none; foreground devices suppress pushes |
 | `live_diffs {on}` | none; [live edits](#live-edits) on or off for this connection (a `hello` may carry `live_diffs` too) |
+| `live_text {topic?}` | `reply_text` as there is more, to this connection alone; with `features.live_text` (see [A reply as it is written](#a-reply-as-it-is-written)) |
 | `push_token {token, sandbox, bundle?}` | `push_registered`; `bundle` is the app's bundle identifier, the APNs topic its pushes use |
 | `live {start?, activities: [{key, token?}], status?, info?}` | `live_registered {start, activities, status}`; with `features.live_activities` (see [Live Activities](#live-activities)) |
 | `web_push_subscribe {key, subscription}` | `web_push_registered` (see [Web Push](#web-push)) |
@@ -1138,14 +1139,12 @@ voice notes, never an agent's audio file. A removed copy is gone, never replaced
 by another. `fetch` serves `m-` images and `v-` recordings whole; videos and audio
 are streamed.
 
-A history copy of a final reply carries its photos, videos, audio, and documents as `blobs` on that
+A final reply's row in the message log carries its photos, videos, audio, and documents as `blobs` on that
 Markdown message: the copies its live delivery kept, or, for a reply never
 delivered live, its files as they are when first seen. A removed copy is listed
 with `size: 0`; clients show it unavailable. Each live `image`, `video`,
 `audio`, and `document` message of a reply has one content key in `same`, `r` and 16 hex digits, which
-its reply's history copy also carries: a client holding the reply's live
-messages drops the history copy, as with any shared key, so no photo or video
-shows twice or goes missing.
+its reply's row also carries, so no photo or video shows twice or goes missing.
 
 `media {request, blob}` takes an `m-` blob and replies `media_result` with
 `ok: true`, `url`, a path to resolve against the endpoint's origin (`wss://` as
@@ -1277,10 +1276,10 @@ block's first line says what a change means for each role it touches:
   Current:   "Scroll the comments on any Tesla post."
 ```
 
-A history copy of the prompt is read back from that block: its `text` is what
+The prompt's row is read back from that block: its `text` is what
 precedes it, and it carries the same `marks` and `marked` (a copy no longer kept
 with `size: 0`). A block that does not read back whole stays plain text. The live
-message and its history copy share a content key over the block.
+message and its row share a content key over the block.
 
 #### Voice in marks
 
@@ -1327,7 +1326,7 @@ words.` A spoken mark's line ends with its typed note, if any, then `Spoken note
 - Mark 3 highlight over …; image 2. Note: "Label overlaps". Spoken note: "and move it left"
 ```
 
-A history copy reads `spoken` back from the block, transcripts without `blob`; a
+Its row reads `spoken` back from the block, transcripts without `blob`; a
 spoken reply's copy has empty `text` and its transcript in `spoken`.
 
 ### Page marks
@@ -1479,7 +1478,9 @@ A note is a `message` `from` `owner` with `note` `{by, mentions}`, each
 `{name, display_name, me?}`, `me` on this person. It has no delivery, receipt, or
 Resend, and is not among the owner's own messages; clients draw it as a card between
 people, headed by the kit's `note_heading` ("Ana to you"). Notes written before the plugin
-started come as `history`, and a note keeps one content key (`note:ID`). A note that
+started come as `history`. A note keeps one content key (`note:ID`): a restarted server
+gives it another ID, and a client that holds it keeps its own, taking only the words and
+names. A note that
 mentions this person, by someone else, pushes to their devices with the chat's title and
 "NAME: text" ("NAME mentioned you" without previews), as their own chats do: never while a
 device shows the chat, never in a muted chat. Telegram and Discord post a note written
@@ -1615,6 +1616,33 @@ than the topic's now is not drawn, but an open card.
   that was read is not unread again as a row, nor a row's live message.
 - **Naming a row.** `reply_to` takes `CHAT.KEY`. `agents conversation` answers a link with `log`,
   also where no app chat has the conversation; then with `reason` too, for an app that shows no log.
+
+#### A reply as it is written
+
+With `features.live_text` a client that shows a chat drawn from the log sends `live_text {topic}`, and
+`live_text {}` as it shows none any more; again on each new connection. One connection shows one chat.
+It then gets `reply_text {topic, reset?, blocks: [{block, at, text, source?, gone?}]}`, without `seq`,
+never replayed: what the chat's agent writes now, at most every 150 ms or so, and less often to a slow
+link, which gets what is new by then in one. The first frame has the block being written whole.
+
+- `text` goes at byte `at` (UTF-8) of `block`, in place of what is held past it. A block not held is passed
+  over unless `at` is 0.
+- `source`: the block is whole, and is the row of that `source`. It stands until that row is held, which
+  may be before this is told.
+- `gone`: the agent took the text back (a request made again, a reply sent back), also after its `source`.
+- `reset`: drop the blocks held without a `source` first. Also sent, with no blocks, for a chat left.
+
+Nothing of it is a message: never save, count, announce, search or quote it, and drop it all with the
+connection and as the chat's `log` changes. Only text of the main conversation comes, no thinking and no
+sub-agent's. A response that began while nobody showed the chat is not told; the next is. An agent whose
+harness tells no text (now all but Claude Code in its terminal) gives one empty frame and no more. It works alike
+for agents on other computers, in sandboxes, and shared ones, where a person has few places for such reads
+(docs/protocol.md, `read_agent_live`).
+
+The kit does all of this: send what `Chat::live_text_frame(topic)` gives (none for a server without
+it), give it the frames as any other, call `Chat::unlinked()` as the link goes, and draw as ever
+(`draw_logged`, then the rows). A block being written is a message with `writing`, after the newest row, which
+has nothing to press, copy or quote; its row takes its place under the same ID.
 
 ### Providers
 
@@ -1935,8 +1963,8 @@ render `start` only as the kit's `start_view` words it, and show nothing else of
 
 Its first message shows in the chat at once as the owner's (the caption, its photos and
 files, or the voice note with its `transcript`) with `receipt: waiting`; once the agent
-takes it, its `outcome` is `accepted` and its receipts follow as any send's. The
-transcript's copy shares its `same` key, so it shows once. If the agent starts and does
+takes it, its `outcome` is `accepted` and its receipts follow as any send's. Its row
+in the [log](#a-live-chat-from-the-log) takes its place. If the agent starts and does
 not take it, the chat is ready and the message `dropped`, with Resend. Nothing is ever
 sent twice: a send whose outcome is unknown is `dropped` too. After a restart of the server a start whose
 first message was not saved is `failed`, and Retry starts the agent without it.

@@ -73,28 +73,20 @@ Wire types:
 
 ## The link's loop
 
-`base::link::Driver` owns the WebSocket; everything on a live link goes through it, and nothing a
-pass does may wait long. A worker runs it on a thread of its own (`drive`); the coordinator parks
-each link (`session.rs`) and runs a pass on its link pool when the socket or the wake fd is
-readable, or its tick is due. A link that stops reading for the peer's write deadline is dropped
-and every call in flight turns uncertain. So:
+`base::link::Driver` owns the WebSocket; nothing a pass does may wait long. A link that stops
+reading for the peer's write deadline is dropped and every call in flight turns uncertain. So:
 
 - Short socket read and write timeouts once the link runs (`serve::prepare`, `worker::coordinator::prepare`).
 - A wake fd every queued line writes wakes it, so a line goes out at once.
-- The coordinator holds no thread per connection: they wait in pollers (`base::park`), and are answered by
-  three pools (`serve::Pools` says why), so calls stuck on one worker hold up nobody else.
 
 ## Leases on a worker
 
-- `src/worker/leases.rs`: the supervisor's gate asks it per job; a job not asked about for 3 s is released.
-  Strict jobs run until a TTL after the last renewal sent, by this worker's clock.
 - `enrolled` closes every gate before any plugin starts on a joined worker.
 - Leases are in memory: a worker restarted while the coordinator is down holds nothing.
 - `fence` answers a plugin's `lease_fence` before a write its lease guards.
 
 ## Where things live
 
-- `crates/base` uses no area crate.
 - `coordinator.toml` takes `[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy|tools|local-secrets|webhooks|places]` only;
   `places` is the owner's own program (`auto.rs`).
 - The coordinator asks no worker for a list it joins (`joined.rs`): each tells its own as they

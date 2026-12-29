@@ -36,6 +36,7 @@ impl Chat {
     pub fn copied(&self) -> Chat {
         let mut chat = Chat::new();
         chat.state = self.state.clone();
+        chat.state.written.clear();
         chat.logged = self.logged.clone();
         chat
     }
@@ -74,8 +75,17 @@ impl Chat {
             mut drawn, looked, ..
         } = self.logged.remove(topic).unwrap_or_default();
         let looked = self.leaves(topic, &log, book, looked);
-        let live = (self.list(topic), unnamed);
+        let none = Vec::new();
+        let written = self.state.written.get(topic).unwrap_or(&none);
+        let live = (self.list(topic), unnamed, written.as_slice());
         book.live(&log, topic, live, running, now_ms, &mut drawn);
+        // Before the rows are read it draws none, and none is over.
+        if read && let Some(written) = self.state.written.get_mut(topic) {
+            written.retain(|block| drawn.is_written(&block.block));
+            if written.is_empty() {
+                self.state.written.remove(topic);
+            }
+        }
         let again_ms = drawn.again_ms;
         let newest = drawn.newest().map(|n| (n, log.chat));
         let logged = Logged {

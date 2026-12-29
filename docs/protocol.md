@@ -530,7 +530,7 @@ process alone and replies `{id, killed: true}` once it exited. It is refused, `{
 false, rejected: true, reason}`, for a process no Stop reached, a new run of the same
 conversation included; an exit it cannot confirm is an error, never retried.
 
-`restart_agent {id, force?}` stops the agent's exact process
+`restart_agent {id, force?, headless?}` stops the agent's exact process
 and resumes its conversation in its project, as a resume does, on the harness build a launch
 starts now: chats, teams, mutes, its name, and a declared binding stay with the conversation.
 A declared agent is paused while it stops, so its project file starts none beside the resume.
@@ -543,6 +543,10 @@ rejected: true, reason}` with nothing stopped; the reason starts with `busy:`, `
 `unsupported:`, or `master:`. The worker's own restarts after a refused login or a lost state
 take only agents Vendetta launched. A SIGTERM the agent outlives for 5 s is followed by SIGKILL.
 `vendetta agent restart KEY [--force]` calls it.
+`headless` says how it runs next, without a terminal (`true`) or in one (`false`); left out,
+as it did. A change of kind is refused with nothing stopped for a harness that can't, an agent
+of a project file or in a sandbox, or, without `force`, text not sent yet in its terminal. If
+the new kind doesn't start, the conversation resumes as it was, and a note in its chat says why.
 
 A `list_agents` entry carries `stale_build {running?, installed?}` while its agent runs an
 older build of its harness than a launch starts now (the program it runs is a sibling

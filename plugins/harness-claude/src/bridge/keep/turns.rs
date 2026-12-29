@@ -41,11 +41,9 @@ pub(super) fn plain(uuid: &str) -> String {
 pub(super) struct Turns {
     /// The messages given to this Claude, by command id, oldest first, and what became of each.
     given: VecDeque<(String, Delivery)>,
-    /// Those of them Claude has not said it has.
+    /// Those of them Claude has not said it has: given again when they come again, as Claude runs
+    /// one it knows by its id only once.
     unsure: Vec<String>,
-    /// Those of the keeper before this one that Claude had not said it has: one is given again once
-    /// neither Claude nor its transcript knows it.
-    lost: Vec<String>,
     /// The ids its transcript has from before this process: one given then is not given again.
     earlier: HashSet<u128>,
     /// The commands Claude said it takes, without their slash.
@@ -113,20 +111,30 @@ impl Turns {
     /// For the next keeper ([`super`]): the messages not read yet, whether Claude has each and
     /// whether it was asked for it back, and what is known of the turn.
     pub(super) fn noted(&self) -> Value {
-        let back = |id: &str| {
-            let is =
-                |ask: &Asked| matches!(&ask.what, Ask::Withdraw { id: back, .. } if back == id);
-            self.asked.iter().any(is)
-        };
-        let waiting = self.given.iter().filter(|(_, f)| *f == Delivery::Waiting);
-        let messages: Value = waiting
-            .map(|(id, _)| {
-                json!({"id": id, "sure": !self.unsure.contains(id), "back": back(id),
-                    "slash": self.slashes.iter().any(|slash| slash.id == *id)})
+        let messages: Value = (self.unread().into_iter())
+            .map(|id| {
+                json!({"id": id, "sure": !self.unsure.contains(&id), "back": self.asked_back(&id),
+                    "slash": self.slashes.iter().any(|slash| slash.id == id)})
             })
-            .chain(self.lost.iter().map(|id| json!({"id": id, "sure": false})))
             .collect();
         json!({"messages": messages, "joined": self.joined, "named": self.named})
+    }
+
+    fn asked_back(&self, id: &str) -> bool {
+        let mut asked = self.asked.iter();
+        asked.any(|ask| matches!(&ask.what, Ask::Withdraw { id: back, .. } if back == id))
+    }
+
+    /// The messages given and not read.
+    pub(super) fn unread(&self) -> Vec<String> {
+        let unread = self.given.iter();
+        let unread = unread.filter(|(_, fate)| *fate == Delivery::Waiting);
+        unread.map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Whether Claude has a message it has not begun.
+    pub(super) fn waits(&self) -> bool {
+        self.unread().iter().any(|id| !self.unsure.contains(id))
     }
 
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
@@ -152,24 +160,15 @@ impl Turns {
     }
 
     pub(super) fn rejoined(&mut self, desk: &mut Desk, claude: &Value) {
-        // One Claude never said it has may not have reached it: the worker's next try gives it
-        // again, under the id Claude would know it by.
-        self.lost = std::mem::take(&mut self.unsure);
-        self.given.retain(|(id, _)| !self.lost.contains(id));
         self.in_turn = claude["session_state"] != "idle";
         self.joined &= self.in_turn;
         // At rest it holds no message, so those it had are read, but for one it was asked to give
-        // back.
+        // back. One it never said it has may not have reached it.
         if !self.in_turn {
-            let back: Vec<_> = self.asked.iter().map(|asked| &asked.what).collect();
-            let back = |id: &str| {
-                back.iter()
-                    .any(|ask| matches!(ask, Ask::Withdraw { id: back, .. } if back == id))
-            };
-            let waiting = self.given.iter();
-            let waiting = waiting.filter(|(id, f)| *f == Delivery::Waiting && !back(id));
-            for id in waiting.map(|(id, _)| id.clone()).collect::<Vec<_>>() {
-                self.read(desk, id);
+            for id in self.unread() {
+                if !self.unsure.contains(&id) && !self.asked_back(&id) {
+                    self.read(desk, id);
+                }
             }
         }
     }
@@ -238,7 +237,6 @@ impl Turns {
             "user" if line["isReplay"] == true => {
                 let uuid = line["uuid"].as_str().unwrap_or_default();
                 let id = plain(uuid);
-                self.found(&id);
                 if self.fate(&id).is_none() {
                     self.earlier.extend(u128::from_str_radix(&id, 16));
                     return;
@@ -433,14 +431,6 @@ impl Turns {
         self.given.push_back((id, fate));
     }
 
-    /// Claude has a message that this keeper had for lost.
-    fn found(&mut self, id: &str) {
-        if let Some(at) = self.lost.iter().position(|lost| lost == id) {
-            let id = self.lost.remove(at);
-            self.note(id, Delivery::Waiting);
-        }
-    }
-
     /// What Claude says became of a message: `queued` is given, `started` read.
     fn became(&mut self, desk: &mut Desk, line: &Value) {
         let id = plain(line["command_uuid"].as_str().unwrap_or_default());
@@ -449,7 +439,6 @@ impl Turns {
         if !matches!(state, "queued" | "started" | "completed" | "cancelled") {
             return;
         }
-        self.found(&id);
         self.unsure.retain(|unsure| *unsure != id);
         let Some(fate) = self.fate(&id).map(|fate| *fate) else {
             return;
@@ -556,26 +545,29 @@ impl Turns {
         let id = command["id"].as_str().unwrap_or_default().to_owned();
         let text = command["text"].as_str().unwrap_or_default();
         // One that comes again is told how it stands, never run.
-        if let Some(fate) = self.fate(&id).map(|fate| *fate) {
-            return match self.unsure.contains(&id) {
-                true => desk.host.finish(Settlement::Uncertain, None, None),
-                false => desk.host.finish(Settlement::Accepted, Some(fate), None),
-            };
+        let known = self.fate(&id).map(|fate| *fate);
+        if let Some(fate) = known.filter(|_| !self.unsure.contains(&id)) {
+            return desk.host.finish(Settlement::Accepted, Some(fate), None);
         }
-        if let Some(at) = self.lost.iter().position(|lost| *lost == id) {
-            self.lost.remove(at);
+        // Claude may have taken it where no keeper heard that.
+        if known.is_some() {
             self.earlier.extend(earlier(&desk.host.identity.session_id));
         }
         let uuid = dashed(&id);
         let session = desk.host.identity.session_id.clone();
         if self.in_transcript(&id) {
-            self.note(id, Delivery::Read);
+            match known {
+                Some(_) => self.read(desk, id),
+                None => self.note(id, Delivery::Read),
+            }
             return desk
                 .host
                 .finish(Settlement::Accepted, Some(Delivery::Read), None);
         }
         let text = text.trim_start();
-        if let Some(why) = self.refuses(text) {
+        if known.is_none()
+            && let Some(why) = self.refuses(text)
+        {
             return desk.refuse(&why);
         }
         let word = text.split_whitespace().next().unwrap_or_default();
@@ -587,10 +579,11 @@ impl Turns {
             ""
         };
         // Behind a command it waits too, where it would join the turn before that one.
-        let behind = !self.slashes.is_empty();
+        let behind = self.slashes.iter().any(|slash| slash.id != id);
         if slash {
+            self.slashes.retain(|slash| slash.id != id);
             self.slashes.push(Slash::new(id.clone(), text));
-        } else {
+        } else if known.is_none() {
             self.name(desk, text, &command["naming"]);
         }
         let mut line = json!({
@@ -606,8 +599,10 @@ impl Turns {
         desk.out.push(line);
         // Settled once Claude says it has it.
         self.at_once = (!desk.running).then(|| id.clone());
-        self.unsure.push(id.clone());
-        self.note(id, Delivery::Waiting);
+        if known.is_none() {
+            self.unsure.push(id.clone());
+            self.note(id, Delivery::Waiting);
+        }
     }
 
     /// Ends the turn. For Send now only while its message waits, and never a turn that took another:

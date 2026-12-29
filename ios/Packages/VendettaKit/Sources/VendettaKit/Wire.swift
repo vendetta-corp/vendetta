@@ -1103,7 +1103,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let transcript: String?
 	/// The owner interrupted the agent's turn from the app after this message, the chat's newest then.
 	public let interrupted: Bool?
-	/// Read back from the agent's transcript: never unread, and a live copy wins.
+	/// Read back from the agent's transcript: never unread.
 	public let history: Bool?
 	/// A worker's note, such as an agent reloaded for new tools, or anything
 	/// a muted agent's chat gets but an approval: a message that never
@@ -1115,12 +1115,9 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let routine: Bool?
 	/// Web links in the text, in order and without repeats.
 	public let links: [String]?
-	/// Content keys: a history message sharing one with a live message is
-	/// the same message.
+	/// Content keys: what a message says and which files it brings, by which its row in the message
+	/// log is known.
 	public let same: [String]?
-	/// On a live message, the ID its transcript entry has as a history message, once the server
-	/// knows it: that entry's only live copy, whatever else shares its content keys.
-	public let copy_of: String?
 	/// An agent's alert: clients play this sound when the message arrives
 	/// live, even with notifications muted.
 	public let alert: WireAlertSound?
@@ -1157,7 +1154,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, log_chat: String?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, copy_of: String?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, log_chat: String?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -1198,7 +1195,6 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.routine = routine
 		self.links = links
 		self.same = same
-		self.copy_of = copy_of
 		self.alert = alert
 		self.page = page
 		self.timer = timer
@@ -2445,8 +2441,10 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	public let deflate_stream: Bool?
 	/// The server judges a `send` that comes again by its `ago_ms`.
 	public let send_age: Bool?
+	/// The server takes the `live_text` frame.
+	public let live_text: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?, live_text: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -2459,6 +2457,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.worker_outdated = worker_outdated
 		self.deflate_stream = deflate_stream
 		self.send_age = send_age
+		self.live_text = live_text
 	}
 }
 

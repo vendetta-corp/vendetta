@@ -88,9 +88,18 @@ impl Live {
 
     /// More of block `number`, or with `whole` all of it so far.
     pub fn write(&mut self, number: u64, text: &str, whole: bool) {
+        self.put(number, whole.then_some(0), text);
+    }
+
+    /// What another keeper's [`LiveBlock`] says of block `number`: `text` from byte `at` on.
+    pub fn write_at(&mut self, number: u64, at: usize, text: &str) {
+        self.put(number, Some(at), text);
+    }
+
+    fn put(&mut self, number: u64, at: Option<usize>, text: &str) {
         if self.blocks.iter().all(|b| b.number != number) {
             // The rest of one whose beginning never came is no text to show.
-            if !whole || self.blocks.back().is_some_and(|last| last.number > number) {
+            if at != Some(0) || self.blocks.back().is_some_and(|last| last.number > number) {
                 return;
             }
             if self.blocks.len() == BLOCKS {
@@ -109,9 +118,11 @@ impl Live {
         let Some(block) = self.blocks.iter_mut().find(|b| b.number == number) else {
             return;
         };
-        if whole {
-            block.told = 0;
+        let at = at.unwrap_or(block.told);
+        if !block.text.is_char_boundary(at) {
+            return;
         }
+        block.told = at;
         // Told again, as after a send that failed, it takes nothing back meanwhile.
         if !block.text[block.told..].starts_with(text) {
             if block.told + text.len() > BLOCK_TEXT {

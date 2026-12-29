@@ -40,6 +40,8 @@ pub struct Features {
     pub admin: bool,
     /// It judges a send that comes again by its `ago_ms`.
     pub send_age: bool,
+    /// It tells a reply as it is written.
+    pub live_text: bool,
 }
 
 impl Features {
@@ -54,6 +56,7 @@ impl Features {
         self.web_push_key = features.web_push_key;
         self.admin = features.admin;
         self.send_age = features.send_age;
+        self.live_text = features.live_text;
     }
 }
 
@@ -85,19 +88,9 @@ pub struct State {
     /// Where what came after each gap begins, by its order: its next page goes before it.
     #[serde(default)]
     pub gap_ends: BTreeMap<String, (u64, String)>,
-    /// Chats whose gap may hold several, with messages between: only its pages say where it ends.
-    #[serde(default)]
-    pub unsure: BTreeSet<String>,
-    /// Chats some of whose messages came before their history was read, from which one on, by its
-    /// order, and whether the connection was lost since: these say nothing of what is missing.
-    #[serde(default)]
-    pub early: BTreeMap<String, (u64, bool)>,
     /// Chats with an `older` request on its way on this connection.
     #[serde(skip)]
     pub fetching: BTreeSet<String>,
-    /// Of those, the ones to ask again: the server read older messages meanwhile.
-    #[serde(skip)]
-    pub refetch: BTreeSet<String>,
     /// The oldest message the server brought of a chat, by its order, where the chat doesn't hold it: it
     /// draws nothing of it, or shows it as a live one: the next page goes on from there.
     #[serde(skip)]
@@ -130,6 +123,9 @@ pub struct State {
     /// Chats that had messages as they got their `log`: drawn from those until its rows are read.
     #[serde(default)]
     pub unswitched: BTreeSet<String>,
+    /// What agents write now, by topic: only while this device shows the chat, and never saved.
+    #[serde(skip)]
+    pub written: HashMap<String, Vec<super::written::Written>>,
 }
 
 /// The owner's pins (docs/app-protocol.md, `pinned`).

@@ -676,7 +676,7 @@ export interface Message {
 	transcript?: string;
 	/** The owner interrupted the agent's turn from the app after this message, the chat's newest then. */
 	interrupted?: boolean;
-	/** Read back from the agent's transcript: never unread, and a live copy wins. */
+	/** Read back from the agent's transcript: never unread. */
 	history?: boolean;
 	/**
 	 * A worker's note, such as an agent reloaded for new tools, or anything
@@ -693,15 +693,10 @@ export interface Message {
 	/** Web links in the text, in order and without repeats. */
 	links?: string[];
 	/**
-	 * Content keys: a history message sharing one with a live message is
-	 * the same message.
+	 * Content keys: what a message says and which files it brings, by which its row in the message
+	 * log is known.
 	 */
 	same?: string[];
-	/**
-	 * On a live message, the ID its transcript entry has as a history message, once the server
-	 * knows it: that entry's only live copy, whatever else shares its content keys.
-	 */
-	copy_of?: string;
 	/**
 	 * An agent's alert: clients play this sound when the message arrives
 	 * live, even with notifications muted.
@@ -1617,6 +1612,8 @@ export interface Features {
 	deflate_stream?: boolean;
 	/** The server judges a `send` that comes again by its `ago_ms`. */
 	send_age?: boolean;
+	/** The server takes the `live_text` frame. */
+	live_text?: boolean;
 }
 
 /** `voice_start`: opens a voice call; one at a time per owner. */

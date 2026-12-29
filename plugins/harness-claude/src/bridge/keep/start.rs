@@ -108,6 +108,18 @@ impl Launch {
         })
     }
 
+    /// Refuses, before anything is stopped for it, what [`Self::start`] would not run.
+    pub(super) fn check(&self) -> Result<()> {
+        let said = Command::new(&self.program)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .with_context(|| format!("Start {}", self.program))?;
+        let said = String::from_utf8_lossy(&said.stdout).into_owned();
+        let version = said.split_whitespace().next().unwrap_or_default();
+        new_enough(version).map_err(anyhow::Error::msg)
+    }
+
     /// Claude, on `pipes`, and what it writes to stderr: a file no folder names, so its words end
     /// with it.
     pub(super) fn start(&self, pipes: &Pipes) -> Result<(Child, File)> {
@@ -145,7 +157,10 @@ impl Launch {
 
 /// Whether the Claude that answered the first request with `response` can be kept, else why not.
 pub(super) fn fits(response: &Value) -> Result<(), String> {
-    let version = response["claude_code_version"].as_str().unwrap_or("?");
+    new_enough(response["claude_code_version"].as_str().unwrap_or("?"))
+}
+
+fn new_enough(version: &str) -> Result<(), String> {
     let mut parts = version.split('.').map_while(|part| part.parse().ok());
     let parts: [u32; 3] = std::array::from_fn(|_| parts.next().unwrap_or(0));
     if parts < OLDEST {

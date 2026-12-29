@@ -135,8 +135,11 @@ pub(super) fn restart_agent(
             let Some(id) = listed_id(&listed, &target) else {
                 return Ok(Restarted::Failed(format!("{name} is no longer running.")));
             };
-            let reply =
-                control.request(&vendetta_protocol::rpc::agents::RestartAgent { id, force })?;
+            let reply = control.request(&vendetta_protocol::rpc::agents::RestartAgent {
+                id,
+                force,
+                headless: None,
+            })?;
             Ok(restart_outcome(&reply, target, force))
         })();
         result.unwrap_or_else(|error| {
