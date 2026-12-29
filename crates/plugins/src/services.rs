@@ -101,6 +101,21 @@ fn publisher() -> &'static Mutex<Option<Publish>> {
     PUBLISH.get_or_init(Mutex::default)
 }
 
+/// Returns `(fill, session_key)` if `(service, method)` is currently served locally.
+pub fn local_method_flags(service: &str, method: &str) -> Option<(bool, Option<String>)> {
+    let registry = registry().lock().unwrap();
+    for (_, services) in registry.plugins.values() {
+        for s in services {
+            if s.name == service
+                && let Some(m) = s.methods.iter().find(|m| m.name == method)
+            {
+                return Some((m.fill, m.session_key.clone()));
+            }
+        }
+    }
+    None
+}
+
 /// Where the worker's own calls publish their events: its control server.
 pub fn install(publish: Publish) {
     *publisher().lock().unwrap() = Some(publish);

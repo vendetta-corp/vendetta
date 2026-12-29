@@ -212,7 +212,51 @@ impl Joined {
             let _ = vendetta_protocol_rt::write_private(path, &bytes);
         }
     }
+}
 
+/// Strips volatile UI fields (`badge`, `badge_chats`, `status`) so badge
+/// ticks do not rewrite `plugin-offers.json` on disk.
+fn stable_offers(plugins: &[PluginOffer]) -> Vec<PluginOffer> {
+    plugins
+        .iter()
+        .map(|offer| {
+            let mut copy = offer.clone();
+            for c in &mut copy.contributions {
+                c.badge = None;
+                c.badge_chats = None;
+                c.status = None;
+            }
+            copy
+        })
+        .collect()
+}
+
+/// Returns `(services_changed, changed_ui_plugins)` between a worker's previous
+/// and current `plugin_offers`.
+pub(super) fn diff_offers(before: &[PluginOffer], after: &[PluginOffer]) -> (bool, Vec<String>) {
+    let before_map: HashMap<&str, &PluginOffer> =
+        before.iter().map(|o| (o.plugin.as_str(), o)).collect();
+    let after_map: HashMap<&str, &PluginOffer> =
+        after.iter().map(|o| (o.plugin.as_str(), o)).collect();
+    let mut services_changed = false;
+    let mut ui_plugins = Vec::new();
+    let mut all_names: Vec<&str> = before_map.keys().chain(after_map.keys()).copied().collect();
+    all_names.sort_unstable();
+    all_names.dedup();
+    for name in all_names {
+        let old = before_map.get(name).copied();
+        let new = after_map.get(name).copied();
+        if old.map(|o| &o.services) != new.map(|o| &o.services) {
+            services_changed = true;
+        }
+        if old != new {
+            ui_plugins.push(name.to_owned());
+        }
+    }
+    (services_changed, ui_plugins)
+}
+
+impl Joined {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state
             .lock()
@@ -300,8 +344,11 @@ impl Joined {
             if list.method == "plugin_offers" && owners {
                 let answer = list.answer(kept.copy.last());
                 if let Ok(reply) = serde_json::from_value::<PluginOffersReply>(answer) {
-                    state.last_offers.insert(id.to_owned(), reply.plugins);
-                    self.save_offers(&state.last_offers);
+                    let stable = stable_offers(&reply.plugins);
+                    if state.last_offers.get(id) != Some(&stable) {
+                        state.last_offers.insert(id.to_owned(), stable);
+                        self.save_offers(&state.last_offers);
+                    }
                 }
             }
             if list.method == "agent_notes" {
@@ -347,10 +394,28 @@ impl Joined {
             .unwrap_or_default()
     }
 
+    /// Worker `id`'s current live `plugin_offers` (or last known if not yet told).
+    pub(super) fn live_offers(&self, id: &str) -> Vec<PluginOffer> {
+        let state = self.lock();
+        state
+            .workers
+            .get(id)
+            .and_then(|w| w.lists.get("plugin_offers"))
+            .and_then(|kept| {
+                let list = lists::list("plugin_offers")?;
+                serde_json::from_value::<PluginOffersReply>(list.answer(kept.copy.last()))
+                    .ok()
+                    .map(|reply| reply.plugins)
+            })
+            .or_else(|| state.last_offers.get(id).cloned())
+            .unwrap_or_default()
+    }
+
     /// Every enrolled owner worker's plugin offers, sorted in the one fleet
     /// routing order (coordinator host → Master → join order). Linked workers
-    /// use their live offers; offline workers keep their last-known offers;
-    /// workers older than `OFFERS_PROTOCOL` offer nothing.
+    /// use their live offers; offline workers keep their last-known offers
+    /// once any restart wait (`registry.comes`) is over; workers older than
+    /// `OFFERS_PROTOCOL` offer nothing.
     pub(super) fn plugin_offers(
         &self,
         coordinator: &Coordinator,
@@ -361,9 +426,12 @@ impl Joined {
         let mut workers: Vec<vendetta_base::link::offers::WorkerOffers> = records
             .into_iter()
             .filter(|record| !record.made())
-            .map(|record| {
+            .filter_map(|record| {
                 let link = coordinator.router.link(&record.id).ok();
                 let linked = link.as_ref().is_some_and(|l| !l.hangs());
+                if !linked && coordinator.registry.comes(&record.id) {
+                    return None;
+                }
                 let speaks = coordinator.registry.speaks(&record.id, OFFERS_PROTOCOL);
                 let plugins = if linked && !speaks {
                     Vec::new()
@@ -390,7 +458,7 @@ impl Joined {
                         .cloned()
                         .unwrap_or_default()
                 };
-                vendetta_base::link::offers::WorkerOffers {
+                Some(vendetta_base::link::offers::WorkerOffers {
                     id: record.id.clone(),
                     name: record.name.clone(),
                     linked: linked && speaks,
@@ -399,7 +467,7 @@ impl Joined {
                     master: master.as_deref() == Some(record.id.as_str()),
                     enrolled_ms: record.enrolled_ms,
                     plugins,
-                }
+                })
             })
             .collect();
         vendetta_base::link::offers::order(&mut workers);

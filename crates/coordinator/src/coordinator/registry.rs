@@ -389,7 +389,8 @@ impl Registry {
     }
 
     /// The workers linked as the last coordinator stopped that may be about to link.
-    fn awaited(&self) -> HashSet<String> {
+    /// The workers the coordinator still waits on after a restart.
+    pub(super) fn awaited(&self) -> HashSet<String> {
         let awaited = self.awaited.lock().unwrap();
         if Instant::now() < awaited.1 {
             awaited.0.clone()

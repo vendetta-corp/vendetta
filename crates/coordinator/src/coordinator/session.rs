@@ -401,16 +401,17 @@ impl At {
                 }
             }
             Own::List { list, told } => {
-                let before =
-                    (list == "plugin_offers").then(|| coordinator.joined.offered_plugins(id));
+                let before = (list == "plugin_offers").then(|| coordinator.joined.live_offers(id));
                 let news = (coordinator.joined).told((id, name), !contained, link, &list, told);
                 if news {
-                    coordinator.joined.tell_others(coordinator, id, &list);
-                    if let Some(mut plugins) = before {
-                        plugins.extend(coordinator.joined.offered_plugins(id));
-                        plugins.sort();
-                        plugins.dedup();
-                        for plugin in &plugins {
+                    if let Some(before) = before {
+                        let after = coordinator.joined.live_offers(id);
+                        let (services_changed, ui_plugins) =
+                            super::joined::diff_offers(&before, &after);
+                        if services_changed {
+                            coordinator.router.event(id, Event::Services);
+                        }
+                        for plugin in &ui_plugins {
                             coordinator.router.event(
                                 id,
                                 Event::Ui {
@@ -418,8 +419,9 @@ impl At {
                                 },
                             );
                         }
-                        super::app::offers_told(coordinator, &plugins);
+                        super::app::offers_told(coordinator, services_changed, &ui_plugins);
                     } else {
+                        coordinator.joined.tell_others(coordinator, id, &list);
                         super::app::list_told(coordinator, &list);
                     }
                 }

@@ -735,6 +735,7 @@ const KEPT: &[(&str, &[Event])] = &[
     ("list_projects", &[Event::Projects]),
     ("project_files", &[Event::ProjectFiles]),
     ("launch_options", &[Event::Workers]),
+    ("plugin_offers", &[Event::Services, Event::Workers]),
 ];
 /// How long a kept answer serves at most: past an event lost on the way.
 const KEPT_FOR: Duration = Duration::from_secs(10);
@@ -764,7 +765,8 @@ vendetta_instance::instance_local! {
 pub(crate) fn forget_kept(event: Option<&Event>) {
     let mut kept = KEPT_ANSWERS.lock().unwrap();
     for (method, events) in KEPT {
-        if event.is_none_or(|event| events.contains(event)) {
+        let matches_ui = *method == "plugin_offers" && matches!(event, Some(Event::Ui { .. }));
+        if event.is_none_or(|event| events.contains(event)) || matches_ui {
             *kept.generations.entry(method).or_default() += 1;
             kept.answers
                 .retain(|key, _| key.split('\0').next() != Some(*method));
@@ -2269,9 +2271,14 @@ pub(crate) fn sessions() -> &'static vendetta_base::link::offers::Sessions {
     SESSIONS.get_or_init(Default::default)
 }
 
+vendetta_instance::instance_local! {
+    static KEPT_OFFERS: Mutex<Option<(u64, std::time::Instant, Vec<vendetta_base::link::offers::WorkerOffers>)>> =
+        Mutex::new(None);
+}
+
 /// All owner computers' plugin offers, ordered by the one fleet routing rule
 /// (caller's own computer first, then coordinator host, Master, join order).
-/// `None` when not coordinated, contained, or unlinked.
+/// `None` when not coordinated, contained, unlinked, or speaking an older link protocol.
 pub(crate) fn plugin_offers() -> Option<Vec<vendetta_base::link::offers::WorkerOffers>> {
     use vendetta_base::link::offers::{self, WorkerOffers};
     use vendetta_projects::projects::registry;
@@ -2279,6 +2286,9 @@ pub(crate) fn plugin_offers() -> Option<Vec<vendetta_base::link::offers::WorkerO
         return None;
     }
     let link = link()?;
+    if link.protocol() < vendetta_protocol::rpc::coordinator::OFFERS_PROTOCOL {
+        return None;
+    }
     let mut workers = vec![WorkerOffers {
         id: String::new(),
         name: registry::me(),
@@ -2289,33 +2299,71 @@ pub(crate) fn plugin_offers() -> Option<Vec<vendetta_base::link::offers::WorkerO
         enrolled_ms: 0,
         plugins: crate::control::server::local_plugin_offers().plugins,
     }];
-    if let Ok(answer) = ask(
-        &link,
-        "fleet_list",
-        json!({"method": "plugin_offers", "params": {}}),
-        LISTING_TIME,
-    ) {
-        for entry in answer["workers"].as_array().into_iter().flatten() {
-            let Some(id) = entry["id"].as_str() else {
-                continue;
-            };
-            let plugins =
-                serde_json::from_value::<Vec<vendetta_protocol::rpc::plugins::PluginOffer>>(
-                    entry["result"]["plugins"].clone(),
-                )
-                .unwrap_or_default();
-            workers.push(WorkerOffers {
-                id: id.to_owned(),
-                name: entry["name"].as_str().unwrap_or_default().to_owned(),
-                linked: entry["linked"] == true,
-                caller: false,
-                coordinator_host: entry["coordinator_host"] == true,
-                master: entry["master"] == true,
-                enrolled_ms: entry["enrolled_ms"].as_i64().unwrap_or(0),
-                plugins,
-            });
-        }
+    if ALONE
+        .lock()
+        .unwrap()
+        .is_some_and(|since| since.elapsed() < ALONE_FOR)
+    {
+        return Some(workers);
     }
+    let generation = KEPT_ANSWERS
+        .lock()
+        .unwrap()
+        .generations
+        .get("plugin_offers")
+        .copied()
+        .unwrap_or_default();
+    let cached = KEPT_OFFERS
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(at, asked, _)| *at == generation && asked.elapsed() < KEPT_FOR)
+        .map(|(_, _, remote)| remote.clone());
+    let remote = match cached {
+        Some(remote) => remote,
+        None => {
+            let mut remote = Vec::new();
+            if let Ok(answer) = ask(
+                &link,
+                "fleet_list",
+                json!({"method": "plugin_offers", "params": {}}),
+                LISTING_TIME,
+            ) {
+                for entry in answer["workers"].as_array().into_iter().flatten() {
+                    let Some(id) = entry["id"].as_str() else {
+                        continue;
+                    };
+                    let plugins = serde_json::from_value::<
+                        Vec<vendetta_protocol::rpc::plugins::PluginOffer>,
+                    >(entry["result"]["plugins"].clone())
+                    .unwrap_or_default();
+                    remote.push(WorkerOffers {
+                        id: id.to_owned(),
+                        name: entry["name"].as_str().unwrap_or_default().to_owned(),
+                        linked: entry["linked"] == true,
+                        caller: false,
+                        coordinator_host: entry["coordinator_host"] == true,
+                        master: entry["master"] == true,
+                        enrolled_ms: entry["enrolled_ms"].as_i64().unwrap_or(0),
+                        plugins,
+                    });
+                }
+                let current_gen = KEPT_ANSWERS
+                    .lock()
+                    .unwrap()
+                    .generations
+                    .get("plugin_offers")
+                    .copied()
+                    .unwrap_or_default();
+                if current_gen == generation {
+                    *KEPT_OFFERS.lock().unwrap() =
+                        Some((generation, std::time::Instant::now(), remote.clone()));
+                }
+            }
+            remote
+        }
+    };
+    workers.extend(remote);
     offers::order(&mut workers);
     Some(workers)
 }

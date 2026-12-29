@@ -933,7 +933,7 @@ pub(super) fn heard(coordinator: &Coordinator, id: &str, event: &Event) {
             let workers = coordinator.joined.plugin_offers(coordinator);
             let ours = match offers::pick_ui_plugin(&workers, plugin) {
                 UiPick::Linked { worker_id, .. } => worker_id == id,
-                _ => true,
+                _ => false,
             };
             ours.then(|| event.clone())
         }
@@ -968,17 +968,19 @@ pub(super) fn list_told(coordinator: &Coordinator, method: &str) {
     }
 }
 
-/// A worker's `plugin_offers` list changed: refresh services and each affected plugin's UI.
-pub(super) fn offers_told(coordinator: &Coordinator, plugins: &[String]) {
-    coordinator.subscribers.publish(&Event::Services);
-    for plugin in plugins {
+/// A worker's `plugin_offers` list changed: refresh services only when services
+/// changed, and refresh UI only for the plugins whose offer changed.
+pub(super) fn offers_told(
+    coordinator: &Coordinator,
+    services_changed: bool,
+    ui_plugins: &[String],
+) {
+    if services_changed {
+        coordinator.subscribers.publish(&Event::Services);
+    }
+    for plugin in ui_plugins {
         coordinator.subscribers.publish(&Event::Ui {
             plugin: plugin.clone(),
-        });
-    }
-    if plugins.is_empty() {
-        coordinator.subscribers.publish(&Event::Ui {
-            plugin: vendetta_plugins::ui::WORKER.to_owned(),
         });
     }
 }

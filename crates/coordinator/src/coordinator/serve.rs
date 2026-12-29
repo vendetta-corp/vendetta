@@ -470,6 +470,7 @@ pub fn serve() -> Result<()> {
         socket_path.display()
     );
     let heartbeat = vendetta_protocol_rt::Heartbeat::new("Coordinator", Duration::from_secs(60));
+    let mut awaited = coordinator.registry.awaited();
     loop {
         heartbeat.beat();
         if let Some(signal) = stopping() {
@@ -485,6 +486,20 @@ pub fn serve() -> Result<()> {
         }
         coordinator.master.refresh();
         coordinator.settings.refresh();
+        if !awaited.is_empty() {
+            let now_awaited = coordinator.registry.awaited();
+            if now_awaited != awaited {
+                let done = awaited.difference(&now_awaited).any(|id| {
+                    coordinator.registry.is_owner_worker(id)
+                        && !coordinator.registry.linked(id)
+                        && !coordinator.joined.offered_plugins(id).is_empty()
+                });
+                awaited = now_awaited;
+                if done {
+                    super::app::links_changed(&coordinator);
+                }
+            }
+        }
         if coordinator.router.quieted() {
             coordinator
                 .subscribers

@@ -945,6 +945,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 telling.happened(event);
                 match event {
                     Event::Agents if telling.tells() => telling.changed(),
+                    Event::Ui { plugin } if crate::control::server::is_local_ui_plugin(plugin) => {}
                     event if passed_on(event) => link.event(event),
                     _ => {}
                 }

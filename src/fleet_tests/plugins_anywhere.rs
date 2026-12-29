@@ -966,3 +966,106 @@ fn chat_context_ui_call_routes_to_chats_computer_unwrapped() {
     let _ = handle_a.join();
     let _ = handle_b.join();
 }
+
+/// 20 page content updates on a plugin write `plugin-offers.json` zero times
+/// and publish no `Event::Services`.
+#[test]
+fn twenty_page_updates_write_no_offers_file_and_publish_no_services() {
+    use std::os::unix::fs::MetadataExt;
+    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, app_socket) = coordinator_with_app(scratch.path(), "master_worker = \"a\"");
+    let (board_toml, board_sock) = plugin_bridge(scratch.path(), "board");
+    let a = Worker::start("a", &format!("{board_toml}runs = \"once\"\n"));
+    a.join(&coordinator, "a");
+
+    let board = connect_plugin(&board_sock, "board");
+    board
+        .call(
+            "ui_set_contributions",
+            json!({"contributions": [{
+                "id": "board", "slot": "nav", "label": "Board", "icon": {"symbol": "grid"},
+                "on": {"page": "board"},
+            }]}),
+        )
+        .unwrap();
+    board
+        .call(
+            "ui_set_page",
+            json!({
+                "page": "board", "title": "Board", "root": "top",
+                "nodes": {"top": {"kind": "text", "text": "initial"}},
+            }),
+        )
+        .unwrap();
+
+    let app = connect_plugin(&app_socket, "app");
+    let offers_file = coordinator
+        .world
+        .instance
+        .run(vendetta_coordinator::coordinator::state_directory)
+        .join("plugin-offers.json");
+    wait(
+        || "plugin-offers.json written and board offered".into(),
+        || {
+            if !offers_file.exists() {
+                return None;
+            }
+            let list = app.call("ui_contributions", json!({})).ok()?;
+            list["contributions"]
+                .as_array()?
+                .iter()
+                .any(|c| c["plugin"] == "board")
+                .then_some(())
+        },
+    );
+    // Let any initial events settle, then subscribe to Services.
+    app.subscribe(&[Topic::Services, Topic::Ui]).unwrap();
+    while app
+        .next_event(Duration::from_millis(80))
+        .ok()
+        .flatten()
+        .is_some()
+    {}
+
+    let before_meta = std::fs::metadata(&offers_file).unwrap();
+    let before_ino = before_meta.ino();
+
+    for i in 1..=20 {
+        board
+            .call(
+                "ui_set_page",
+                json!({
+                    "page": "board", "title": "Board", "root": "top",
+                    "nodes": {"top": {"kind": "text", "text": format!("tick {i}")}},
+                }),
+            )
+            .unwrap();
+    }
+
+    // Confirm the 20th page update is readable through the coordinator's app.
+    let page = app
+        .call("ui_page", json!({"plugin": "board", "page": "board"}))
+        .unwrap();
+    assert_eq!(page["nodes"]["top"]["text"], "tick 20");
+
+    // Drain events over a brief window and assert zero `Event::Services`.
+    let mut services_events = 0usize;
+    let deadline = std::time::Instant::now() + Duration::from_millis(400);
+    while std::time::Instant::now() < deadline {
+        if let Ok(Some(Event::Services)) = app.next_event(Duration::from_millis(50)) {
+            services_events += 1;
+        }
+    }
+    assert_eq!(
+        services_events, 0,
+        "page content updates must not publish Event::Services"
+    );
+
+    let after_meta = std::fs::metadata(&offers_file).unwrap();
+    assert_eq!(
+        after_meta.ino(),
+        before_ino,
+        "page content updates must not rewrite plugin-offers.json"
+    );
+}

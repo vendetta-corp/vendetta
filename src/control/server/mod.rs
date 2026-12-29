@@ -5,7 +5,7 @@
 mod auth;
 mod connection;
 mod dispatch;
-pub(crate) use dispatch::local_plugin_offers;
+pub(crate) use dispatch::{is_local_ui_plugin, local_plugin_offers};
 mod hub;
 mod list_order;
 #[cfg(test)]

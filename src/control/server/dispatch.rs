@@ -619,9 +619,21 @@ pub(super) fn try_handle(
                 });
             }
             let plugin = as_proxy.map(str::to_owned).or_else(|| peer.plugin());
+            // Skip querying fleet offers when the method is served locally, is not
+            // `fill`, and has no active session pin.
+            let local_fast = vendetta_plugins::services::local_method_flags(service, method)
+                .is_some_and(|(fill, session_key)| {
+                    !fill
+                        && session_key.as_deref().is_none_or(|key| {
+                            args.args.get(key).and_then(Value::as_str).is_none_or(|id| {
+                                crate::worker::fleet::sessions().get(service, id).is_none()
+                            })
+                        })
+                });
             // Route across the fleet by the one rule when linked (not coordinator_link,
-            // own_alone, or contained).
-            if use_fleet(control)
+            // own_alone, whole_calls, or contained).
+            if !local_fast
+                && use_fleet(control)
                 && let Some(workers) = crate::worker::fleet::plugin_offers()
             {
                 use vendetta_base::link::offers::{self, ServicePick, SessionPick};
@@ -1306,20 +1318,50 @@ fn use_fleet(control: &Control) -> bool {
         && vendetta_base::link::linked()
 }
 
+/// Cached `runs` mode for custom (non-shipped) plugins, refreshed only when
+/// the config file's mtime or size changes.
+fn custom_plugin_runs(name: &str) -> vendetta_plugins::Runs {
+    type Stamp = Option<(std::time::SystemTime, u64)>;
+    vendetta_instance::instance_local! {
+        static CACHE: Mutex<(Stamp, std::collections::BTreeMap<String, vendetta_plugins::Runs>)> =
+            Mutex::new((None, std::collections::BTreeMap::new()));
+    }
+    let config_path = vendetta_base::config::running()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(vendetta_base::config::default_path);
+    let stamp = std::fs::metadata(&config_path)
+        .ok()
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+    let mut cache = CACHE.lock().unwrap();
+    if cache.0 != stamp || cache.0.is_none() {
+        let mut map = std::collections::BTreeMap::new();
+        if let Ok(config) = vendetta_base::config::load_current() {
+            for (plugin, table) in &config.plugins {
+                map.insert(plugin.clone(), table.manifest(plugin).runs);
+            }
+        }
+        *cache = (stamp, map);
+    }
+    cache.1.get(name).copied().unwrap_or_default()
+}
+
+fn plugin_runs(name: &str) -> vendetta_plugins::Runs {
+    if let Some(manifest) = vendetta_plugins::shipped_manifest(name) {
+        return manifest.runs;
+    }
+    custom_plugin_runs(name)
+}
+
+/// Whether `plugin`'s `Event::Ui` stays local and is never forwarded across the fleet.
+pub(crate) fn is_local_ui_plugin(plugin: &str) -> bool {
+    plugin == vendetta_plugins::ui::WORKER
+        || plugin.starts_with("coordinator-")
+        || plugin_runs(plugin) == vendetta_plugins::Runs::Local
+}
+
 /// What this worker's running non-local plugins offer to the fleet: services,
 /// contributions, and page names (never page content).
 pub(crate) fn local_plugin_offers() -> rpc_plugins::PluginOffersReply {
-    let config = vendetta_base::config::load_current().ok();
-    let plugins_cfg = config.as_ref().map(|c| &c.plugins);
-    let runs_of = |name: &str| {
-        if let Some(manifest) = vendetta_plugins::shipped_manifest(name) {
-            return manifest.runs;
-        }
-        plugins_cfg
-            .and_then(|plugins| plugins.get(name))
-            .map(|plugin| plugin.manifest(name).runs)
-            .unwrap_or_default()
-    };
     let label_of = |name: &str| {
         vendetta_plugins::shipped_manifest(name)
             .and_then(|manifest| manifest.label)
@@ -1331,7 +1373,7 @@ pub(crate) fn local_plugin_offers() -> rpc_plugins::PluginOffersReply {
         if service.plugin.starts_with("coordinator-") {
             continue;
         }
-        let runs = runs_of(&service.plugin);
+        let runs = plugin_runs(&service.plugin);
         if runs == vendetta_plugins::Runs::Local {
             continue;
         }
@@ -1346,11 +1388,11 @@ pub(crate) fn local_plugin_offers() -> rpc_plugins::PluginOffersReply {
                 });
         entry.services.push(service);
     }
-    for (plugin, (contributions, pages, on_demand)) in vendetta_plugins::ui::plugin_offers() {
+    for (plugin, offer) in vendetta_plugins::ui::plugin_offers() {
         if plugin == vendetta_plugins::ui::WORKER || plugin.starts_with("coordinator-") {
             continue;
         }
-        let runs = runs_of(&plugin);
+        let runs = plugin_runs(&plugin);
         if runs == vendetta_plugins::Runs::Local {
             continue;
         }
@@ -1362,9 +1404,9 @@ pub(crate) fn local_plugin_offers() -> rpc_plugins::PluginOffersReply {
                 runs: runs.as_str().to_owned(),
                 ..Default::default()
             });
-        entry.contributions = contributions;
-        entry.pages = pages;
-        entry.on_demand = on_demand;
+        entry.contributions = offer.contributions;
+        entry.pages = offer.pages;
+        entry.on_demand = offer.on_demand;
     }
     rpc_plugins::PluginOffersReply {
         plugins: by_plugin.into_values().collect(),
