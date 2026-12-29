@@ -2,8 +2,9 @@
 //! for them. Of the copy only names that are the conversation's own are taken, as the plugin says
 //! ([`crate::plugin::Plugin::session_place`]): no other may become a setting, or another's words.
 //!
-//! The transcript comes last, so that a conversation found here has all of it. One it had here
-//! before is replaced only by one that begins with it: what was written here since is never lost.
+//! A transcript it had here before is replaced only by one that begins with it, and else nothing is
+//! written at all: what was written here since is never lost. The transcript comes last, so that a
+//! conversation found here has all of it.
 
 use super::super::Kit;
 use crate::wire::SessionPlaced;
@@ -20,19 +21,24 @@ pub(crate) fn place_session(provider: &Kit, placed: &SessionPlaced) -> Result<Pa
     ensure!(!id.is_empty(), "invalid: it names no conversation");
     let root = provider.session_roots(std::env::home_dir().as_deref());
     let root = root.first().context("Its harness has no folder here")?;
-    let mut transcript = None;
+    let (mut transcript, mut beside) = (None, Vec::new());
     for (path, name) in files(&placed.own)? {
         let Some(to) = provider.session_place(root, &name, id) else {
             continue;
         };
-        if to.extension() == path.extension() && to.file_stem().is_some_and(|stem| *stem == **id) {
+        // One in the conversation's own folder is a file beside it, whatever its name.
+        let its_folder = name.parent().is_some_and(|folder| name_has(folder, id));
+        if !its_folder
+            && to.extension() == path.extension()
+            && to.file_stem().is_some_and(|stem| *stem == **id)
+        {
             ensure!(transcript.is_none(), "The copy has two transcripts");
             transcript = Some((path, to));
             continue;
         }
         // Another conversation here may have a file of this name, as a plan has a few words' one.
         if to.starts_with(root) || name_has(&name, id) || !to.exists() {
-            put(&path, &to)?;
+            beside.push((path, to));
         }
     }
     let (path, mut to) = transcript.context("The copy has no transcript")?;
@@ -43,14 +49,15 @@ pub(crate) fn place_session(provider: &Kit, placed: &SessionPlaced) -> Result<Pa
         );
         to = there;
     }
+    for (path, to) in beside {
+        put(&path, &to)?;
+    }
     if let Some(shared) = &placed.shared
         && let Some(folder) = provider.project_folder(&to, &placed.project)
         // What this computer's own conversations of the project remember stays theirs.
         && fs::read_dir(&folder).map_or(true, |mut there| there.next().is_none())
     {
-        for (path, name) in files(shared)? {
-            put(&path, &folder.join(name))?;
-        }
+        put_all(files(shared)?, &folder)?;
     }
     put(&path, &to)?;
     Ok(to)
@@ -85,6 +92,26 @@ fn files(folder: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
     }
     found.sort();
     Ok(found)
+}
+
+/// All `files` as the folder `to`, or none of them: some alone would pass for what is remembered here.
+fn put_all(files: Vec<(PathBuf, PathBuf)>, to: &Path) -> Result<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let name = to.file_name().context("It has a name")?.to_string_lossy();
+    let part = to.with_file_name(format!(".{name}.moving"));
+    match fs::remove_dir_all(&part) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    for (path, name) in files {
+        put(&path, &part.join(name))?;
+    }
+    // Over an empty one, as it is asked for only then.
+    fs::rename(&part, to)?;
+    File::open(to.parent().context("It lies in a folder")?)?.sync_all()?;
+    Ok(())
 }
 
 /// Whole or not at all, with the time it was written.

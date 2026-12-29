@@ -2010,6 +2010,7 @@ both! {
             "projects/-there/ID/tool-results/one.txt",
             "file-history/ID/0a@v1",
             "plans/its-plan.md",
+            "projects/-there/ID/subagents/ID.jsonl",
         ].map(name);
         for name in &its {
             write(&own.join(name), &said);
@@ -2039,8 +2040,12 @@ both! {
         let place = || harness().place_session(&placed);
         let transcript = config.join(&its[0]);
         let read = |name: &str| fs::read_to_string(config.join(name)).unwrap();
+        // One that was ended halfway left some of what is remembered: that is not all.
+        write(&config.join("projects/-here/.memory.moving/half.md"), "half");
         for _ in 0..2 {
             assert_eq!(place().unwrap(), transcript);
+            assert_eq!(read(&its[4]), said);
+            assert!(!config.join("projects/-here/memory/half.md").exists());
             for name in &its[..3] {
                 assert_eq!(read(name), said, "{name}");
             }
@@ -2055,8 +2060,14 @@ both! {
         write(&config.join("projects/-here/memory/MEMORY.md"), "remembered here");
         let longer = format!("{said}{{\"type\":\"system\"}}\n");
         fs::write(&transcript, &longer).unwrap();
+        for name in &its[1..3] {
+            write(&config.join(name), "newer here");
+        }
         let refused = place().unwrap_err().to_string();
         assert!(refused.contains("newer_here: "), "{refused}");
+        for name in &its[1..3] {
+            assert_eq!(read(name), "newer here", "{name}");
+        }
         assert_eq!(read(&its[0]), longer);
         // The way back: it went on there, from all of this.
         fs::write(own.join(&its[0]), format!("{longer}{{\"type\":\"system\"}}\n")).unwrap();

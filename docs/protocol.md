@@ -2910,9 +2910,11 @@ the worker it leaves moves no more. Who may move it is asked by the caller's own
 knows which worker asks.
 
 Before a move is noted the coordinator asks a linked worker how its chat stands right then (`chat_stands {agent}`, for the
-coordinator's link alone, answered `{runs, files: [{name, size, modified}]}`): one whose agent runs is refused `chat_runs`,
-and a file that is not in the copy as it is there counts as lacking, and is sent next. It also refuses, with
-`for_manager` one the owner keeps (`owner_only`), and one whose project can't be told (`project_unknown`): it is the one its
+coordinator's link alone, answered `{runs, kept, declared, master, files: [{name, size, modified}]}`): one whose agent runs is
+refused `chat_runs`, listed or not, and a file that is not in the copy as it is there counts as lacking, and is sent next. It
+also refuses the Master's, one a project's file starts (`declared`), with `for_manager` one the owner keeps (`owner_only`) or
+whose worker isn't linked and so can't say (`worker_unreachable`), and one whose project can't be told (`project_unknown`). A
+manager's word that gives a move up is asked about the same way. The project is the one its
 worker listed it in last, or the only one of the name in the copy of its log, else the caller names it as `project`. The folder
 a transcript names proves nothing. The new home must have a checkout of it, or be able to clone it.
 

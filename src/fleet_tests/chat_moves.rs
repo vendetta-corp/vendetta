@@ -220,7 +220,9 @@ impl Desk {
         let started = started.lines().next().unwrap();
         assert!(started.contains(b_folder(&self.b).as_str()), "{started}");
         assert!(started.ends_with("/work-at-a/one.jsonl"), "{started}");
-        assert_eq!(self.firsts().len(), 1);
+        let firsts = self.firsts();
+        let goes = |first: &&(inbox::State, u8)| first.0 != inbox::State::Cancelled;
+        assert_eq!(firsts.iter().filter(goes).count(), 1, "{firsts:?}");
         wait(
             || "what was fetched goes".into(),
             || {
@@ -401,4 +403,122 @@ fn only_its_owner_and_its_manager_move_a_chat() {
     );
     refused(&other, "owner_only: a manager moves only");
     desk.settled_at_b();
+}
+
+/// Given up and begun again while b was off, which had saved a first message by then: its agent is
+/// told once where it is.
+#[test]
+fn a_first_message_of_a_move_given_up_is_taken_back_by_the_next() {
+    let mut desk = desk();
+    broken(&desk, "said");
+    let next = desk.b.0.leave(&[]).unwrap();
+    desk.move_to("a");
+    desk.move_to("b");
+    desk.b.0.come_back(next).unwrap();
+    desk.settled_at_b();
+    assert_eq!(desk.firsts()[0].0, inbox::State::Cancelled);
+}
+
+/// What only the chat's own computer knows it says as it is asked, whatever its last list had.
+#[test]
+fn its_own_computer_says_whether_it_runs_and_who_may_move_it() {
+    let desk = desk();
+    let moves = |chat: &str, to: &str, term: i64, for_manager: bool| {
+        let asked = json!({"chat": chat, "to": to, "term": term, "for_manager": for_manager,
+            "knowing": "copy_unclear"});
+        ask(&desk.b, "home_move", asked).map_err(|error| format!("{error:#}"))
+    };
+    let refused = |moved: Result<Value, String>, why: &str| {
+        let error = moved.unwrap_err();
+        assert!(error.contains(why), "{error}");
+    };
+    let (a_id, _) = vendetta_protocol::worker_identity(&desk.chat).unwrap();
+
+    // One started a moment ago is in no list yet.
+    desk.a.owner("list_agents", json!({}));
+    let folder = desk.a.0.dir.join("fresh");
+    std::fs::create_dir_all(&folder).unwrap();
+    let _fresh = desk.a.0.start_agent(&folder, "fresh");
+    let fresh = vendetta_protocol::conversation_key("", "fixture", 0, "", "fresh");
+    let fresh = vendetta_protocol::worker_key(a_id, &fresh).unwrap();
+    refused(moves(&fresh, &desk.b_id, 1, false), "chat_runs: ");
+
+    // One that no list can show runs all the same.
+    let mut process = std::process::Command::new("sleep")
+        .arg("600")
+        .spawn()
+        .unwrap();
+    (desk.a.0).run(|| {
+        let mut entry = history::recorded(&key()).remove(0);
+        entry.pid = process.id();
+        entry.boot = vendetta_ui_common::process::boot_id().into();
+        entry.process_start = vendetta_protocol_rt::process::process_start(entry.pid);
+        history::save_before_idle_stop(&entry).unwrap();
+        assert_eq!(history::running(&key()).len(), 1);
+    });
+    refused(moves(&desk.chat, &desk.b_id, 1, false), "chat_runs: ");
+    process.kill().unwrap();
+    process.wait().unwrap();
+
+    let keep = |kept: bool| {
+        desk.a
+            .owner("keep_agents", json!({"agents": [key()], "kept": kept}))
+    };
+    keep(true);
+    refused(moves(&desk.chat, &desk.b_id, 1, true), "owner_only: ");
+    desk.b.0.run(|| BREAKS.lock().unwrap().0 = Some("fetched"));
+    moves(&desk.chat, &desk.b_id, 1, false).unwrap();
+    // Nor does a manager end what the owner began.
+    refused(moves(&desk.chat, a_id, 2, true), "owner_only: ");
+    keep(false);
+    let given_up = moves(&desk.chat, a_id, 2, true).unwrap();
+    assert_eq!(given_up["state"], "settled", "{given_up}");
+}
+
+/// The Master stays, and so does what a project's file starts; a manager moves nothing of a computer
+/// that can't say whether the owner keeps it.
+#[test]
+fn a_chat_that_stays_where_it_is_is_told_by_its_computer() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let to = Worker::start("to", "");
+    let to_id = to.join(&coordinator, "to");
+    let from = StandIn::join(&coordinator, "from");
+    let chat = vendetta_protocol::worker_key(&from.id, &key()).unwrap();
+    let moves = |for_manager: bool| {
+        let asked = json!({"chat": chat, "to": to_id, "term": 1, "for_manager": for_manager});
+        format!("{:#}", ask(&to, "home_move", asked).unwrap_err())
+    };
+    let says = |what: &'static str| -> Answer {
+        Arc::new(move |method, _| {
+            let mut stood = json!({"runs": false, "files": [], "kept": false, "declared": false,
+                "master": false});
+            stood[what] = true.into();
+            match method {
+                "chat_stands" => Ok(stood),
+                _ => Ok(json!({})),
+            }
+        })
+    };
+    for (what, for_manager, why) in [
+        ("master", false, "The Master is never moved"),
+        ("declared", false, "declared: "),
+        ("kept", true, "owner_only: "),
+        ("kept", false, "no copy of that computer"),
+    ] {
+        let link = from.link(&coordinator, says(what));
+        wait(
+            || format!("{what}: {}", moves(for_manager)),
+            || moves(for_manager).contains(why).then_some(()),
+        );
+        link.close();
+    }
+    wait(
+        || format!("it is off: {}", moves(true)),
+        || {
+            let error = moves(true);
+            (error.contains("worker_unreachable: ") && error.contains("the owner can move it"))
+                .then_some(())
+        },
+    );
 }
