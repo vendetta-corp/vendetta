@@ -721,6 +721,76 @@ export class AgentsSlice {
     this.sayAgent("take_back_deletion", outcome, { name: displayName(this.state, topic), on: refused });
     this.changed();
   }
+
+  /** Moves a chat to another linked computer, or checks how a move stands when `to` is omitted. */
+  async moveAgent(
+    this: AppStore,
+    topic: string,
+    opts: { to?: string; knowing?: "copy_lacks" | "copy_unclear"; project?: string; from?: string } = {},
+  ): Promise<RequestOutcome> {
+    const args: Record<string, unknown> = { topic };
+    if (opts.to) args.to = opts.to;
+    if (opts.knowing) args.knowing = opts.knowing;
+    if (opts.project) args.project = opts.project;
+    const outcome = await this.call("agents", "move", args, 35);
+    const clear = this.movePollers.get(topic);
+    if (clear) {
+      clearTimeout(clear);
+      this.movePollers.delete(topic);
+    }
+    const schedule = () => {
+      this.movePollers.set(
+        topic,
+        setTimeout(() => {
+          this.movePollers.delete(topic);
+          if (this.movingChats.has(topic)) void this.moveAgent(topic);
+        }, 2_000),
+      );
+    };
+    if (outcome.kind === "done") {
+      const value = obj(outcome.value);
+      const state = str(value.state);
+      const computer = str(value.computer) ?? opts.to ?? "";
+      const trouble = str(value.trouble);
+      const prev = this.movingChats.get(topic);
+      if (state === "moving") {
+        const next = new Map(this.movingChats);
+        next.set(topic, { to: computer, from: opts.from ?? prev?.from, trouble });
+        this.movingChats = next;
+        schedule();
+      } else if (this.movingChats.has(topic)) {
+        const next = new Map(this.movingChats);
+        next.delete(topic);
+        this.movingChats = next;
+      }
+      this.changed();
+    } else if (!opts.to && this.movingChats.has(topic)) {
+      // A momentary disconnect during status polling must not freeze the banner.
+      schedule();
+    }
+    return outcome;
+  }
+
+  /** Gives up a move under way by moving the chat back to the computer it left. */
+  async giveUpMove(this: AppStore, topic: string): Promise<void> {
+    const cur = this.movingChats.get(topic);
+    if (!cur?.from || cur.busy) return;
+    const next = new Map(this.movingChats);
+    next.set(topic, { ...cur, busy: true });
+    this.movingChats = next;
+    this.changed();
+    const outcome = await this.moveAgent(topic, { to: cur.from });
+    if (outcome.kind !== "done") {
+      const latest = this.movingChats.get(topic);
+      if (latest) {
+        const updated = new Map(this.movingChats);
+        updated.set(topic, { ...latest, busy: false });
+        this.movingChats = updated;
+      }
+      this.showToast(outcome.message, true);
+      this.changed();
+    }
+  }
 }
 
 /**

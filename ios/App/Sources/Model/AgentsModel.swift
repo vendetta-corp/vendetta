@@ -1013,6 +1013,66 @@ extension AppModel {
         say("take_back_deletion", outcome, subject: .about(state.displayName(topic), on: refused))
     }
 
+    /// Moves a chat to another linked computer, or checks how a move stands when `to` is nil.
+    /// Returns `(ok, refusalReason, message)`.
+    func moveAgent(
+        topic: String, to: String? = nil, from: String? = nil, knowing: String? = nil, project: String? = nil
+    ) async -> (Bool, String?, String) {
+        var args: [String: JSON] = ["topic": .string(topic)]
+        if let to { args["to"] = .string(to) }
+        if let knowing { args["knowing"] = .string(knowing) }
+        if let project { args["project"] = .string(project) }
+        let id = UUID().uuidString
+        let outcome = await request(["type": "agents", "action": "move", "args": .object(args)], id: id, timeout: 35)
+        let refusal = refusals.removeValue(forKey: id)?.rawValue
+        let schedulePoll = {
+            self.movePolls.removeValue(forKey: topic)?.cancel()
+            self.movePolls[topic] = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: ChatMove.movePollNs)
+                guard !Task.isCancelled, let self, self.movingChats[topic] != nil else { return }
+                _ = await self.moveAgent(topic: topic)
+            }
+        }
+        switch outcome {
+        case .done(let value):
+            let state = value["state"].string
+            let computer = value["computer"].string ?? to ?? ""
+            let trouble = value["trouble"].string
+            let prevFrom = movingChats[topic]?.from
+            movePolls.removeValue(forKey: topic)?.cancel()
+            if state == "moving" {
+                movingChats[topic] = MovingChat(to: computer, from: from ?? prevFrom, trouble: trouble)
+                schedulePoll()
+            } else {
+                movingChats.removeValue(forKey: topic)
+            }
+            return (true, nil, "")
+        case .failed(let message), .uncertain(let message):
+            if to == nil, movingChats[topic] != nil {
+                schedulePoll()
+            }
+            return (false, refusal, message)
+        }
+    }
+
+    /// Gives up a move under way by moving the chat back to the computer it left.
+    func giveUpMove(topic: String) async {
+        guard var current = movingChats[topic], let from = current.from, !current.busy else { return }
+        current.busy = true
+        movingChats[topic] = current
+        let (ok, _, message) = await moveAgent(topic: topic, to: from)
+        if !ok {
+            if var latest = movingChats[topic] {
+                latest.busy = false
+                movingChats[topic] = latest
+            }
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        } else {
+            Haptics.success()
+        }
+    }
+
     func resumed(_ entry: HistoryEntry) {
         resumingConversations.remove(entry.conversationKey)
         if let topic = entry.topic { resumingTopics.remove(topic) }

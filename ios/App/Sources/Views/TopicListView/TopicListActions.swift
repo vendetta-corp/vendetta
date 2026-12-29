@@ -34,6 +34,7 @@ extension ChatAction {
         case .terminal: "apple.terminal"
         case .voiceMode: "waveform"
         case .rename: "pencil"
+        case .move: "arrow.left.arrow.right"
         case .picture: "face.smiling"
         case .removeFromManager: "person.badge.minus"
         case .managers: "person.2.badge.gearshape"

@@ -334,6 +334,33 @@ pub(super) fn take_back_deletion(shared: &Shared, conversation: &str) -> Result<
     Ok(json!({"conversation_key": conversation}))
 }
 
+/// Arguments for the worker's `move_agent` from `agents move`.
+pub(super) fn move_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let conversation = chat_or_key(shared, args, "move")?;
+    let mut asked = json!({"agent": conversation});
+    for field in ["to", "knowing", "project"] {
+        if let Some(value) = args[field].as_str() {
+            asked[field] = json!(value);
+        }
+    }
+    Ok(asked)
+}
+
+/// Moves a chat to another of the owner's computers, or checks how a move stands.
+pub(super) fn move_agent(shared: &Shared, asked: Value) -> Result<Value> {
+    if let Some(conversation) = asked["agent"].as_str() {
+        ensure!(
+            !shared_by_another(conversation),
+            "sharer_only: Only the person who shares this project can move its agents."
+        );
+    }
+    vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?.call_timeout(
+        "move_agent",
+        asked,
+        run_time(),
+    )
+}
+
 /// A new agent's first message, checked: its caption, its photos (also in
 /// the worker's arguments), documents, or a voice note to transcribe.
 pub(super) struct FirstMessage {

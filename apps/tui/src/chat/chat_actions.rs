@@ -27,6 +27,10 @@ pub(crate) enum Act {
     Find,
     Terminal,
     Rename,
+    Move,
+    GiveUpMove {
+        from: String,
+    },
     Picture,
     Managers,
     Usage,
@@ -80,6 +84,10 @@ pub(crate) struct About {
     pub pinned: bool,
     /// Its actions on their way to the server.
     pub pending: Vec<String>,
+    /// Its harness supports moving and another linked computer exists.
+    pub can_move: bool,
+    /// When the chat is currently moving, the computer it left (for "Stay on NAME").
+    pub moving_from: Option<String>,
 }
 
 /// The chat's entries, in the apps' order; `title_of` names another chat.
@@ -96,6 +104,7 @@ pub(crate) fn entries(
         host_away: about.unreachable,
         pinned: about.pinned,
         pending: about.pending,
+        can_move: about.can_move,
         ..chat_menu::Context::default()
     };
     let mut out = vec![Entry {
@@ -127,6 +136,7 @@ pub(crate) fn entries(
             "terminal" => Act::Terminal,
             "usage" => Act::Usage,
             "rename" => Act::Rename,
+            "move" => Act::Move,
             "picture" => Act::Picture,
             "managers" => Act::Managers,
             "teamChoices" => Act::TeamChoices,
@@ -159,6 +169,13 @@ pub(crate) fn entries(
             label: "Dismiss \"Not deleted\"".into(),
             act: Act::TakeBack { refused },
             enabled: !(context.pending.iter()).any(|pending| pending == "takeBack"),
+        });
+    }
+    if let Some(from) = about.moving_from {
+        out.push(Entry {
+            label: format!("Stay on {from}"),
+            act: Act::GiveUpMove { from },
+            enabled: true,
         });
     }
     // The plugins' items, for a live agent, an ended one, or both.
@@ -223,11 +240,28 @@ impl ChatView {
     }
 
     fn menu_of(&mut self, topic: Topic, unopened: bool) {
+        let can_move = !self.model.moving.contains_key(&topic.id)
+            && topic.provider.as_deref().is_some_and(|p| {
+                crate::harnesses::has(p, vendetta_protocol::Capability::TranscriptCwd)
+            })
+            && !vendetta_kit::chat_move::targets(
+                &self.model.workers,
+                topic.worker.as_ref().map(|w| w.id.as_str()),
+                self.model.self_worker.as_deref(),
+            )
+            .is_empty();
+        let moving_from = self
+            .model
+            .moving
+            .get(&topic.id)
+            .and_then(|m| m.from.clone());
         let about = About {
             unread: !self.model.markable(&topic.id).is_empty(),
             unreachable: self.model.unreachable(&topic).is_some(),
             pinned: self.model.pinned(&topic.id),
             pending: self.model.pending_actions(&topic.id),
+            can_move,
+            moving_from,
         };
         let mut entries = entries(&topic, about, &self.model.contributions, &|id| {
             self.model.topic(id).map(|t| t.title.clone())
@@ -498,6 +532,16 @@ impl ChatView {
             Act::Rename => {
                 self.focus = Focus::Chat;
                 return self.rename();
+            }
+            Act::Move => {
+                self.dialog = Some(Dialog::Move(super::chat_move::MoveDialog::new(
+                    &chat,
+                    &self.model,
+                )));
+            }
+            Act::GiveUpMove { from } => {
+                self.model
+                    .move_agent(topic, Some(from), None, None, None, false, super::now_ms());
             }
             Act::Stop => {
                 self.dialog = Some(Dialog::Stop {

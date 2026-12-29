@@ -1672,3 +1672,169 @@ fn a_tool_call_is_read_on_its_own_connection() {
     };
     assert_ne!(on("read_agent_tool"), on("mute_agents"), "{seen:?}");
 }
+
+/// `agents move` forwards to `move_agent`, checks status without `to`, and
+/// turns every worker refusal into its wire `reason` and sentence.
+#[test]
+fn move_agent_forwards_moves_and_every_refusal() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, params| {
+        if method != "move_agent" {
+            return None;
+        }
+        match params["to"].as_str() {
+            Some("runs") => Some(Err(
+                "chat_runs: Its agent runs on desk: close it there first".into(),
+            )),
+            Some("lacks") => Some(Err("copy_lacks: The copy of this chat lacks 1 file".into())),
+            Some("unclear") => Some(Err(
+                "copy_unclear: Whether the copy of this chat is whole can't be told".into(),
+            )),
+            Some("project") => Some(Err(
+                "project_unknown: Which project this chat is of can't be told: name it".into(),
+            )),
+            Some("moved") => Some(Err(
+                "chat_moved: The chat is not moving to this computer".into()
+            )),
+            Some("declared") => Some(Err(
+                "declared: its project's vendetta.toml says where it runs".into(),
+            )),
+            Some("owner") => Some(Err(
+                "owner_only: The owner keeps this chat, so only they move it".into(),
+            )),
+            Some("away") => Some(Err("worker_unreachable: no computer is named away".into())),
+            Some("unsup") => Some(Err(
+                "unsupported: a foo chat can't go on on another computer yet".into(),
+            )),
+            Some("mini") => Some(Ok(json!({
+                "agent": params["agent"], "computer": "mini", "state": "moving"
+            }))),
+            Some("desk") => Some(Ok(json!({
+                "agent": params["agent"], "computer": "desk", "state": "settled"
+            }))),
+            None => Some(Ok(json!({
+                "agent": params["agent"], "computer": "mini", "state": "moving", "trouble": "mini is away"
+            }))),
+            _ => None,
+        }
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let thread = app
+        .create("✓ claude / Worker", None)
+        .unwrap()
+        .thread
+        .unwrap();
+    let shared_thread = app
+        .create("✓ claude / Shared", None)
+        .unwrap()
+        .thread
+        .unwrap();
+    let shared_key = vendetta_protocol::peer_key("ana", "claude:s2").unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[
+            {"conversation_key":"worker:w1:claude:s1","destination":{"channel":"app","thread":thread}},
+            {"conversation_key":shared_key,"destination":{"channel":"app","thread":shared_thread}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+
+    // Every worker refusal reaches the client with its reason code and sentence.
+    for (to, reason, sentence) in [
+        (
+            "runs",
+            "chat_runs",
+            "Its agent runs on desk: close it there first",
+        ),
+        ("lacks", "copy_lacks", "The copy of this chat lacks 1 file"),
+        (
+            "unclear",
+            "copy_unclear",
+            "Whether the copy of this chat is whole can't be told",
+        ),
+        (
+            "project",
+            "project_unknown",
+            "Which project this chat is of can't be told: name it",
+        ),
+        (
+            "moved",
+            "chat_moved",
+            "The chat is not moving to this computer",
+        ),
+        (
+            "declared",
+            "declared",
+            "its project's vendetta.toml says where it runs",
+        ),
+        (
+            "owner",
+            "owner_only",
+            "The owner keeps this chat, so only they move it",
+        ),
+        ("away", "worker_unreachable", "no computer is named away"),
+        (
+            "unsup",
+            "unsupported",
+            "a foo chat can't go on on another computer yet",
+        ),
+    ] {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":format!("ref-{to}"),"action":"move","args":{"topic":thread,"to":to}}),
+        );
+        let reply = next_of(&mut socket, "agents_result");
+        assert_eq!(reply["ok"], false, "{to}: {reply}");
+        assert_eq!(reply["reason"], reason, "{to}: {reply}");
+        assert_eq!(reply["message"], sentence, "{to}: {reply}");
+    }
+
+    // Another person's chat is refused before reaching the worker.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"shared","action":"move","args":{"topic":shared_thread,"to":"mini"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["reason"], "sharer_only", "{reply}");
+
+    // Moving with knowing and project forwards them, then polling without `to` reads trouble, then moving back settles.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"go","action":"move","args":{"topic":thread,"to":"mini","knowing":"copy_lacks","project":"p1"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["value"]["computer"], "mini");
+    assert_eq!(reply["value"]["state"], "moving");
+
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"poll","action":"move","args":{"topic":thread}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["value"]["trouble"], "mini is away");
+
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"stay","action":"move","args":{"topic":thread,"to":"desk"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["value"]["state"], "settled");
+
+    let recorded = calls.lock().unwrap();
+    let go = recorded
+        .iter()
+        .find(|(m, p)| m == "move_agent" && p["to"] == "mini")
+        .unwrap();
+    assert_eq!(
+        go.1,
+        json!({"agent":"worker:w1:claude:s1","to":"mini","knowing":"copy_lacks","project":"p1"})
+    );
+}

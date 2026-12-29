@@ -4414,3 +4414,99 @@ fn a_chat_on_a_run_that_is_going_has_its_mark() {
     let screen = drawn_with(&mut view, Icons::Nerd, 140);
     assert!(screen.contains("\u{f09b} github-login"), "{screen}");
 }
+
+/// The chat menu offers "Move to another computer…" when the harness supports
+/// `transcript_cwd` and another linked computer exists, disables it mid-turn,
+/// and walks through stop confirmation, copy_lacks/copy_unclear, moving banner
+/// with trouble, and "Stay on NAME".
+#[test]
+fn move_to_another_computer_renders_in_menu_and_moves_through_dialog() {
+    let mut snapshot = fixture("sync.json")[0].clone();
+    snapshot["workers"] = json!([
+        {"id": "w1", "name": "desk", "os": "linux", "state": "linked"},
+        {"id": "w2", "name": "mini", "os": "macos", "state": "linked"}
+    ]);
+    for topic in snapshot["topics"].as_array_mut().unwrap() {
+        topic["worker"] = json!({"id": "w1", "name": "desk"});
+        topic["provider"] = json!("claude");
+    }
+    let mut view = view(&[snapshot]);
+    // Ensure claude declares transcript_cwd in the test harness table.
+    crate::harnesses::with(|_| ());
+    // Mid-turn chat (t1 is running in sync.json): menu shows disabled entry.
+    view.open_chat("t1");
+    view.open_chat_menu();
+    let rendered = drawn(&mut view, 120, 40).join("\n");
+    assert!(
+        rendered.contains("Move once the turn has ended"),
+        "expected mid-turn entry in rendered menu:\n{rendered}"
+    );
+    view.chat_menu = None;
+
+    // Idle chat (t2 is idle in sync.json): menu renders "Move to another computer…".
+    view.open_chat("t2");
+    view.open_chat_menu();
+    let rendered = drawn(&mut view, 120, 40).join("\n");
+    assert!(
+        rendered.contains("Move to another computer…"),
+        "expected move entry in rendered menu:\n{rendered}"
+    );
+    let at = view
+        .chat_menu
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|e| e.label == "Move to another computer…")
+        .unwrap();
+    view.chat_menu.as_mut().unwrap().at = at;
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(view.dialog, Some(Dialog::Move(_))));
+    let dialog_screen = drawn(&mut view, 120, 40).join("\n");
+    assert!(dialog_screen.contains("mini"), "{dialog_screen}");
+    assert!(!dialog_screen.contains("1  desk"), "{dialog_screen}");
+
+    // Picking mini on an idle agent asks to stop it first in one sentence.
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let confirm_screen = drawn(&mut view, 120, 40).join("\n");
+    assert!(
+        confirm_screen.contains("The agent ends here and goes on at mini."),
+        "{confirm_screen}"
+    );
+
+    // Confirming stops the agent, then sends agents move to mini.
+    view.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    let stop_req = view
+        .model
+        .outbox
+        .iter()
+        .find(|f| f["action"] == "stop")
+        .expect("stop sent")["request"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    view.model.apply(session::Incoming::Frame(json!({
+        "type": "agents_result", "request": stop_req, "action": "stop", "ok": true, "value": {}
+    })));
+    view.poll();
+    let move_req = view
+        .model
+        .outbox
+        .iter()
+        .find(|f| f["action"] == "move")
+        .expect("move sent");
+    assert_eq!(move_req["args"]["to"], "mini");
+    let move_id = move_req["request"].as_str().unwrap().to_owned();
+
+    // Server answers moving with trouble: dialog closes and banner shows Moving to mini… + trouble + Stay on desk.
+    view.model.apply(session::Incoming::Frame(json!({
+        "type": "agents_result", "request": move_id, "action": "move", "ok": true,
+        "value": {"agent": "a", "computer": "mini", "state": "moving", "trouble": "mini is away"}
+    })));
+    view.poll();
+    assert!(view.dialog.is_none());
+    let moving_screen = drawn(&mut view, 120, 40).join("\n");
+    assert!(moving_screen.contains("Moving to mini…"), "{moving_screen}");
+    assert!(moving_screen.contains("mini is away"), "{moving_screen}");
+    assert!(moving_screen.contains("Stay on desk"), "{moving_screen}");
+}

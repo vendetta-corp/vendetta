@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -2126,6 +2126,14 @@ removes a conversation the same way, with the same `topic_deleted` event.
 `take_back_deletion {topic}` or `{conversation_key}` takes back a deletion that waits for a computer,
 or puts away one that was refused; the chat's `topic` event comes without its `deletion`. It is
 refused once that computer was asked to delete the chat, and when no deletion of it waits any more.
+
+`move {topic, to?, knowing?, project?}` (the worker's `move_agent`) moves the conversation behind
+a chat to the owner's linked computer named `to`, or without `to` asks how a move stands;
+`knowing` (`"copy_lacks"` or `"copy_unclear"`) moves anyway after a copy refusal, and `project`
+names the project ID after a `project_unknown` refusal. Replies `{agent, computer, state?, trouble?}`,
+where `state` is `"moving"` or `"settled"` (absent for one that never moved). Refusals carry their
+`reason` (`chat_runs`, `copy_lacks`, `copy_unclear`, `project_unknown`, `chat_moved`, `declared`,
+`owner_only`, `worker_unreachable`, `unsupported`, `sharer_only`) with the server's sentence as `message`.
 
 `project_colors` (the core's `project_colors`) replies `{colors: [{project,person?,color}]}`,
 every project colour kept, each live project's among them (a live project gets one the first

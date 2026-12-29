@@ -91,6 +91,16 @@ pub(crate) enum Pending {
     Info(String),
     /// A running agent's new model or effort: the chat, its provider.
     Choice(String, String),
+    /// Stopping an idle agent before moving its chat.
+    MoveStop(String),
+    /// Moving a chat to another computer, or polling how a move stands.
+    Move {
+        topic: String,
+        to: Option<String>,
+        from: Option<String>,
+    },
+    /// Listing the owner's projects after a `project_unknown` move refusal.
+    MoveProjects,
 }
 
 /// Usage & context for one chat.
@@ -147,6 +157,14 @@ pub(crate) struct Model {
     pub endpoints: Option<Endpoints>,
     /// The fleet's workers with their OS and icon, as the last frame named them.
     pub workers: Vec<vendetta_app_wire::WorkerAddress>,
+    /// This server's own worker ID (`self_worker` from snapshot/welcome).
+    pub self_worker: Option<String>,
+    /// Chats currently moving to another computer.
+    pub moving: HashMap<String, super::chat_move::MovingChat>,
+    /// Chats whose move status was already checked on open.
+    move_checked: HashSet<String>,
+    /// Replies queued for an open `MoveDialog`.
+    pub move_replies: Vec<super::chat_move::MoveReply>,
     /// The chat shown, by topic.
     pub open: Option<String>,
     pub chats: HashMap<String, ChatUi>,
@@ -233,6 +251,10 @@ impl Model {
             link: Link::Connecting,
             endpoints: None,
             workers: Vec::new(),
+            self_worker: None,
+            moving: HashMap::new(),
+            move_checked: HashSet::new(),
+            move_replies: Vec::new(),
             open: None,
             chats: HashMap::new(),
             log: log::Log::default(),
@@ -307,8 +329,19 @@ impl Model {
             .then(|| endpoints.unreachable_note(&worker.name))
     }
 
-    /// The note in the composer's place: its deletion that waits, else why it is out of reach.
+    /// The note in the composer's place: its move under way, its deletion that waits, else why it is out of reach.
     pub(crate) fn read_only(&self, topic: &Topic) -> Option<String> {
+        if let Some(moving) = self.moving.get(&topic.id) {
+            let b = vendetta_kit::chat_move::banner(
+                &moving.to,
+                moving.from.as_deref(),
+                moving.trouble.as_deref(),
+            );
+            return Some(match b.trouble {
+                Some(trouble) => format!("{} {trouble}", b.title),
+                None => b.title,
+            });
+        }
         let deletion = topic.deletion_note().filter(|note| note.instead);
         deletion
             .map(|note| note.text)
@@ -418,7 +451,10 @@ impl Model {
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in dropped {
-                self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
+                self.settle(
+                    &id,
+                    Err((vendetta_kit::requests::DROPPED.into(), true, None)),
+                );
             }
             for (_, ToolAsk { topic, key, .. }) in self.tool_detail_requests.drain() {
                 if let Some(ui) = self.chats.get_mut(&topic)
@@ -466,7 +502,10 @@ impl Model {
         self.link_changed(Link::Connecting);
         let asked: Vec<String> = self.requests.keys().cloned().collect();
         for id in asked {
-            self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
+            self.settle(
+                &id,
+                Err((vendetta_kit::requests::DROPPED.into(), true, None)),
+            );
         }
         self.outbox.clear();
     }
@@ -531,6 +570,9 @@ impl Model {
         }
         // Not every event reaches the engine's effects: upload statuses come as they are.
         for event in &events {
+            if matches!(event["type"].as_str(), Some("snapshot" | "welcome")) {
+                self.self_worker = event["self_worker"].as_str().map(str::to_owned);
+            }
             if matches!(
                 event["type"].as_str(),
                 Some("snapshot" | "welcome" | "workers")
@@ -677,8 +719,8 @@ impl Model {
             message,
             uncertain,
             busy,
+            reason,
             value,
-            ..
         } = result;
         let message = message.unwrap_or_else(|| "Vendetta refused it".to_owned());
         if let Some(changed) =
@@ -700,11 +742,11 @@ impl Model {
             return Changed::default();
         };
         let outcome = if !ok {
-            Err((message, uncertain))
+            Err((message, uncertain, reason))
         } else if matches!(pending.kind, Pending::Queue(_)) {
             // A queue change answers whole.
             if value["ok"] == false {
-                Err((failure(&value), false))
+                Err((failure(&value), false, None))
             } else {
                 Ok(Value::Null)
             }
@@ -747,7 +789,7 @@ impl Model {
                     return Changed::default();
                 };
                 let outcome = if frame["ok"] == false {
-                    Err((failure(frame), false))
+                    Err((failure(frame), false, None))
                 } else {
                     Ok(frame.clone())
                 };
@@ -760,7 +802,11 @@ impl Model {
 
     /// A request's answer: its value, or why not and whether it may have
     /// happened anyway.
-    fn settle(&mut self, id: &str, outcome: Result<Value, (String, bool)>) -> Changed {
+    fn settle(
+        &mut self,
+        id: &str,
+        outcome: Result<Value, (String, bool, Option<String>)>,
+    ) -> Changed {
         let Some(request) = self.requests.remove(id) else {
             return Changed::default();
         };
@@ -774,7 +820,7 @@ impl Model {
         if let Pending::Agent(topic, action, subject) = &request.kind {
             let outcome = match &outcome {
                 Ok(value) => Ok(value),
-                Err((message, uncertain)) => Err((message.as_str(), *uncertain)),
+                Err((message, uncertain, _)) => Err((message.as_str(), *uncertain)),
             };
             self.agent_settled(topic, action, subject.clone(), outcome);
             return changed;
@@ -880,7 +926,7 @@ impl Model {
                 }
             }
             // A read: the view says why, never a toast.
-            (Pending::Info(topic), Err((message, _))) => {
+            (Pending::Info(topic), Err((message, _, _))) => {
                 self.infos.entry(topic.clone()).or_default().error = Some(message);
             }
             (Pending::Choice(topic, provider), Ok(value)) => {
@@ -895,9 +941,77 @@ impl Model {
                 let topic = topic.clone();
                 self.read_info(&topic);
             }
+            (Pending::MoveStop(_), Ok(_)) => {
+                self.move_replies
+                    .push(super::chat_move::MoveReply::Stopped(Ok(())));
+            }
+            (Pending::MoveStop(_), Err((message, _, _))) => {
+                self.move_replies
+                    .push(super::chat_move::MoveReply::Stopped(Err(message)));
+            }
+            (Pending::Move { topic, to, from }, Ok(value)) => {
+                let state = value["state"].as_str();
+                let computer = value["computer"]
+                    .as_str()
+                    .or(to.as_deref())
+                    .unwrap_or_default()
+                    .to_owned();
+                let trouble = value["trouble"].as_str().map(str::to_owned);
+                let prev_from = self.moving.get(topic).and_then(|m| m.from.clone());
+                if state == Some("moving") {
+                    self.moving.insert(
+                        topic.clone(),
+                        super::chat_move::MovingChat {
+                            to: computer,
+                            from: from.clone().or(prev_from),
+                            trouble,
+                            next_poll_ms: super::now_ms()
+                                + vendetta_kit::chat_move::MOVE_POLL_MS as i64,
+                        },
+                    );
+                } else {
+                    self.moving.remove(topic);
+                }
+                self.move_replies.push(super::chat_move::MoveReply::Moved {
+                    topic: topic.clone(),
+                    ok: true,
+                    reason: None,
+                    message: String::new(),
+                });
+            }
+            (Pending::Move { topic, to, .. }, Err((message, _, reason))) => {
+                if to.is_some() {
+                    self.move_replies.push(super::chat_move::MoveReply::Moved {
+                        topic: topic.clone(),
+                        ok: false,
+                        reason,
+                        message: message.clone(),
+                    });
+                } else if let Some(moving) = self.moving.get_mut(topic) {
+                    moving.next_poll_ms =
+                        super::now_ms() + vendetta_kit::chat_move::MOVE_POLL_MS as i64;
+                }
+            }
+            (Pending::MoveProjects, Ok(value)) => {
+                let list = value["projects"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| {
+                        let id = p["id"].as_str()?.to_owned();
+                        let name = p["name"].as_str()?.to_owned();
+                        Some((id, name))
+                    })
+                    .collect();
+                self.move_replies
+                    .push(super::chat_move::MoveReply::Projects(list));
+            }
+            (Pending::MoveProjects, Err((message, _, _))) => {
+                self.toast = Some((message, true));
+            }
             (Pending::Agent(..), _) => unreachable!("settled above"),
-            (_, Err((message, false))) => self.toast = Some((message, true)),
-            (_, Err((message, true))) => {
+            (_, Err((message, false, _))) => self.toast = Some((message, true)),
+            (_, Err((message, true, _))) => {
                 self.toast = Some((
                     format!("{message} It may have happened; check the chat before trying again."),
                     true,
@@ -1010,6 +1124,72 @@ impl Model {
             json!({"type": "agents", "action": "rename", "args": {"topic": topic, "name": name.trim()}}),
             false,
         );
+    }
+
+    pub(crate) fn stop_for_move(&mut self, topic: &str) {
+        self.request(
+            Pending::MoveStop(topic.to_owned()),
+            json!({"type": "agents", "action": "stop", "args": {"topic": topic}}),
+            false,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn move_agent(
+        &mut self,
+        topic: &str,
+        to: Option<String>,
+        from: Option<String>,
+        knowing: Option<String>,
+        project: Option<String>,
+        _stopped_just_now: bool,
+        _started_ms: i64,
+    ) {
+        let mut args = json!({"topic": topic});
+        if let Some(to) = &to {
+            args["to"] = json!(to);
+        }
+        if let Some(knowing) = &knowing {
+            args["knowing"] = json!(knowing);
+        }
+        if let Some(project) = &project {
+            args["project"] = json!(project);
+        }
+        self.request(
+            Pending::Move {
+                topic: topic.to_owned(),
+                to,
+                from,
+            },
+            json!({"type": "agents", "action": "move", "args": args}),
+            false,
+        );
+    }
+
+    pub(crate) fn load_move_projects(&mut self) {
+        self.request(
+            Pending::MoveProjects,
+            json!({"type": "agents", "action": "projects", "args": {}}),
+            false,
+        );
+    }
+
+    pub(crate) fn poll_moves(&mut self, now_ms: i64) {
+        if !self.online() {
+            return;
+        }
+        let due: Vec<String> = self
+            .moving
+            .iter()
+            .filter(|(_, m)| now_ms >= m.next_poll_ms)
+            .map(|(topic, _)| topic.clone())
+            .collect();
+        for topic in due {
+            if let Some(m) = self.moving.get_mut(&topic) {
+                m.next_poll_ms = now_ms + 30_000;
+            }
+            self.move_agent(&topic, None, None, None, None, false, now_ms);
+        }
     }
 
     pub(crate) fn delete(&mut self, topic: &str) {
@@ -1325,6 +1505,52 @@ impl Model {
         // Who shares it may have changed since: asked again once named.
         self.people.remove(topic);
         self.ask_newest();
+        self.check_moving_once(topic);
+    }
+
+    /// Asks once when an exited, movable chat opens whether a move is already under way.
+    fn check_moving_once(&mut self, topic_id: &str) {
+        if !self.online()
+            || self.moving.contains_key(topic_id)
+            || self.move_checked.contains(topic_id)
+        {
+            return;
+        }
+        let Some(topic) = self.topic(topic_id).cloned() else {
+            return;
+        };
+        if topic.state != AgentState::Exited
+            || topic.master
+            || topic.declared.is_some()
+            || topic.sandbox.is_some()
+            || topic.shared.is_some()
+            || topic.start.is_some()
+            || topic.ended.is_some()
+            || self.unreachable(&topic).is_some()
+        {
+            return;
+        }
+        let moves = topic.provider.as_deref().is_some_and(|p| {
+            crate::harnesses::has(p, vendetta_protocol::Capability::TranscriptCwd)
+        });
+        if !moves
+            || vendetta_kit::chat_move::targets(
+                &self.workers,
+                topic.worker.as_ref().map(|w| w.id.as_str()),
+                self.self_worker.as_deref(),
+            )
+            .is_empty()
+        {
+            return;
+        }
+        self.move_checked.insert(topic_id.to_owned());
+        let from = vendetta_kit::chat_move::current_computer(
+            &self.workers,
+            topic.worker.as_ref().map(|w| w.id.as_str()),
+            topic.worker.as_ref().map(|w| w.name.as_str()),
+            self.self_worker.as_deref(),
+        );
+        self.move_agent(topic_id, None, from, None, None, false, super::now_ms());
     }
 
     /// Drops in-memory fetched tool details for `topic` and collapses its

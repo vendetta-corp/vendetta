@@ -30,6 +30,7 @@ export type ChatAction =
   | "terminal"
   | "voiceMode"
   | "rename"
+  | "move"
   | "picture"
   | "removeFromManager"
   | "managers"
@@ -86,6 +87,8 @@ export interface ChatMenuContext {
   pending?: ChatAction[];
   /** The bar's chat is the root chat, with no agent. */
   root?: boolean;
+  /** Its harness supports moving and at least one other linked computer exists. */
+  canMove?: boolean;
 }
 
 /** Which menu: a row's (the default), the open chat's bar, or a row's swipes (leading, then trailing). */

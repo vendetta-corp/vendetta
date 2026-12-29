@@ -36,6 +36,8 @@ pub struct Context {
     pub pending: Vec<String>,
     /// The bar's chat is the root chat, with no agent of its own.
     pub root: bool,
+    /// Its harness supports moving and at least one other linked computer exists.
+    pub can_move: bool,
 }
 
 /// What the menu reads of the chat itself.
@@ -80,6 +82,10 @@ pub struct Chat {
     pub delete_waits: bool,
     /// Its computer is deleting it.
     pub delete_sent: bool,
+    /// Its agent runs in a sandbox.
+    pub sandbox: bool,
+    /// Its agent is in the middle of a turn (running, asking, waiting on approval, or starting).
+    pub in_turn: bool,
 }
 
 impl Chat {
@@ -111,6 +117,14 @@ impl Chat {
             update: topic.stale_build.is_some(),
             delete_waits: deletion == Some(DeletionState::Waits),
             delete_sent: deletion == Some(DeletionState::Sent),
+            sandbox: topic.sandbox.is_some(),
+            in_turn: matches!(
+                topic.state,
+                AgentState::Running
+                    | AgentState::Approval
+                    | AgentState::Question
+                    | AgentState::Starting
+            ),
         }
     }
 }
@@ -201,6 +215,7 @@ pub fn title(action: &str) -> &'static str {
         "terminal" => "View terminal",
         "voiceMode" => "Voice mode",
         "rename" => "Rename…",
+        "move" => "Move to another computer…",
         "picture" => "Change picture…",
         "removeFromManager" => "Remove from manager",
         "managers" => "Managers…",
@@ -321,6 +336,9 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
         if teamed {
             rest.push("rename");
         }
+        if teamed && !topic.sandbox && !topic.starting && !topic.over && c.can_move {
+            rest.push("move");
+        }
         rest.push("picture");
         // After the items that always had a place, so none of them moves.
         rest.extend(lifecycle(topic));
@@ -408,6 +426,8 @@ fn item(
             "restart" => !topic.stopping,
             // An exited agent has nothing left to stop.
             "stop" | "pause" => !topic.exited,
+            // Can move only once the turn has ended.
+            "move" => !topic.in_turn,
             _ => true,
         };
     let update = action == "restart" && topic.update;
@@ -423,6 +443,7 @@ fn item(
             },
         },
         "restart" if update => "Restart · update available".to_owned(),
+        "move" if topic.in_turn => "Move once the turn has ended".to_owned(),
         _ => title(action).to_owned(),
     };
     Item {
@@ -507,6 +528,9 @@ pub fn bar_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
                         "ephemeral"
                     });
                     changes.extend(["rename", "managers"]);
+                    if !topic.sandbox && !topic.starting && !topic.over && c.can_move {
+                        changes.push("move");
+                    }
                 }
             }
             if c.unread {

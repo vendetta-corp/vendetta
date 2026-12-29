@@ -817,6 +817,11 @@ impl ChatView {
                     );
                 }
             },
+            Dialog::Move(dialog) => match dialog.key(key, now_ms()) {
+                super::chat_move::Action::Stay => {}
+                super::chat_move::Action::Close => self.dialog = None,
+                action => self.run_move_action(action),
+            },
             Dialog::Managers(managers) => {
                 if let Some(save) = managers.key(key, &self.model) {
                     self.dialog = None;

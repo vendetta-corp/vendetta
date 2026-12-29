@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web app show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio files,…"
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 lead: false
 ---
 
@@ -123,6 +123,10 @@ this device: agents, team members, and project headers. Chats keep their size.
 
 - **Its title** opens the chat's menu, which begins with the whole title, its project and whom it
   works for. A **1** on the title's arrow is an update that waits for a restart.
+  With another linked computer of yours and a harness that can move, **Move to another computer…**
+  stops an idle agent here (after asking) and continues the chat on the computer you pick; mid-turn
+  it waits until the turn has ended. While the chat moves it shows **Moving to NAME…** with any
+  trouble below and **Stay on NAME** to give it up.
 - **Details**, first in that menu, shows what there is to know about the agent: its state and since
   when; its host (a menu: a new agent there, and the agents it runs), sandbox, project, branch,
   changes and folder; its harness, and its model and effort, changed right there; how much of its

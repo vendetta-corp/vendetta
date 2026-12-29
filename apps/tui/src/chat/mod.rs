@@ -8,6 +8,7 @@ pub(crate) mod attach;
 mod attaching;
 pub(crate) mod cards;
 pub(crate) mod chat_actions;
+pub(crate) mod chat_move;
 pub(crate) mod composer;
 mod drafts;
 pub(crate) mod editor;
@@ -88,6 +89,8 @@ enum Dialog {
     Managers(chat_actions::Managers),
     /// Snooze's choices, and a typed time.
     Snooze(snooze::Snooze),
+    /// Moving a chat to another computer.
+    Move(chat_move::MoveDialog),
     /// What to connect to.
     Hosts(hosts::Picker),
     /// A card's button that asks first: what is read, then what pressing it sends.
@@ -561,6 +564,12 @@ impl ChatView {
         self.model.keep_info(on_screen);
         self.model.ask_busy_tool_details_again();
         self.model.log_again();
+        self.model.poll_moves(now_ms());
+        if let Some(Dialog::Move(dialog)) = &mut self.dialog
+            && let Some(action) = dialog.due_retry(now_ms())
+        {
+            self.run_move_action(action);
+        }
         if self.model.live_due() {
             self.generation += 1;
             changed.open = true;
@@ -596,6 +605,21 @@ impl ChatView {
         self.flush();
         if changed.any() {
             self.refresh_menu();
+        }
+        // Replies for an open Move dialog.
+        for reply in std::mem::take(&mut self.model.move_replies) {
+            if let Some(Dialog::Move(dialog)) = &mut self.dialog {
+                let (close, need_projects, follow_up) = dialog.on_reply(reply, now_ms());
+                if close {
+                    self.dialog = None;
+                }
+                if need_projects {
+                    self.model.load_move_projects();
+                }
+                if let Some(action) = follow_up {
+                    self.run_move_action(action);
+                }
+            }
         }
         // A restart refused as busy asks before forcing it, as Ctrl+r does.
         if let Some(topic) = self.model.force_restart.take() {
@@ -662,6 +686,35 @@ impl ChatView {
                 // Of the computer Chats is on.
                 None => self.elsewhere(),
             },
+        }
+    }
+
+    pub(super) fn run_move_action(&mut self, action: chat_move::Action) {
+        match action {
+            chat_move::Action::Stay => {}
+            chat_move::Action::Close => self.dialog = None,
+            chat_move::Action::StopThenMove { topic, .. } => {
+                self.model.stop_for_move(&topic);
+            }
+            chat_move::Action::Move {
+                topic,
+                to,
+                from,
+                knowing,
+                project,
+                stopped_just_now,
+                started_ms,
+            } => {
+                self.model.move_agent(
+                    &topic,
+                    Some(to),
+                    from,
+                    knowing,
+                    project,
+                    stopped_just_now,
+                    started_ms,
+                );
+            }
         }
     }
 

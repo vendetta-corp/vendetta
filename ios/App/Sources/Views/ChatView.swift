@@ -47,6 +47,7 @@ struct ChatView: View {
     @State private var restartAsking: String?
     @State private var confirmDelete = false
     @State private var renaming = false
+    @State private var moving = false
     @State private var picturing = false
     /// What of the agent's info sheet is open.
     @State private var inspecting: AgentInfoPage?
@@ -237,6 +238,15 @@ struct ChatView: View {
                             .transition(.opacity)
                     } else {
                         MessageBox(topic: topic) {
+                            if let topic, let moving = model.movingChats[topic] {
+                                MovingComposerNote(
+                                    banner: ChatMove.banner(to: moving.to, from: moving.from, trouble: moving.trouble),
+                                    canCancel: moving.from != nil,
+                                    busy: moving.busy
+                                ) {
+                                    Task { await model.giveUpMove(topic: topic) }
+                                }
+                            } else {
                             if let topic, let note = info?.deletion {
                                 DeletionComposerNote(note: note, busy: model.takingBack.contains(topic)) {
                                     Task { await model.takeBackDeletion(topic: topic) }
@@ -255,6 +265,7 @@ struct ChatView: View {
                                     topic: topic, replyTo: $replyTo, replyItem: $replyItem, facts: facts,
                                     inspect: { inspecting = .agent }, running: running,
                                     queues: feed.start?.view().queues == true)
+                            }
                             }
                         }
                     }
@@ -290,6 +301,20 @@ struct ChatView: View {
         }
         .onChange(of: finds) { finding = finding ?? "" }
         .sheet(isPresented: $photos) { ChatPhotos(items: chatMedia.filter(\.blob.isMedia)) }
+        .sheet(isPresented: $moving) {
+            if let topic, let info { MoveChatSheet(topic: topic, info: info).environment(model) }
+        }
+        .task(id: topic) {
+            guard let topic, let info, info.state == .exited,
+                !info.master, info.declared == nil, info.sandbox == nil, info.shared == nil, info.start == nil, info.ended == nil,
+                model.outOfReach(info) == nil,
+                ChatMove.harnessMoves(provider: info.provider, harnesses: model.harnesses),
+                !ChatMove.targets(workers: model.workers, topicWorkerId: info.worker?.id, selfWorker: model.selfWorker).isEmpty
+            else { return }
+            let from = ChatMove.currentComputer(
+                workers: model.workers, topicWorkerId: info.worker?.id, topicWorkerName: info.worker?.name, selfWorker: model.selfWorker)
+            _ = await model.moveAgent(topic: topic, from: from)
+        }
         .environment(\.chatMedia, chatMedia)
         .environment(\.openReference) { reference, refs in
             Task { await model.openReference(reference, refs: refs, from: topic) }
@@ -346,7 +371,7 @@ struct ChatView: View {
                 ChatTitle(topic: topic, title: title, width: room.width, middle: room.middle) {
                     ChatBarMenu(
                         model: model, topic: topic, title: title, photos: $photos, refreshes: $refreshes, finds: $finds,
-                        inspecting: $inspecting, mode: $modeSetting, changes: $viewingChanges, renaming: $renaming, choosingManagers: $choosingManagers,
+                        inspecting: $inspecting, mode: $modeSetting, changes: $viewingChanges, renaming: $renaming, moving: $moving, choosingManagers: $choosingManagers,
                         choosingTeam: $choosingTeam, addingToTeam: $addingToTeam, picturing: $picturing,
                         confirmStop: $confirmStop, confirmForceStop: $confirmForceStop, restartAsking: $restartAsking,
                         confirmDelete: $confirmDelete).items()
