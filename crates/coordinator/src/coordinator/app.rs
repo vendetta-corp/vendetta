@@ -444,7 +444,8 @@ impl App {
             }
             "ui_page" | "ui_call" => {
                 let plugin = params["plugin"].as_str().unwrap_or_default();
-                match offers::pick_ui_plugin(&workers, plugin) {
+                let chat_worker = offers::context_worker(params);
+                match offers::pick_ui_plugin_for_chat(&workers, plugin, chat_worker) {
                     UiPick::Linked { worker_id, .. } => ask(
                         coordinator,
                         &self.plugin,

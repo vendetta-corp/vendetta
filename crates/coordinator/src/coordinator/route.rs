@@ -715,6 +715,13 @@ pub(super) fn unwrap_keys(id: &str, args: &mut Value) -> Result<()> {
             _ => {}
         }
     }
+    if let Some(ctx) = args.get_mut("context").and_then(Value::as_object_mut) {
+        for field in ["conversation_key", "process_key"] {
+            if let Some(key) = ctx.get_mut(field) {
+                own_again(id, key);
+            }
+        }
+    }
     Ok(())
 }
 

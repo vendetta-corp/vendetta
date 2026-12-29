@@ -260,6 +260,52 @@ fn has_ui(offer: &PluginOffer) -> bool {
             || !offer.on_demand.is_empty())
 }
 
+/// Extracts the worker id named by a wrapped `conversation_key` or `process_key`
+/// inside `params["context"]`, if any.
+pub fn context_worker(params: &Value) -> Option<&str> {
+    let ctx = params.get("context")?.as_object()?;
+    for field in ["conversation_key", "process_key"] {
+        if let Some(key) = ctx.get(field).and_then(Value::as_str)
+            && let Some((worker, _)) = vendetta_protocol::worker_identity(key)
+        {
+            return Some(worker);
+        }
+    }
+    None
+}
+
+/// Picks which computer runs UI plugin `plugin`, preferring `chat_worker` when
+/// the call's context names a chat whose computer runs `plugin`.
+pub fn pick_ui_plugin_for_chat(
+    workers: &[WorkerOffers],
+    plugin: &str,
+    chat_worker: Option<&str>,
+) -> UiPick {
+    if let Some(target_id) = chat_worker
+        && let Some(worker) = workers.iter().find(|w| w.id == target_id)
+        && let Some(offer) = worker
+            .plugins
+            .iter()
+            .find(|offer| offer.plugin == plugin && has_ui(offer))
+    {
+        if worker.linked {
+            return UiPick::Linked {
+                worker_id: worker.id.clone(),
+                worker_name: worker.name.clone(),
+            };
+        }
+        let label = display_label(offer);
+        let message = away_message(&label, &worker.name);
+        return UiPick::Away {
+            worker_id: worker.id.clone(),
+            worker_name: worker.name.clone(),
+            label,
+            message,
+        };
+    }
+    pick_ui_plugin(workers, plugin)
+}
+
 /// Picks which computer runs UI plugin `plugin` among `workers` (sorted by [`order`]).
 pub fn pick_ui_plugin(workers: &[WorkerOffers], plugin: &str) -> UiPick {
     for worker in workers.iter().filter(|w| w.linked) {

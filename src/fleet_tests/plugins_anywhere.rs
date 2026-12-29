@@ -840,3 +840,129 @@ fn a_plugin_on_another_computer_hears_who_asks() {
     stop.store(true, Ordering::Release);
     let _ = srv_handle.join();
 }
+
+/// A chat's own `ui_call` (like `diff`'s "Changes" in a chat menu) whose context
+/// names a chat routes to that chat's computer when the plugin runs there — both
+/// for a chat on the Master and for a chat on another computer — with
+/// `conversation_key` unwrapped.
+#[test]
+fn chat_context_ui_call_routes_to_chats_computer_unwrapped() {
+    timers(&[("COORDINATOR_POLL", "150"), ("ADOPT_DEVICES", "0")]);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, app_socket) = coordinator_with_app(scratch.path(), "master_worker = \"a\"");
+    let (diff_a_toml, diff_a_sock) = plugin_bridge(scratch.path(), "diff");
+    let b_dir = scratch.path().join("b-dir");
+    std::fs::create_dir_all(&b_dir).unwrap();
+    let (diff_b_toml, diff_b_sock) = plugin_bridge(&b_dir, "diff");
+    let a = Worker::start("a", &diff_a_toml);
+    let b = Worker::start("b", &diff_b_toml);
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+
+    let serve_diff = |sock: PathBuf, label: &'static str| {
+        let client = connect_plugin(&sock, "diff");
+        client.subscribe(&[Topic::UiCalls]).unwrap();
+        client
+            .call(
+                "ui_set_contributions",
+                json!({"contributions": [{
+                    "id": "chat_changes", "slot": "chat_menu", "label": "Changes",
+                    "icon": {"symbol": "git"}, "on": {"action": "chat_changes"},
+                }]}),
+            )
+            .unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen_srv = seen.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let handle = std::thread::spawn(move || {
+            while !stop_srv.load(Ordering::Acquire) {
+                if let Ok(Some(Event::UiCall { call, .. })) =
+                    client.next_event(Duration::from_millis(40))
+                    && let Ok(taken) = client.call("ui_take", json!({"call": call}))
+                {
+                    seen_srv.lock().unwrap().push(taken["context"].clone());
+                    let _ = client.call(
+                        "ui_reply",
+                        json!({"call": call, "result": {"notice": label}}),
+                    );
+                }
+            }
+        });
+        (seen, stop, handle)
+    };
+
+    let (seen_a, stop_a, handle_a) = serve_diff(diff_a_sock, "from-master");
+    let (seen_b, stop_b, handle_b) = serve_diff(diff_b_sock, "from-b");
+
+    let app = connect_plugin(&app_socket, "app");
+    let a_id = a.call("coordinator_status", json!({}))["worker_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b_id = b.call("coordinator_status", json!({}))["worker_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let inner_a = vendetta_protocol::conversation_key("boot", "codex", 1, "1", "s1");
+    let inner_b = vendetta_protocol::conversation_key("boot", "codex", 2, "2", "s2");
+    let key_a = vendetta_protocol::worker_key(&a_id, &inner_a).unwrap();
+    let key_b = vendetta_protocol::worker_key(&b_id, &inner_b).unwrap();
+
+    // Wait for both `a` and `b` to publish `diff` offers.
+    wait(
+        || "both a and b diff offers ready".into(),
+        || {
+            let r = app
+                .call(
+                    "ui_call",
+                    json!({
+                        "plugin": "diff",
+                        "node": "chat_changes",
+                        "context": {"conversation_key": key_b},
+                    }),
+                )
+                .ok()?;
+            (r["notice"] == "from-b").then_some(())
+        },
+    );
+
+    // Chat on the Master routes to Master (`a`) with unwrapped `conversation_key`.
+    let ans_a = app
+        .call(
+            "ui_call",
+            json!({
+                "plugin": "diff",
+                "node": "chat_changes",
+                "context": {"conversation_key": key_a},
+            }),
+        )
+        .unwrap();
+    assert_eq!(ans_a["notice"], "from-master");
+    assert_eq!(
+        seen_a.lock().unwrap().last().unwrap()["conversation_key"],
+        inner_a
+    );
+
+    // Chat on worker `b` routes to `b` (even though Master also runs `diff`) with unwrapped key.
+    let ans_b = app
+        .call(
+            "ui_call",
+            json!({
+                "plugin": "diff",
+                "node": "chat_changes",
+                "context": {"conversation_key": key_b},
+            }),
+        )
+        .unwrap();
+    assert_eq!(ans_b["notice"], "from-b");
+    assert_eq!(
+        seen_b.lock().unwrap().last().unwrap()["conversation_key"],
+        inner_b
+    );
+
+    stop_a.store(true, Ordering::Release);
+    stop_b.store(true, Ordering::Release);
+    let _ = handle_a.join();
+    let _ = handle_b.join();
+}

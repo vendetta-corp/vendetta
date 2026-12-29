@@ -245,11 +245,16 @@ pub(super) fn try_handle(
         "ui_call" => (|| -> Result<Value> {
             let asked: vendetta_protocol::rpc::ui::UiCall = serde_json::from_value(params)?;
             let params = serde_json::to_value(&asked)?;
+            let chat_worker = vendetta_base::link::offers::context_worker(&params);
             if use_fleet(control)
-                && !vendetta_plugins::ui::runs(&asked.plugin)
+                && (chat_worker.is_some() || !vendetta_plugins::ui::runs(&asked.plugin))
                 && let Some(workers) = crate::worker::fleet::plugin_offers()
             {
-                match vendetta_base::link::offers::pick_ui_plugin(&workers, &asked.plugin) {
+                match vendetta_base::link::offers::pick_ui_plugin_for_chat(
+                    &workers,
+                    &asked.plugin,
+                    chat_worker,
+                ) {
                     vendetta_base::link::offers::UiPick::Linked { worker_id, .. }
                         if !worker_id.is_empty() =>
                     {
