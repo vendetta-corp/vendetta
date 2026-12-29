@@ -676,7 +676,7 @@ export interface Message {
 	transcript?: string;
 	/** The owner interrupted the agent's turn from the app after this message, the chat's newest then. */
 	interrupted?: boolean;
-	/** Read back from the agent's transcript: never unread, and a live copy wins. */
+	/** Read back from the agent's transcript: never unread. */
 	history?: boolean;
 	/**
 	 * A worker's note, such as an agent reloaded for new tools, or anything

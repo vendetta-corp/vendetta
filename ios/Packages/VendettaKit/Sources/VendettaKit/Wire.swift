@@ -1103,7 +1103,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let transcript: String?
 	/// The owner interrupted the agent's turn from the app after this message, the chat's newest then.
 	public let interrupted: Bool?
-	/// Read back from the agent's transcript: never unread, and a live copy wins.
+	/// Read back from the agent's transcript: never unread.
 	public let history: Bool?
 	/// A worker's note, such as an agent reloaded for new tools, or anything
 	/// a muted agent's chat gets but an approval: a message that never
