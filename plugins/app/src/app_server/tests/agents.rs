@@ -1326,6 +1326,113 @@ fn restart_passes_headless_to_the_worker_and_omits_it_when_missing() {
 }
 
 #[test]
+fn restart_translates_older_worker_and_answered_refusals_without_marking_uncertain() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let step = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let step_for_server = step.clone();
+    serve_control(socket_path.clone(), move |connection, method, _params| {
+        let id = format!("agent-{connection}-idle");
+        match method {
+            "list_agents" => Some(Ok(json!({"agents": [{
+                "id": id,
+                "conversation_key": "conv-idle",
+                "process_key": "process-idle",
+                "state": "idle",
+            }]}))),
+            "restart_agent" => {
+                let n = step_for_server.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if n == 0 {
+                    Some(Err(
+                        "unknown field `headless`, expected `id` or `force`".into()
+                    ))
+                } else {
+                    Some(Err(
+                        "sandbox_unsupported: Sandboxes cannot run headless".into()
+                    ))
+                }
+            }
+            _ => Some(Err("unexpected".into())),
+        }
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta", "vendetta").unwrap();
+    let thread = app
+        .create("▶ vendetta / idle", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({ "topics": [{"conversation_key": "conv-idle", "destination": {"channel": "app", "thread": thread}}] }).to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let mut act = |request: &str, args: Value| {
+        write(
+            &mut socket,
+            json!({"type": "agents", "request": request, "action": "restart", "args": args}),
+        );
+        loop {
+            let reply = next(&mut socket);
+            if reply["type"] == "agents_result" {
+                assert_eq!(reply["request"], request);
+                return reply;
+            }
+        }
+    };
+    let older = act("1", json!({"topic": thread, "headless": true}));
+    assert_eq!(older["ok"], false, "{older}");
+    assert_eq!(older["uncertain"], false, "{older}");
+    assert!(
+        older["message"]
+            .as_str()
+            .unwrap()
+            .contains("older Vendetta"),
+        "{older}"
+    );
+    let sandbox = act("2", json!({"topic": thread, "headless": true}));
+    assert_eq!(sandbox["ok"], false, "{sandbox}");
+    assert_eq!(sandbox["uncertain"], false, "{sandbox}");
+    assert!(
+        sandbox["message"]
+            .as_str()
+            .unwrap()
+            .contains("Sandboxes cannot run headless"),
+        "{sandbox}"
+    );
+}
+
+#[test]
+fn live_headless_keeps_headless_agents_in_unknown_state() {
+    let listed = json!({"agents": [
+        {
+            "id": "a1",
+            "provider": "claude",
+            "pid": 42,
+            "conversation_key": "conv-unknown",
+            "process_key": "proc-1",
+            "state": "unknown",
+            "headless": true,
+        },
+        {
+            "id": "a2",
+            "provider": "claude",
+            "pid": 43,
+            "conversation_key": "conv-regular",
+            "process_key": "proc-2",
+            "state": "unknown",
+            "headless": false,
+        },
+    ]});
+    assert!(watchers::live_states(&listed).is_empty());
+    let headless = watchers::live_headless(&listed);
+    assert!(headless.contains("conv-unknown"));
+    assert!(!headless.contains("conv-regular"));
+}
+
+#[test]
 fn apps_offer_force_stop_when_the_worker_does() {
     assert_eq!(
         wire::FORCE_STOP_AFTER_MS,

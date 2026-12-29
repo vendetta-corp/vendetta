@@ -2931,6 +2931,47 @@ fn switch_headless_uses_h_key_confirms_and_forces_when_busy_and_refuses_ineligib
     app.switch_headless_mode();
     assert!(matches!(app.mode, Mode::Normal));
     assert!(app.error.contains("headless"), "{}", app.error);
+    // An answered RPC error is a refusal (older worker -> runs_older), never "outcome unknown".
+    let older = keys::restart_rpc_refusal(
+        "Claude",
+        &target,
+        &anyhow::anyhow!("unknown field `headless`, expected `id` or `force`"),
+    );
+    assert!(older.contains("older Vendetta"), "{older}");
+    assert!(!older.contains("outcome unknown"), "{older}");
+    let sandbox_err = keys::restart_rpc_refusal(
+        "Claude",
+        &target,
+        &anyhow::anyhow!("sandbox_unsupported: Sandboxes cannot run headless"),
+    );
+    assert_eq!(
+        sandbox_err,
+        "Claude was not restarted: Sandboxes cannot run headless"
+    );
+    // A sandbox agent on another linked worker (worker:...:machine:...) is recognized as a sandbox.
+    for pane in &mut app.panes {
+        pane.agents[0].provider = vendetta_protocol::ProviderId::new("claude").unwrap();
+    }
+    app.teams.sandboxes.insert(
+        std::process::id(),
+        crate::sandboxes_ui::SandboxAgent {
+            name: "box".into(),
+            process_key: "worker:vm:machine:box:proc-1".into(),
+            ..Default::default()
+        },
+    );
+    app.switch_headless_mode();
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(app.error.contains("Sandbox"), "{}", app.error);
+    // A stopping agent is refused immediately.
+    app.teams.sandboxes.remove(&std::process::id());
+    app.teams
+        .live
+        .insert(("claude".into(), std::process::id()), "conv-1".into());
+    app.teams.stopping.insert("conv-1".into(), 1_000);
+    app.switch_headless_mode();
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(app.error, "It is being stopped.");
 }
 
 #[test]

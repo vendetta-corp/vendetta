@@ -807,7 +807,9 @@ pub(super) fn restart_agent(
     }
     let receipt = client
         .call_timeout("restart_agent", params, run_time())
-        .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
+        .map_err(|error| {
+            restart_error(shared, conversation, &error, UNDONE).unwrap_or_else(uncertain)
+        })?;
     if receipt["id"] != id {
         return Err(uncertain());
     }
@@ -824,6 +826,44 @@ pub(super) fn restart_agent(
     let reason = receipt["reason"].as_str().unwrap_or_default();
     // `busy:` asks the device to offer Force restart.
     bail!("{}", if reason.is_empty() { UNDONE } else { reason })
+}
+
+/// An error the worker answered on `restart_agent` (never uncertain): an older
+/// worker refusing `headless` gets `runs_older`, and any other answered refusal
+/// keeps its words with `undone`. Only a lost connection (`uncertain`) returns
+/// `None`.
+fn restart_error(
+    shared: &Shared,
+    conversation: &str,
+    error: &anyhow::Error,
+    undone: &str,
+) -> Option<anyhow::Error> {
+    if vendetta_protocol_rt::uncertain(error) {
+        return None;
+    }
+    let said = error.to_string();
+    if said.contains("unknown field `headless`") {
+        let worker = vendetta_protocol::worker_identity(conversation)
+            .map(|(id, _)| format!("computer {id}"))
+            .or_else(|| {
+                shared
+                    .hub
+                    .lock()
+                    .serving_worker()
+                    .map(|name| format!("computer {name}"))
+            })
+            .unwrap_or_else(|| "computer it runs on".to_owned());
+        return Some(anyhow::anyhow!(vendetta_protocol::rpc::launch::runs_older(
+            &worker
+        )));
+    }
+    if said.ends_with(undone) || said.ends_with("nothing was restarted.") {
+        Some(anyhow::anyhow!("{said}"))
+    } else if said.ends_with('.') {
+        Some(anyhow::anyhow!("{said} {undone}"))
+    } else {
+        Some(anyhow::anyhow!("{said}. {undone}"))
+    }
 }
 
 /// One read-only worker call: its error ends with `undone`, such as "Nothing was stopped.".

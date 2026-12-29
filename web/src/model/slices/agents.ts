@@ -610,6 +610,7 @@ export class AgentsSlice {
    *  A `busy:` refusal (it works, or a question or approval is open) shows no toast: the
    *  caller asks, then sends it again with `force`. Never resent. */
   async restartAgent(this: AppStore, topic: string, force = false, headless?: boolean): Promise<RequestOutcome> {
+    if (this.restarting.has(topic)) return { kind: "failed", message: "Already restarting." };
     this.restarting = new Set(this.restarting).add(topic);
     this.changed();
     const args: Record<string, unknown> = { topic };
@@ -620,7 +621,7 @@ export class AgentsSlice {
     restarting.delete(topic);
     this.restarting = restarting;
     // A refusal that offers Force restart is the caller's to ask about.
-    if (outcome.kind !== "failed" || !restartOffersForce(outcome.message)) this.sayAgent("restart", outcome, { name: displayName(this.state, topic), detail: outcome.kind === "done" ? str(obj(outcome.value).continues) : undefined });
+    if (outcome.kind !== "failed" || force || !restartOffersForce(outcome.message)) this.sayAgent("restart", outcome, { name: displayName(this.state, topic), detail: outcome.kind === "done" ? str(obj(outcome.value).continues) : undefined });
     this.changed();
     return outcome;
   }

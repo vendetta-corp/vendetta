@@ -75,8 +75,12 @@ impl App {
             if start.is_empty() && process_key.is_none() {
                 return;
             }
-            let sandbox = sandbox_entry
-                .is_some_and(|entry| crate::sandboxes_ui::sandbox_like(&entry.process_key));
+            let sandbox = sandbox_entry.is_some_and(|entry| {
+                !entry.name.is_empty()
+                    || crate::sandboxes_ui::sandbox_like(vendetta_protocol::on_its_worker(
+                        &entry.process_key,
+                    ))
+            });
             let shared = sandbox_entry.is_some_and(|entry| entry.shared.is_some());
             let declared = self
                 .teams
@@ -174,6 +178,15 @@ impl App {
             };
             return;
         };
+        let stopping = self
+            .teams
+            .live
+            .get(&(target.provider.clone(), target.pid))
+            .is_some_and(|key| self.teams.stopping.contains_key(key));
+        if stopping {
+            self.error = "It is being stopped.".into();
+            return;
+        }
         let chat = vendetta_kit::chat_menu::Chat {
             master: target.master,
             sandbox: target.sandbox,

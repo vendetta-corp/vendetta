@@ -3501,9 +3501,15 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(agentRefusalWords(message: "busy: It is in a turn."), "It is in a turn.")
         XCTAssertEqual(agentRefusalWords(message: "Offline. Nothing was sent."), "Offline. Nothing was sent.")
         // Switching between headless and a terminal sends headless: true / false through restart.
+        XCTAssertTrue(model.feed("t-checklist").menu.sections(under: nil).joined().map(\.action).contains(.goHeadless))
+        model.inspect(topic: "t-checklist")
+        XCTAssertEqual(model.inspection?.topic, "t-checklist")
         let headlessAsks = await model.restart(topic: "t-checklist", headless: true)
         XCTAssertFalse(headlessAsks)
         XCTAssertEqual(MockSocket.restartedHeadless["t-checklist"], true)
+        // Without a terminal there is none to look at.
+        let closed = await wait { model.inspection == nil }
+        XCTAssertTrue(closed)
         let terminalAsks = await model.restart(topic: "t-checklist", headless: false)
         XCTAssertFalse(terminalAsks)
         XCTAssertEqual(MockSocket.restartedHeadless["t-checklist"], false)

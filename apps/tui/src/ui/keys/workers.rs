@@ -137,11 +137,19 @@ pub(super) fn restart_agent(
             let Some(id) = listed_id(&listed, &target) else {
                 return Ok(Restarted::Failed(format!("{name} is no longer running.")));
             };
-            let reply = control.request(&vendetta_protocol::rpc::agents::RestartAgent {
+            let reply = match control.request(&vendetta_protocol::rpc::agents::RestartAgent {
                 id,
                 force,
                 headless,
-            })?;
+            }) {
+                Ok(reply) => reply,
+                Err(error) if !vendetta_protocol_rt::uncertain(&error) => {
+                    return Ok(Restarted::Failed(restart_rpc_refusal(
+                        &name, &target, &error,
+                    )));
+                }
+                Err(error) => return Err(error),
+            };
             Ok(restart_outcome(&reply, target, force, headless))
         })();
         result.unwrap_or_else(|error| {
@@ -150,6 +158,37 @@ pub(super) fn restart_agent(
             ))
         })
     })
+}
+
+/// An RPC error the worker answered on `restart_agent` (not a lost connection):
+/// an older worker refusing `headless` gets `runs_older`; any other keeps its
+/// words without its leading code.
+pub(in crate::ui) fn restart_rpc_refusal(
+    name: &str,
+    target: &StopTarget,
+    error: &anyhow::Error,
+) -> String {
+    let said = error.to_string();
+    if said.contains("unknown field `headless`") {
+        let where_it_runs = target
+            .process_key
+            .as_deref()
+            .and_then(vendetta_protocol::worker_identity)
+            .map_or_else(
+                || "this computer".to_owned(),
+                |(id, _)| format!("computer {id}"),
+            );
+        return vendetta_protocol::rpc::launch::runs_older(&where_it_runs);
+    }
+    let clean = said
+        .split_once(": ")
+        .map_or(said.as_str(), |(_, rest)| rest)
+        .trim();
+    if clean.is_empty() {
+        format!("{name} was not restarted.")
+    } else {
+        format!("{name} was not restarted: {clean}")
+    }
 }
 
 /// What `restart_agent`'s reply means for `target`: a busy refusal asks to

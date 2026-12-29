@@ -2782,9 +2782,28 @@ fn switch_headless_from_chat_menu_sends_headless_and_forces_when_busy() {
     );
     view.model.outbox.clear();
     press(&mut view, KeyCode::Char('y'));
+    let forced = view.model.outbox[0].clone();
     assert_eq!(
-        view.model.outbox[0]["args"],
+        forced["args"],
         json!({"topic": "t2", "force": true, "headless": true})
+    );
+    // A forced restart that still gets busy: shows the refusal toast instead of looping.
+    let mut changed = model::Changed::default();
+    view.absorb(
+        Incoming::Frame(
+            json!({"type": "agents_result", "request": forced["request"], "action": "restart",
+            "ok": false, "message": "busy: Still in a turn"}),
+        ),
+        &mut changed,
+    );
+    view.settle(changed);
+    assert!(view.dialog.is_none());
+    assert_eq!(
+        view.model
+            .toast
+            .as_ref()
+            .map(|(text, err)| (text.as_str(), *err)),
+        Some(("Still in a turn", true))
     );
 }
 

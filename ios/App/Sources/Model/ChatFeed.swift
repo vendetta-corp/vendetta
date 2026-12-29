@@ -461,6 +461,7 @@ struct RowMenu: Equatable {
         var names: [String: String]
         var pending: [ChatAction]
         var harnessHeadless: Bool
+        var restartHeadless: Bool
 
         var ask: KitRowMenuAsk {
             KitRowMenuAsk(

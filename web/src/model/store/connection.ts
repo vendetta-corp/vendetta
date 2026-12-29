@@ -462,6 +462,7 @@ export class ConnectionSlice {
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();
     if (deleted.size) this.marks.prune(deleted);
+    if (this.inspection?.topic && this.state.topics[this.inspection.topic]?.headless) this.closeInspection();
     this.rememberVoiceLimit();
     for (const effect of effects) {
       switch (effect.type) {

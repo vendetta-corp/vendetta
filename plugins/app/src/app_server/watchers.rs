@@ -266,9 +266,11 @@ pub(super) fn watch_states(shared: Arc<Shared>) -> Result<()> {
                         continue;
                     };
                     let states = live_states(&listed);
+                    let headless = live_headless(&listed);
                     let processes = listed_processes(&listed);
                     let mut hub = shared.hub.lock();
                     hub.set_live_states(&states);
+                    hub.set_live_headless(&headless);
                     hub.set_processes(processes);
                     drop(hub);
                     live_text::listed(&shared);
@@ -311,6 +313,20 @@ fn listed_processes(listed: &Value) -> std::collections::HashMap<String, String>
                 agent["conversation_key"].as_str()?.to_owned(),
                 agent["process_key"].as_str()?.to_owned(),
             ))
+        })
+        .collect()
+}
+
+/// Conversation keys of listed live agents running headless, regardless of
+/// state (including Unknown, which [`live_states`] leaves to the router).
+pub(super) fn live_headless(listed: &Value) -> std::collections::HashSet<String> {
+    listed["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|value| {
+            let agent: crate::router::Agent = serde_json::from_value(value.clone()).ok()?;
+            agent.headless.then_some(agent.conversation_key)
         })
         .collect()
 }

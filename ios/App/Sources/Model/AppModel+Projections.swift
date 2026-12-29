@@ -283,7 +283,8 @@ extension AppModel {
                     uniquingKeysWith: { first, _ in first }),
                 pending: (interrupting.contains(id) ? [.interrupt] : []) + (restarting.contains(id) ? [.restart] : [])
                     + (teamUpdating.contains(id) ? [.teamUpdatesOn] : []) + (takingBack.contains(id) ? [.takeBack] : []),
-                harnessHeadless: topic.provider.map { harnesses.has($0, "headless") } ?? false)
+                harnessHeadless: topic.provider.map { harnesses.has($0, "headless") } ?? false,
+                restartHeadless: listing.restartHeadless)
             guard menuFacts[id] != facts else { continue }
             menuFacts[id] = facts
             changed.append((feed, facts))

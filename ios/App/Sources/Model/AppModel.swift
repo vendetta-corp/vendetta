@@ -175,6 +175,7 @@ final class AppModel {
     var listing = Listing() {
         didSet {
             lateListing = nil
+            if let inspected = inspection?.topic, listing.topics[inspected]?.headless == true { inspection = nil }
             if homeCovered { regroup() } else if homeListing != listing { homeListing = listing }
             placeDeclared()
             if listing.groups != oldValue.groups { offerProjects() }

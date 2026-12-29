@@ -777,6 +777,46 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
     assert_eq!(topics[0]["headless"], true);
 }
 
+#[test]
+fn headless_stays_true_when_agent_state_is_unknown() {
+    let (_directory, hub, mut app) = hub();
+    let thread = app
+        .create("vendetta / headless", None)
+        .unwrap()
+        .thread
+        .unwrap();
+    let key = "conv-headless-unknown";
+    let mut state = hub.lock();
+    state.conversation_keys.insert(thread.clone(), key.into());
+    let (epoch, seq) = (state.epoch.clone(), state.seq);
+    state.set_live_states(&HashMap::new());
+    state.set_live_headless(&HashSet::from([key.to_owned()]));
+    let topics: Vec<Value> = state
+        .events_after(&epoch, seq)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap())
+        .filter(|e| e["type"] == "topic")
+        .map(|e| e["topic"].clone())
+        .collect();
+    assert_eq!(topics.len(), 1, "{topics:?}");
+    assert_eq!(topics[0]["state"], "unknown");
+    assert_eq!(topics[0]["headless"], true);
+    // Dropping out of live_headless clears it again.
+    let (epoch, seq) = (state.epoch.clone(), state.seq);
+    state.set_live_headless(&HashSet::new());
+    let cleared: Vec<Value> = state
+        .events_after(&epoch, seq)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap())
+        .filter(|e| e["type"] == "topic")
+        .map(|e| e["topic"].clone())
+        .collect();
+    assert_eq!(cleared.len(), 1, "{cleared:?}");
+    assert!(cleared[0].get("headless").is_none(), "{:?}", cleared[0]);
+}
+
 /// A chat the router opens for an agent a manager started shows under that
 /// manager, muted, from its first `topic` event, before the teams watcher
 /// places it; once released, the listing's empty managers take it out.

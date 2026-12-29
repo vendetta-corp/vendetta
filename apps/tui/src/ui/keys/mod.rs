@@ -7,7 +7,7 @@ mod workers;
 
 use super::*;
 #[cfg(test)]
-pub(super) use workers::restart_outcome;
+pub(super) use workers::{restart_outcome, restart_rpc_refusal};
 
 /// What the loop does after an event.
 pub(super) enum Flow {
