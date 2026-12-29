@@ -6,10 +6,10 @@ use super::{Desk, answer};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
-use vendetta_harness::native::{Delivery, StoredRow};
+use vendetta_harness::native::{Delivery, ModelSwitch, StoredRow};
 use vendetta_harness::usage::model_name;
 use vendetta_harness::wire::{MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name};
-use vendetta_harness_claude::{Switch, switch_said};
+use vendetta_harness_claude::{Switch, only_in_terminal, switch_said};
 
 /// The most ids of messages kept to know one that comes again.
 const MAX_GIVEN: usize = 512;
@@ -43,24 +43,46 @@ pub(super) struct Turns {
     given: VecDeque<(String, Delivery)>,
     /// Those of them Claude has not said it has.
     unsure: Vec<String>,
+    /// Those of the keeper before this one that Claude had not said it has: one is given again once
+    /// neither Claude nor its transcript knows it.
+    lost: Vec<String>,
     /// The ids its transcript has from before this process: one given then is not given again.
     earlier: HashSet<u128>,
     /// The commands Claude said it takes, without their slash.
     commands: HashSet<String>,
     /// What Claude was asked and has not answered.
     asked: Vec<Asked>,
-    /// The commands among the messages that have not ended, by command id.
-    slashes: Vec<String>,
+    /// The commands among the messages that have not ended.
+    slashes: Vec<Slash>,
     /// The command Claude carries out.
     now: Option<String>,
     /// The last one given while Claude was at rest: it begins at once.
     at_once: Option<String>,
     /// A turn goes on, since Claude named what it works with.
     in_turn: bool,
+    /// The messages whose words the next one's row begins with.
+    merged: Vec<String>,
     /// That turn took a message after the one it began with.
     joined: bool,
     /// The conversation has a name, or one is on its way.
     named: bool,
+}
+
+struct Slash {
+    id: String,
+    /// What a `/model` or an `/effort` is to change, and to what.
+    sets: Option<(&'static str, String)>,
+}
+
+impl Slash {
+    fn new(id: String, text: &str) -> Self {
+        let sets = ["model", "effort"].into_iter().find_map(|what| {
+            let to = text.strip_prefix('/')?.strip_prefix(what)?;
+            let to = to.strip_prefix(char::is_whitespace)?.trim();
+            (!to.is_empty()).then(|| (what, to.to_owned()))
+        });
+        Self { id, sets }
+    }
 }
 
 /// A request on its way to Claude.
@@ -100,8 +122,9 @@ impl Turns {
         let messages: Value = waiting
             .map(|(id, _)| {
                 json!({"id": id, "sure": !self.unsure.contains(id), "back": back(id),
-                    "slash": self.slashes.contains(id)})
+                    "slash": self.slashes.iter().any(|slash| slash.id == *id)})
             })
+            .chain(self.lost.iter().map(|id| json!({"id": id, "sure": false})))
             .collect();
         json!({"messages": messages, "joined": self.joined, "named": self.named})
     }
@@ -118,7 +141,7 @@ impl Turns {
             }
             self.note(id.clone(), Delivery::Waiting);
             if message["slash"] == true {
-                self.slashes.push(id.clone());
+                self.slashes.push(Slash::new(id.clone(), ""));
             }
             if self.in_transcript(&id) {
                 self.read(desk, id);
@@ -131,8 +154,8 @@ impl Turns {
     pub(super) fn rejoined(&mut self, desk: &mut Desk, claude: &Value) {
         // One Claude never said it has may not have reached it: the worker's next try gives it
         // again, under the id Claude would know it by.
-        let unsure = std::mem::take(&mut self.unsure);
-        self.given.retain(|(id, _)| !unsure.contains(id));
+        self.lost = std::mem::take(&mut self.unsure);
+        self.given.retain(|(id, _)| !self.lost.contains(id));
         self.in_turn = claude["session_state"] != "idle";
         self.joined &= self.in_turn;
         // At rest it holds no message, so those it had are read, but for one it was asked to give
@@ -215,16 +238,25 @@ impl Turns {
             "user" if line["isReplay"] == true => {
                 let uuid = line["uuid"].as_str().unwrap_or_default();
                 let id = plain(uuid);
+                self.found(&id);
                 if self.fate(&id).is_none() {
+                    self.earlier.extend(u128::from_str_radix(&id, 16));
                     return;
                 }
                 let rows = &mut desk.host.rows;
                 if !rows.iter().any(|row| row.id == id) {
-                    if rows.len() >= MAX_FATES {
-                        rows.pop_front();
+                    self.merged.push(id.clone());
+                    // Of several that begin a turn together, the last is said within it, and its row
+                    // has them all.
+                    if self.in_turn {
+                        for (part, id) in (0..).zip(self.merged.drain(..)) {
+                            if rows.len() >= MAX_FATES {
+                                rows.pop_front();
+                            }
+                            let row = uuid.to_owned();
+                            rows.push_back(StoredRow { id, row, part });
+                        }
                     }
-                    let (id, row) = (id.clone(), uuid.to_owned());
-                    rows.push_back(StoredRow { id, row, part: 0 });
                 }
                 // All it says of one that a keeper gave it before.
                 self.began(desk, id);
@@ -289,8 +321,23 @@ impl Turns {
         if changed {
             desk.host.note_header();
         }
+        let slash = self
+            .slashes
+            .iter()
+            .find(|s| Some(&s.id) == self.now.as_ref());
+        let sets = slash.and_then(|slash| slash.sets.clone());
+        // Claude says it otherwise than any other effort.
+        let kept = sets.is_some() && switch_said(said).is_none() && !said.starts_with("Ultracode ");
+        if let Some(switch) = &mut desk.snapshot().switch
+            && Some(&switch.id) == self.now.as_ref()
+        {
+            switch.running = false;
+            if let (false, Some(("model", model))) = (kept, sets) {
+                switch.took = Some(model);
+            }
+        }
         if self.now.is_some() && self.now == waiting(desk) {
-            let status = match said.trim_end().ends_with(NOT_HERE) {
+            let status = match kept || said.trim_end().ends_with(NOT_HERE) {
                 true => Settlement::Rejected,
                 false => Settlement::Accepted,
             };
@@ -307,11 +354,12 @@ impl Turns {
                 (None, _) => Settlement::Rejected,
                 (Some(said), Some(now)) => {
                     let mut left = said["still_queued"].as_array().into_iter().flatten();
-                    // The turn took it before it ended.
+                    // The turn took it before it ended. Taken back first, it could not be given
+                    // again: Claude passes over an id it had.
                     let taken = said["still_queued"].is_array()
                         && !left.any(|id| id.as_str().map(plain).as_ref() == Some(&now));
                     match taken {
-                        true => Settlement::Taken,
+                        true => Settlement::ReadAndStopped,
                         false => Settlement::Accepted,
                     }
                 }
@@ -385,14 +433,28 @@ impl Turns {
         self.given.push_back((id, fate));
     }
 
+    /// Claude has a message that this keeper had for lost.
+    fn found(&mut self, id: &str) {
+        if let Some(at) = self.lost.iter().position(|lost| lost == id) {
+            let id = self.lost.remove(at);
+            self.note(id, Delivery::Waiting);
+        }
+    }
+
     /// What Claude says became of a message: `queued` is given, `started` read.
     fn became(&mut self, desk: &mut Desk, line: &Value) {
         let id = plain(line["command_uuid"].as_str().unwrap_or_default());
+        let state = line["state"].as_str().unwrap_or_default();
+        // Any other says nothing of it.
+        if !matches!(state, "queued" | "started" | "completed" | "cancelled") {
+            return;
+        }
+        self.found(&id);
         self.unsure.retain(|unsure| *unsure != id);
         let Some(fate) = self.fate(&id).map(|fate| *fate) else {
             return;
         };
-        match line["state"].as_str().unwrap_or_default() {
+        match state {
             // Claude may say it once more of one it began.
             "queued" if fate == Delivery::Waiting => {
                 desk.host.report(id.clone(), fate);
@@ -404,11 +466,15 @@ impl Turns {
             }
             "started" => self.began(desk, id),
             state @ ("completed" | "cancelled") => {
-                if fate == Delivery::Waiting && state == "cancelled" {
-                    self.settled(desk, id.clone(), Delivery::Cancelled);
+                if fate == Delivery::Waiting {
+                    let now = match state {
+                        "cancelled" => Delivery::Cancelled,
+                        _ => Delivery::Read,
+                    };
+                    self.settled(desk, id.clone(), now);
                 }
                 self.now.take_if(|now| *now == id);
-                self.slashes.retain(|slash| *slash != id);
+                self.slashes.retain(|slash| slash.id != id);
                 let fate = self.fate(&id).map_or(fate, |fate| *fate);
                 finish(desk, &id, fate);
             }
@@ -423,8 +489,17 @@ impl Turns {
         }
         self.read(desk, id.clone());
         self.joined |= self.in_turn;
-        if self.slashes.contains(&id) {
+        if let Some(slash) = self.slashes.iter().find(|slash| slash.id == id) {
             within(desk, &id, ENDS);
+            if matches!(slash.sets, Some(("model", _))) {
+                let id = id.clone();
+                let took = desk.snapshot().switch.take().and_then(|was| was.took);
+                desk.snapshot().switch = Some(ModelSwitch {
+                    id,
+                    running: true,
+                    took,
+                });
+            }
             self.now = Some(id);
         } else {
             finish(desk, &id, Delivery::Read);
@@ -446,18 +521,15 @@ impl Turns {
         if text.starts_with('!') {
             return Some("An agent without a terminal runs no `!` commands. Ask for the command in words, or start the message with something else.".into());
         }
-        let word = text.strip_prefix('/')?.split_whitespace().next()?;
-        // A path, or words that only begin with a slash.
-        if word.contains('/') {
-            return None;
-        }
+        let word = text.split_whitespace().next()?.strip_prefix('/')?;
         // It would give the conversation another id, as a regular agent refuses it too.
         if matches!(word, "clear" | "new" | "reset") {
             return Some(format!(
                 "/{word} starts another conversation, which only a terminal can do. Create a new agent instead. Nothing was sent."
             ));
         }
-        (!self.commands.contains(word))
+        // Any other word is no command: a path, or words that only begin with a slash.
+        (!self.commands.contains(word) && only_in_terminal(word))
             .then(|| format!("Claude has no /{word} without a terminal. Nothing was sent."))
     }
 
@@ -485,7 +557,14 @@ impl Turns {
         let text = command["text"].as_str().unwrap_or_default();
         // One that comes again is told how it stands, never run.
         if let Some(fate) = self.fate(&id).map(|fate| *fate) {
-            return desk.host.finish(Settlement::Accepted, Some(fate), None);
+            return match self.unsure.contains(&id) {
+                true => desk.host.finish(Settlement::Uncertain, None, None),
+                false => desk.host.finish(Settlement::Accepted, Some(fate), None),
+            };
+        }
+        if let Some(at) = self.lost.iter().position(|lost| *lost == id) {
+            self.lost.remove(at);
+            self.earlier.extend(earlier(&desk.host.identity.session_id));
         }
         let uuid = dashed(&id);
         let session = desk.host.identity.session_id.clone();
@@ -507,18 +586,24 @@ impl Turns {
         } else {
             ""
         };
+        // Behind a command it waits too, where it would join the turn before that one.
+        let behind = !self.slashes.is_empty();
         if slash {
-            self.slashes.push(id.clone());
+            self.slashes.push(Slash::new(id.clone(), text));
         } else {
             self.name(desk, text, &command["naming"]);
         }
-        desk.out.push(json!({
+        let mut line = json!({
             "type": "user",
             "message": {"role": "user", "content": format!("{sign}{text}")},
             "parent_tool_use_id": null,
             "session_id": session,
             "uuid": uuid,
-        }));
+        });
+        if behind {
+            line["priority"] = json!("later");
+        }
+        desk.out.push(line);
         // Settled once Claude says it has it.
         self.at_once = (!desk.running).then(|| id.clone());
         self.unsure.push(id.clone());

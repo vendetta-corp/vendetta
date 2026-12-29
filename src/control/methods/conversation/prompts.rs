@@ -1179,6 +1179,9 @@ pub(super) fn interrupt_agent(
             Err(error) if error.is::<interactive::Taken>() => {
                 return reject(InputBlockReason::Taken);
             }
+            Err(error) if error.is::<interactive::ReadAndStopped>() => {
+                return reject(InputBlockReason::ReadAndStopped);
+            }
             Err(error) if error.is::<interactive::AfterTurn>() => {
                 return reject(InputBlockReason::AfterTurn);
             }

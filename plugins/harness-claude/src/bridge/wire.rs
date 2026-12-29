@@ -589,6 +589,8 @@ pub(super) enum Settlement {
     /// A Send now interrupt left unsent: the prompts it was for already
     /// joined the running turn, which goes on with them.
     Taken,
+    /// A Send now interrupt that ended the turn just after it took its prompt.
+    ReadAndStopped,
     /// A Send now interrupt left unsent: its prompt still waits, but the
     /// running turn took an earlier one, so it goes when that turn ends.
     AfterTurn,

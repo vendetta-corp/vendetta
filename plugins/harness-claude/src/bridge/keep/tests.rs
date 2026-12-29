@@ -124,6 +124,7 @@ fn a_message_goes_under_its_id_and_is_given_then_read() {
     // Claude may say `queued` again of one it began.
     lifecycle(&mut keeper, "queued");
     assert_eq!(fate(&keeper), Delivery::Read);
+    in_a_turn(&mut keeper);
     hears(
         &mut keeper,
         r#"{"type":"user","message":{"role":"user","content":"hello"},"parent_tool_use_id":null,"uuid":"2b6cf5a6-c0e4-47d4-982e-1d7e64ad2116","isReplay":true}"#,
@@ -172,6 +173,69 @@ fn a_command_goes_as_it_is_and_a_path_as_words() {
         keeper.desk.out[0]["message"]["content"],
         "\u{2060}/etc/hosts is wrong"
     );
+    for text in ["/etc is full", "/ memory", "/\nhello", "/nosuch"] {
+        let (mut keeper, _folder) = self::keeper();
+        let _worker = submit(&mut keeper, text);
+        let given = keeper.desk.out[0]["message"]["content"].as_str().unwrap();
+        assert_eq!(given.strip_prefix('\u{2060}'), Some(text));
+    }
+}
+
+#[test]
+fn what_comes_behind_a_command_waits_for_it() {
+    let (mut keeper, _folder) = keeper();
+    in_a_turn(&mut keeper);
+    let given = |keeper: &mut Keeper, id: &str| {
+        let _worker = ask(keeper, json!({"op": "submit", "id": id, "text": "words"}));
+        keeper.desk.out.pop().unwrap()["priority"].clone()
+    };
+    assert_eq!(given(&mut keeper, &"3".repeat(32)), Value::Null);
+    let _worker = submit(&mut keeper, "/compact");
+    assert_eq!(given(&mut keeper, &"4".repeat(32)), "later");
+    lifecycle(&mut keeper, "started");
+    assert_eq!(given(&mut keeper, &"5".repeat(32)), "later");
+    lifecycle(&mut keeper, "completed");
+    assert_eq!(given(&mut keeper, &"6".repeat(32)), Value::Null);
+}
+
+/// Those that waited begin a turn together, as one row: the last one's.
+#[test]
+fn messages_that_begin_a_turn_together_are_parts_of_one_row() {
+    let (mut keeper, _folder) = keeper();
+    in_a_turn(&mut keeper);
+    let first = "3".repeat(32);
+    for id in [&first, MESSAGE] {
+        let _worker = ask(
+            &mut keeper,
+            json!({"op": "submit", "id": id, "text": "words"}),
+        );
+    }
+    keeper.heard(&json!({"type": "result", "num_turns": 1, "result": ""}));
+    let replay = |id: &str| json!({"type": "user", "uuid": turns::dashed(id), "isReplay": true});
+    keeper.heard(&replay(&first));
+    in_a_turn(&mut keeper);
+    keeper.heard(&replay(MESSAGE));
+    let rows = keeper.desk.host.rows.iter();
+    let rows: Vec<_> = rows.map(|row| (&*row.id, &*row.row, row.part)).collect();
+    assert_eq!(rows, [(&*first, UUID, 0), (MESSAGE, UUID, 1)]);
+}
+
+#[test]
+fn only_a_state_that_is_known_says_what_became_of_a_message() {
+    let (mut keeper, _folder) = keeper();
+    in_a_turn(&mut keeper);
+    let first = submit(&mut keeper, "words");
+    lifecycle(&mut keeper, "mislaid");
+    assert!(answered(first).is_none());
+    // Claude has not said it has it: no try is told that it waits.
+    let again = submit(&mut keeper, "words");
+    assert!(answered(again).unwrap().contains("uncertain"));
+    lifecycle(&mut keeper, "queued");
+    let again = submit(&mut keeper, "words");
+    assert!(answered(again).unwrap().contains("waiting"));
+    // `started` was not heard.
+    lifecycle(&mut keeper, "completed");
+    assert_eq!(fate(&keeper), Delivery::Read);
 }
 
 #[test]
@@ -535,6 +599,43 @@ fn the_next_keeper_knows_what_became_of_a_message() {
     assert!(said.unwrap().contains("read") && sent == 0);
 }
 
+/// The keeper before this one ended before it heard that Claude has the message.
+#[test]
+fn a_message_claude_took_from_an_earlier_keeper_is_not_given_again() {
+    let replay = json!({"type": "user", "uuid": UUID, "isReplay": true,
+        "message": {"role": "user", "content": "hello"}});
+    let lost = || {
+        let (mut was, folder) = keeper();
+        runs(&mut was, "running");
+        let _worker = submit(&mut was, "hello");
+        let (keeper, _folder) = next(&was, Default::default(), "running", json!([]));
+        drop(folder);
+        keeper
+    };
+    let started = json!({"type": "command_lifecycle", "command_uuid": UUID, "state": "started"});
+    for lines in [vec![&started, &replay], vec![&started], vec![&replay]] {
+        let mut keeper = lost();
+        lines.iter().for_each(|line| keeper.heard(line));
+        let again = submit(&mut keeper, "hello");
+        assert!(answered(again).unwrap().contains("\"read\""));
+        assert!(keeper.desk.out.is_empty(), "{lines:?}");
+    }
+    let mut keeper = lost();
+    lifecycle(&mut keeper, "queued");
+    let again = submit(&mut keeper, "hello");
+    assert!(answered(again).unwrap().contains("waiting") && keeper.desk.out.is_empty());
+    // One keeper more, and Claude still said nothing: it is not forgotten.
+    let (mut keeper, _folder) = next(&lost(), Default::default(), "running", json!([]));
+    keeper.heard(&started);
+    let again = submit(&mut keeper, "hello");
+    assert!(answered(again).unwrap().contains("\"read\"") && keeper.desk.out.is_empty());
+    // One nobody knows.
+    let (mut keeper, _folder) = self::keeper();
+    keeper.heard(&replay);
+    let again = submit(&mut keeper, "hello");
+    assert!(answered(again).unwrap().contains("\"read\"") && keeper.desk.out.is_empty());
+}
+
 /// A turn began, whose tool still runs.
 fn in_a_turn(keeper: &mut Keeper) {
     runs(keeper, "running");
@@ -619,10 +720,10 @@ fn send_now_ends_a_turn_only_for_a_message_that_waits_and_that_took_no_other() {
     let worker = ask(&mut keeper, now());
     answers(&mut keeper, "interrupt", json!({"still_queued": [UUID]}));
     assert!(answered(worker).unwrap().contains("\"ok\":true"));
-    // The turn took it before it ended.
+    // The turn took it before it ended: it is over, and does not go on with it.
     let worker = ask(&mut keeper, now());
     answers(&mut keeper, "interrupt", json!({"still_queued": []}));
-    assert!(answered(worker).unwrap().contains("taken"));
+    assert!(answered(worker).unwrap().contains("read_and_stopped"));
     keeper.desk.out.clear();
     lifecycle(&mut keeper, "started");
     let worker = ask(&mut keeper, now());
@@ -711,6 +812,31 @@ fn a_command_tells_its_answer_and_a_switch_the_model_and_effort() {
     let listed = keeper.desk.host.commands.as_ref().unwrap();
     assert_eq!(listed.len(), 5);
     assert_eq!(listed[4].description, "fresh one");
+    // What changes nothing is refused, in Claude's words, and leaves the model that took.
+    for (text, said, ok) in [
+        (
+            "/model opus",
+            "Set model to `Opus 5.6` for this session only",
+            true,
+        ),
+        ("/model nonsuch", "Model 'nonsuch' not found", false),
+        ("/effort silly", "Unknown option: silly", false),
+        (
+            "/effort ultracode",
+            "Ultracode on (this session only)",
+            true,
+        ),
+        ("/effort", "Usage: /effort <low|high>", true),
+    ] {
+        let told = command(&mut keeper, text, said);
+        assert_eq!(told.contains("\"rejected\":true"), !ok, "{told}");
+        assert!(told.contains(said), "{told}");
+        let switch = keeper.desk.host.snapshot.as_ref().unwrap().switch.clone();
+        let switch = switch.unwrap();
+        assert!(!switch.running && switch.took.as_deref() == Some("opus"));
+        keeper.turns = turns::Turns::default();
+        keeper.heard(&list);
+    }
     let said = command(
         &mut keeper,
         "/login",

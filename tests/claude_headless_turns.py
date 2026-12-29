@@ -6,7 +6,7 @@ runs a tool until the test lets it end:
 
 - The conversation is named from its first message, and its commands are listed.
 - While the tool runs, one message joins its turn, read, once, under its sender's name; one is withdrawn and
-  never reaches Claude; `/compact` waits, and runs after the turn; "After this turn" gets a turn of its own.
+  never reaches Claude; `/compact` waits, and runs after the turn, before the two sent behind it, which then begin one together; "After this turn" gets a turn of its own.
 - Send now ends the turn for a message that waits.
 - From a paired device of the app, a picture and a text file sent into a running turn reach it once, each as
   a saved file that holds the very bytes sent.
@@ -142,6 +142,11 @@ def main():
                 history = rpc.call('read_agent_history', {'id': agent()['id']})['messages']
                 return [row for row in history if f'WORD {word}' in row['text']]
 
+            def logged(word):
+                """The rows a chat shows of a message, from the message log."""
+                page = rpc.call('chat_log_page', {'chat': agent()['log_chat']})['rows']
+                return [row for row in page if row['kind'] == 'message' and f'WORD {word}' in (row.get('text') or '')]
+
             def begins(word):
                 """A turn whose tool runs until `go` is there."""
                 wait(lambda: agent('idle'), now)
@@ -172,21 +177,24 @@ def main():
             joins = send('WORD JOIN', origin={'kind': 'schedule', 'name': 'owned'})
             back = send('WORD BACK')
             compact = send('/compact')
-            assert [one.get('delivery') for one in (joins, back, compact)] == ['waiting'] * 3, (joins, back, compact)
+            behind = send('WORD BEHIND')
+            send('WORD LAST')
+            assert [one.get('delivery') for one in (joins, back, compact, behind)] == ['waiting'] * 4, (joins, back, compact, behind)
             gone = rpc.call('cancel_prompt', {'prompt': back['prompt']})
             assert gone['cancelled'] is True, gone
-            ends('JOIN')
+            ends('JOIN', 'BEHIND', 'LAST')
             assert model.of('JOIN')['new'] == ['JOIN'] and not model.of('BACK'), model.turns
             late = rpc.call('cancel_prompt', {'prompt': joins['prompt']})
             assert late['cancelled'] is False, late
             [transcript] = config.glob(f'projects/*/{first["session_id"]}.jsonl')
-            wait(lambda: 'compact_boundary' in transcript.read_text(), now)
+            for word in ('BEHIND', 'LAST'):
+                wait(lambda: [row['state'] for row in logged(word)] == ['read'], lambda: f'{logged(word)}\n{now()}')
+            stored = [json.loads(line) for line in transcript.read_text().splitlines()]
+            places = [next(at for at, row in enumerate(stored) if test(row)) for test in (
+                lambda row: row.get('subtype') == 'compact_boundary',
+                lambda row: row['type'] in ('user', 'attachment') and 'WORD BEHIND' in json.dumps(row))]
+            assert places == sorted(places), f'What came behind /compact went before it: {places}'
             assert '"type":"queued_command"' in transcript.read_text(), 'It joined no turn'
-
-            def logged(word):
-                """The rows a chat shows of a message, from the message log."""
-                page = rpc.call('chat_log_page', {'chat': agent()['log_chat']})['rows']
-                return [row for row in page if row['kind'] == 'message' and f'WORD {word}' in (row.get('text') or '')]
 
             def joined():
                 shown = logged('JOIN')
@@ -256,6 +264,10 @@ def main():
             for text, why in (('/login', '/login'), ('!ls', '`!`')):
                 refused = send(text)
                 assert refused['rejected'] is True and why in (refused.get('message') or ''), refused
+            refused = send('/effort silly')
+            assert refused['rejected'] is True and 'silly' in refused['message'], refused
+            assert send('/etc WORD PATH').get('submitted') is True
+            wait(lambda: model.of('PATH') and agent('idle'), now)
             for text in ('/model opus', '/effort high'):
                 done = send(text)
                 assert done.get('submitted') is True and 'Set ' in done['output'], done

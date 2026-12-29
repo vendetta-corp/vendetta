@@ -153,7 +153,7 @@ plan or other dialog, or close a panel.
 - Refuse what it can't do in a sentence; decline what nobody can answer.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
 - Never start a Claude on a conversation another one has.
-- After this turn: never Claude's `later`. Send now ends no turn that took another.
+- Claude's `later` is for order behind a command only.
 
 ## Validation
 

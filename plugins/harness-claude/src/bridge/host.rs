@@ -331,6 +331,7 @@ impl Host {
                     Settlement::Stopped => "stopped",
                     Settlement::Busy => "typing",
                     Settlement::Taken => "taken",
+                    Settlement::ReadAndStopped => "read_and_stopped",
                     Settlement::AfterTurn => "after_turn",
                     _ => "uncertain",
                 });
