@@ -2499,6 +2499,7 @@ fn headless_sdk_prompts_carry_given_id_and_synthetic_stop_hook_sends_back() {
         "type": "attachment",
         "isSidechain": false,
         "sessionId": CLAUDE_SESSION,
+        "entrypoint": "sdk-cli",
         "uuid": "row-1",
         "message": null,
         "attachment": {
@@ -2533,4 +2534,35 @@ fn headless_sdk_prompts_carry_given_id_and_synthetic_stop_hook_sends_back() {
     });
     assert!(Claude.is_links_continuation(&synthetic_stop));
     assert!(!Claude.is_user_input(&synthetic_stop));
+}
+
+/// Only of a Claude without a terminal: any other's rows keep the ids the log has them by.
+#[test]
+fn a_joined_message_goes_by_the_id_it_was_given_under() {
+    let mut row = json!({"type": "attachment", "uuid": "own", "entrypoint": "sdk-cli",
+        "isSidechain": false, "sessionId": "s",
+        "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "hi", "source_uuid": "given"}});
+    // Its keeper alone gives it prompts, so the log ties one whose id nobody says any more.
+    let mut first = json!({"type": "user", "uuid": "own", "entrypoint": "sdk-cli",
+        "promptSource": "sdk", "isSidechain": false, "sessionId": "s",
+        "message": {"role": "user", "content": "hi"}});
+    assert_eq!(crate::Claude.record_id(&row), Some("given"));
+    assert!(crate::Claude.is_given(&row) && crate::Claude.is_given(&first));
+    let mut told = first.clone();
+    told["origin"] = json!({"kind": "task-notification"});
+    assert!(!crate::Claude.is_given(&told));
+    for own in [
+        "<command-name>/model</command-name>",
+        "[Request interrupted by user]",
+    ] {
+        told = first.clone();
+        told["promptSource"] = Value::Null;
+        told["message"]["content"] = json!(own);
+        assert!(!crate::Claude.is_given(&told), "{own}");
+    }
+    row["entrypoint"] = json!("cli");
+    first["entrypoint"] = json!("cli");
+    first["promptSource"] = Value::Null;
+    assert_eq!(crate::Claude.record_id(&row), Some("own"));
+    assert!(!crate::Claude.is_given(&row) && !crate::Claude.is_given(&first));
 }

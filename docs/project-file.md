@@ -32,6 +32,7 @@ brief = "You own the API ..."
 
 [agents.ops]
 idle_stop = false             # always running, whatever [defaults] says
+headless = true               # headless (without a terminal); false forces regular (in a terminal)
 
 [agents.trainer]
 on = { os = "linux", tag = "gpu" }   # where it may run; see Placement
@@ -131,6 +132,10 @@ again.
 - **`name`** is its name everywhere; rename it in the file, as clients refuse to.
 - **`model`** and **`effort`** apply from its next start or resume. A member without
   them takes its manager's team choices, else its workflows' `[team]`.
+- **`headless`** (`true` or `false`) starts the declared agent headless (without a terminal)
+  or regular (in a terminal), overriding its workflows' `[team]` and `[harnesses.PROVIDER] headless`.
+  Refused on harnesses that cannot run headless. A changed `headless` counts from the
+  agent's next fresh start.
 - **`provider`** or **`cwd`** changed, or the agent removed from the file: the
   running conversation is left running as an ordinary agent, marked superseded, and
   a changed agent starts fresh.
@@ -234,8 +239,9 @@ stays in Vendetta, not the file. To change one, edit the file.
 - `quiet = true`, with `agent`: the turn a run starts alerts nobody unless the agent
   flags its reply (`vendetta agent notify`), as a team update's turn; for a schedule a
   webhook runs often, such as a manager routing pull request events.
-- Otherwise `provider`, `cwd`, and `new = true` (default) or `reuse = true`, as
-  `vendetta schedule add` takes them.
+- Otherwise `provider`, `cwd`, `headless` (`true` for headless without a terminal, `false`
+  for regular in a terminal; absent takes `[harnesses.PROVIDER] headless`), and `new = true`
+  (default) or `reuse = true`, as `vendetta schedule add` takes them.
 
 ## Workflows
 

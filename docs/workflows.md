@@ -40,10 +40,12 @@ description = "Reviews each change on its own"
 base = "member"           # also reads the member text
 instructions = "reviewer.md"
 harness = "codex"         # what an agent in this role runs on
+# headless = true         # start headless (without a terminal) or false for regular (in a terminal)
 codex = { effort = "high" }
 
 [team]                    # what a manager's new agents run on, unless it names them
 harness = "claude"
+# headless = true         # start team agents headless (without a terminal) by default
 claude = { model = "opus", effort = "medium" }
 
 [manager]
@@ -54,7 +56,7 @@ sub_managers = true       # whether a manager may start sub-managers
 
 An agent takes a named role at its create: `vendetta agent create --role reviewer`, or
 `role` in `create_agent`. It reads the role's text after its base role's, and starts on the
-role's harness, model, and effort unless the create names them. Each file is plain text, at most 16 KiB; a workflow at most 64 KiB. `vendetta workflow new
+role's harness, model, effort, and `headless` setting unless the create names them. Each file is plain text, at most 16 KiB; a workflow at most 64 KiB. `vendetta workflow new
 DIR NAME` starts one; `vendetta workflow check DIR` checks it.
 
 ## Agents and schedules

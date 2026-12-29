@@ -13,7 +13,8 @@ mod titles;
 mod tools;
 mod usage;
 
-pub use usage::{EFFORTS, Switch, compacted_since, effort_of, switches};
+pub use commands::only_in_terminal;
+pub use usage::{EFFORTS, Switch, compacted_since, effort_of, switch_said, switches};
 
 pub use usage::{cached_account, config_root, live_limits, merge_limits};
 
@@ -441,8 +442,10 @@ impl Plugin for Claude {
         )
     }
 
+    /// A message that joined a turn of a Claude without a terminal has a row of its own id, which
+    /// nobody is told: the one it was given under names it.
     fn record_id<'v>(&self, value: &'v Value) -> Option<&'v str> {
-        value["uuid"].as_str()
+        joined(value).or(value["uuid"].as_str())
     }
 
     /// Claude may repeat a final under the same UUID; this identifies it for dedupe.
@@ -474,13 +477,8 @@ impl Plugin for Claude {
     }
 
     fn given_name(&self, value: &Value) -> Option<String> {
-        let uuid = if root(value) && queued_prompt(&value["attachment"]) {
-            value["attachment"]["source_uuid"].as_str()?
-        } else if user(value) && value["promptSource"] == "sdk" {
-            value["uuid"].as_str()?
-        } else {
-            return None;
-        };
+        let own = || value["uuid"].as_str().filter(|_| from_keeper(value));
+        let uuid = joined(value).or_else(|| own().filter(|_| user(value)))?;
         let plain = uuid.replace('-', "");
         (plain.len() == 32 && plain.bytes().all(|b| b.is_ascii_hexdigit())).then_some(plain)
     }
@@ -1004,17 +1002,26 @@ fn transient_error(value: &Value) -> bool {
     api_error(value) && matches!(value["error"].as_str(), Some("server_error" | "overloaded"))
 }
 
-/// Whether a record is what Vendetta sent: the mod marks `origin`, and a
-/// headless Claude marks `promptSource: "sdk"` (or `source_uuid` on a queued
-/// attachment).
+/// Whether a record is what the owner sent through Vendetta: the mod marks that, and its name
+/// alone is on its own prompts too. Claude itself marks what one without a terminal was given.
 fn given(value: &Value) -> bool {
     let queued = &value["attachment"];
     match root(value) && queued_prompt(queued) {
-        true => sent_for_owner(&queued["origin"]) || queued["source_uuid"].is_string(),
-        false => {
-            user(value) && (sent_for_owner(&value["origin"]) || value["promptSource"] == "sdk")
-        }
+        true => sent_for_owner(&queued["origin"]) || joined(value).is_some(),
+        false => user(value) && (sent_for_owner(&value["origin"]) || from_keeper(value)),
     }
+}
+
+/// Whether a prompt came to a Claude without a terminal over its pipe, not from Claude itself.
+fn from_keeper(value: &Value) -> bool {
+    value["promptSource"] == "sdk" && value["origin"].is_null()
+}
+
+/// The id under which a Claude without a terminal was given a message that joined a turn.
+fn joined(value: &Value) -> Option<&str> {
+    let queued = &value["attachment"];
+    let is = value["entrypoint"] == "sdk-cli" && root(value) && queued_prompt(queued);
+    queued["source_uuid"].as_str().filter(|_| is)
 }
 
 fn sent_for_owner(origin: &Value) -> bool {
@@ -1302,7 +1309,7 @@ fn other_form(value: &Value) -> Option<OtherForm> {
                 text,
                 images,
                 &queued["origin"],
-                queued["source_uuid"].is_string(),
+                joined(value).is_some(),
             )),
             By::Other if is_said(&text) => Some(OtherForm::Told(text)),
             _ => None,

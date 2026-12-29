@@ -607,9 +607,12 @@ pub struct CreateArgs {
     /// In the project's tmux session, or a new terminal window.
     #[arg(long, value_parser = ["tmux", "terminal"])]
     pub placement: Option<String>,
-    /// Without any terminal, for a harness that can.
-    #[arg(long, hide = true, conflicts_with_all = ["placement", "terminal"])]
+    /// Start headless (without a terminal), for a harness that can.
+    #[arg(long, conflicts_with_all = ["placement", "regular", "terminal"])]
     pub headless: bool,
+    /// Start regular (in a terminal), overriding any headless default.
+    #[arg(long, conflicts_with_all = ["placement", "headless"])]
+    pub regular: bool,
     /// Where it runs: `host` (this worker), a project sandbox, or, with a
     /// coordinator, another worker or one of its sandboxes (WORKER,
     /// WORKER/SANDBOX), or a run a provisioner plugin adds: KIND makes a new

@@ -109,6 +109,7 @@ fn host() -> Host {
         choice_ms: None,
         reads: super::reads::Reads::new("k".into()),
         reads_along: false,
+        reads_told: false,
     }
 }
 #[test]

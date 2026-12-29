@@ -106,6 +106,22 @@ pub(super) struct HeaderEffort {
     cap: Option<String>,
 }
 impl HeaderEffort {
+    /// Of a Claude without a terminal, by the name it shows for the model.
+    pub(super) fn named(model: String, level: Option<String>) -> Self {
+        Self {
+            model,
+            unknown: level.is_none(),
+            level,
+            wanted: None,
+            cap: None,
+        }
+    }
+    pub(super) fn is_of(&self, model: &str) -> bool {
+        self.model == model
+    }
+    pub(super) fn at(&self, level: Option<String>) -> Self {
+        Self::named(self.model.clone(), level)
+    }
     fn valid(&self) -> bool {
         !self.model.is_empty()
             && self.model.len() <= 128
@@ -576,6 +592,8 @@ pub(super) enum Settlement {
     /// A Send now interrupt left unsent: the prompts it was for already
     /// joined the running turn, which goes on with them.
     Taken,
+    /// A Send now interrupt that ended the turn just after it took its prompt.
+    ReadAndStopped,
     /// A Send now interrupt left unsent: its prompt still waits, but the
     /// running turn took an earlier one, so it goes when that turn ends.
     AfterTurn,

@@ -98,6 +98,10 @@ pub(crate) fn check_declared(agents: &Tables, schedules: &Tables, roles: &[&str]
                 raw.agents.contains_key(name),
                 "{what}.agent names {name:?}, which is not one of the workflow's agents"
             );
+            ensure!(
+                schedule.headless.is_none(),
+                "{what}: a schedule for a declared agent takes its provider and folder; leave out headless"
+            );
         }
         ensure!(
             !schedule.quiet || schedule.agent.is_some(),

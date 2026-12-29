@@ -81,7 +81,10 @@ vendetta schedule disable review   # also: enable, remove
   Otherwise its exact conversation is resumed (omp, Codex, and Claude Code), in the folder it
   lives in, also when that was [changed](agents.md#a-folder-that-moved) since.
 - `--new` starts a fresh agent (Codex, omp, Claude Code, or OpenCode) in
-  the Agents tab of `--tmux-session`.
+  the Agents tab of `--tmux-session`. Pass `--headless` to start it headless (without a
+  terminal, for a harness that supports it) or `--regular` to start it regular (in a
+  terminal), overriding `[harnesses.PROVIDER] headless`. Schedules for existing or reused
+  headless chats work as for regular ones, resuming them headless when stopped.
 - `--project ID` instead of `--cwd` and `--tmux-session` runs in that project's checkout
   on `--place` (`host`, a sandbox, or with a coordinator `WORKER` or `WORKER/SANDBOX`; its default place when you give none), in
   `--subdir`, under the project's name; `--host` names the SSH host its own sandbox is
