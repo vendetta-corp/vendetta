@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-28
 lead: false
 ---
 
