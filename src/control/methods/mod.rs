@@ -60,7 +60,7 @@ pub(in crate::control::methods) use scan::{RELAYED_READ, Scans, launch_generatio
 pub(crate) use scan::{agents_launched, invalidate_scans};
 pub(in crate::control::methods) use team_ops::{MAX_TEAM_CALL, conversation_of, pins_view, place};
 #[cfg(test)]
-pub(in crate::control::methods) use team_ops::{known, pinned_conversation, unlisted};
+pub(in crate::control::methods) use team_ops::{conversations, known, pinned_conversation};
 pub(crate) use vendetta_protocol::reach::{changes_nothing, reads_recent_scan};
 
 pub(crate) struct Control {
