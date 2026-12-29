@@ -58,6 +58,9 @@ fn process_gone(_control: &mut Control, _name: &str, arguments: Value) -> Result
         gone,
         project_removed,
         ended: vendetta_agents::agents::stopping::ended(&args.process_key),
+        conversation_key: gone
+            .then(|| vendetta_agents::agents::early_keys::conversation_of(&args.process_key))
+            .flatten(),
     })?)
 }
 
