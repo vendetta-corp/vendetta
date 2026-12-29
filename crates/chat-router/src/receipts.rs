@@ -524,6 +524,9 @@ impl Router {
                     update,
                     "The agent already has your message in this turn; it goes on with it.",
                 ),
+            Err(error) if error.downcast_ref() == Some(&InputBlockReason::ReadAndStopped) => {
+                self.callback_refusal(update, InputBlockReason::ReadAndStopped.message())
+            }
             // An earlier one joined this turn: stopping it would leave that
             // one unanswered, so this one waits for the turn's end.
             Err(error) if error.downcast_ref() == Some(&InputBlockReason::AfterTurn) => self

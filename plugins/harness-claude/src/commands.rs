@@ -299,6 +299,11 @@ pub(crate) fn list(
     (true, commands)
 }
 
+/// Whether Claude has a command of this name that it may take only in its terminal.
+pub fn only_in_terminal(name: &str) -> bool {
+    HIDDEN.contains(&name)
+}
+
 /// Left out whatever defines it: a file by a hidden built-in's name runs the
 /// built-in, and the bridge refuses a reset.
 fn hidden(name: &str) -> bool {
