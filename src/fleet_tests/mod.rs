@@ -23,6 +23,7 @@ mod delete_turns;
 mod dialogs;
 mod fleet_places;
 mod fleet_projects;
+mod harness_limits;
 mod held_replies;
 mod homes;
 mod host_devices;

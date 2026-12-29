@@ -226,6 +226,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "agent_notes",
             "alerts",
             "fleet_resources",
+            "harness_limits",
             "launch_options",
             "list_agents",
             "list_history",
@@ -635,6 +636,7 @@ pub fn is_read_method(name: &str) -> bool {
                 | "deletions_list"
                 | "expose_targets"
                 | "fleet_resources"
+                | "harness_limits"
                 | "harness_logo"
                 | "harnesses"
                 | "launch_options"

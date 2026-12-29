@@ -2,12 +2,16 @@
 //! one card per login with its windows as meters, a Refresh button, and the
 //! "As of" timestamp.
 
+use crate::collect::agy_logins;
 use crate::format;
 use crate::model::{AgyUsage, ClaudeAccount, CodexUsage, LimitWindow, OmpAccount, UsageSnapshot};
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 
 pub const PAGE: &str = "usage";
+/// What this computer's own app reads in its place (`ui_page`): without the
+/// Antigravity of the other computers.
+pub const OWN: &str = "usage-own";
 const MAX_KEY: usize = 200;
 const WARN_PCT: f64 = 80.0;
 const ALARM_PCT: f64 = 95.0;
@@ -205,16 +209,22 @@ fn build_claude_cards(
 
 fn build_agy_card(
     nodes: &mut Map<String, Value>,
+    login: usize,
+    title: String,
     agy: &AgyUsage,
     now_ms: i64,
     cards: &mut Vec<String>,
 ) {
+    let of = match login {
+        0 => String::new(),
+        login => format!(":login{login}"),
+    };
     let mut children = Vec::new();
     for (t_idx, tier) in agy.tiers.iter().enumerate() {
         let mut limits = tier.limits.clone();
         limits.sort_by_key(|l| (l.window_minutes.unwrap_or(u64::MAX), l.name.clone()));
         for (l_idx, limit) in limits.iter().enumerate() {
-            let m_key = format!("m:agy:{t_idx}:{l_idx}");
+            let m_key = format!("m:agy{of}:{t_idx}:{l_idx}");
             nodes.insert(
                 m_key.clone(),
                 meter(
@@ -232,13 +242,39 @@ fn build_agy_card(
     }
     cards.push(card(
         nodes,
-        "card:agy".into(),
+        format!("card:agy{of}"),
         "agy",
-        "Antigravity".into(),
-        "h:agy".into(),
+        title,
+        format!("h:agy{of}"),
         &agy.harnesses,
         children,
     ));
+}
+
+/// One card a login, named by its computers when there are several.
+fn build_agy_cards(
+    nodes: &mut Map<String, Value>,
+    snapshot: &UsageSnapshot,
+    own: bool,
+    now_ms: i64,
+    cards: &mut Vec<String>,
+) {
+    if own || snapshot.agy_elsewhere.is_empty() {
+        build_agy_card(nodes, 0, "Antigravity".into(), &snapshot.agy, now_ms, cards);
+        return;
+    }
+    let logins = agy_logins(snapshot);
+    let several = logins.len() > 1;
+    for (login, (computers, agy)) in logins.iter().enumerate() {
+        // One whose name isn't known yet goes unnamed.
+        let named = computers.iter().filter(|name| !name.is_empty());
+        let named: Vec<&str> = named.map(String::as_str).collect();
+        let title = match several && !named.is_empty() {
+            true => format!("Antigravity · {}", named.join(", ")),
+            false => "Antigravity".to_owned(),
+        };
+        build_agy_card(nodes, login, title, agy, now_ms, cards);
+    }
 }
 
 fn build_codex_card(
@@ -326,8 +362,9 @@ fn build_omp_cards(
     }
 }
 
-/// Builds the full `ui_set_page` payload for `usage`.
-pub fn build(snapshot: &UsageSnapshot, now_ms: i64) -> Value {
+/// Builds the full `ui_set_page` payload for `usage`, or for this computer's
+/// `own` app.
+pub fn build(snapshot: &UsageSnapshot, own: bool, now_ms: i64) -> Value {
     let mut nodes = Map::new();
     let as_of = format::clock(snapshot.as_of_ms.max(now_ms), now_ms);
     let subtitle = if as_of.is_empty() {
@@ -357,7 +394,7 @@ pub fn build(snapshot: &UsageSnapshot, now_ms: i64) -> Value {
 
     let mut cards = Vec::new();
     build_claude_cards(&mut nodes, &snapshot.claude_accounts, now_ms, &mut cards);
-    build_agy_card(&mut nodes, &snapshot.agy, now_ms, &mut cards);
+    build_agy_cards(&mut nodes, snapshot, own, now_ms, &mut cards);
     build_codex_card(&mut nodes, &snapshot.codex, now_ms, &mut cards);
     build_omp_cards(&mut nodes, &snapshot.omp_accounts, now_ms, &mut cards);
 
@@ -393,13 +430,14 @@ pub fn build(snapshot: &UsageSnapshot, now_ms: i64) -> Value {
     );
 
     json!({
-        "page": PAGE,
+        "page": if own { OWN } else { PAGE },
         "title": "Usage",
         "root": "top",
         "nodes": nodes
     })
 }
 
+/// The highest of this computer's page: its own app shows the same figure.
 fn peak_limit(snapshot: &UsageSnapshot) -> Option<f64> {
     snapshot
         .claude_accounts
@@ -543,6 +581,8 @@ pub mod tests {
                     ],
                 },
             ],
+            computer: "desk".into(),
+            agy_elsewhere: Vec::new(),
             agy: AgyUsage {
                 state: SourceState::Ready,
                 as_of_ms: Some(now - 60_000),
@@ -640,7 +680,7 @@ pub mod tests {
     #[test]
     fn builds_one_card_per_login_without_removed_sections() {
         let snap = sample_snapshot();
-        let page = build(&snap, snap.as_of_ms);
+        let page = build(&snap, false, snap.as_of_ms);
         assert_eq!(page["page"], "usage");
         assert_eq!(page["title"], "Usage");
         let nodes = page["nodes"].as_object().unwrap();
@@ -688,7 +728,7 @@ pub mod tests {
 
         let mut shared_codex = snap.clone();
         shared_codex.codex.harnesses = vec!["Codex".into(), "omp".into()];
-        let shared_page = build(&shared_codex, shared_codex.as_of_ms);
+        let shared_page = build(&shared_codex, false, shared_codex.as_of_ms);
         assert_eq!(shared_page["nodes"]["h:codex"]["text"], "Codex, omp");
     }
 
@@ -717,12 +757,13 @@ pub mod tests {
     #[test]
     fn usage_fixtures_match_current_builder() {
         let snap = sample_snapshot();
-        let page = build(&snap, snap.as_of_ms);
+        let page = build(&snap, false, snap.as_of_ms);
         let empty = build(
             &UsageSnapshot {
                 as_of_ms: snap.as_of_ms,
                 ..UsageSnapshot::default()
             },
+            false,
             snap.as_of_ms,
         );
         let mut nav = Nav::default();

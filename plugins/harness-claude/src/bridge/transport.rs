@@ -76,6 +76,44 @@ pub(super) fn retire(pid: u32, start: &str, root: u32) -> Result<()> {
     Ok(())
 }
 
+/// Removes what a helper killed as it bound `path` left: its socket, its note missing or
+/// half written. One just made may be a live helper's, and is left to it.
+fn reclaim_unfinished(path: &Path, socket: Option<&fs::Metadata>) -> Result<()> {
+    let provenance = path.with_extension("owner");
+    let note = fs::symlink_metadata(&provenance).ok();
+    ensure!(
+        note.as_ref().is_none_or(fs::Metadata::is_file),
+        "Unsafe socket provenance"
+    );
+    for meta in socket.iter().copied().chain(&note) {
+        ensure!(
+            meta.uid() == uid()
+                && meta
+                    .modified()?
+                    .elapsed()
+                    .is_ok_and(|age| age > RETIRE_TIME),
+            "A helper may still be starting"
+        );
+    }
+    if let Some(socket) = socket {
+        ensure!(socket.file_type().is_socket(), "Unsafe socket");
+        match vendetta_protocol_rt::bounded::connect(path, Instant::now() + IO_TIME) {
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => (),
+            _ => bail!("Unfinished socket still accepts connections or has unknown state"),
+        }
+        let now = fs::symlink_metadata(path)?;
+        ensure!(
+            now.dev() == socket.dev() && now.ino() == socket.ino(),
+            "Socket replaced during recovery"
+        );
+        fs::remove_file(path)?;
+    }
+    if note.is_some() {
+        fs::remove_file(provenance)?;
+    }
+    Ok(())
+}
+
 pub(super) fn reclaim_socket(path: &Path, root: u32, root_start: &str) -> Result<()> {
     reclaim_owned_socket(path, root, root_start, None)
 }
@@ -108,6 +146,9 @@ pub(super) fn reclaim_owned_socket(
         {
             return Ok(());
         }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && helper.is_none() => {
+            return reclaim_unfinished(path, socket.as_ref());
+        }
         Err(error) => return Err(error.into()),
     };
     let meta = file.metadata()?;
@@ -118,7 +159,12 @@ pub(super) fn reclaim_owned_socket(
     let mut bytes = Vec::new();
     file.take(4097).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 4096, "Oversized socket provenance");
-    let owner: SocketOwner = serde_json::from_slice(&bytes)?;
+    let owner: SocketOwner = match serde_json::from_slice(&bytes) {
+        Err(error) if error.is_eof() && helper.is_none() => {
+            return reclaim_unfinished(path, socket.as_ref());
+        }
+        owner => owner?,
+    };
     ensure!(
         owner.root == root && owner.root_start == root_start && owner.uid == uid(),
         "Socket root mismatch"
@@ -227,25 +273,31 @@ impl Socket {
             ino: meta.ino(),
             owner_inode: None,
         };
+        // Whole or not there: a helper may be killed at any moment, and the next one reads it.
+        let note = serde_json::to_vec(&SocketOwner {
+            root,
+            root_start: root_start.into(),
+            helper: std::process::id(),
+            helper_start: helper_start.into(),
+            uid: uid(),
+            dev: socket.dev,
+            ino: socket.ino,
+        })?;
+        let written = socket
+            .path
+            .with_extension(format!("owner-{}", std::process::id()));
+        let _ = fs::remove_file(&written);
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(socket.path.with_extension("owner"))?;
+            .open(&written)?;
+        file.write_all(&note)?;
         let meta = file.metadata()?;
+        let linked = fs::hard_link(&written, socket.path.with_extension("owner"));
+        let _ = fs::remove_file(&written);
+        linked?;
         socket.owner_inode = Some((meta.dev(), meta.ino()));
-        serde_json::to_writer(
-            &mut file,
-            &SocketOwner {
-                root,
-                root_start: root_start.into(),
-                helper: std::process::id(),
-                helper_start: helper_start.into(),
-                uid: uid(),
-                dev: socket.dev,
-                ino: socket.ino,
-            },
-        )?;
         Ok(socket)
     }
 }

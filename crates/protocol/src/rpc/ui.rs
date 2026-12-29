@@ -89,7 +89,7 @@ pub enum PluginState {
 pub struct UiSetContributions {
     pub contributions: Vec<Contribution>,
     /// Up to 8 page id prefixes, lowercase words each ending in `-` or `_`,
-    /// whose pages it builds when one is opened (`ui_wanted`).
+    /// or a page's whole id, whose pages it builds when one is opened (`ui_wanted`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_demand: Option<Vec<String>>,
     /// Those of `on_demand` built again on each whole read.
@@ -179,7 +179,15 @@ pub struct UiSetPage {
     pub nodes: BTreeMap<String, Value>,
 }
 
-request!(UiSetPage = "ui_set_page" => Done);
+request!(UiSetPage = "ui_set_page" => PageSet);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PageSet {
+    /// How long ago a client last read the page, in milliseconds. One that has
+    /// it open reads each change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_ms: Option<u64>,
+}
 
 /// Removes one of the calling plugin's pages.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
