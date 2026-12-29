@@ -21,7 +21,7 @@ fn keeper() -> (Keeper, tempfile::TempDir) {
     };
     let mut host = Host::new(identity, folder.path().join("record.json"), &[]);
     host.headless = true;
-    let mut keeper = Keeper::new(host, false).unwrap();
+    let mut keeper = Keeper::new(host, Default::default()).unwrap();
     keeper.settle();
     assert_eq!(state(&keeper), State::Unknown);
     let [first] = &keeper.desk.out[..] else {
@@ -277,11 +277,11 @@ fn one_claude_has_a_conversation() {
     write("7.json", r#"{"pid":7,"sessionId":"one"}"#);
     write("8.json", r#"{"pid":8,"sessionId":"two"}"#);
     write("9.json", "half");
-    let holder = |session, runs: fn(u32) -> bool| adopt::holder(folder.path(), session, runs);
-    assert_eq!(holder("one", |_| true), Some(7));
+    let holder = |session, runs: fn(u32, i64) -> bool| adopt::holder(folder.path(), session, runs);
+    assert_eq!(holder("one", |_, _| true), Some(7));
     // A file its Claude left behind holds nothing.
-    assert_eq!(holder("one", |_| false), None);
-    assert_eq!(holder("three", |_| true), None);
+    assert_eq!(holder("one", |_, _| false), None);
+    assert_eq!(holder("three", |_, _| true), None);
 }
 
 #[test]
@@ -298,4 +298,144 @@ fn a_launch_names_its_conversation() {
     assert!(old.resumed && old.session == UUID);
     assert!(launch(&["claude", "--settings", "{}"]).is_err());
     assert!(launch(&["env"]).is_err());
+}
+
+#[test]
+fn a_late_answer_settles_no_other_command() {
+    for subtype in ["success", "error"] {
+        let (mut keeper, _folder) = keeper();
+        let first = ask(&mut keeper, json!({"op": "interrupt"}));
+        let asked = keeper.desk.out.pop().unwrap();
+        keeper.desk.host.expire();
+        assert!(answered(first).is_some());
+        let second = submit(&mut keeper, "hello");
+        keeper.heard(&json!({"type": "control_response", "response": {
+            "subtype": subtype, "request_id": asked["request_id"], "error": "too late"}}));
+        assert!(keeper.desk.host.pending.is_some(), "{subtype}");
+        lifecycle(&mut keeper, "queued");
+        assert!(answered(second).unwrap().contains(MESSAGE), "{subtype}");
+    }
+}
+
+#[test]
+fn open_prompts_never_outgrow_an_answer() {
+    let (mut keeper, _folder) = keeper();
+    for at in 0..12 {
+        keeper.heard(&json!({"type": "control_request", "request_id": format!("{at:032x}"),
+            "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": format!("t{at}"),
+                "input": {"command": "\"".repeat(16_000)}}}));
+    }
+    let shown = |keeper: &Keeper| {
+        keeper
+            .desk
+            .host
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .approvals
+            .clone()
+    };
+    let mut left = 12;
+    // Each is shown and answered in its turn.
+    while let Some(first) = shown(&keeper).first().cloned() {
+        let bytes = serde_json::to_vec(&shown(&keeper)).unwrap().len();
+        assert!(bytes <= super::super::MAX_APPROVALS_BYTES + 2, "{bytes}");
+        let approve = json!({"op": "approve", "approval_id": first.id, "allow": true});
+        ask(&mut keeper, approve);
+        left -= 1;
+    }
+    assert_eq!(left, 0);
+}
+
+/// A process with pipes of its own, held as a started Claude is.
+fn held(folder: &std::path::Path, seconds: &str) -> Held {
+    use std::os::unix::process::CommandExt;
+    let claude = std::process::Command::new("sleep")
+        .arg(seconds)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    Held {
+        claude,
+        pipes: Pipes::make(folder, &nonce().unwrap()).unwrap(),
+        told: false,
+    }
+}
+
+#[test]
+fn a_claude_nobody_was_told_of_ends_and_a_known_one_goes_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = std::fs::canonicalize(folder.path()).unwrap().join("keep");
+    let pipes = || std::fs::read_dir(&folder).unwrap().count();
+    // SAFETY: signal 0 only asks.
+    let runs = |pid: u32| unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+    let untold = held(&folder, "60");
+    let pid = untold.claude.id();
+    assert_eq!(pipes(), 2);
+    drop(untold);
+    assert!(!runs(pid) && pipes() == 0);
+
+    let mut known = held(&folder, "60");
+    let pid = known.claude.id();
+    known.told = true;
+    drop(known);
+    assert!(runs(pid) && pipes() == 2);
+    // SAFETY: the process this test started, which nothing else reaps.
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), 0);
+    }
+
+    let mut ended = held(&folder, "0");
+    ended.told = true;
+    ended.claude.wait().unwrap();
+    drop(ended);
+    assert_eq!(pipes(), 2, "only those of the one that was left");
+}
+
+#[test]
+fn a_flood_is_read_in_parts_and_a_line_too_long_is_passed_over() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = std::fs::canonicalize(folder.path()).unwrap().join("keep");
+    let mut pipes = Pipes::make(&folder, "flood").unwrap();
+    let (_input, mut output) = pipes.ends().unwrap();
+    let writes = std::thread::spawn(move || {
+        let line = format!("{}\n", json!({"text": "x".repeat(1000)}));
+        for _ in 0..4000 {
+            output.write_all(line.as_bytes()).unwrap();
+        }
+        let long = vec![b'x'; 1024 * 1024];
+        for _ in 0..65 {
+            output.write_all(&long).unwrap();
+        }
+        output.write_all(b"\n{\"last\":true}\n").unwrap();
+        output
+    });
+    let (mut lines, mut last) = (0, false);
+    while !last {
+        let read = pipes.read().unwrap();
+        assert!(read.len() <= 1100, "{} lines at once", read.len());
+        last = read.last().is_some_and(|line| line["last"] == true);
+        lines += read.len();
+        std::thread::yield_now();
+    }
+    assert_eq!(lines, 4001);
+    writes.join().unwrap();
+}
+
+#[test]
+fn a_message_of_an_earlier_process_is_not_given_again() {
+    let mut ids = Default::default();
+    // One lies across what is read at once.
+    let text = format!(
+        "{}{{\"uuid\":\"{UUID}\"}}\n{{\"x\":\"no-id\"}}",
+        "y".repeat(256 * 1024 - 20)
+    );
+    turns::quoted_ids(text.as_bytes(), &mut ids).unwrap();
+    assert_eq!(ids.len(), 1);
+    let (mut keeper, _folder) = keeper();
+    keeper.turns = turns::Turns::new(ids);
+    let worker = submit(&mut keeper, "hello");
+    assert!(keeper.desk.out.is_empty());
+    assert!(answered(worker).unwrap().contains("\"read\""));
 }

@@ -15,6 +15,7 @@ Linux, a process group elsewhere) that ends with everything in it, as an update 
 - Restarted, or stopped and resumed, nothing of the old one runs on, and the new one has no
   terminal either and knows the conversation.
 - Its keeper killed, Claude goes on; a message waits until a forced restart, and is given once.
+- With its keeper and its record gone it is still listed, and Stop ends it.
 
 Run after the itest build: python3 tests/claude_headless.py"""
 import contextlib
@@ -215,7 +216,7 @@ def main():
                 return int(parent)
 
             created = subprocess.run([str(BINARY), '--config', str(worker_config), 'agent', 'create', '--provider',
-                                      'claude', '--headless', '--cwd', str(project), '--project', 'headless'],
+                                      'claude', '--headless', '--name', 'Owned name', '--cwd', str(project), '--project', 'headless'],
                                      env=env, capture_output=True, text=True)
             assert created.returncode == 0, f'{created}\n{tail()}'
             first = wait(lambda: agent('idle'), now)
@@ -223,6 +224,7 @@ def main():
             assert first['headless'] is True and not first.get('pane'), first
             send('FIRST')
             answered('FIRST')
+            wait(lambda: agent()['title'] == 'Owned name', now)
             print('PASS created without a terminal, it answers a message', flush=True)
 
             send('DECLINE')
@@ -298,8 +300,17 @@ def main():
             kept[:] = [last['pid'], keeper(last['pid'])]
             answered('LATER')
             print('PASS it outlives its keeper; a message waits, and a forced restart gives it once', flush=True)
-            rpc.call('close_agent', {'id': wait(lambda: agent('idle'), now)['id']})
+
+            wait(lambda: agent('idle'), now)
+            os.kill(kept[1], signal.SIGKILL)
+            for record in owned_worker.native_records(env).glob(f'claude-native-{kept[0]}-*.json'):
+                record.unlink()
+            left = wait(lambda: agent('unknown'), now)
+            assert left['pid'] == kept[0] and left['headless'] is True, left
+            closed = rpc.call('close_agent', {'id': agent()['id']})
+            assert closed.get('terminated') is True, closed
             wait(lambda: not any(map(alive, kept)), f'{kept} still run')
+            print('PASS with its keeper and its record gone it is still listed, and Stop ends it', flush=True)
     finally:
         HOLD.set()
         for pid in kept:

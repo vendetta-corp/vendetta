@@ -843,6 +843,11 @@ impl Monitor {
                 .and_then(|path| path.to_str().map(String::from))
                 .unwrap_or_default();
             let terminal = has_terminal;
+            // Listed, and stopped, also with its record gone.
+            let headless = signal.headless
+                || harness.capabilities.headless
+                    && !terminal
+                    && vendetta_harness::native::is_kept(pid);
             let multiplexed = ancestry
                 .iter()
                 // Linux names tmux's server `tmux: server`; macOS keeps `tmux`.
@@ -860,7 +865,7 @@ impl Monitor {
             // it by its id where none is (Claude holds none open).
             let conversation_title = (harness.capabilities.conversation_titles
                 && !session_id.is_empty()
-                && (!multiplexed || harness.declaration.pane_title.generic.is_some()))
+                && (headless || !multiplexed || harness.declaration.pane_title.generic.is_some()))
             .then(|| {
                 titled.insert((harness.id().to_string(), session_id.clone()));
                 let prefixed = harness.declaration.open_transcript_prefix.is_some();
@@ -901,7 +906,7 @@ impl Monitor {
                     permission_mode: signal.permission_mode,
                     choice_ms: signal.choice_ms,
                     compacting_ms: signal.compacting_ms,
-                    headless: signal.headless,
+                    headless,
                 },
                 ancestry,
                 terminal,

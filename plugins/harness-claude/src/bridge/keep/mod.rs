@@ -22,6 +22,7 @@ use super::{ID, earlier, is_claude, nonce, private_dir, prune};
 use anyhow::{Result, bail, ensure};
 use pipes::Pipes;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::io::Write;
 use std::process::Child;
 use std::time::{Duration, Instant};
@@ -95,8 +96,8 @@ struct Keeper {
 }
 
 impl Keeper {
-    /// `resumed`: the conversation began in an earlier process.
-    fn new(host: Host, resumed: bool) -> Result<Self> {
+    /// `before`: the ids the conversation has from before this process.
+    fn new(host: Host, before: HashSet<u128>) -> Result<Self> {
         let mut desk = Desk {
             host,
             out: Vec::new(),
@@ -108,7 +109,7 @@ impl Keeper {
             opening,
             unfit: None,
             asks: Default::default(),
-            turns: turns::Turns::new(resumed),
+            turns: turns::Turns::new(before),
             work: Default::default(),
             hooks: Default::default(),
             live: Default::default(),
@@ -219,7 +220,7 @@ impl Keeper {
 }
 
 /// Runs as the keeper of a new Claude: one line on stdout says it runs, `{pid, start}`; an error
-/// before that says why none does.
+/// before that says why none does, and none runs then.
 pub(crate) fn run(arguments: &[String]) -> Result<()> {
     // A session of its own: what ends the worker's does not end this.
     // SAFETY: takes nothing and changes only this process.
@@ -229,34 +230,77 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
     );
     let launch = start::Launch::read(arguments)?;
     adopt::alone(&launch.session)?;
-    let mut pipes = Pipes::make(&nonce()?)?;
-    let (mut claude, errors) = launch.start(&pipes)?;
-    let started = keep(&launch, &mut pipes, &mut claude);
-    pipes.remove();
-    match started {
-        Err(error) if matches!(claude.try_wait(), Ok(Some(_))) => {
+    let before = match launch.resumed {
+        true => turns::earlier(&launch.session),
+        false => Default::default(),
+    };
+    let pipes = Pipes::make(&native::keep_directory(), &nonce()?)?;
+    let (claude, errors) = match launch.start(&pipes) {
+        Ok(started) => started,
+        Err(error) => {
+            pipes.remove();
+            return Err(error);
+        }
+    };
+    let mut held = Held {
+        claude,
+        pipes,
+        told: false,
+    };
+    let kept = keep(&launch, before, &mut held);
+    let ended = !held.told && !held.runs();
+    // Before the error is told: with it, nothing runs.
+    drop(held);
+    match kept {
+        Err(error) if ended => {
             bail!(
                 "{}",
                 start::why_it_ended(errors).unwrap_or(format!("{error:#}"))
             )
         }
-        ended => ended,
+        kept => kept,
     }
 }
 
-fn keep(launch: &start::Launch, pipes: &mut Pipes, claude: &mut Child) -> Result<()> {
-    let root = claude.id();
+/// A Claude and its pipes. Its end alone decides what becomes of them, however the keeper stops:
+/// one nobody was told of is ended, and one that is known goes on, with its pipes.
+struct Held {
+    claude: Child,
+    pipes: Pipes,
+    /// Whoever started this knows that it runs.
+    told: bool,
+}
+
+impl Held {
+    fn runs(&mut self) -> bool {
+        !matches!(self.claude.try_wait(), Ok(Some(_)))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if !self.told && self.runs() {
+            // With what it started, such as Claude itself under a wrapper: it leads its group.
+            // SAFETY: its own child, not reaped yet, so the group is still its.
+            unsafe { libc::kill(-(self.claude.id() as libc::pid_t), libc::SIGKILL) };
+            let _ = self.claude.wait();
+        }
+        if !self.runs() {
+            self.pipes.remove();
+        }
+    }
+}
+
+fn keep(launch: &start::Launch, before: HashSet<u128>, held: &mut Held) -> Result<()> {
+    let root = held.claude.id();
     let start = vendetta_protocol_rt::process::process_start(root);
     let becomes = Instant::now() + BECOMES;
     while native::verify_root(root, &start, is_claude).is_err() {
-        ensure!(claude.try_wait()?.is_none(), "Claude ended as it started");
-        if Instant::now() >= becomes {
-            let _ = claude.kill();
-            let _ = claude.wait();
-            bail!(
-                "The program configured for Claude starts it as another process, which can't run without a terminal yet"
-            );
-        }
+        ensure!(held.runs(), "Claude ended as it started");
+        ensure!(
+            Instant::now() < becomes,
+            "The program configured for Claude starts it as another process, which can't run without a terminal yet"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     let directory = native::directory()?;
@@ -285,27 +329,23 @@ fn keep(launch: &start::Launch, pipes: &mut Pipes, claude: &mut Child) -> Result
     let mut host = Host::new(identity, record, &prior);
     host.headless = true;
     prune(&prior);
-    let mut keeper = Keeper::new(host, launch.resumed)?;
-    let mut told = false;
+    let mut keeper = Keeper::new(host, before)?;
     let first_answer = Instant::now() + FIRST_ANSWER;
     let mut tick = Instant::now();
     loop {
-        let ended = claude.try_wait()?.is_some();
-        for line in pipes.read()? {
+        let ended = !held.runs();
+        for line in held.pipes.read()? {
             keeper.heard(&line);
         }
         if ended {
             keeper.desk.host.invalidate();
             let _ = keeper.desk.host.persist();
-            ensure!(told, "Claude ended as it started");
+            ensure!(held.told, "Claude ended as it started");
             return Ok(());
         }
-        if let Some(why) = keeper.unfit.take() {
-            let _ = claude.kill();
-            let _ = claude.wait();
-            // The reason, not that it ended.
-            println!("{}", json!({ "error": why }));
-            return Ok(());
+        // Told already, it stays and takes no message.
+        if let Some(why) = keeper.unfit.take().filter(|_| !held.told) {
+            bail!(why);
         }
         keeper.serve(&socket)?;
         if Instant::now() >= tick {
@@ -317,16 +357,18 @@ fn keep(launch: &start::Launch, pipes: &mut Pipes, claude: &mut Child) -> Result
         }
         keeper.desk.host.persist()?;
         for line in keeper.desk.out.drain(..) {
-            pipes.say(&line)?;
+            held.pipes.say(&line)?;
         }
-        pipes.flush()?;
-        if !told && (keeper.opening.is_none() || Instant::now() >= first_answer) {
-            told = true;
-            println!("{}", json!({"pid": root, "start": start}));
-            std::io::stdout().flush()?;
+        held.pipes.flush()?;
+        if !held.told && (keeper.opening.is_none() || Instant::now() >= first_answer) {
+            let mut starter = std::io::stdout();
+            writeln!(starter, "{}", json!({"pid": root, "start": start}))?;
+            starter.flush()?;
+            held.told = true;
             start::let_go()?;
         }
         let deadline = keeper.desk.host.pending.as_ref().map(|p| p.deadline);
-        pipes.wait(&socket.listener, deadline.map_or(tick, |at| at.min(tick)))?;
+        held.pipes
+            .wait(&socket.listener, deadline.map_or(tick, |at| at.min(tick)))?;
     }
 }

@@ -15,10 +15,11 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-use vendetta_harness::native;
 
 /// The longest line read, pictures in a tool's result included; a longer one is passed over.
 const LINE_LIMIT: usize = 64 * 1024 * 1024;
+/// The most read at once, so that a flood keeps no command and no heartbeat waiting.
+const READ_LIMIT: usize = 1024 * 1024;
 
 pub(super) struct Pipes {
     paths: [PathBuf; 2],
@@ -46,10 +47,9 @@ fn make(path: &Path) -> Result<()> {
 }
 
 impl Pipes {
-    /// New pipes named by `nonce`, in [`native::keep_directory`].
-    pub(super) fn make(nonce: &str) -> Result<Self> {
-        let folder = native::keep_directory();
-        private_dir(&folder)?;
+    /// New pipes named by `nonce`, in `folder`.
+    pub(super) fn make(folder: &Path, nonce: &str) -> Result<Self> {
+        private_dir(folder)?;
         let paths = ["in", "out"].map(|end| folder.join(format!("{nonce}.{end}")));
         for path in &paths {
             make(path)?;
@@ -77,11 +77,13 @@ impl Pipes {
         Ok((both_ways(&self.paths[0])?, both_ways(&self.paths[1])?))
     }
 
-    /// The whole lines Claude wrote since; what is no JSON is passed over.
+    /// The whole lines in the next [`READ_LIMIT`] of what Claude wrote; what is no JSON is passed
+    /// over.
     pub(super) fn read(&mut self) -> Result<Vec<Value>> {
         let mut lines = Vec::new();
         let mut chunk = [0; 64 * 1024];
-        loop {
+        let mut taken = 0;
+        while taken < READ_LIMIT {
             let read = match self.output.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(read) => read,
@@ -89,11 +91,15 @@ impl Pipes {
                 Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error.into()),
             };
+            taken += read;
             for part in chunk[..read].split_inclusive(|byte| *byte == b'\n') {
                 if !self.skipping {
                     self.line.extend_from_slice(part);
                 }
-                self.skipping |= self.line.len() > LINE_LIMIT;
+                if self.line.len() > LINE_LIMIT {
+                    self.skipping = true;
+                    self.line = Vec::new();
+                }
                 if part.ends_with(b"\n") {
                     let line = std::mem::take(&mut self.line);
                     if !std::mem::take(&mut self.skipping) {

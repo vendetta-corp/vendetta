@@ -924,6 +924,7 @@ fn wake_declared(
             )
         })?
         .clone();
+    refuse_headless(schedule.provider.as_str(), session)?;
     let mut startup_receipt = json!({
         "provider": schedule.provider, "expected_session_id": session,
         "requested_tmux_session": schedule.tmux_session, "action": "resumed",
@@ -1239,6 +1240,15 @@ fn dispatch_declared_sandbox(
     send_in_sandbox(schedule, &agent, receipt)
 }
 
+/// Schedules can't follow a chat without a terminal yet, running or stopped.
+fn refuse_headless(provider: &str, session: &str) -> Result<()> {
+    ensure!(
+        !vendetta_agents::agents::launch::ran_headless(provider, session),
+        "This chat runs without a terminal, which schedules don't support yet. Nothing was sent."
+    );
+    Ok(())
+}
+
 fn dispatch_target(
     host: &Arc<vendetta_agents::terminals::terminal::Terminals>,
     schedule: &Schedule,
@@ -1276,6 +1286,9 @@ fn dispatch_target(
             schedule.session_id.is_some(),
             "A Master schedule cannot create a fresh conversation"
         );
+    }
+    if let Some(id) = &schedule.session_id {
+        refuse_headless(&schedule.provider, id)?;
     }
     if let Some(id) = &schedule.session_id
         && let Some(agent) = exact_match(&before, &schedule.provider, id)?

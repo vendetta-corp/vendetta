@@ -429,19 +429,25 @@ impl Snapshot {
 /// The dialogs that can be shown, as far as an inspection's answer holds them:
 /// any other is answered in the terminal, and the state still counts.
 fn approvals(sent: Vec<Value>) -> Vec<Approval> {
+    fitting(sent.into_iter().filter_map(|value| {
+        let mut approval: Approval = serde_json::from_value(value).ok()?;
+        approval.call = approval.call.map(|id| key_of(&id));
+        approval.validate().ok()?;
+        Some(approval)
+    }))
+}
+/// As many of `open` as an inspection's answer holds.
+pub(super) fn fitting(open: impl Iterator<Item = Approval>) -> Vec<Approval> {
     let mut left = MAX_APPROVALS_BYTES;
-    sent.into_iter()
-        .take(native::MAX_APPROVALS)
-        .filter_map(|value| {
-            let mut approval: Approval = serde_json::from_value(value).ok()?;
-            approval.call = approval.call.map(|id| key_of(&id));
-            approval.validate().ok()?;
-            // With the comma or bracket after it.
-            let bytes = serde_json::to_vec(&approval).ok()?.len() + 1;
-            left = left.checked_sub(bytes)?;
-            Some(approval)
-        })
-        .collect()
+    open.filter(|approval| {
+        // With the comma or bracket after it.
+        let bytes = serde_json::to_vec(approval).map_or(usize::MAX, |said| said.len() + 1);
+        let rest = left.checked_sub(bytes);
+        left = rest.unwrap_or(left);
+        rest.is_some()
+    })
+    .take(native::MAX_APPROVALS)
+    .collect()
 }
 /// A subagent's call as the Mod sends it: the tool and the first line of each
 /// string field of its input, which the shown line picks from.

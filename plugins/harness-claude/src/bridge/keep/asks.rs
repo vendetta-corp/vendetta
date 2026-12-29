@@ -2,15 +2,13 @@
 //! plans and forms are declined with the reason, so that no turn waits for an answer nobody can give.
 
 use super::super::MAX_FATES;
-use super::super::wire::Settlement;
+use super::super::wire::{Settlement, fitting};
 use super::Desk;
 use super::turns::plain;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use vendetta_harness::edits::key_of;
-use vendetta_harness::native::{
-    Approval, DialogEnd, MAX_APPROVAL_ARGUMENTS, MAX_APPROVAL_BYTES, MAX_APPROVALS,
-};
+use vendetta_harness::native::{Approval, DialogEnd, MAX_APPROVAL_ARGUMENTS, MAX_APPROVAL_BYTES};
 
 const NO_QUESTION: &str = "The owner can't be asked this way: this agent runs without a terminal. Put the question in your reply and end your turn; they answer with a message.";
 const NO_PLAN: &str = "A plan can't be approved this way: this agent runs without a terminal. Put the plan in your reply and end your turn; the owner answers with a message.";
@@ -47,7 +45,8 @@ impl Asks {
 
     fn show(&self, desk: &mut Desk) {
         let shown = self.open.iter().map(|open| open.shown.clone());
-        desk.snapshot().approvals = shown.take(MAX_APPROVALS).collect();
+        // The rest show as these are answered.
+        desk.snapshot().approvals = fitting(shown);
     }
 
     /// Claude asks whether a tool may run.

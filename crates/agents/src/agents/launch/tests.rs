@@ -143,6 +143,22 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
 }
 
 #[test]
+fn a_launch_that_started_nothing_leaves_no_claim() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let stub = crate::agents::any_terminal_tests::Stub::new(None);
+    let launched = |command| {
+        let guard = reacquire(dir.path(), "thread");
+        let destination = LaunchDestination::New { name: "project" };
+        place(&stub, "/", destination, &[command], Some(&guard)).unwrap_err()
+    };
+    let refused = launched("refused");
+    assert_eq!(refused.to_string(), "Taken. Nothing was started.");
+    // Free for the next try, which is not answered: that one stays fenced.
+    launched("lost");
+    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+}
+
+#[test]
 fn rejected_launch_does_not_consume_resume() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();

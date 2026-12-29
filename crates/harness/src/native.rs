@@ -390,6 +390,14 @@ pub fn kept_input(root: u32) -> Option<PathBuf> {
         .then_some(input)
 }
 
+/// Whether a keeper started `root`, which reads and writes its pipes, whatever became of the keeper
+/// and its record. Something `root` runs may have its input, never its output too.
+pub fn is_kept(root: u32) -> bool {
+    kept_input(root).is_some_and(|input| {
+        vendetta_protocol_rt::process::descriptor(root, 1) == Some(input.with_extension("out"))
+    })
+}
+
 /// `helper` is this user's and holds `input`, the pipe its root reads ([`kept_input`]).
 pub fn verify_keeper(helper: u32, input: &Path) -> Result<()> {
     ensure!(

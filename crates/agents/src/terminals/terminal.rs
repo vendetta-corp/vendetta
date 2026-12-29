@@ -281,22 +281,6 @@ impl Terminal for Terminals {
         crate::agents::launch::restore(&self.preferring(kind), entry)
     }
 
-    fn schedule_launch(
-        &self,
-        provider: &str,
-        cwd: &str,
-        session: &str,
-        arguments: &[&str],
-        session_id: Option<&str>,
-    ) -> Result<LaunchReceipt> {
-        use crate::agents::launch::{kept_headless, scheduled};
-        if session_id.is_some_and(|id| kept_headless(provider, id)) {
-            let headless = super::headless::Headless(self);
-            return scheduled(&headless, provider, cwd, session, arguments, session_id);
-        }
-        scheduled(self, provider, cwd, session, arguments, session_id)
-    }
-
     fn capture(&self, pane: &Pane, lines: u32) -> Result<String> {
         self.0.capture(pane, lines)
     }

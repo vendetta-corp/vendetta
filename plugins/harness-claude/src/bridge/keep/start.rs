@@ -8,7 +8,10 @@ use serde_json::Value;
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::{
+        fd::AsRawFd,
+        unix::{fs::OpenOptionsExt, process::CommandExt},
+    },
     process::{Child, Command},
 };
 use vendetta_harness::native;
@@ -41,6 +44,8 @@ const NOT_ITS_OWN: &[&str] = &[
     "CLAUDE_CODE_SESSION_ID",
     "TMUX",
     "TMUX_PANE",
+    "KITTY_PID",
+    "KITTY_WINDOW_ID",
 ];
 
 pub(super) struct Launch {
@@ -125,7 +130,8 @@ impl Launch {
             .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
             .stdin(input)
             .stdout(output)
-            .stderr(errors.try_clone()?);
+            .stderr(errors.try_clone()?)
+            .process_group(0);
         for name in NOT_ITS_OWN {
             command.env_remove(name);
         }

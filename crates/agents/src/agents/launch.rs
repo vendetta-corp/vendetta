@@ -532,8 +532,19 @@ impl ResumeGuard {
         })
     }
 
-    fn claim(&self) -> Result<()> {
-        save_launch_value(&self.path, &ResumeIntent { receipt: None })
+    /// Fences the conversation until its launch is known, and gives what [`Self::unclaim`] takes.
+    fn claim(&self) -> Result<Option<ResumeIntent>> {
+        let before = read_private_json(&self.path)?;
+        save_launch_value(&self.path, &ResumeIntent { receipt: None })?;
+        Ok(before)
+    }
+
+    /// Nothing was started: as it was `before` the claim.
+    fn unclaim(&self, before: Option<ResumeIntent>) -> Result<()> {
+        match before {
+            Some(before) => save_launch_value(&self.path, &before),
+            None => Ok(fs::remove_file(&self.path)?),
+        }
     }
 
     fn record<H: Terminal + ?Sized>(&self, host: &H, receipt: &LaunchReceipt) -> Result<()> {
@@ -711,11 +722,14 @@ pub fn validate_idle_restore(
     Ok(())
 }
 
-/// Whether the saved launch of the conversation `session` ran without a terminal.
-pub(crate) fn kept_headless(provider: &str, session: &str) -> bool {
+/// Whether the conversation `session` ran without a terminal when it was started last.
+pub fn ran_headless(provider: &str, session: &str) -> bool {
+    use crate::terminals::headless::KIND;
     conversation_launch_path(provider, session)
         .and_then(|path| read_private_json::<SavedLaunch>(&path))
         .is_ok_and(|saved| saved.is_some_and(|saved| saved.headless))
+        || last_start(provider, session)
+            .is_some_and(|last| vendetta_terminal::server_kind(&last.server) == Some(KIND))
 }
 
 /// The logins a resume of `entry` starts on: those its launch kept, else
@@ -1134,10 +1148,7 @@ fn command_with_resume<H: Terminal + ?Sized>(
         );
     }
     validate_launch(cwd, command)?;
-    if let Some(resume) = resume {
-        resume.claim()?;
-    }
-    place(host, cwd, destination, command)
+    place(host, cwd, destination, command, resume)
 }
 
 /// A launch into the Master's folder in its project is the Master's, under
@@ -1187,10 +1198,7 @@ fn master_command_with_resume<H: Terminal + ?Sized>(
     );
     ensure_master_absent(host, project)?;
     guard.claim(project)?;
-    if let Some(resume) = resume {
-        resume.claim()?;
-    }
-    let receipt = place(host, cwd, destination, command)?;
+    let receipt = place(host, cwd, destination, command, resume)?;
     let master = host.launched(&receipt)?;
     ensure!(
         master.server == receipt.server_key,
@@ -1308,6 +1316,22 @@ pub fn ensure_master_panes_absent<'a>(
     Ok(())
 }
 
+/// A launch that surely started nothing, and why, as the owner reads it.
+#[derive(Debug)]
+pub struct NothingStarted(pub String);
+
+impl std::fmt::Display for NothingStarted {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}. Nothing was started.",
+            self.0.trim_end_matches('.')
+        )
+    }
+}
+
+impl std::error::Error for NothingStarted {}
+
 /// Place a checked launch, its harness readying the workspace first:
 /// Vendetta launches are explicit, so a new project does not stop at a
 /// harness's trust dialog.
@@ -1316,11 +1340,19 @@ fn place<H: Terminal + ?Sized>(
     cwd: &str,
     destination: LaunchDestination<'_>,
     command: &[&str],
+    resume: Option<&ResumeGuard>,
 ) -> Result<LaunchReceipt> {
     if let Some(provider) = launches(command) {
         crate::agents::harnesses::prepare(&provider, cwd)?;
     }
-    host.place(cwd, destination, command)
+    let before = resume.map(ResumeGuard::claim).transpose()?;
+    let placed = host.place(cwd, destination, command);
+    if let (Err(error), Some(resume), Some(before)) = (&placed, resume, before)
+        && error.is::<NothingStarted>()
+    {
+        resume.unclaim(before)?;
+    }
+    placed
 }
 
 /// The harness `command` starts: the one whose executable it runs, past any

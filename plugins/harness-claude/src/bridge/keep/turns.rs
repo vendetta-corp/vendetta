@@ -30,18 +30,18 @@ pub(super) fn plain(uuid: &str) -> String {
 pub(super) struct Turns {
     /// The messages given to this Claude, by command id, oldest first, and what became of each.
     given: VecDeque<(String, Delivery)>,
-    /// The conversation has turns of an earlier process, whose messages only its transcript knows.
-    resumed: bool,
+    /// The ids its transcript has from before this process: one given then is not given again.
+    earlier: HashSet<u128>,
     /// The commands Claude said it takes, without their slash.
     commands: HashSet<String>,
-    /// The interrupt asked for, until Claude answers it.
-    interrupt: Option<String>,
+    /// The interrupt asked for, until Claude answers it: its request, and the command it is for.
+    interrupt: Option<(String, String)>,
 }
 
 impl Turns {
-    pub(super) fn new(resumed: bool) -> Self {
+    pub(super) fn new(earlier: HashSet<u128>) -> Self {
         Self {
-            resumed,
+            earlier,
             ..Self::default()
         }
     }
@@ -61,13 +61,17 @@ impl Turns {
     }
 
     pub(super) fn heard(&mut self, desk: &mut Desk, line: &Value) {
-        if let Some(answered) = answer(line, self.interrupt.as_deref()) {
+        let asked = self.interrupt.as_ref().map(|(request, _)| request.as_str());
+        if let Some(answered) = answer(line, asked) {
             let status = match answered {
                 Ok(_) => Settlement::Accepted,
                 Err(_) => Settlement::Rejected,
             };
-            self.interrupt = None;
-            desk.host.finish(status, None, None);
+            let command = self.interrupt.take().map(|(_, command)| command);
+            // Late, another command waits by now, or none.
+            if command.is_some() && command == waiting(desk) {
+                desk.host.finish(status, None, None);
+            }
         }
         match line["type"].as_str().unwrap_or_default() {
             "system" if line["subtype"] == "session_state_changed" => {
@@ -165,7 +169,7 @@ impl Turns {
         }
         let uuid = dashed(&id);
         let session = desk.host.identity.session_id.clone();
-        if self.resumed && recorded(&session, &uuid) {
+        if u128::from_str_radix(&id, 16).is_ok_and(|id| self.earlier.contains(&id)) {
             self.note(id, Delivery::Read);
             return desk
                 .host
@@ -195,22 +199,57 @@ impl Turns {
 
     pub(super) fn interrupt(&mut self, desk: &mut Desk) {
         match desk.ask(json!({"subtype": "interrupt"})) {
-            Ok(id) => self.interrupt = Some(id),
+            Ok(id) => self.interrupt = waiting(desk).map(|command| (id, command)),
             Err(_) => desk.refuse("The turn could not be interrupted. Try again."),
         }
     }
 }
 
-/// Whether the transcript of `session` names the message `uuid`, whether it began a turn or joined
-/// one: Claude itself runs one that joined again in a new process.
-fn recorded(session: &str, uuid: &str) -> bool {
-    use std::io::BufRead;
-    let Some(file) = transcript(session).and_then(|path| std::fs::File::open(path).ok()) else {
-        return false;
-    };
-    let wanted = uuid.as_bytes();
-    std::io::BufReader::new(file)
-        .split(b'\n')
-        .map_while(Result::ok)
-        .any(|line| line.windows(wanted.len()).any(|part| part == wanted))
+/// The id of the command that waits for its answer.
+fn waiting(desk: &Desk) -> Option<String> {
+    desk.host.pending.as_ref().map(|pending| pending.id.clone())
+}
+
+/// Every id in the transcript of `session`, read once: a message's stands there whether it began a
+/// turn or joined one, and Claude itself runs one that joined again in a new process.
+pub(super) fn earlier(session: &str) -> HashSet<u128> {
+    let mut ids = HashSet::new();
+    if let Some(file) = transcript(session).and_then(|path| std::fs::File::open(path).ok()) {
+        let _ = quoted_ids(file, &mut ids);
+    }
+    ids
+}
+
+/// The quoted UUIDs in `text`.
+pub(super) fn quoted_ids(
+    mut text: impl std::io::Read,
+    ids: &mut HashSet<u128>,
+) -> std::io::Result<()> {
+    /// A UUID with its quotes.
+    const LONG: usize = 38;
+    let (mut read, mut kept) = (vec![0; 256 * 1024], 0);
+    loop {
+        let more = text.read(&mut read[kept..])?;
+        let whole = kept + more;
+        for (at, _) in read[..whole]
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| **b == b'"')
+        {
+            if let Some(quoted) = read[at..whole].get(1..LONG)
+                && quoted[LONG - 2] == b'"'
+                && [8, 13, 18, 23].iter().all(|dash| quoted[*dash] == b'-')
+                && let Ok(id) = std::str::from_utf8(&quoted[..LONG - 2])
+                && let Ok(id) = u128::from_str_radix(&plain(id), 16)
+            {
+                ids.insert(id);
+            }
+        }
+        if more == 0 {
+            return Ok(());
+        }
+        // One may go on in what comes next.
+        kept = whole.min(LONG - 1);
+        read.copy_within(whole - kept..whole, 0);
+    }
 }

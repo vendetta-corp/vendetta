@@ -5,12 +5,12 @@ use super::terminal::{
     Input, LaunchDestination, LaunchReceipt, Pane, PaneProcess, Screen, Session, Terminal,
     TerminalRef, Terminals,
 };
-use crate::agents::master_start::Receipt;
+use crate::agents::{launch::NothingStarted, master_start::Receipt};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    io::{BufRead, Read},
+    io::{BufRead, BufReader, Read},
     path::Path,
-    process::Stdio,
+    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -84,62 +84,65 @@ impl Terminal for Headless<'_> {
         _: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
-        vendetta_base::settings::person::refuse_host("a launch")?;
-        vendetta_base::settings::sandboxes::refuse_clone(cwd)?;
-        let id = crate::agents::launch::launches(command).context("Unknown harness")?;
-        ensure!(
-            crate::agents::harness::capabilities(&id).headless,
-            "{id} agents can't run without a terminal"
-        );
-        let program = crate::agents::native::helper_program(&id)?;
-        let mut keep = vendetta_instance::command(program);
-        keep.args(["keep", "--"]).args(command).current_dir(cwd);
-        let process = started(vendetta_instance::own_scope(keep, "keeper"))?;
+        let keep = keeper(cwd, command).map_err(|error| NothingStarted(format!("{error:#}")))?;
         Ok(LaunchReceipt {
             target: String::new(),
             server_key: server(),
             launch_token: None,
-            process: Some(process),
+            process: Some(started(keep)?),
         })
     }
 }
 
-/// Runs the keeper and reads its one line: the agent it started, or why none runs.
-fn started(mut keep: std::process::Command) -> Result<PaneProcess> {
+/// The keeper of what `command` starts, not running yet.
+fn keeper(cwd: &str, command: &[&str]) -> Result<Command> {
+    vendetta_base::settings::person::refuse_host("a launch")?;
+    vendetta_base::settings::sandboxes::refuse_clone(cwd)?;
+    let id = crate::agents::launch::launches(command).context("Unknown harness")?;
+    ensure!(
+        crate::agents::harness::capabilities(&id).headless,
+        "{id} agents can't run without a terminal"
+    );
+    let program = crate::agents::native::helper_program(&id)?;
+    let mut keep = vendetta_instance::command(program);
+    keep.args(["keep", "--"]).args(command).current_dir(cwd);
+    Ok(vendetta_instance::own_scope(keep, "keeper"))
+}
+
+/// Runs the keeper and reads its one line: the agent it started. One that ends of itself says why
+/// on stderr, and has ended what it started.
+fn started(mut keep: Command) -> Result<PaneProcess> {
     let mut keeper = keep
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("Start the agent's keeper")?;
+        .map_err(|error| NothingStarted(format!("The agent's keeper did not start: {error}")))?;
     let stdout = keeper.stdout.take().context("The keeper's output")?;
     let stderr = keeper.stderr.take().context("The keeper's errors")?;
     let (told, hears) = std::sync::mpsc::channel();
     vendetta_instance::spawn(move || {
         let mut line = String::new();
-        let _ = std::io::BufReader::new(stdout).read_line(&mut line);
-        if line.trim().is_empty() {
-            let _ = stderr.take(4096).read_to_string(&mut line);
+        let _ = BufReader::new(stdout).read_line(&mut line);
+        if let Ok(process) = serde_json::from_str::<PaneProcess>(&line) {
+            let _ = told.send(Ok(process));
+            // Reaped when it ends, while this worker runs.
+            let _ = keeper.wait();
+            return;
         }
-        let _ = told.send(line);
-        // Reaped when it ends, while this worker runs.
-        let _ = keeper.wait();
+        let mut why = String::new();
+        let _ = stderr.take(4096).read_to_string(&mut why);
+        // One that was killed, or broke off, ended nothing.
+        let itself = keeper.wait().is_ok_and(|status| status.code().is_some());
+        let _ = told.send(Err(itself.then(|| {
+            NothingStarted(why.trim().trim_start_matches("Error: ").to_owned())
+        })));
     });
-    let line = hears
-        .recv_timeout(vendetta_protocol::deadline("KEEPER_START", START))
-        .context("The agent's keeper did not say whether it started; look for the agent before trying again")?;
-    let said: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
-    match (said["pid"].as_u64(), said["start"].as_str()) {
-        (Some(pid), Some(start)) => Ok(PaneProcess {
-            pid: pid.try_into()?,
-            start: start.to_owned(),
-        }),
-        _ => bail!(
-            "{}. Nothing was started.",
-            said["error"]
-                .as_str()
-                .unwrap_or(line.trim())
-                .trim_end_matches('.')
-        ),
+    let unknown =
+        "The agent's keeper did not say whether it started; look for the agent before trying again";
+    match hears.recv_timeout(vendetta_protocol::deadline("KEEPER_START", START)) {
+        Ok(Ok(process)) => Ok(process),
+        Ok(Err(Some(nothing))) => Err(nothing.into()),
+        Ok(Err(None)) | Err(_) => bail!(unknown),
     }
 }
