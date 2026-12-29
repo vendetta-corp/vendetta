@@ -27,7 +27,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from claude_headless import BINARY, HARNESS, KEY  # noqa: E402
+from claude_headless import BINARY, HARNESS, KEY, alive  # noqa: E402
 from fixtures import anthropic_model, git_env, tmux_end  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
@@ -195,7 +195,9 @@ def main():
                                       'claude', '--headless', '--cwd', str(project), '--project', 'headless'],
                                      env=env, capture_output=True, text=True)
             assert created.returncode == 0, f'{created}\n{now()}'
-            kept.append(wait(lambda: agent('idle'), now)['pid'])
+            claude = wait(lambda: agent('idle'), now)['pid']
+            kept += [claude, int(subprocess.run(['ps', '-o', 'ppid=', '-p', str(claude)], capture_output=True,
+                                                text=True).stdout)]
 
             send('WORD ASKED')
             shown = question()
@@ -268,9 +270,11 @@ def main():
             assert model_read('owned refusal') and not (project / 'owned-runs.txt').exists(), SEEN[-1]
             print("PASS a sub-agent's prompt names its task, and its refusal's words are read", flush=True)
     finally:
-        for pid in kept:
+        for claude in kept[:1]:
             with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGTERM)
+                os.kill(claude, signal.SIGTERM)
+        # Its keeper ends after it, and writes until then.
+        wait(lambda: not any(map(alive, kept)), f'{kept} still run')
         tmux_end.kill_server(['tmux', '-S', socket])
         server.shutdown()
         if '--keep' not in sys.argv:
