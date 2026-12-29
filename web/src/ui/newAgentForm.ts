@@ -77,7 +77,10 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
   const asked = useMemo(() => (project && runs !== project.runs ? { ...project, runs } : project), [project, runs]);
   // Another project was picked: going back to the first starts on its default.
   useEffect(() => {
-    if (key !== undefined) setPlaced((p) => (p && p.project !== key ? undefined : p));
+    if (key !== undefined) {
+      setPlaced((p) => (p && p.project !== key ? undefined : p));
+      setHeadless(undefined);
+    }
   }, [key]);
 
   const ask: Ask = useMemo(
@@ -129,12 +132,12 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
       setHeadless(undefined);
       writeLocal(PROVIDER, value);
     },
-    pickHeadless: (value: boolean) => setHeadless(value === form.headless?.default_headless ? undefined : value),
+    pickHeadless: (value: boolean) => setHeadless(value),
     pickLogin: (login: Login) => setPicks({ ...kept, login }),
     setChoice: (choice: Choice) => setPicks({ ...kept, choice }),
     setTeam: (team: Choice) => setPicks({ ...kept, team }),
     /** The form for a tap on another project's row: its own place. */
-    formFor: (p: LaunchProject): NewAgentForm => (launchKey(p) === key ? form : newAgentForm({ ...ask, provider: form.provider, project: p, sandbox: inSandbox(p), place: undefined, seen: undefined, runName: undefined }, options, harnesses)),
+    formFor: (p: LaunchProject): NewAgentForm => (launchKey(p) === key ? form : newAgentForm({ ...ask, provider: form.provider, project: p, sandbox: inSandbox(p), place: undefined, seen: undefined, runName: undefined, headless: undefined }, options, harnesses)),
   };
 }
 

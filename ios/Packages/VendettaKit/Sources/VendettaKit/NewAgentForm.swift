@@ -157,11 +157,10 @@ public struct NewAgentForm: Equatable, Sendable {
         read()
     }
 
-    /// Picks Regular (`false`) or Headless (`true`); picking the computer's default clears the override.
+    /// Picks Regular (`false`) or Headless (`true`).
     public mutating func pick(headless value: Bool) {
-        let next: Bool? = value == shown.headless?.defaultHeadless ? nil : value
-        guard next != headless else { return }
-        headless = next
+        guard value != headless else { return }
+        headless = value
         read()
     }
 

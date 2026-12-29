@@ -1900,8 +1900,8 @@ The kit's `logins::row` and `placement::denied` read it for every client. `headl
 lists the harnesses that can run headless on each computer, with `true` when headless is
 that computer's default (`[harnesses.PROVIDER] headless`) and `false` when regular is;
 absent for an older worker or a harness that cannot run headless, so the form hides the
-Regular / Headless choice there and sends `placement` (`"headless"` or `"tmux"`) only when
-the owner changed it from the computer's default), `history` (`list_history`,
+Regular / Headless choice there and sends `placement` (`"headless"` or `"tmux"`) whenever
+the choice is shown), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,muted,kept,ephemeral,deletes_ms?,avatar?}]`,
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`; `avatar` is the picture its chat would show,

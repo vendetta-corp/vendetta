@@ -211,7 +211,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, embedded }: 
       // What a card takes is its own: the app's single keys (T for Tasks, the list's digits) go on only when it has none.
       if (event.key === "t") {
         const live = agent?.topic ? store.state.topics[agent.topic] : undefined;
-        if (live && live.state !== "exited" && !outOfReach(live, store.endpoints)) {
+        if (live && live.state !== "exited" && !live.headless && !outOfReach(live, store.endpoints)) {
           event.preventDefault();
           store.inspect(live.id);
         }

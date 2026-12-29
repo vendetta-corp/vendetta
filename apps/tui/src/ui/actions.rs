@@ -80,7 +80,7 @@ impl App {
         }
         if let Some(pid) = hostless {
             if self.selected_hostless().is_some_and(|agent| agent.headless) {
-                self.error = "This agent runs headless, with no terminal to open.".into();
+                self.open_chat_panel();
                 return None;
             }
             match crate::ui::focus_window(pid) {
@@ -185,12 +185,18 @@ impl App {
                 );
                 return None;
             };
-            open_project(terminals.socket(), entry)
+            open_project(terminals.socket(), entry).map(crate::launch_ui::LaunchedTarget::Pane)
         } else {
             return self.selected_target();
         };
         match result {
-            Ok(target) => Some(target),
+            Ok(crate::launch_ui::LaunchedTarget::Pane(target)) => Some(target),
+            Ok(crate::launch_ui::LaunchedTarget::Process(key)) => {
+                self.launched_target = Some(crate::launch_ui::LaunchedTarget::Process(key));
+                self.changed();
+                self.reveal_launched();
+                None
+            }
             Err(error) => {
                 self.error = error.to_string();
                 None

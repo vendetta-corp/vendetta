@@ -331,7 +331,9 @@ impl ChatView {
         add(keys.label(A::FindInChat), "find");
         add(keys.label(A::Reply), "reply");
         add(Some("1–9".to_owned()), "pick");
-        add(keys.label(A::OpenPane), "terminal");
+        if !self.open().is_some_and(|t| t.headless) {
+            add(keys.label(A::OpenPane), "terminal");
+        }
         add(keys.label(A::CheatSheet), "keys");
         hints.join(" · ")
     }
@@ -971,11 +973,9 @@ impl ChatView {
             Dialog::Snooze(picker) => ("Snooze", picker.body(), false),
             Dialog::Usage(view) => {
                 let info = self.model.infos.get(&view.topic);
-                let title = self
-                    .model
-                    .topic(&view.topic)
-                    .map(|t| t.title.clone())
-                    .unwrap_or_default();
+                let topic = self.model.topic(&view.topic);
+                let title = topic.map(|t| t.title.clone()).unwrap_or_default();
+                let headless = topic.is_some_and(|t| t.headless);
                 let choices = self.usage_choices(&view.topic);
                 view.draw(
                     frame,
@@ -983,6 +983,7 @@ impl ChatView {
                     info.and_then(|i| i.read.as_ref()),
                     info.and_then(|i| i.error.as_deref()),
                     choices.as_ref().map(|(c, _)| c),
+                    headless,
                     now_ms(),
                 );
                 return;

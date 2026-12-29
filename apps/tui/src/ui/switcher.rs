@@ -208,7 +208,14 @@ impl App {
                 }
                 if entry.exited {
                     match restore(terminals.socket(), &self.server, &entry) {
-                        Ok(target) => return Some(target),
+                        Ok(crate::launch_ui::LaunchedTarget::Pane(target)) => return Some(target),
+                        Ok(crate::launch_ui::LaunchedTarget::Process(key)) => {
+                            self.launched_target =
+                                Some(crate::launch_ui::LaunchedTarget::Process(key));
+                            self.changed();
+                            self.reveal_launched();
+                            return None;
+                        }
                         Err(error) => self.error = error.to_string(),
                     }
                 }

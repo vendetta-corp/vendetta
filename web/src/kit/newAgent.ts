@@ -80,7 +80,7 @@ export interface NewAgentForm {
   models: number[];
   pick: { model: string | null; effort: string | null };
   team: { model: string | null; effort: string | null };
-  headless: { headless: boolean; default_headless: boolean; note: string } | null;
+  headless: { headless: boolean; note: string } | null;
   note: string;
   notes: string[];
   refused: string | null;

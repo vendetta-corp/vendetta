@@ -9738,10 +9738,6 @@ public struct KitHeadless {
      */
     public var headless: Bool
     /**
-     * What the computer takes if left unchanged (`false` on Auto).
-     */
-    public var defaultHeadless: Bool
-    /**
      * One line under the control saying what the selected value means.
      */
     public var note: String
@@ -9753,13 +9749,9 @@ public struct KitHeadless {
          * Selected value: `true` for Headless, `false` for Regular.
          */headless: Bool, 
         /**
-         * What the computer takes if left unchanged (`false` on Auto).
-         */defaultHeadless: Bool, 
-        /**
          * One line under the control saying what the selected value means.
          */note: String) {
         self.headless = headless
-        self.defaultHeadless = defaultHeadless
         self.note = note
     }
 }
@@ -9774,9 +9766,6 @@ extension KitHeadless: Equatable, Hashable {
         if lhs.headless != rhs.headless {
             return false
         }
-        if lhs.defaultHeadless != rhs.defaultHeadless {
-            return false
-        }
         if lhs.note != rhs.note {
             return false
         }
@@ -9785,7 +9774,6 @@ extension KitHeadless: Equatable, Hashable {
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(headless)
-        hasher.combine(defaultHeadless)
         hasher.combine(note)
     }
 }
@@ -9800,14 +9788,12 @@ public struct FfiConverterTypeKitHeadless: FfiConverterRustBuffer {
         return
             try KitHeadless(
                 headless: FfiConverterBool.read(from: &buf), 
-                defaultHeadless: FfiConverterBool.read(from: &buf), 
                 note: FfiConverterString.read(from: &buf)
         )
     }
 
     public static func write(_ value: KitHeadless, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.headless, into: &buf)
-        FfiConverterBool.write(value.defaultHeadless, into: &buf)
         FfiConverterString.write(value.note, into: &buf)
     }
 }

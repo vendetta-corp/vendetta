@@ -98,7 +98,9 @@ impl Dialog {
     /// The rest of a launch's arguments: its terminal, profile, and a
     /// manager's members and request or an agent's first message.
     fn launch_options(&self, value: &mut serde_json::Value) -> anyhow::Result<()> {
-        if let Some(terminal) = &self.terminal {
+        if let Some(terminal) = &self.terminal
+            && value["placement"] != "headless"
+        {
             value["terminal"] = terminal.clone().into();
         }
         if self.profile > 0 {

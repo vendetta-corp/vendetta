@@ -115,9 +115,18 @@ impl Dialog {
         } else {
             ""
         };
+        let headless = self.form().headless.is_some_and(|c| c.headless);
         match place {
+            Some(place) if headless => {
+                format!("Starts {provider} headless in {place}{shown}{first}. {confirm} confirms.")
+            }
             Some(place) => {
                 format!("Starts {provider} in {place}{shown}{first}. {confirm} confirms.")
+            }
+            None if headless => {
+                format!(
+                    "Starts {provider} headless (without a terminal){first}. {confirm} confirms."
+                )
             }
             None => format!(
                 "Starts {provider} in {}{first}. {confirm} confirms.",
@@ -331,6 +340,7 @@ impl Dialog {
                 self.sandboxes.pop();
             }
         }
+        self.headless = None;
         self.settle();
     }
 
@@ -844,13 +854,12 @@ impl Dialog {
         self.take(&next, true);
     }
 
-    /// Toggles between Regular and Headless; returning to the default clears the override.
+    /// Toggles between Regular and Headless.
     pub(super) fn toggle_headless(&mut self) {
         let Some(choice) = self.form().headless else {
             return;
         };
-        let next = !choice.headless;
-        self.headless = (next != choice.default_headless).then_some(next);
+        self.headless = Some(!choice.headless);
     }
 
     /// Whether the dialog asks for a new manager's team model and effort.

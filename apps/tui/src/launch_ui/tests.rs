@@ -2195,11 +2195,23 @@ fn headless_choice_renders_follows_default_and_sends_placement_only_when_changed
         ]
     }))
     .unwrap();
-    let mut dialog = Dialog::new("shop".into(), path, Vec::new()).with_projects(vec![project]);
+    let other: ListedProject = serde_json::from_value(serde_json::json!({
+        "id": "p2",
+        "name": "other",
+        "default_place": "mac",
+        "checkouts": [],
+        "places": [
+            {"place": "mac", "os": "macos", "checkout": "/w/other"}
+        ]
+    }))
+    .unwrap();
+    let mut dialog = Dialog::new("shop".into(), path, Vec::new())
+        .in_terminal("kitty".into())
+        .with_projects(vec![project, other]);
     dialog.provider = "claude".into();
     dialog.picked = "claude".into();
 
-    // Default Regular on host: renders Regular + explanation, omits placement.
+    // Default Regular on host: renders Regular + explanation, sends placement: "tmux" and keeps terminal.
     let screen = shown(&dialog);
     assert!(
         screen.contains("Terminal") && screen.contains("Regular"),
@@ -2209,9 +2221,11 @@ fn headless_choice_renders_follows_default_and_sends_placement_only_when_changed
         screen.contains("Runs in a terminal you can open."),
         "{screen}"
     );
-    assert!(dialog.arguments().unwrap().get("placement").is_none());
+    let args = dialog.arguments().unwrap();
+    assert_eq!(args["placement"], "tmux");
+    assert_eq!(args["terminal"], "kitty");
 
-    // Focus Terminal and toggle to Headless.
+    // Focus Terminal and toggle to Headless: omits terminal, review fits headless.
     dialog.field = dialog
         .inputs()
         .iter()
@@ -2224,9 +2238,28 @@ fn headless_choice_renders_follows_default_and_sends_placement_only_when_changed
         screen.contains("Runs without a terminal. Lighter, and all in the apps."),
         "{screen}"
     );
-    assert_eq!(dialog.arguments().unwrap()["placement"], "headless");
+    let args = dialog.arguments().unwrap();
+    assert_eq!(args["placement"], "headless");
+    assert!(args.get("terminal").is_none(), "{args}");
+    let review = dialog.review("Claude", "Enter");
+    assert!(review.contains("headless"), "{review}");
 
-    // Switch place to mac (default Headless): resets override, shows Headless, omits placement.
+    // Retargeting to another project resets the headless pick to that project's computer default.
+    dialog.project = "other".into();
+    dialog.retarget(Input::Project);
+    assert_eq!(dialog.arguments().unwrap()["placement"], "headless");
+    dialog.field = dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Headless)
+        .unwrap();
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.arguments().unwrap()["placement"], "tmux");
+    dialog.project = "shop".into();
+    dialog.retarget(Input::Project);
+    assert_eq!(dialog.arguments().unwrap()["placement"], "tmux");
+
+    // Switch place to mac (default Headless): resets pick, shows Headless, sends placement: "headless".
     dialog.field = dialog
         .inputs()
         .iter()
@@ -2235,16 +2268,20 @@ fn headless_choice_renders_follows_default_and_sends_placement_only_when_changed
     press(&mut dialog, KeyCode::Right);
     let screen = shown(&dialog);
     assert!(screen.contains("Headless"), "{screen}");
-    assert!(dialog.arguments().unwrap().get("placement").is_none());
+    let args = dialog.arguments().unwrap();
+    assert_eq!(args["placement"], "headless");
+    assert!(args.get("terminal").is_none(), "{args}");
 
-    // Toggle mac to Regular -> sends placement: "tmux".
+    // Toggle mac to Regular -> sends placement: "tmux" and keeps terminal.
     dialog.field = dialog
         .inputs()
         .iter()
         .position(|input| *input == Input::Headless)
         .unwrap();
     press(&mut dialog, KeyCode::Right);
-    assert_eq!(dialog.arguments().unwrap()["placement"], "tmux");
+    let args = dialog.arguments().unwrap();
+    assert_eq!(args["placement"], "tmux");
+    assert_eq!(args["terminal"], "kitty");
 
     // Hidden for Codex, manager, and window launches.
     dialog.provider = "codex".into();

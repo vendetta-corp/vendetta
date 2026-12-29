@@ -63,8 +63,6 @@ pub(crate) struct Info {
     pub credits: Option<Option<String>>,
     /// Where its running agent takes its logins: "Claude: Coordinator · Codex: This worker".
     pub logins: Option<String>,
-    /// The agent runs without a terminal.
-    pub headless: bool,
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -164,7 +162,6 @@ pub(crate) fn parse(value: &Value) -> Option<Info> {
         plan: text(&value["plan"]),
         credits,
         logins: logins_line(&value["logins"]),
-        headless: value["headless"] == true,
     })
 }
 
@@ -525,10 +522,11 @@ impl UsageDialog {
         read: Option<&(Info, i64)>,
         error: Option<&str>,
         choices: Option<&Choices>,
+        headless: bool,
         now_ms: i64,
     ) {
-        let paragraph =
-            Paragraph::new(self.lines(read, error, choices, now_ms)).wrap(Wrap { trim: false });
+        let paragraph = Paragraph::new(self.lines(read, error, choices, headless, now_ms))
+            .wrap(Wrap { trim: false });
         // Rows as wrapped in the modal's text width (border and padding off), so a
         // long line never pushes the keys out of the box.
         let width = 76u16.min(frame.area().width).saturating_sub(4);
@@ -542,6 +540,7 @@ impl UsageDialog {
         read: Option<&(Info, i64)>,
         error: Option<&str>,
         choices: Option<&Choices>,
+        headless: bool,
         now_ms: i64,
     ) -> Vec<Line<'static>> {
         let fg = Style::default().fg(FG);
@@ -599,7 +598,7 @@ impl UsageDialog {
                 None => Span::styled("Not recorded", muted),
             }];
             spans.push(Span::styled(format!("  {by}"), muted));
-            if info.headless {
+            if headless {
                 spans.push(Span::styled(" · Headless", muted));
             }
             if let Some(effort) = info.model.as_ref().and_then(|m| m.effort.clone()) {
@@ -834,7 +833,9 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
         terminal
-            .draw(|frame| UsageDialog::new("t1").draw(frame, "P", Some(&read), None, None, 0))
+            .draw(|frame| {
+                UsageDialog::new("t1").draw(frame, "P", Some(&read), None, None, false, 0)
+            })
             .unwrap();
         let screen: String = terminal
             .backend()

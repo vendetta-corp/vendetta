@@ -252,7 +252,7 @@ export function TerminalAnswer({ topic, info, told }: { topic: string; info: Top
   return (
     <div className="box__approval" role={told ? undefined : "alert"}>
       {call && <code>{toolText(call)}</code>}
-      {!told && <p>Answer it in the agent's terminal. Messages you send wait until its call is done.</p>}
+      {!told && <p>{info.headless ? "Messages you send wait until its call is done." : "Answer it in the agent's terminal. Messages you send wait until its call is done."}</p>}
       {!info.headless && (
         <Button size="sm" icon={<SquareTerminal size={14} />} onClick={() => store.inspect(topic)}>
           Open terminal

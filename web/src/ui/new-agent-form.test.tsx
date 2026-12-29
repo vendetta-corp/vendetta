@@ -314,29 +314,46 @@ test("a manager starts in one's own projects only, and a shared project says so"
   expect(row(/^recipes.*A manager starts in your own projects only/)).toBeDisabled();
 });
 
-test("Regular and Headless show for a supporting harness and computer, follow its default, and send placement only when changed", async () => {
-  const { user, sent, create } = await world(record("shop", "vm", host("vm"), host("lab"), box("vm/shop", "vm")));
+test("Regular and Headless show for a supporting harness and computer, always send placement in the request, and reset on project or host change", async () => {
+  const { user, store, create } = await world(
+    record("shop", "vm", host("vm"), host("lab"), box("vm/shop", "vm")),
+    record("other", "lab", host("lab")),
+  );
+  // Let startAgent build and send the real agents/create payload.
+  create.mockRestore();
+  const call = vi.spyOn(store, "call").mockResolvedValue({ kind: "failed", message: "Not now" });
+  const payload = () => call.mock.calls.filter(([kind, action]) => kind === "agents" && action === "create").at(-1)?.[2] as Record<string, unknown>;
   await newAgent(user);
   await pickProject(user, "shop");
   const control = () => within(form().getByTestId("new-agent-headless"));
   expect(control().getByRole("radio", { name: "Regular" })).toBeChecked();
   expect(control().getByText("Runs in a terminal you can open.")).toBeInTheDocument();
 
-  // Switch to Headless: note updates and create sends placement: "headless".
-  await user.click(control().getByRole("radio", { name: "Headless" }));
-  expect(control().getByText("Runs without a terminal. Lighter, and all in the apps.")).toBeInTheDocument();
+  // Default Regular still sends placement: "tmux" in the outgoing create request.
   await user.type(form().getByRole("textbox", { name: "First message" }), "Go");
   await user.click(button("Start the agent in shop"));
-  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-  expect(sent()).toMatchObject({ project_id: "shop", place: "vm", placement: "headless" });
+  await waitFor(() => expect(payload()).toMatchObject({ project_id: "shop", place: "vm", placement: "tmux" }));
 
-  // On lab (default Headless): switching place resets the override, shows Headless, and switching to Regular sends "tmux".
+  // Switch to Headless: note updates and outgoing create sends placement: "headless".
+  await user.click(control().getByRole("radio", { name: "Headless" }));
+  expect(control().getByText("Runs without a terminal. Lighter, and all in the apps.")).toBeInTheDocument();
+  await user.click(button("Start the agent in shop"));
+  await waitFor(() => expect(payload()).toMatchObject({ project_id: "shop", place: "vm", placement: "headless" }));
+
+  // Switching to another project resets the pick to that project's computer default (lab = Headless).
+  await pickProject(user, "other");
+  expect(control().getByRole("radio", { name: "Headless" })).toBeChecked();
+  // Switching back to shop (vm = Regular) resets to Regular even after picking Regular on other.
+  await user.click(control().getByRole("radio", { name: "Regular" }));
+  await pickProject(user, "shop");
+  expect(control().getByRole("radio", { name: "Regular" })).toBeChecked();
+
+  // On lab (default Headless): switching host resets the pick to Headless; picking Regular sends "tmux".
   await pickHost(user, "shop", /^lab/);
   expect(control().getByRole("radio", { name: "Headless" })).toBeChecked();
   await user.click(control().getByRole("radio", { name: "Regular" }));
   await user.click(button("Start the agent in shop"));
-  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
-  expect(sent()).toMatchObject({ project_id: "shop", place: "lab", placement: "tmux" });
+  await waitFor(() => expect(payload()).toMatchObject({ project_id: "shop", place: "lab", placement: "tmux" }));
 
   // Hidden for Codex, sandbox, and manager.
   await pickHost(user, "shop", /^vm/);
