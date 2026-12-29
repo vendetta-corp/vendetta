@@ -500,6 +500,7 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     voice_closed(shared, id);
     page_state::forget(shared, id);
     log::forget(shared, id);
+    live_text::forget(shared, id);
     shared
         .calls
         .lock()

@@ -46,6 +46,9 @@ pub struct Features {
     /// The server judges a `send` that comes again by its `ago_ms`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub send_age: bool,
+    /// The server takes the `live_text` frame.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_text: bool,
 }
 
 /// Where a voice call is.

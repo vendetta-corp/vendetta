@@ -271,6 +271,7 @@ pub(super) fn watch_states(shared: Arc<Shared>) -> Result<()> {
                     hub.set_live_states(&states);
                     hub.set_processes(processes);
                     drop(hub);
+                    live_text::listed(&shared);
                     shared.hub.changed.notify_all();
                 }
                 if read_order
