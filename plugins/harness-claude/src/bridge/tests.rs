@@ -704,6 +704,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
                     approval_id: approval_id.into(),
                     allow,
                     words: words.map(Into::into),
+                    always: false,
                 },
             },
             &mut host.response(),
@@ -3187,7 +3188,7 @@ fn the_mod_hears_that_someone_reads_along_and_that_nobody_does_and_its_text_answ
     let answer = told_live(more);
     assert_eq!(
         answer["blocks"],
-        json!([{"block":"k.1","at":3,"text":"lo","source":"row"}])
+        json!([{"block":"k.1","at":3,"text":"lo","source":"row/0"}])
     );
     let last = reads_along(&mut host, answer["cursor"].as_str(), 10_000);
     turn(&mut host, Instant::now() + Duration::from_secs(10));

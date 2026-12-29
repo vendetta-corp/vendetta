@@ -1295,6 +1295,7 @@ fn send_approval(socket: &std::path::Path, item: &Pending, allow: bool) -> Resul
             approval_id: item.approval.clone(),
             allow,
             words: None,
+            always: false,
         })
         .map_err(|error| {
             format!(

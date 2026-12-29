@@ -20,7 +20,7 @@ final class LogView {
     @ObservationIgnored fileprivate(set) var options: RowsOptions
     @ObservationIgnored fileprivate var drawing = false
     /// Changed again as it was being drawn: what it says alone, or its rows too.
-    @ObservationIgnored fileprivate var due: (any: Bool, rows: Bool) = (false, false)
+    @ObservationIgnored fileprivate var due: (any: Bool, rows: Bool, writingOnly: Bool) = (false, false, false)
     /// The messages rendered ahead already.
     @ObservationIgnored fileprivate var rendered: Set<String> = []
     /// A live chat's agent worked as it was last asked to be drawn.
@@ -73,6 +73,8 @@ final class LogReader {
     @ObservationIgnored private var open: [LogKey: (view: LogView, screens: Int)] = [:]
     /// The app's chats on screen, drawn from the log or not, with how many screens show each.
     @ObservationIgnored private var followed: [String: Int] = [:]
+    /// The chat `live_text` last asked this connection for.
+    @ObservationIgnored private var liveTextSent: String?
     @ObservationIgnored private var listing = 0
     @ObservationIgnored private var again: (at: Date, task: Task<Void, Never>)?
     @ObservationIgnored private var unsaved = false
@@ -155,6 +157,13 @@ final class LogReader {
         }
     }
 
+    /// These chats' written reply text changed (and nothing else).
+    func changed(written topics: Set<String>) {
+        for topic in followed.keys where topics.contains(topic) {
+            if let view = app?.feed(topic).log { draw(view, writingOnly: true) }
+        }
+    }
+
     /// Reads a chat from where its topic has it now, and draws it again if what it draws from changed.
     private func aim(_ topic: String, changed: Bool = false) {
         guard let app else { return }
@@ -168,6 +177,24 @@ final class LogReader {
             view.running = chat?.state == .running
             draw(view)
         }
+        syncLiveText()
+    }
+
+    /// Sends `live_text` when which logged chat this active app shows changed on this connection.
+    func syncLiveText() {
+        guard let app else { return }
+        var topic: String?
+        if app.isOnline && app.foreground {
+            if case .topic(let current?) = app.current, followed[current] != nil, app.chat.topics[current]?.log != nil {
+                topic = current
+            } else {
+                topic = followed.keys.first { app.chat.topics[$0]?.log != nil }
+            }
+        }
+        guard topic != liveTextSent else { return }
+        guard let frame = app.chat.liveTextFrame(topic) else { return }
+        liveTextSent = topic
+        app.send(frame)
     }
 
     /// The reader came to the top of an open chat's messages.
@@ -193,11 +220,18 @@ final class LogReader {
 
     /// The app connected, or no longer is.
     func linkChanged() {
-        if isOnline { ask { $0.connected() } } else { ask { $0.disconnected() } }
+        liveTextSent = nil
+        if isOnline {
+            ask { $0.connected() }
+            syncLiveText()
+        } else {
+            app?.chat.unlinked()
+            ask { $0.disconnected() }
+        }
         relist()
         for (view, _) in open.values {
             view.loadingOlder = false
-            draw(view, rows: false)
+            draw(view, rows: !isOnline && view.topic != nil)
         }
     }
 
@@ -295,8 +329,9 @@ final class LogReader {
     }
 
     /// Draws an open chat again: once for all that changes meanwhile. Without `rows`, only what it says.
-    private func draw(_ view: LogView, rows: Bool = true) {
-        view.due = (true, view.due.rows || rows)
+    private func draw(_ view: LogView, rows: Bool = true, writingOnly: Bool = false) {
+        let only = writingOnly && (!view.due.rows || view.due.writingOnly)
+        view.due = (true, view.due.rows || rows, only)
         guard let book, !view.drawing else { return }
         view.drawing = true
         Task {
@@ -307,7 +342,7 @@ final class LogReader {
                 }
                 let (options, online, last) = (view.options, isOnline, view.due.rows ? nil : view.drawn)
                 let name = view.name
-                view.due = (false, false)
+                view.due = (false, false, false)
                 let next = await work.run { book.drawn(name, options, online: online, last: last, moment: LogReader.moment) }
                 guard book === self.book, let next else { continue }
                 if last == nil { render(next, view) } else if last?.says == next.says, last?.more == next.more { continue }
@@ -320,8 +355,8 @@ final class LogReader {
     /// Draws an app's chat from the log in the engine that has it, on the book's queue: the main thread waits for no more
     /// than what changed takes to draw.
     private func drawLive(_ view: LogView, _ topic: String, _ book: LogBook) async {
-        let (rows, online, name) = (view.due.rows, isOnline, view.name)
-        view.due = (false, false)
+        let (rows, writingOnly, online, name) = (view.due.rows, view.due.writingOnly, isOnline, view.name)
+        view.due = (false, false, false)
         guard let state = app?.chat.reading else { return }
         let next = await work.run {
             book.live(name, topic: topic, in: state, draws: rows, online: online, now: LogReader.now(), moment: LogReader.moment)
@@ -338,8 +373,8 @@ final class LogReader {
             }
         }
         // Another engine took this one's place meanwhile, as when the state is loaded.
-        guard app.chat.reads(as: state) else { return view.due = (true, true) }
-        app.feed(topic).drew(app.chat)
+        guard app.chat.reads(as: state) else { return view.due = (true, true, false) }
+        app.feed(topic).drew(app.chat, writingOnly: writingOnly)
     }
 
     /// What it draws for the first time is laid out ahead, in the background, the newest first.
@@ -416,6 +451,7 @@ final class LogReader {
     /// Forgets every chat, here and on this phone, as the pairing ends.
     func clear() {
         pairing += 1
+        liveTextSent = nil
         again?.task.cancel()
         again = nil
         book = nil

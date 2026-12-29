@@ -100,7 +100,7 @@ def main():
             kept += [first['pid'], parent]
 
             def rows():
-                return claude_live.rows(config, with_part=True)
+                return claude_live.rows(config)
 
             def told(stored):
                 files = [str(path.relative_to(config)) for path in (config / 'projects').glob('**/*.jsonl')]

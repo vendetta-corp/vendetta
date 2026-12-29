@@ -47,17 +47,16 @@ def make_reply():
     return reply
 
 
-def rows(config, with_part=False):
-    """Each stored text of the main conversation, keyed by its row uuid (or `uuid/0`)."""
+def rows(config):
+    """Each stored text of the main conversation, by its row's name in the message log."""
     transcript = next((config / 'projects').glob('*/*.jsonl'))
     found = {}
     for line in transcript.read_text().splitlines():
         row = json.loads(line)
         if row.get('type') == 'assistant' and not row.get('isSidechain'):
-            for part, block in enumerate(row['message']['content']):
+            for block in row['message']['content']:
                 if block['type'] == 'text':
-                    key = f'{row["uuid"]}/{part}' if with_part else row['uuid']
-                    found[key] = block['text']
+                    found[f"{row['uuid']}/0"] = block['text']
     return found
 
 

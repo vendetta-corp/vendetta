@@ -559,6 +559,7 @@ impl ChatView {
         }
         let on_screen = self.in_front && !self.model.log.shown && !self.transcript_area.is_empty();
         self.model.keep_info(on_screen);
+        self.model.sync_live_text(on_screen);
         self.model.ask_busy_tool_details_again();
         self.model.log_again();
         if self.model.live_due() {

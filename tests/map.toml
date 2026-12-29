@@ -1117,6 +1117,14 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_live_text.py"
+tier = "nightly"
+paths = ["plugins/harness-claude/integrations/hooks/live.js", "plugins/harness-claude/src/bridge/reads.rs", "crates/harness/src/live.rs", "plugins/app/src/app_server/live_text.rs", "crates/kit/src/chat/written.rs", "tests/claude_live_text.py"]
+before = ["itest"]
+needs = "claude"
+note = "A real Claude Code reply streams over the app plugin's live_text / reply_text frames as it is written, becomes its message-log row under the same source, and stops once the client leaves the chat."
+
+[[test]]
 run = "python3 tests/claude_links.py"
 tier = "nightly"
 paths = ["plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/main.rs", "plugins/harness-claude/src/lib.rs", "crates/harness/src/native.rs", "crates/harness/src/served/transcripts.rs", "src/control/methods/links.rs", "tests/claude_links.py"]
@@ -1334,6 +1342,14 @@ paths = ["plugins/harness-claude/src/bridge/keep/live.rs", "plugins/harness-clau
 before = ["itest"]
 needs = "claude"
 note = "The reply of a real headless Claude Code read while it is written (`read_agent_live`): grows in steps, becomes its message-log row (`uuid/0`), retry takes back cut-off text, interrupt leaves no unstored text, sub-agent text stays out, keeper killed in mid-block resumes on the next turn, and no text is written to Vendetta's files."
+
+[[test]]
+run = "python3 tests/claude_headless_asks.py"
+tier = "nightly"
+paths = ["plugins/harness-claude/src/bridge/keep/*.rs", "src/control/methods/conversation/interaction.rs", "tests/claude_headless_asks.py", "tests/fixtures/elicit_mcp.py", "tests/fixtures/anthropic_model.py"]
+before = ["itest"]
+needs = "claude"
+note = "What a real Claude Code without a terminal asks its owner, on a synthetic model: questions over a restart of the worker, a plan rejected with words and approved, a rule allowed for good, an MCP server's form, a sub-agent's prompt. Fails when Claude's `can_use_tool`, `elicitation` or `set_permission_mode` lines change."
 
 [[test]]
 run = "python3 tests/claude_copy.py"

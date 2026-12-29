@@ -818,9 +818,12 @@ pub struct AnswerAgentApproval {
     pub id: String,
     pub approval_id: String,
     pub allow: bool,
-    /// Why a plan is rejected, which its agent reads: for nothing else.
+    /// Why it is refused, which its agent reads: for a plan, or an approval that takes `words`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
+    /// Allows it, and saves the rules the approval's `always` told of.
+    #[serde(default, skip_serializing_if = "off")]
+    pub always: bool,
 }
 
 request!(AnswerAgentApproval = "answer_agent_approval" => ApprovalAnswered);
