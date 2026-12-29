@@ -219,6 +219,18 @@ struct HomeHeader: View {
                     Button("Mark all as read") { _ = model.markAllRead() }
                 }
                 Spacer(minLength: 0)
+                RoundButton("Notices", symbol: "bell") { model.show(.notices(nil)) }
+                    .overlay(alignment: .topTrailing) {
+                        if model.notices.hasMark {
+                            Circle()
+                                .fill(Quiet.alarm)
+                                .frame(width: 8, height: 8)
+                                .offset(x: -7, y: 7)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .accessibilityLabel(model.notices.hasMark ? "Notices, unread" : "Notices")
+                    .accessibilityIdentifier("home-notices")
                 RoundButton("Search", symbol: "magnifyingglass") { model.openSearch() }.accessibilityIdentifier("home-search")
                 RoundButton("New agent", symbol: "square.and.pencil", action: compose).accessibilityIdentifier("new-agent")
             }

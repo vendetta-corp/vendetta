@@ -511,6 +511,9 @@ extension MockSocket {
             27, nil, "agent", 7.8, "P1P: bracket print finished, bed cooling.",
             ["alert": "bell", "origin": ["kind": "process", "name": "bambu-watch-p1p"]]))
         messages.append(message(
+            28, nil, "agent", 8.2, "mac has 4.2 GB of disk left. Chats are kept there until you delete them.",
+            ["alert": "ping", "origin": ["kind": "process", "name": "vendetta", "computer": "mac", "target": ["kind": "resources"]]]))
+        messages.append(message(
             21, "t-lead", "agent", 2.5,
             "**Fix flaky tests** is on the retry race: [its findings](\(findingsLink)). **Deploy** waits for your approval to push the release.\n\n[Docs pass](\(docsLink)) started the refactor; [the first try](\(goneLink)) is gone.",
             ["format": "markdown", "anchor": "1ead1ead1ead1ead",

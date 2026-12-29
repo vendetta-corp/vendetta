@@ -13,6 +13,8 @@ enum Route: Hashable {
     case topic(String?)
     /// One project with all of its agents.
     case project(String)
+    /// Notices: waiting decisions and alerts from computers and programs, optionally focused on one message ID.
+    case notices(String?)
     case tasks
     /// The task list with one task open in its editor.
     case task(String)
@@ -36,7 +38,9 @@ enum Route: Hashable {
     var path: String {
         switch self {
         case .topic(let id?): return "topic/\(id)"
-        case .topic(nil): return "root"
+        case .topic(nil): return "notices"
+        case .notices(let id?): return "notices/\(id)"
+        case .notices(nil): return "notices"
         case .project(let project): return "project/\(project)"
         case .tasks: return "tasks"
         case .task(let id): return "task/\(id)"
@@ -56,7 +60,9 @@ enum Route: Hashable {
         let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
         switch parts.first {
         case "topic" where parts.count == 2 && !parts[1].isEmpty: self = .topic(parts[1])
-        case "root": self = .topic(nil)
+        case "root": self = .notices(nil)
+        case "notices" where parts.count == 2 && !parts[1].isEmpty: self = .notices(parts[1])
+        case "notices": self = .notices(nil)
         case "project" where parts.count == 2 && !parts[1].isEmpty: self = .project(parts[1])
         case "tasks" where parts.count == 2 && !parts[1].isEmpty: self = .projectTasks(parts[1])
         case "tasks": self = .tasks
@@ -206,6 +212,7 @@ final class AppModel {
     var liveGroups: [StateGroup] = []
     /// The open cards the owner's computers raised themselves, in no agent's chat: the top of the Inbox, counted with Needs you.
     var ownCards: [Message] = []
+    var notices: KitNotices = KitNotices(waiting: [], items: [], unread: 0, hasMark: false)
     /// `liveGroups` as the By state list shows them, held still while a chat covers it.
     var stateGroups: [StateGroup] = []
     /// The By project list as the kit orders it, worked out with the counts.

@@ -893,7 +893,7 @@ final class AppModelTests: XCTestCase {
         model.openPush(["aps": ["alert": ["title": "Training coach", "body": "Rest is over"], "sound": "alert-alarm.wav"], "topic": "t-coach", "message": "1"])
         XCTAssertEqual(model.path, [.topic("t-coach")])
         model.openPush(["aps": ["alert": ["title": "bambu-watch-p1p", "body": "P1P done"]], "message": "2"])
-        XCTAssertEqual(model.path, [.topic(nil)])
+        XCTAssertEqual(model.path, [.notices("2")])
     }
 
     /// A push tapped at launch, before its chat is listed, opens it once the snapshot lists it.

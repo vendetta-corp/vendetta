@@ -430,6 +430,8 @@ extension AppModel {
             let own = chat.waitingCards()
             if own != ownCards { ownCards = own }
         }
+        let nextNotices = chat.notices()
+        if nextNotices != notices { notices = nextNotices }
         // Every screen's rows, a pushed project's too: their unread is the home list's (`homeUnread`).
         refreshLooks(updated)
         if !changes.topics.isEmpty || changes.groups || changes.list { covers = [:] }

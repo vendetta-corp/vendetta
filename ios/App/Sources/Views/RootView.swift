@@ -257,6 +257,7 @@ struct RouteDestination: View {
     @ViewBuilder private var screen: some View {
         switch route {
         case .topic, .log: EmptyView()
+        case .notices(let focus): NoticesView(focus: focus)
         case .project(let project): ProjectView(project: project)
         case .tasks: TasksView()
         case .task(let id): TasksView(open: id)

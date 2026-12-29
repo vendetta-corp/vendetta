@@ -93,6 +93,7 @@ struct AlertBannerView: View {
     private struct Shown {
         var id: UUID
         var topic: String?
+        var messageId: String?
         var chat: String
         var text: String
         /// An alert's sound; nil for a push.
@@ -103,10 +104,10 @@ struct AlertBannerView: View {
         if let notice = model.alertNotice {
             let message = notice.message
             return Shown(
-                id: notice.id, topic: message.topic, chat: notice.chat, text: message.text, sound: message.alert ?? .ping)
+                id: notice.id, topic: message.topic, messageId: message.id, chat: notice.chat, text: message.text, sound: message.alert ?? .ping)
         }
         if let notice = model.pushNotice {
-            return Shown(id: notice.id, topic: notice.topic, chat: notice.chat, text: notice.text)
+            return Shown(id: notice.id, topic: notice.topic, messageId: notice.target.message, chat: notice.chat, text: notice.text)
         }
         return nil
     }
@@ -127,7 +128,9 @@ struct AlertBannerView: View {
                 leave?()
                 let push = model.pushNotice?.id == shown.id ? model.pushNotice?.target : nil
                 clear(shown.id)
-                if let push { model.openPush(push) } else { model.show(.topic(shown.topic)) }
+                if let push { model.openPush(push) }
+                else if let topic = shown.topic { model.show(.topic(topic)) }
+                else { model.show(.notices(shown.messageId)) }
             } label: {
                 HStack(spacing: 12) {
                     if let sound = shown.sound {

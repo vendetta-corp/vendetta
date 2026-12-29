@@ -221,7 +221,9 @@ extension AppModel {
     func isViewing(_ topic: String?) -> Bool {
         if foreground, let command { return topic == command.master || topic == command.lookingAt?.topic }
         if foreground, pageViewAsk != nil, let chat = pageViewChat { return topic == chat }
-        guard foreground, case .topic(let open)? = current else { return false }
+        guard foreground else { return false }
+        if case .notices = current { return topic == nil }
+        guard case .topic(let open)? = current else { return false }
         return open == topic
     }
 
@@ -311,6 +313,7 @@ extension AppModel {
         if value {
             // What came to the open chat while away is seen now.
             if case .topic(let open)? = current, isViewing(open) { markRead(open) }
+            else if case .notices = current { markRead(nil) }
             startPresenceRenewal()
             // Away long enough to be suspended, the link is likely dead without
             // knowing it: replace it at once instead of waiting for it to fail.
@@ -489,7 +492,8 @@ extension AppModel {
         pendingPush?.expiry.cancel()
         pendingPush = nil
         if case .open(let topic) = listed(target, foreign: sender != nil) {
-            show(.topic(topic))
+            if let topic { show(.topic(topic)) }
+            else { show(.notices(target.message)) }
             return
         }
         // Its id is the sender's own: without a key it can never be listed here.
