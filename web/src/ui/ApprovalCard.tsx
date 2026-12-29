@@ -1,6 +1,6 @@
 import { CircleCheck, CircleMinus, CircleX, Info } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import type { ApprovalCard as Card } from "../kit/approval";
+import { type ReactNode, useEffect, useState } from "react";
+import type { AlwaysWords, ApprovalCard as Card } from "../kit/approval";
 import type { Choice, Message } from "../kit/models";
 import { store } from "../model/store";
 import { useAnswerGuard } from "./answerGuard";
@@ -42,10 +42,15 @@ export function ApprovalCard({ card, message, buttons: shown }: { card: Card; me
   const primary = buttons.find((b) => b.role !== "cancel");
   /** What was pressed on a card that can't show all of its call: it goes once the owner says so again. */
   const [asked, setAsked] = useState<Choice>();
-  /** Always allow, waiting for the owner to read what it saves and confirm. */
-  const [confirmAlways, setConfirmAlways] = useState(false);
+  /** Always allow as shown when pressed: dropped if the card's offer changes. */
+  const [confirmAlways, setConfirmAlways] = useState<AlwaysWords>();
   /** Deny (or a plan's Reject) while the owner may say why; the words go when its card does. */
   const [rejecting, setRejecting] = useState<Choice>();
+  useEffect(() => {
+    setAsked(undefined);
+    setConfirmAlways(undefined);
+    setRejecting(undefined);
+  }, [message.buttons, card.always?.data, card.always?.says, card.partial?.note, answerable]);
   const press = (button: Choice, words?: string) => {
     if (store.press(button, message, undefined, undefined, words?.trim() || undefined)) setPressed(button.data);
   };
@@ -107,7 +112,7 @@ export function ApprovalCard({ card, message, buttons: shown }: { card: Card; me
                   disabled={pressed !== null}
                   busy={pressed === card.always.data}
                   held={held}
-                  onClick={() => setConfirmAlways(true)}
+                  onClick={() => setConfirmAlways(card.always!)}
                 >
                   {card.always.label}
                 </Button>
@@ -119,21 +124,33 @@ export function ApprovalCard({ card, message, buttons: shown }: { card: Card; me
       {card.note && <AnswerableNote note={card.note} />}
       {asked && answerable && card.partial && (
         <ConfirmDialog
-          confirmation={{ title: card.partial.confirm, message: card.partial.note, confirm: asked.text, request: message.id, onConfirm: () => press(asked) }}
+          confirmation={{
+            title: card.partial.confirm,
+            message: card.partial.note,
+            confirm: asked.text,
+            request: `${message.id}:${asked.data}`,
+            onConfirm: () => {
+              if (buttons.some((b) => b.data === asked.data)) press(asked);
+            },
+          }}
           onClose={() => setAsked(undefined)}
         />
       )}
-      {confirmAlways && answerable && card.always && (
+      {confirmAlways && answerable && card.always?.data === confirmAlways.data && card.always.says === confirmAlways.says && (
         <ConfirmDialog
           confirmation={{
-            title: card.always.confirm,
+            title: confirmAlways.confirm,
             items: card.partial ? [card.partial.note] : undefined,
-            message: card.always.says,
-            confirm: card.always.label,
-            request: message.id,
-            onConfirm: () => press({ text: card.always!.label, data: card.always!.data }),
+            message: confirmAlways.says,
+            confirm: confirmAlways.label,
+            request: `${message.id}:${confirmAlways.data}`,
+            onConfirm: () => {
+              if (card.always?.data === confirmAlways.data && card.always.says === confirmAlways.says) {
+                press({ text: confirmAlways.label, data: confirmAlways.data });
+              }
+            },
           }}
-          onClose={() => setConfirmAlways(false)}
+          onClose={() => setConfirmAlways(undefined)}
         />
       )}
     </section>

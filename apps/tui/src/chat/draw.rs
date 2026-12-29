@@ -994,14 +994,60 @@ impl ChatView {
                 action,
                 words,
                 ..
-            } => (
-                title.as_str(),
-                format!(
-                    "{prompt}\n\n{words}▏\n\nEnter {} · empty sends without words · Esc cancel",
+            } => {
+                let width = 64.min(frame.area().width);
+                let inner_w = usize::from(width.saturating_sub(4)).max(1);
+                let typed = format!("{words}▏");
+                let footer = format!(
+                    "Enter {} · empty sends without words · Esc cancel",
                     action.to_lowercase()
-                ),
-                false,
-            ),
+                );
+                let prompt_rows = rows_wrapped(prompt, inner_w) as u16;
+                let footer_rows = rows_wrapped(&footer, inner_w) as u16;
+                let typed_rows = rows_wrapped(&typed, inner_w) as u16;
+                let fixed = prompt_rows + 1 + 1 + footer_rows;
+                let max_h = frame.area().height.max(4);
+                let height = (fixed + typed_rows + 2).min(max_h);
+                let inner = crate::dialog::modal(frame, title, width, height);
+                let words_h = inner.height.saturating_sub(fixed).max(1);
+                let scroll = typed_rows.saturating_sub(words_h);
+                frame.render_widget(
+                    Paragraph::new(prompt.as_str())
+                        .style(Style::default().fg(MUTED))
+                        .wrap(Wrap { trim: false }),
+                    Rect {
+                        height: prompt_rows.min(inner.height),
+                        ..inner
+                    },
+                );
+                let words_y = inner.y + (prompt_rows + 1).min(inner.height);
+                let words_area = Rect {
+                    y: words_y,
+                    height: words_h.min(inner.y + inner.height - words_y),
+                    ..inner
+                };
+                frame.render_widget(
+                    Paragraph::new(typed)
+                        .style(Style::default().fg(FG))
+                        .wrap(Wrap { trim: false })
+                        .scroll((scroll, 0)),
+                    words_area,
+                );
+                let footer_y = (inner.y + inner.height).saturating_sub(footer_rows);
+                if footer_y >= words_area.y + words_area.height {
+                    frame.render_widget(
+                        Paragraph::new(footer)
+                            .style(Style::default().fg(MUTED))
+                            .wrap(Wrap { trim: false }),
+                        Rect {
+                            y: footer_y,
+                            height: footer_rows.min(inner.y + inner.height - footer_y),
+                            ..inner
+                        },
+                    );
+                }
+                return;
+            }
             Dialog::Rename { name, .. } => (
                 "Rename",
                 format!("{name}▏\n\nEnter rename · an empty name restores its own · Esc cancel"),

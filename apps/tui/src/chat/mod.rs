@@ -95,6 +95,9 @@ enum Dialog {
         topic: Option<String>,
         message: String,
         data: String,
+        /// The exact Always allow rule text shown when opened; None for a plain Allow.
+        says: Option<String>,
+        opened: std::time::Instant,
         reading: Box<Reading>,
         always: bool,
     },

@@ -159,18 +159,20 @@ impl App {
         );
         match action {
             // In the message box they are Chats' keys (a new line, queue);
-            // Esc leaves it.
-            Some(Action::PreviewExit | Action::PreviewEnter) if !chats.typing() => {
+            // Esc leaves it. An open dialog takes every key first.
+            Some(Action::PreviewExit | Action::PreviewEnter)
+                if !chats.typing() && !chats.overlay_open() =>
+            {
                 self.chat_typing = false;
                 return Ok(None);
             }
-            Some(Action::PreviewChat) => {
+            Some(Action::PreviewChat) if !chats.overlay_open() => {
                 self.toggle_chat_panel();
                 return Ok(None);
             }
             Some(Action::Abort) if chats.clear_box() => return Ok(None),
             Some(Action::Abort) if chord || !chats.typing() => return Ok(Some(Flow::Exit(None))),
-            Some(Action::Chats) if chord || !chats.typing() => {
+            Some(Action::Chats) if (chord || !chats.typing()) && !chats.overlay_open() => {
                 self.chat_typing = false;
                 self.show_chats();
                 return Ok(None);
@@ -178,7 +180,7 @@ impl App {
             _ => {}
         }
         // Esc outside the message box returns to the agents.
-        if !chats.typing() && key.code == KeyCode::Esc {
+        if !chats.typing() && !chats.overlay_open() && key.code == KeyCode::Esc {
             self.chat_typing = false;
             return Ok(None);
         }

@@ -1049,7 +1049,7 @@ fn always_allow_shows_its_rules_before_confirming_and_deny_takes_words() {
     press(&mut view, KeyCode::Char('1'));
     let shown = drawn(&mut view, 100, 30).join("\n");
     assert!(
-        shown.contains("1 [Allow once]   2 [Deny]   Alt+A [Always allow…]"),
+        shown.contains("1 [Allow once]   2 [Deny]   Alt+a [Always allow…]"),
         "{shown}"
     );
     // Alt+a shows the rules whole first; Esc cancels without sending.
@@ -1062,20 +1062,65 @@ fn always_allow_shows_its_rules_before_confirming_and_deny_takes_words() {
             && shown.contains("Enter\u{a0}always\u{a0}allow"),
         "{shown}"
     );
+    // Key repeat never confirms, and the answer guard blocks an immediate press.
+    view.answer_guard = std::time::Duration::from_secs(60);
+    view.key(KeyEvent::new_with_kind(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+        crossterm::event::KeyEventKind::Repeat,
+    ));
+    press(&mut view, KeyCode::Enter);
+    assert!(view.dialog.is_some() && pressed(&view).is_empty());
     press(&mut view, KeyCode::Esc);
     assert!(view.dialog.is_none() && pressed(&view).is_empty());
-    // Confirming sends always.data.
+
+    // Once the guard has elapsed, a non-repeat Enter confirms and sends always.data.
+    view.answer_guard = std::time::Duration::ZERO;
     view.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT));
     drawn(&mut view, 100, 30);
+    view.key(KeyEvent::new_with_kind(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+        crossterm::event::KeyEventKind::Repeat,
+    ));
+    assert!(view.dialog.is_some() && pressed(&view).is_empty());
     press(&mut view, KeyCode::Enter);
     assert_eq!(pressed(&view), ["a:always"]);
 
-    // Deny opens the words prompt; typing words sends value, empty omits value.
+    // If the card's always rule changes while the confirmation is open, it drops without sending.
+    view.model.outbox.clear();
+    view.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT));
+    drawn(&mut view, 100, 30);
+    assert!(view.dialog.is_some());
+    let mut edited = frames[2].clone();
+    edited["type"] = json!("edit");
+    edited["seq"] = json!(99);
+    edited["message"]["always"]["says"] = json!("Bash(*) everywhere");
+    view.model.apply(Incoming::Frame(edited));
+    drawn(&mut view, 100, 30);
+    assert!(view.dialog.is_none() && pressed(&view).is_empty());
+
+    // Deny opens the words prompt; in the preview panel, digits, Backspace, paste, and Esc
+    // stay inside the dialog instead of triggering card/panel actions.
     view.model.outbox.clear();
     press(&mut view, KeyCode::Char('2'));
     let shown = drawn(&mut view, 100, 30).join("\n");
     assert!(shown.contains("Why? Optional."), "{shown}");
-    typed(&mut view, "Run unit tests only");
+    assert_eq!(
+        view.panel_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE)),
+        Outcome::Stay
+    );
+    assert!(
+        pressed(&view).is_empty(),
+        "typing 1 must not trigger Allow once"
+    );
+    assert_eq!(
+        view.panel_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)),
+        Outcome::Stay
+    );
+    assert!(view.dialog.is_some(), "Backspace must not close the panel");
+    view.paste("Run unit");
+    typed(&mut view, " tests only");
     press(&mut view, KeyCode::Enter);
     let sent: Vec<&Value> = view
         .model
@@ -1087,6 +1132,7 @@ fn always_allow_shows_its_rules_before_confirming_and_deny_takes_words() {
     assert_eq!(sent[0]["data"], "a:n");
     assert_eq!(sent[0]["value"], "Run unit tests only");
 
+    // Empty words omit value.
     view.model.outbox.clear();
     press(&mut view, KeyCode::Char('2'));
     press(&mut view, KeyCode::Enter);
@@ -1099,6 +1145,20 @@ fn always_allow_shows_its_rules_before_confirming_and_deny_takes_words() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["data"], "a:n");
     assert!(sent[0].get("value").is_none());
+
+    // Long words on a short terminal keep cursor and footer visible.
+    press(&mut view, KeyCode::Char('2'));
+    view.paste(&"word ".repeat(200));
+    let shown = drawn(&mut view, 70, 12).join("\n");
+    assert!(
+        shown.contains('▏') && shown.contains("Enter deny"),
+        "{shown}"
+    );
+    assert_eq!(
+        view.panel_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+        Outcome::Stay
+    );
+    assert!(view.dialog.is_none());
 }
 
 #[test]

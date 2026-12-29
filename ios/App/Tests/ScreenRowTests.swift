@@ -789,6 +789,8 @@ final class ScreenRowTests: XCTestCase {
         let shown = try XCTUnwrap(card.always)
         XCTAssertEqual(shown.label, "Always allow")
         XCTAssertEqual(shown.data, "a:1:always")
+        let other = WireAlwaysAllow(says: "Bash(*) everywhere", data: "a:1:always")
+        XCTAssertNotEqual(card, try XCTUnwrap(Approvals.card(wire, always: other, denyWords: true)))
         XCTAssertEqual(ApprovalCardView.alwaysMessage(shown, partial: nil), always.says)
         let partialAlways = try XCTUnwrap(partial.always)
         XCTAssertEqual(

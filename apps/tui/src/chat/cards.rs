@@ -770,11 +770,11 @@ mod tests {
             "always": {"says": "Bash(cargo test) in this project, saved in .claude/settings.local.json", "data": "a:always"},
             "deny_words": true,
         }));
-        let (lines, hit) = approval_card(&msg, false, true, Some("Alt+A"), 60);
+        let (lines, hit) = approval_card(&msg, false, true, Some("Alt+a"), 60);
         let shown = text(&lines);
         assert_eq!(
             shown.last().unwrap(),
-            "┃ 1 [Allow once]   2 [Deny]   Alt+A [Always allow…]"
+            "┃ 1 [Allow once]   2 [Deny]   Alt+a [Always allow…]"
         );
         let hit = hit.unwrap();
         assert_eq!(hit.choices.len(), 2);

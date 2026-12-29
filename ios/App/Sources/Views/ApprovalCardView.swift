@@ -17,8 +17,8 @@ struct ApprovalCardView: View {
     @State private var pressed: String?
     /// The Allow that waits on the dialog of a call not shown whole, and since when it asks.
     @State private var allowing: Choice?
-    /// Always allow, waiting for the owner to read what it saves and confirm.
-    @State private var allowingAlways = false
+    /// Always allow as shown when tapped: dropped if the card's offer changes.
+    @State private var allowingAlways: AlwaysWords?
     @State private var asksSince = ContinuousClock.now
     /// The dialog a plan's Reject or an approval's Deny asks in, and what is typed there.
     @State private var rejecting = false
@@ -35,16 +35,16 @@ struct ApprovalCardView: View {
             }
         }
         .frame(maxWidth: 520, alignment: .leading)
-        .onChange(of: message.buttons) { _, _ in (pressed, allowing, allowingAlways, rejecting) = (nil, nil, false, false) }
-        .onChange(of: card) { _, _ in (allowing, allowingAlways, rejecting) = (nil, false, false) }
-        .onChange(of: buttons) { _, _ in (allowing, allowingAlways, rejecting) = (nil, false, false) }
+        .onChange(of: message.buttons) { _, _ in (pressed, allowing, allowingAlways, rejecting) = (nil, nil, nil, false) }
+        .onChange(of: card) { _, _ in (allowing, allowingAlways, rejecting) = (nil, nil, false) }
+        .onChange(of: buttons) { _, _ in (allowing, allowingAlways, rejecting) = (nil, nil, false) }
         .alert(
             card.partial?.confirm ?? "", isPresented: Binding(get: { allowing != nil }, set: { if !$0 { allowing = nil } }),
             presenting: allowing
         ) { choice in
             Button(choice.text) {
                 // Held as the card's answers are: a second tap on Allow answers nothing here.
-                if Self.stood(since: asksSince) { press(choice) }
+                if Self.stood(since: asksSince), message.buttons.joined().contains(choice) { press(choice) }
             }
             .accessibilityIdentifier("approval-partial-confirm")
             Button("Cancel", role: .cancel) {}
@@ -52,11 +52,12 @@ struct ApprovalCardView: View {
             Text(card.partial?.note ?? "")
         }
         .alert(
-            card.always?.confirm ?? "", isPresented: $allowingAlways,
-            presenting: card.always
+            allowingAlways?.confirm ?? "",
+            isPresented: Binding(get: { allowingAlways != nil }, set: { if !$0 { allowingAlways = nil } }),
+            presenting: allowingAlways
         ) { always in
             Button(always.label) {
-                if Self.stood(since: asksSince) {
+                if Self.stood(since: asksSince), card.always == always {
                     press(Choice(text: always.label, data: always.data, role: nil))
                 }
             }
@@ -137,7 +138,7 @@ struct ApprovalCardView: View {
             if let always = card.always {
                 Button(always.label) {
                     asksSince = .now
-                    allowingAlways = true
+                    allowingAlways = always
                 }
                 .buttonStyle(ChatButtonStyle(primary: false, fills: false, dimmed: pressed != nil))
                 .disabled(pressed != nil)

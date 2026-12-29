@@ -89,6 +89,82 @@ fn only_a_plans_reject_takes_words() {
 }
 
 #[test]
+fn always_allow_and_deny_words_press_through_hub() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    // Message shaped as chat-router/src/asking.rs builds it: always + deny_words beside Allow/Deny.
+    let offered = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({
+                "text": "Approval needed",
+                "approval": {"tool": "Bash", "code": "cargo test"},
+                "always": {
+                    "says": "Bash(cargo test) in this project, saved in .claude/settings.local.json",
+                    "data": "a:1:always"
+                },
+                "deny_words": true,
+                "reply_markup": {"inline_keyboard": [[
+                    {"text": "Allow once", "callback_data": "a:1:allow"},
+                    {"text": "Deny", "callback_data": "a:1:deny"}
+                ]]}
+            })),
+        )
+        .unwrap();
+    let plain = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({
+                "text": "Approval needed",
+                "approval": {"tool": "Bash", "code": "ls"},
+                "reply_markup": {"inline_keyboard": [[
+                    {"text": "Allow once", "callback_data": "a:2:allow"},
+                    {"text": "Deny", "callback_data": "a:2:deny"}
+                ]]}
+            })),
+        )
+        .unwrap();
+    let words = |text: &str| Some(serde_json::from_value(json!(text)).unwrap());
+    let press = |id: &str, data: &str, value| -> anyhow::Result<(String, Option<String>)> {
+        hub.press(1, topic.clone(), id, data, None, value)?;
+        let update = hub.lock().incoming.pop_front().unwrap();
+        let pressed = update.callback.unwrap().data;
+        Ok((
+            pressed,
+            update.secret_value.map(|words| words.expose().to_owned()),
+        ))
+    };
+
+    // Always allow is offered on `offered`, refused with words, and refused on `plain`.
+    assert_eq!(
+        press(&offered, "a:1:always", None).unwrap(),
+        ("a:1:always".into(), None)
+    );
+    assert!(press(&offered, "a:1:always", words("nope")).is_err());
+    assert!(press(&plain, "a:2:always", None).is_err());
+
+    // Deny with deny_words accepts optional words up to 4000 chars and strips blank words.
+    assert_eq!(
+        press(&offered, "a:1:deny", words("Run unit tests only")).unwrap(),
+        ("a:1:deny".into(), Some("Run unit tests only".into()))
+    );
+    assert_eq!(
+        press(&offered, "a:1:deny", words(" \n")).unwrap(),
+        ("a:1:deny".into(), None)
+    );
+    assert_eq!(
+        press(&offered, "a:1:deny", None).unwrap(),
+        ("a:1:deny".into(), None)
+    );
+    assert!(press(&offered, "a:1:deny", words(&"a".repeat(4001))).is_err());
+    assert!(press(&offered, "a:1:allow", words("Fine")).is_err());
+
+    // Plain Deny refuses words.
+    assert!(press(&plain, "a:2:deny", words("No")).is_err());
+}
+
+#[test]
 fn send_now_is_pressed_only_on_the_owners_waiting_message() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);

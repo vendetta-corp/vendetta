@@ -528,5 +528,9 @@ impl Message {
             .iter()
             .flatten()
             .any(|button| button.data == data)
+            || self
+                .always
+                .as_ref()
+                .is_some_and(|always| always.data == data)
     }
 }
