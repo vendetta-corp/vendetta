@@ -4813,32 +4813,31 @@ extension AppModelTests {
             for _ in 0..<ticks { try await Task.sleep(nanoseconds: 50_000_000) }
         }
         MockFleet.vmLinked = false
-        MockSocket.launchOptionsRequests = 0
         addTeardownBlock { @MainActor in
             MockFleet.vmLinked = true
-            MockSocket.launchOptionsRequests = 0
             UserDefaults.standard.removeObject(forKey: AppModel.workersKey)
         }
         let model = await fleetModel()
+        let server = try XCTUnwrap(model.factory as? MockServer)
         let ready = await wait { model.isOnline && model.synced && model.launchOptions != nil }
         XCTAssertTrue(ready)
         try await settle(4)
-        let afterConnect = MockSocket.launchOptionsRequests
+        let afterConnect = server.launchOptionsRequests
         XCTAssertGreaterThanOrEqual(afterConnect, 1)
 
         // vm comes back online: refreshes launchOptions once.
         MockFleet.setVmLinked(true)
-        let refreshed = await wait { MockSocket.launchOptionsRequests == afterConnect + 1 }
+        let refreshed = await wait { server.launchOptionsRequests == afterConnect + 1 }
         XCTAssertTrue(refreshed, "coming back online must refresh launchOptions once")
         try await settle(4)
-        XCTAssertEqual(MockSocket.launchOptionsRequests, afterConnect + 1)
+        XCTAssertEqual(server.launchOptionsRequests, afterConnect + 1)
 
         // Going offline does not refresh.
         MockFleet.setVmLinked(false)
         let away = await wait { model.workerLinks["8899aabbccddeeff"] == false }
         XCTAssertTrue(away)
         try await settle(4)
-        XCTAssertEqual(MockSocket.launchOptionsRequests, afterConnect + 1)
+        XCTAssertEqual(server.launchOptionsRequests, afterConnect + 1)
     }
 
     /// Each worker's icon defaults to its OS's.
