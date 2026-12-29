@@ -347,6 +347,7 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
                 project,
                 placement,
                 headless,
+                regular,
                 place,
                 terminal,
                 name,
@@ -371,6 +372,8 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
             };
             let placement = if headless {
                 Some("headless".to_owned())
+            } else if regular {
+                Some("tmux".to_owned())
             } else {
                 placement
             };

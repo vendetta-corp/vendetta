@@ -149,6 +149,11 @@ impl Manager {
             None => (None, None, None, None),
         };
         let command = if self.id.is_some() {
+            let headless = if session_id.is_some() {
+                None
+            } else {
+                self.record.as_ref().and_then(|record| record.headless)
+            };
             Command::Update(rpc::ScheduleConfig {
                 id,
                 cron,
@@ -168,6 +173,7 @@ impl Manager {
                 place: place.clone(),
                 subdir: subdir.clone(),
                 on_host: on_host.clone(),
+                headless,
                 expected: None,
             })
         } else {
@@ -190,6 +196,7 @@ impl Manager {
                 place,
                 subdir,
                 on_host,
+                headless: None,
                 expected: None,
             })
         };
@@ -531,6 +538,7 @@ impl Manager {
             guard: None,
             source: None,
             plugin: None,
+            headless: None,
             placement: None,
         }
     }

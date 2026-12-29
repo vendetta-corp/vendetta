@@ -433,6 +433,12 @@ fn apply_team(settings: &mut Settings, team: &Team, from: &str) {
             from: from.to_owned(),
         });
     }
+    if let Some(headless) = team.headless {
+        settings.headless = Some(Origin {
+            value: headless,
+            from: from.to_owned(),
+        });
+    }
     for (provider, choice) in &team.providers {
         if let Some(model) = &choice.model {
             settings.models.insert(
@@ -876,6 +882,50 @@ mod tests {
         assert_eq!(
             scoped(&set).into_iter().collect::<Vec<_>>(),
             ["shop", "web"]
+        );
+    }
+
+    #[test]
+    fn team_headless_stacks_global_then_project_workflow() {
+        let global_team = Team {
+            headless: Some(true),
+            ..Team::default()
+        };
+        let project_team = Team {
+            headless: Some(false),
+            ..Team::default()
+        };
+        let set = [
+            loaded("global", Configured::default(), &[], global_team),
+            loaded(
+                "shop-wf",
+                Configured {
+                    projects: Some(vec!["shop".into()]),
+                    ..Default::default()
+                },
+                &[],
+                project_team,
+            ),
+        ];
+        // Global workflow [team] headless = true applies when no project workflow overrides it.
+        let global_only = applied(&set[..1], "shop", &[]);
+        let s = settings(&global_only);
+        assert_eq!(
+            s.headless,
+            Some(Origin {
+                value: true,
+                from: "global".into()
+            })
+        );
+        // Project-scoped workflow overrides global workflow [team] headless.
+        let with_project_wf = applied(&set, "shop", &[]);
+        let s = settings(&with_project_wf);
+        assert_eq!(
+            s.headless,
+            Some(Origin {
+                value: false,
+                from: "shop-wf".into()
+            })
         );
     }
 }

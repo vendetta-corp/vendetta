@@ -198,17 +198,19 @@ pub fn serve(link: &Link, payload: &Value) -> Result<Value> {
         Some("team") => {
             let (project, _) =
                 vendetta_people::people::sandboxes::route::listed_as(sandbox, &Value::Null);
-            Ok(serde_json::to_value(super::resolve::team_settings(
-                &project,
-            ))?)
+            let mut settings = super::resolve::team_settings(&project);
+            settings.headless = None;
+            Ok(serde_json::to_value(settings)?)
         }
         Some("role") => {
             let (project, _) =
                 vendetta_people::people::sandboxes::route::listed_as(sandbox, &Value::Null);
             let name = payload["args"]["name"].as_str().unwrap_or_default();
-            Ok(serde_json::to_value(super::resolve::named_role(
-                &project, name,
-            ))?)
+            let role = super::resolve::named_role(&project, name).map(|(workflow, mut role)| {
+                role.team.headless = None;
+                (workflow, role)
+            });
+            Ok(serde_json::to_value(role)?)
         }
         Some("instructions") => {
             let key = payload["args"]["key"].as_str().unwrap_or_default();
