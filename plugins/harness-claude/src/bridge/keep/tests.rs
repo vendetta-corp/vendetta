@@ -2471,7 +2471,8 @@ fn initial_name_renames_new_session_and_sets_record_title_until_changed() {
             "response": {"claude_code_version": "2.1.358", "commands": []}
         }
     }));
-    let [rename] = &keeper.desk.out[..] else {
+    // The settings and the use it asks for as well come after.
+    let [rename, ..] = &keeper.desk.out[..] else {
         panic!(
             "expected rename_session after initialize: {:?}",
             keeper.desk.out
