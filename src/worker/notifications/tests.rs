@@ -709,6 +709,18 @@ fn headless_continuation_backoff_emits_no_finished_alert_and_exhaustion_alerts_e
         kinds(transitions.due(end + HOLD)),
         [("a".to_owned(), Activity::Error as u8)]
     );
+
+    // An owner-stopped turn settles to idle with "claude-native-idle", never Activity::Error.
+    let next = end + HOLD * 2;
+    transitions.observe(&at("running", "claude-native-running", 200_000), next);
+    transitions.observe(&at("idle", "claude-native-idle", 205_000), next);
+    let after_stop = kinds(transitions.due(next + HOLD));
+    assert!(
+        after_stop
+            .iter()
+            .all(|(_, kind)| *kind != Activity::Error as u8),
+        "stopped turn must not alert Error: {after_stop:?}"
+    );
 }
 
 /// An agent that starts and asks before any listing shows it idle still

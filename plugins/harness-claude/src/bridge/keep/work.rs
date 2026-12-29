@@ -66,6 +66,8 @@ pub(super) struct Work {
     turn_error: bool,
     /// Current turn saw a transient Anthropic server error (`server_error` / `overloaded`).
     transient_error: bool,
+    /// Current turn saw a failed API request (`isApiErrorMessage` / non-empty `error` on root assistant).
+    api_error: bool,
     /// Consecutive automatic continuations attempted for transient API errors.
     continuations: usize,
     /// When the next automatic continuation should be sent.
@@ -464,6 +466,7 @@ impl Work {
                     self.clear_turn_errors(desk);
                     self.continue_at = None;
                     self.transient_error = false;
+                    self.api_error = false;
                 } else if !running {
                     self.compacting = false;
                     self.agents.retain(|_, agent| agent.background);
@@ -665,6 +668,8 @@ impl Work {
                     self.set_limit_hit(desk, "Rate limit reached".into(), None, None);
                 }
                 Some("server_error" | "overloaded") => self.transient_error = true,
+                Some(other) if !other.is_empty() => self.api_error = true,
+                _ if line["isApiErrorMessage"] == true => self.api_error = true,
                 _ => {}
             }
             return;
@@ -746,6 +751,7 @@ impl Work {
         }
 
         let transient = std::mem::take(&mut self.transient_error);
+        let failed_request = std::mem::take(&mut self.api_error);
         if line["is_error"] == true {
             let status = line["api_error_status"].as_u64();
             let text = line["result"].as_str().unwrap_or_default();
@@ -762,7 +768,11 @@ impl Work {
                 self.schedule_continuation(desk, Instant::now());
             } else {
                 self.reset_continuation();
-                self.set_turn_error(desk);
+                // Only a failed API request sets turn_error; a stopped turn
+                // (`error_during_execution`), terminal-only command, or compaction does not.
+                if failed_request || status.is_some() {
+                    self.set_turn_error(desk);
+                }
             }
         } else {
             // It was refused in between, and went through.

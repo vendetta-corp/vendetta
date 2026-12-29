@@ -3763,6 +3763,37 @@ fn continuation_backoff_reads_running_stop_cancels_and_exhaustion_writes_agent_e
     let resumed = record(&mut keeper);
     assert_eq!(resumed.state, State::Running);
     assert_eq!(resumed.detail, "claude-native-running");
+
+    // An owner-stopped turn ends with subtype `error_during_execution` and `is_error: true`
+    // (no failed API request): it must NOT emit "Agent error".
+    keeper.heard(&json!({
+        "type": "result",
+        "subtype": "error_during_execution",
+        "is_error": true
+    }));
+    runs(&mut keeper, "idle");
+    let stopped = record(&mut keeper);
+    assert_eq!(stopped.state, State::Idle);
+    assert_eq!(stopped.detail, "claude-native-idle");
+
+    // A non-transient failed API request (`isApiErrorMessage: true`) DOES emit "Agent error".
+    runs(&mut keeper, "running");
+    keeper.heard(&json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "isApiErrorMessage": true,
+        "error": "billing_error",
+        "message": {"content": []}
+    }));
+    keeper.heard(&json!({
+        "type": "result",
+        "subtype": "error_during_execution",
+        "is_error": true
+    }));
+    runs(&mut keeper, "idle");
+    let api_failed = record(&mut keeper);
+    assert_eq!(api_failed.state, State::Idle);
+    assert_eq!(api_failed.detail, "Agent error");
 }
 
 #[test]
