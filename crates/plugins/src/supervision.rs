@@ -4,8 +4,10 @@
 
 use crate::Manifest;
 use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -28,6 +30,75 @@ pub struct Supervision {
     elsewhere: Option<(&'static [&'static str], Arc<Elsewhere>)>,
     /// Told each time a plugin's reported health changes.
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// When set, the live supervised processes are written here for other
+    /// processes on the same computer to check.
+    state_file: Option<PathBuf>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct SupervisedEntry {
+    pid: u32,
+    start: String,
+    name: String,
+    approves_secrets: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileStamp {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+struct CachedSupervisedFile {
+    path: PathBuf,
+    stamp: Option<FileStamp>,
+    entries: Vec<SupervisedEntry>,
+}
+
+static SUPERVISED_FILE_CACHE: Mutex<Option<CachedSupervisedFile>> = Mutex::new(None);
+
+/// The name and `approves_secrets` flag of live process `pid` if it is listed
+/// in `path` (written by [`Supervision::with_state_file`]) with its current
+/// process start time.
+pub fn supervised_in_file(path: &Path, pid: u32) -> Option<(String, bool)> {
+    let start = vendetta_protocol_rt::process::process_start(pid);
+    if start.is_empty() {
+        return None;
+    }
+    let stamp = file_stamp(path);
+    let mut cache = SUPERVISED_FILE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entries = if let Some(cached) = cache.as_ref()
+        && cached.path == path
+        && cached.stamp == stamp
+    {
+        &cached.entries
+    } else {
+        let entries = stamp
+            .as_ref()
+            .and_then(|_| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<Vec<SupervisedEntry>>(&bytes).ok())
+            .unwrap_or_default();
+        *cache = Some(CachedSupervisedFile {
+            path: path.to_path_buf(),
+            stamp,
+            entries,
+        });
+        &cache.as_ref().unwrap().entries
+    };
+    entries
+        .iter()
+        .find(|entry| entry.pid == pid && entry.start == start)
+        .map(|entry| (entry.name.clone(), entry.approves_secrets))
 }
 
 /// Whether this worker holds a job's lease now, asked by the plugin that
@@ -108,6 +179,34 @@ impl Supervision {
         self
     }
 
+    /// Writes the live supervised processes to `path` on each change.
+    pub fn with_state_file(mut self, path: PathBuf) -> Self {
+        self.state_file = Some(path);
+        self.persist();
+        self
+    }
+
+    fn persist(&self) {
+        let Some(path) = &self.state_file else {
+            return;
+        };
+        let entries: Vec<SupervisedEntry> = self
+            .trusted
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|((pid, start), (name, manifest))| SupervisedEntry {
+                pid: *pid,
+                start: start.clone(),
+                name: name.clone(),
+                approves_secrets: manifest.approves_secrets,
+            })
+            .collect();
+        if let Ok(bytes) = serde_json::to_vec(&entries) {
+            let _ = vendetta_protocol_rt::write_private(path, &bytes);
+        }
+    }
+
     /// Whether plugin `name` may run elsewhere: its supervisor then looks often.
     pub fn may_run_elsewhere(&self, name: &str) -> bool {
         self.elsewhere
@@ -127,6 +226,7 @@ impl Supervision {
             .lock()
             .unwrap()
             .insert((pid, start), (plugin.to_owned(), manifest));
+        self.persist();
         if manifest.harness
             && let Some(hooks) = &self.harness
         {
@@ -140,6 +240,7 @@ impl Supervision {
             .lock()
             .unwrap()
             .remove(&(pid, start.to_owned()));
+        self.persist();
         if let Some((plugin, manifest)) = revoked
             && manifest.harness
             && let Some(hooks) = &self.harness

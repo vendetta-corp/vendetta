@@ -26,6 +26,11 @@ pub(crate) fn supervision() -> vendetta_plugins::Supervision {
         vendetta_base::proxies::PLUGINS,
         std::sync::Arc::new(crate::worker::proxies::elsewhere),
     )
+    .with_state_file(
+        vendetta_protocol_rt::state_directory()
+            .join("plugins")
+            .join("supervised.json"),
+    )
 }
 
 /// Runs harness `id`'s `install`, or with `uninstall` its `uninstall`, in place of this

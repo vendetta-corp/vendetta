@@ -369,12 +369,35 @@ fn control(
     }
 }
 
+fn worker_supervised_path() -> std::path::PathBuf {
+    vendetta_protocol_rt::state_directory()
+        .join("plugins")
+        .join("supervised.json")
+}
+
 /// The owner, on a coordinator: a caller no agent runs (docs/dev/coordinator.md), and of its
-/// plugins only one that speaks for them.
+/// plugins or this computer's worker's plugins, only one that speaks for them.
 fn owner(supervision: &Supervision, gate: &Gate, pid: u32, method: &str) -> Result<()> {
+    owner_with_worker_plugins(supervision, &worker_supervised_path(), gate, pid, method)
+}
+
+fn owner_with_worker_plugins(
+    supervision: &Supervision,
+    worker_plugins: &std::path::Path,
+    gate: &Gate,
+    pid: u32,
+    method: &str,
+) -> Result<()> {
     if let Some((plugin, manifest)) = supervision.supervised(pid) {
         ensure!(
             manifest.approves_secrets,
+            "owner_only: {method} is the owner's, not the plugin {plugin}'s"
+        );
+    } else if let Some((plugin, approves_secrets)) =
+        vendetta_plugins::supervised_in_file(worker_plugins, pid)
+    {
+        ensure!(
+            approves_secrets,
             "owner_only: {method} is the owner's, not the plugin {plugin}'s"
         );
     }
@@ -411,5 +434,49 @@ mod tests {
         ] {
             assert_eq!(asked(plugin), refused, "{plugin:?}");
         }
+    }
+
+    #[test]
+    fn worker_supervised_plugins_are_treated_as_plugins() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_file = dir.path().join("supervised.json");
+        let pid = std::process::id();
+        let start = vendetta_protocol_rt::process::process_start(pid);
+        let worker_supervision = Supervision::default().with_state_file(state_file.clone());
+        let coord_supervision = Supervision::default();
+
+        vendetta_instance::Instance::new("coord-worker-plugins-test").run(|| {
+            for (plugin, refused) in [
+                ("speech", true),
+                ("forges", true),
+                ("telegram", false),
+                ("discord", false),
+            ] {
+                let manifest = vendetta_plugins::shipped_manifest(plugin).unwrap();
+                worker_supervision.trust(plugin, manifest, pid, start.clone());
+                let answer = owner_with_worker_plugins(
+                    &coord_supervision,
+                    &state_file,
+                    &Gate::new(pid),
+                    pid,
+                    "coordinator_remove",
+                );
+                assert_eq!(
+                    answer.is_err_and(|error| error.to_string().starts_with("owner_only: ")),
+                    refused,
+                    "{plugin}"
+                );
+                worker_supervision.revoke(pid, &start);
+            }
+
+            let answer = owner_with_worker_plugins(
+                &coord_supervision,
+                &state_file,
+                &Gate::new(pid),
+                pid,
+                "coordinator_remove",
+            );
+            assert!(!answer.is_err_and(|error| error.to_string().starts_with("owner_only: ")));
+        });
     }
 }
