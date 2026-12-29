@@ -129,7 +129,8 @@ impl Config {
         }
         let raw =
             std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
-        Self::parse_profile(&raw, &path, profile)
+        let text = vendetta_protocol_rt::config::layered_text(&path, &raw)?;
+        Self::parse_profile(&text, &path, profile)
     }
 
     #[cfg(test)]
@@ -614,5 +615,25 @@ mod tests {
             format!("{error:#}").contains("tui.profiles.bad"),
             "{error:#}"
         );
+    }
+
+    #[test]
+    fn load_layers_shared_toml_under_config_toml_when_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(
+            &config,
+            "[coordinator]\nurl = 'https://c.example'\n[tui]\nrefresh_ms = 500\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("shared.toml"),
+            "icons = 'nerd'\n[tui]\nrefresh_ms = 2000\nexit_on_jump = false\n",
+        )
+        .unwrap();
+        let loaded = Config::load(Some(config), None).unwrap();
+        assert_eq!(loaded.icons, Icons::Nerd);
+        assert_eq!(loaded.refresh_ms, 500);
+        assert!(!loaded.exit_on_jump);
     }
 }

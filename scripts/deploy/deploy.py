@@ -444,7 +444,21 @@ def own_agents(facts):
 
 
 def machines(asked, ssh_command=None):
-    config = tomllib.loads(CONFIG.read_text()).get("deploy", {}) if CONFIG.exists() else {}
+    if CONFIG.exists():
+        own = tomllib.loads(CONFIG.read_text())
+        shared_path = CONFIG.with_name("shared.toml")
+        if "coordinator" in own and shared_path.is_file():
+            def _merge(base, over):
+                out = dict(base)
+                for k, v in over.items():
+                    out[k] = _merge(out[k], v) if isinstance(out.get(k), dict) and isinstance(v, dict) else v
+                return out
+            raw = _merge(tomllib.loads(shared_path.read_text()), own)
+        else:
+            raw = own
+        config = raw.get("deploy", {})
+    else:
+        config = {}
     known = {name: host.get("ssh") for name, host in config.get("hosts", {}).items()}
     chosen = known
     if asked:

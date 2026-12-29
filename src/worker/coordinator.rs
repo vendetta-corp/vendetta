@@ -1055,8 +1055,9 @@ fn master_logins(harness: &str) -> vendetta_protocol::rpc::coordinator::MasterLo
 }
 
 fn app_url(path: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let table: toml::Table = toml::from_str(&raw).ok()?;
+    let table = vendetta_base::settings::shared::Layers::read(path)
+        .ok()?
+        .effective();
     vendetta_coordinator::coordinator::app_url(table.get("plugins")?.as_table()?)
 }
 
