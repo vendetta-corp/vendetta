@@ -529,19 +529,19 @@ impl Homes {
         fires.collect()
     }
 
-    /// Has the conversation that lives at `from` live at `to`, starting in `state` (`Waiting` or
-    /// `Moving`). Asked again before that is settled, it is the same move; back to where it came
-    /// from gives that up.
+    /// Has the conversation that lives at `from` live at `to`, starting as `Moving` or `Waiting`
+    /// (`now: true` stops immediately). Asked again before that is settled, it is the same move;
+    /// back to where it came from gives that up.
     fn begin(
         &self,
         conversation: &str,
         from: &str,
         to: &str,
         term: i64,
-        state: HomeState,
-        now: bool,
+        start: (HomeState, bool),
         leaves: Leaving,
     ) -> Result<ChatHome> {
+        let (state, now) = start;
         self.change_with(Some((conversation, leaves)), |list| {
             let at = match list.iter().position(|one| one.conversation == conversation) {
                 Some(at) => at,
@@ -771,8 +771,7 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
         from,
         &asked.to,
         asked.term,
-        state,
-        now_flag,
+        (state, now_flag),
         leaves,
     )?;
     coordinator.homes.clear_trouble(conversation);
@@ -1236,8 +1235,7 @@ mod tests {
                 "a",
                 "b",
                 1,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1253,8 +1251,7 @@ mod tests {
                         "a",
                         "b",
                         term,
-                        HomeState::Moving,
-                        false,
+                        (HomeState::Moving, false),
                         Leaving::default()
                     )
                     .unwrap(),
@@ -1270,8 +1267,7 @@ mod tests {
                     "a",
                     "c",
                     1,
-                    HomeState::Moving,
-                    false,
+                    (HomeState::Moving, false),
                     Leaving::default()
                 )
                 .is_err()
@@ -1289,8 +1285,7 @@ mod tests {
                     "a",
                     "b",
                     2,
-                    HomeState::Moving,
-                    false,
+                    (HomeState::Moving, false),
                     Leaving::default()
                 )
                 .is_err()
@@ -1313,8 +1308,7 @@ mod tests {
                 "a",
                 "b",
                 1,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1324,8 +1318,7 @@ mod tests {
                 "a",
                 "a",
                 2,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1342,8 +1335,7 @@ mod tests {
                 "a",
                 "b",
                 3,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1354,8 +1346,7 @@ mod tests {
                 "a",
                 "a",
                 4,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1377,8 +1368,7 @@ mod tests {
                 "a",
                 "b",
                 1,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1392,8 +1382,7 @@ mod tests {
                     "a",
                     "c",
                     2,
-                    HomeState::Moving,
-                    false,
+                    (HomeState::Moving, false),
                     Leaving::default()
                 )
                 .is_err()
@@ -1406,8 +1395,7 @@ mod tests {
                 "b",
                 "c",
                 2,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1424,8 +1412,7 @@ mod tests {
                 "a",
                 "b",
                 1,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1444,8 +1431,7 @@ mod tests {
                 "a",
                 "b",
                 3,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1560,8 +1546,7 @@ mod tests {
                 "a",
                 "b",
                 1,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1580,8 +1565,7 @@ mod tests {
                 "b",
                 "c",
                 2,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1634,8 +1618,7 @@ mod tests {
                 "a",
                 "b",
                 1,
-                HomeState::Waiting,
-                false,
+                (HomeState::Waiting, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1646,8 +1629,7 @@ mod tests {
                 "a",
                 "b",
                 1,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1666,8 +1648,7 @@ mod tests {
                 "b",
                 "c",
                 2,
-                HomeState::Waiting,
-                true,
+                (HomeState::Waiting, true),
                 Leaving::default(),
             )
             .unwrap();
@@ -1709,8 +1690,7 @@ mod tests {
                 "a",
                 "b",
                 1,
-                HomeState::Waiting,
-                false,
+                (HomeState::Waiting, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1721,8 +1701,7 @@ mod tests {
                 "a",
                 "b",
                 1,
-                HomeState::Moving,
-                false,
+                (HomeState::Moving, false),
                 Leaving::default(),
             )
             .unwrap();
@@ -1741,8 +1720,7 @@ mod tests {
                 "b",
                 "c",
                 2,
-                HomeState::Waiting,
-                false,
+                (HomeState::Waiting, false),
                 Leaving::default(),
             )
             .unwrap();
