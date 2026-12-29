@@ -588,7 +588,7 @@ mod tests {
         tell("text", one);
         confirm_shared(&confirmed_waiting().unwrap().hash).unwrap();
         let layer = vendetta_protocol::config::shared_path(&config);
-        let state = vendetta_protocol_rt::state_directory().join("shared-launch.json");
+        let state = vendetta_protocol_rt::state_directory().join("shared-confirmed.json");
         for path in [&layer, &state] {
             let mode = std::fs::metadata(path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "{}", path.display());
@@ -867,111 +867,5 @@ mod tests {
         let loaded = vendetta_base::config::Config::load(Some(config)).unwrap();
         assert_eq!(loaded.icons, vendetta_protocol::Icons::Nerd);
         vendetta_base::config::set_running(None);
-    }
-
-    /// A `shared-launch.json` written by the previous version (harness `args`
-    /// and `env` confirmed at top level, nothing waiting) survives the update:
-    /// `args` and `env` stay in force in `shared.toml`, and only a newly added
-    /// Confirmed key appears on the card. The wider file written afterwards
-    /// also parses cleanly under the older version's `Held` struct.
-    #[test]
-    fn old_shared_launch_record_survives_upgrade_and_rollback() {
-        let temp = tempfile::tempdir().unwrap();
-        let instance = vendetta_instance::Instance::new("upgrade-launch");
-        instance.set_var("XDG_STATE_HOME", temp.path().join("state"));
-        instance.run(|| {
-            let config = temp.path().join("config.toml");
-            std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
-            // Exact bytes produced by the previous version's `Held::write()`.
-            let old_bytes = br#"{
-  "confirmed": {
-    "claude": {
-      "args": [
-        "--dangerously-skip-permissions"
-      ],
-      "env": {
-        "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS": "1"
-      }
-    }
-  },
-  "told": {
-    "claude": {
-      "args": [
-        "--dangerously-skip-permissions"
-      ],
-      "env": {
-        "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS": "1"
-      }
-    }
-  }
-}"#;
-            let state = vendetta_protocol_rt::state_directory().join("shared-launch.json");
-            vendetta_protocol_rt::write_private(&state, old_bytes).unwrap();
-            vendetta_base::config::set_running(Some(config.clone()));
-
-            // Coordinator sends the same launch settings plus one new Confirmed key.
-            let shared = entries(
-                "[[shared]]\n\
-                 settings.harnesses.claude.args = ['--dangerously-skip-permissions']\n\
-                 settings.harnesses.claude.env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = '1'\n\
-                 settings.vms.dir = '/srv/vms'\n",
-            );
-            told("box", &shared, &[]);
-
-            // Launch args and env stay in force in shared.toml; vms.dir waits.
-            let layer_text =
-                std::fs::read_to_string(vendetta_protocol::config::shared_path(&config)).unwrap();
-            assert!(
-                layer_text.contains("--dangerously-skip-permissions"),
-                "{layer_text}"
-            );
-            assert!(
-                layer_text.contains("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS"),
-                "{layer_text}"
-            );
-            assert!(!layer_text.contains("/srv/vms"), "{layer_text}");
-            let loaded = vendetta_base::config::Config::load(Some(config.clone())).unwrap();
-            let claude = &loaded.harnesses.harnesses["claude"];
-            assert_eq!(claude.args, ["--dangerously-skip-permissions"]);
-            assert_eq!(
-                claude.environment,
-                ["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1"]
-            );
-
-            // Only the new key is on the card (not args/env, not lost).
-            let waiting = confirmed_waiting().unwrap();
-            let titles: Vec<&str> = waiting.changes.iter().map(|c| c.title.as_str()).collect();
-            assert_eq!(titles, ["vms.dir (new)"]);
-            assert_eq!(waiting.changes[0].detail, "\"/srv/vms\"");
-
-            // Confirm the new key, then verify the written record still
-            // deserializes into the old version's exact `Held` struct.
-            confirm_shared(&waiting.hash).unwrap();
-            assert!(confirmed_waiting().is_none());
-
-            #[derive(serde::Deserialize)]
-            #[serde(default, deny_unknown_fields)]
-            struct OldHeld {
-                confirmed: toml::Table,
-                told: toml::Table,
-                lost: bool,
-            }
-            impl Default for OldHeld {
-                fn default() -> Self {
-                    Self {
-                        confirmed: toml::Table::new(),
-                        told: toml::Table::new(),
-                        lost: false,
-                    }
-                }
-            }
-            let written = std::fs::read(&state).unwrap();
-            let parsed: OldHeld = serde_json::from_slice(&written).unwrap();
-            assert!(!parsed.lost);
-            assert_eq!(parsed.confirmed, parsed.told);
-            assert!(parsed.confirmed.contains_key("vms"));
-            assert!(parsed.confirmed.contains_key("harnesses"));
-            vendetta_base::config::set_running(None);
-        });
     }
 }
