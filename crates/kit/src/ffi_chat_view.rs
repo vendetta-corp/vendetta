@@ -220,7 +220,7 @@ pub struct KitMoveBanner {
 /// How to handle a refusal from `agents move` (`chat_move::Decision`).
 #[derive(uniffi::Record)]
 pub struct KitMoveDecision {
-    /// `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
+    /// `confirmCopy`, `pickProject`, or `failed`.
     pub kind: String,
     pub knowing: Option<String>,
     pub message: String,
@@ -271,20 +271,28 @@ pub fn chat_move_harness_moves(provider: Option<String>, harnesses_json: String)
     crate::chat_move::harness_moves(provider.as_deref(), &harnesses)
 }
 
-/// One sentence shown before stopping an idle agent to move its chat (`chat_move::stop_sentence`).
+/// What the confirmation step says stays behind (`chat_move::confirm_sentence`).
 #[uniffi::export]
-pub fn chat_move_stop_sentence(to: String) -> String {
-    crate::chat_move::stop_sentence(&to)
+pub fn chat_move_confirm_sentence(to: String, in_turn: bool) -> String {
+    crate::chat_move::confirm_sentence(&to, in_turn)
 }
 
-/// The banner shown while a chat moves (`chat_move::banner`).
+/// The banner shown while a chat waits to move or moves (`chat_move::banner`).
 #[uniffi::export]
 pub fn chat_move_banner(
     to: String,
     from: Option<String>,
+    state: Option<String>,
+    waiting: Option<String>,
     trouble: Option<String>,
 ) -> KitMoveBanner {
-    let b = crate::chat_move::banner(&to, from.as_deref(), trouble.as_deref());
+    let b = crate::chat_move::banner(
+        &to,
+        from.as_deref(),
+        state.as_deref(),
+        waiting.as_deref(),
+        trouble.as_deref(),
+    );
     KitMoveBanner {
         title: b.title,
         trouble: b.trouble,
@@ -294,23 +302,8 @@ pub fn chat_move_banner(
 
 /// Decides how to handle a refusal from `agents move` (`chat_move::decide`).
 #[uniffi::export]
-pub fn chat_move_decide(
-    reason: Option<String>,
-    message: String,
-    stopped_just_now: bool,
-    elapsed_ms: u32,
-) -> KitMoveDecision {
-    match crate::chat_move::decide(reason.as_deref(), &message, stopped_just_now, elapsed_ms) {
-        crate::chat_move::Decision::ConfirmStop => KitMoveDecision {
-            kind: "confirmStop".into(),
-            knowing: None,
-            message: String::new(),
-        },
-        crate::chat_move::Decision::Retry => KitMoveDecision {
-            kind: "retry".into(),
-            knowing: None,
-            message: String::new(),
-        },
+pub fn chat_move_decide(reason: Option<String>, message: String) -> KitMoveDecision {
+    match crate::chat_move::decide(reason.as_deref(), &message) {
         crate::chat_move::Decision::ConfirmCopy { knowing, message } => KitMoveDecision {
             kind: "confirmCopy".into(),
             knowing: Some(knowing),

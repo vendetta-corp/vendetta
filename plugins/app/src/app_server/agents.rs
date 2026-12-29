@@ -338,7 +338,7 @@ pub(super) fn take_back_deletion(shared: &Shared, conversation: &str) -> Result<
 pub(super) fn move_args(shared: &Shared, args: &Value) -> Result<Value> {
     let conversation = chat_or_key(shared, args, "move")?;
     let mut asked = json!({"agent": conversation});
-    for field in ["to", "knowing", "project"] {
+    for field in ["to", "knowing", "project", "stop"] {
         if let Some(value) = args[field].as_str() {
             asked[field] = json!(value);
         }

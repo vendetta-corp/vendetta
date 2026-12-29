@@ -450,8 +450,6 @@ fn item(
             "restart" | "goHeadless" | "goTerminal" => !topic.stopping,
             // An exited agent has nothing left to stop.
             "stop" | "pause" => !topic.exited,
-            // Can move only once the turn has ended (or when its computer is off).
-            "move" => !topic.in_turn || c.host_away,
             _ => true,
         };
     let update = action == "restart" && topic.update;
@@ -467,7 +465,6 @@ fn item(
             },
         },
         "restart" if update => "Restart · update available".to_owned(),
-        "move" if topic.in_turn && !c.host_away => "Move once the turn has ended".to_owned(),
         _ => title(action).to_owned(),
     };
     Item {
@@ -778,15 +775,21 @@ mod tests {
             running: true,
             ..Chat::default()
         };
-        // Both bar and menu offer Move when the chat's computer is off, enabled even if its last known state was in_turn.
-        for shown in [bar(&running, &off_ctx), menu(&running, &off_ctx, &|_| None)] {
-            let item = shown
-                .iter()
-                .flatten()
-                .find(|i| i.action == "move")
-                .expect("move offered while host is away");
-            assert!(item.enabled);
-            assert_eq!(item.title, "Move to another computer…");
+        // Both bar and menu offer Move enabled mid-turn, both online and while host is away.
+        let online_ctx = Context {
+            can_move: true,
+            ..Context::default()
+        };
+        for ctx in [&online_ctx, &off_ctx] {
+            for shown in [bar(&running, ctx), menu(&running, ctx, &|_| None)] {
+                let item = shown
+                    .iter()
+                    .flatten()
+                    .find(|i| i.action == "move")
+                    .expect("move offered");
+                assert!(item.enabled);
+                assert_eq!(item.title, "Move to another computer…");
+            }
         }
         // Hidden when unreachable for another reason (not host_away), for a sandbox, or for another person's chat.
         let other_unreachable = Context {

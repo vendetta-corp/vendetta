@@ -4,11 +4,7 @@
 use serde::{Deserialize, Serialize};
 use vendetta_app_wire::{Harness, WorkerAddress, WorkerState};
 
-/// How long `copy_lacks` is asked again after stopping a live agent before showing it.
-pub const COPY_LACKS_RETRY_MS: u32 = 20_000;
-/// Delay between `copy_lacks` retries right after stopping an agent.
-pub const COPY_LACKS_POLL_MS: u32 = 2_000;
-/// Delay between status polls while a chat is moving.
+/// Delay between status polls while a chat is waiting to move or moving.
 pub const MOVE_POLL_MS: u32 = 2_000;
 
 /// One linked computer of the owner's that a chat can move to.
@@ -22,7 +18,7 @@ pub struct Target {
     pub icon: Option<String>,
 }
 
-/// The banner shown in a chat while it moves to another computer.
+/// The banner shown in a chat while it waits to move or moves to another computer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Banner {
@@ -36,10 +32,6 @@ pub struct Banner {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Decision {
-    /// Its agent still runs and no stop was done yet: ask to stop it first.
-    ConfirmStop,
-    /// Right after stopping a live agent, ask again shortly for up to 20 s.
-    Retry,
     /// Show the server's sentence with "Move anyway" (sending `knowing`) and "Cancel".
     ConfirmCopy { knowing: String, message: String },
     /// Offer the owner's projects so they can name the chat's project.
@@ -95,15 +87,36 @@ pub fn harness_moves(provider: Option<&str>, harnesses: &[Harness]) -> bool {
         .any(|h| h.id == provider && h.capabilities.iter().any(|c| c == "transcript_cwd"))
 }
 
-/// One sentence shown before stopping an idle agent to move its chat.
-pub fn stop_sentence(to: &str) -> String {
-    format!("The agent ends here and goes on at {to}.")
+/// What the confirmation step says stays behind before moving to `to`.
+pub fn confirm_sentence(to: &str, in_turn: bool) -> String {
+    if in_turn {
+        format!(
+            "Moves to {to} when this turn ends. Work that was not pushed and what runs in the \
+             background stay behind."
+        )
+    } else {
+        "Work that was not pushed and what runs in the background stay behind.".to_owned()
+    }
 }
 
-/// What a chat shows while it is moving to `to` from `from`.
-pub fn banner(to: &str, from: Option<&str>, trouble: Option<&str>) -> Banner {
+/// What a chat shows while it waits to move or moves to `to` from `from`.
+pub fn banner(
+    to: &str,
+    from: Option<&str>,
+    state: Option<&str>,
+    waiting: Option<&str>,
+    trouble: Option<&str>,
+) -> Banner {
+    let title = if state == Some("waiting") {
+        match waiting {
+            Some("background") => format!("Moves to {to} when background work ends"),
+            _ => format!("Moves to {to} when this turn ends"),
+        }
+    } else {
+        format!("Moving to {to}…")
+    };
     Banner {
-        title: format!("Moving to {to}…"),
+        title,
         trouble: trouble
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -116,19 +129,8 @@ pub fn banner(to: &str, from: Option<&str>, trouble: Option<&str>) -> Banner {
 }
 
 /// Decides how to handle a refusal from `agents move`.
-pub fn decide(
-    reason: Option<&str>,
-    message: &str,
-    stopped_just_now: bool,
-    elapsed_ms: u32,
-) -> Decision {
+pub fn decide(reason: Option<&str>, message: &str) -> Decision {
     match reason {
-        Some("chat_runs") if !stopped_just_now => Decision::ConfirmStop,
-        Some("copy_lacks" | "chat_runs")
-            if stopped_just_now && elapsed_ms < COPY_LACKS_RETRY_MS =>
-        {
-            Decision::Retry
-        }
         Some("copy_lacks") => Decision::ConfirmCopy {
             knowing: "copy_lacks".to_owned(),
             message: message.to_owned(),
@@ -209,60 +211,35 @@ mod tests {
     }
 
     #[test]
-    fn decide_asks_stop_on_chat_runs_before_stop_retries_after_and_classifies_refusals() {
+    fn decide_classifies_refusals() {
         assert_eq!(
-            decide(Some("chat_runs"), "runs on desk", false, 0),
-            Decision::ConfirmStop
-        );
-        assert_eq!(
-            decide(Some("copy_lacks"), "lacks 1 file", true, 5_000),
-            Decision::Retry
-        );
-        assert_eq!(
-            decide(Some("chat_runs"), "runs on desk", true, 2_000),
-            Decision::Retry
-        );
-        assert_eq!(
-            decide(Some("chat_runs"), "runs on desk", true, 20_000),
-            Decision::Failed {
-                message: "runs on desk".into(),
-            }
-        );
-        assert_eq!(
-            decide(Some("copy_lacks"), "lacks 1 file", true, 20_000),
+            decide(Some("copy_lacks"), "lacks 1 file"),
             Decision::ConfirmCopy {
                 knowing: "copy_lacks".into(),
                 message: "lacks 1 file".into(),
             }
         );
         assert_eq!(
-            decide(Some("copy_lacks"), "lacks 1 file", false, 0),
-            Decision::ConfirmCopy {
-                knowing: "copy_lacks".into(),
-                message: "lacks 1 file".into(),
-            }
-        );
-        assert_eq!(
-            decide(Some("copy_unclear"), "unclear", true, 0),
+            decide(Some("copy_unclear"), "unclear"),
             Decision::ConfirmCopy {
                 knowing: "copy_unclear".into(),
                 message: "unclear".into(),
             }
         );
         assert_eq!(
-            decide(Some("project_unknown"), "name it", false, 0),
+            decide(Some("project_unknown"), "name it"),
             Decision::PickProject {
                 message: "name it".into(),
             }
         );
         assert_eq!(
-            decide(Some("worker_unreachable"), "away", false, 0),
+            decide(Some("worker_unreachable"), "away"),
             Decision::Failed {
                 message: "away".into(),
             }
         );
         assert_eq!(
-            decide(None, "Unsupported agent action", false, 0),
+            decide(None, "Unsupported agent action"),
             Decision::Failed {
                 message: "Unsupported agent action".into(),
             }
@@ -270,16 +247,49 @@ mod tests {
     }
 
     #[test]
-    fn banner_and_stop_sentence_wording() {
+    fn banner_and_confirm_sentence_wording() {
         assert_eq!(
-            stop_sentence("mini"),
-            "The agent ends here and goes on at mini."
+            confirm_sentence("mini", false),
+            "Work that was not pushed and what runs in the background stay behind."
         );
         assert_eq!(
-            banner("mini", Some("desk"), Some("mini is away")),
+            confirm_sentence("mini", true),
+            "Moves to mini when this turn ends. Work that was not pushed and what runs in the \
+             background stay behind."
+        );
+        assert_eq!(
+            banner(
+                "mini",
+                Some("desk"),
+                Some("moving"),
+                None,
+                Some("mini is away")
+            ),
             Banner {
                 title: "Moving to mini…".into(),
                 trouble: Some("mini is away".into()),
+                cancel: "Stay on desk".into(),
+            }
+        );
+        assert_eq!(
+            banner("mini", Some("desk"), Some("waiting"), Some("turn"), None),
+            Banner {
+                title: "Moves to mini when this turn ends".into(),
+                trouble: None,
+                cancel: "Stay on desk".into(),
+            }
+        );
+        assert_eq!(
+            banner(
+                "mini",
+                Some("desk"),
+                Some("waiting"),
+                Some("background"),
+                None
+            ),
+            Banner {
+                title: "Moves to mini when background work ends".into(),
+                trouble: None,
                 cancel: "Stay on desk".into(),
             }
         );

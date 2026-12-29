@@ -147,18 +147,26 @@ pub fn chat_move_harness_moves(provider: Option<String>, harnesses_json: &str) -
     crate::chat_move::harness_moves(provider.as_deref(), &harnesses)
 }
 
-/// One sentence shown before stopping an idle agent to move its chat (`chat_move::stop_sentence`).
-#[wasm_bindgen(js_name = chatMoveStopSentence)]
-pub fn chat_move_stop_sentence(to: &str) -> String {
-    crate::chat_move::stop_sentence(to)
+/// What the confirmation step says stays behind (`chat_move::confirm_sentence`).
+#[wasm_bindgen(js_name = chatMoveConfirmSentence)]
+pub fn chat_move_confirm_sentence(to: &str, in_turn: bool) -> String {
+    crate::chat_move::confirm_sentence(to, in_turn)
 }
 
-/// The banner shown while a chat moves (`chat_move::banner`), as JSON.
+/// The banner shown while a chat waits to move or moves (`chat_move::banner`), as JSON.
 #[wasm_bindgen(js_name = chatMoveBanner)]
-pub fn chat_move_banner(to: &str, from: Option<String>, trouble: Option<String>) -> String {
+pub fn chat_move_banner(
+    to: &str,
+    from: Option<String>,
+    state: Option<String>,
+    waiting: Option<String>,
+    trouble: Option<String>,
+) -> String {
     serde_json::to_string(&crate::chat_move::banner(
         to,
         from.as_deref(),
+        state.as_deref(),
+        waiting.as_deref(),
         trouble.as_deref(),
     ))
     .unwrap_or_default()
@@ -166,19 +174,8 @@ pub fn chat_move_banner(to: &str, from: Option<String>, trouble: Option<String>)
 
 /// Decides how to handle a refusal from `agents move` (`chat_move::decide`), as JSON.
 #[wasm_bindgen(js_name = chatMoveDecide)]
-pub fn chat_move_decide(
-    reason: Option<String>,
-    message: &str,
-    stopped_just_now: bool,
-    elapsed_ms: u32,
-) -> String {
-    serde_json::to_string(&crate::chat_move::decide(
-        reason.as_deref(),
-        message,
-        stopped_just_now,
-        elapsed_ms,
-    ))
-    .unwrap_or_default()
+pub fn chat_move_decide(reason: Option<String>, message: &str) -> String {
+    serde_json::to_string(&crate::chat_move::decide(reason.as_deref(), message)).unwrap_or_default()
 }
 
 /// A message frame's payload as the engine reads it, as the web's `Message`

@@ -147,7 +147,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     linkOnline &&
     !!topic &&
     !!info &&
-    (info.state === "exited" || !!away) &&
     !info.master &&
     !info.declared &&
     !info.sandbox &&
@@ -618,9 +617,9 @@ function DeletionLine({ topic, note }: { topic: string; note: DeletionNote }) {
   );
 }
 
-/** What a chat says while it moves to another computer, with its trouble below and a way to give it up. */
-function MovingLine({ topic, move }: { topic: string; move: { to: string; from?: string; trouble?: string; busy?: boolean } }) {
-  const banner = moveBanner(move.to, move.from, move.trouble);
+/** What a chat says while it waits to move or moves to another computer, with its trouble below and a way to give it up. */
+function MovingLine({ topic, move }: { topic: string; move: { to: string; from?: string; state?: "waiting" | "moving"; waiting?: string; trouble?: string; busy?: boolean } }) {
+  const banner = moveBanner(move.to, move.from, move.state, move.waiting, move.trouble);
   return (
     <div className="shared-line ended-line" role="status">
       <ArrowRightLeft size={14} aria-hidden />

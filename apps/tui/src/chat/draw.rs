@@ -987,14 +987,12 @@ impl ChatView {
             Dialog::Move(dialog) => {
                 let lines = dialog.body();
                 let screen = frame.area();
-                let height = (lines.len() as u16 + 2).min(screen.height);
-                let inner = crate::dialog::modal(
-                    frame,
-                    "Move to another computer",
-                    crate::dialog::width_for(screen.width, 64),
-                    height,
-                );
-                frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+                let width = crate::dialog::width_for(screen.width, 64);
+                let paragraph = Paragraph::new(lines).wrap(Wrap { trim: true });
+                let height = (paragraph.line_count(width.saturating_sub(2).max(1)) as u16 + 2)
+                    .min(screen.height);
+                let inner = crate::dialog::modal(frame, "Move to another computer", width, height);
+                frame.render_widget(paragraph, inner);
                 return;
             }
             Dialog::Usage(view) => {

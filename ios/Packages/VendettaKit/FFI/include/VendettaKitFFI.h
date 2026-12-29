@@ -1649,7 +1649,12 @@ RustBuffer uniffi_vendetta_kit_fn_func_chat_menu(RustBuffer kind, RustBuffer cha
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_BANNER
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_BANNER
-RustBuffer uniffi_vendetta_kit_fn_func_chat_move_banner(RustBuffer to, RustBuffer from, RustBuffer trouble, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_chat_move_banner(RustBuffer to, RustBuffer from, RustBuffer state, RustBuffer waiting, RustBuffer trouble, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_CONFIRM_SENTENCE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_CONFIRM_SENTENCE
+RustBuffer uniffi_vendetta_kit_fn_func_chat_move_confirm_sentence(RustBuffer to, int8_t in_turn, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_CURRENT_COMPUTER
@@ -1659,17 +1664,12 @@ RustBuffer uniffi_vendetta_kit_fn_func_chat_move_current_computer(RustBuffer wor
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_DECIDE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_DECIDE
-RustBuffer uniffi_vendetta_kit_fn_func_chat_move_decide(RustBuffer reason, RustBuffer message, int8_t stopped_just_now, uint32_t elapsed_ms, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_chat_move_decide(RustBuffer reason, RustBuffer message, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HARNESS_MOVES
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_HARNESS_MOVES
 int8_t uniffi_vendetta_kit_fn_func_chat_move_harness_moves(RustBuffer provider, RustBuffer harnesses_json, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_STOP_SENTENCE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_STOP_SENTENCE
-RustBuffer uniffi_vendetta_kit_fn_func_chat_move_stop_sentence(RustBuffer to, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_CHAT_MOVE_TARGETS
@@ -3469,6 +3469,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_chat_move_banner(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_CONFIRM_SENTENCE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_CONFIRM_SENTENCE
+uint16_t uniffi_vendetta_kit_checksum_func_chat_move_confirm_sentence(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_CURRENT_COMPUTER
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_CURRENT_COMPUTER
 uint16_t uniffi_vendetta_kit_checksum_func_chat_move_current_computer(void
@@ -3484,12 +3490,6 @@ uint16_t uniffi_vendetta_kit_checksum_func_chat_move_decide(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_HARNESS_MOVES
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_HARNESS_MOVES
 uint16_t uniffi_vendetta_kit_checksum_func_chat_move_harness_moves(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_STOP_SENTENCE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_CHAT_MOVE_STOP_SENTENCE
-uint16_t uniffi_vendetta_kit_checksum_func_chat_move_stop_sentence(void
     
 );
 #endif

@@ -2,7 +2,6 @@ import Foundation
 
 /// Moving a chat to another computer, as the kit decides it (`crates/kit/src/chat_move.rs`).
 public enum ChatMove {
-    public static let copyLacksPollNs: UInt64 = 2_000_000_000
     public static let movePollNs: UInt64 = 2_000_000_000
 
     private static func json<T: Encodable>(_ value: T) -> String {
@@ -24,15 +23,17 @@ public enum ChatMove {
         chatMoveHarnessMoves(provider: provider, harnessesJson: json(harnesses))
     }
 
-    public static func stopSentence(to: String) -> String {
-        chatMoveStopSentence(to: to)
+    public static func confirmSentence(to: String, inTurn: Bool) -> String {
+        chatMoveConfirmSentence(to: to, inTurn: inTurn)
     }
 
-    public static func banner(to: String, from: String?, trouble: String?) -> KitMoveBanner {
-        chatMoveBanner(to: to, from: from, trouble: trouble)
+    public static func banner(
+        to: String, from: String?, state: String? = nil, waiting: String? = nil, trouble: String? = nil
+    ) -> KitMoveBanner {
+        chatMoveBanner(to: to, from: from, state: state, waiting: waiting, trouble: trouble)
     }
 
-    public static func decide(reason: String?, message: String, stoppedJustNow: Bool, elapsedMs: UInt32) -> KitMoveDecision {
-        chatMoveDecide(reason: reason, message: message, stoppedJustNow: stoppedJustNow, elapsedMs: elapsedMs)
+    public static func decide(reason: String?, message: String) -> KitMoveDecision {
+        chatMoveDecide(reason: reason, message: message)
     }
 }

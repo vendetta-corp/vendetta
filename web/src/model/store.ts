@@ -222,7 +222,7 @@ export class AppStore {
   /** Chats and history entries being deleted, by chat or, without one, by conversation key. */
   deleting: ReadonlySet<string> = new Set();
   /** Chats currently moving to another computer, with their trouble and original computer. */
-  movingChats: ReadonlyMap<string, { to: string; from?: string; trouble?: string; busy?: boolean }> = new Map();
+  movingChats: ReadonlyMap<string, { to: string; from?: string; state?: "waiting" | "moving"; waiting?: string; trouble?: string; busy?: boolean }> = new Map();
   movePollers: Map<string, ReturnType<typeof setTimeout>> = new Map();
   /** True once this connection's server refused `agents move` as unsupported. */
   moveUnsupported = false;

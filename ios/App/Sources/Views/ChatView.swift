@@ -240,7 +240,10 @@ struct ChatView: View {
                         MessageBox(topic: topic) {
                             if let topic, let moving = model.movingChats[topic] {
                                 MovingComposerNote(
-                                    banner: ChatMove.banner(to: moving.to, from: moving.from, trouble: moving.trouble),
+                                    banner: ChatMove.banner(
+                                        to: moving.to, from: moving.from,
+                                        state: moving.state, waiting: moving.waiting,
+                                        trouble: moving.trouble),
                                     canCancel: moving.from != nil,
                                     busy: moving.busy
                                 ) {
@@ -307,8 +310,7 @@ struct ChatView: View {
         .task(id: "\(topic ?? ""):\(model.isOnline):\(model.state.epoch ?? "")") {
             guard model.isOnline, let topic, let info, !model.moveUnsupported else { return }
             let hostAway = model.unreachableWorker(info) != nil
-            guard (info.state == .exited || hostAway),
-                !info.master, info.declared == nil, info.sandbox == nil, info.shared == nil, info.start == nil, info.ended == nil,
+            guard !info.master, info.declared == nil, info.sandbox == nil, info.shared == nil, info.start == nil, info.ended == nil,
                 (model.outOfReach(info) == nil || hostAway),
                 ChatMove.harnessMoves(provider: info.provider, harnesses: model.harnesses),
                 !ChatMove.targets(workers: model.workers, topicWorkerId: info.worker?.id, selfWorker: model.pairedWorker).isEmpty

@@ -2,7 +2,6 @@
 import * as kit from "./rust";
 import type * as Wire from "./wire";
 
-export const COPY_LACKS_POLL_MS = 2_000;
 export const MOVE_POLL_MS = 2_000;
 
 export interface MoveTarget {
@@ -19,8 +18,6 @@ export interface MoveBanner {
 }
 
 export type MoveDecision =
-  | { kind: "confirmStop" }
-  | { kind: "retry" }
   | { kind: "confirmCopy"; knowing: "copy_lacks" | "copy_unclear"; message: string }
   | { kind: "pickProject"; message: string }
   | { kind: "failed"; message: string };
@@ -37,14 +34,14 @@ export function harnessMoves(provider: string | undefined, harnesses: readonly W
   return kit.chatMoveHarnessMoves(provider, JSON.stringify(harnesses));
 }
 
-export function moveStopSentence(to: string): string {
-  return kit.chatMoveStopSentence(to);
+export function moveConfirmSentence(to: string, inTurn: boolean): string {
+  return kit.chatMoveConfirmSentence(to, inTurn);
 }
 
-export function moveBanner(to: string, from?: string, trouble?: string): MoveBanner {
-  return JSON.parse(kit.chatMoveBanner(to, from, trouble)) as MoveBanner;
+export function moveBanner(to: string, from?: string, state?: string, waiting?: string, trouble?: string): MoveBanner {
+  return JSON.parse(kit.chatMoveBanner(to, from, state, waiting, trouble)) as MoveBanner;
 }
 
-export function decideMoveRefusal(reason: string | undefined, message: string, stoppedJustNow: boolean, elapsedMs: number): MoveDecision {
-  return JSON.parse(kit.chatMoveDecide(reason, message, stoppedJustNow, elapsedMs)) as MoveDecision;
+export function decideMoveRefusal(reason: string | undefined, message: string): MoveDecision {
+  return JSON.parse(kit.chatMoveDecide(reason, message)) as MoveDecision;
 }

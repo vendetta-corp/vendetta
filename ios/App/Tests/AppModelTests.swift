@@ -3481,15 +3481,22 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(ChatAction.items(.bar, for: chat, canMove: false).joined().first { $0.action == .move })
 
         // Banner and refusal decisions.
-        XCTAssertEqual(ChatMove.stopSentence(to: "mini"), "The agent ends here and goes on at mini.")
-        let banner = ChatMove.banner(to: "mini", from: "desk", trouble: "mini is away")
+        XCTAssertEqual(
+            ChatMove.confirmSentence(to: "mini", inTurn: false),
+            "Work that was not pushed and what runs in the background stay behind.")
+        XCTAssertEqual(
+            ChatMove.confirmSentence(to: "mini", inTurn: true),
+            "Moves to mini when this turn ends. Work that was not pushed and what runs in the background stay behind.")
+        let banner = ChatMove.banner(to: "mini", from: "desk", state: "moving", trouble: "mini is away")
         XCTAssertEqual(banner.title, "Moving to mini…")
         XCTAssertEqual(banner.trouble, "mini is away")
         XCTAssertEqual(banner.cancel, "Stay on desk")
-        XCTAssertEqual(ChatMove.decide(reason: "chat_runs", message: "runs", stoppedJustNow: false, elapsedMs: 0).kind, "confirmStop")
-        XCTAssertEqual(ChatMove.decide(reason: "copy_lacks", message: "lacks 1 file", stoppedJustNow: true, elapsedMs: 5_000).kind, "retry")
-        XCTAssertEqual(ChatMove.decide(reason: "copy_lacks", message: "lacks 1 file", stoppedJustNow: true, elapsedMs: 20_000).kind, "confirmCopy")
-        XCTAssertEqual(ChatMove.decide(reason: "project_unknown", message: "name it", stoppedJustNow: false, elapsedMs: 0).kind, "pickProject")
+        let waiting = ChatMove.banner(to: "mini", from: "desk", state: "waiting", waiting: "turn")
+        XCTAssertEqual(waiting.title, "Moves to mini when this turn ends")
+        let bg = ChatMove.banner(to: "mini", from: "desk", state: "waiting", waiting: "background")
+        XCTAssertEqual(bg.title, "Moves to mini when background work ends")
+        XCTAssertEqual(ChatMove.decide(reason: "copy_lacks", message: "lacks 1 file").kind, "confirmCopy")
+        XCTAssertEqual(ChatMove.decide(reason: "project_unknown", message: "name it").kind, "pickProject")
     }
 
     func testRestartClearsAnOlderBuildAndAsksBeforeForcingABusyAgent() async throws {

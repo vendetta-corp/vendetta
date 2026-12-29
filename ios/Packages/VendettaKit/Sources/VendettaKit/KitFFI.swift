@@ -12890,7 +12890,7 @@ public func FfiConverterTypeKitMoveBanner_lower(_ value: KitMoveBanner) -> RustB
  */
 public struct KitMoveDecision {
     /**
-     * `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
+     * `confirmCopy`, `pickProject`, or `failed`.
      */
     public var kind: String
     public var knowing: String?
@@ -12900,7 +12900,7 @@ public struct KitMoveDecision {
     // declare one manually.
     public init(
         /**
-         * `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
+         * `confirmCopy`, `pickProject`, or `failed`.
          */kind: String, knowing: String?, message: String) {
         self.kind = kind
         self.knowing = knowing
@@ -31615,14 +31615,27 @@ public func chatMenu(kind: KitMenuKind, chat: KitMenuChat, context: KitMenuConte
 })
 }
 /**
- * The banner shown while a chat moves (`chat_move::banner`).
+ * The banner shown while a chat waits to move or moves (`chat_move::banner`).
  */
-public func chatMoveBanner(to: String, from: String?, trouble: String?) -> KitMoveBanner  {
+public func chatMoveBanner(to: String, from: String?, state: String?, waiting: String?, trouble: String?) -> KitMoveBanner  {
     return try!  FfiConverterTypeKitMoveBanner_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_chat_move_banner(
         FfiConverterString.lower(to),
         FfiConverterOptionString.lower(from),
+        FfiConverterOptionString.lower(state),
+        FfiConverterOptionString.lower(waiting),
         FfiConverterOptionString.lower(trouble),$0
+    )
+})
+}
+/**
+ * What the confirmation step says stays behind (`chat_move::confirm_sentence`).
+ */
+public func chatMoveConfirmSentence(to: String, inTurn: Bool) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_chat_move_confirm_sentence(
+        FfiConverterString.lower(to),
+        FfiConverterBool.lower(inTurn),$0
     )
 })
 }
@@ -31642,13 +31655,11 @@ public func chatMoveCurrentComputer(workersJson: String, topicWorkerId: String?,
 /**
  * Decides how to handle a refusal from `agents move` (`chat_move::decide`).
  */
-public func chatMoveDecide(reason: String?, message: String, stoppedJustNow: Bool, elapsedMs: UInt32) -> KitMoveDecision  {
+public func chatMoveDecide(reason: String?, message: String) -> KitMoveDecision  {
     return try!  FfiConverterTypeKitMoveDecision_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_chat_move_decide(
         FfiConverterOptionString.lower(reason),
-        FfiConverterString.lower(message),
-        FfiConverterBool.lower(stoppedJustNow),
-        FfiConverterUInt32.lower(elapsedMs),$0
+        FfiConverterString.lower(message),$0
     )
 })
 }
@@ -31660,16 +31671,6 @@ public func chatMoveHarnessMoves(provider: String?, harnessesJson: String) -> Bo
     uniffi_vendetta_kit_fn_func_chat_move_harness_moves(
         FfiConverterOptionString.lower(provider),
         FfiConverterString.lower(harnessesJson),$0
-    )
-})
-}
-/**
- * One sentence shown before stopping an idle agent to move its chat (`chat_move::stop_sentence`).
- */
-public func chatMoveStopSentence(to: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_chat_move_stop_sentence(
-        FfiConverterString.lower(to),$0
     )
 })
 }
@@ -34537,19 +34538,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_chat_menu() != 10399) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_chat_move_banner() != 41935) {
+    if (uniffi_vendetta_kit_checksum_func_chat_move_banner() != 12863) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_chat_move_confirm_sentence() != 14637) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_move_current_computer() != 56851) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_chat_move_decide() != 6477) {
+    if (uniffi_vendetta_kit_checksum_func_chat_move_decide() != 40160) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_move_harness_moves() != 47160) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_chat_move_stop_sentence() != 3927) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_move_targets() != 10458) {
