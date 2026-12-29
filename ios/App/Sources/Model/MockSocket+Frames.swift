@@ -592,6 +592,7 @@ extension MockSocket {
                 }
                 return
             case "options":
+                Self.launchOptionsRequests += 1
                 value = Self.launchOptions
             case "info":
                 // As an agent's records read: model, context, session, and limits.

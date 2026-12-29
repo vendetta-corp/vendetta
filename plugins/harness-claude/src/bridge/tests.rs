@@ -80,6 +80,7 @@ fn host() -> Host {
             background: Vec::new(),
             limit: None,
             auth_failed: false,
+            turn_error: false,
             permission_mode: None,
             turn: None,
             compacting: false,

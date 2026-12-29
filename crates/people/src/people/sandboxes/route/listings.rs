@@ -708,6 +708,43 @@ pub fn sandbox_prompts() -> Vec<PromptState> {
     all
 }
 
+/// Conversation keys of live sandbox agents that are working (`teams::works`),
+/// wrapped as `machine:<sandbox>:...`, read from each link's snapshot.
+pub fn working_sandbox_agents() -> std::collections::HashSet<String> {
+    let Some(links) = crate::people::sandboxes::link::links() else {
+        return std::collections::HashSet::new();
+    };
+    let mut working = std::collections::HashSet::new();
+    for link in links.all() {
+        if !matches!(
+            link.known().state,
+            Some(SandboxState::Running | SandboxState::Unreachable)
+        ) {
+            continue;
+        }
+        for entry in link.snapshot().agents {
+            if !vendetta_agents::agents::teams::works(&entry) {
+                continue;
+            }
+            if let Some(key) = entry["conversation_key"]
+                .as_str()
+                .filter(|k| !k.is_empty())
+                .and_then(|k| vendetta_protocol::sandbox_key(&link.sandbox.name, k))
+            {
+                working.insert(key);
+            }
+            if let Some(key) = entry["process_key"]
+                .as_str()
+                .filter(|k| !k.is_empty())
+                .and_then(|k| vendetta_protocol::sandbox_key(&link.sandbox.name, k))
+            {
+                working.insert(key);
+            }
+        }
+    }
+    working
+}
+
 /// Sandbox `name`'s prompts as it lists them, as the worker's own.
 fn theirs(name: &str, prompts: Vec<Value>) -> Vec<PromptState> {
     let mut listed = json!({"prompts": prompts});

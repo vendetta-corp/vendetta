@@ -63,7 +63,9 @@ pub(super) struct Turns {
     /// That turn took a message after the one it began with.
     joined: bool,
     /// The conversation has a name, or one is on its way.
-    named: bool,
+    pub(super) named: bool,
+    /// Whether a non-slash prompt was already submitted in this session.
+    prompted: bool,
     /// The `--name` given for a new conversation, sent via `rename_session` once `initialize`
     /// succeeds.
     initial_name: Option<String>,
@@ -529,7 +531,7 @@ impl Turns {
     /// from its owner's first request: it does so by itself only in a terminal.
     fn name(&mut self, desk: &mut Desk, text: &str, naming: &Value) {
         let from = naming["from"].as_str();
-        let first = self.given.is_empty() && self.earlier.is_empty();
+        let first = !self.prompted && self.earlier.is_empty();
         if self.named || naming == "none" || from.is_none() && !first {
             return;
         }
@@ -607,6 +609,7 @@ impl Turns {
             self.slashes.push(Slash::new(id.clone(), text));
         } else if known.is_none() {
             self.name(desk, text, &command["naming"]);
+            self.prompted = true;
         }
         let mut line = json!({
             "type": "user",

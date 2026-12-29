@@ -172,6 +172,41 @@ pub(crate) fn terminal() -> String {
     with(|options| options.terminal.clone())
 }
 
+/// Whether `provider` can run headless on `worker` (or `"host"` when `None`),
+/// per the worker's `launch_options.headless`.
+pub(crate) fn can_headless(worker: Option<&str>, own: Option<&str>, provider: &str) -> bool {
+    with(|options| {
+        options
+            .launch
+            .as_ref()
+            .is_some_and(|launch| can_headless_in(launch, worker, own, provider))
+    })
+}
+
+fn can_headless_in(
+    launch: &LaunchOptions,
+    worker: Option<&str>,
+    own: Option<&str>,
+    provider: &str,
+) -> bool {
+    if provider.is_empty() {
+        return false;
+    }
+    let place = worker
+        .filter(|w| !w.is_empty())
+        .unwrap_or(vendetta_protocol::rpc::projects::HOST);
+    let map = launch.headless.get(place).or_else(|| {
+        if own == Some(place) {
+            launch.headless.get(vendetta_protocol::rpc::projects::HOST)
+        } else if place == vendetta_protocol::rpc::projects::HOST {
+            own.and_then(|own| launch.headless.get(own))
+        } else {
+            None
+        }
+    });
+    map.is_some_and(|providers| providers.contains_key(provider))
+}
+
 /// Whether agents start in a terminal window of their own outside tmux
 /// (`[launch] window`).
 pub(crate) fn window() -> bool {
@@ -267,5 +302,33 @@ pub(crate) mod tests {
         wire["default_provider"] = "codex".into();
         set(wire);
         assert_eq!(super::generation(), first + 1);
+    }
+
+    #[test]
+    fn can_headless_gates_by_computer_and_harness() {
+        let mut wire = default_wire();
+        wire["headless"] = serde_json::json!({
+            "host": {"claude": false},
+            "mac": {"claude": true}
+        });
+        let launch: LaunchOptions = serde_json::from_value(wire).unwrap();
+        assert!(super::can_headless_in(&launch, None, None, "claude"));
+        assert!(!super::can_headless_in(&launch, None, None, "codex"));
+        assert!(super::can_headless_in(&launch, Some("mac"), None, "claude"));
+        assert!(!super::can_headless_in(&launch, Some("mac"), None, "codex"));
+        // An older computer omitted from `headless` is refused.
+        assert!(!super::can_headless_in(
+            &launch,
+            Some("old-box"),
+            None,
+            "claude"
+        ));
+        // Own worker alias resolves to `"host"`.
+        assert!(super::can_headless_in(
+            &launch,
+            Some("desk"),
+            Some("desk"),
+            "claude"
+        ));
     }
 }

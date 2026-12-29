@@ -87,6 +87,9 @@ impl App {
                 .live
                 .get(&(agent.provider.to_string(), agent.pid))
                 .is_some_and(|key| self.teams.declared.contains_key(key));
+            let worker = sandbox_entry.and_then(|entry| entry.worker.clone());
+            let unreachable = sandbox_entry
+                .is_some_and(|entry| entry.state != vendetta_protocol::SandboxState::Running);
             targets.push(StopTarget {
                 provider: agent.provider.to_string(),
                 pid: agent.pid,
@@ -101,6 +104,8 @@ impl App {
                 sandbox,
                 shared,
                 declared,
+                worker,
+                unreachable,
             });
         };
         if self.focus == Focus::History && !tagged {
@@ -196,15 +201,20 @@ impl App {
             ..vendetta_kit::chat_menu::Chat::default()
         };
         let context = vendetta_kit::chat_menu::Context {
-            harness_headless: crate::harnesses::has(
-                &target.provider,
-                vendetta_protocol::Capability::Headless,
-            ),
+            unreachable: target.unreachable,
+            harness_headless: target.headless
+                || crate::launch_options::can_headless(
+                    target.worker.as_deref(),
+                    None,
+                    &target.provider,
+                ),
             restart_headless: true,
             ..vendetta_kit::chat_menu::Context::default()
         };
         if !vendetta_kit::chat_menu::can_switch_headless(&chat, &context) {
-            self.error = if target.master {
+            self.error = if target.unreachable {
+                "Its computer can't be reached.".into()
+            } else if target.master {
                 "The Master cannot switch between headless and a terminal.".into()
             } else if target.sandbox {
                 "Sandbox agents cannot run headless.".into()
@@ -212,6 +222,12 @@ impl App {
                 "Shared agents can only be switched by their owner.".into()
             } else if target.declared {
                 "Declared agents follow their vendetta.toml.".into()
+            } else if let Some(worker) = &target.worker {
+                format!(
+                    "{} on {} does not support running headless.",
+                    crate::harnesses::name(&target.provider),
+                    clean(worker)
+                )
             } else {
                 format!(
                     "{} does not support running headless.",

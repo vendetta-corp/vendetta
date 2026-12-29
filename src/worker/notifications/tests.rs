@@ -684,6 +684,45 @@ fn a_turn_that_failed_right_after_another_ended_is_told() {
     assert!(transitions.due(later + HOLD).is_empty());
 }
 
+#[test]
+fn headless_continuation_backoff_emits_no_finished_alert_and_exhaustion_alerts_error() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    let at = |state: &str, detail: &str, at_ms: i64| {
+        let mut agents = listing(&[("a", state, false, "")]);
+        agents[0]["detail"] = detail.into();
+        agents[0]["updated_ms"] = at_ms.into();
+        agents
+    };
+    transitions.observe(&at("running", "claude-native-running", 1_000), start);
+    // Across 5s, 30s, and 2m backoff pauses, the keeper stays running: no "finished" alert.
+    for secs in [6, 40, 165] {
+        let now = start + Duration::from_secs(secs);
+        transitions.observe(&at("running", "claude-native-running", 1_000), now);
+        assert!(transitions.due(now + HOLD).is_empty());
+    }
+    // Exhausted retries settle to idle with "Agent error": alerts Error, not Completed.
+    let end = start + Duration::from_secs(170);
+    transitions.observe(&at("idle", "Agent error", 171_000), end);
+    assert_eq!(
+        kinds(transitions.due(end + HOLD)),
+        [("a".to_owned(), Activity::Error as u8)]
+    );
+
+    // An owner-stopped turn settles to idle with "claude-native-idle", never Activity::Error.
+    let next = end + HOLD * 2;
+    transitions.observe(&at("running", "claude-native-running", 200_000), next);
+    transitions.observe(&at("idle", "claude-native-idle", 205_000), next);
+    let after_stop = kinds(transitions.due(next + HOLD));
+    assert!(
+        after_stop
+            .iter()
+            .all(|(_, kind)| *kind != Activity::Error as u8),
+        "stopped turn must not alert Error: {after_stop:?}"
+    );
+}
+
 /// An agent that starts and asks before any listing shows it idle still
 /// alerts, though other listings came between; one asking since before the
 /// first listing, or first seen idle, does not.

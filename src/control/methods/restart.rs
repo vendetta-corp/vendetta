@@ -324,6 +324,12 @@ impl Control {
         agent: &Agent,
         pane: &Option<Pane>,
     ) -> Option<String> {
+        if headless && vendetta_base::settings::sandboxes::inside() {
+            return Some(
+                "sandbox_unsupported: Agents inside a sandbox cannot run headless; nothing was restarted."
+                    .into(),
+            );
+        }
         let provider = agent.provider.as_str();
         if !vendetta_agents::agents::harness::capabilities(provider).headless {
             return Some(format!(

@@ -45,7 +45,7 @@ struct ChatBarMenu {
             .bar, for: chat, voiceMode: model.voiceModeOn, unread: topic.map { model.hasUnread(chats: [$0]) } ?? false,
             unreachable: model.outOfReach(info) != nil, hostAway: model.unreachableWorker(info) != nil, pinned: topic.map { model.pins.pinned(agent: $0) } ?? false,
             pending: pending, canMove: canMove,
-            harnessHeadless: info?.provider.map { model.harnesses.has($0, "headless") } ?? false,
+            harnessHeadless: info?.headless == true || (info?.provider.flatMap { model.launchOptions?.canHeadless(on: info?.worker?.name, own: model.ownWorkerName, provider: $0) } ?? false),
             restartHeadless: model.listing.restartHeadless)
         var head = [UIAction("Copy title", symbol: "doc.on.doc") { UIPasteboard.general.string = title }]
         if info != nil { head.insert(UIAction("Details", symbol: "info.circle") { inspecting = .agent }, at: 0) }

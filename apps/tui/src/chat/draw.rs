@@ -356,8 +356,13 @@ impl ChatView {
             Focus::List => {
                 let all = self.keys.label(ChatAction::AllChats);
                 let all = all.map_or(String::new(), |key| format!("{key} all chats · "));
+                let terminal = if self.open().is_some_and(|t| t.headless) {
+                    ""
+                } else {
+                    "Ctrl+O terminal · "
+                };
                 format!(
-                    "1–9 open · Tab needs you · / search · n new · {all}Ctrl+G agents · Ctrl+O terminal · ? keys"
+                    "1–9 open · Tab needs you · / search · n new · {all}Ctrl+G agents · {terminal}? keys"
                 )
             }
         }

@@ -84,13 +84,21 @@ impl Launch {
         );
         let mut arguments = own.to_vec();
         let named = |flags: &[&str]| {
-            let at = own.iter().position(|a| flags.contains(&a.as_str()))?;
-            own.get(at + 1).cloned()
+            own.iter().enumerate().find_map(|(at, arg)| {
+                if flags.contains(&arg.as_str()) {
+                    own.get(at + 1).cloned()
+                } else {
+                    flags
+                        .iter()
+                        .filter(|f| f.starts_with("--"))
+                        .find_map(|f| arg.strip_prefix(&format!("{f}=")).map(str::to_owned))
+                }
+            })
         };
         let earlier = named(&["--resume", "-r"]);
         let resumed = earlier.is_some();
         let name = (!resumed)
-            .then(|| named(&["--name"]))
+            .then(|| named(&["--name", "-n"]))
             .flatten()
             .map(|title| title.trim().to_owned())
             .filter(|title| !title.is_empty());

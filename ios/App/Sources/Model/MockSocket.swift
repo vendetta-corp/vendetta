@@ -355,6 +355,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     static func efforts(_ provider: String) -> [JSON] {
         harnesses.array?.first { $0["id"].string == provider }?["efforts"].array ?? []
     }
+    /// How many `agents options` requests the app sent, for tests.
+    nonisolated(unsafe) static var launchOptionsRequests = 0
     /// What new agents can run with, as `agents options` lists it: each
     /// harness's logins, and placement rules: gpu-box keeps Codex off and
     /// omp off this worker's Claude login; the fleet's mac keeps Claude off.
@@ -403,6 +405,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 ],
             ],
             "mac": ["claude": ["reason": "Claude stays off the Mac"]],
+        ],
+        "headless": [
+            "host": ["claude": false],
         ],
     ]
     /// Where each agent the create action started takes its logins.

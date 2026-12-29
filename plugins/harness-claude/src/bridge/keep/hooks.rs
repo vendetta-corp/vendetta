@@ -312,6 +312,7 @@ impl Hooks {
         }
         let turn = input["prompt_id"]
             .as_str()
+            .filter(|id| !id.is_empty())
             .or(desk.snapshot().turn.as_deref())
             .map(str::to_owned);
         if turn.is_some() && self.checked_turn == turn {
@@ -382,7 +383,10 @@ impl Hooks {
     }
 
     fn user_prompt(&mut self, desk: &mut Desk, request_id: &str, slot: usize, input: &Value) {
-        let prompt_id = input["prompt_id"].as_str().map(str::to_owned);
+        let prompt_id = input["prompt_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
         let starts_new = match &self.batch {
             None => true,
             Some(batch) => {
