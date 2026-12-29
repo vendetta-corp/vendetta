@@ -9,7 +9,7 @@
 ![The web app: a running agent's chat between the list and its changes](images/web-chat.png)
 
 The iPhone app and the web app show the Master and each project's agents as chats:
-live state, replies as they stream, questions and approvals as cards, voice notes,
+live state, replies as they are written (with Claude for now), questions and approvals as cards, voice notes,
 photos, videos, audio files, documents, and pages, along with the
 [overview](overview.md#in-the-apps), history, [schedules](scheduling.md),
 [tasks](tasks.md), [changes](changes.md), managers, and models. Both talk to the
