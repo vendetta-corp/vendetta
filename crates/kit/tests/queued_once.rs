@@ -106,21 +106,18 @@ fn not_once(name: Option<&str>) -> Vec<String> {
             tool(7, 5, 42),
         ],
     ];
-    let entry = json!({"id": "9000003", "topic": "t1", "from": "owner", "ts": 9000, "kind": "text",
-        "text": "And this?", "format": "plain", "history": true, "same": ["x1"]});
     let events = [
         event(2, "message", json!({"message": live(None, None)})),
         event(3, "edit", json!({"message": live(None, name)})),
         event(4, "edit", json!({"message": live(Some("waiting"), name)})),
         event(5, "edit", json!({"message": turn(1)})),
         event(6, "edit", json!({"message": turn(2)})),
-        event(7, "messages", json!({"messages": [entry]})),
-        event(8, "edit", json!({"message": live(Some("read"), name)})),
-        event(9, "edit", json!({"message": turn(3)})),
+        event(7, "edit", json!({"message": live(Some("read"), name)})),
+        event(8, "edit", json!({"message": turn(3)})),
     ];
     let mut wrong = Vec::new();
-    // Every way the two streams can interleave: which of the 12 steps are the log's.
-    for order in 0u32..1 << 12 {
+    // Every way the two streams can interleave: which of the 11 steps are the log's.
+    for order in 0u32..1 << 11 {
         if order.count_ones() != 4 {
             continue;
         }
@@ -139,7 +136,7 @@ fn not_once(name: Option<&str>) -> Vec<String> {
         read(&mut book, &log, 0);
         chat.draw_logged("t1", &mut book, 1_000);
         let (mut heard, mut rows) = (0, 0);
-        for step in 0..12 {
+        for step in 0..11 {
             if order >> step & 1 == 1 {
                 rows += 1;
                 book.told(Some("w"));

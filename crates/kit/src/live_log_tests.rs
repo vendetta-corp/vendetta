@@ -938,6 +938,22 @@ fn interrupted_is_said_once_by_the_log_or_else_by_the_message() {
     rows.push(notice(2, "interrupted"));
     rows.push(said(3, "message", "u1", "Go on"));
     assert_eq!(marks(chat.compose(&rows, &live)), ["40~0"]);
+    // Stopped before it said a word: the message it was given says so.
+    let rows = [said(1, "message", "u1", "Go"), notice(2, "interrupted")];
+    assert_eq!(marks(chat.compose(&rows, &[])).len(), 1);
+}
+
+#[test]
+fn a_note_from_before_the_rows_read_waits_for_those_around_it() {
+    let mut chat = Drawing::new();
+    let rows = [said(5, "reply", "a/0", "Five")];
+    let note = json!({"id": "50", "ts": 1000, "from": "owner", "format": "plain", "text": "A note",
+        "note": {"by": {"name": "ana", "display_name": "Ana"}, "mentions": []}});
+    let live = [live(note)];
+    chat.stand.more = true;
+    assert_eq!(chat.says(&rows, &live).len(), 1);
+    chat.stand.more = false;
+    assert_eq!(chat.says(&rows, &live)[0], "50: A note");
 }
 
 #[test]

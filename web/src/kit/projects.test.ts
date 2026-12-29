@@ -105,7 +105,7 @@ describe("project summaries", () => {
 
   it("keeps a finished task's chat listed and on the badge until its reply is read", () => {
     const message = (id: string, topicId: string): Wire.Message => ({ id, topic: topicId, from: "agent", ts: 1, kind: "text", text: "Done.", format: "markdown" });
-    const [replied] = chat.apply(world(), { type: "messages", seq: 2, messages: [message("11", "c")] });
+    const [replied] = chat.apply(world(), { type: "message", seq: 2, message: message("11", "c") });
     const [exited] = chat.apply(replied, { type: "topic", seq: 3, topic: topic("c", "exited", "g1", { created_ms: 30 }) });
     const shown = (s: chat.ChatState) => listed(s, {}, "", false).sections.flatMap((section) => section.topics.map((t) => t.id));
     expect(shown(exited)).toContain("c");

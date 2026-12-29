@@ -1076,13 +1076,8 @@ export function handleAgents(ws: any, frame: J) {
         emit({ type: "topic", topic: topics[topicId] });
         if (!existing) {
           const day = Date.now() - 86_400_000;
-          emit({
-            type: "messages",
-            messages: [
-              add({ topic: topicId, from: "owner", ts: day - 60_000, text: "Plan my week", format: "plain", history: true }),
-              add({ topic: topicId, from: "agent", ts: day, text: "Last time we planned three training sessions this week.", history: true }),
-            ],
-          });
+          emit({ type: "message", message: add({ topic: topicId, from: "owner", ts: day - 60_000, text: "Plan my week", format: "plain", history: true }) });
+          emit({ type: "message", message: add({ topic: topicId, from: "agent", ts: day, text: "Last time we planned three training sessions this week.", history: true }) });
         }
         later(() => topics[topicId] && setState(topicId, "idle"), 1500);
       }, delays.launch ?? 1200);
