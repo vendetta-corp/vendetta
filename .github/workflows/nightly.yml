@@ -81,15 +81,21 @@ jobs:
         run: .github/scripts/nightly-plan
 
   # The whole workspace, the HUD's GTK 4.20 included: Fedora 43, as build.yml builds the HUD.
+  # Split across up to three jobs (vendetta's two partitions + all other packages and doc tests).
   rust:
     needs: plan
-    if: needs.plan.outputs.rust == 'true'
+    if: needs.plan.outputs.rust != '[]'
     runs-on: ubuntu-24.04
     container:
       image: fedora:43
       # An init reaps the agents the tests orphan, as on a host: a zombie still reads as running.
       options: --init
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.rust) }}
+    name: rust ${{ matrix.shard }}
     steps:
       # Twice, each with a limit: a stuck mirror. The checkout that brings `retry` needs git.
       - run: timeout -k 10 120 dnf -y -q install git || timeout -k 10 120 dnf -y -q install git
@@ -101,13 +107,14 @@ jobs:
         timeout-minutes: 12
         with:
           cache: gate-rust  # ci.yml's, which main keeps filled
+          save: ${{ startsWith(matrix.shard, '1/') }}
       - name: Checks
         shell: bash
         env:
           CHANGE: ${{ needs.plan.outputs.change }}
         run: |
           eval "change=($CHANGE)"
-          python3 tests/run.py --tier nightly --hosted --group lint --group rust --run "${change[@]}"
+          python3 tests/run.py --tier nightly --hosted --group lint --group rust --shard "${{ matrix.shard }}" --run "${change[@]}"
 
   # The tests' programs, built once, in two parts side by side. The jobs below do not wait for this one: they set
   # up meanwhile, take the programs when they are there, and build them themselves when none come.
@@ -262,8 +269,9 @@ jobs:
           no-cache: ${{ github.ref != 'refs/heads/main' }}
       # The real harnesses as a host installs them, each its own binary (a sandbox image the tests
       # build copies this host's), at the sandbox image's versions; Claude Code and OpenCode at the owner's. They run
-      # on loopback models and synthetic logins in the tests; never signed in.
+      # on loopback models and synthetic logins in the tests; never signed in. Web/e2e jobs run against the mock alone.
       - name: Harnesses
+        if: matrix.group != 'web' && matrix.group != 'e2e'
         timeout-minutes: 12
         run: |
           pin() { sed -n "s/^ARG $1=//p" integrations/sandbox/Dockerfile; }

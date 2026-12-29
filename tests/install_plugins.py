@@ -184,11 +184,14 @@ def release():
         (built / 'vendetta-discord').unlink()
         packed = pack(root / 'short', 'x86_64-unknown-linux-gnu')
         assert packed.returncode and 'vendetta-discord' in packed.stderr and 'vendetta-dictation-hyprland' in packed.stderr, packed
-        # What build.yml builds in parts is every package, each once.
+        # What build.yml builds in parts is every package, each once, with vendetta alone in 1/3 and vendetta-web in 3/3.
         names = lambda *part: subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'packages', *part],
                                              capture_output=True, text=True, check=True).stdout.replace('-p', '').split()
-        parts = [names(part) for part in re.search(r'^ +part: \[(.*?)\]', (ROOT / '.github/workflows/build.yml').read_text(), re.M)[1].split(', ')]
+        build_yml = (ROOT / '.github/workflows/build.yml').read_text()
+        part_names = re.search(r'^ +part: \[(.*?)\]', build_yml, re.M)[1].split(', ') + re.findall(r'^ +PART: (\d+/\d+)$', build_yml, re.M)
+        parts = [names(part) for part in part_names]
         assert all(parts) and sorted(sum(parts, [])) == sorted(names()), parts
+        assert names('1/3') == ['vendetta'] and 'vendetta-web' in names('3/3') and 'vendetta-web' not in names('2/3'), parts
         # Two archives: the core, and every other group in a folder of its own.
         archives = sorted(path.name for path in served.iterdir())
         assert archives == [f'vendetta-core-{target}.tar.gz', f'vendetta-plugins-{target}.tar.gz'], archives

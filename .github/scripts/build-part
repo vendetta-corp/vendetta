@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# build-part: builds one part of build.yml's release binaries and checks that the core ones start.
+# Expects TARGET, PART, RUNNER_OS, and optionally TAG and target/web/web.tar.gz.
+set -euo pipefail
+if [[ -f target/web/web.tar.gz ]]; then
+    tar -xzf target/web/web.tar.gz -C target/web
+    export VENDETTA_WEB_DIST="$PWD/target/web/dist"
+fi
+git config --global --add safe.directory "$PWD"
+export VENDETTA_REVISION="$(git rev-parse HEAD)" VENDETTA_IMAGE_SOURCES="$(sh integrations/sandbox/sources.sh)"
+[[ -z "${TAG:-}" ]] || export VENDETTA_RELEASE_TAG="$TAG"
+read -ra packages <<< "$(bash scripts/release/pack.sh packages "$PART")"
+# Built whatever this host has: the Hyprland dictation frontend needs no GTK. Part 1 holds `vendetta` alone.
+[[ "$RUNNER_OS:$PART" != Linux:2/* ]] || packages+=(-p vendetta-dictation-hyprland)
+cargo build --release --locked --timings "${packages[@]}"
+# A tar: artifacts keep no modes.
+mkdir -p out
+find target/release -maxdepth 1 -type f -name 'vendetta*' ! -name '*.d' -perm -u+x -exec basename {} \; \
+    | tar -czf "out/$TARGET-${PART%/*}.tar.gz" -C target/release -T -
+tar -tzf "out/$TARGET-${PART%/*}.tar.gz"
+echo "NAME=$TARGET-${PART%/*}" >> "$GITHUB_ENV"

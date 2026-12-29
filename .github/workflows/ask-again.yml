@@ -3,7 +3,7 @@
 name: ask-again
 on:
   workflow_run:
-    workflows: [after-merge, nightly, release]
+    workflows: [after-merge, nightly, release, build]
     types: [completed]
 permissions:
   actions: write  # to run the jobs again

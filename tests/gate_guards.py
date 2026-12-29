@@ -570,7 +570,7 @@ def plan_cases():
                 'run.py', '--changed', 'HEAD', '--hosted', '--plan', str(file)]):
             code = run.main()
         check('a change of nothing has an empty plan', code == 0 and json.loads(file.read_text())
-              == {'groups': [], 'here': [], 'deploy': [], 'nightly': []}, file.read_text())
+              == {'groups': [], 'rust_jobs': [], 'here': [], 'deploy': [], 'nightly': []}, file.read_text())
 
 
 def after_gate_cases():
@@ -593,7 +593,8 @@ def after_gate_cases():
     check('a web check that needs the worker runs where it is built', run.group(
         {'run': 'cd website/docs && x', 'before': ['itest']}, 'nightly') == 'other')
     check('the jobs it needs', {'group': 'other', 'shard': '1/1'} in plan['jobs'] or {'group': 'other', 'shard': '1/2'} in plan['jobs'], plan)
-    check('Cargo.lock, whose tests the gate does not run: every Rust test', 'tests/rust-tests' in listed('Cargo.lock')[0])
+    check('Cargo.lock, whose tests the gate does not run: every Rust test',
+          any(r.startswith('tests/rust-tests -p vendetta --partition hash:1/2') for r in listed('Cargo.lock')[0]))
     runs, plan = listed('docs/dev/gate.md')
     check('a change the gate checked whole leaves nothing', runs == [] and plan['jobs'] == [], (runs, plan))
     _, plan = listed(flags=())
@@ -1069,6 +1070,48 @@ def creds_cases():
     check('every test that starts a coordinator gives it the systemd-creds guard', not bare, bare)
 
 
+def ci_split_cases():
+    """The workflow splits and build.yml decoupling: Rust splits when vendetta is selected, vitest shards into
+    four jobs with --failed reruns, VM gets one job per check, and after-merge no longer calls build.yml."""
+    import run
+    # split_rust: 3 parts for vendetta + others, 2 parts for vendetta alone, 1 part without vendetta.
+    three = run.split_rust({'run': 'tests/rust-tests --gate -p vendetta -p vendetta-base -p vendetta-kit'})
+    check('split_rust splits vendetta into two partitions plus a third job for other packages',
+          len(three) == 3 and '--partition hash:1/2' in three[0]['run'] and '--partition hash:2/2' in three[1]['run']
+          and '-p vendetta-base -p vendetta-kit' in three[2]['run'] and '-p vendetta ' not in three[2]['run'], three)
+    two = run.split_rust({'run': 'tests/rust-tests --gate -p vendetta'})
+    check('split_rust splits vendetta alone into two partitions',
+          len(two) == 2 and '--partition hash:1/2' in two[0]['run'] and '--partition hash:2/2' in two[1]['run'], two)
+    one = run.split_rust({'run': 'tests/rust-tests --gate -p vendetta-kit'})
+    check('split_rust leaves non-vendetta sets in one job', len(one) == 1 and one[0]['run'] == 'tests/rust-tests --gate -p vendetta-kit', one)
+    check('rerun strips --partition when rerunning failed Rust tests',
+          run.rerun({'run': 'tests/rust-tests --gate -p vendetta --partition hash:1/2'}) == 'tests/rust-tests --gate --failed -p vendetta')
+    check('rerun passes --failed for sharded vitest',
+          run.rerun({'run': 'cd web && bun run test --shard=2/4', 'rerun': 'cd web && bun run test --failed'})
+          == 'cd web && bun run test --shard=2/4 --failed')
+
+    # Whole nightly plan: rust in 3 shards, web in 4, e2e in 4, vm one job per check, containers in 3.
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / 'plan.json'
+        done = subprocess.run([sys.executable, str(ROOT / 'tests/run.py'), '--tier', 'nightly', '--hosted', '--plan', str(file)],
+                              cwd=ROOT, capture_output=True, text=True, timeout=60)
+        plan = json.loads(done.returncode == 0 and file.read_text() or '{}')
+        by_group = lambda name: [job['shard'] for job in plan.get('jobs', []) if job['group'] == name]
+        check('whole nightly splits rust into 3, web into 4, e2e into 4, containers into 3, vm 1 per check',
+              plan.get('rust_shards') == ['1/3', '2/3', '3/3']
+              and by_group('web') == ['1/4', '2/4', '3/4', '4/4']
+              and by_group('e2e') == ['1/4', '2/4', '3/4', '4/4']
+              and by_group('containers') == ['1/3', '2/3', '3/3']
+              and len(by_group('vm')) >= 5, plan)
+
+    # after-merge.yml no longer calls build.yml, and deploy.py looks in build.yml.
+    after_merge = (ROOT / '.github/workflows/after-merge.yml').read_text()
+    deploy_py = (ROOT / 'scripts/deploy/deploy.py').read_text()
+    check('after-merge.yml does not invoke build.yml', 'workflows/build.yml' not in after_merge)
+    check('deploy.py looks for builds in build.yml and prints the dispatch command when missing',
+          'workflows/build.yml/runs' in deploy_py and 'gh workflow run build.yml --ref main -f commit=' in deploy_py)
+
+
 # Their time is timers waited out and programs started: each runs beside the rest, in a process of its own.
 BESIDE = (retry_cases, packages_cases, programs_cases)
 
@@ -1099,6 +1142,7 @@ def main():
     rust_rerun_cases()
     trend_cases()
     run_cases()
+    ci_split_cases()
     for cases, process in zip(BESIDE, beside):
         print(process.communicate()[0], end='')
         check(f'{cases.__name__} passed', process.returncode == 0)

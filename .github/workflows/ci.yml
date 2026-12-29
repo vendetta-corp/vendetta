@@ -59,7 +59,7 @@ jobs:
           jq -r 'select(.deploy != []) | "::notice title=Left to Deploy::\(.deploy | join("; "))"' "$file"
           {
             echo "base=$base"
-            echo "rust=$(jq -c '.groups - (.groups - ["lint", "rust"])' "$file")"
+            echo "rust=$(jq -c '.rust_jobs // []' "$file")"
             echo "checks=$(jq -c '.groups - ["lint", "rust"]' "$file")"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -76,8 +76,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.plan.outputs.rust) }}
-    name: ${{ matrix.group }}
+        include: ${{ fromJSON(needs.plan.outputs.rust) }}
+    name: ${{ matrix.group }}${{ matrix.shard != '1/1' && format(' {0}', matrix.shard) || '' }}
     steps:
       # Twice, each with a limit: a stuck mirror. The checkout that brings `retry` needs git.
       - run: timeout -k 10 120 dnf -y -q install git || timeout -k 10 120 dnf -y -q install git
@@ -89,14 +89,15 @@ jobs:
         id: tools
         with:
           cache: gate-${{ matrix.group }}
+          save: ${{ startsWith(matrix.shard, '1/') }}
       # The cache of a Cargo.lock is saved once: main's first run with it builds every dependency.
       - name: Fill the cache
-        if: github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true' && startsWith(matrix.shard, '1/')
         env:
           FILL: ${{ matrix.group == 'lint' && 'cargo clippy --workspace --all-targets --locked' || 'cargo nextest run --workspace --locked --no-run' }}
         run: tests/slot $FILL
       - name: Checks
-        run: .github/scripts/gate "${{ needs.plan.outputs.base }}" "${{ matrix.group }}"
+        run: .github/scripts/gate "${{ needs.plan.outputs.base }}" "${{ matrix.group }}" "${{ matrix.shard }}"
 
   # `web`: the web client's and the extensions'. `kit`: the iPhone packages' tests. `other`: the light scripts.
   checks:

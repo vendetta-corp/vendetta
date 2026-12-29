@@ -10,15 +10,17 @@ merging takes at most about a minute and stays light; Deploy runs a smoke, night
 
 - A fixture folder and the apps' generated wire types count for the packages whose code names them.
 - `--gate` is nextest's `gate` profile (`.config/nextest.toml`): every test not marked slow (nightly).
-- An app-rendering `*.test.tsx` runs only when it changed itself.
+- `*.test.tsx` runs when changed or importing a changed web file (capped under a minute; rest nightly).
 
 `python3 tests/run.py --tier nightly FILE...` lists the nightly checks a change needs.
 
 ## On GitHub
 
-`ci.yml` runs the gate on every pull request, one job per `run.py` group; the job `gate` is
-their result, all a merge waits for, and replaces a run here. After merges it runs again, with the slow
-checks ([nightly.md](nightly.md)). `plan` names what is left. Only main saves caches.
+`ci.yml` runs the gate on PRs (`rust` splits up to 3 jobs when `vendetta` is included); `gate` is their result.
+`after-merge.yml` skips `ci.yml` when a single merge's PR passed it on the same tree (no `Cargo.lock` change).
+`references.yml` checks `commands.md` alone; `website.yml` builds `site` and `docs` in parallel
+(schemas, `config_keys`, `config_docs.py`, `references.py`, `large_files.mjs` run in `ci.yml`).
+`plan` names what is left. Only main saves caches.
 
 ## Budgets
 

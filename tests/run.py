@@ -389,6 +389,38 @@ def narrow_rust(entry, paths):
             'impact': why + '; tests of 2 s or more run nightly (.config/nextest.toml)'}
 
 
+def split_rust(entry):
+    """Splits `tests/rust-tests` across up to 3 jobs when `vendetta` (over half the workspace's tests)
+    is included: two hash partitions of `vendetta`, plus a third job for all other selected packages."""
+    run_ = entry['run']
+    if not run_.startswith('tests/rust-tests'):
+        return [entry]
+    words = shlex.split(run_)
+    packages = []
+    i = 0
+    while i < len(words):
+        if words[i] in ('-p', '--package') and i + 1 < len(words):
+            packages.append(words[i + 1])
+            i += 2
+            continue
+        if words[i].startswith('--package='):
+            packages.append(words[i].split('=', 1)[1])
+        i += 1
+    if not packages:
+        known = workspace()
+        if known is None:
+            return [entry]
+        packages = sorted(known[0])
+    if 'vendetta' not in packages:
+        return [entry]
+    base = RUST_GATE if run_.startswith(RUST_GATE) else 'tests/rust-tests'
+    others = [p for p in packages if p != 'vendetta']
+    cmds = [f'{base} -p vendetta --partition hash:1/2', f'{base} -p vendetta --partition hash:2/2']
+    if others:
+        cmds.append(base + ''.join(f' -p {p}' for p in others))
+    return [{**entry, 'run': cmd} for cmd in cmds]
+
+
 def narrow_after_gate(entry, paths):
     """A nightly cargo check cut to the packages the change reaches, or None: the doc tests of those with
     a library; every test of those with one the gate leaves out as slow. The whole workspace for Cargo.lock
@@ -673,6 +705,8 @@ def check(config):
             problems.append(f'{entry["run"]}: budget is a gate check\'s seconds')
         if 'takes' in entry and (not isinstance(entry['takes'], (int, float)) or entry['takes'] <= 0):
             problems.append(f'{entry["run"]}: takes is seconds')
+        if 'parts' in entry and (not isinstance(entry['parts'], int) or entry['parts'] < 1):
+            problems.append(f'{entry["run"]}: parts is a positive integer')
         if entry.get('whole') and entry.get('tier') != 'nightly':
             problems.append(f'{entry["run"]}: whole is for tier = "nightly"')
         if entry.get('deploy', True) not in (True, False, 'after'):
@@ -768,6 +802,17 @@ def gate(before):
         selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
         if not args.plan:  # its groups run elsewhere, where the programs are
             selected = without_missing(selected)
+        expanded = []
+        for entry, why in selected:
+            if tier == 'nightly' and entry.get('impact') is True:
+                entry = {**entry, 'parts': E2E_JOBS}
+            if args.hosted and tier == 'nightly' and entry['run'].startswith('tests/rust-tests'):
+                expanded += [(part, why) for part in split_rust(entry)]
+            elif (parts := entry.get('parts')):
+                expanded += [({**entry, 'run': f'{entry["run"]} --shard={k}/{parts}'}, why) for k in range(1, parts + 1)]
+            else:
+                expanded.append((entry, why))
+        selected = expanded
     else:
         selected = [(entry, why) for entry, why in select(paths, config)
                     if (entry['paths'] or set(test_files(entry)) & set(paths)) and in_tier(entry)]
@@ -822,7 +867,9 @@ def gate(before):
                 entry = narrow_web(entry, paths)
             elif entry['run'] == SLEEPS:
                 entry = {**entry, 'run': f'{SLEEPS} --base {base}', 'impact': f'the lines added since {base[:10]}'}
-            if entry is not None and (parts := entry.get('parts')):
+            if entry is not None and args.hosted and entry['run'].startswith('tests/rust-tests'):
+                narrowed += [(part, why) for part in split_rust(entry)]
+            elif entry is not None and (parts := entry.get('parts')):
                 # Next to each other by name, so --shard gives each job one.
                 narrowed += [({**entry, 'run': f'{entry["run"]} --shard={k}/{parts}'}, why) for k in range(1, parts + 1)]
             elif entry is not None:
@@ -1064,12 +1111,13 @@ def missing_program(entry):
 # The jobs of .github/workflows/{ci,nightly}.yml, a group or two each.
 GROUPS = ('lint', 'rust', 'web', 'e2e', 'kit', 'vm', 'containers', 'desktop', 'other')
 # Into how many jobs nightly.yml splits all of a group's checks: a change's few go into fewer.
-SHARDS = {'other': 4, 'vm': 4, 'containers': 2}
+# `vm` gets one job per selected check.
+SHARDS = {'other': 4, 'containers': 3}
 
 
 def jobs(selected, config):
     """nightly.yml's jobs for `selected`: each group but the Rust ones, in as many shards as its share of the
-    group's checks needs."""
+    group's checks needs (one job per VM check)."""
     count = lambda entries, name: sum(group(entry, 'nightly') == name for entry in entries)
     # `selected` leaves out those whose program is not installed here.
     every = [entry for entry in config['test'] if entry['paths'] and entry.get('hosted') is not False
@@ -1077,9 +1125,12 @@ def jobs(selected, config):
     found = []
     for name in GROUPS[2:]:
         if (some := count(selected, name)):
-            shards = min(SHARDS.get(name, 1), -(-SHARDS.get(name, 1) * some // count(every, name)))
-            # A job for each part of the web e2e (narrow).
-            shards = max([shards, *(entry.get('parts', 1) for entry in selected if group(entry, 'nightly') == name)])
+            if name == 'vm':
+                shards = some
+            else:
+                shards = min(SHARDS.get(name, 1), -(-SHARDS.get(name, 1) * some // count(every, name)))
+                # A job for each part of a sharded suite (web unit tests, web e2e).
+                shards = max([shards, *(entry.get('parts', 1) for entry in selected if group(entry, 'nightly') == name)])
             found += [{'group': name, 'shard': f'{k}/{shards}'} for k in range(1, shards + 1)]
     return found
 
@@ -1102,13 +1153,28 @@ def left_out(paths, config, chosen, tier):
 
 
 def plan(file, paths, config, selected, chosen, tier):
-    """Writes what a workflow's jobs need to `file`: `groups` with a check to run, nightly's `jobs` and
-    the groups that need the `itest` build, and the checks left out (left_out), which it names too."""
+    """Writes what a workflow's jobs need to `file`: `groups` with a check to run, `rust_jobs` (gate) or
+    `rust_shards` (nightly), nightly's `jobs` and the groups that need the `itest` build, and the checks
+    left out (left_out), which it names too."""
     left = left_out(paths, config, chosen, tier)
-    file.write_text(json.dumps({'groups': [name for name in GROUPS if any(group(entry, tier) == name for entry in selected)],
-                                **({'jobs': jobs(selected, config),
-                                    'itest': sorted({group(entry, tier) for entry in selected if 'itest' in entry.get('before', [])})}
-                                   if tier == 'nightly' else {}), **left}) + '\n')
+    groups = [name for name in GROUPS if any(group(entry, tier) == name for entry in selected)]
+    extra = {}
+    if tier == 'nightly':
+        rust_entries = [entry for entry in selected if group(entry, 'nightly') in ('lint', 'rust')]
+        rust_n = min(3, len(rust_entries)) if rust_entries else 0
+        extra = {
+            'rust_shards': [f'{k}/{rust_n}' for k in range(1, rust_n + 1)],
+            'jobs': jobs(selected, config),
+            'itest': sorted({group(entry, tier) for entry in selected if 'itest' in entry.get('before', [])}),
+        }
+    elif tier == 'gate':
+        rust_jobs = [{'group': 'lint', 'shard': '1/1'}] if 'lint' in groups else []
+        rust_entries = [entry for entry in selected if group(entry, 'gate') == 'rust']
+        if rust_entries:
+            rust_n = min(3, sum(1 for entry in rust_entries if entry['run'].startswith('tests/rust-tests')) or 1)
+            rust_jobs += [{'group': 'rust', 'shard': f'{k}/{rust_n}'} for k in range(1, rust_n + 1)]
+        extra = {'rust_jobs': rust_jobs}
+    file.write_text(json.dumps({'groups': groups, **extra, **left}) + '\n')
     for title, runs in (("To run on the owner's host before merging" if tier == 'gate' else "Only on the owner's host", left['here']), ('Left to Deploy', left['deploy']),
                         ('Left to nightly', left['nightly'])):
         if runs:
@@ -1220,15 +1286,18 @@ def print_trend():
 
 def rerun(entry, code=None):
     """What runs a check that failed with `code` again: its entry's `rerun` with its flags (--gate,
-    -p PACKAGE, the web e2e's specs and shard), which runs a whole run's failures alone; all of it without one, or when the run was
-    stopped at its time limit, with tests it had not reached."""
+    -p PACKAGE, the web e2e's or vitest's specs and shard), which runs a whole run's failures alone; all of it
+    without one, or when the run was stopped at its time limit, with tests it had not reached."""
     whole = entry['run']
     if code == TIMED_OUT:
         return whole
-    if whole.startswith(RUST_GATE):
-        return whole.replace(RUST_GATE, f'{RUST_GATE} --failed', 1)
-    if 'rerun' in entry and 'bun run e2e' in whole:
-        # web/scripts/e2e.ts knows a run's failures by its arguments: the specs and the shard it was given.
+    if whole.startswith('tests/rust-tests'):
+        cleaned = re.sub(r' --partition(?:=|\s+)\S+', '', whole)
+        if cleaned.startswith(RUST_GATE):
+            return cleaned.replace(RUST_GATE, f'{RUST_GATE} --failed', 1)
+        return cleaned.replace('tests/rust-tests', 'tests/rust-tests --failed', 1)
+    if 'rerun' in entry and ('bun run e2e' in whole or 'bun run test' in whole):
+        # web/scripts/{e2e,test}.ts know a run's failures by the arguments they were given.
         return f'{whole.replace("E2E_IMPACT=1 ", "")} --failed'
     return entry.get('rerun', whole)
 

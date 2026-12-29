@@ -49,10 +49,23 @@ for arg in "$@"; do
 done
 if cargo nextest --version >/dev/null 2>&1; then
   filter=()
+  extra=("$@")
   if [ -n "$failed" ] && names=$(python3 "$budget" --failed "$profile"); then
     filter=(-E "$names")
     # Under the profile of the budget's reruns, which has a report, for their times.
     NEXTEST_PROFILE=budget profile=budget
+    # Unpartitioned: a rerun of failed tests runs every failed test from the last run.
+    cleaned=()
+    skip_next=
+    for arg in "${extra[@]}"; do
+      if [ -n "$skip_next" ]; then skip_next=; continue; fi
+      case $arg in
+        --partition) skip_next=1 ;;
+        --partition=*) ;;
+        *) cleaned+=("$arg") ;;
+      esac
+    done
+    extra=("${cleaned[@]}")
   fi
   # A run that ends before its report (a build error), or is stopped with part of its tests, leaves none:
   # neither an earlier run's nor its own is the list of what failed.
@@ -61,7 +74,7 @@ if cargo nextest --version >/dev/null 2>&1; then
   python3 "$budget" --forget "$profile"
   since=$(date +%s)
   code=0
-  cargo nextest run $scope --locked --no-fail-fast ${filter[@]+"${filter[@]}"} "$@" || code=$?
+  cargo nextest run $scope --locked --no-fail-fast ${filter[@]+"${filter[@]}"} ${extra[@]+"${extra[@]}"} || code=$?
   if [ -n "$stopped" ]; then
     python3 "$budget" --forget "$profile"
     exit 143

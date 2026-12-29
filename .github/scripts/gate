@@ -1,12 +1,14 @@
 #!/bin/bash
-# gate BASE GROUP: one group of the gate's checks for the change since BASE (ci.yml). What a check
-# skipped here, or is over a limit, goes on the run's page too, for whoever merges the change.
+# gate BASE GROUP [SHARD]: one group (or shard) of the gate's checks for the change since BASE (ci.yml).
+# What a check skipped here, or is over a limit, goes on the run's page too, for whoever merges the change.
 set -uo pipefail
 log=$RUNNER_TEMP/gate.log
-python3 tests/run.py --changed "$1" --hosted --group "$2" --run 2>&1 | tee "$log"
+shard=()
+[ -z "${3:-}" ] || shard=(--shard "$3")
+python3 tests/run.py --changed "$1" --hosted --group "$2" ${shard[@]+"${shard[@]}"} --run 2>&1 | tee "$log"
 code=$?
 left=$(grep -E '^(Skipped, |skipped \(|flaky |Over a limit, )' "$log")
 if [ -n "$left" ]; then
-  printf '%s: not checked here, flaky, or over a limit:\n```\n%s\n```\n' "$2" "$left" >> "$GITHUB_STEP_SUMMARY"
+  printf '%s%s: not checked here, flaky, or over a limit:\n```\n%s\n```\n' "$2" "${3:+ $3}" "$left" >> "$GITHUB_STEP_SUMMARY"
 fi
 exit $code

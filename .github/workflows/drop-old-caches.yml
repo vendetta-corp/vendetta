@@ -3,7 +3,7 @@
 name: drop-old-caches
 on:
   workflow_run:
-    workflows: [references, after-merge, nightly, perf]
+    workflows: [references, after-merge, nightly, perf, build]
     types: [completed]
     branches: [main]
   workflow_dispatch:

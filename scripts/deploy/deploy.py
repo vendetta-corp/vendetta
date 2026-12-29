@@ -4,7 +4,7 @@ then their sandboxes, then the coordinator (docs/deploy.md):
 
     scripts/deploy/deploy.py [COMMIT] [--dry-run] [--host NAME[=SSH]]...
 
-COMMIT is the newest on main whose `after-merge` run is green, which holds the build. Machines
+COMMIT is the newest on main whose `after-merge` run is green and that `build.yml` built. Machines
 are the config's [deploy.hosts], or `--host`s. One that does not answer is left out and named; one that
 fails a check goes back to what it ran. `host.sh` is each machine's side."""
 
@@ -89,26 +89,59 @@ def missing(runs):
 
 
 def built(commit, run):
-    """Whether the build of COMMIT is still kept with its after-merge RUN (30 days)."""
+    """Whether the build of COMMIT is still kept with its build.yml RUN (30 days)."""
     kept = api(f"actions/runs/{run}/artifacts?name=vendetta-{commit}")["artifacts"]
     return any(not artifact["expired"] for artifact in kept)
 
 
-def choose(asked):
-    """The full commit to deploy and its after-merge run."""
+def build_runs():
+    """Successful build.yml runs on main, newest first."""
+    runs = api("actions/workflows/build.yml/runs?branch=main&status=success&per_page=50")["workflow_runs"]
+    return [run for run in runs if run.get("event") != "pull_request"]
+
+
+def run_commit(run):
+    """The full commit a build.yml run built: from its title (`build SHA`), else its head_sha."""
+    title = run.get("display_title") or ""
+    if match := re.fullmatch(r"build ([0-9a-f]{40})", title):
+        return match[1]
+    return run.get("head_sha", "")
+
+
+def build_of(commit, builds=None):
+    """The id of a green build.yml run on main that still keeps vendetta-COMMIT, else None."""
+    for run in (build_runs() if builds is None else builds):
+        if run_commit(run) == commit and built(commit, run["id"]):
+            return run["id"]
+    return None
+
+
+def choose(asked, require_green=True):
+    """The full commit to deploy and its build.yml run."""
     if asked:
         commit = api(f"commits/{asked}")["sha"]
-        runs = runs_of(commit)
-        if red := missing(runs):
+        if require_green and (red := missing(runs_of(commit))):
             raise Failed(f"{commit[:9]} is not green on main: {red}")
-        run = runs["after-merge.yml"]["id"]
-        if not built(commit, run):
-            raise Failed(f"GitHub keeps no build of {commit[:9]}: run its after-merge run again")
-        return commit, run
+        if (run := build_of(commit)) is not None:
+            return commit, run
+        raise Failed(f"GitHub keeps no build of {commit[:9]}: gh workflow run build.yml --ref main -f commit={commit}")
+    builds = build_runs()
+    if not require_green:
+        for run in builds:
+            commit = run_commit(run)
+            if re.fullmatch(r"[0-9a-f]{40}", commit) and built(commit, run["id"]):
+                return commit, run["id"]
+        raise Failed("no commit of main has a build: gh workflow run build.yml --ref main")
     found = api("actions/workflows/after-merge.yml/runs?event=push&branch=main&status=success&per_page=20")
+    newest = None
     for run in found["workflow_runs"]:
-        if not missing(runs_of(run["head_sha"])) and built(run["head_sha"], run["id"]):
-            return run["head_sha"], run["id"]
+        commit = run["head_sha"]
+        if not missing(runs_of(commit)):
+            newest = newest or commit
+            if (build_id := build_of(commit, builds)) is not None:
+                return commit, build_id
+    if newest:
+        raise Failed(f"no commit of main has a green `after-merge` run and a build (for {newest[:9]}: gh workflow run build.yml --ref main -f commit={newest})")
     raise Failed("no commit of main has a green `after-merge` run and a build")
 
 
@@ -706,6 +739,7 @@ def main():
     parser.add_argument("--look", action="store_true", help="say what runs, what a deploy is at and what the services told of; change nothing")
     parser.add_argument("--back", metavar="COMMIT", help="put back what ran before COMMIT, the last deploy, was installed")
     parser.add_argument("--download", action="store_true", help="only download the commit's build, check it and print its folder, as a GitHub run does")
+    parser.add_argument("--any-build", action="store_true", help="with --download: take the newest build.yml build of main without requiring after-merge")
     parser.add_argument("--archives", metavar="FOLDER", help="install COMMIT's archives from FOLDER, not GitHub's")
     parser.add_argument("--repair", metavar="PROGRAM", help="in place of repair.py, which makes what COMMIT saved readable for the "
                         "version before: run by a machine that goes back, its services stopped; with --try it changes nothing")
@@ -716,7 +750,7 @@ def main():
         parser.error(f"no file {args.repair}")
     if args.download:
         try:
-            folder = download(*choose(args.commit))
+            folder = download(*choose(args.commit, require_green=not args.any_build))
         except Failed as error:
             sys.exit(f"deploy: {error}")
         if bad := damaged(folder):

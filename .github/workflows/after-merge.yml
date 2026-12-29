@@ -1,8 +1,8 @@
-# The checks of what was merged: the gate (ci.yml), those only a Mac can do, and the nightly checks the map
-# picks (nightly.yml), for every merge since the last green run here; and the build of what machines install
-# (build.yml). One run at a time on main: merges that come
-# while it runs share the next, on the newest of them. A red run names its merges. A commit is ready to
-# deploy when its run here is green. By hand on a branch: what the branch changes.
+# The checks of what was merged: the gate (ci.yml, when the pull request did not already pass this tree),
+# those only a Mac can do, and the nightly checks the map picks (nightly.yml), for every merge since the
+# last green run here. One run at a time on main: merges that come while it runs share the next, on the
+# newest of them. A red run names its merges. A commit is ready to deploy when its run here is green and
+# build.yml has built it. By hand on a branch: what the branch changes.
 # Never on a pull request: GitHub is short of Macs, and one that is merged would still hold them.
 name: after-merge
 on:
@@ -12,8 +12,8 @@ on:
 permissions:
   contents: read
   actions: read
-# A group holds one waiting run, the newest. One asked for again (ask-again.yml) has a group of its own, as do
-# its nightly.yml and build.yml: it neither waits for the newer run nor takes the place of the one waiting.
+# A group holds one waiting run, the newest. One asked for again (ask-again.yml) has a group of its own, as does
+# its nightly.yml: it neither waits for the newer run nor takes the place of the one waiting.
 concurrency:
   group: after-merge-${{ github.ref }}${{ github.run_attempt > 1 && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       base: ${{ steps.plan.outputs.base }}
+      gate: ${{ steps.plan.outputs.gate }}
       macos: ${{ steps.plan.outputs.macos }}
       dictation: ${{ steps.plan.outputs.dictation }}
       merges: ${{ steps.plan.outputs.merges }}
@@ -112,14 +113,13 @@ jobs:
       since: ${{ needs.plan.outputs.base }}
 
   gate:
+    needs: plan
+    if: needs.plan.outputs.gate == 'true'
     uses: ./.github/workflows/ci.yml
-
-  build:
-    uses: ./.github/workflows/build.yml
 
   # Names the merges since the last green run when this one is red: fix or revert before the next deploy.
   result:
-    needs: [plan, gate, macos, dictation-macos, nightly, build]
+    needs: [plan, gate, macos, dictation-macos, nightly]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

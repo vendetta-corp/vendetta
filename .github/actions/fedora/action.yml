@@ -7,6 +7,9 @@ inputs:
   cache:
     description: The build cache's name; a run on main saves it, every other only reads it.
     required: true
+  save:
+    description: Whether a run on main saves this cache (set false on extra shards of the same cache).
+    default: 'true'
 outputs:
   cache-hit:
     description: Whether the cache of this Cargo.lock was there.
@@ -53,6 +56,6 @@ runs:
       id: cache
       with:
         shared-key: ${{ inputs.cache }}
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ github.ref == 'refs/heads/main' && inputs.save == 'true' }}
         # The dependencies it built are as good when a check failed.
         cache-on-failure: true
