@@ -276,6 +276,40 @@ final class LiveLogTests: XCTestCase {
         await wait("on the row") { pictures() == ["\(self.chat).7 b9"] }
     }
 
+    /// Its row says that nobody knows whether it arrived: under its ID it runs no more, so Send again sends it as a new
+    /// message, with its picture, and nothing of the old one comes back.
+    func testAMessageWhoseRowMayHaveArrivedGoesAsANewOneInItsPlace() async throws {
+        defer { MockSocket.forgets = false }
+        let model = await opened()
+        let text = "Is it there?"
+        let own = { (model: AppModel) in model.state.messages[self.topic]?.filter { $0.from == .owner && $0.text == text } ?? [] }
+        let photo = OutgoingAttachment(kind: .photo, mime: "image/jpeg", data: Data([0xFF, 0xD8, 0xFF, 0xD9]), fileName: nil, duration: nil)
+        (MockSocket.cutSends, MockSocket.forgets) = ([.unheard], true)
+        model.send(text: text, topic: topic, attachments: [photo])
+        await wait("not confirmed") { own(model).first?.error == ChatState.unconfirmed }
+        let old = try XCTUnwrap(own(model).first?.clientId)
+        XCTAssertFalse(model.state.goesAnew(clientId: old))
+        log.row(chat, "message", text, ["source": "u/9", "request": .string(old), "state": "may_have_arrived"])
+        await wait("its row") { model.state.goesAnew(clientId: old) }
+        let row = try XCTUnwrap(drawn(model).shown.first { $0.text == text })
+        XCTAssertEqual(row.error, ChatState.unconfirmed)
+        XCTAssertEqual(model.sendAgainNote(row), AppModel.words.againTwice)
+
+        model.resend(row)
+        await wait("taken") { own(model).last?.delivery == .accepted }
+        let sends = MockSocket.sends.filter { $0["text"].string == text }
+        let new = try XCTUnwrap(sends.last?["client_id"].string)
+        XCTAssertNotEqual(new, old)
+        XCTAssertEqual(sends.last?["attachments"], sends.first?["attachments"])
+        XCTAssertEqual(own(model).map(\.clientId), [new])
+        await wait("no longer in doubt") { !self.drawn(model).shown.contains { $0.error == ChatState.unconfirmed } }
+
+        model.flush()
+        model.leave()
+        let again = await start()
+        XCTAssertFalse(own(again).contains { $0.clientId == old })
+    }
+
     func testReadsUpToTheNewestRowInTheChatAndFromTheList() async throws {
         let model = await opened()
         XCTAssertEqual(MockSocket.reads.filter { $0["n"].number != nil }.count, 0)

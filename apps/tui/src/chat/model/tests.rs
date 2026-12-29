@@ -239,6 +239,37 @@ fn a_message_that_may_have_arrived_waits_for_the_owner() {
     assert!(again[0].get("ago_ms").is_none(), "{again:?}");
 }
 
+/// Its row says so: under its ID it runs no more, so it goes as a new one, with its files, and nothing
+/// of the old one stays.
+#[test]
+fn a_message_whose_row_may_have_arrived_goes_as_a_new_one_in_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut model = online(&[judging()]);
+    model.waiting = crate::chat::waiting::Waiting::at(folder.path().join("waiting"));
+    let file = file(folder.path(), "a.txt", b"words");
+    let old = model.send("t1", "hi", None, &[file], &[]).unwrap();
+    let first = sent(&mut model);
+    model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": old,
+        "unsure": true, "message": "It may have arrived."}),
+    ));
+    assert!(model.waiting.keeps(&old));
+    let list = model.chat.state.messages.get_mut("t1").unwrap();
+    list.last_mut().unwrap().went_to = vec!["unknown".into()];
+    let message = model.chat.find_local(&old).unwrap().clone();
+    assert!(message.may_run_twice() && model.can_send_again(&message));
+    model.send_again(&message);
+    let again = sent(&mut model);
+    let send = again.iter().find(|frame| frame["type"] == "send").unwrap();
+    let new = send["client_id"].as_str().unwrap();
+    assert_ne!(new, old);
+    assert_eq!(send["text"], "hi");
+    let went = first.iter().find(|frame| frame["type"] == "send").unwrap();
+    assert_eq!(send["attachments"], went["attachments"]);
+    assert!(model.chat.find_send(&old).is_none() && !model.waiting.keeps(&old));
+    assert!(model.waiting.keeps(new));
+}
+
 /// Until the owner discards it: also over the chooser's end.
 #[test]
 fn a_message_that_failed_is_kept_until_it_is_discarded() {

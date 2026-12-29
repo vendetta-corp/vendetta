@@ -1057,6 +1057,8 @@ fn fill(message: &mut Message, live: &Message) {
     });
     message.reason.clone_from(&live.reason);
     message.error.clone_from(&live.error);
+    message.went_to.clone_from(&live.went_to);
+    message.first_ms = live.first_ms;
     message.refusal = live.refusal;
 }
 

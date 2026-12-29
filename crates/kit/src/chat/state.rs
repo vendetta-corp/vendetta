@@ -16,6 +16,9 @@ pub const PAIRED: &str = "";
 /// The chat a message was put in another from (`Chat::place`), as `Message::went_to` names it: one
 /// written there may have run, under an ID it no longer has.
 pub const PLACED: &str = "placed";
+/// In `Message::went_to`: its row says that nobody knows whether it arrived. Under its ID it runs
+/// no more.
+pub const UNKNOWN: &str = "unknown";
 /// The saved state's format; a state saved in another one starts over from the server.
 pub const FORMAT: u32 = 4;
 

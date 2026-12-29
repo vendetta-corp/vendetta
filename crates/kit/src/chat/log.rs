@@ -1,7 +1,7 @@
 //! The chats an app draws from the message log (`live_log`): what is drawn of one now, and what its
 //! list says and reads of it.
 
-use super::Chat;
+use super::{Chat, state::UNKNOWN};
 use crate::live_log::Composed;
 use crate::log::LogBook;
 use crate::models::{AgentState, Delivery, Format, Message, Sender, Topic};
@@ -101,8 +101,8 @@ impl Chat {
         let kept = kept.filter_map(|m| {
             let request = m.client_id.clone()?;
             let state = book.sent(worker, &request)?.state.as_deref();
-            // Said already, or the owner sends it again all the same.
-            let is_told = m.delivery == Some(Delivery::Failed) || m.due && m.first_ms.is_none();
+            // Said already.
+            let is_told = m.went_to.iter().any(|to| to == UNKNOWN);
             let is_unknown = state == Some("may_have_arrived");
             (!(is_unknown && is_told)).then(|| (request, state.map(str::to_owned)))
         });
@@ -113,7 +113,7 @@ impl Chat {
                     m.fail(super::UNCONFIRMED);
                     (m.receipt, m.reason, m.cancellable) = (None, None, false);
                     (m.first_ms, m.unheard) = (None, 0);
-                    m.went_to = vec![super::state::PAIRED.to_owned()];
+                    m.went_to = vec![UNKNOWN.to_owned()];
                     return;
                 }
                 let (delivery, receipt) = match state.as_deref() {

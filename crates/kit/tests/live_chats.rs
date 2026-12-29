@@ -217,7 +217,7 @@ fn a_message_whose_row_is_read_shows_what_the_row_says_became_of_it() {
             read(&mut book, &json!([row]));
             chat.draw_logged("t1", &mut book, 6);
             assert!(chat.held().is_empty(), "{case}: it goes again");
-            let shown = &chat.drawn("t1")[0];
+            let shown = chat.drawn("t1")[0].clone();
             let error = (state == "may_have_arrived").then_some("Not confirmed");
             assert_eq!(chat.drawn("t1").len(), 1, "{case}");
             assert_eq!(shown.receipt, receipt, "{case}");
@@ -229,12 +229,24 @@ fn a_message_whose_row_is_read_shows_what_the_row_says_became_of_it() {
             chat.take_changes();
             chat.draw_logged("t1", &mut book, 7);
             assert!(chat.take_changes().messages.is_empty(), "{case}: said once");
-            if error.is_some() {
-                // The owner's word is stronger than the row's.
-                assert!(chat.again("m", 8));
-                chat.draw_logged("t1", &mut book, 8);
-                assert_eq!(chat.held().len(), 1, "{case}");
+            if error.is_none() {
+                continue;
             }
+            // Under its own ID it runs no more: it goes as a new one, after the warning.
+            assert!(shown.may_run_twice() && chat.goes_anew("m"), "{case}");
+            assert!(chat.again("m", "n", 8));
+            let held = chat.held();
+            assert_eq!(held.len(), 1, "{case}");
+            assert_eq!(held[0].frame["client_id"], "n", "{case}");
+            chat.draw_logged("t1", &mut book, 8);
+            let shown = chat.drawn("t1").iter();
+            let shown: Vec<_> = shown
+                .map(|m| (m.client_id.as_deref(), m.delivery))
+                .collect();
+            let sending = Some(Delivery::Sending);
+            assert_eq!(shown, [(Some("m"), None), (Some("n"), sending)], "{case}");
+            // Nor does the old one come back.
+            assert!(chat.save_send("m").is_none() && chat.find_send("m").is_none());
         }
     }
 }
@@ -267,7 +279,7 @@ fn a_message_placed_in_another_chat_of_the_log_is_drawn_there() {
     let shown: Vec<&str> = chat.drawn("t2").iter().map(|m| m.text.as_str()).collect();
     assert_eq!(shown, ["Before", "Mine"]);
     assert!(chat.drawn("t2")[1].offers_send_again());
-    assert!(chat.again("n", 7));
+    assert!(chat.again("n", "o", 7));
 }
 
 /// What was written while `/clear` began another conversation has its row there: it has arrived too,

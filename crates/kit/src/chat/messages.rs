@@ -139,19 +139,7 @@ impl Chat {
                 (message.receipt, message.reason, message.cancellable) = (None, None, false);
             }
             message.reply_to = None;
-            // Its row, if it has one, is the other chat's.
-            message.log_chat = None;
-            message.sources.clear();
-            message.said_ms.clear();
-            message.id = format!("local-{new_id}");
-            message.client_id = Some(new_id.to_owned());
-            let old = format!("local-{client_id}-");
-            for blob in &mut message.blobs {
-                if let Some(rest) = blob.id.strip_prefix(&old) {
-                    blob.id = format!("local-{new_id}-{rest}");
-                }
-            }
-            (message.first_ms, message.device, message.unheard) = (None, None, 0);
+            message.rename(client_id, new_id);
             if !message.went_to.is_empty() || message.error.as_deref() == Some(UNCONFIRMED) {
                 message.went_to = vec![PLACED.to_owned()];
             }
@@ -160,7 +148,6 @@ impl Chat {
                 && let Some(fields) = frame.as_object_mut()
             {
                 fields.remove("reply_to");
-                fields.insert("client_id".into(), new_id.into());
                 message.unsent = Some(frame.to_string());
             }
         }
