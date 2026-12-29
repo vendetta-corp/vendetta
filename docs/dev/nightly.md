@@ -9,12 +9,12 @@ A deploy check slower than ten seconds goes to nightly.
 
 ## Nightly
 
-`after-merge.yml` runs the Mac jobs and the nightly checks the gate left (`run.py --tier nightly
---after-gate`) for all merges since its last green run, one run at a time; a red one names them. It also builds what a deploy
-installs (`build.yml`).
-`nightly.yml` runs every check at 01:00 UTC, those marked `whole = true` only then: `fleet_vm.py --source`
-builds Vendetta in a VM, over an hour (after a merge the VM installs that commit's build). For a branch:
-`gh workflow run nightly.yml --ref BRANCH -f since=main` (or `paths`; `only` names jobs).
+`after-merge.yml` runs the Mac jobs and what the gate left (`run.py --tier nightly --after-gate`)
+since its last green run, one at a time; red names the merges. `nightly.yml` splits `rust` (up to 3),
+`web` (4, `vitest --shard`, rerunning failed files), `vm` (1 per check), `containers` (3), `other` (4).
+Builds run by hand (`gh workflow run build.yml --ref main -f commit=SHA`).
+`nightly.yml` runs all at 01:00 UTC (`whole = true` only then: `fleet_vm.py --source`; after a merge
+`fleet_vm.py` installs test programs). Branch: `gh workflow run nightly.yml --ref BRANCH -f since=main`.
 
 ## No logins
 

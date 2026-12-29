@@ -152,6 +152,7 @@ elif "/contents/" in path: print("pub const LINK_PROTOCOL: u32 = 7;")
 elif "/compare/" in path: old, new = path.split("/")[-1].split("..."); print(json.dumps({"status": "ahead" if old < new else "behind"}))
 elif "head_sha=" in path: print(json.dumps({"workflow_runs": said["runs"][path.split("head_sha=")[1][:40]]}))
 elif "/artifacts" in path: print(json.dumps({"artifacts": [{"expired": path[-40:] in said["expired"]}]}))
+elif "/workflows/build.yml/runs" in path: print(json.dumps({"workflow_runs": [{"id": i, "display_title": "build " + c, "head_sha": c} for c, i in said["built"]]}))
 elif "/workflows/" in path: print(json.dumps({"workflow_runs": [{"head_sha": c, "id": i} for c, i in said["merged"]]}))
 elif "/commits/" in path: print(json.dumps({"sha": path[-40:]}))
 """
@@ -253,11 +254,13 @@ def main() -> None:
         for commit in (OLD, NEW, BAD):
             archives(top, commit)
 
-        def said(log2=(), calls=(), checks="success", merged=((RED, 1), (NEW, 2)), image="success", expired=()):
+        def said(log2=(), calls=(), checks="success", merged=((RED, 1), (NEW, 2)), built=None, image="success", expired=()):
             def runs(checks):
                 return [{"path": f".github/workflows/{name}.yml", "status": "completed", "conclusion": state, "id": 2}
                         for name, state in (("after-merge", checks), ("sandbox-image", image))]
-            (top / "gh.json").write_text(json.dumps({"log2": log2, "calls": calls, "expired": expired, "merged": merged, "runs": {
+            if built is None:
+                built = ((NEW, 12), (OLD, 11), (BAD, 13))
+            (top / "gh.json").write_text(json.dumps({"log2": log2, "calls": calls, "expired": expired, "merged": merged, "built": built, "runs": {
                 OLD: runs("success"), NEW: runs(checks), BAD: runs("success"), RED: runs("failure")}}))
 
         def deploy(*args, ok=True):
@@ -309,8 +312,10 @@ def main() -> None:
         said(checks="failure")
         assert "no commit of main has a green" in deploy(ok=False)
         said(expired=[NEW])
-        assert "no commit of main has a green" in deploy(ok=False)
-        assert "keeps no build" in deploy(NEW, ok=False)
+        assert f"gh workflow run build.yml --ref main -f commit={NEW}" in deploy(ok=False)
+        assert f"GitHub keeps no build of {NEW[:9]}: gh workflow run build.yml --ref main -f commit={NEW}" in deploy(NEW, ok=False)
+        said(built=())
+        assert f"gh workflow run build.yml --ref main -f commit={NEW}" in deploy(NEW, ok=False)
         all_run(OLD)
 
         # A damaged archive, or a full disk: nothing is installed anywhere.

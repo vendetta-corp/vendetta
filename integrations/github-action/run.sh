@@ -78,11 +78,11 @@ install_claude() {
     command -v claude || curl -fsSL --retry 3 https://claude.ai/install.sh | bash
 }
 
-# The folder of GitHub's build of COMMIT, or of its newest green one of main, found, downloaded and checked as
-# a deploy does; else why not.
+# The folder of GitHub's build of COMMIT, or of its newest one of main from build.yml, found, downloaded and
+# checked as a deploy does; else why not.
 build_of() {
     local said
-    said="$(GH_REPO=vendetta-corp/vendetta python3 "$(dirname "$0")/../../scripts/deploy/deploy.py" "$@" --download 2>&1)" && {
+    said="$(GH_REPO=vendetta-corp/vendetta python3 "$(dirname "$0")/../../scripts/deploy/deploy.py" "$@" --download --any-build 2>&1)" && {
         printf '%s' "${said##*$'\n'}"
         return
     }

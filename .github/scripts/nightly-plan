@@ -22,7 +22,7 @@ cat "$RUNNER_TEMP/plan.txt"
 jq -r --arg only "$ONLY" --argjson whole "$whole" '
   ($only | split(",") | map(gsub("^ +| +$"; "")) | map(select(. != ""))) as $names
   | def named($name): any($names[]; . == $name);
-  "rust=\(any(.groups[]; . == "rust" or . == "lint") and ($names == [] or named("rust")))",
+  "rust=\([(.rust_shards // [])[] | select($names == [] or named("rust") or named("rust \(.)"))] | tojson)",
   "ios=\(if $names == [] then $whole else named("ios") end)",
   "programs=\(.itest as $itest | any((.jobs // [])[]; ($names == [] or named(.group) or named("\(.group) \(.shard)")) and (.group as $group | any($itest[]?; . == $group))))",
   "matrix=\([(.jobs // [])[] | select($names == [] or named(.group) or named("\(.group) \(.shard)"))] | tojson)"

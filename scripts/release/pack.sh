@@ -44,19 +44,34 @@ binaries() {
 }
 
 packages() {
-    local all kind name package weight at least seen=" " part="${1:-1/1}" loads=()
+    local all kind name package weight at least seen=" " part="${1:-1/1}" n k loads=()
+    k="${part%/*}"; n="${part#*/}"
+    [[ "$part" == */* ]] || { k=1; n=1; }
     all="$(plugin_groups integrations/plugins.txt | awk '{ print $1 }' | paste -sd, -)"
+    # With 3 or more parts, `vendetta` takes part 1 alone and `vendetta-web` takes part N (the only part that waits
+    # for the web client); the remaining packages balance across parts 2..N by link weight.
+    if [[ "$n" -ge 3 ]]; then
+        [[ "$k" -ne 1 ]] || { printf -- '-p vendetta \n'; return; }
+        loads[n]=1
+    fi
     while read -r kind name package; do
         [[ "$kind" == bin && "$package" != - && "$seen" != *" $package "* ]] || continue
         seen+="$package "
+        if [[ "$n" -ge 3 ]]; then
+            [[ "$package" != vendetta ]] || continue
+            if [[ "$package" == vendetta-web ]]; then
+                [[ "$k" -eq "$n" ]] && printf -- '-p %s ' "$package"
+                continue
+            fi
+        fi
         # Each to the part with the least so far, by how long it links beside the others.
         case "$package" in vendetta) weight=22 ;; vendetta-tui) weight=5 ;; vendetta-app) weight=4 ;; vendetta-discord | vendetta-telegram) weight=3 ;; *) weight=1 ;; esac
-        least=1
-        for ((at = 1; at <= ${part#*/}; at++)); do
+        least=$((n >= 3 ? 2 : 1))
+        for ((at = least; at <= n; at++)); do
             [[ "${loads[at]:-0}" -ge "${loads[least]:-0}" ]] || least=$at
         done
         loads[least]=$((${loads[least]:-0} + weight))
-        [[ "$least" -eq "${part%/*}" ]] || continue
+        [[ "$least" -eq "$k" ]] || continue
         printf -- '-p %s ' "$package"
     done <<<"$(plugin_entries integrations/plugins.txt "$all")"
     printf '\n'

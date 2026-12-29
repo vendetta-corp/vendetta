@@ -138,10 +138,12 @@ paths = ["tests/fixtures/slice/**", "tests/slice_docker_virsh.py"]
 
 [[test]]
 run = "cargo fmt --all --check"
+takes = 5
 paths = ["**/*.rs"]
 
 [[test]]
 run = "tests/rust-tests"
+takes = 250
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**", "web/src/kit/wire.ts", "ios/Packages/VendettaKit/Sources/VendettaKit/Wire.swift", ".config/nextest.toml"]
 rerun = "tests/rust-tests --failed"
 deploy = false  # every merged branch ran it in its gate; nightly runs the whole workspace
@@ -150,12 +152,14 @@ note = "In the gate, only the packages holding a changed file and their direct d
 [[test]]
 run = "VENDETTA_WALK=100 VENDETTA_WALKS=40 cargo test -p vendetta-app --lib every_app_has_every_message_once"
 tier = "nightly"
+takes = 30
 paths = ["plugins/app/src/app/**", "plugins/app/src/app_server/**", "crates/chat-router/src/**", "crates/kit/src/{log,link}.rs", "crates/kit/src/chat/**"]
 note = "More random orders of lost links, restarts, turns and opens than the gate's three; a failure prints its seed."
 
 [[test]]
 run = "cargo test -p vendetta --bin vendetta an_agent_may_ask_the_same_on_each_worker -- --ignored"
 tier = "nightly"
+takes = 30
 paths = ["src/fleet_tests/same_rule.rs", "src/worker/{fleet,one_call}.rs", "crates/protocol/src/reach.rs", "src/control/methods/auth.rs"]
 test_code = true
 note = "Every call about an agent asked by an agent beside it and by one on another worker, in both directions: both may, or neither."
@@ -170,6 +174,7 @@ note = "One very long line of a sandbox's transcript, about 31 s; the gate's pro
 [[test]]
 run = "cargo test --workspace --locked --doc"
 tier = "nightly"
+takes = 90
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
 [[test]]
@@ -224,11 +229,11 @@ note = "An old-wire reporter (stand-in: link protocol 2, or pipes in the host's 
 [[test]]
 run = "cargo nextest run -p vendetta-protocol -p vendetta-app-wire schema && cargo nextest run -p vendetta --bin vendetta schema_tests && cargo nextest run -p vendetta-app schema_tests"
 paths = ["docs/protocol.md", "docs/app-protocol.md", "docs/schema/**", "src/control/server.rs", "src/control/methods/**", "crates/people/src/people/peers/route.rs", "crates/people/src/people/sandboxes/route.rs", "src/worker/fleet.rs", "crates/people/src/people/admin/mod.rs", "crates/people/src/people/sharing/mod.rs", "plugins/app/src/app_server/handle.rs", "crates/base/src/peer.rs", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs"]
-within = "tests/rust-tests"
 note = "The control socket's and app protocol's schemas: every method the worker serves listed, none it doesn't, each named in its page, docs/schema/*.json current (`UPDATE_SCHEMA=1 cargo test -p vendetta-protocol -p vendetta-app-wire schema` rewrites them)."
 
 [[test]]
 run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+takes = 120
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
 [[test]]
@@ -826,6 +831,8 @@ before = ["web"]
 [[test]]
 run = "cd web && bun run test"
 tier = "nightly"
+rerun = "cd web && bun run test --failed"
+parts = 4
 paths = ["web/**", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-order/**", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 before = ["web"]
@@ -886,8 +893,8 @@ needs = "Chrome, and Podman or Docker for WebKit"
 note = "The web e2e's core specs, on Chrome and WebKit."
 
 [[test]]
-run = "cd web && bun test scripts/impact.test.ts scripts/e2e.test.ts"
-paths = ["web/scripts/impact*.ts", "web/scripts/e2e*.ts"]
+run = "cd web && bun test scripts/impact.test.ts scripts/e2e.test.ts scripts/related.test.ts"
+paths = ["web/scripts/impact*.ts", "web/scripts/e2e*.ts", "web/scripts/related*.ts", "web/scripts/test.ts"]
 before = ["web"]
 
 [[test]]
@@ -1639,7 +1646,7 @@ note = "Its Core tests also run on Linux; the AppKit app builds only on a Mac."
 [[test]]
 run = "python3 tests/sharing.py"
 tier = "nightly"
-takes = 80
+takes = 210
 paths = ["crates/people/src/people/peers/**", "crates/people/src/people/sharing/**", "crates/people/src/people/connections.rs", "crates/people/src/people/remote.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/git_proxy.rs", "plugins/git-proxy/**", "crates/base/src/settings/claude.rs", "src/worker/mod.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
@@ -1693,7 +1700,7 @@ note = "How the nightly tests/person_sidebar.py reads a person's list, on the fr
 [[test]]
 run = "python3 tests/person_sidebar.py"
 tier = "nightly"
-takes = 200
+takes = 70
 paths = ["plugins/app/src/app.rs", "plugins/app/src/app/list.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/transport/chats.rs", "plugins/app/src/app_server/starting.rs", "crates/list-order/**", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/chats.rs", "crates/people/src/people/sandboxes/**", "crates/people/src/people/peers/**", "crates/people/src/people/person.rs", "crates/agents/src/agents/harnesses.rs", "crates/people/src/proxies.rs", "web/src/ui/Sidebar.tsx", "web/src/ui/TopicRow.tsx", "web/src/test/personSidebar.ts", "tests/person_sidebar.py", "tests/person_sidebar_browser.mjs"]
 before = ["itest", "sandbox", "web"]
 needs = "Podman, Chrome, and Node"
@@ -1722,7 +1729,7 @@ note = "Sandboxes' logic on the fake provisioner (plugins/provision-fake): no im
 [[test]]
 run = "python3 tests/sandboxes.py"
 tier = "nightly"
-takes = 190
+takes = 290
 paths = ["integrations/sandbox/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/people/src/people/sandboxes/cli.rs", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/engine.rs", "crates/people/src/people/sandboxes/stats.rs", "crates/people/src/people/sandboxes/attach.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/report.rs", "crates/base/src/settings/sandboxes.rs", "tests/sandboxes.py"]
 before = ["itest", "sandbox"]
 needs = "Podman (Docker with --runtime docker, by hand)"
@@ -1732,6 +1739,7 @@ note = "What only a real runtime shows: the image, its network, ownership, and l
 [[test]]
 run = "python3 tests/sandbox_saved.py 30"
 tier = "nightly"
+takes = 160
 paths = ["src/control/methods/conversation/inbox.rs", "src/control/methods/conversation/prompts.rs", "crates/agents/src/agents/message_log/given.rs", "crates/agents/src/agents/message_log/sandboxes.rs", "crates/people/src/people/sandboxes/route/saved.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/sandbox_saved.py"]
 before = ["itest", "sandbox"]
 needs = "Podman"
@@ -1757,7 +1765,7 @@ needs = "Docker or Podman"
 [[test]]
 run = "python3 tests/sandboxes_ssh.py"
 tier = "nightly"
-takes = 270
+takes = 320
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "crates/projects/src/projects/placing.rs", "crates/people/src/people/admin/mod.rs", "tests/sandboxes_ssh.py", "crates/base/src/settings/sandboxes.rs"]
 before = ["itest", "sandbox"]
 needs = "Podman (Docker with --runtime docker, by hand: its builds run outside the tests slice), and sshd for the owned box"
@@ -1772,6 +1780,7 @@ note = "The throwaway cluster's fixture on a stand-in runtime: what a killed tes
 [[test]]
 run = "python3 tests/cluster_fixture.py"
 tier = "nightly"
+takes = 290
 paths = ["tests/cluster_fixture.py"]
 needs = "rootless Podman with cpuset, cpu, io, memory and pids delegated, or Docker on a GitHub runner, else by name; kubectl, openssl and mkfs.ext4"
 exclusive = "container-runtime"  # two clusters of its own for a while: some 3 GB
@@ -1910,7 +1919,6 @@ before = ["itest", "harness-echo"]
 
 [[test]]
 run = "cargo nextest run --locked -p vendetta --test plugin_install"
-within = "tests/rust-tests"
 paths = ["examples/plugins/**", "docs/plugin-authoring.md"]
 note = "vendetta plugin install, search, own groups, and remove against the debug binary; the docs' example is the published one."
 
@@ -1938,7 +1946,6 @@ before = ["itest"]
 [[test]]
 run = "cargo nextest run -p vendetta --bin vendetta shipped_"
 paths = ["workflows/**"]
-within = "tests/rust-tests"
 note = "Every shipped workflow reads under its folder's name and names only its own params; the vendetta one has its three roles, its agent and schedule."
 
 [[test]]
@@ -2346,7 +2353,6 @@ note = "Fails when a generated reference or a skill's generated block is stale, 
 
 [[test]]
 run = "cargo test --locked -p vendetta --bin vendetta config_keys::"
-within = "tests/rust-tests"
 paths = ["crates/base/src/config.rs", "crates/base/src/settings/**", "src/config_keys.rs", "src/**/*.rs", "crates/{base,agents,people,projects,coordinator}/src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/plugins/src/**/*.rs", "crates/provision/src/vm_settings.rs", "docs/schema/config.schema.json", "docs/schema/coordinator.schema.json", "docs/schema/plugins/*.schema.json", "docs/*.md", "config.example.toml", "website/docs/src/content/docs/**"]
 note = "Fails when docs/schema/{config,coordinator}.schema.json differ from the config types, or a config example in docs/, the docs site, or config.example.toml is not read as the worker or coordinator reads it: python3 tests/config_docs.py --write, then fix the example."
 

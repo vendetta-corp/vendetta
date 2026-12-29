@@ -50,8 +50,7 @@ echo "gh $GH_REPO $GH_TOKEN $*" >>"$STAND/gh-log"
 for last; do :; done
 case "$*" in
     "run download"*) cp "$STAND/build/"* "$last" ;;
-    *head_sha=*) echo '{"workflow_runs": [{"id": 7, "path": ".github/workflows/after-merge.yml", "conclusion": "success"}]}' ;;
-    *workflows/after-merge.yml/runs*) echo '{"workflow_runs": [{"id": 8, "head_sha": "NEWEST"}]}' ;;
+    *workflows/build.yml/runs*) echo '{"workflow_runs": [{"id": 7, "display_title": "build COMMIT", "head_sha": "COMMIT"}, {"id": 8, "display_title": "build NEWEST", "head_sha": "NEWEST"}]}' ;;
     *artifacts*COMMIT) if [ -e "$STAND/commit-gone" ]; then echo '{"artifacts": []}'; else cat "$STAND/artifacts"; fi ;;
     *artifacts*) cat "$STAND/artifacts" ;;
     *commits/COMMIT) [ ! -s "$STAND/commit-gone" ] || { cat "$STAND/commit-gone" >&2; exit 1; }; echo '{"sha": "COMMIT"}' ;;
@@ -235,7 +234,7 @@ def says_what_to_do_without_any_build(job):
     for commit in (None, COMMIT):
         job.asks(commit)
         (job.root / "artifacts").write_text('{"artifacts": [{"expired": true}]}')
-        says("no commit of main has a green `after-merge` run and a build")
+        says("no commit of main has a build: gh workflow run build.yml --ref main")
         (job.root / "artifacts").write_text('{"artifacts": [{"expired": false}]}')
         (job.root / "build/SHA256SUMS").write_text("0" * 64 + "  vendetta-kit.tar.gz\n")
         says("vendetta-kit.tar.gz does not match SHA256SUMS", later=True)
@@ -244,7 +243,7 @@ def says_what_to_do_without_any_build(job):
             (job.root / "gh-fails").write_text(down)
             says(down.splitlines()[-1].removeprefix("gh: "), later=True)
         # The cause comes last, after a long address or anything else.
-        runs = "https://api.github.com/repos/vendetta-corp/vendetta/actions/workflows/after-merge.yml/runs?event=push&branch=main"
+        runs = "https://api.github.com/repos/vendetta-corp/vendetta/actions/workflows/build.yml/runs?branch=main"
         (job.root / "gh-fails").write_text(f'Get "{runs}&status=success&per_page=20": dial tcp 192.0.2.6:443: i/o timeout')
         says("from GitHub (dial tcp 192.0.2.6:443: i/o timeout)", later=True)
         (job.root / "gh-fails").write_text("x" * 200 + ": unexpected EOF")
