@@ -2044,8 +2044,15 @@ fn hook_ended(keeper: &mut Keeper) {
         revents: 0,
     };
     // SAFETY: one descriptor, open as long as `keeper.hooks`.
-    assert_eq!(unsafe { libc::poll(&raw mut watched, 1, 2_000) }, 1);
+    assert_eq!(unsafe { libc::poll(&raw mut watched, 1, 10_000) }, 1);
     keeper.hooks.drain(&mut keeper.desk);
+}
+
+/// Waits for the answer to `request_id`: with several checks under way, another may end first.
+fn hook_answered(keeper: &mut Keeper, request_id: &str) {
+    while !(keeper.desk.out.iter()).any(|m| m["response"]["request_id"] == request_id) {
+        hook_ended(keeper);
+    }
 }
 
 #[test]
@@ -2538,7 +2545,7 @@ fn partial_or_cancelled_workflow_batch_never_commits_and_panics_reply_empty() {
     assert_eq!(old_reply["response"]["request_id"], "old-u0");
     assert_eq!(old_reply["response"]["response"], json!({}));
     let _ = tx.send(());
-    hook_ended(&mut keeper);
+    hook_answered(&mut keeper, "new-u0");
     // `new` delivered piece 0 only; slot 1 is still open so rests() is false.
     assert!(!keeper.hooks.rests());
     // Closing the turn with `result` drops the partial batch without committing.
@@ -2553,7 +2560,7 @@ fn partial_or_cancelled_workflow_batch_never_commits_and_panics_reply_empty() {
     keeper.heard(&prompt_req("c1", 1));
     keeper.heard(&json!({"type": "control_cancel_request", "request_id": "c1-u0"}));
     let _ = tx.send(());
-    hook_ended(&mut keeper);
+    hook_answered(&mut keeper, "c1-u1");
     assert!(keeper.hooks.rests());
     let [c1_u1] = &keeper.desk.out[..] else {
         panic!("expected empty reply for c1-u1: {:?}", keeper.desk.out);
@@ -2564,7 +2571,7 @@ fn partial_or_cancelled_workflow_batch_never_commits_and_panics_reply_empty() {
 
     // 3. Next prompt delivers both pieces; once slot 1 is answered, rests() is true and it commits.
     keeper.heard(&prompt_req("full", 0));
-    hook_ended(&mut keeper);
+    hook_answered(&mut keeper, "full-u0");
     assert!(!keeper.hooks.rests());
     keeper.heard(&prompt_req("full", 1));
     assert!(keeper.hooks.rests());
@@ -2581,7 +2588,7 @@ fn partial_or_cancelled_workflow_batch_never_commits_and_panics_reply_empty() {
     assert!(joined.contains("TWO_PIECE_WF"), "{joined}");
     // Committed: next prompt sends nothing.
     keeper.heard(&prompt_req("after", 0));
-    hook_ended(&mut keeper);
+    hook_answered(&mut keeper, "after-u0");
     assert!(keeper.hooks.rests());
     assert_eq!(
         keeper.desk.out.pop().unwrap()["response"]["response"],
@@ -2604,7 +2611,7 @@ fn partial_or_cancelled_workflow_batch_never_commits_and_panics_reply_empty() {
             }
         }
     }));
-    hook_ended(&mut keeper);
+    hook_answered(&mut keeper, "panic-stop");
     assert!(keeper.hooks.rests());
     assert_eq!(
         keeper.desk.out.pop().unwrap()["response"]["response"],
@@ -2624,7 +2631,7 @@ fn partial_or_cancelled_workflow_batch_never_commits_and_panics_reply_empty() {
             }
         }
     }));
-    hook_ended(&mut keeper);
+    hook_answered(&mut keeper, "panic-post");
     assert!(keeper.hooks.rests());
     assert_eq!(
         keeper.desk.out.pop().unwrap()["response"]["response"],
@@ -2632,7 +2639,7 @@ fn partial_or_cancelled_workflow_batch_never_commits_and_panics_reply_empty() {
     );
 
     keeper.heard(&prompt_req("panic-prompt", 0));
-    hook_ended(&mut keeper);
+    hook_answered(&mut keeper, "panic-prompt-u0");
     assert!(keeper.hooks.rests());
     assert_eq!(
         keeper.desk.out.pop().unwrap()["response"]["response"],

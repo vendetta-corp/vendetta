@@ -543,7 +543,7 @@ test("starts an agent on a model and effort of its provider's, sending only what
   await user.type(model, "claude-opus-4-1");
   await pickProject(user, "dot");
   await user.click(newChat().getByRole("button", { name: "Start the agent in dot" }));
-  await poll(launched, (l) => expect(l).toEqual([{ project_id: recordId("dot"), place: "host", provider: "claude", model: "claude-opus-4-1", effort: "xhigh", login: { provider: "claude", source: "own" }, prompt: "Sort the dotfiles" }]));
+  await poll(launched, (l) => expect(l).toEqual([{ project_id: recordId("dot"), place: "host", provider: "claude", model: "claude-opus-4-1", effort: "xhigh", login: { provider: "claude", source: "own" }, placement: "tmux", prompt: "Sort the dotfiles" }]));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: /^New (agent|manager)$/ })).toBeNull());
   // Left on its defaults, it sends neither.
   await newAgent(user);
@@ -554,7 +554,7 @@ test("starts an agent on a model and effort of its provider's, sending only what
   await user.type(newChat().getByRole("textbox", { name: "First message" }), "Again");
   await user.click(newChat().getByRole("button", { name: "Start the agent in dot" }));
   await poll(async () => (await launched()).length, (n) => expect(n).toBe(2));
-  expect((await launched())[1]).toEqual({ project_id: recordId("dot"), place: "host", login: { provider: "claude", source: "own" }, prompt: "Again" });
+  expect((await launched())[1]).toEqual({ project_id: recordId("dot"), place: "host", login: { provider: "claude", source: "own" }, placement: "tmux", prompt: "Again" });
 });
 
 test("starts a manager on a model and effort, and its team's, sending only the team parts set", async () => {
@@ -585,7 +585,7 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   await pickProject(user, "dot");
   await user.click(newChat().getByRole("button", { name: "Start the manager in dot" }));
   await screen.findByRole("main", { name: "New claude manager" });
-  expect(await launched()).toEqual([{ project_id: recordId("dot"), place: "host", provider: "claude", model: "claude-haiku-5-5", effort: "low", login: { provider: "claude", source: "own" }, manager: true, task: "Tidy the dotfiles", team: { claude: { model: "claude-opus-4-1" } } }]);
+  expect(await launched()).toEqual([{ project_id: recordId("dot"), place: "host", provider: "claude", model: "claude-haiku-5-5", effort: "low", login: { provider: "claude", source: "own" }, placement: "tmux", manager: true, task: "Tidy the dotfiles", team: { claude: { model: "claude-opus-4-1" } } }]);
   // Its chat shows what its team runs on.
   await openTitled(user, "New claude manager");
   await user.click(await waitFor(() => chatTitle("New claude manager")));
