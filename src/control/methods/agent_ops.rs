@@ -84,7 +84,11 @@ impl Control {
         let reused = match scan {
             Some(scan) => self
                 .find_held(id, &scan.panes, &scan.unplaced)?
-                .map(|(pane, agent)| (pane, agent, scan.panes.clone(), scan.processes.clone())),
+                .map(|(pane, agent)| {
+                    // Of the same moment as the panes: a caller reads both.
+                    self.unplaced = scan.unplaced.clone();
+                    (pane, agent, scan.panes.clone(), scan.processes.clone())
+                }),
             _ => None,
         };
         let (pane, agent, panes, processes) = match reused {
