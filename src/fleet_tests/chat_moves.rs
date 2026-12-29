@@ -461,7 +461,7 @@ fn its_own_computer_says_whether_it_runs_and_who_may_move_it() {
     };
     let (a_id, _) = vendetta_protocol::worker_identity(&desk.chat).unwrap();
 
-    // One started a moment ago is in no list yet: if it is in a turn, moving waits.
+    // One started a moment ago is in no list yet: its computer still sees it running, so moving waits.
     desk.a.owner("list_agents", json!({}));
     let folder = desk.a.0.dir.join("fresh");
     std::fs::create_dir_all(&folder).unwrap();
@@ -469,8 +469,13 @@ fn its_own_computer_says_whether_it_runs_and_who_may_move_it() {
     desk.a.0.status(&fresh_agent, json!({"state": "running"}));
     let fresh = vendetta_protocol::conversation_key("", "fixture", 0, "", "fresh");
     let fresh = vendetta_protocol::worker_key(a_id, &fresh).unwrap();
-    // Without a known project it is refused project_unknown before stopping anything.
-    refused(moves(&fresh, &desk.b_id, 1, false), "project_unknown: ");
+    let fresh_moved = ask(
+        &desk.b,
+        "home_move",
+        json!({"chat": fresh, "to": desk.b_id, "term": 1, "project": "chats", "knowing": "copy_unclear"}),
+    )
+    .unwrap();
+    assert_eq!(fresh_moved["state"], "waiting", "{fresh_moved}");
 
     // One that no list can show runs all the same: with stop=now it enters `waiting` (now=true),
     // and its computer reports `chat_runs` trouble because it cannot be stopped through a listing.
