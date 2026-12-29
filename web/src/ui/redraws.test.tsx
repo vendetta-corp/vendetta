@@ -72,7 +72,7 @@ test("live text in an open logged chat works out nothing of the list and draws o
   const stop = store.subscribe(others);
   act(() => store.handle({ type: "reply_text", topic: "t1", blocks: [{ block: "r.1", at: 5, text: " growing" }] }));
   stop();
-  expect(all(".chat__scroll [data-message]").at(-1)).toHaveTextContent("Start growing");
+  await waitFor(() => expect(all(".chat__scroll [data-message]").at(-1)).toHaveTextContent("Start growing"));
   expect(seen.rows).toEqual(["written~r.1"]);
   expect(seen.kit).toEqual([]);
   expect(others).not.toHaveBeenCalled();
