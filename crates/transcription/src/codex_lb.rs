@@ -20,6 +20,7 @@ pub struct Settings {
     /// The proxy API key, when its API-key policy is on.
     pub token: Option<TokenSource>,
     /// A hint for vocabulary and style, sent with each recording.
+    #[schemars(extend("x-shared" = true))]
     pub prompt: Option<String>,
     /// Allow a proxy off this machine, which receives the recordings and the
     /// key; it must use HTTPS and needs a `token`.
@@ -27,6 +28,7 @@ pub struct Settings {
     pub allow_remote: bool,
     /// How long each part of a recording may take, in seconds, 1 to 300.
     #[serde(default = "crate::default_timeout")]
+    #[schemars(extend("x-shared" = true))]
     pub timeout_seconds: u64,
 }
 

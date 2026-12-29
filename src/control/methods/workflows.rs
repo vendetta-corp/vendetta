@@ -462,6 +462,6 @@ fn owner_agents_confirm(control: &mut Control, name: &str, arguments: Value) -> 
         serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(crate::control::delegated::confirm(
         &args.agents_may,
-        args.launch.as_deref(),
+        args.shared.as_deref(),
     )?)?)
 }

@@ -234,8 +234,8 @@ test("what waits in the computers' own settings tops Needs you, is counted with 
   const before = count();
   await mock("/secret?kind=computers");
   const card = await main.findByTestId("secret-card");
-  expect(card.getAttribute("aria-label")?.replace(/[\u2068\u2069]/g, "")).toBe("mac and box ask you to confirm what agents may do");
-  expect(within(card).getByText(/claude args once confirmed/)).toBeInTheDocument();
+  expect(card.getAttribute("aria-label")?.replace(/[\u2068\u2069]/g, "")).toBe("mac and box ask you to confirm settings from the coordinator");
+  expect(within(card).getByText(/harnesses\.claude\.args \(new\)/)).toBeInTheDocument();
   // It waits until it is decided: no time is left on it.
   expect(within(card).queryByTestId("secret-left")).toBeNull();
   expect(count()).toBe(before + 1);

@@ -8,13 +8,38 @@ import sys
 import tomllib
 
 
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for key, value in over.items():
+        if isinstance(out.get(key), dict) and isinstance(value, dict):
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def _load_layered(config_path: Path) -> dict:
+    own = tomllib.loads(config_path.read_text())
+    if 'coordinator' not in own:
+        return own
+    shared_path = config_path.with_name('shared.toml')
+    if not shared_path.is_file():
+        return own
+    try:
+        shared = tomllib.loads(shared_path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        print(f'Warning: ignoring unreadable {shared_path}: {error}', file=sys.stderr)
+        return own
+    return _merge(shared, own)
+
+
 def main():
     if len(sys.argv) != 2:
         raise ValueError('Expected the originating tmux socket')
     socket = sys.argv[1]
     home = Path.home()
     config_dir = Path(os.environ.get('XDG_CONFIG_HOME', str(home / '.config'))) / 'vendetta'
-    config = tomllib.loads((config_dir / 'config.toml').read_text())
+    config = _load_layered(config_dir / 'config.toml')
     # Without one, tmux's own default server, as Vendetta assumes.
     tmpdir = os.environ.get('TMUX_TMPDIR', '')
     default = Path(tmpdir if tmpdir.startswith('/') else '/tmp') / f'tmux-{os.getuid()}/default'

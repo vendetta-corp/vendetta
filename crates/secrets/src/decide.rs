@@ -293,8 +293,7 @@ impl Secrets {
         if let Some(confirm) = &open.request.confirm {
             let what = match confirm.subject {
                 ConfirmSubject::Secrets => "config's secrets",
-                ConfirmSubject::OwnerAgents => "what agents may do",
-                ConfirmSubject::Command => confirm.title.as_str(),
+                ConfirmSubject::OwnerAgents | ConfirmSubject::Command => confirm.title.as_str(),
             };
             let what = one_line(what);
             let text = if allowed && confirm.subject == ConfirmSubject::Command {

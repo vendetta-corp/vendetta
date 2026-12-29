@@ -133,14 +133,16 @@
             "effort": {
               "default": "low",
               "description": "Reasoning effort for the harness: `minimal`, `low`, `medium`, or `high`.",
-              "type": "string"
+              "type": "string",
+              "x-shared": true
             },
             "model": {
               "description": "The model the harness rewrites with; its own default when unset.",
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": true
             },
             "provider": {
               "default": null,
@@ -148,14 +150,16 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": true
             },
             "timeout_seconds": {
               "default": 30,
               "description": "The longest one rewrite may take, in seconds: 5 to 120.",
               "format": "uint64",
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": true
             }
           },
           "type": [

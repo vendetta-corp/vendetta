@@ -73,7 +73,7 @@ check says confirm "Allow shop to read GitHub PAT"
 check says confirm "Confirm"
 # What waits in the computers' own settings tops the Inbox, with no chat opened.
 check says computers "ask you to confirm"
-check says computers "claude args once confirmed"
+check says computers "harnesses.claude.args (new)"
 check has computers secret-deny
 check says command "asks you to confirm"
 check says command "running workflow_remove"

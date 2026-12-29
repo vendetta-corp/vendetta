@@ -34,10 +34,11 @@ Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agen
   every load, through the same loader that starts it (`protocol_rt::config::read_plugin`): the
   worker holds no copy of them. The worker's own mistake is never logged as a shared setting's,
   and a shared key gives way to the worker's own on the same combination. An invalid `coordinator.toml` keeps the last settings.
-- A plugin's shareable keys: the shipped table (`plugin_shared_keys.rs`, generated from
-  `x-shared`), else the installed manifest's `shared`, else host-only. The coordinator, which
-  installs none, takes any key but the never-list's. A plugin table only the shared layer gives,
-  without `enabled`, is off.
+- Every key of `config.toml` is `AtOnce`, `Confirmed`, or `Local` (`[coordinator]`, `[updates]`,
+  `[worker]`, `[person]`, plus enforced `[[placement]]`). A plugin's at-once keys are the shipped
+  table (`plugin_shared_keys.rs`, generated from `x-shared`), else the installed manifest's
+  `shared`; every other key waits for the owner's confirmation on that worker (`worker::shared_confirmed`)
+  before it enters `shared.toml`. A plugin table only the shared layer gives, without `enabled`, is off.
 - Fleet installs (`coordinator::installs`): an unconfirmed entry goes once every target has it or
   keeps its own; a confirmed one stays for later workers until a newer confirmed one replaces it
   and none waits on it. The worker's side is `src/plugins/install/auto.rs`.

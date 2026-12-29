@@ -76,7 +76,7 @@ test.describe("secret request cards", () => {
     await open(page, "#/");
     const request = await (await fetch(`${MOCK}/secret?kind=computers`)).text();
     const c = live(page);
-    await expect(c).toHaveAccessibleName(loose("mac and box ask you to confirm what agents may do"));
+    await expect(c).toHaveAccessibleName(loose("mac and box ask you to confirm settings from the coordinator"));
     await expect(c.getByTestId("secret-left")).toHaveCount(0);
     await expect(answers(page)).toHaveText(["Confirm", "Deny"]);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/card-computers-home.png` });

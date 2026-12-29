@@ -258,13 +258,17 @@ impl Secrets {
                         granted: None,
                     });
                 };
+                let title = match subject {
+                    ConfirmSubject::OwnerAgents => self.owner_agents()?.title(&changes).to_owned(),
+                    _ => subject.title().to_owned(),
+                };
                 self.open_typed(
                     agent,
                     Access::Confirm,
                     None,
                     Some(ConfirmTarget {
                         subject,
-                        title: subject.title().to_owned(),
+                        title,
                         hash,
                         changes,
                     }),
@@ -553,6 +557,7 @@ impl Secrets {
         };
         let now = now_ms();
         let subject = ConfirmSubject::OwnerAgents;
+        let title = agents.title(&changes);
         let requester = Actor::Worker {
             name: None,
             also: Vec::new(),
@@ -568,7 +573,7 @@ impl Secrets {
             ask: None,
             confirm: Some(ConfirmTarget {
                 subject,
-                title: subject.title().to_owned(),
+                title: title.to_owned(),
                 hash,
                 changes,
             }),
@@ -591,7 +596,7 @@ impl Secrets {
             && let Some(tell) = self.tell.lock().unwrap().as_ref()
         {
             tell(&format!(
-                "{} asks you to confirm what agents may do: see it with `vendetta secret requests` in a terminal, or in the Vendetta app",
+                "{} asks you to confirm {title}: see it with `vendetta secret requests` in a terminal, or in the Vendetta app",
                 agents.worker()
             ));
         }

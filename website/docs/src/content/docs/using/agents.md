@@ -95,7 +95,7 @@ of that harness Vendetta starts on this host gets them: new, resumed, or restart
 chooser, the apps, or `vendetta agent create`, by a schedule or a project file, and the
 Master, whose own `[master.start] arguments` come after them. A running agent takes a change
 at its next restart. Sandboxes and people's agents never take them. To give them to all your
-workers, [share them from the coordinator](/running/coordinator/#shared-launch-arguments).
+workers, [share them from the coordinator](/running/coordinator/#confirmed-shared-settings).
 
 **A harness missing from New agent.** The worker looks for its program on its own `PATH`,
 which launchd and systemd may keep shorter than your shell's. `vendetta status` names each

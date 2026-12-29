@@ -5,7 +5,7 @@
 /// Each shipped plugin with settings, and its shared leaves.
 #[rustfmt::skip]
 pub const SHIPPED: &[(&str, &[(&str, &str)])] = &[
-    ("app", &[("idle_timeout.enabled", "bool"), ("idle_timeout.timeout_secs", "integer 1 9000000000000000"), ("progress.commentary", "bool"), ("progress.reasoning", "bool"), ("progress.separate_responses", "bool"), ("progress.tool_calls", "bool"), ("voice.brain", "string"), ("voice.max_minutes", "integer 1 120"), ("voice.max_seconds", "integer 60 1800"), ("voice.provider", "string"), ("web_address", "string"), ("web_push.preview", "bool")]),
+    ("app", &[("idle_timeout.enabled", "bool"), ("idle_timeout.timeout_secs", "integer 1 9000000000000000"), ("narration.rewrite.effort", "string"), ("narration.rewrite.model", "string"), ("narration.rewrite.provider", "string"), ("narration.rewrite.timeout_seconds", "integer 0 -"), ("progress.commentary", "bool"), ("progress.reasoning", "bool"), ("progress.separate_responses", "bool"), ("progress.tool_calls", "bool"), ("voice.brain", "string"), ("voice.max_minutes", "integer 1 120"), ("voice.max_seconds", "integer 60 1800"), ("voice.provider", "string"), ("web_address", "string"), ("web_push.preview", "bool")]),
     ("apps", &[]),
     ("claude-proxy", &[]),
     ("dashboard", &[]),
@@ -31,7 +31,7 @@ pub const SHIPPED: &[(&str, &[(&str, &str)])] = &[
     ("resources", &[]),
     ("scopes", &[("cpu_weight", "integer 1 10000"), ("io_weight", "integer 1 10000"), ("tasks_max", "integer 16 -")]),
     ("shortcuts", &[("keys.*", "string")]),
-    ("speech", &[]),
+    ("speech", &[("narration.model", "string"), ("narration.provider", "string"), ("narration.timeout_seconds", "integer 0 -"), ("narration.voice", "string"), ("transcription.language", "string"), ("transcription.model", "string"), ("transcription.prompt", "string"), ("transcription.provider", "string"), ("transcription.timeout_seconds", "integer 0 -")]),
     ("tailscale", &[]),
     ("telegram", &[("idle_timeout.enabled", "bool"), ("idle_timeout.timeout_secs", "integer 1 9000000000000000"), ("progress.commentary", "bool"), ("progress.reasoning", "bool"), ("progress.separate_responses", "bool"), ("progress.tool_calls", "bool"), ("voice.max_seconds", "integer 60 1800")]),
     ("telegram-group", &[]),

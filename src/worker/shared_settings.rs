@@ -5,18 +5,17 @@
 //! restarts; `coordinator leave` removes it. config.toml is never written.
 //! A setting this worker can't take (a plugin or harness not installed here)
 //! is left out and logged; the rest applies; every load of the config checks
-//! it again (`vendetta_base::config::layered`). A harness's changed `args` and
-//! `env` wait for the owner, the last confirmed in their place
-//! (`shared_launch`). A layer whose write failed is
-//! retried until it is written or the next arrives.
+//! it again (`vendetta_base::config::layered`). Every confirmed key waits for
+//! the owner, the last confirmed values in their place (`shared_confirmed`). A
+//! layer whose write failed is retried until it is written or the next arrives.
 
-use super::shared_launch::{self, Held};
+use super::shared_confirmed::{self, Held, ReadState};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use vendetta_base::settings::{placement::Rule, shared::Entry};
-use vendetta_protocol::rpc::owner::SharedLaunch;
+use vendetta_protocol::rpc::owner::SharedSettings;
 
 /// What the coordinator last told, while it is not applied, and when it was
 /// last tried.
@@ -72,17 +71,26 @@ fn config() -> PathBuf {
 fn apply((name, entries, placement): &Told) -> bool {
     let _writing = WRITING.lock().unwrap();
     let config = config();
-    let mut held = Held::read();
+    let (mut held, state) = Held::read_with_state();
+    let registry = vendetta_protocol_rt::shared_keys::worker_registry();
+    let pruned = shared_confirmed::retain_confirmed(&mut held.confirmed, &registry);
     let os = std::env::consts::OS;
-    let (text, launch) = match text(&config, name, os, entries, placement, &held.confirmed) {
+    let (text, confirmed_told) = match text(&config, name, os, entries, placement, &held.confirmed)
+    {
         Ok(text) => text,
         Err(error) => {
             eprintln!("Coordinator: shared settings not applied: {error:#}");
             return true;
         }
     };
-    // In force beside the config, and not among the confirmed.
-    let lost = held.lost || (held.confirmed.is_empty() && in_force(&config));
+    // Lost only when the record could not be read, or is missing while
+    // confirmed settings were already in force beside the config.
+    let lost = held.lost
+        || match state {
+            ReadState::Unreadable => true,
+            ReadState::Missing => in_force(&config),
+            ReadState::Ok => false,
+        };
     match put(&config, &text) {
         Ok(true) => {
             eprintln!("Coordinator: shared settings updated");
@@ -94,45 +102,46 @@ fn apply((name, entries, placement): &Told) -> bool {
             return false;
         }
     }
-    let lost = lost && !launch.is_empty();
-    if held.told == launch && held.lost == lost {
+    let lost = lost && !confirmed_told.is_empty();
+    if !pruned && held.told == confirmed_told && held.lost == lost {
         return true;
     }
-    (held.told, held.lost) = (launch, lost);
+    (held.told, held.lost) = (confirmed_told, lost);
     if let Err(error) = held.write() {
-        eprintln!("Coordinator: shared launch settings not kept, tried again: {error:#}");
+        eprintln!("Coordinator: confirmed shared settings not kept, tried again: {error:#}");
         return false;
     }
     if held.waiting().is_some() {
         eprintln!(
-            "Coordinator: changed launch settings wait for the owner: {}",
+            "Coordinator: changed confirmed shared settings wait for the owner: {}",
             held.names()
         );
     }
     true
 }
 
-/// Whether the layer beside `config` holds launch settings.
+/// Whether the layer beside `config` holds confirmed shared settings.
 fn in_force(config: &Path) -> bool {
+    let registry = vendetta_protocol_rt::shared_keys::worker_registry();
     std::fs::read_to_string(vendetta_protocol::config::shared_path(config))
         .ok()
         .and_then(|text| text.parse().ok())
-        .is_some_and(|mut layer| !shared_launch::split(&mut layer).is_empty())
+        .is_some_and(|mut layer| !shared_confirmed::split(&mut layer, &registry).is_empty())
 }
 
-/// The shared launch settings that wait for the owner; `None` when none do.
-pub(crate) fn launch_waiting() -> Option<SharedLaunch> {
+/// The confirmed shared settings that wait for the owner; `None` when none do.
+pub(crate) fn confirmed_waiting() -> Option<SharedSettings> {
     Held::read().waiting()
 }
 
-/// The owner confirms the launch settings `hash` names, which must be those
+/// The owner confirms the shared settings `hash` names, which must be those
 /// that wait now: they join the layer.
-pub(crate) fn confirm_launch(hash: &str) -> Result<()> {
+pub(crate) fn confirm_shared(hash: &str) -> Result<()> {
     let _writing = WRITING.lock().unwrap();
     let mut held = Held::read();
     anyhow::ensure!(
         held.waiting().is_some_and(|waiting| waiting.hash == hash),
-        "The shared launch settings changed since they were shown: look again and confirm those"
+        "The confirmed shared settings changed since they were shown: look again and confirm those"
     );
     held.confirmed = held.told.clone();
     held.lost = false;
@@ -146,7 +155,8 @@ pub(crate) fn confirm_launch(hash: &str) -> Result<()> {
         Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
     };
     let placement = layer.remove("placement");
-    shared_launch::split(&mut layer);
+    let registry = vendetta_protocol_rt::shared_keys::worker_registry();
+    shared_confirmed::split(&mut layer, &registry);
     // The layer first: confirmed and not written would apply to nothing.
     put(
         &config,
@@ -185,8 +195,8 @@ fn fit(own: &toml::Table, layer: toml::Table) -> toml::Table {
     kept
 }
 
-/// The `shared.toml` text of `layer`, which names no launch settings, with
-/// the `confirmed` ones and the coordinator's `placement`.
+/// The `shared.toml` text of `layer`, which names no unconfirmed settings,
+/// with the `confirmed` ones and the coordinator's `placement`.
 fn compose(
     own: &toml::Table,
     mut layer: toml::Table,
@@ -194,7 +204,7 @@ fn compose(
     placement: Option<toml::Value>,
 ) -> Result<String> {
     if !confirmed.is_empty() {
-        shared_launch::join(&mut layer, confirmed);
+        shared_confirmed::join(&mut layer, confirmed);
         layer = fit(own, layer);
     }
     if let Some(placement) = placement {
@@ -204,10 +214,10 @@ fn compose(
 }
 
 /// The `shared.toml` text `entries` and `placement` give the worker whose
-/// config is at `config`, and the launch settings they tell it: each setting
-/// its config loads with, every other left out and logged, so one it can't
-/// take never stops the rest; of launch settings, the `confirmed`. Refused
-/// only for rules of the wrong shape.
+/// config is at `config`, and the confirmed settings they tell it: each
+/// setting its config loads with, every other left out and logged, so one it
+/// can't take never stops the rest; of confirmed settings, the `confirmed`.
+/// Refused only for rules of the wrong shape.
 pub(crate) fn text(
     config: &Path,
     name: &str,
@@ -223,18 +233,20 @@ pub(crate) fn text(
         .unwrap_or_default();
     let own = measure(config);
     let layer = vendetta_base::settings::shared::resolve(entries, name, os, &tags);
-    let (kept, ignored) = vendetta_base::settings::shared::keep_shareable(&layer);
+    let registry = vendetta_protocol_rt::shared_keys::worker_registry();
+    let (mut kept, ignored) = registry.keep_shareable(&layer);
     for reason in ignored {
         eprintln!("Coordinator: a shared setting ignored: {reason}");
     }
-    let mut kept = fit(&own, kept);
-    let launch = shared_launch::split(&mut kept);
+    let confirmed_told = shared_confirmed::split(&mut kept, &registry);
+    let kept = fit(&own, kept);
+    let confirmed_told = fit(&own, confirmed_told);
     // The rules by shape alone: a harness unknown here never matches.
     vendetta_base::settings::placement::shape(placement)?;
     let placement = (!placement.is_empty())
         .then(|| toml::Value::try_from(placement))
         .transpose()?;
-    Ok((compose(&own, kept, confirmed, placement)?, launch))
+    Ok((compose(&own, kept, confirmed, placement)?, confirmed_told))
 }
 
 /// Writes the shared layer beside `config` when it changed; whether it did.
@@ -288,9 +300,77 @@ fn stage(staged: &Path, text: &str) -> Result<()> {
         .with_context(|| format!("Write {}", staged.display()))
 }
 
+/// Copies every shared setting currently in force (`shared.toml`, excluding
+/// `[[placement]]` and any unconfirmed settings which are never in `shared.toml`)
+/// into `raw` (`config.toml`), preserving comments and leaving every value `raw`
+/// already sets untouched.
+pub(crate) fn copy_into_config(raw: &str, config: &Path) -> Result<String> {
+    let path = vendetta_protocol::config::shared_path(config);
+    let shared_text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(raw.to_owned()),
+        Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
+    };
+    let mut shared: toml::Table = shared_text
+        .parse()
+        .with_context(|| format!("Parse {}", path.display()))?;
+    for key in vendetta_protocol::config::ENFORCED {
+        shared.remove(*key);
+    }
+    let mut shared = vendetta_protocol_rt::config::shareable(shared);
+    let own: toml::Table =
+        vendetta_base::config::table(raw).with_context(|| format!("Parse {}", config.display()))?;
+    // A plugin table only the shared layer gave without `enabled` stayed off
+    // while joined: keep it off once copied into config.toml.
+    if let Some(plugins) = shared
+        .get_mut("plugins")
+        .and_then(toml::Value::as_table_mut)
+    {
+        let own_plugins = own.get("plugins").and_then(toml::Value::as_table);
+        for (name, table) in plugins.iter_mut() {
+            if name.starts_with("harness-") || own_plugins.is_some_and(|own| own.contains_key(name))
+            {
+                continue;
+            }
+            if let Some(table) = table.as_table_mut() {
+                table
+                    .entry("enabled")
+                    .or_insert(toml::Value::Boolean(false));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    vendetta_protocol::shared_keys::leaves(&shared, &mut Vec::new(), &mut found);
+    found.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let mut out = raw.to_owned();
+    for (parts, value) in found {
+        if own_sets(&own, &parts) {
+            continue;
+        }
+        out = crate::worker::config_edit::set_text(&out, &parts, value)?;
+    }
+    Ok(out)
+}
+
+/// Whether `own` already sets `path` (or a non-table value at any of its ancestors).
+fn own_sets(own: &toml::Table, path: &[String]) -> bool {
+    let Some((last, parents)) = path.split_last() else {
+        return false;
+    };
+    let mut at = own;
+    for part in parents {
+        match at.get(part) {
+            Some(toml::Value::Table(inner)) => at = inner,
+            Some(_) => return true,
+            None => return false,
+        }
+    }
+    at.contains_key(last)
+}
+
 /// Leaving the coordinator: its layer goes, and what was confirmed of it.
 pub(crate) fn forget(config: &Path) -> Result<()> {
-    shared_launch::forget()?;
+    shared_confirmed::forget()?;
     let path = vendetta_protocol::config::shared_path(config);
     match std::fs::remove_file(&path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -377,8 +457,8 @@ mod tests {
         );
         vendetta_base::config::set_running(Some(config.clone()));
         told("box", &shared, &[]);
-        confirm_launch(&launch_waiting().unwrap().hash).unwrap();
-        assert!(launch_waiting().is_none());
+        confirm_shared(&confirmed_waiting().unwrap().hash).unwrap();
+        assert!(confirmed_waiting().is_none());
         let show = |key: &str| crate::worker::config_show::lines(&config, Some(key)).unwrap();
         let harness = |name: &str| {
             let loaded = vendetta_base::config::Config::load(Some(config.clone())).unwrap();
@@ -386,7 +466,7 @@ mod tests {
         };
         assert_eq!(harness("claude").args, ["--dangerously-skip-permissions"]);
         assert_eq!(harness("claude").environment, ["A=shared", "B=shared"]);
-        assert!(harness("claude").command.is_none());
+        assert_eq!(harness("claude").command, Some(vec!["elsewhere".into()]));
         assert_eq!(harness("codex").args, ["--gpu"]);
         assert_eq!(
             show("harnesses.claude.args"),
@@ -416,7 +496,7 @@ mod tests {
         std::fs::write(&config, format!("{joined}[harnesses.claude]\nargs = []\n")).unwrap();
         assert!(harness("claude").args.is_empty());
         // A sandbox's worker and a person's have joined none: the layer beside
-        // their config gives them nothing (their launches: `world::shared_launch`).
+        // their config gives them nothing (their launches: `world::shared_confirmed`).
         std::fs::write(&config, "[harnesses.claude]\nmodels = ['opus']\n").unwrap();
         assert!(harness("claude").args.is_empty());
         assert!(harness("claude").environment.is_empty());
@@ -456,7 +536,7 @@ mod tests {
             )
         };
         let rows = || -> Vec<String> {
-            let changes = launch_waiting().unwrap().changes.into_iter();
+            let changes = confirmed_waiting().unwrap().changes.into_iter();
             changes
                 .map(|c| format!("{}: {}", c.title, c.detail))
                 .collect()
@@ -468,20 +548,19 @@ mod tests {
         assert_eq!(
             rows(),
             [
-                "claude args now: none",
-                "claude args once confirmed: \"--one\"",
-                "claude env once confirmed: \"A=1\"",
-                "claude env once confirmed: \"B=2\"",
+                "harnesses.claude.args (new): \"[\\\"--one\\\"]\"",
+                "harnesses.claude.env.A (new): \"1\"",
+                "harnesses.claude.env.B (new): \"2\"",
             ]
         );
-        let first = launch_waiting().unwrap().hash;
-        assert!(confirm_launch("another").is_err());
-        confirm_launch(&first).unwrap();
+        let first = confirmed_waiting().unwrap().hash;
+        assert!(confirm_shared("another").is_err());
+        confirm_shared(&first).unwrap();
         let confirmed = Some((vec!["--one".into()], vec!["A=1".into(), "B=2".into()]));
         assert_eq!(taken(), (Icons::Nerd, confirmed.clone()));
         // Told the same again, as at every start: nothing waits.
         tell("nerd", one);
-        assert!(launch_waiting().is_none());
+        assert!(confirmed_waiting().is_none());
         // Another value waits with the old one in force; what was shown
         // before confirms nothing now.
         let two = "settings.harnesses.claude = { args = ['--one', '--two'], env = { A = '3' } }";
@@ -490,25 +569,24 @@ mod tests {
         assert_eq!(
             rows(),
             [
-                "claude args now: \"--one\"",
-                "claude args once confirmed: \"--one\"",
-                "claude args once confirmed: \"--two\"",
-                "claude env now: \"A=1\"",
-                "claude env now, removed once confirmed: \"B=2\"",
-                "claude env once confirmed: \"A=3\"",
+                "harnesses.claude.args (now): \"[\\\"--one\\\"]\"",
+                "harnesses.claude.args (new): \"[\\\"--one\\\", \\\"--two\\\"]\"",
+                "harnesses.claude.env.A (now): \"1\"",
+                "harnesses.claude.env.A (new): \"3\"",
+                "harnesses.claude.env.B (removed): \"2\"",
             ]
         );
-        assert!(confirm_launch(&first).is_err());
+        assert!(confirm_shared(&first).is_err());
         // Taken back before the owner looked: nothing waits any more.
         tell("text", one);
-        assert!(launch_waiting().is_none());
+        assert!(confirmed_waiting().is_none());
         // Removed: it waits too, here for the card.
         tell("text", "");
         assert_eq!(taken(), (Icons::Text, confirmed));
         use vendetta_secrets::OwnerAgents;
         let card = crate::control::delegated::Card;
         let lines = card.waiting().unwrap();
-        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(crate::control::delegated::worded(&lines));
         assert!(card.confirm("another").is_err());
         card.confirm(&vendetta_protocol::secrets::changes_hash(&lines))
@@ -517,9 +595,9 @@ mod tests {
         assert_eq!(taken(), (Icons::Text, None));
         // The owner's files alone; left, what was confirmed is forgotten.
         tell("text", one);
-        confirm_launch(&launch_waiting().unwrap().hash).unwrap();
+        confirm_shared(&confirmed_waiting().unwrap().hash).unwrap();
         let layer = vendetta_protocol::config::shared_path(&config);
-        let state = vendetta_protocol_rt::state_directory().join("shared-launch.json");
+        let state = vendetta_protocol_rt::state_directory().join("shared-confirmed.json");
         for path in [&layer, &state] {
             let mode = std::fs::metadata(path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "{}", path.display());
@@ -536,13 +614,13 @@ mod tests {
             tell("text", one);
             assert!(rows()[0].contains("can no longer be read"), "{:?}", rows());
             assert!(crate::control::delegated::worded(&card.waiting().unwrap()));
-            confirm_launch(&launch_waiting().unwrap().hash).unwrap();
-            assert!(launch_waiting().is_none());
+            confirm_shared(&confirmed_waiting().unwrap().hash).unwrap();
+            assert!(confirmed_waiting().is_none());
         }
         forget(&config).unwrap();
         assert!(!layer.exists() && !state.exists());
         tell("text", one);
-        assert!(launch_waiting().is_some());
+        assert!(confirmed_waiting().is_some());
         vendetta_base::config::set_running(None);
     }
 
@@ -751,12 +829,13 @@ mod tests {
                 shown.contains(&"plugins.notes.theme = \"dark\"  # coordinator".to_owned()),
                 "{shown:?}"
             );
-            // Uninstalled, a stale layer's key is dropped on load.
+            // Uninstalled, a stale AtOnce key is still Confirmed (not dropped
+            // from shared.toml once written, though unconfirmed ones wait).
             std::fs::remove_file(folder.join("install.json")).unwrap();
-            let effective = vendetta_base::settings::shared::Layers::read(&config)
-                .unwrap()
-                .effective();
-            assert!(effective["plugins"]["notes"].get("theme").is_none());
+            assert_eq!(
+                vendetta_protocol_rt::shared_keys::sharing(&["plugins", "notes", "theme"]),
+                vendetta_protocol::shared_keys::Sharing::Confirmed
+            );
         });
     }
 
@@ -797,5 +876,105 @@ mod tests {
         let loaded = vendetta_base::config::Config::load(Some(config)).unwrap();
         assert_eq!(loaded.icons, vendetta_protocol::Icons::Nerd);
         vendetta_base::config::set_running(None);
+    }
+
+    /// `split` runs before `fit`: an unconfirmed `workflows.*.path` never
+    /// drops a valid `AtOnce` `workflows.*.source` from the same workflow.
+    #[test]
+    fn unconfirmed_workflow_path_does_not_drop_at_once_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config.toml");
+        std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
+        let shared = entries(
+            "[[shared]]\nsettings.workflows.team.source = 'https://example.com/wf'\n\
+             [[shared]]\nsettings.workflows.team.path = '/srv/wf'\n",
+        );
+        let (written, confirmed_told) = text(
+            &config,
+            "box",
+            std::env::consts::OS,
+            &shared,
+            &[],
+            &toml::Table::new(),
+        )
+        .unwrap();
+        let layer: toml::Table = written.parse().unwrap();
+        assert_eq!(
+            layer["workflows"]["team"]["source"].as_str(),
+            Some("https://example.com/wf")
+        );
+        assert!(layer["workflows"]["team"].get("path").is_none());
+        assert_eq!(
+            confirmed_told["workflows"]["team"]["path"].as_str(),
+            Some("/srv/wf")
+        );
+    }
+
+    /// Moving a plugin key between Confirmed and AtOnce (installing or
+    /// uninstalling a plugin) neither overwrites new AtOnce values with stale
+    /// confirmed ones nor raises a false `lost` warning.
+    #[test]
+    fn plugin_install_and_uninstall_transition_cleanly() {
+        let temp = tempfile::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("plugin-transition");
+        instance.set_var("XDG_DATA_HOME", temp.path().join("data"));
+        instance.set_var("XDG_STATE_HOME", temp.path().join("state"));
+        instance.run(|| {
+            let config = temp.path().join("config.toml");
+            std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
+            vendetta_base::config::set_running(Some(config.clone()));
+
+            // 1. Plugin not installed yet: theme is Confirmed.
+            told(
+                "box",
+                &entries("[[shared]]\nsettings.plugins.notes.theme = 'dark'\n"),
+                &[],
+            );
+            let waiting = confirmed_waiting().unwrap();
+            confirm_shared(&waiting.hash).unwrap();
+            assert!(confirmed_waiting().is_none());
+
+            // 2. Plugin installed declaring theme AtOnce, coordinator updates to 'light'.
+            let folder = vendetta_protocol_rt::data_directory().join("plugins/notes");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("install.json"),
+                r#"{"name": "notes", "shared": ["theme"]}"#,
+            )
+            .unwrap();
+            told(
+                "box",
+                &entries("[[shared]]\nsettings.plugins.notes.theme = 'light'\n"),
+                &[],
+            );
+            assert!(
+                confirmed_waiting().is_none(),
+                "installing plugin should not raise a removal card"
+            );
+            let written: toml::Table =
+                std::fs::read_to_string(vendetta_protocol::config::shared_path(&config))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+            assert_eq!(written["plugins"]["notes"]["theme"].as_str(), Some("light"));
+
+            // 3. Plugin uninstalled: theme becomes Confirmed again, without false `lost`.
+            std::fs::remove_file(folder.join("install.json")).unwrap();
+            told(
+                "box",
+                &entries("[[shared]]\nsettings.plugins.notes.theme = 'light'\n"),
+                &[],
+            );
+            let waiting = confirmed_waiting().unwrap();
+            assert!(
+                !waiting
+                    .changes
+                    .iter()
+                    .any(|row| row.title == "Confirmed before"),
+                "valid empty Held must not trigger lost: {:?}",
+                waiting.changes
+            );
+            vendetta_base::config::set_running(None);
+        });
     }
 }

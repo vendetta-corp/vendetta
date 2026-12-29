@@ -192,7 +192,7 @@ mod tests {
         assert_eq!(plugin_harness.unwrap().placement.len(), 1);
         assert!(Config::parse("[[placement]]\nreason = 'shape'\n").is_err());
         for bad in [
-            "[[shared]]\nsettings.launch.window = ['x']\n",
+            "[[shared]]\nsettings.worker.tags = ['x']\n",
             "[[shared]]\nsettings.coordinator.url = 'https://x'\n",
             "[[shared]]\nsettings.plugins.ntfy.token = 'plain'\n",
             "[[shared]]\non = { kind = 'host' }\nsettings.icons = 'nerd'\n",

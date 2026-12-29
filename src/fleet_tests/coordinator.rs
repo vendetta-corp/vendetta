@@ -45,7 +45,7 @@ fn linked(worker: &Worker) -> Option<Value> {
 pub(super) fn leave(worker: &Worker) {
     worker
         .0
-        .run(|| crate::worker::coordinator::leave(Some(worker.0.config().to_owned())))
+        .run(|| crate::worker::coordinator::leave(Some(worker.0.config().to_owned()), false))
         .unwrap();
 }
 

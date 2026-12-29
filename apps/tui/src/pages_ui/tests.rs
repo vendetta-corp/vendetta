@@ -1671,7 +1671,7 @@ fn what_waits_in_the_workers_settings_is_listed_read_whole_and_confirmed() {
     let shown = draw(&screen, 140, 40);
     for words in [
         "mac and box",
-        "Ask you to confirm what agents may do",
+        "Ask you to confirm settings from the coordinator",
         "waits until you decide",
         "1 Read and confirm…",
         "2 Deny",
@@ -1681,7 +1681,7 @@ fn what_waits_in_the_workers_settings_is_listed_read_whole_and_confirmed() {
     press(&mut screen, KeyCode::Char('1'));
     let shown = draw(&screen, 140, 40);
     assert!(
-        shown.contains("Confirm what agents may do?")
+        shown.contains("Confirm settings from the coordinator?")
             && shown.contains("mac and box")
             && shown.contains("--one"),
         "{shown}"

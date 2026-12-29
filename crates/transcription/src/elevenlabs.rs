@@ -16,11 +16,14 @@ pub struct Settings {
     pub token: TokenSource,
     /// The ElevenLabs speech-to-text model.
     #[serde(default = "default_model")]
+    #[schemars(extend("x-shared" = true))]
     pub model: String,
     /// The language spoken, as an ISO 639 code such as `en`; detected when unset.
+    #[schemars(extend("x-shared" = true))]
     pub language: Option<String>,
     /// How long each part of a recording may take, in seconds, 1 to 300.
     #[serde(default = "crate::default_timeout")]
+    #[schemars(extend("x-shared" = true))]
     pub timeout_seconds: u64,
 }
 

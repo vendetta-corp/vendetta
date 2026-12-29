@@ -64,11 +64,14 @@ pub(crate) struct RewriteSettings {
     /// The harness that rewrites, by id, such as `claude`; the default harness
     /// when neither it nor `command` is set.
     #[serde(default)]
+    #[schemars(extend("x-shared" = true))]
     pub provider: Option<String>,
     /// The model the harness rewrites with; its own default when unset.
+    #[schemars(extend("x-shared" = true))]
     pub model: Option<String>,
     /// Reasoning effort for the harness: `minimal`, `low`, `medium`, or `high`.
     #[serde(default = "default_effort")]
+    #[schemars(extend("x-shared" = true))]
     pub effort: String,
     /// A command that rewrites instead of a harness: it reads the instructions and
     /// the reply on its input and prints the rewritten text.
@@ -76,6 +79,7 @@ pub(crate) struct RewriteSettings {
     pub command: Vec<String>,
     /// The longest one rewrite may take, in seconds: 5 to 120.
     #[serde(default = "default_rewrite_timeout")]
+    #[schemars(extend("x-shared" = true))]
     pub timeout_seconds: u64,
 }
 

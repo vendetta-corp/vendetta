@@ -4761,12 +4761,15 @@ fn a_workers_own_card_waits_in_the_root_chat_and_a_press_decides_for_whom_it_nam
     assert!(first[0]["secret"].get("expires_ms").is_none());
     assert_eq!(
         first[0]["text"],
-        "mac asks you to confirm what agents may do\nfixture args once confirmed: \"--one\"\n\
+        "mac asks you to confirm settings from the coordinator\nharnesses.fixture.args (new): \"[\\\"--one\\\"]\"\n\
          It waits until you decide."
     );
     let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
     assert_eq!(pushes.len(), 1);
-    assert_eq!(pushes[0].body, "mac asks you to confirm what agents may do");
+    assert_eq!(
+        pushes[0].body,
+        "mac asks you to confirm settings from the coordinator"
+    );
 
     // Another worker waits for the very same: the card says so in place, its buttons anew.
     harness.lock().secret_requests = vec![raised(&["box"])];
@@ -4976,8 +4979,8 @@ fn own_card(others: &[(&str, &str)]) -> Value {
     json!({"id": "r-own", "access": "confirm", "at_ms": 0,
         "expires_ms": vendetta_protocol::secrets::UNTIL_DECIDED_MS, "scopes": ["once"],
         "requester": {"kind": "worker", "name": "mac", "also": also},
-        "confirm": {"subject": "owner_agents", "title": "what agents may do", "hash": "h",
-            "changes": [{"title": "fixture args once confirmed", "detail": "\"--one\""}]}})
+        "confirm": {"subject": "owner_agents", "title": "settings from the coordinator", "hash": "h",
+            "changes": [{"title": "harnesses.fixture.args (new)", "detail": "\"[\\\"--one\\\"]\""}]}})
 }
 
 /// The events the devices were told after `cursor`.

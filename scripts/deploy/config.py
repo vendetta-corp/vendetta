@@ -61,11 +61,40 @@ def wait_setting(deploy: dict, key: str, default: int) -> int:
     return value
 
 
+def _merge_tables(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for key, value in over.items():
+        if isinstance(out.get(key), dict) and isinstance(value, dict):
+            out[key] = _merge_tables(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def load_layered_toml(config_path: Path) -> dict:
+    with config_path.open("rb") as f:
+        own = tomllib.load(f)
+    if "coordinator" not in own:
+        return own
+    shared_path = config_path.with_name("shared.toml")
+    if not shared_path.is_file():
+        return own
+    try:
+        with shared_path.open("rb") as f:
+            shared = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        print(
+            f"Warning: ignoring unreadable {shared_path}: {error}",
+            file=sys.stderr,
+        )
+        return own
+    return _merge_tables(shared, own)
+
+
 def load_deploy_config(config_path: Path) -> dict:
     if not config_path.is_file():
         raise SystemExit(f"deploy config not found: {config_path}")
-    with config_path.open("rb") as f:
-        raw = tomllib.load(f)
+    raw = load_layered_toml(config_path)
     deploy = raw.get("deploy")
     if not isinstance(deploy, dict):
         raise SystemExit(f"missing [deploy] table in {config_path}")
