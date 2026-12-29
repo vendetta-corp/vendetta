@@ -3831,4 +3831,20 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case workerUnreachable = "worker_unreachable"
 	/// What only the coordinator does, while this worker's link is down.
 	case coordinatorUnreachable = "coordinator_unreachable"
+	/// The chat's agent is still running on its computer.
+	case chatRuns = "chat_runs"
+	/// The coordinator's copy of the chat lacks files or messages.
+	case copyLacks = "copy_lacks"
+	/// Whether the coordinator's copy of the chat is whole can't be told.
+	case copyUnclear = "copy_unclear"
+	/// Which project a moving chat belongs to can't be told.
+	case projectUnknown = "project_unknown"
+	/// The project has no checkout there and cannot be cloned.
+	case projectNoCheckout = "project_no_checkout"
+	/// The chat already lives on, or is moving to, another computer.
+	case chatMoved = "chat_moved"
+	/// The chat's project file declares where it runs.
+	case declared
+	/// This chat or harness does not support the action.
+	case actionUnsupported = "unsupported"
 }

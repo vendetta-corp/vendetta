@@ -260,6 +260,30 @@ pub enum Refusal {
     /// What only the coordinator does, while this worker's link is down.
     #[serde(rename = "coordinator_unreachable")]
     CoordinatorUnreachable,
+    /// The chat's agent is still running on its computer.
+    #[serde(rename = "chat_runs")]
+    ChatRuns,
+    /// The coordinator's copy of the chat lacks files or messages.
+    #[serde(rename = "copy_lacks")]
+    CopyLacks,
+    /// Whether the coordinator's copy of the chat is whole can't be told.
+    #[serde(rename = "copy_unclear")]
+    CopyUnclear,
+    /// Which project a moving chat belongs to can't be told.
+    #[serde(rename = "project_unknown")]
+    ProjectUnknown,
+    /// The project has no checkout there and cannot be cloned.
+    #[serde(rename = "project_no_checkout")]
+    ProjectNoCheckout,
+    /// The chat already lives on, or is moving to, another computer.
+    #[serde(rename = "chat_moved")]
+    ChatMoved,
+    /// The chat's project file declares where it runs.
+    #[serde(rename = "declared")]
+    Declared,
+    /// This chat or harness does not support the action.
+    #[serde(rename = "unsupported")]
+    ActionUnsupported,
 }
 
 impl Refusal {
@@ -292,6 +316,14 @@ impl Refusal {
             "host_needs_coordinator" => Self::HostNeedsCoordinator,
             "worker_unreachable" => Self::WorkerUnreachable,
             "coordinator_unreachable" => Self::CoordinatorUnreachable,
+            "chat_runs" => Self::ChatRuns,
+            "copy_lacks" => Self::CopyLacks,
+            "copy_unclear" => Self::CopyUnclear,
+            "project_unknown" => Self::ProjectUnknown,
+            "project_no_checkout" => Self::ProjectNoCheckout,
+            "chat_moved" => Self::ChatMoved,
+            "declared" => Self::Declared,
+            "unsupported" => Self::ActionUnsupported,
             _ => return None,
         };
         let sentence = sentence.trim();
@@ -336,6 +368,16 @@ impl Refusal {
             Self::CoordinatorUnreachable => {
                 "The coordinator can't be reached right now. Try again once it's back."
             }
+            Self::ChatRuns => "Its agent is still running. Stop it first.",
+            Self::CopyLacks => "The coordinator's copy of this chat is incomplete.",
+            Self::CopyUnclear => {
+                "Whether the coordinator's copy of this chat is whole can't be told."
+            }
+            Self::ProjectUnknown => "Which project this chat is of can't be told.",
+            Self::ProjectNoCheckout => "This project has no checkout there and cannot be cloned.",
+            Self::ChatMoved => "This chat has moved to another computer.",
+            Self::Declared => "Its project's vendetta.toml says where it runs.",
+            Self::ActionUnsupported => "This chat can't do that.",
         }
     }
 }

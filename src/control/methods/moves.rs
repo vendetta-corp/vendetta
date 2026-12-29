@@ -9,7 +9,7 @@ use vendetta_protocol::{
     conversation_identity,
     rpc::homes::{
         AgentMoved, ChatFile, ChatHome, ChatStands, ChatStood, HomeAsked, HomeMove, HomeStands,
-        MoveAgent, TakeWaiting, WaitingTaken,
+        HomeState, MoveAgent, TakeWaiting, WaitingTaken,
     },
     worker_identity,
 };
@@ -38,6 +38,19 @@ pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -
         Ok(serde_json::from_value(answer)?)
     };
     if let Some(to) = asked.to {
+        let stood = how()?;
+        let moving = stood
+            .home
+            .as_ref()
+            .is_some_and(|home| home.state == HomeState::Moving);
+        if asked.only_moving && !moving {
+            return Ok(serde_json::to_value(AgentMoved {
+                agent: asked.agent,
+                computer: stood.name,
+                state: stood.home.map(|home| home.state),
+                trouble: stood.trouble,
+            })?);
+        }
         ensure!(
             crate::worker::moves::moves(provider),
             "unsupported: a {provider} chat can't go on on another computer yet"
@@ -48,7 +61,7 @@ pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -
             .into_iter()
             .find(|worker| worker.name == to)
             .with_context(|| format!("worker_unreachable: no computer is named {to}"))?;
-        let home = how()?.home;
+        let home = stood.home;
         // Asked again, as after an answer that was lost, it is that move.
         if home.as_ref().is_none_or(|home| home.home != to.id) {
             let asked = HomeMove {

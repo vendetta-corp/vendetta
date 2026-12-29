@@ -856,7 +856,7 @@ pub(super) fn handle_action(
     let request = short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
     let action = frame.action.clone().unwrap_or_default();
     let args = &frame.args;
-    if !super::commands::changes(kind, &action) {
+    if !super::commands::changes(kind, &action, args) {
         return command_request(
             shared,
             device,

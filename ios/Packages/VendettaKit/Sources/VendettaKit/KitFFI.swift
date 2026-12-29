@@ -11812,12 +11812,13 @@ public struct KitMenuChat {
     public var update: Bool
     public var deleteWaits: Bool
     public var deleteSent: Bool
-    public var headless: Bool
     public var sandbox: Bool
+    public var inTurn: Bool
+    public var headless: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(master: Bool, manager: Bool, teamUpdates: Bool, managers: [String], muted: Bool, kept: Bool, ephemeral: Bool, snoozed: Bool, settled: Bool, declared: Bool, startable: Bool, starting: Bool, retry: Bool, running: Bool, exited: Bool, over: Bool, shared: Bool?, stopping: Bool, update: Bool, deleteWaits: Bool, deleteSent: Bool, headless: Bool, sandbox: Bool) {
+    public init(master: Bool, manager: Bool, teamUpdates: Bool, managers: [String], muted: Bool, kept: Bool, ephemeral: Bool, snoozed: Bool, settled: Bool, declared: Bool, startable: Bool, starting: Bool, retry: Bool, running: Bool, exited: Bool, over: Bool, shared: Bool?, stopping: Bool, update: Bool, deleteWaits: Bool, deleteSent: Bool, sandbox: Bool, inTurn: Bool, headless: Bool) {
         self.master = master
         self.manager = manager
         self.teamUpdates = teamUpdates
@@ -11839,8 +11840,9 @@ public struct KitMenuChat {
         self.update = update
         self.deleteWaits = deleteWaits
         self.deleteSent = deleteSent
-        self.headless = headless
         self.sandbox = sandbox
+        self.inTurn = inTurn
+        self.headless = headless
     }
 }
 
@@ -11914,10 +11916,13 @@ extension KitMenuChat: Equatable, Hashable {
         if lhs.deleteSent != rhs.deleteSent {
             return false
         }
-        if lhs.headless != rhs.headless {
+        if lhs.sandbox != rhs.sandbox {
             return false
         }
-        if lhs.sandbox != rhs.sandbox {
+        if lhs.inTurn != rhs.inTurn {
+            return false
+        }
+        if lhs.headless != rhs.headless {
             return false
         }
         return true
@@ -11945,8 +11950,9 @@ extension KitMenuChat: Equatable, Hashable {
         hasher.combine(update)
         hasher.combine(deleteWaits)
         hasher.combine(deleteSent)
-        hasher.combine(headless)
         hasher.combine(sandbox)
+        hasher.combine(inTurn)
+        hasher.combine(headless)
     }
 }
 
@@ -11980,8 +11986,9 @@ public struct FfiConverterTypeKitMenuChat: FfiConverterRustBuffer {
                 update: FfiConverterBool.read(from: &buf), 
                 deleteWaits: FfiConverterBool.read(from: &buf), 
                 deleteSent: FfiConverterBool.read(from: &buf), 
-                headless: FfiConverterBool.read(from: &buf), 
-                sandbox: FfiConverterBool.read(from: &buf)
+                sandbox: FfiConverterBool.read(from: &buf), 
+                inTurn: FfiConverterBool.read(from: &buf), 
+                headless: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -12007,8 +12014,9 @@ public struct FfiConverterTypeKitMenuChat: FfiConverterRustBuffer {
         FfiConverterBool.write(value.update, into: &buf)
         FfiConverterBool.write(value.deleteWaits, into: &buf)
         FfiConverterBool.write(value.deleteSent, into: &buf)
-        FfiConverterBool.write(value.headless, into: &buf)
         FfiConverterBool.write(value.sandbox, into: &buf)
+        FfiConverterBool.write(value.inTurn, into: &buf)
+        FfiConverterBool.write(value.headless, into: &buf)
     }
 }
 
@@ -12043,12 +12051,13 @@ public struct KitMenuContext {
     public var under: String?
     public var pending: [String]
     public var root: Bool
+    public var canMove: Bool
     public var harnessHeadless: Bool
     public var restartHeadless: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(window: Bool, interrupt: Bool, voice: Bool, voiceMode: Bool, unread: Bool, unreachable: Bool, hostAway: Bool, pinned: Bool, under: String?, pending: [String], root: Bool, harnessHeadless: Bool, restartHeadless: Bool) {
+    public init(window: Bool, interrupt: Bool, voice: Bool, voiceMode: Bool, unread: Bool, unreachable: Bool, hostAway: Bool, pinned: Bool, under: String?, pending: [String], root: Bool, canMove: Bool, harnessHeadless: Bool, restartHeadless: Bool) {
         self.window = window
         self.interrupt = interrupt
         self.voice = voice
@@ -12060,6 +12069,7 @@ public struct KitMenuContext {
         self.under = under
         self.pending = pending
         self.root = root
+        self.canMove = canMove
         self.harnessHeadless = harnessHeadless
         self.restartHeadless = restartHeadless
     }
@@ -12105,6 +12115,9 @@ extension KitMenuContext: Equatable, Hashable {
         if lhs.root != rhs.root {
             return false
         }
+        if lhs.canMove != rhs.canMove {
+            return false
+        }
         if lhs.harnessHeadless != rhs.harnessHeadless {
             return false
         }
@@ -12126,6 +12139,7 @@ extension KitMenuContext: Equatable, Hashable {
         hasher.combine(under)
         hasher.combine(pending)
         hasher.combine(root)
+        hasher.combine(canMove)
         hasher.combine(harnessHeadless)
         hasher.combine(restartHeadless)
     }
@@ -12151,6 +12165,7 @@ public struct FfiConverterTypeKitMenuContext: FfiConverterRustBuffer {
                 under: FfiConverterOptionString.read(from: &buf), 
                 pending: FfiConverterSequenceString.read(from: &buf), 
                 root: FfiConverterBool.read(from: &buf), 
+                canMove: FfiConverterBool.read(from: &buf), 
                 harnessHeadless: FfiConverterBool.read(from: &buf), 
                 restartHeadless: FfiConverterBool.read(from: &buf)
         )
@@ -12168,6 +12183,7 @@ public struct FfiConverterTypeKitMenuContext: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.under, into: &buf)
         FfiConverterSequenceString.write(value.pending, into: &buf)
         FfiConverterBool.write(value.root, into: &buf)
+        FfiConverterBool.write(value.canMove, into: &buf)
         FfiConverterBool.write(value.harnessHeadless, into: &buf)
         FfiConverterBool.write(value.restartHeadless, into: &buf)
     }
@@ -12770,6 +12786,263 @@ public func FfiConverterTypeKitMessage_lift(_ buf: RustBuffer) throws -> KitMess
 #endif
 public func FfiConverterTypeKitMessage_lower(_ value: KitMessage) -> RustBuffer {
     return FfiConverterTypeKitMessage.lower(value)
+}
+
+
+/**
+ * The banner shown while a chat moves (`chat_move::Banner`).
+ */
+public struct KitMoveBanner {
+    public var title: String
+    public var trouble: String?
+    public var cancel: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, trouble: String?, cancel: String) {
+        self.title = title
+        self.trouble = trouble
+        self.cancel = cancel
+    }
+}
+
+#if compiler(>=6)
+extension KitMoveBanner: Sendable {}
+#endif
+
+
+extension KitMoveBanner: Equatable, Hashable {
+    public static func ==(lhs: KitMoveBanner, rhs: KitMoveBanner) -> Bool {
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.trouble != rhs.trouble {
+            return false
+        }
+        if lhs.cancel != rhs.cancel {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(trouble)
+        hasher.combine(cancel)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitMoveBanner: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitMoveBanner {
+        return
+            try KitMoveBanner(
+                title: FfiConverterString.read(from: &buf), 
+                trouble: FfiConverterOptionString.read(from: &buf), 
+                cancel: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitMoveBanner, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.trouble, into: &buf)
+        FfiConverterString.write(value.cancel, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitMoveBanner_lift(_ buf: RustBuffer) throws -> KitMoveBanner {
+    return try FfiConverterTypeKitMoveBanner.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitMoveBanner_lower(_ value: KitMoveBanner) -> RustBuffer {
+    return FfiConverterTypeKitMoveBanner.lower(value)
+}
+
+
+/**
+ * How to handle a refusal from `agents move` (`chat_move::Decision`).
+ */
+public struct KitMoveDecision {
+    /**
+     * `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
+     */
+    public var kind: String
+    public var knowing: String?
+    public var message: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
+         */kind: String, knowing: String?, message: String) {
+        self.kind = kind
+        self.knowing = knowing
+        self.message = message
+    }
+}
+
+#if compiler(>=6)
+extension KitMoveDecision: Sendable {}
+#endif
+
+
+extension KitMoveDecision: Equatable, Hashable {
+    public static func ==(lhs: KitMoveDecision, rhs: KitMoveDecision) -> Bool {
+        if lhs.kind != rhs.kind {
+            return false
+        }
+        if lhs.knowing != rhs.knowing {
+            return false
+        }
+        if lhs.message != rhs.message {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(kind)
+        hasher.combine(knowing)
+        hasher.combine(message)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitMoveDecision: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitMoveDecision {
+        return
+            try KitMoveDecision(
+                kind: FfiConverterString.read(from: &buf), 
+                knowing: FfiConverterOptionString.read(from: &buf), 
+                message: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitMoveDecision, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.kind, into: &buf)
+        FfiConverterOptionString.write(value.knowing, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitMoveDecision_lift(_ buf: RustBuffer) throws -> KitMoveDecision {
+    return try FfiConverterTypeKitMoveDecision.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitMoveDecision_lower(_ value: KitMoveDecision) -> RustBuffer {
+    return FfiConverterTypeKitMoveDecision.lower(value)
+}
+
+
+/**
+ * One linked computer a chat can move to (`chat_move::Target`).
+ */
+public struct KitMoveTarget {
+    public var id: String
+    public var name: String
+    public var os: String
+    public var icon: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, os: String, icon: String?) {
+        self.id = id
+        self.name = name
+        self.os = os
+        self.icon = icon
+    }
+}
+
+#if compiler(>=6)
+extension KitMoveTarget: Sendable {}
+#endif
+
+
+extension KitMoveTarget: Equatable, Hashable {
+    public static func ==(lhs: KitMoveTarget, rhs: KitMoveTarget) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.os != rhs.os {
+            return false
+        }
+        if lhs.icon != rhs.icon {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(name)
+        hasher.combine(os)
+        hasher.combine(icon)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitMoveTarget: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitMoveTarget {
+        return
+            try KitMoveTarget(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                os: FfiConverterString.read(from: &buf), 
+                icon: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitMoveTarget, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.os, into: &buf)
+        FfiConverterOptionString.write(value.icon, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitMoveTarget_lift(_ buf: RustBuffer) throws -> KitMoveTarget {
+    return try FfiConverterTypeKitMoveTarget.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitMoveTarget_lower(_ value: KitMoveTarget) -> RustBuffer {
+    return FfiConverterTypeKitMoveTarget.lower(value)
 }
 
 
@@ -29205,6 +29478,31 @@ fileprivate struct FfiConverterSequenceTypeKitMessage: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeKitMoveTarget: FfiConverterRustBuffer {
+    typealias SwiftType = [KitMoveTarget]
+
+    public static func write(_ value: [KitMoveTarget], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitMoveTarget.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitMoveTarget] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitMoveTarget]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitMoveTarget.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeKitPendingWords: FfiConverterRustBuffer {
     typealias SwiftType = [KitPendingWords]
 
@@ -30867,6 +31165,77 @@ public func chatMenu(kind: KitMenuKind, chat: KitMenuChat, context: KitMenuConte
         FfiConverterTypeKitMenuChat_lower(chat),
         FfiConverterTypeKitMenuContext_lower(context),
         FfiConverterDictionaryStringString.lower(names),$0
+    )
+})
+}
+/**
+ * The banner shown while a chat moves (`chat_move::banner`).
+ */
+public func chatMoveBanner(to: String, from: String?, trouble: String?) -> KitMoveBanner  {
+    return try!  FfiConverterTypeKitMoveBanner_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_chat_move_banner(
+        FfiConverterString.lower(to),
+        FfiConverterOptionString.lower(from),
+        FfiConverterOptionString.lower(trouble),$0
+    )
+})
+}
+/**
+ * The name of the computer the chat is on (`chat_move::current_computer`).
+ */
+public func chatMoveCurrentComputer(workersJson: String, topicWorkerId: String?, topicWorkerName: String?, selfWorker: String?) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_chat_move_current_computer(
+        FfiConverterString.lower(workersJson),
+        FfiConverterOptionString.lower(topicWorkerId),
+        FfiConverterOptionString.lower(topicWorkerName),
+        FfiConverterOptionString.lower(selfWorker),$0
+    )
+})
+}
+/**
+ * Decides how to handle a refusal from `agents move` (`chat_move::decide`).
+ */
+public func chatMoveDecide(reason: String?, message: String, stoppedJustNow: Bool, elapsedMs: UInt32) -> KitMoveDecision  {
+    return try!  FfiConverterTypeKitMoveDecision_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_chat_move_decide(
+        FfiConverterOptionString.lower(reason),
+        FfiConverterString.lower(message),
+        FfiConverterBool.lower(stoppedJustNow),
+        FfiConverterUInt32.lower(elapsedMs),$0
+    )
+})
+}
+/**
+ * Whether `provider` declares `transcript_cwd` (`chat_move::harness_moves`).
+ */
+public func chatMoveHarnessMoves(provider: String?, harnessesJson: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_chat_move_harness_moves(
+        FfiConverterOptionString.lower(provider),
+        FfiConverterString.lower(harnessesJson),$0
+    )
+})
+}
+/**
+ * One sentence shown before stopping an idle agent to move its chat (`chat_move::stop_sentence`).
+ */
+public func chatMoveStopSentence(to: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_chat_move_stop_sentence(
+        FfiConverterString.lower(to),$0
+    )
+})
+}
+/**
+ * Linked owner computers without the one the chat is on (`chat_move::targets`).
+ */
+public func chatMoveTargets(workersJson: String, topicWorkerId: String?, selfWorker: String?) -> [KitMoveTarget]  {
+    return try!  FfiConverterSequenceTypeKitMoveTarget.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_chat_move_targets(
+        FfiConverterString.lower(workersJson),
+        FfiConverterOptionString.lower(topicWorkerId),
+        FfiConverterOptionString.lower(selfWorker),$0
     )
 })
 }
@@ -33720,6 +34089,24 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_menu() != 10399) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_chat_move_banner() != 41935) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_chat_move_current_computer() != 56851) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_chat_move_decide() != 6477) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_chat_move_harness_moves() != 47160) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_chat_move_stop_sentence() != 3927) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_chat_move_targets() != 10458) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_notes() != 22785) {

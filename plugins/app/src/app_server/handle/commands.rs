@@ -15,22 +15,24 @@ pub(super) struct ActionCall<'a> {
 /// Whether a `schedule`, `task`, or `agents` request changes something, so
 /// the same one again after a dropped link must answer its first result
 /// rather than run twice. Reads run again.
-pub(super) fn changes(kind: &str, action: &str) -> bool {
+pub(super) fn changes(kind: &str, action: &str, args: &Value) -> bool {
     match kind {
         "schedule" => !matches!(action, "list" | "history" | "preview"),
-        "agents" => !matches!(
-            action,
-            "projects"
-                | "options"
-                | "history"
-                | "conversation"
-                | "project_colors"
-                | "project_files"
-                | "info"
-                | "commands"
-                | "team_choices"
-                | "team_updates"
-        ),
+        "agents" => {
+            !(matches!(
+                action,
+                "projects"
+                    | "options"
+                    | "history"
+                    | "conversation"
+                    | "project_colors"
+                    | "project_files"
+                    | "info"
+                    | "commands"
+                    | "team_choices"
+                    | "team_updates"
+            ) || (action == "move" && args["to"].as_str().is_none()))
+        }
         _ => true,
     }
 }
@@ -42,9 +44,11 @@ pub(super) fn lane(device: &str, kind: &str, action: &str, args: &Value) -> Opti
     match (kind, action) {
         // Each is an agent's of its own, and a stop waits for nothing.
         ("agents", "create" | "resume" | "stop" | "force_stop" | "interrupt") => None,
+        // Status poll (`move` without `to`) is a read and has no lane.
+        ("agents", "move") if args["to"].as_str().is_none() => None,
         // With what the owner last wrote in it.
         ("schedule", "run") => Some(Lane::behind(device)),
-        ("agents", "restart" | "delete" | "take_back_deletion" | "set_choice") => {
+        ("agents", "restart" | "delete" | "take_back_deletion" | "move" | "set_choice") => {
             let chat = args["topic"].as_str().or(args["conversation_key"].as_str());
             Some(Lane::of(format!("{device} {}", chat.unwrap_or_default())))
         }
@@ -268,6 +272,19 @@ pub(super) fn command_request(
         )?;
         return Ok(None);
     }
+    if kind == "agents" && action == "move" {
+        let arguments = move_args(shared, args)?;
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action,
+            move |worker| move_agent(worker, arguments),
+        )?;
+        return Ok(None);
+    }
     if kind == "agents" && action == "keep" {
         let arguments = keep_args(shared, args)?;
         spawn_request_as(
@@ -351,7 +368,7 @@ pub(super) fn command_request(
     // A read whose last answer the client holds names that answer's etag.
     let etag = args["etag"]
         .as_str()
-        .filter(|_| !changes(kind, &action))
+        .filter(|_| !changes(kind, &action, args))
         .map(str::to_owned);
     let mut arguments = arguments;
     if let Some(fields) = arguments.as_object_mut() {
@@ -630,4 +647,20 @@ pub(in super::super) fn spawn_call(
             })
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn move_without_to_is_a_read_with_no_lane() {
+        let poll = json!({"topic": "t1"});
+        assert!(!changes("agents", "move", &poll));
+        assert!(lane("dev", "agents", "move", &poll).is_none());
+
+        let start = json!({"topic": "t1", "to": "mini"});
+        assert!(changes("agents", "move", &start));
+        assert!(lane("dev", "agents", "move", &start).is_some());
+    }
 }

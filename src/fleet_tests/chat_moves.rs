@@ -890,3 +890,28 @@ fn a_third_computer_finds_a_chat_that_moved_by_its_earlier_key() {
     let gone = c.owner("delete_agent", json!({"agent": moved, "exited": true}));
     assert_eq!(gone["deleted"], true, "{gone}");
 }
+
+/// `only_moving: true` gives up a move under way, and starts nothing when the chat is already settled or never moved.
+#[test]
+fn only_moving_gives_up_a_move_without_starting_one_after_settling() {
+    let desk = desk();
+    // Never moved: begins nothing and answers how it stands.
+    let before = desk.a.owner(
+        "move_agent",
+        json!({"agent": key(), "to": "b", "only_moving": true}),
+    );
+    assert_eq!(before["computer"], "a", "{before}");
+    assert!(before.get("state").is_none(), "{before}");
+
+    // Move to b and let it settle.
+    desk.move_to("b");
+    desk.settled_at_b();
+
+    // Pressing "Stay on a" just as it settled must not start a new move back to a.
+    let after = desk.a.owner(
+        "move_agent",
+        json!({"agent": key(), "to": "a", "only_moving": true}),
+    );
+    assert_eq!(after["computer"], "b", "{after}");
+    assert_eq!(after["state"], "settled", "{after}");
+}

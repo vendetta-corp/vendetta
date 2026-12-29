@@ -283,6 +283,9 @@ pub struct MoveAgent {
     /// The id of its project, when it was refused `project_unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// Only give up a move under way; when not moving, begin nothing and answer how it stands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_moving: bool,
 }
 
 request!(MoveAgent = "move_agent" => AgentMoved);

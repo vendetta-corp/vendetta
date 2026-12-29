@@ -3453,6 +3453,45 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(gone)
     }
 
+    /// Move to another computer is in the bar menu of a chat that can move, with the kit's
+    /// stop confirmation, refusal decisions, and moving banner.
+    func testMoveMenuEligibilityAndBanner() async throws {
+        let workers = [
+            WireWorkerAddress(id: "w1", name: "desk", os: "linux", icon: nil, run: nil, url: nil, state: .linked, needs_update: false),
+            WireWorkerAddress(id: "w2", name: "mini", os: "macos", icon: nil, run: nil, url: nil, state: .linked, needs_update: false),
+            WireWorkerAddress(id: "w3", name: "away", os: "linux", icon: nil, run: nil, url: nil, state: .unreachable, needs_update: false),
+        ]
+        let harnesses = [
+            WireHarness(id: "claude", name: "Claude", logo: nil, capabilities: ["launch", "transcript_cwd"], efforts: [], launchable: true, running: true),
+            WireHarness(id: "plain", name: "Plain", logo: nil, capabilities: ["launch"], efforts: [], launchable: true, running: true),
+        ]
+        let targets = ChatMove.targets(workers: workers, topicWorkerId: "w1", selfWorker: nil)
+        XCTAssertEqual(targets.map(\.name), ["mini"])
+        XCTAssertTrue(ChatMove.harnessMoves(provider: "claude", harnesses: harnesses))
+        XCTAssertFalse(ChatMove.harnessMoves(provider: "plain", harnesses: harnesses))
+
+        // The rule itself is the kit's; here, that the menu passes on whether the chat can move.
+        let model = model()
+        model.start()
+        let listed = await wait { model.state.topics["t-checklist"] != nil }
+        XCTAssertTrue(listed)
+        let chat = try XCTUnwrap(model.state.topics["t-checklist"])
+        let offered = ChatAction.items(.bar, for: chat, canMove: true).joined().first { $0.action == .move }
+        XCTAssertNotNil(offered)
+        XCTAssertNil(ChatAction.items(.bar, for: chat, canMove: false).joined().first { $0.action == .move })
+
+        // Banner and refusal decisions.
+        XCTAssertEqual(ChatMove.stopSentence(to: "mini"), "The agent ends here and goes on at mini.")
+        let banner = ChatMove.banner(to: "mini", from: "desk", trouble: "mini is away")
+        XCTAssertEqual(banner.title, "Moving to mini…")
+        XCTAssertEqual(banner.trouble, "mini is away")
+        XCTAssertEqual(banner.cancel, "Stay on desk")
+        XCTAssertEqual(ChatMove.decide(reason: "chat_runs", message: "runs", stoppedJustNow: false, elapsedMs: 0).kind, "confirmStop")
+        XCTAssertEqual(ChatMove.decide(reason: "copy_lacks", message: "lacks 1 file", stoppedJustNow: true, elapsedMs: 5_000).kind, "retry")
+        XCTAssertEqual(ChatMove.decide(reason: "copy_lacks", message: "lacks 1 file", stoppedJustNow: true, elapsedMs: 20_000).kind, "confirmCopy")
+        XCTAssertEqual(ChatMove.decide(reason: "project_unknown", message: "name it", stoppedJustNow: false, elapsedMs: 0).kind, "pickProject")
+    }
+
     func testRestartClearsAnOlderBuildAndAsksBeforeForcingABusyAgent() async throws {
         defer {
             MockSocket.restarted = [:]

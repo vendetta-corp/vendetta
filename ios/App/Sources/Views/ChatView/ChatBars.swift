@@ -304,6 +304,41 @@ struct DeletionComposerNote: View {
     }
 }
 
+/// What a chat says while it moves to another computer, with its trouble below and "Stay on NAME".
+struct MovingComposerNote: View {
+    var banner: KitMoveBanner
+    var canCancel: Bool
+    var busy = false
+    var stay: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(banner.title)
+                    .secondFont()
+                    .foregroundStyle(Quiet.ink)
+                    .accessibilityIdentifier("moving-note")
+                if let trouble = banner.trouble {
+                    Text(trouble)
+                        .secondFont()
+                        .foregroundStyle(Quiet.ink2)
+                        .accessibilityIdentifier("moving-trouble")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if canCancel {
+                Button(banner.cancel, action: stay)
+                    .buttonStyle(QueueAction(tone: Quiet.ink))
+                    .disabled(busy)
+                    .accessibilityIdentifier("moving-stay")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(minHeight: 52)
+    }
+}
+
 /// In the message box while nothing reaches the chat's agent (`AppModel.outOfReach`).
 struct UnreachableComposerNote: View {
     var note: String

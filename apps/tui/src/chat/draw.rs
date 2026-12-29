@@ -411,6 +411,13 @@ impl ChatView {
                 Some(deletion) if deletion.state == DeletionState::Waits => {
                     format!("{note}. {actions} takes it back.")
                 }
+                _ if self.model.moving.contains_key(&topic.id) => {
+                    if let Some(from) = self.model.moving[&topic.id].from.as_deref() {
+                        format!("{note}. {actions} → Stay on {from}.")
+                    } else {
+                        note
+                    }
+                }
                 _ => note,
             });
         let refused = topic.deletion_note().filter(|note| !note.instead);
@@ -972,6 +979,19 @@ impl ChatView {
             }
             Dialog::Hosts(picker) => ("Connect to", picker.body(&self.place()), false),
             Dialog::Snooze(picker) => ("Snooze", picker.body(), false),
+            Dialog::Move(dialog) => {
+                let lines = dialog.body();
+                let screen = frame.area();
+                let height = (lines.len() as u16 + 2).min(screen.height);
+                let inner = crate::dialog::modal(
+                    frame,
+                    "Move to another computer",
+                    crate::dialog::width_for(screen.width, 64),
+                    height,
+                );
+                frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+                return;
+            }
             Dialog::Usage(view) => {
                 let info = self.model.infos.get(&view.topic);
                 let topic = self.model.topic(&view.topic);

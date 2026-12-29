@@ -188,6 +188,8 @@ export class ConnectionSlice {
     this.uiPages = new Map();
     this.projectFiles = undefined;
     this.projects = undefined;
+    this.clearMoving();
+    this.moveUnsupported = false;
     this.launchOptions = undefined;
     this.dropCommands();
     this.resuming = new Map();
@@ -350,6 +352,7 @@ export class ConnectionSlice {
   startOver(this: AppStore, error: unknown) {
     console.warn("Vendetta: starting over from the server's state", error);
     this.cancelSave();
+    this.clearMoving();
     void persistence.clear();
     this.state = chat.emptyState();
     this.changed();
@@ -415,7 +418,10 @@ export class ConnectionSlice {
         if (this.launchOptions) this.launchOptions = withHarnesses(this.launchOptions, this.harnesses);
       }
       if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);
-      if (event.type === "snapshot" || event.type === "welcome") this.voiceConversation = (event.features as Wire.Features | undefined)?.voice_conversation === true;
+      if (event.type === "snapshot" || event.type === "welcome") {
+        this.voiceConversation = (event.features as Wire.Features | undefined)?.voice_conversation === true;
+        this.moveUnsupported = false;
+      }
       if (event.type === "snapshot" || event.type === "welcome" || event.type === "features") this.workerOutdated = (event.features as Wire.Features | undefined)?.worker_outdated === true;
       if (event.type === "voice_started") {
         const started = event as unknown as Wire.VoiceCallStarted;
@@ -457,6 +463,7 @@ export class ConnectionSlice {
     if (frame.type === "welcome" || frame.type === "snapshot" || named || ready || lost) this.sendAllWaiting();
     this.settleHeld();
     const deleted = new Set(events.flatMap((event) => (event.type === "topic_deleted" ? [String(event.topic)] : [])));
+    for (const id of deleted) this.clearMoving(id);
     if (deleted.size || frame.type === "snapshot") this.forgetGone(stateBefore, deleted);
     this.reconcileKept();
     this.marks.settle();

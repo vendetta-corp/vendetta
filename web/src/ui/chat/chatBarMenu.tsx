@@ -1,7 +1,8 @@
 // The menu under a chat's title: icons, pending flags, actions, and phone view choices.
-import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Cloud, Flame, Gauge, Hand, ImageIcon, Images, Infinity as Lasting, Info, MailOpen, Pencil, Pin as PinIcon, PinOff, Play, RefreshCw, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserPlus, Users, UsersRound } from "lucide-react";
+import { ArrowRightLeft, AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Cloud, Flame, Gauge, Hand, ImageIcon, Images, Infinity as Lasting, Info, MailOpen, Pencil, Pin as PinIcon, PinOff, Play, RefreshCw, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserPlus, Users, UsersRound } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import { type ChatAction, type ChatMenuItem, chatMenu } from "../../kit/chatMenu";
+import { harnessMoves, moveTargets } from "../../kit/chatMove";
 import { type ChatState } from "../../kit/chatState";
 import { type Topic, unreachableWorker } from "../../kit/models";
 import { type ChatMode, store, useApp } from "../../model/store";
@@ -34,6 +35,7 @@ const barIcons: Partial<Record<ChatAction, ReactNode>> = {
   ephemeral: <Flame size={15} />,
   notEphemeral: <Lasting size={15} />,
   rename: <Pencil size={15} />,
+  move: <ArrowRightLeft size={15} />,
   managers: <UsersRound size={15} />,
   teamChoices: <SlidersHorizontal size={15} />,
   newInTeam: <UserPlus size={15} />,
@@ -68,6 +70,7 @@ export function useChatBarMenu({
   onTeamChoices,
   onNewInTeam,
   onPicture,
+  onMove,
   onConfirm,
 }: {
   topic?: string;
@@ -90,6 +93,7 @@ export function useChatBarMenu({
   onTeamChoices: () => void;
   onNewInTeam: () => void;
   onPicture: () => void;
+  onMove: () => void;
   onConfirm: (c: Confirmation) => void;
 }) {
   const menu = useMenu();
@@ -114,8 +118,16 @@ export function useChatBarMenu({
   const deletingThis = useApp((s) => !!topic && s.deleting.has(topic));
   const takingBack = useApp((s) => !!topic && s.takingBack.has(topic));
   const hostAway = useApp((s) => !!unreachableWorker(info, s.endpoints));
-  const restartHeadless = useApp((s) => s.state.restartHeadless);
+  const workers = useApp((s) => s.workerList);
+  const pairedWorker = useApp((s) => s.pairedWorker);
   const harnesses = useApp((s) => s.harnesses);
+  const movingThis = useApp((s) => !!topic && s.movingChats.has(topic));
+  const moveUnsupported = useApp((s) => s.moveUnsupported);
+  const canMove = useMemo(
+    () => !movingThis && !moveUnsupported && harnessMoves(info?.provider, harnesses) && moveTargets(workers, info?.worker?.id, pairedWorker).length > 0,
+    [movingThis, moveUnsupported, info?.provider, info?.worker?.id, harnesses, workers, pairedWorker],
+  );
+  const restartHeadless = useApp((s) => s.state.restartHeadless);
   const updateLabel = useUpdateLabel(info);
   const pluginItems = useChatMenuItems(topic, info ? info.state !== "exited" : true);
   const agentPinned = useApp((s) => !!topic && s.state.pinned.agents.includes(topic));
@@ -167,6 +179,8 @@ export function useChatBarMenu({
         return void store.ephemeralAgent({ topic }, action === "ephemeral");
       case "rename":
         return onConfirm(renameConfirmation(topic));
+      case "move":
+        return onMove();
       case "managers":
         return store.editManagers(topic);
       case "teamChoices":
@@ -217,8 +231,8 @@ export function useChatBarMenu({
   const barPendingKey = barPending.join(" ");
   // Worked out again only when what it reads changes, not on each frame that redraws the chat.
   const barSections = useMemo(
-    () => chatMenu(info, { voiceMode: voiceOn, unread: barUnread, unreachable: away, hostAway, pinned: agentPinned, root: !topic, pending: barPendingKey ? (barPendingKey.split(" ") as ChatAction[]) : [], restartHeadless }, {}, "bar"),
-    [info, voiceOn, barUnread, away, hostAway, agentPinned, topic, barPendingKey, restartHeadless, harnesses],
+    () => chatMenu(info, { voiceMode: voiceOn, unread: barUnread, unreachable: away, hostAway, pinned: agentPinned, root: !topic, canMove, restartHeadless, pending: barPendingKey ? (barPendingKey.split(" ") as ChatAction[]) : [] }, {}, "bar"),
+    [info, voiceOn, barUnread, away, hostAway, agentPinned, topic, canMove, barPendingKey, restartHeadless, harnesses],
   );
   // A waiting update, which leads the chat's actions, is counted on the title.
   const barBadge = barSections.some((section) => section.some((item) => item.badge));

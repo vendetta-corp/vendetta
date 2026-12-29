@@ -36,6 +36,8 @@ pub struct Context {
     pub pending: Vec<String>,
     /// The bar's chat is the root chat, with no agent of its own.
     pub root: bool,
+    /// Its harness supports moving and at least one other linked computer exists.
+    pub can_move: bool,
     /// The chat's harness declares `headless`.
     pub harness_headless: bool,
     /// The server's `agents restart` takes `headless`.
@@ -84,10 +86,12 @@ pub struct Chat {
     pub delete_waits: bool,
     /// Its computer is deleting it.
     pub delete_sent: bool,
-    /// Its agent runs without a terminal.
-    pub headless: bool,
     /// Its agent runs in a sandbox.
     pub sandbox: bool,
+    /// Its agent is in the middle of a turn (running, asking, waiting on approval, or starting).
+    pub in_turn: bool,
+    /// Its agent runs without a terminal.
+    pub headless: bool,
 }
 
 impl Chat {
@@ -119,8 +123,15 @@ impl Chat {
             update: topic.stale_build.is_some(),
             delete_waits: deletion == Some(DeletionState::Waits),
             delete_sent: deletion == Some(DeletionState::Sent),
-            headless: topic.headless,
             sandbox: topic.sandbox.is_some(),
+            in_turn: matches!(
+                topic.state,
+                AgentState::Running
+                    | AgentState::Approval
+                    | AgentState::Question
+                    | AgentState::Starting
+            ),
+            headless: topic.headless,
         }
     }
 }
@@ -214,6 +225,7 @@ pub fn title(action: &str) -> &'static str {
         "terminal" => "View terminal",
         "voiceMode" => "Voice mode",
         "rename" => "Rename…",
+        "move" => "Move to another computer…",
         "picture" => "Change picture…",
         "removeFromManager" => "Remove from manager",
         "managers" => "Managers…",
@@ -342,6 +354,9 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
         if teamed {
             rest.push("rename");
         }
+        if teamed && !topic.sandbox && !topic.starting && !topic.over && c.can_move {
+            rest.push("move");
+        }
         rest.push("picture");
         // After the items that always had a place, so none of them moves.
         rest.extend(lifecycle(topic));
@@ -393,7 +408,9 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
             section.retain(|a| !STARTING_HIDDEN.contains(a));
         }
         if c.unreachable {
-            section.retain(|a| UNREACHABLE_KEPT.contains(a) || c.host_away && *a == "delete");
+            section.retain(|a| {
+                UNREACHABLE_KEPT.contains(a) || c.host_away && matches!(*a, "delete" | "move")
+            });
         }
     }
     sections.retain(|s| !s.is_empty());
@@ -433,6 +450,8 @@ fn item(
             "restart" | "goHeadless" | "goTerminal" => !topic.stopping,
             // An exited agent has nothing left to stop.
             "stop" | "pause" => !topic.exited,
+            // Can move only once the turn has ended (or when its computer is off).
+            "move" => !topic.in_turn || c.host_away,
             _ => true,
         };
     let update = action == "restart" && topic.update;
@@ -448,6 +467,7 @@ fn item(
             },
         },
         "restart" if update => "Restart · update available".to_owned(),
+        "move" if topic.in_turn && !c.host_away => "Move once the turn has ended".to_owned(),
         _ => title(action).to_owned(),
     };
     Item {
@@ -554,6 +574,9 @@ pub fn bar_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
                         "ephemeral"
                     });
                     changes.extend(["rename", "managers"]);
+                    if !topic.sandbox && !topic.starting && !topic.over && c.can_move {
+                        changes.push("move");
+                    }
                 }
             }
             if c.unread {
@@ -577,6 +600,15 @@ pub fn bar_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
             }
             changes.extend(deletion(topic));
         } else if manages && !topic.master && (c.host_away || topic.delete_waits) {
+            if c.host_away
+                && !topic.declared
+                && !topic.sandbox
+                && !topic.starting
+                && !topic.over
+                && c.can_move
+            {
+                changes.push("move");
+            }
             changes.extend(deletion(topic));
         }
     }
@@ -731,6 +763,59 @@ mod tests {
             wrong.len(),
             wrong.join("\n")
         );
+    }
+
+    #[test]
+    fn move_stays_offered_when_host_is_away_and_stays_hidden_for_shared_or_sandbox() {
+        let off_ctx = Context {
+            unreachable: true,
+            host_away: true,
+            can_move: true,
+            ..Context::default()
+        };
+        let running = Chat {
+            in_turn: true,
+            running: true,
+            ..Chat::default()
+        };
+        // Both bar and menu offer Move when the chat's computer is off, enabled even if its last known state was in_turn.
+        for shown in [bar(&running, &off_ctx), menu(&running, &off_ctx, &|_| None)] {
+            let item = shown
+                .iter()
+                .flatten()
+                .find(|i| i.action == "move")
+                .expect("move offered while host is away");
+            assert!(item.enabled);
+            assert_eq!(item.title, "Move to another computer…");
+        }
+        // Hidden when unreachable for another reason (not host_away), for a sandbox, or for another person's chat.
+        let other_unreachable = Context {
+            unreachable: true,
+            host_away: false,
+            can_move: true,
+            ..Context::default()
+        };
+        let sandbox = Chat {
+            sandbox: true,
+            ..Chat::default()
+        };
+        let shared = Chat {
+            shared: Some(true),
+            ..Chat::default()
+        };
+        for (chat, ctx) in [
+            (&running, &other_unreachable),
+            (&sandbox, &off_ctx),
+            (&shared, &off_ctx),
+        ] {
+            assert!(bar(chat, ctx).iter().flatten().all(|i| i.action != "move"));
+            assert!(
+                menu(chat, ctx, &|_| None)
+                    .iter()
+                    .flatten()
+                    .all(|i| i.action != "move")
+            );
+        }
     }
 
     #[test]

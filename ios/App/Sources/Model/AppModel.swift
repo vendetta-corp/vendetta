@@ -518,6 +518,18 @@ final class AppModel {
     var notesSending: Set<String> = []
     /// Why the worker refused each request it refused, by request ID, until read.
     @ObservationIgnored var refusals: [String: WireRefusal] = [:]
+    /// A chat currently moving to another computer.
+    struct MovingChat: Equatable {
+        var to: String
+        var from: String?
+        var trouble: String?
+        var busy = false
+    }
+    /// Chats currently moving to another computer, by topic ID.
+    var movingChats: [String: MovingChat] = [:]
+    @ObservationIgnored var movePolls: [String: Task<Void, Never>] = [:]
+    /// True once this connection's server refused `agents move` as unsupported.
+    var moveUnsupported = false
     /// Chats of just-resumed conversations, empty until their history arrives.
     var awaitingHistory: Set<String> = []
     /// Conversations resumed from this device, by conversation key and chat,

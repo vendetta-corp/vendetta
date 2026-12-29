@@ -29,8 +29,9 @@ pub struct KitMenuChat {
     pub update: bool,
     pub delete_waits: bool,
     pub delete_sent: bool,
-    pub headless: bool,
     pub sandbox: bool,
+    pub in_turn: bool,
+    pub headless: bool,
 }
 
 /// [`chat_menu::Context`].
@@ -47,6 +48,7 @@ pub struct KitMenuContext {
     pub under: Option<String>,
     pub pending: Vec<String>,
     pub root: bool,
+    pub can_move: bool,
     pub harness_headless: bool,
     pub restart_headless: bool,
 }
@@ -144,8 +146,9 @@ pub fn chat_menu(
         update: chat.update,
         delete_waits: chat.delete_waits,
         delete_sent: chat.delete_sent,
-        headless: chat.headless,
         sandbox: chat.sandbox,
+        in_turn: chat.in_turn,
+        headless: chat.headless,
     };
     let context = chat_menu::Context {
         window: context.window,
@@ -159,6 +162,7 @@ pub fn chat_menu(
         under: context.under,
         pending: context.pending,
         root: context.root,
+        can_move: context.can_move,
         harness_headless: context.harness_headless,
         restart_headless: context.restart_headless,
     };
@@ -194,6 +198,135 @@ pub(crate) fn items(sections: Vec<Vec<chat_menu::Item>>) -> Vec<Vec<KitMenuItem>
 #[uniffi::export]
 pub fn chat_action_title(action: String) -> String {
     crate::chat_menu::title(&action).to_owned()
+}
+
+/// One linked computer a chat can move to (`chat_move::Target`).
+#[derive(uniffi::Record)]
+pub struct KitMoveTarget {
+    pub id: String,
+    pub name: String,
+    pub os: String,
+    pub icon: Option<String>,
+}
+
+/// The banner shown while a chat moves (`chat_move::Banner`).
+#[derive(uniffi::Record)]
+pub struct KitMoveBanner {
+    pub title: String,
+    pub trouble: Option<String>,
+    pub cancel: String,
+}
+
+/// How to handle a refusal from `agents move` (`chat_move::Decision`).
+#[derive(uniffi::Record)]
+pub struct KitMoveDecision {
+    /// `confirmStop`, `retry`, `confirmCopy`, `pickProject`, or `failed`.
+    pub kind: String,
+    pub knowing: Option<String>,
+    pub message: String,
+}
+
+/// Linked owner computers without the one the chat is on (`chat_move::targets`).
+#[uniffi::export]
+pub fn chat_move_targets(
+    workers_json: String,
+    topic_worker_id: Option<String>,
+    self_worker: Option<String>,
+) -> Vec<KitMoveTarget> {
+    let workers: Vec<vendetta_app_wire::WorkerAddress> =
+        serde_json::from_str(&workers_json).unwrap_or_default();
+    crate::chat_move::targets(&workers, topic_worker_id.as_deref(), self_worker.as_deref())
+        .into_iter()
+        .map(|t| KitMoveTarget {
+            id: t.id,
+            name: t.name,
+            os: t.os,
+            icon: t.icon,
+        })
+        .collect()
+}
+
+/// The name of the computer the chat is on (`chat_move::current_computer`).
+#[uniffi::export]
+pub fn chat_move_current_computer(
+    workers_json: String,
+    topic_worker_id: Option<String>,
+    topic_worker_name: Option<String>,
+    self_worker: Option<String>,
+) -> Option<String> {
+    let workers: Vec<vendetta_app_wire::WorkerAddress> =
+        serde_json::from_str(&workers_json).unwrap_or_default();
+    crate::chat_move::current_computer(
+        &workers,
+        topic_worker_id.as_deref(),
+        topic_worker_name.as_deref(),
+        self_worker.as_deref(),
+    )
+}
+
+/// Whether `provider` declares `transcript_cwd` (`chat_move::harness_moves`).
+#[uniffi::export]
+pub fn chat_move_harness_moves(provider: Option<String>, harnesses_json: String) -> bool {
+    let harnesses = crate::harnesses::read(&harnesses_json);
+    crate::chat_move::harness_moves(provider.as_deref(), &harnesses)
+}
+
+/// One sentence shown before stopping an idle agent to move its chat (`chat_move::stop_sentence`).
+#[uniffi::export]
+pub fn chat_move_stop_sentence(to: String) -> String {
+    crate::chat_move::stop_sentence(&to)
+}
+
+/// The banner shown while a chat moves (`chat_move::banner`).
+#[uniffi::export]
+pub fn chat_move_banner(
+    to: String,
+    from: Option<String>,
+    trouble: Option<String>,
+) -> KitMoveBanner {
+    let b = crate::chat_move::banner(&to, from.as_deref(), trouble.as_deref());
+    KitMoveBanner {
+        title: b.title,
+        trouble: b.trouble,
+        cancel: b.cancel,
+    }
+}
+
+/// Decides how to handle a refusal from `agents move` (`chat_move::decide`).
+#[uniffi::export]
+pub fn chat_move_decide(
+    reason: Option<String>,
+    message: String,
+    stopped_just_now: bool,
+    elapsed_ms: u32,
+) -> KitMoveDecision {
+    match crate::chat_move::decide(reason.as_deref(), &message, stopped_just_now, elapsed_ms) {
+        crate::chat_move::Decision::ConfirmStop => KitMoveDecision {
+            kind: "confirmStop".into(),
+            knowing: None,
+            message: String::new(),
+        },
+        crate::chat_move::Decision::Retry => KitMoveDecision {
+            kind: "retry".into(),
+            knowing: None,
+            message: String::new(),
+        },
+        crate::chat_move::Decision::ConfirmCopy { knowing, message } => KitMoveDecision {
+            kind: "confirmCopy".into(),
+            knowing: Some(knowing),
+            message,
+        },
+        crate::chat_move::Decision::PickProject { message } => KitMoveDecision {
+            kind: "pickProject".into(),
+            knowing: None,
+            message,
+        },
+        crate::chat_move::Decision::Failed { message } => KitMoveDecision {
+            kind: "failed".into(),
+            knowing: None,
+            message,
+        },
+    }
 }
 
 /// A wire message's one-line preview; none when it doesn't parse.

@@ -1985,3 +1985,91 @@ describe("reading a chat's terminal", () => {
     expect(store.inspection?.reply).toBeUndefined();
   });
 });
+
+describe("moving chats", () => {
+  it("clears from when destination equals from, keeps polling after failed giveUpMove, and cleans up on topic_deleted, startOver, and unpair", async () => {
+    const { store, receive } = connected();
+    Object.assign(store.session!, { stop: vi.fn(), resync: vi.fn() });
+    receive({
+      type: "snapshot",
+      epoch: "e1",
+      seq: 1,
+      device: "d1",
+      features: {},
+      groups: [{ id: "g1", name: "shop" }],
+      topics: [
+        {
+          id: "t1",
+          title: "One",
+          state: "exited",
+          group: "g1",
+          master: false,
+          manager: false,
+          read: "0",
+          created_ms: 1,
+          muted: false,
+          kept: false,
+          ephemeral: false,
+          reload_pending: false,
+        },
+      ],
+      messages: [],
+      root_read: "0",
+      queues: [],
+    });
+
+    const call = vi.spyOn(store, "call").mockResolvedValueOnce({
+      kind: "done",
+      value: { agent: "a", computer: "desk", state: "moving" },
+    });
+    await store.moveAgent("t1", { to: "desk", from: "desk" });
+    expect(store.movingChats.get("t1")).toEqual({ to: "desk", from: undefined, trouble: undefined });
+    expect(store.movePollers.has("t1")).toBe(true);
+
+    call.mockResolvedValueOnce({
+      kind: "done",
+      value: { agent: "a", computer: "mini", state: "moving", trouble: "mini is away" },
+    });
+    await store.moveAgent("t1", { to: "mini", from: "desk" });
+    expect(store.movingChats.get("t1")).toEqual({ to: "mini", from: "desk", trouble: "mini is away" });
+
+    // A failed giveUpMove sends only_moving: true with 100 s timeout and reschedules the poll.
+    call.mockResolvedValueOnce({ kind: "failed", message: "coordinator_unreachable" });
+    await store.giveUpMove("t1");
+    expect(call).toHaveBeenLastCalledWith("agents", "move", { topic: "t1", to: "desk", only_moving: true }, 100);
+    expect(store.movingChats.get("t1")?.busy).toBe(false);
+    expect(store.movePollers.has("t1")).toBe(true);
+
+    // topic_deleted removes the chat from movingChats and cancels its timer.
+    receive({ type: "events", events: [{ type: "topic_deleted", seq: 2, topic: "t1" }] });
+    expect(store.movingChats.has("t1")).toBe(false);
+    expect(store.movePollers.has("t1")).toBe(false);
+
+    // startOver clears movingChats and timers.
+    call.mockResolvedValueOnce({
+      kind: "done",
+      value: { agent: "a", computer: "mini", state: "moving" },
+    });
+    await store.moveAgent("t1", { to: "mini", from: "desk" });
+    expect(store.movingChats.size).toBe(1);
+    store.startOver(new Error("reset"));
+    expect(store.movingChats.size).toBe(0);
+    expect(store.movePollers.size).toBe(0);
+
+    // unpair clears movingChats and timers.
+    Object.assign(store.blobs, { clear: vi.fn() });
+    Object.assign(store.speaker, { stop: vi.fn() });
+    vi.spyOn(store.marks, "clear").mockResolvedValue();
+    vi.spyOn(store.subtitles, "clear").mockResolvedValue();
+    vi.spyOn(store.log, "clear").mockResolvedValue();
+    call.mockResolvedValueOnce({
+      kind: "done",
+      value: { agent: "a", computer: "mini", state: "moving" },
+    });
+    await store.moveAgent("t1", { to: "mini", from: "desk" });
+    expect(store.movingChats.size).toBe(1);
+    await store.unpair().catch(() => {});
+    expect(store.movingChats.size).toBe(0);
+    expect(store.movePollers.size).toBe(0);
+  });
+});
