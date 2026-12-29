@@ -119,8 +119,10 @@ this device: agents, team members, and project headers. Chats keep their size.
 - **Its title** opens the chat's menu, which begins with the whole title, its project and whom it
   works for. A **1** on the title's arrow is an update that waits for a restart.
   With another linked computer of yours and a harness that can move, **Move to another computer…**
-  stops an idle agent here (after asking) and continues the chat on the computer you pick; mid-turn
-  it waits until the turn has ended. While the chat moves it shows **Moving to NAME…** with any
+  works whether the agent is idle, running a turn, or ended: after confirming what stays behind, an
+  idle agent is stopped and moved in one step, and a working one moves when its turn or background
+  work ends (or right away with **Move now**). While it waits or moves, the chat shows **Moves to
+  NAME when this turn ends** (or **when background work ends**) or **Moving to NAME…**, with any
   trouble below and **Stay on NAME** to give it up.
 - **Details**, first in that menu, shows what there is to know about the agent: its state and since
   when; its host (a menu: a new agent there, and the agents it runs), sandbox, project, branch,

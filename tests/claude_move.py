@@ -175,13 +175,11 @@ def main():
             a.cli('agent', 'create', '--provider', 'claude', '--name', 'The trial', '--prompt', 'FIRSTWORD')
             wait(lambda: ('assistant', 'KNOWS FIRSTWORD MOVED 0') in a.said(), lambda: f'No first reply\n{a.why()}', SOON)
             key = a.agent()['conversation_key']
-            # Until both have linked it is refused for that.
-            wait(lambda: 'chat_runs' in a.tried('agent', 'move', key, 'b')[2], a.why, SOON)
-            a.close()
-            left = a.transcripts()[0].read_bytes()
-
+            # Wait until both workers have linked, then move the live idle agent in one step.
             answer = moved(a, key, 'b')
             assert answer['computer'] == 'b' and answer['state'] == 'moving', answer
+            assert a.agent() is None, a.agent()
+            left = a.transcripts()[0].read_bytes()
             # Sent by its key at a while it moves, it is given at b.
             a.cli('agent', 'send', key, 'SECONDWORD')
             b.killed()
@@ -202,7 +200,6 @@ def main():
             assert b.transcripts()[0].read_bytes().startswith(left), 'It does not go on from the file of a'
             print('PASS it goes on on b, told so once, however often its worker was killed')
 
-            b.close()
             moved(b, key, 'a')
             wait(lambda: ('assistant', 'KNOWS FIRSTWORD SECONDWORD THIRDWORD MOVED 2') in a.said(),
                  lambda: f'Not told on a\n{a.why()}', SOON)

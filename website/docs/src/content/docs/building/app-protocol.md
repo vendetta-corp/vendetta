@@ -2179,13 +2179,14 @@ removes a conversation the same way, with the same `topic_deleted` event.
 or puts away one that was refused; the chat's `topic` event comes without its `deletion`. It is
 refused once that computer was asked to delete the chat, and when no deletion of it waits any more.
 
-`move {topic, to?, knowing?, project?, only_moving?}` (the worker's `move_agent`) moves the conversation behind
+`move {topic, to?, knowing?, project?, only_moving?, stop?}` (the worker's `move_agent`) moves the conversation behind
 a chat to the owner's linked computer named `to`, or without `to` asks how a move stands (a read,
 with no ledger record or lane); `knowing` (`"copy_lacks"` or `"copy_unclear"`) moves anyway after a
-copy refusal, `project` names the project ID after a `project_unknown` refusal, and `only_moving: true`
-only gives up a move under way (when not `moving`, begins nothing and answers how it stands). Replies
-`{agent, computer, state?, trouble?}`, where `state` is `"moving"` or `"settled"` (absent for one that
-never moved). Refusals carry their `reason` (`chat_runs`, `copy_lacks`, `copy_unclear`, `project_unknown`,
+copy refusal, `project` names the project ID after a `project_unknown` refusal, `stop` (`"when_done"`
+default or `"now"`) controls whether a running turn waits or stops first, and `only_moving: true`
+only gives up a move under way (when neither `waiting` nor `moving`, begins nothing and answers how it stands). Replies
+`{agent, computer, state?, waiting?, trouble?}`, where `state` is `"waiting"`, `"moving"`, or `"settled"` (absent for one that
+never moved) and `waiting` is `"turn"` or `"background"`. Refusals carry their `reason` (`chat_runs`, `copy_lacks`, `copy_unclear`, `project_unknown`,
 `project_no_checkout`, `chat_moved`, `declared`, `owner_only`, `worker_unreachable`, `unsupported`,
 `sharer_only`) with the server's sentence as `message`.
 
