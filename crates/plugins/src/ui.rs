@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Mutex, OnceLock, mpsc::Receiver},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_plugin_ui::{self as ui, Page, Patch, TONES, VERSION};
 use vendetta_protocol::rpc::ui::{ContributionList, PagePatches, PageRead};
@@ -150,6 +150,8 @@ struct Held {
     log: VecDeque<(u64, KeptPatch)>,
     /// How many times its plugin set it, changed or not.
     sets: u64,
+    /// When a client last read it, whole or its patches.
+    read: Option<Instant>,
 }
 
 /// One plugin's contributions and pages, on the connection that published
@@ -673,6 +675,7 @@ pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
                     page: new,
                     log: VecDeque::new(),
                     sets: 1,
+                    read: None,
                 },
             );
             true
@@ -743,6 +746,22 @@ pub fn contributions() -> ContributionList {
             .filter_map(|contribution| serde_json::from_value(contribution).ok())
             .collect(),
     }
+}
+
+/// A client reads `page` now.
+pub fn reading(plugin: &str, page: &str) {
+    let mut registry = registry().lock().unwrap();
+    let published = registry.plugins.get_mut(plugin);
+    if let Some(held) = published.and_then(|published| published.pages.get_mut(page)) {
+        held.read = Some(Instant::now());
+    }
+}
+
+/// How long ago a client last read `page`.
+pub fn last_read(plugin: &str, page: &str) -> Option<Duration> {
+    let registry = registry().lock().unwrap();
+    let held = registry.plugins.get(plugin)?.pages.get(page)?;
+    held.read.map(|read| read.elapsed())
 }
 
 /// What a worker's own app reads for `page`: the plugin's `PAGE-own`, of this

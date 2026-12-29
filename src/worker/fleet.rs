@@ -22,8 +22,8 @@ use std::{
     time::Duration,
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link, settled};
-use vendetta_coordinator::coordinator::joins;
 pub(crate) use vendetta_coordinator::coordinator::joins::Unanswered;
+use vendetta_coordinator::coordinator::{joins, route::HARNESS_LIMITS};
 use vendetta_people::people::remote::{
     SECTIONS, Sides, add_named, extend, keys_in, restore_id, sort_history, sort_overview, text,
 };
@@ -933,7 +933,10 @@ fn ask_fleet(link: &Arc<Link>, method: &str, args: &Value, most: Duration) -> Re
     let answer = ask(link, "fleet_list", asked, LISTING_TIME)
         .inspect_err(|error| eprintln!("Coordinator: {method} of the fleet: {error:#}"))?;
     let workers = answer["workers"].as_array().cloned().unwrap_or_default();
-    *ALONE.lock().unwrap() = workers.is_empty().then(std::time::Instant::now);
+    // Not asked of every worker, so nobody's answer to it is no word on the others.
+    if method != HARNESS_LIMITS {
+        *ALONE.lock().unwrap() = workers.is_empty().then(std::time::Instant::now);
+    }
     let (mut answered, mut failed) = (Vec::new(), Vec::new());
     for worker in workers {
         let Some(id) = worker["id"].as_str().map(str::to_owned) else {
@@ -1266,10 +1269,10 @@ fn listing(
 /// is away, older, or without the harness. Only what the types hold goes on.
 fn limits(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     use vendetta_protocol::rpc::control::{LimitsHere, WorkerLimits};
-    const METHOD: &str = "harness_limits";
-    let mut here: LimitsHere = serde_json::from_value(control.call_inner(METHOD, args.clone())?)?;
+    let mut here: LimitsHere =
+        serde_json::from_value(control.call_inner(HARNESS_LIMITS, args.clone())?)?;
     here.name = vendetta_projects::projects::registry::me();
-    here.workers = fleet(link, METHOD, args)
+    here.workers = fleet(link, HARNESS_LIMITS, args)
         .into_iter()
         .filter_map(|(id, name, result)| {
             let there: LimitsHere = serde_json::from_value(result).ok()?;

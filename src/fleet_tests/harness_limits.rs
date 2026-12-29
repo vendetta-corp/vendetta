@@ -59,7 +59,12 @@ fn a_harness_s_limits_come_from_the_owners_workers_and_go_to_them_alone() {
     set("usage-own");
     let title = app.call("ui_page", page.clone()).unwrap()["title"].clone();
     assert_eq!(title, "usage-own");
+    let read = || {
+        a.0.run(|| vendetta_plugins::ui::last_read("usage", "usage").unwrap())
+    };
+    let before = read();
     assert_eq!(a.call("ui_page", page)["title"], "usage");
+    assert!(read() < before);
 
     // A host that a worker made asks, and learns of nobody.
     let lab = made(&coordinator, &signed_in, &linked, "lab");
@@ -67,4 +72,44 @@ fn a_harness_s_limits_come_from_the_owners_workers_and_go_to_them_alone() {
     let listing = json!({"method": "harness_limits", "params": {"harness": "agy"}});
     let listed = link.call("fleet_list", listing).unwrap();
     assert_eq!(listed, json!({"workers": []}));
+}
+
+/// A made host is not asked; that no other computer was is no word on the host,
+/// which the other listings go on showing.
+#[test]
+fn a_made_host_is_not_asked_for_limits_and_stays_listed() {
+    timers(&[("COORDINATOR_POLL", "200")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let beside = StandIn::join(&coordinator, "beside");
+    let link = beside.link(&coordinator, Arc::new(|_, _| Ok(json!({"limits": []}))));
+    let lab = made(&coordinator, &beside, &link, "lab");
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let calls = asked.clone();
+    let _lab = lab.link(
+        &coordinator,
+        Arc::new(move |method, _| {
+            calls.lock().unwrap().push(method.to_owned());
+            Ok(json!({"off": true, "limits": []}))
+        }),
+    );
+    let limits = || a.call("harness_limits", json!({"harness": "agy"}))["workers"].clone();
+    let hosts = || a.call("fleet_resources", json!({})).to_string();
+    let answers = json!({"id": lab.id, "name": "lab", "result": {"off": true, "limits": []}});
+    wait(
+        || format!("both linked: {} {}", limits(), hosts()),
+        || (limits()[0]["name"] == "beside" && hosts().contains("\"off\":true")).then_some(()),
+    );
+    // The last of the owner's others goes: nobody is left to ask for limits.
+    drop(link);
+    wait(
+        || format!("beside is gone: {}", limits()),
+        || limits().is_null().then_some(()),
+    );
+    let listed = a.call("fleet_resources", json!({}));
+    let workers = listed["workers"].as_array().unwrap();
+    assert!(workers.contains(&answers), "{listed}");
+    let asked = asked.lock().unwrap();
+    assert!(!asked.iter().any(|m| m == "harness_limits"), "{asked:?}");
 }

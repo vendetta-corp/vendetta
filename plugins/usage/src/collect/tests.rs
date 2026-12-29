@@ -603,21 +603,20 @@ fn windows(read: i64, weekly: (f64, Option<i64>), five_hour: (f64, Option<i64>))
     ])
 }
 
-/// The Antigravity cards of a page as `(title, percentages)`.
-fn agy_cards(answer: &Value, own: bool) -> Vec<(String, Vec<String>)> {
-    let mut state = CollectorState::default();
-    state.take_agy(answer, NOW);
-    let limits = state.agy_limits.clone().unwrap_or_default();
-    let mut snapshot = assemble(
-        &json!({"agents": []}),
-        None,
-        agy_from_limits(limits, vec![ANTIGRAVITY.into()]),
-        |_, _| None,
-        NOW,
-    );
-    snapshot.computer = state.computer;
-    snapshot.agy_elsewhere = state.agy_elsewhere;
-    let page = crate::page::build(&snapshot, own, NOW);
+/// The Antigravity cards of a page as `(title, percentages)`, `here` being what
+/// this computer's agy read and `answer` what `harness_limits` says.
+fn agy_cards(here: &Value, answer: &Value, own: bool) -> Vec<(String, Vec<String>)> {
+    let mut snapshot = UsageSnapshot {
+        as_of_ms: NOW,
+        agy: agy_from_limits(parse_limits(here, NOW), vec!["Antigravity".into()]),
+        ..UsageSnapshot::default()
+    };
+    Elsewhere::of(answer, NOW).add_to(&mut snapshot);
+    cards_of(&snapshot, own)
+}
+
+fn cards_of(snapshot: &UsageSnapshot, own: bool) -> Vec<(String, Vec<String>)> {
+    let page = crate::page::build(snapshot, own, NOW);
     let nodes = &page["nodes"];
     let cards = nodes["cards"]["children"].as_array().into_iter().flatten();
     cards
@@ -639,77 +638,143 @@ fn card(title: &str, used: [&str; 2]) -> (String, Vec<String>) {
     (title.to_owned(), used.map(str::to_owned).to_vec())
 }
 
-#[test]
-fn a_login_on_another_computer_only_is_a_card_but_not_in_this_ones_own_app() {
-    let there = windows(NOW, (75.0, Some(NOW + 90 * HOUR)), (20.0, Some(NOW + HOUR)));
-    let answer =
-        json!({"name": "desk", "workers": [{"id": "b", "name": "attic", "limits": there}]});
-    assert_eq!(
-        agy_cards(&answer, false),
-        [card("Antigravity", ["20%", "75%"])]
-    );
-    assert!(agy_cards(&answer, true).is_empty());
+fn elsewhere(readings: &[(&str, &Value)]) -> Value {
+    let workers = readings.iter();
+    let workers = workers.map(|(name, limits)| json!({"id": name, "name": name, "limits": limits}));
+    json!({"name": "desk", "workers": workers.collect::<Vec<_>>()})
 }
 
 #[test]
-fn one_login_on_two_computers_is_one_card_with_the_freshest_reading() {
-    let (week, five) = (NOW + 90 * HOUR, NOW + HOUR);
-    let here = windows(NOW - 240_000, (60.0, Some(week)), (10.0, Some(five)));
-    let there = windows(NOW, (75.0, Some(week + 1_000)), (20.0, Some(five - 1_000)));
-    let answer = json!({"name": "desk", "limits": here,
-        "workers": [{"id": "b", "name": "attic", "limits": there}]});
+fn a_login_on_another_computer_only_is_a_card_but_not_in_this_ones_own_app() {
+    let there = windows(NOW, (75.0, Some(NOW + 90 * HOUR)), (20.0, Some(NOW + HOUR)));
+    let answer = elsewhere(&[("attic", &there)]);
     assert_eq!(
-        agy_cards(&answer, false),
+        agy_cards(&Value::Null, &answer, false),
         [card("Antigravity", ["20%", "75%"])]
     );
-    assert_eq!(
-        agy_cards(&answer, true),
-        [card("Antigravity", ["10%", "60%"])]
-    );
+    assert!(agy_cards(&Value::Null, &answer, true).is_empty());
+}
 
-    // Read here just before its first use of a window there.
-    let unused = windows(NOW - 240_000, (60.0, Some(week)), (0.0, None));
+#[test]
+fn one_login_on_two_computers_is_one_card_with_the_higher_reading() {
+    let (week, five) = (NOW + 90 * HOUR, NOW + HOUR);
+    // Whichever clock is ahead.
+    for (here_at, there_at) in [(NOW - 240_000, NOW), (NOW, NOW - 240_000)] {
+        let here = windows(here_at, (60.0, Some(week)), (95.0, Some(five)));
+        let there = windows(
+            there_at,
+            (75.0, Some(week + 1_000)),
+            (10.0, Some(five - 1_000)),
+        );
+        let answer = elsewhere(&[("attic", &there)]);
+        assert_eq!(
+            agy_cards(&here, &answer, false),
+            [card("Antigravity", ["95%", "75%"])]
+        );
+        assert_eq!(
+            agy_cards(&here, &answer, true),
+            [card("Antigravity", ["95%", "60%"])]
+        );
+    }
+    // Read unused by a clock a little ahead, just before its first use there.
     let begun = windows(
-        NOW,
+        NOW - 200_000,
         (61.0, Some(week)),
-        (5.0, Some(NOW + 5 * HOUR - 60_000)),
+        (5.0, Some(NOW + 5 * HOUR - 200_000)),
     );
-    let answer = json!({"name": "desk", "limits": unused,
-        "workers": [{"id": "b", "name": "attic", "limits": begun}]});
-    assert_eq!(agy_cards(&answer, false).len(), 1);
+    let unused = windows(NOW, (60.0, Some(week)), (0.0, None));
+    for (here, there) in [(&begun, &unused), (&unused, &begun)] {
+        assert_eq!(
+            agy_cards(here, &elsewhere(&[("attic", there)]), false),
+            [card("Antigravity", ["5%", "61%"])]
+        );
+    }
 }
 
 #[test]
 fn two_logins_are_two_cards_named_by_their_computers() {
     let here = windows(NOW, (60.0, Some(NOW + 90 * HOUR)), (0.0, None));
     let there = windows(NOW, (75.0, Some(NOW + 50 * HOUR)), (20.0, Some(NOW + HOUR)));
-    let answer = json!({"name": "desk", "limits": here,
-        "workers": [{"id": "b", "name": "attic", "limits": there},
-            {"id": "c", "name": "barn", "limits": there}]});
+    let answer = elsewhere(&[("attic", &there), ("barn", &there)]);
+    let theirs = card("Antigravity · attic, barn", ["20%", "75%"]);
     assert_eq!(
-        agy_cards(&answer, false),
-        [
-            card("Antigravity · desk", ["0%", "60%"]),
-            card("Antigravity · attic, barn", ["20%", "75%"])
-        ]
+        agy_cards(&here, &answer, false),
+        [card("Antigravity · desk", ["0%", "60%"]), theirs.clone()]
+    );
+    // This one's name isn't known yet.
+    let mut unnamed = answer;
+    unnamed["name"] = Value::Null;
+    assert_eq!(
+        agy_cards(&here, &unnamed, false),
+        [card("Antigravity", ["0%", "60%"]), theirs]
     );
 
     // One login has used nothing while the other's window has run for hours.
     let unused = windows(NOW, (0.0, None), (0.0, None));
-    let answer = json!({"name": "desk", "limits": unused,
-        "workers": [{"id": "b", "name": "attic", "limits": there}]});
-    assert_eq!(agy_cards(&answer, false).len(), 2);
+    assert_eq!(
+        agy_cards(&unused, &elsewhere(&[("attic", &there)]), false).len(),
+        2
+    );
+}
+
+#[test]
+fn a_reading_that_fits_no_card_or_two_is_a_card_of_its_own() {
+    let (week, five) = (NOW + 90 * HOUR, NOW + HOUR);
+    let read = |weekly, five_hour| parse_limits(&windows(NOW, weekly, five_hour), NOW);
+    let of = |computer: &str, harness: &str, limits: Vec<LimitWindow>| AgyReading {
+        computer: computer.into(),
+        harness: harness.into(),
+        limits,
+    };
+    let shown = |agy_elsewhere: Vec<AgyReading>| {
+        let snapshot = UsageSnapshot {
+            as_of_ms: NOW,
+            computer: "desk".into(),
+            agy: agy_from_limits(
+                read((60.0, Some(week)), (10.0, Some(five))),
+                vec!["Antigravity".into()],
+            ),
+            agy_elsewhere,
+            ..UsageSnapshot::default()
+        };
+        cards_of(&snapshot, false)
+    };
+    // omp on another computer, its pools named otherwise.
+    let mut omp = read((33.0, Some(week)), (44.0, Some(five)));
+    omp.iter_mut()
+        .for_each(|limit| limit.scope = Some("gemini-pro".into()));
+    assert_eq!(
+        shown(vec![of("attic", "omp", omp.clone())]),
+        [
+            card("Antigravity · desk", ["10%", "60%"]),
+            card("Antigravity · attic", ["44%", "33%"])
+        ]
+    );
+    // That computer's agy is on a card: the same login's.
+    let same = read((60.0, Some(week)), (10.0, Some(five)));
+    assert_eq!(
+        shown(vec![
+            of("attic", "Antigravity", same.clone()),
+            of("attic", "omp", omp)
+        ]),
+        [card("Antigravity", ["10%", "60%"])]
+    );
+    // Its only window is in both logins.
+    let weekly = |limits: Vec<LimitWindow>| limits.into_iter().take(1).collect::<Vec<_>>();
+    let other = read((60.0, Some(week)), (10.0, Some(five + HOUR)));
+    let cards = shown(vec![
+        of("attic", "Antigravity", other),
+        of("barn", "Antigravity", weekly(same)),
+    ]);
+    assert_eq!(cards.len(), 3, "{cards:?}");
 }
 
 #[test]
 fn a_computer_that_read_nothing_yet_is_waited_for_and_no_zero() {
-    let mut state = CollectorState::default();
-    let answer = json!({"name": "desk", "workers": [{"id": "b", "name": "attic", "limits": []}]});
-    assert!(agy_cards(&answer, false).is_empty());
-    state.take_agy(&answer, NOW);
-    assert!(state.agy_awaited());
+    let answer = elsewhere(&[("attic", &json!([]))]);
+    assert!(agy_cards(&Value::Null, &answer, false).is_empty());
+    assert!(Elsewhere::of(&answer, NOW).awaited());
     // Away, or too old to say: not there at all.
-    state.take_agy(&json!({"name": "desk"}), NOW);
-    assert!(!state.agy_awaited());
-    assert!(agy_cards(&json!({"name": "desk"}), false).is_empty());
+    assert!(!Elsewhere::of(&elsewhere(&[]), NOW).awaited());
+    assert!(agy_cards(&Value::Null, &elsewhere(&[]), false).is_empty());
 }

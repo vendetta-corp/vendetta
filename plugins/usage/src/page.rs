@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 pub const PAGE: &str = "usage";
 /// What this computer's own app reads in its place (`ui_page`): without the
 /// Antigravity of the other computers.
-const OWN: &str = "usage-own";
+pub const OWN: &str = "usage-own";
 const MAX_KEY: usize = 200;
 const WARN_PCT: f64 = 80.0;
 const ALARM_PCT: f64 = 95.0;
@@ -266,8 +266,11 @@ fn build_agy_cards(
     let logins = agy_logins(snapshot);
     let several = logins.len() > 1;
     for (login, (computers, agy)) in logins.iter().enumerate() {
-        let title = match several {
-            true => format!("Antigravity · {}", computers.join(", ")),
+        // One whose name isn't known yet goes unnamed.
+        let named = computers.iter().filter(|name| !name.is_empty());
+        let named: Vec<&str> = named.map(String::as_str).collect();
+        let title = match several && !named.is_empty() {
+            true => format!("Antigravity · {}", named.join(", ")),
             false => "Antigravity".to_owned(),
         };
         build_agy_card(nodes, login, title, agy, now_ms, cards);

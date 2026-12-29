@@ -132,9 +132,14 @@ pub(super) fn try_handle(
             let args: vendetta_protocol::rpc::ui::UiSetPage = serde_json::from_value(params)?;
             *published_ui = true;
             if vendetta_plugins::ui::set_page(connection, &plugin, &serde_json::to_value(&args)?)? {
-                hub.lock().unwrap().publish(&Event::Ui { plugin });
+                hub.lock().unwrap().publish(&Event::Ui {
+                    plugin: plugin.clone(),
+                });
             }
-            Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
+            let read = vendetta_plugins::ui::last_read(&plugin, &args.page);
+            Ok(serde_json::to_value(vendetta_protocol::rpc::ui::PageSet {
+                read_ms: read.map(|ago| ago.as_millis() as u64),
+            })?)
         })(),
         "ui_remove_page" => (|| -> Result<Value> {
             let plugin = ui_plugin("ui_remove_page")?;
@@ -182,6 +187,7 @@ pub(super) fn try_handle(
                     vendetta_plugins::ui::wanted(plugin, page)
                 });
             }
+            vendetta_plugins::ui::reading(plugin, page);
             Ok(serde_json::to_value(vendetta_plugins::ui::read_page(
                 plugin, page, args.since,
             )?)?)

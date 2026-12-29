@@ -10,15 +10,19 @@ an OAuth token) alongside cached 5-hour/weekly utilization. Checks:
 - `ui_open` / `ui_page` returns the Usage page with Claude & omp meters and
   omits expired windows
 - No canary email, token, or secret ever reaches `ui_page` or the worker log
+- The other computers are asked for Antigravity's limits when the page is opened and while it stays
+  open, never with nobody looking, and one that hangs holds back nothing of this one's
 - `ui_call` on `refresh` acknowledges and picks up updated `omp-limits.json`
 """
 import contextlib
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -100,11 +104,115 @@ def page(control):
         return None
 
 
+class StandIn:
+    """A worker for the plugin alone, to see what it asks and when: `looking` is whether a
+    client has the page open, and `answer` what the other computers say, after `hang` seconds."""
+
+    def __init__(self, root: Path, answer: dict, hang: float = 0):
+        self.answer, self.hang = answer, hang
+        self.looking, self.used, self.seq = False, 0, 0
+        self.asked, self.sets, self.events = [], [], []
+        root.mkdir(mode=0o700)
+        (root / 'config' / 'vendetta').mkdir(parents=True)
+        (root / 'config' / 'vendetta' / 'config.toml').write_text('[plugins.usage]\n')
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(str(root / 's'))
+        self.listener.listen()
+        threading.Thread(target=self.accept, daemon=True).start()
+        env = {k: v for k, v in os.environ.items() if not k.startswith('CLAUDE')}
+        env |= {'HOME': str(root), 'XDG_STATE_HOME': str(root / 'state'), 'XDG_CONFIG_HOME': str(root / 'config'),
+                'VENDETTA_CONTROL_SOCKET': str(root / 's'), 'VENDETTA_TEST_USAGE_RECHECK_MS': '1500'}
+        self.plugin = subprocess.Popen([PLUGIN], env=env, stdin=subprocess.PIPE)
+
+    def accept(self):
+        while True:
+            peer, _ = self.listener.accept()
+            threading.Thread(target=self.serve, args=(peer,), daemon=True).start()
+
+    def serve(self, peer):
+        with contextlib.suppress(OSError):
+            for line in peer.makefile():
+                asked = json.loads(line)
+                if asked['method'] == 'subscribe':
+                    self.events.append(peer)
+                result = self.reply(asked['method'], asked.get('params') or {})
+                peer.sendall(json.dumps({'type': 'response', 'id': asked['id'], 'result': result}).encode() + b'\n')
+
+    def reply(self, method, params):
+        if method == 'hello':
+            return {'protocol': 1, 'tmux_socket': '', 'version': '0', 'build': ''}
+        if method == 'list_agents':
+            return {'agents': [{'id': 'a', 'provider': 'codex', 'conversation_key': 'c:a'}]}
+        if method == 'agent_info':  # Another figure each time, so that each backstop has something to show.
+            self.used += 0.1
+            return {'limits': [{'name': '5-hour', 'window_minutes': 300, 'used_percent': self.used}]}
+        if method == 'ui_set_page':
+            self.sets.append((time.monotonic(), params['page'], json.dumps(params['nodes'])))
+            return {'read_ms': 100} if self.looking else {'read_ms': 60_000}
+        if method == 'harness_limits':
+            self.asked.append(time.monotonic())
+            time.sleep(self.hang)
+            return self.answer
+        return {}
+
+    def open(self, name):
+        """A client reads the page whole: how long until the plugin set it, as the worker waits for."""
+        before, start = len(self.sets), time.monotonic()
+        self.seq += 1
+        event = {'type': 'event', 'seq': self.seq, 'event': {'kind': 'ui_wanted', 'plugin': 'usage', 'page': name}}
+        self.events[0].sendall(json.dumps(event).encode() + b'\n')
+        return wait(lambda: next((at - start for at, page, _ in self.sets[before:] if page == name), None),
+                    lambda: f'{name} was not set again', timeout=8)
+
+
+def others_are_asked_only_while_someone_looks(root: Path):
+    root.mkdir(mode=0o700)
+    later = int(time.time() * 1000) + 3_600_000
+    there = [{'name': '5-hour', 'scope': 'Gemini Models', 'used_percent': 77.0, 'window_minutes': 300,
+              'resets_at_ms': later, 'as_of_ms': later - 3_600_000}]
+    worker = StandIn(root / 'a', {'name': 'desk', 'workers': [{'id': 'b', 'name': 'attic', 'limits': there}]}, hang=4)
+    silent = StandIn(root / 'b', {'name': 'desk', 'workers': [{'id': 'b', 'name': 'attic', 'limits': []}]})
+    try:
+        for each in (worker, silent):
+            wait(lambda: len(each.sets) > 3, lambda: 'the plugin set no pages', timeout=20)
+        # One that never reads anything is asked again three times, not for ever.
+        assert silent.open('usage') < 2
+        time.sleep(4)
+        assert not worker.asked, 'nobody looks, and others were asked'
+        assert worker.open('usage-own') < 2
+        time.sleep(1)
+        assert not worker.asked, "this computer's own app had others asked"
+
+        # Opened: what is known at once, this computer's figures while the other hangs, then the other's.
+        worker.looking = True
+        assert worker.open('usage') < 2
+        asked = wait(lambda: worker.asked and worker.asked[0], lambda: 'opening asked nobody', timeout=5)
+        shown = wait(lambda: next((at for at, page, nodes in worker.sets if page == 'usage' and '77%' in nodes), None),
+                     lambda: "the other's limits never came", timeout=10)
+        between = [at for at, page, _ in worker.sets if page == 'usage' and asked + 1 < at < shown - 0.5]
+        assert between, 'a computer that hangs held back this one'
+        assert not any('77%' in nodes for _, page, nodes in worker.sets if page == 'usage-own')
+        wait(lambda: len(worker.asked) >= 3, lambda: 'an open page asked no more', timeout=15)
+
+        worker.looking = False
+        time.sleep(6)  # What was asked before the backstop that finds nobody.
+        asked = len(worker.asked)
+        time.sleep(5)
+        assert len(worker.asked) == asked, 'others are still asked once nobody looks'
+        assert len(silent.asked) == 4, silent.asked
+    finally:
+        for each in (worker, silent):
+            each.plugin.terminate()
+            each.plugin.wait(10)
+    print('PASS other computers are asked only while someone has the page open')
+
+
 def main():
     for binary in (BINARY, PLUGIN):
         assert binary.exists(), f'Build first: {build.BUILD} ({binary.name})'
 
     root = Path(tempfile.mkdtemp(prefix='vt-usage-'))
+    others_are_asked_only_while_someone_looks(root / 'o')
     tmux_socket = str(root / 'tmux.sock')
     stateroot = root / 'state'
     stateroot.mkdir(mode=0o700)
@@ -162,6 +270,11 @@ def main():
                 lambda: f'Usage page did not populate card:omp:zai: {page(control)}\n{log.read_text()[-2000:]}',
                 timeout=30,
             )
+            opened = time.monotonic()
+            page(control)
+            opened = time.monotonic() - opened
+            assert opened < 4, f'opening the page waited {opened:.1f} s for the plugin to set it'
+
             serialized = json.dumps(shown)
             assert CANARY_EMAIL not in serialized, 'canary email leaked onto Usage page'
             assert CANARY_TOKEN not in serialized, 'canary token leaked onto Usage page'

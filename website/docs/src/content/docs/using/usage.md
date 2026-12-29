@@ -29,7 +29,7 @@ the freshest reading for each window:
   while no agent runs there, with model-tier meters from `harness-agy`
   (`Gemini Models`, `Claude and GPT models`, and other reported pools) and any `omp` Google
   Antigravity usage, showing 5-hour and weekly usage and reset times. Computers on one login
-  share a card with the freshest reading, told by their windows resetting at the same moment;
+  share a card with the higher reading, told by their windows resetting at the same moment;
   two logins make two cards, each named by its computers. A computer that is away or runs an
   older Vendetta adds no card, and the app of a single computer shows that computer's alone.
 - **Codex / ChatGPT.** One card for the ChatGPT login with plan label and 5-hour and weekly
@@ -48,6 +48,8 @@ windows but the Antigravity of other computers.
 The header shows an **As of** timestamp and updates automatically as agents, proxy holders,
 people, sandboxes, coordinator links, or harnesses change (with a 60-second backstop while live
 sessions run). Select **Refresh** in the header to trigger an immediate re-read.
+Other computers are asked for their Antigravity limits when you open the page or select
+**Refresh**, and each minute while the page stays open.
 
 ## Privacy and credentials
 
