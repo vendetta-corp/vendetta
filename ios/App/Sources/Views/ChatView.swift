@@ -780,7 +780,8 @@ extension ChatView {
         // In the background, newest first: what shows first. Never on the main thread
         // while the chat draws, as a page of older rows arrives mid-scroll.
         Prerender.soon(pending.reversed())
-        feed.prerendered.formUnion(pending.map(\.id))
+        // A reply being written grows: keep it out of `prerendered` so only it renders again.
+        feed.prerendered.formUnion(pending.filter { !$0.writing }.map(\.id))
     }
 
     /// The messages of entries about to show, rendered in the background.

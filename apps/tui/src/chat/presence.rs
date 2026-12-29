@@ -67,7 +67,12 @@ impl ChatView {
     pub(crate) fn off_screen(&mut self) {
         self.transcript_area = ratatui::prelude::Rect::default();
         self.model.log.seen = false;
-        self.model.sync_live_text(false);
+    }
+
+    /// Asks for or stops `live_text` once a whole frame has drawn or focus changed.
+    pub(crate) fn sync_live_text(&mut self) {
+        let on_screen = self.in_front && !self.model.log.shown && !self.transcript_area.is_empty();
+        self.model.sync_live_text(on_screen);
         self.flush();
     }
 

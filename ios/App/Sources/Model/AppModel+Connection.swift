@@ -549,7 +549,7 @@ extension AppModel {
         }
         if frame["type"] == "reply_text" {
             let applied = chat.applying(frame, text: text)
-            if !applied.changes.chats.isEmpty { log.changed(messages: applied.changes.chats, topics: []) }
+            if !applied.changes.chats.isEmpty { log.changed(written: applied.changes.chats) }
             return
         }
         // Applied in place; only what the engine says changed redraws, so a

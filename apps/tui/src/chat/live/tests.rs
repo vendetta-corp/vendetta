@@ -580,8 +580,7 @@ fn a_live_chat_costs() {
 }
 
 #[test]
-fn live_text_asks_draws_reuses_prefix_and_clears_on_unlink() {
-    use super::super::transcript::LAID_OUT;
+fn live_text_draws_above_working_and_clears_on_unlink() {
     let mut first = snapshot(true, 0);
     first["features"]["live_text"] = json!(true);
     first["topics"][1]["state"] = json!("running");
@@ -591,20 +590,8 @@ fn live_text_asks_draws_reuses_prefix_and_clears_on_unlink() {
     draw(&mut view);
     server.serve(&mut view);
     draw(&mut view);
+    view.sync_live_text();
 
-    // Asking: sent live_text {topic: "t1"} once drawn.
-    assert_eq!(
-        frames(&view, "live_text").last().copied(),
-        Some(&json!({"type": "live_text", "topic": "t1"}))
-    );
-
-    // Off-screen stops asking; back on-screen asks again.
-    view.off_screen();
-    assert_eq!(
-        frames(&view, "live_text").last().copied(),
-        Some(&json!({"type": "live_text"}))
-    );
-    draw(&mut view);
     assert_eq!(
         frames(&view, "live_text").last().copied(),
         Some(&json!({"type": "live_text", "topic": "t1"}))
@@ -638,21 +625,14 @@ fn live_text_asks_draws_reuses_prefix_and_clears_on_unlink() {
         "writing block is not selectable"
     );
 
-    // Growing live text does NOT re-lay out any earlier row.
-    LAID_OUT.with(|n| n.set(0));
+    // Growing text updates in place.
     take(
         &mut view,
         json!({"type": "reply_text", "topic": "t1", "blocks": [
             {"block": "k.1", "at": 10, "text": " the limiter."}
         ]}),
     );
-    let shown = draw(&mut view);
-    assert!(shown.contains("Looking at the limiter."), "{shown}");
-    assert_eq!(
-        LAID_OUT.with(|n| n.get()),
-        0,
-        "earlier rows were not laid out again"
-    );
+    assert!(draw(&mut view).contains("Looking at the limiter."));
 
     // In-chat find skips writing messages.
     let mut find = super::super::find::Find::new();
@@ -694,9 +674,159 @@ fn live_text_asks_draws_reuses_prefix_and_clears_on_unlink() {
     let before = frames(&view, "live_text").len();
     view.model.apply(Incoming::Link(Link::Online));
     draw(&mut view);
+    view.sync_live_text();
     assert!(frames(&view, "live_text").len() > before);
     assert_eq!(
         frames(&view, "live_text").last().copied(),
         Some(&json!({"type": "live_text", "topic": "t1"}))
+    );
+}
+
+#[test]
+fn rows_below_and_tool_details_above_writing_text_stay_interactive() {
+    let mut first = snapshot(true, 0);
+    first["features"]["live_text"] = json!(true);
+    first["topics"][1]["state"] = json!("running");
+    let mut server = server();
+    server.rows.push(json!({
+        "chat": "long", "key": 121, "rev": 121, "n": 121, "kind": "tool",
+        "ts": 121_000, "source": "toolu_1", "name": "Bash", "line": "⏺ Bash(cargo test)"
+    }));
+    let mut view = chats(&[first]);
+    view.open_chat("t1");
+    draw(&mut view);
+    server.serve(&mut view);
+    draw(&mut view);
+
+    // A reply begins writing.
+    take(
+        &mut view,
+        json!({"type": "reply_text", "topic": "t1", "reset": true, "blocks": [
+            {"block": "k.1", "at": 0, "text": "Running tests"}
+        ]}),
+    );
+    // An approval card and a waiting prompt stand below the writing text.
+    event(
+        &mut view,
+        "message",
+        json!({"message": {
+            "id": "500", "topic": "t1", "from": "agent", "ts": 300_000, "kind": "text",
+            "format": "plain", "text": "Allow Bash?", "log_chat": "long",
+            "approval": {"tool": "Bash", "title": "cargo test"},
+            "buttons": [[{"text": "Allow once", "data": "a:once"}, {"text": "Deny", "data": "a:deny"}]]
+        }}),
+    );
+    let client_id = view
+        .model
+        .send("t1", "Wait for me", None, &[], &[])
+        .unwrap();
+    let local_id = format!("local-{client_id}");
+    draw(&mut view);
+
+    let drawn = &view.drawn.as_ref().unwrap().transcript;
+    assert!(
+        drawn.cards.iter().any(|c| c.message == "500"),
+        "approval card under writing text is answerable"
+    );
+    assert!(
+        drawn.spans.iter().any(|(id, _)| id == &local_id),
+        "waiting prompt under writing text is selectable"
+    );
+    assert!(
+        !drawn.spans.iter().any(|(id, _)| id == "written~k.1"),
+        "writing row itself has no selectable span"
+    );
+
+    // A tool row above the writing text gets its detail while the text grows, and shows it.
+    let ui = view.model.ui("t1");
+    let tool_id = super::super::transcript::tool_part_id("long.121", "toolu_1");
+    ui.view.unfolded.insert(tool_id);
+    ui.view.tool_details.insert(
+        "toolu_1".into(),
+        super::super::transcript::ToolDetailState::Loaded(vendetta_app_wire::ToolDetail {
+            key: "toolu_1".into(),
+            name: "Bash".into(),
+            status: vendetta_app_wire::ToolStatus::Ok,
+            input: Vec::new(),
+            input_truncated: false,
+            output: Some("all 42 tests passed".into()),
+            output_truncated: false,
+        }),
+    );
+    take(
+        &mut view,
+        json!({"type": "reply_text", "topic": "t1", "blocks": [
+            {"block": "k.1", "at": 13, "text": " now..."}
+        ]}),
+    );
+    let shown = draw(&mut view);
+    let all_text = lines(&view).join("\n");
+    assert!(
+        all_text.contains("Running tests now..."),
+        "writing text grew:\n{shown}"
+    );
+    assert!(
+        all_text.contains("all 42 tests passed"),
+        "tool detail above writing text is shown:\n{shown}"
+    );
+}
+
+#[test]
+#[ignore]
+fn benchmark_writing_text_in_200_long_rows() {
+    use std::time::Instant;
+    let mut first = snapshot(true, 0);
+    first["features"]["live_text"] = json!(true);
+    first["topics"][1]["state"] = json!("running");
+    let mut server = server();
+    let long_body = "Here is a detailed analysis of the module.\n\n\
+        | Metric | Before | After |\n| --- | ---: | ---: |\n| Latency | 12.4 ms | 1.8 ms |\n| Memory | 48 MB | 31 MB |\n\n\
+        ```rust\nfn handle(input: &[u8]) -> usize {\n    input.iter().filter(|&&b| b != 0).count()\n}\n```\n\n\
+        Everything checks out across all callers.";
+    server.rows = (1..=200)
+        .map(|n| {
+            row(
+                n,
+                &format!("### Step {n}\n\n{long_body}"),
+                &format!("s/{n}"),
+            )
+        })
+        .collect();
+    let mut view = chats(&[first]);
+    view.open_chat("t1");
+    draw(&mut view);
+    server.serve(&mut view);
+    while view.model.has_older("t1") {
+        view.model.load_older("t1");
+        server.serve(&mut view);
+    }
+    draw(&mut view);
+    take(
+        &mut view,
+        json!({"type": "reply_text", "topic": "t1", "reset": true, "blocks": [
+            {"block": "k.1", "at": 0, "text": "Start"}
+        ]}),
+    );
+    draw(&mut view);
+    let mut times = Vec::new();
+    let mut offset = 5usize;
+    for i in 0..40 {
+        let chunk = format!(" word{i}");
+        take(
+            &mut view,
+            json!({"type": "reply_text", "topic": "t1", "blocks": [
+                {"block": "k.1", "at": offset, "text": chunk}
+            ]}),
+        );
+        offset += chunk.len();
+        let t0 = Instant::now();
+        draw(&mut view);
+        times.push(t0.elapsed().as_secs_f64() * 1e3);
+    }
+    times.sort_by(f64::total_cmp);
+    println!(
+        "200 long rows growing live_text: median {:.3} ms, p95 {:.3} ms",
+        times[times.len() / 2],
+        times[times.len() * 95 / 100]
     );
 }

@@ -20,6 +20,14 @@ export function unlinked(state: ChatState): void {
   engineReading(state)?.unlinked();
 }
 
+/** Applies a `reply_text` frame in place without replacing `state`; returns the topic IDs whose written text changed. */
+export function applyLiveText(state: ChatState, frame: Record<string, unknown>, text?: string): string[] {
+  const json = engineReading(state)?.apply(text ?? JSON.stringify(frame));
+  if (!json) return [];
+  const report = JSON.parse(json) as { chats?: { key: string }[] };
+  return report.chats?.map((c) => c.key) ?? [];
+}
+
 /** Whether a chat is drawn from its messages: one without a `log`, or that showed them as it got it, until its rows are read. */
 export function drawsMessages(state: ChatState, topic: string): boolean {
   return engineReading(state)?.drawsMessages(topic) ?? false;

@@ -247,7 +247,7 @@ export class ConnectionSlice {
     if (state.kind !== "online") {
       chat.unlinked(this.state);
       this.liveTextSent = undefined;
-      this.liveTextRev++;
+      this.notifyLiveText(this.textListeners.keys());
       this.log.disconnected();
       // Sends the old connection carried will hear nothing more: each goes again on the
       // next, under its own ID, and those never written wait, and say so.
@@ -375,11 +375,8 @@ export class ConnectionSlice {
 
   handle(this: AppStore, frame: Record<string, unknown>, text?: string) {
     if (frame.type === "reply_text") {
-      const [next] = chat.apply(this.state, frame, text);
-      if (next !== this.state) {
-        this.state = next;
-        this.changed();
-      }
+      const changed = chat.applyLiveText(this.state, frame, text);
+      if (changed.length) this.notifyLiveText(changed);
       return;
     }
     // A batch's events are applied in one pass, so views redraw once.

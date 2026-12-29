@@ -435,8 +435,9 @@ export class AppStore {
   liveTextTopic?: string;
   /** The chat `live_text` last asked this connection for. @internal */
   liveTextSent?: string;
-  /** Bumped as the link drops so an open logged chat drops written blocks at once. @internal */
-  liveTextRev = 0;
+  /** Per-topic revision and listeners for `reply_text` / `unlinked`, so only the open logged chat redraws. @internal */
+  textRev = new Map<string, number>();
+  /** @internal */ textListeners = new Map<string, Set<() => void>>();
   /** @internal */ pendingPush?: { target: webPush.PushTarget; from: string };
   /** @internal */ jumpSeq = 0;
   /** @internal */ focusMemo?: { view: chat.ChatState; topic?: string; project?: string; focus: { ids: ReadonlySet<string>; key: string } };
@@ -547,6 +548,28 @@ export class AppStore {
       this.listeners.delete(listener);
     };
   };
+
+  liveTextVersion(topic: string): number {
+    return this.textRev.get(topic) ?? 0;
+  }
+
+  subscribeLiveText(topic: string, listener: Listener): () => void {
+    let set = this.textListeners.get(topic);
+    if (!set) this.textListeners.set(topic, (set = new Set()));
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (!set.size) this.textListeners.delete(topic);
+    };
+  }
+
+  /** Notifies only the open logged chat(s) whose written text changed, leaving the rest of the app untouched. @internal */
+  notifyLiveText(topics: Iterable<string>) {
+    for (const topic of topics) {
+      this.textRev.set(topic, (this.textRev.get(topic) ?? 0) + 1);
+      for (const listener of this.textListeners.get(topic) ?? []) listener();
+    }
+  }
 
   changed() {
     this.version++;

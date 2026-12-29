@@ -1,6 +1,6 @@
 // A live chat drawn from the message log (docs/app-protocol.md, "A live chat from the log"): follows its rows while it is
 // shown, and draws them with what came live, again as either changes.
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import * as chatState from "../../kit/chatState";
 import type { LogSays, LogStand } from "../../kit/log";
 import { formatMoment } from "../../kit/time";
@@ -23,14 +23,17 @@ export function useLogged(topic?: string): Logged | undefined {
   const chat = useApp((s) => s.logOf(topic)?.chat ?? "");
   const view = useApp((s) => (isLogged ? s.log.view(worker, chat) : undefined));
   const live = useApp((s) => (isLogged && topic ? s.state.messages[topic] : undefined));
-  const unlinked = useApp((s) => (isLogged ? s.liveTextRev : 0));
+  const written = useSyncExternalStore(
+    useCallback((listener) => (isLogged && topic ? store.subscribeLiveText(topic, listener) : () => {}), [isLogged, topic]),
+    () => (isLogged && topic ? store.liveTextVersion(topic) : 0),
+  );
   const running = useApp((s) => isLogged && !!topic && s.state.topics[topic]?.state === "running");
   const [due, setDue] = useState(0);
   useEffect(() => (isLogged ? store.log.show(worker, chat) : undefined), [isLogged, worker, chat]);
   const drawn = useMemo(
     () => (view && topic ? store.log.drawLive(topic) : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view, topic, live, unlinked, running, due],
+    [view, topic, live, written, running, due],
   );
   // What never got its row goes, though nothing comes to say so.
   useEffect(() => {

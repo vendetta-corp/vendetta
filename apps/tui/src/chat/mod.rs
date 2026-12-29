@@ -317,8 +317,6 @@ pub(crate) struct ChatView {
     /// Bumped whenever the open chat's transcript must be built again.
     generation: u64,
     drawn: Option<Drawn>,
-    /// Cached lines of the non-writing rows above a reply being written.
-    prefix: Option<transcript::Prefix>,
     /// The card a digit answered when last drawn, and since when it stands there:
     /// none for one the owner selected.
     asked: Option<(CardHit, Option<std::time::Instant>)>,
@@ -455,7 +453,6 @@ impl ChatView {
             drafts: drafts::Drafts::default(),
             generation: 0,
             drawn: None,
-            prefix: None,
             asked: None,
             moved: false,
             answer_guard: answer_guard(),
@@ -562,6 +559,7 @@ impl ChatView {
         }
         let on_screen = self.in_front && !self.model.log.shown && !self.transcript_area.is_empty();
         self.model.keep_info(on_screen);
+        self.model.sync_live_text(on_screen);
         self.model.ask_busy_tool_details_again();
         self.model.log_again();
         if self.model.live_due() {

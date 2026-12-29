@@ -157,3 +157,13 @@ test("scrolled up stays put as a reply grows, and in-chat search ignores writing
   await user.type(input, "UniqueWritingToken");
   expect(within(main()).queryByText(/1 of/)).toBeNull();
 });
+
+test("draws growing live text in a logged chat that has no live messages", async () => {
+  const { store } = await openApp("#/topic/t1", { before: () => mock(`/log/live?topic=t1&chat=${CHAT}&clear=1`) });
+  await waitFor(() => expect(rows().length).toBe(3));
+  expect(store.state.messages.t1).toBeUndefined();
+  await pushText({ type: "reply_text", topic: "t1", reset: true, blocks: [{ block: "z.1", at: 0, text: "All in" }] });
+  await waitFor(() => expect(main().querySelector(`[data-message="written~z.1"]`)).toHaveTextContent("All in"));
+  await pushText({ type: "reply_text", topic: "t1", blocks: [{ block: "z.1", at: 6, text: " the log." }] });
+  await waitFor(() => expect(main().querySelector(`[data-message="written~z.1"]`)).toHaveTextContent("All in the log."));
+});

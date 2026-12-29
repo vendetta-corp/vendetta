@@ -203,8 +203,12 @@ export function logRoute(url: URL): Response | undefined {
       break;
     case "/log/live":
       topics[topic][computer.worker === ANA ? "shared_log" : "log"] = { worker: computer.worker, chat: of };
-      // What was sent before a server names rows comes as history.
-      for (const m of messages) if (m.topic === topic) m.history = true;
+      if (url.searchParams.has("clear")) {
+        for (let i = messages.length - 1; i >= 0; i--) if (messages[i].topic === topic) messages.splice(i, 1);
+      } else {
+        // What was sent before a server names rows comes as history.
+        for (const m of messages) if (m.topic === topic) m.history = true;
+      }
       emit({ type: "topic", topic: topics[topic] });
       emit({ type: "chat_line", ...line(topic) });
       return new Response("ok");

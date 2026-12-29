@@ -20,7 +20,7 @@ final class LogView {
     @ObservationIgnored fileprivate(set) var options: RowsOptions
     @ObservationIgnored fileprivate var drawing = false
     /// Changed again as it was being drawn: what it says alone, or its rows too.
-    @ObservationIgnored fileprivate var due: (any: Bool, rows: Bool) = (false, false)
+    @ObservationIgnored fileprivate var due: (any: Bool, rows: Bool, writingOnly: Bool) = (false, false, false)
     /// The messages rendered ahead already.
     @ObservationIgnored fileprivate var rendered: Set<String> = []
     /// A live chat's agent worked as it was last asked to be drawn.
@@ -154,6 +154,13 @@ final class LogReader {
     func changed(messages: Set<String>, topics: Set<String>) {
         for topic in followed.keys where messages.contains(topic) || topics.contains(topic) {
             aim(topic, changed: messages.contains(topic))
+        }
+    }
+
+    /// These chats' written reply text changed (and nothing else).
+    func changed(written topics: Set<String>) {
+        for topic in followed.keys where topics.contains(topic) {
+            if let view = app?.feed(topic).log { draw(view, writingOnly: true) }
         }
     }
 
@@ -322,8 +329,9 @@ final class LogReader {
     }
 
     /// Draws an open chat again: once for all that changes meanwhile. Without `rows`, only what it says.
-    private func draw(_ view: LogView, rows: Bool = true) {
-        view.due = (true, view.due.rows || rows)
+    private func draw(_ view: LogView, rows: Bool = true, writingOnly: Bool = false) {
+        let only = writingOnly && (!view.due.rows || view.due.writingOnly)
+        view.due = (true, view.due.rows || rows, only)
         guard let book, !view.drawing else { return }
         view.drawing = true
         Task {
@@ -334,7 +342,7 @@ final class LogReader {
                 }
                 let (options, online, last) = (view.options, isOnline, view.due.rows ? nil : view.drawn)
                 let name = view.name
-                view.due = (false, false)
+                view.due = (false, false, false)
                 let next = await work.run { book.drawn(name, options, online: online, last: last, moment: LogReader.moment) }
                 guard book === self.book, let next else { continue }
                 if last == nil { render(next, view) } else if last?.says == next.says, last?.more == next.more { continue }
@@ -347,8 +355,8 @@ final class LogReader {
     /// Draws an app's chat from the log in the engine that has it, on the book's queue: the main thread waits for no more
     /// than what changed takes to draw.
     private func drawLive(_ view: LogView, _ topic: String, _ book: LogBook) async {
-        let (rows, online, name) = (view.due.rows, isOnline, view.name)
-        view.due = (false, false)
+        let (rows, writingOnly, online, name) = (view.due.rows, view.due.writingOnly, isOnline, view.name)
+        view.due = (false, false, false)
         guard let state = app?.chat.reading else { return }
         let next = await work.run {
             book.live(name, topic: topic, in: state, draws: rows, online: online, now: LogReader.now(), moment: LogReader.moment)
@@ -365,8 +373,8 @@ final class LogReader {
             }
         }
         // Another engine took this one's place meanwhile, as when the state is loaded.
-        guard app.chat.reads(as: state) else { return view.due = (true, true) }
-        app.feed(topic).drew(app.chat)
+        guard app.chat.reads(as: state) else { return view.due = (true, true, false) }
+        app.feed(topic).drew(app.chat, writingOnly: writingOnly)
     }
 
     /// What it draws for the first time is laid out ahead, in the background, the newest first.
@@ -443,6 +451,7 @@ final class LogReader {
     /// Forgets every chat, here and on this phone, as the pairing ends.
     func clear() {
         pairing += 1
+        liveTextSent = nil
         again?.task.cancel()
         again = nil
         book = nil
