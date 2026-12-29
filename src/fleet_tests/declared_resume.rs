@@ -404,22 +404,19 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
     let done = b.owner("delete_agent", json!({"agent": inner, "exited": true}));
     assert_eq!(done["deleted"], true, "{done}");
     coordinator.restore();
-    // Only the owner starts a fresh one in place of a conversation that is gone.
-    let start = || a.owner("start_declared", json!({"folder": folder, "id": "remote"}));
-    // B too: until it answers, it may run the file, and a start is refused.
-    wait(
-        || "both are linked again".into(),
-        || {
-            let linked = |worker: &Worker| worker.status()["state"] == "linked";
-            (linked(&a) && linked(&b)).then_some(())
-        },
-    );
-    start();
+    // A tries it there by itself once B is linked again, and never here meanwhile.
     wait(
         || format!("A finds it gone: {}", remote(&a, &folder)),
-        || (remote(&a, &folder)["state"] == "failed").then_some(()),
+        || {
+            let remote = remote(&a, &folder);
+            let why = remote["reason"].as_str().unwrap_or_default().to_owned();
+            (remote["state"] == "failed").then(|| {
+                assert!(why.starts_with("conversation_gone"), "{remote}");
+            })
+        },
     );
-    start();
+    // Only the owner starts a fresh one in place of a conversation that is gone.
+    a.owner("start_declared", json!({"folder": folder, "id": "remote"}));
     let fresh = wait(
         || format!("A starts it afresh on B: {}", remote(&a, &folder)),
         || {

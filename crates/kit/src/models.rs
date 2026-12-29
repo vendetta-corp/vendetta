@@ -547,6 +547,10 @@ pub struct Message {
     /// It was said, but has no row and gets none.
     #[serde(skip)]
     pub unlogged: bool,
+    /// Its agent writes it now, or its row is still on its way: it is no message of the chat's yet,
+    /// so nothing can be done with it.
+    #[serde(skip)]
+    pub writing: bool,
     pub alert: Option<wire::AlertSound>,
     pub page: Option<String>,
     pub timer: Option<wire::Timer>,
@@ -721,6 +725,7 @@ impl Message {
             call: message.call,
             row: None,
             unlogged: false,
+            writing: false,
             alert: message.alert,
             page: message.page,
             timer: message.timer,
@@ -880,7 +885,8 @@ impl Message {
     }
 
     fn may_speak(&self) -> bool {
-        self.from == Sender::Agent && self.kind == Kind::Text && !self.is_thinking
+        let said = self.from == Sender::Agent && self.kind == Kind::Text;
+        said && !self.is_thinking && !self.writing
     }
 
     /// The prose it reads aloud: of its text, or of each response of a running turn.

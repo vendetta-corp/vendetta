@@ -91,6 +91,55 @@ fn agents_outside_tmux_are_live_history_entries() {
     assert_eq!(entries[0].boot, boot_id());
 }
 
+/// An agent is listed before it names its conversation. One that ends before anybody asks for the
+/// history is in it all the same by the conversation a later listing named.
+#[test]
+fn a_listing_records_the_conversation_an_agent_named_since_the_last() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let pid = std::process::id();
+    let start = crate::agents::discovery::process_start(pid);
+    let key = vendetta_protocol::process_key(boot_id(), "codex", pid, &start);
+    let listed = |session: &str, updated_ms| {
+        let found = Discovered::outside_tmux(crate::agents::discovery::Agent {
+            provider: "codex".parse().unwrap(),
+            title: String::new(),
+            pid,
+            session_id: session.into(),
+            state: State::Idle,
+            question_pending: false,
+            detail: "Ready".into(),
+            updated_ms,
+            source: "hook".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
+            bridge_stale_ms: None,
+            limit_resets_ms: None,
+            auth_failed: None,
+            background: None,
+            turn_started_ms: None,
+            permission_mode: None,
+            choice_ms: None,
+            compacting_ms: None,
+            headless: false,
+        });
+        sight_in(
+            dir.path(),
+            [(key.as_str(), session)].into_iter(),
+            &[],
+            &[found],
+        );
+        let name = observation_of("codex", pid, &start);
+        let entries = read_journal(&dir.path().join(format!("{name}.json"))).unwrap();
+        let sessions = entries.into_iter().map(|entry| entry.session_id);
+        sessions.collect::<Vec<_>>()
+    };
+    assert_eq!(listed("", 1), [""]);
+    assert_eq!(listed("first", 2), ["", "first"]);
+    // Only a conversation is recorded so, not each change of its state.
+    assert_eq!(listed("first", 3), ["", "first"]);
+    assert_eq!(listed("second", 4), ["", "first", "second"]);
+    assert_eq!(listed("first", 5), ["", "first", "second", "first"]);
+}
+
 #[test]
 fn history_lock_release_does_not_wait_for_inherited_descriptors() {
     let dir = vendetta_layers_testing::tempdir().unwrap();

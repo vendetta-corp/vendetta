@@ -172,6 +172,8 @@ struct Shared {
     door: crate::door::Door,
     connections: Connections,
     log: log::Log,
+    /// The replies devices show as they are written.
+    live_text: Mutex<live_text::Texts>,
     page_saves: fleet_pages::Saves,
     calls: Mutex<Calls>,
     narrations: AtomicUsize,
@@ -240,6 +242,7 @@ impl Shared {
             // Each connection's session says so for its own.
             deflate_stream: false,
             send_age: true,
+            live_text: true,
         }
     }
 }
@@ -356,6 +359,7 @@ pub(crate) fn start(
         worker_outdated: AtomicBool::new(false),
         ui: Mutex::new(ui::Ui::default()),
         page_state: page_state::Live::default(),
+        live_text: Mutex::default(),
         bindings: Mutex::new(None),
         voice: std::sync::OnceLock::new(),
         stop,
@@ -402,6 +406,7 @@ mod fleet_pages;
 mod handle;
 mod harnesses;
 mod live_log;
+mod live_text;
 mod log;
 mod notes;
 mod page_state;

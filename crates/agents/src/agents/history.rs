@@ -856,12 +856,23 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
     Ok(append_entry(dir, source, entry)? == Appended::Written)
 }
 
+/// Whether `lock` was taken within a few tries, which bound an observer's latency.
+fn locked_soon(lock: impl Fn() -> bool) -> bool {
+    (0..5).any(|attempt| {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        lock()
+    })
+}
+
 fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
     private_dir(dir)?;
     // Coordinate expiry with writers, including writers waiting on a journal
     // lock. Lock the directory inode so cleanup cannot split a lock namespace.
     let directory_lock = fs::File::open(dir)?;
-    if directory_lock.try_lock_shared().is_err() {
+    // A listing holds it for a moment, as it looks for what expired.
+    if !locked_soon(|| directory_lock.try_lock_shared().is_ok()) {
         return Ok(Appended::Skipped);
     }
     let _directory_lock = Lock(directory_lock);
@@ -883,15 +894,9 @@ fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
         .truncate(false)
         .mode(0o600)
         .open(dir.join(format!("{name}.lock")))?;
-    // A concurrent hook may still be finishing. Bound observer latency.
-    for attempt in 0..5 {
-        if lock.try_lock().is_ok() {
-            break;
-        }
-        if attempt == 4 {
-            return Ok(Appended::Skipped);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(2));
+    // A concurrent hook may still be finishing.
+    if !locked_soon(|| lock.try_lock().is_ok()) {
+        return Ok(Appended::Skipped);
     }
     let _lock = Lock(lock);
     let destination = dir.join(format!("{name}.json"));
@@ -976,20 +981,29 @@ fn observation_of(provider: &str, pid: u32, process_start: &str) -> String {
     format!("observed-{provider}-{pid}-{process_start}")
 }
 
-/// Records those of a listing's agents, by `process_keys`, that no journal was observed of yet:
-/// one that ends before anybody asks for the history ran among them all the same.
+/// Records those of a listing's agents, each by its process key and session, that no journal was
+/// observed of yet in that conversation: one that ends before anybody asks for the history ran
+/// among them all the same, and is resumed by the conversation a listing named.
 pub fn sight<'a>(
-    process_keys: impl Iterator<Item = &'a str>,
+    agents: impl Iterator<Item = (&'a str, &'a str)>,
     panes: &[Pane],
     unplaced: &[Discovered],
 ) {
-    let dir = directory();
-    let new: std::collections::HashSet<(u32, &str)> = process_keys
-        .filter_map(vendetta_protocol::process_identity)
-        .filter(|(_, provider, pid, start)| {
-            !was_observed(&dir, &observation_of(provider, *pid, start))
+    sight_in(&directory(), agents, panes, unplaced);
+}
+
+fn sight_in<'a>(
+    dir: &Path,
+    agents: impl Iterator<Item = (&'a str, &'a str)>,
+    panes: &[Pane],
+    unplaced: &[Discovered],
+) {
+    let new: std::collections::HashSet<(u32, &str)> = agents
+        .filter_map(|(key, session)| Some((vendetta_protocol::process_identity(key)?, session)))
+        .filter(|((_, provider, pid, start), session)| {
+            !was_observed_in(dir, &observation_of(provider, *pid, start), session)
         })
-        .map(|(_, _, pid, start)| (pid, start))
+        .map(|((_, _, pid, start), _)| (pid, start))
         .collect();
     if new.is_empty() {
         return;
@@ -999,9 +1013,41 @@ pub fn sight<'a>(
             if entry.updated_ms == 0 {
                 entry.updated_ms = chrono::Utc::now().timestamp_millis();
             }
-            observe(&dir, &entry);
+            observe(dir, &entry);
         }
     }
+}
+
+/// Whether the journal `name` of an observation has its process last in conversation `session`;
+/// with none named yet, whether it is there. One found is remembered: a listing asks of every
+/// agent, and a journal is read again only once its agent is in another conversation.
+fn was_observed_in(dir: &Path, name: &str, session: &str) -> bool {
+    if session.is_empty() {
+        return was_observed(dir, name);
+    }
+    vendetta_instance::instance_local! {
+        static LAST: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> =
+            std::sync::Mutex::new(std::collections::BTreeMap::new());
+    }
+    let journal = dir.join(format!("{name}.json"));
+    let last = || LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if last().get(&journal).is_some_and(|known| known == session) {
+        return true;
+    }
+    let found = read_journal(&journal)
+        .and_then(|entries| Some(entries.last()?.session_id == session))
+        .unwrap_or_default();
+    let mut last = last();
+    // Bounded: the listed ones are found again.
+    if last.len() >= 4096 {
+        last.clear();
+    }
+    match found {
+        true => last.insert(journal, session.to_owned()),
+        // It is recorded in this one now: back in the one before, it is again.
+        false => last.remove(&journal),
+    };
+    found
 }
 
 /// Records a live agent's observation, as [`append`] does, unless its

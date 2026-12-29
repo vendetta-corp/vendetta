@@ -209,6 +209,12 @@ pub(super) fn session(
         };
         if let Some(snapshot) = resync {
             out.text(socket, snapshot)?;
+            live_text::again(shared, connection);
+        }
+        // Before the events, one of which may bring the row a block of it became: the device knows by
+        // then which that is.
+        while let Some(text) = live_text::next(shared, connection) {
+            out.send(socket, &text)?;
         }
         out.events(socket, &events, cursor, &copies)?;
         for payload in direct {
