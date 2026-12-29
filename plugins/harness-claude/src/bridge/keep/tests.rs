@@ -996,6 +996,545 @@ fn the_next_keeper_knows_what_became_of_a_message() {
     assert!(said.unwrap().contains("read") && sent == 0);
 }
 
+/// Sends a `live` read request on `keeper`'s socket interface; returns the reader's end.
+fn reads_live(
+    keeper: &mut Keeper,
+    after: Option<&str>,
+    wait_ms: u64,
+) -> std::io::BufReader<UnixStream> {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut asked = json!({
+        "v": 1,
+        "identity": keeper.desk.host.identity,
+        "op": "live",
+        "wait_ms": wait_ms,
+    });
+    if let Some(after) = after {
+        asked["after"] = json!(after);
+    }
+    (&ours).write_all(format!("{asked}\n").as_bytes()).unwrap();
+    keeper.desk.host.external(theirs).unwrap();
+    std::io::BufReader::new(ours)
+}
+
+fn told_live(mut reader: std::io::BufReader<UnixStream>) -> Value {
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut reader, &mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+fn stream_message_start(msg_id: &str, parent: Value) -> Value {
+    json!({
+        "type": "stream_event",
+        "event": {
+            "type": "message_start",
+            "message": {
+                "id": msg_id,
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-4-5",
+                "stop_sequence": null,
+                "usage": {"input_tokens": 1000, "output_tokens": 10},
+                "content": [],
+                "stop_reason": null
+            }
+        },
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "parent_tool_use_id": parent,
+        "api_message_id": msg_id
+    })
+}
+
+fn stream_block_start(msg_id: &str, index: u64, kind: &str, parent: Value) -> Value {
+    let block = match kind {
+        "text" => json!({"type": "text", "text": ""}),
+        "thinking" => json!({"type": "thinking", "thinking": ""}),
+        "tool_use" => json!({"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}),
+        other => json!({"type": other}),
+    };
+    json!({
+        "type": "stream_event",
+        "event": {"type": "content_block_start", "index": index, "content_block": block},
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "parent_tool_use_id": parent,
+        "api_message_id": msg_id
+    })
+}
+
+fn stream_text_delta(msg_id: &str, index: u64, text: &str, parent: Value) -> Value {
+    json!({
+        "type": "stream_event",
+        "event": {
+            "type": "content_block_delta",
+            "index": index,
+            "delta": {"type": "text_delta", "text": text}
+        },
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "parent_tool_use_id": parent,
+        "api_message_id": msg_id
+    })
+}
+
+fn stream_block_stop(msg_id: &str, index: u64, parent: Value) -> Value {
+    json!({
+        "type": "stream_event",
+        "event": {"type": "content_block_stop", "index": index},
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "parent_tool_use_id": parent,
+        "api_message_id": msg_id
+    })
+}
+
+fn assistant_row(msg_id: &str, uuid: &str, text: &str, parent: Value) -> Value {
+    json!({
+        "type": "assistant",
+        "message": {
+            "id": msg_id,
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-4-5",
+            "stop_sequence": null,
+            "usage": {"input_tokens": 1000, "output_tokens": 10},
+            "content": [{"type": "text", "text": text}],
+            "stop_reason": null
+        },
+        "parent_tool_use_id": parent,
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "uuid": uuid,
+        "timestamp": "2026-12-29T01:37:25.858Z"
+    })
+}
+
+#[test]
+fn live_reply_grows_and_becomes_its_message_log_row() {
+    use vendetta_harness::wire::{LogRead, LogSaid, SessionRef, row_source};
+
+    let (mut keeper, folder) = keeper();
+    // Inspect reports live: true for a headless keeper.
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let inspect = json!({"v": 1, "identity": keeper.desk.host.identity, "op": "inspect"});
+    (&ours)
+        .write_all(format!("{inspect}\n").as_bytes())
+        .unwrap();
+    keeper.desk.host.external(theirs).unwrap();
+    assert_eq!(told_live(std::io::BufReader::new(ours))["live"], true);
+
+    let first = reads_live(&mut keeper, None, 10_000);
+    keeper.heard(&stream_message_start("msg_stand_in_1", Value::Null));
+    keeper.heard(&stream_block_start(
+        "msg_stand_in_1",
+        0,
+        "text",
+        Value::Null,
+    ));
+    keeper.heard(&stream_text_delta("msg_stand_in_1", 0, "Hel", Value::Null));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(first);
+    assert_eq!(
+        (&answer["ok"], &answer["supported"]),
+        (&json!(true), &json!(true))
+    );
+    let block_id = answer["blocks"][0]["block"].as_str().unwrap().to_owned();
+    assert_eq!(answer["blocks"][0]["at"], 0);
+    assert_eq!(answer["blocks"][0]["text"], "Hel");
+    assert!(answer["blocks"][0]["source"].is_null());
+
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+    let second = reads_live(&mut keeper, Some(&cursor), 10_000);
+    keeper.heard(&stream_text_delta("msg_stand_in_1", 0, "lo!", Value::Null));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(second);
+    assert_eq!(answer["blocks"][0]["block"], block_id);
+    assert_eq!(answer["blocks"][0]["at"], 3);
+    assert_eq!(answer["blocks"][0]["text"], "lo!");
+    assert!(answer["blocks"][0]["source"].is_null());
+
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+    let final_read = reads_live(&mut keeper, Some(&cursor), 10_000);
+    let row_uuid = "f9207f07-d9e3-496c-88ee-a076fc38d5d8";
+    let row = assistant_row("msg_stand_in_1", row_uuid, "Hello!", Value::Null);
+    keeper.heard(&row);
+    keeper.heard(&stream_block_stop("msg_stand_in_1", 0, Value::Null));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(final_read);
+    let live_source = answer["blocks"][0]["source"].as_str().unwrap().to_owned();
+    assert_eq!(live_source, row_source(row_uuid, 0));
+
+    // Show that `source` is the exact row name the message log gives this transcript line.
+    let transcript = folder
+        .path()
+        .join("f1bc30ff-acfd-4994-8c05-43957680a635.jsonl");
+    let user_row = json!({
+        "type": "user",
+        "isSidechain": false,
+        "message": {"role": "user", "content": "hi"},
+        "sessionId": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "uuid": UUID,
+        "timestamp": "2026-12-29T01:37:25.846Z",
+        "cwd": folder.path(),
+    });
+    let mut stored_row = row.clone();
+    stored_row["isSidechain"] = json!(false);
+    stored_row["sessionId"] = json!("f1bc30ff-acfd-4994-8c05-43957680a635");
+    stored_row["cwd"] = json!(folder.path());
+    stored_row["message"]["stop_reason"] = json!("end_turn");
+    std::fs::write(&transcript, format!("{user_row}\n{stored_row}\n")).unwrap();
+    let part = vendetta_harness::Harness::log_part(
+        &vendetta_harness::served::Served::new(&vendetta_harness_claude::Claude),
+        &LogRead {
+            session: SessionRef {
+                session_id: "f1bc30ff-acfd-4994-8c05-43957680a635".into(),
+                hint: Some(transcript),
+            },
+            offset: 0,
+            mark: 0,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let log_source = part
+        .records
+        .iter()
+        .find_map(|record| match &record.said {
+            LogSaid::Reply { text, .. } if text == "Hello!" => {
+                Some(row_source(&record.source, record.part))
+            }
+            _ => None,
+        })
+        .expect("assistant reply in message log");
+    assert_eq!(live_source, log_source);
+}
+
+#[test]
+fn live_reply_taken_back_when_made_again() {
+    let (mut keeper, _folder) = keeper();
+    let first = reads_live(&mut keeper, None, 10_000);
+    keeper.heard(&stream_message_start("msg_try_1", Value::Null));
+    keeper.heard(&stream_block_start("msg_try_1", 0, "text", Value::Null));
+    keeper.heard(&stream_text_delta("msg_try_1", 0, "TRY1", Value::Null));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(first);
+    let old_block = answer["blocks"][0]["block"].as_str().unwrap().to_owned();
+    assert_eq!(answer["blocks"][0]["text"], "TRY1");
+
+    // Request fails before any `assistant` row; Claude starts a new message.
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+    let retry = reads_live(&mut keeper, Some(&cursor), 10_000);
+    keeper.heard(&stream_message_start("msg_try_2", Value::Null));
+    keeper.heard(&stream_block_start("msg_try_2", 0, "text", Value::Null));
+    keeper.heard(&stream_text_delta("msg_try_2", 0, "TRY2", Value::Null));
+    keeper.heard(&assistant_row(
+        "msg_try_2",
+        "uuid-try2",
+        "TRY2",
+        Value::Null,
+    ));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(retry);
+    let blocks = answer["blocks"].as_array().unwrap();
+    assert_eq!(blocks.len(), 2, "{answer}");
+    assert_eq!(blocks[0]["block"], old_block);
+    assert_eq!(blocks[0]["gone"], true);
+    assert_eq!(blocks[1]["text"], "TRY2");
+    assert_eq!(blocks[1]["source"], "uuid-try2/0");
+}
+
+#[test]
+fn live_reply_taken_back_on_stop_hook_compact_and_new_conversation() {
+    let (mut keeper, _folder) = keeper();
+
+    // 1. Stopped (turn ends via `result` with no `assistant` row).
+    let read = reads_live(&mut keeper, None, 10_000);
+    keeper.heard(&stream_message_start("msg_stop", Value::Null));
+    keeper.heard(&stream_block_start("msg_stop", 0, "text", Value::Null));
+    keeper.heard(&stream_text_delta("msg_stop", 0, "Cut short", Value::Null));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(read);
+    let block = answer["blocks"][0]["block"].as_str().unwrap().to_owned();
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+
+    let next_read = reads_live(&mut keeper, Some(&cursor), 10_000);
+    keeper.heard(&json!({
+        "type": "result",
+        "subtype": "success",
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "result": ""
+    }));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(next_read);
+    assert_eq!(answer["blocks"][0]["block"], block);
+    assert_eq!(answer["blocks"][0]["gone"], true);
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+
+    // 2. Stop hook sends the reply back (even after it became a row).
+    let read = reads_live(&mut keeper, Some(&cursor), 10_000);
+    keeper.heard(&stream_message_start("msg_bad", Value::Null));
+    keeper.heard(&stream_block_start("msg_bad", 0, "text", Value::Null));
+    keeper.heard(&stream_text_delta("msg_bad", 0, "Bad link", Value::Null));
+    keeper.heard(&assistant_row(
+        "msg_bad",
+        "uuid-bad",
+        "Bad link",
+        Value::Null,
+    ));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(read);
+    let bad_block = answer["blocks"][0]["block"].as_str().unwrap().to_owned();
+    assert_eq!(answer["blocks"][0]["source"], "uuid-bad/0");
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+
+    let sent_back = reads_live(&mut keeper, Some(&cursor), 10_000);
+    keeper.heard(&json!({
+        "type": "user",
+        "isMeta": true,
+        "parent_tool_use_id": null,
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "message": {
+            "role": "user",
+            "content": format!("Stop hook feedback: {}", vendetta_harness::native::LINKS_NOTICE)
+        }
+    }));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(sent_back);
+    assert_eq!(answer["blocks"][0]["block"], bad_block);
+    assert_eq!(answer["blocks"][0]["gone"], true);
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+
+    // 3. `/compact`: takes back open text and ignores anything streamed while compacting.
+    let read = reads_live(&mut keeper, Some(&cursor), 10_000);
+    keeper.heard(&stream_message_start("msg_pre_c", Value::Null));
+    keeper.heard(&stream_block_start("msg_pre_c", 0, "text", Value::Null));
+    keeper.heard(&stream_text_delta("msg_pre_c", 0, "Before", Value::Null));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(read);
+    let pre_c = answer["blocks"][0]["block"].as_str().unwrap().to_owned();
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+
+    let compacted = reads_live(&mut keeper, Some(&cursor), 10_000);
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "status",
+        "status": "compacting",
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635"
+    }));
+    keeper.heard(&stream_message_start("msg_during_c", Value::Null));
+    keeper.heard(&stream_block_start("msg_during_c", 0, "text", Value::Null));
+    keeper.heard(&stream_text_delta(
+        "msg_during_c",
+        0,
+        "Summary",
+        Value::Null,
+    ));
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "compact_boundary",
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635"
+    }));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(compacted);
+    assert_eq!(answer["blocks"].as_array().unwrap().len(), 1, "{answer}");
+    assert_eq!(answer["blocks"][0]["block"], pre_c);
+    assert_eq!(answer["blocks"][0]["gone"], true);
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+
+    // 4. New conversation: waiting reader is refused with `stale_identity`.
+    let waiting = reads_live(&mut keeper, Some(&cursor), 10_000);
+    keeper.heard(&json!({
+        "type": "system",
+        "subtype": "init",
+        "session_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    }));
+    let refused = told_live(waiting);
+    assert_eq!(refused["error"], "stale_identity");
+    assert_eq!(refused["rejected"], true);
+}
+
+#[test]
+fn live_reply_ignores_subagent_thinking_and_tool_input() {
+    let (mut keeper, _folder) = keeper();
+    let read = reads_live(&mut keeper, None, 0);
+    let sub = json!("toolu_10d6f20b62b14db4987c");
+    // Sub-agent text.
+    keeper.heard(&stream_message_start("msg_sub", sub.clone()));
+    keeper.heard(&stream_block_start("msg_sub", 0, "text", sub.clone()));
+    keeper.heard(&stream_text_delta("msg_sub", 0, "CHILD", sub.clone()));
+    keeper.heard(&assistant_row("msg_sub", "uuid-sub", "CHILD", sub));
+    // Main conversation thinking + tool_use.
+    keeper.heard(&stream_message_start("msg_main", Value::Null));
+    keeper.heard(&stream_block_start("msg_main", 0, "thinking", Value::Null));
+    keeper.heard(&json!({
+        "type": "stream_event",
+        "event": {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "thinking_delta", "thinking": "secret thoughts"}
+        },
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "parent_tool_use_id": null,
+        "api_message_id": "msg_main"
+    }));
+    keeper.heard(&stream_block_start("msg_main", 1, "tool_use", Value::Null));
+    keeper.heard(&json!({
+        "type": "stream_event",
+        "event": {
+            "type": "content_block_delta",
+            "index": 1,
+            "delta": {"type": "input_json_delta", "partial_json": "{\"command\":\"ls\"}"}
+        },
+        "session_id": "f1bc30ff-acfd-4994-8c05-43957680a635",
+        "parent_tool_use_id": null,
+        "api_message_id": "msg_main"
+    }));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(read);
+    assert_eq!(answer["supported"], true);
+    assert_eq!(answer["blocks"], json!([]));
+}
+
+#[test]
+fn a_new_keeper_in_mid_block_skips_it_and_goes_on_with_the_next() {
+    let (mut was, _folder) = keeper();
+    let _reader = reads_live(&mut was, None, 10_000);
+    was.heard(&stream_message_start("msg_mid", Value::Null));
+    was.heard(&stream_block_start("msg_mid", 0, "text", Value::Null));
+    was.heard(&stream_text_delta("msg_mid", 0, "first half", Value::Null));
+    // Nothing of the text is ever in `noted()`.
+    let noted = was.noted();
+    assert!(noted["live"].is_null(), "{noted}");
+    assert!(!noted.to_string().contains("first half"), "{noted}");
+
+    // New keeper takes over in mid-block 0.
+    let (mut keeper, _folder) = next(&was, Default::default(), "running", json!([]));
+    let read = reads_live(&mut keeper, None, 10_000);
+    // Rest of block 0 arrives -> ignored (no beginning).
+    keeper.heard(&stream_text_delta(
+        "msg_mid",
+        0,
+        " second half",
+        Value::Null,
+    ));
+    keeper.heard(&assistant_row(
+        "msg_mid",
+        "uuid-mid-0",
+        "first half second half",
+        Value::Null,
+    ));
+    keeper.heard(&stream_block_stop("msg_mid", 0, Value::Null));
+    keeper.desk.host.serve_reads(Instant::now());
+    // Block 1 starts -> streamed normally.
+    keeper.heard(&stream_block_start("msg_mid", 1, "text", Value::Null));
+    keeper.heard(&stream_text_delta("msg_mid", 1, "Next block", Value::Null));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(read);
+    let blocks = answer["blocks"].as_array().unwrap();
+    assert_eq!(blocks.len(), 1, "{answer}");
+    assert_eq!(blocks[0]["text"], "Next block");
+    assert!(blocks[0]["source"].is_null());
+
+    let cursor = answer["cursor"].as_str().unwrap().to_owned();
+    let end_read = reads_live(&mut keeper, Some(&cursor), 10_000);
+    keeper.heard(&assistant_row(
+        "msg_mid",
+        "uuid-mid-1",
+        "Next block",
+        Value::Null,
+    ));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(end_read);
+    assert_eq!(answer["blocks"][0]["source"], "uuid-mid-1/0");
+}
+
+#[test]
+fn two_text_blocks_in_one_message_become_their_own_rows() {
+    let (mut keeper, _folder) = keeper();
+    let read0 = reads_live(&mut keeper, None, 10_000);
+    keeper.heard(&stream_message_start("msg_two", Value::Null));
+    keeper.heard(&stream_block_start("msg_two", 0, "text", Value::Null));
+    keeper.heard(&stream_text_delta("msg_two", 0, "First ", Value::Null));
+    keeper.heard(&stream_text_delta("msg_two", 0, "block", Value::Null));
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer0 = told_live(read0);
+    let block0 = answer0["blocks"][0]["block"].as_str().unwrap().to_owned();
+    assert_eq!(answer0["blocks"][0]["text"], "First block");
+
+    let cursor = answer0["cursor"].as_str().unwrap().to_owned();
+    let read1 = reads_live(&mut keeper, Some(&cursor), 10_000);
+    keeper.heard(&assistant_row(
+        "msg_two",
+        "uuid-block-0",
+        "First block",
+        Value::Null,
+    ));
+    keeper.heard(&stream_block_stop("msg_two", 0, Value::Null));
+    keeper.heard(&stream_block_start("msg_two", 1, "text", Value::Null));
+    keeper.heard(&stream_text_delta("msg_two", 1, "Second ", Value::Null));
+    keeper.heard(&stream_text_delta("msg_two", 1, "block", Value::Null));
+    keeper.heard(&assistant_row(
+        "msg_two",
+        "uuid-block-1",
+        "Second block",
+        Value::Null,
+    ));
+    keeper.heard(&stream_block_stop("msg_two", 1, Value::Null));
+    keeper.desk.host.serve_reads(Instant::now());
+
+    let answer1 = told_live(read1);
+    let blocks = answer1["blocks"].as_array().unwrap();
+    assert_eq!(blocks.len(), 2, "{answer1}");
+    assert_eq!(blocks[0]["block"], block0);
+    assert_eq!(blocks[0]["source"], "uuid-block-0/0");
+    assert_ne!(blocks[1]["block"], block0);
+    assert_eq!(blocks[1]["text"], "Second block");
+    assert_eq!(blocks[1]["source"], "uuid-block-1/0");
+}
+
+#[test]
+fn a_hundred_pieces_with_no_reader_keep_nothing_and_write_no_file() {
+    use std::os::unix::fs::MetadataExt;
+
+    let (mut keeper, folder) = keeper();
+    let pipes_dir = std::fs::canonicalize(folder.path()).unwrap().join("keep");
+    let mut held = held(&pipes_dir, "60");
+    keeper.desk.host.persist().unwrap();
+    held.note(&keeper).unwrap();
+    let inode = |path: &std::path::Path| {
+        let meta = std::fs::metadata(path).unwrap();
+        (meta.dev(), meta.ino())
+    };
+    let record_before = inode(&keeper.desk.host.hook);
+    let note_before = inode(&held.pipes.notes());
+
+    assert!(!keeper.heard(&stream_message_start("msg_unread", Value::Null)));
+    assert!(!keeper.heard(&stream_block_start("msg_unread", 0, "text", Value::Null)));
+    for i in 0..100 {
+        assert!(
+            !keeper.heard(&stream_text_delta(
+                "msg_unread",
+                0,
+                &format!("piece-{i} "),
+                Value::Null,
+            )),
+            "stream_event must not mark keeper dirty"
+        );
+    }
+    assert!(!keeper.heard(&stream_block_stop("msg_unread", 0, Value::Null)));
+    // Even if persist/note were called, neither writes a new file.
+    keeper.desk.host.persist().unwrap();
+    held.note(&keeper).unwrap();
+    assert_eq!(inode(&keeper.desk.host.hook), record_before);
+    assert_eq!(inode(&held.pipes.notes()), note_before);
+
+    // A reader arriving afterwards sees nothing of the unread reply.
+    let read = reads_live(&mut keeper, None, 0);
+    keeper.desk.host.serve_reads(Instant::now());
+    let answer = told_live(read);
+    assert_eq!(answer["supported"], true);
+    assert_eq!(answer["blocks"], json!([]));
+    drop(held);
+}
+
 /// The keeper before this one ended before it heard that Claude has the message.
 #[test]
 fn a_message_claude_took_from_an_earlier_keeper_is_not_given_again() {
@@ -1012,7 +1551,9 @@ fn a_message_claude_took_from_an_earlier_keeper_is_not_given_again() {
     let started = json!({"type": "command_lifecycle", "command_uuid": UUID, "state": "started"});
     for lines in [vec![&started, &replay], vec![&started], vec![&replay]] {
         let mut keeper = lost();
-        lines.iter().for_each(|line| keeper.heard(line));
+        for line in &lines {
+            keeper.heard(line);
+        }
         let again = submit(&mut keeper, "hello");
         assert!(answered(again).unwrap().contains("\"read\""));
         assert!(keeper.desk.out.is_empty(), "{lines:?}");
