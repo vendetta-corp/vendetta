@@ -243,8 +243,8 @@ cloned if there is none, else a new folder in Chats. The agent starts and is tol
   and its agent is told so.
 - Links and keys of before open it at the new place, and lists show it there alone.
 - A message sent while it moves waits, and is given at the new place. What is queued
-  with "After this turn" goes along in its order, paused if it was; a "Not confirmed" one stays. A schedule of it due
-  meanwhile waits too.
+  with "After this turn" goes along in its order, paused if it was; a "Not confirmed" one
+  stays. A schedule of it due meanwhile waits too.
 - Work that was not pushed stays where it is.
 - Moving it to the computer it is leaving gives the move up.
 - Deleting it deletes what is left of it at the other computers too, once they are on.
