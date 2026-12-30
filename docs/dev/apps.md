@@ -25,7 +25,7 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 - A chat's `managers`: the teams watcher's placement, else its agent's listing, else an unbound start's `managed_by`; a new member never shows top-level first.
 - `page_state`: at most 16 followed pages per connection; inotify only while some page is followed; frames never go to the connection whose save it was.
 - Reply videos convert off the router thread, one at a time; a reply never waits for its conversion.
-- Foreground presence (`presence {foreground, topic?}`) expires on the server after 90 s unless renewed; active clients renew every 60 s. Web counts as foreground only while visible, focused, and active within 2 min (pointer, key, or scroll), reporting immediately on `visibilitychange`, `focus`, `blur`, and `pagehide`. iOS reports foreground only in `.active` (`.inactive`, `.background`, and locked screen report `false`).
+- Foreground presence (`presence {foreground, topic?}`) expires on the server after 90 s; active clients renew every 60 s. Web counts as foreground only while visible, focused, and active within 2 min (pointer, key, or scroll), reporting each change at once; iOS only in `.active`.
 - No app leaves its server by itself: the owner chooses (`Computers.swift`, `servers.ts`), and nothing written for one server goes to another. Which workers are out of reach is the kit's `connect.rs`. What the web keeps of one server goes through `readHere`, `writeHere`, `openStore`, a write that must last through `keeping`. Worker icons are validated in `vendetta_app_wire::workers`, which the coordinator checks too.
 
 ### Clients
@@ -39,8 +39,9 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 
 ## Behavior to preserve
 
-- "The move should be in the dropdown where the host is shown with a confirmation after a different host is selected. Showing other agents on that host is useless so just change this to changing hosts." (owner, 2026-12-29): on web and iOS, **Details → Host** is the single place to move a chat (checked current computer, greyed unavailable computers with reason under their name, plain text without an arrow where a chat cannot move, confirmation dialog on picking another host, target + status and `Stay on NAME` while waiting/moving); `"Move to another computer…"` stays only in the terminal app's chat menu.
-- A reply being written (`reply_text`) flows smoothly per frame via the kit's `pace` (web `PacedMarkdown` on `requestAnimationFrame`, iOS `WritingPacer` on a 60 Hz `CADisplayLink`), redrawing only the writing row, following the bottom smoothly unless scrolled up, draining quickly without jumping when `source` or its row arrives, showing mid-reply `reset` blocks and history immediately, and stopping timers in the background or under Reduce Motion.
+- On web and iOS, **Details → Host** is the single place to move a chat, and lists no other agents of a host: the current computer checked, unavailable ones greyed with the reason under their name, plain text without an arrow where a chat cannot move, a confirmation on picking another, target, status and `Stay on NAME` while waiting or moving. `"Move to another computer…"` stays only in the terminal app's chat menu.
+- A reply being written (`reply_text`) flows smoothly per frame via the kit's `pace` (web `PacedMarkdown`, iOS `WritingPacer`), redrawing only the writing row, following the bottom unless scrolled up, draining quickly without jumping when `source` or its row arrives, showing mid-reply `reset` blocks and history immediately, and stopping timers in the background or under Reduce Motion.
+
 ## Validation
 
 - On a Mac, `cargo test` runs all tests in one process: a test's switch (stand-in converter, polled folder) belongs to its thread or fixture, never the process; a test waiting on frames runs under a whole-test limit (`page_state.rs`'s `limited`).

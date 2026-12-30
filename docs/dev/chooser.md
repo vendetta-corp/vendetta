@@ -14,7 +14,7 @@
 
 ### Layout and navigation
 
-- Default is the projects view: projects left with the selected project's agents beneath, history top right, preview below. `[tui.layout]` places and sizes panels; `tree` lists every project's agents in one list. A nonsensical one falls back to the default, saying why.
+- Default is the projects view: projects left with the selected project's agents beneath, history top right, preview below. `[tui.layout]` places and sizes panels (`tree`: every project's agents in one list); a nonsensical one falls back to the default, saying why.
 - Projects view: Enter (or an immediate hint) and Right enter a project's agents, reselecting the last one; Left from their first level and Esc go back. Search filters the list it began in (projects by name, or one project's agents, other projects whole); Enter keeps filter and selection. Tab, hints, Esc among projects, and `g` act as in the tree.
 - The projects view previews only a live agent; otherwise history takes the preview's room.
 - Compact mode: auto below 100 columns or 24 rows (configurable).
@@ -38,11 +38,11 @@
 
 - Top of the right column by default; in compact mode the lower half of the list's area. `g` moves focus; initial `focus` and `--focus` set it (popup launchers pass the override). History disabled: start on the tree.
 - Show each live agent's latest tracked event, with the HUD's states, titles, and recency, running first; then exited conversations, newest first; muted below a Muted line, and last in the jump dialog. The HUD stays live-only and reorders.
-- Dedupe across linked sessions before limits and filters, by server, provider, PID, process start time, and boot. Selection stays on an agent whose event is replaced; reject closed targets.
+- Dedupe across linked sessions before limits and filters, by server, provider, PID, start time, and boot. Selection stays on an agent whose event is replaced; reject closed targets.
 - Archives are exited: never preview or navigate their surviving shell. Keep them across server/boot lifetimes on the same socket; never reuse old live tmux IDs. Place gray archives at recorded project/window indices when empty or shell-only; a new non-shell process takes precedence, the archive stays in history.
 - The exited chats the apps list show under their projects too (`rebuild/ended.rs`, the app plugin's `ended_chats`): one no tab or archive stands for is its history archive, else a row whose Enter opens its chat.
 - A project's rows follow its sort ([chooser-start.md](chooser-start.md)). Pins and the steady order: `apps/tui/src/ui/order.rs` (`*` pins via `set_pin`).
-- Enter on an archive restores the exact recorded conversation into a fresh managed terminal on the same socket, keeping its logical project and launch profile; never reuse a pane or old tmux ID. Keep original tabs, dead/idle shells, layouts, and jobs. Needs usable provider/session/cwd metadata: never guess a session, project, or window; recover a missing cwd only from exact validated session metadata. A restored conversation replaces its archive. Hints restore through the same path, honoring `confirm_jumps` and the confirm key.
+- Enter on an archive restores the exact recorded conversation into a fresh managed terminal on the same socket, keeping its logical project and launch profile; never reuse a pane or old tmux ID. Keep original tabs, dead/idle shells, layouts, and jobs. Never guess a session, project, or window; recover a missing cwd only from exact validated session metadata. A restored conversation replaces its archive. Hints restore the same way, honoring `confirm_jumps` and the confirm key.
 - A project header opens its session's active tab, else a plain shell in the recorded directory, also when all conversations are archived; it never resumes or requires resume IDs.
 - `x` confirms deleting exited history (keeps conversation files and processes) and asks to clean up its chats; another worker's agent goes through `delete_agent`. Enter and `x` work on archives in either view, history panel hidden or not.
 - Closing live targets or tagged selections lists every affected conversation and topic before confirming; a chat bound meanwhile has it ask again. Offline cleanup stays pending in the worker's lifecycle journal; uncertain dispatch is never replayed. Deletion persists across refresh and reopen. Keep live idle/waiting agents.
@@ -58,4 +58,4 @@
 
 Flows are tested in process against `server::fake::Worker` (the real wire); flows ending in a worker call go in `ui/flow_tests.rs`.
 
-tmux tests need `cargo build --profile itest --locked` first and run an owned worker (`tests/owned_worker.py`). `tests/tmux_preview.py` and `tests/tmux_input.py` take `--socket` to use an owned session on the live server (input after installing its extended-key settings). `tests/tmux_live.py` (`--kitty` for graphics) checks the installed binary: its popup binding ignores `--binary`.
+tmux tests run an owned worker (`tests/owned_worker.py`). `tests/tmux_preview.py` and `tests/tmux_input.py` take `--socket` to use an owned session on the live server (input after installing its extended-key settings). `tests/tmux_live.py` (`--kitty` for graphics) checks the installed binary: its popup binding ignores `--binary`.

@@ -6,7 +6,7 @@ People under the admin's account (`people::person`, `people::members`), shares (
 
 - Provider UI is plugin UI; the apps name no provider.
 - `people::remote` holds what `peers/route.rs` and `sandboxes/route.rs` share (wrapping keys, dropping paths, bounded calls, merged listings). Who may call what stays in each route.
-- `people::remote_services` (`service_call` `at`): only a host into its sandboxes (`reporter`) and the admin into a person's worker (`person.admin`), for methods declaring that `remote`. Never sideways; written once; a link ending after the write is `service_uncertain`. A settling link is waited for within half the deadline, so a worker's start never reads a running sandbox as finished.
+- `people::remote_services` (`service_call` `at`): only a host into its sandboxes (`reporter`) and the admin into a person's worker (`person.admin`), for methods declaring that `remote`. Never sideways; written once; a link ending after the write is `service_uncertain`. A settling link is awaited for half the deadline, so a worker's start never reads a running sandbox as finished.
 - `people::shared_services` names no service: plugins declare their people methods and bounds.
 
 ## Behavior to preserve
@@ -20,7 +20,7 @@ People under the admin's account (`people::person`, `people::members`), shares (
 - Their Chats is their `chats` sandbox project (`CHATS_SANDBOX`), listed as Chats; their Master is the agent in its `master` folder there, marked `master`; chats go in `chats/YYYY-MM-DD-ID`. A launch with no project and no cwd, or naming Chats, starts a chat. The Master starts only in its folder, once, while on. Chats is never shared and is not one of their slots. Nothing treats a chat as the Master.
 - The admin may turn a person's Master off (`--master off`, asks first): no `[master.start]`, Chats sandbox stopped, its chats resumable, the Master's not.
 - Removal plans list each sandbox and remove only what was planned; `--keep-state` exports volumes first.
-- A link rereads only what the linked worker's event names, at most every 300 ms, everything at least every 15 s. A prompts event is passed on only when prompts changed, so two linked workers never bounce one.
+- A link rereads only what the linked worker's event names, at most every 300 ms, everything at least every 15 s. A prompts event passes on only when prompts changed, so two linked workers never bounce one.
 - A sandbox's `Notes` event makes its link read `agent_notes` once: only notes of chats of agents the sandbox lists reach the host, under `sandbox_key`, one line each; any other key is dropped.
 
 ### Shared chats
@@ -30,7 +30,7 @@ People under the admin's account (`people::person`, `people::members`), shares (
 
 ### Sharing
 
-- One store, `sharing.json`, and one resolver. Everyone, a person, or a sandbox project gets Claude, Codex, Antigravity, Git, Voice, a skill, an MCP server or one tool, a vault, or an item; a container gets Everyone's, its owner person's, and its own. The proxies, Voice, secrets, and the overview read the resolver per target; nothing else decides.
+- One store, `sharing.json`, and one resolver, which alone decides per target. Everyone, a person, or a sandbox project gets Claude, Codex, Antigravity, Git, Voice, a skill, an MCP server or one tool, a vault, or an item; a container gets Everyone's, its owner person's, and its own.
 - A target's Claude is one entry with a source (`claude@own`, `claude@coordinator`); the narrowest level naming one wins. The admin's projects and `host` take only a source (`plugins/claude-proxy/AGENTS.md`).
 - `codex` and `agy` are their own grants, never implied by Claude, taking the target's Claude source; `host` takes neither (the host's agents always have them).
 - A new person gets Claude, Git, and Voice. Nothing takes away.
@@ -41,7 +41,7 @@ People under the admin's account (`people::person`, `people::members`), shares (
 
 ### Providers
 
-- A provider with `origin: "own"` (GitHub) is per person: each connects their own account; the credential stays in their folder (0600, in memory, never logged) and never reaches their worker's other callers, the link, the admin's worker, or another container. No sharing entry is about it. The admin sees only status and account name.
+- A provider with `origin: "own"` (GitHub) is per person: each connects their own account; the credential stays in their folder (0600, in memory, never logged), never reaching their worker's other callers, the link, the admin's worker, or another container. No sharing entry is about it. The admin sees only status and account name.
 - A provider call is never resent. `vendetta providers` drives every flow, for agents too.
 
 ### Voice
@@ -59,4 +59,4 @@ People under the admin's account (`people::person`, `people::members`), shares (
 ### Notes between people
 
 - A shared-chat message mentioning one of its people is a note: it never reaches the agent, its transcript, or its sandbox. A mention of oneself does nothing.
-- The only messages Vendetta keeps: the sharer's worker holds each chat's (`person-notes/`, 0600, newest 200, never logged) and removes them with the chat. Only supervised plugins (of the owner's other workers those that speak for the owner, as its person; none of a made host) and a link's person, named by its socket, read or write them.
+- The sharer's worker keeps each chat's notes (`person-notes/`, 0600, newest 200, never logged) and removes them with the chat. Only supervised plugins (of the owner's other workers those that speak for the owner, as its person; none of a made host) and a link's person, named by its socket, read or write them.
