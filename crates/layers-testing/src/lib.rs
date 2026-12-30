@@ -290,6 +290,7 @@ impl Plugin for Recorded {
             "icon": {"glyph": "R", "fallback": "Recorded", "color": "#345678"},
             "capabilities": ["transcripts", "idle_until_recorded"],
             "detect": {"names": ["recorded-agent"]},
+            "open_transcript_prefix": "presence/",
         }))
         .unwrap()
     }

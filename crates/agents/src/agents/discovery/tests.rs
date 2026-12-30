@@ -904,6 +904,65 @@ fn another_workers_agent_is_never_watched_so_no_record_of_it_lands_here() {
     );
 }
 
+/// One that moved to another conversation with no record of it yet, as agy's
+/// `/clear` does, is in the one whose file it holds, at rest: a message sent
+/// to it now is that conversation's.
+#[test]
+fn an_agent_is_in_the_conversation_it_holds_open_not_in_its_last_records() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let presence = dir.path().join("presence");
+    fs::create_dir_all(&presence).unwrap();
+    let lock = presence.join("second.lock");
+    fs::write(&lock, "").unwrap();
+    let mut command = idler(dir.path(), Some("recorded-agent"));
+    let mut child = command
+        .stdin(fs::File::open(&lock).unwrap())
+        .spawn()
+        .unwrap();
+    environment(&child);
+    let pid = child.id();
+    let start = vendetta_protocol_rt::process::process_start(pid);
+    let told = |session: &str, at: i64| {
+        let record = serde_json::json!({
+            "provider": vendetta_layers_testing::RECORDED, "pid": pid, "process_start": start,
+            "session_id": session, "state": "running", "detail": session, "updated_ms": at,
+            "cwd": "/project",
+        });
+        write_record(pid, session, &record);
+    };
+    let seen = || {
+        let agents = Monitor::default().all_agents(&[]);
+        let found = agents.into_iter().find(|agent| agent.agent.pid == pid);
+        let agent = found.expect("the stand-in is listed").agent;
+        (agent.session_id, agent.state, agent.detail)
+    };
+    told("first", 2_000);
+    let moved = seen();
+    told("second", 1_000);
+    let told = seen();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let at_rest = ("second".into(), State::Idle, "Ready for a prompt".into());
+    assert_eq!(moved, at_rest);
+    assert_eq!(told, ("second".into(), State::Running, "second".into()));
+}
+
+#[test]
+fn a_held_file_names_a_conversation_only_in_a_folder_and_alone() {
+    let held = |names: &[&str], prefix| {
+        let open: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+        held_conversation(&open, prefix)
+    };
+    assert_eq!(held(&["/d/presence/a.lock"], "presence/"), Some("a".into()));
+    let twice = ["/d/presence/a.lock", "/d/presence/a.lock"];
+    assert_eq!(held(&twice, "presence/"), Some("a".into()));
+    let two = ["/d/presence/a.lock", "/d/presence/b.lock"];
+    assert_eq!(held(&two, "presence/"), None);
+    assert_eq!(held(&["/d/rollout-1-a.jsonl"], "rollout-"), None);
+    assert_eq!(held(&[], "presence/"), None);
+}
+
 /// A stand-in, `name`, of a harness whose clients share a server, or the server.
 fn shared_agent(dir: &std::path::Path, name: &str, server: bool) -> std::process::Child {
     let program = dir.join(if server { "server" } else { "client" });
