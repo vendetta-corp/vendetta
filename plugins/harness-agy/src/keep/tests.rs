@@ -270,19 +270,130 @@ fn a_command_in_the_background_leaves_the_agent_at_rest_with_its_prompt_open() {
 }
 
 #[test]
-fn what_a_provider_says_of_a_fault_ends_the_turn_in_our_words() {
+fn a_used_up_quota_ends_the_turn_in_our_words_with_its_reset() {
     let mut talk = Talk::new();
     talk.submit(FIRST, "one");
+    let now = chrono::Utc::now().timestamp_millis();
     talk.chunk(
         2,
         "\n⚠ Individual quota reached. secret Resets in 2h30m0s.\n",
     );
     talk.answers(FIRST, "end_turn", false);
-    let snapshot = talk.keeper.desk.snapshot();
-    let limit = snapshot.limit.clone().unwrap().message;
-    assert!(!limit.contains("secret"), "{limit}");
+    let resets = |talk: &Talk| talk.keeper.desk.host.limit_resets.clone().unwrap();
+    let (hit, at) = resets(&talk);
+    assert!(!hit.message.contains("secret"), "{hit:?}");
+    assert!((now + 9_000_000..now + 9_060_000).contains(&at.unwrap()));
+    // The next keeper tells the same time.
+    let mut talk = talk.taken_over();
+    assert_eq!(resets(&talk), (hit.clone(), at));
+    assert_eq!(talk.keeper.desk.snapshot().limit, Some(hit));
     talk.submit(NEXT, "two");
     assert!(talk.keeper.desk.snapshot().limit.is_none());
+}
+
+const BUSY: &str = "\n⚠ agent executor error: Error 503, Message: secret\n";
+
+/// A turn that ends on a passing fault.
+fn cut_off(talk: &mut Talk, id: &str) {
+    talk.chunk(2, BUSY);
+    talk.answers(id, "end_turn", false);
+}
+
+/// Until the agent goes on by itself.
+fn goes_on(talk: &mut Talk) -> Value {
+    talk.sent();
+    let at = talk.keeper.again.due().unwrap();
+    assert!(!talk.keeper.rests());
+    assert_eq!(
+        (talk.state(), talk.keeper.tick(at).unwrap()),
+        (State::Running, true)
+    );
+    let sent = talk.sent();
+    assert_eq!(sent[0]["params"]["prompt"][0]["text"], CONTINUE);
+    sent[0]["id"].clone()
+}
+
+#[test]
+fn a_turn_a_passing_fault_cut_off_goes_on_by_itself_and_fails_in_the_end() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.said(1, "one");
+    talk.keeper.follow();
+    cut_off(&mut talk, FIRST);
+    let own = goes_on(&mut talk);
+    // Its row is nobody's message and begins no turn of the owner's.
+    talk.said(3, CONTINUE);
+    talk.chunk(4, "On");
+    assert_eq!(talk.keeper.desk.snapshot().turn.as_deref(), Some("step-1"));
+    assert_eq!(talk.keeper.desk.host.rows.len(), 1);
+    talk.reply(4, "On");
+    let id = own.as_str().unwrap().strip_prefix("p-").unwrap().to_owned();
+    talk.answers(&id, "end_turn", true);
+    assert_eq!((talk.state(), talk.keeper.again.due()), (State::Idle, None));
+
+    talk.submit(NEXT, "two");
+    cut_off(&mut talk, NEXT);
+    for _ in 0..3 {
+        assert_eq!(talk.keeper.desk.snapshot().turn_error, None);
+        let own = goes_on(&mut talk);
+        cut_off(&mut talk, own.as_str().unwrap().strip_prefix("p-").unwrap());
+    }
+    assert_eq!(talk.state(), State::Idle);
+    let why = talk.keeper.desk.snapshot().turn_error.clone().unwrap();
+    assert_eq!(why, "the provider answered with error 503");
+}
+
+#[test]
+fn the_owner_takes_over_from_an_agent_that_waits_to_go_on() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    cut_off(&mut talk, FIRST);
+    talk.sent();
+    talk.keeper
+        .asked(&json!({"op": "interrupt", "id": NEXT, "session_id": ID}));
+    assert_eq!((talk.state(), talk.sent()), (State::Idle, vec![]));
+    assert_eq!(talk.keeper.again.due(), None);
+    talk.submit(NEXT, "two");
+    cut_off(&mut talk, NEXT);
+    talk.submit("00000000000000000000000000000003", "three");
+    assert_eq!(talk.keeper.again.due(), None);
+}
+
+#[test]
+fn a_compaction_shows_while_it_runs_and_what_it_took_is_no_context() {
+    let used = |talk: &mut Talk| {
+        let usage = talk.keeper.desk.snapshot().usage.clone();
+        usage.map(|usage| usage.context.unwrap().used)
+    };
+    let compacting = |talk: &mut Talk| {
+        talk.keeper.settle();
+        talk.keeper.desk.snapshot().compacting
+    };
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.chunk(2, "One");
+    talk.step_ends();
+    talk.reply(2, "One");
+    talk.answers(FIRST, "end_turn", true);
+    assert_eq!(
+        (used(&mut talk), compacting(&mut talk)),
+        (Some(9000), false)
+    );
+    talk.submit(NEXT, "/compact");
+    assert!(compacting(&mut talk));
+    let mut talk = talk.taken_over();
+    assert!(compacting(&mut talk));
+    talk.update(json!({"sessionUpdate": "usage_update", "used": 19_000, "size": 1_048_576}));
+    assert_ne!(used(&mut talk), Some(19_000));
+    talk.answers(NEXT, "end_turn", true);
+    assert_eq!((used(&mut talk), compacting(&mut talk)), (None, false));
+    // With a message, the reply to it comes after.
+    talk.submit("00000000000000000000000000000003", "/compact and go on");
+    assert!(compacting(&mut talk));
+    talk.chunk(9, "On");
+    assert!(!compacting(&mut talk));
+    talk.step_ends();
+    assert_eq!(used(&mut talk), Some(9000));
 }
 
 #[test]

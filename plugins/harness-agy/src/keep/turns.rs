@@ -2,7 +2,8 @@
 //! the turn and can't be taken back, so one given then is held here until the step under way ends.
 
 use super::choices::Choices;
-use super::{Desk, faults, request};
+use super::{Desk, request};
+use crate::faults;
 use base64::Engine;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -63,6 +64,8 @@ pub(super) struct Turns {
     stopping: Option<(String, Instant)>,
     /// The turn took a message after the one it began with.
     joined: bool,
+    /// agy makes a summary of the conversation, and no reply began since.
+    compacts: bool,
     /// The commands agy said it takes, without their slash.
     commands: Option<Vec<String>>,
     /// Another keeper sent what agy has.
@@ -128,8 +131,15 @@ impl Turns {
         }
     }
 
+    /// Whether agy compacts the conversation: it says nothing of that, so for as long as the owner's
+    /// `/compact` runs without a step after it.
+    pub(super) fn compacts(&self) -> bool {
+        self.compacts
+    }
+
     /// agy works: on the prompt it has, where it has one alone.
     pub(super) fn works(&mut self, desk: &mut Desk) {
+        self.compacts = false;
         if self.sent.len() == 1 {
             self.read(desk, 0);
         }
@@ -194,7 +204,7 @@ impl Turns {
 
     /// The turn is over: what waits here goes on, as the next one.
     pub(super) fn ended(&mut self, desk: &mut Desk) {
-        self.joined = false;
+        (self.joined, self.compacts) = (false, false);
         if let Some((command, _)) = self.stopping.take()
             && desk.waiting() == Some(&command)
         {
@@ -226,6 +236,7 @@ impl Turns {
         );
         desk.out.push(line);
         desk.running = true;
+        self.compacts = command_word(&message.text) == Some("compact");
         self.sent.push(Sent {
             id: message.id,
             text: Some(message.text),
@@ -234,7 +245,7 @@ impl Turns {
         });
     }
 
-    /// Words of our own, for the owner's answer to a plan.
+    /// Words of our own: for the owner's answer to a plan, or to go on after a fault.
     pub(super) fn say(&mut self, desk: &mut Desk, text: &str) -> anyhow::Result<()> {
         let message = Held {
             id: nonce()?,
@@ -435,13 +446,14 @@ impl Turns {
         let sent = sent.map(|s| json!({"id": s.id, "rowed": s.rowed, "heard": s.heard}));
         let mut fates: Vec<_> = self.given.all().rev().take(MAX_NOTED).collect();
         fates.reverse();
-        json!({"sent": sent.collect::<Vec<_>>(), "fates": fates, "joined": self.joined,
+        json!({"sent": sent.collect::<Vec<_>>(), "fates": fates, "joined": self.joined, "compacts": self.compacts,
             "commands": self.commands})
     }
 
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
         self.over = true;
         self.joined = noted["joined"] == true;
+        self.compacts = noted["compacts"] == true;
         self.commands = serde_json::from_value(noted["commands"].clone()).unwrap_or_default();
         for sent in noted["sent"].as_array().into_iter().flatten() {
             self.sent.push(Sent {
