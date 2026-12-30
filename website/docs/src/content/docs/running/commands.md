@@ -1139,7 +1139,7 @@ Options:
 
 ```text
 Prints the `list_history` answer as JSON:
-{deleted: [{conversation_key}], entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, closed, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, deletion: {asked_ms, computer, reason, state}, detail, early_keys, ephemeral, exited, id, kept, log_chat, managed, manager, managers, master, muted, named, observed, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, saves_voice, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, takes_given, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
+{deleted: [{conversation_key}], entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, closed, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, deletion: {asked_ms, computer, reason, state}, detail, early_keys, ephemeral, exited, id, kept, log_chat, managed, manager, managers, master, muted, named, observed, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, saves_voice, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, takes_given, team_updates, team_working, title, tmux_session, turn, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -2331,7 +2331,7 @@ Options:
 
 ```text
 Prints the `launch_options` answer as JSON:
-{default_provider, ephemeral_after_ms, headless, master_start, placement: {NAME: {NAME: {default_login: {…}, logins: [{…}], reason}}}, places, project_teams: {NAME: {NAME: {effort, model}}}, providers: [{default_login: {provider, source}, logins: [{label, provider, source}], models: [{id, login, name, source}], provider, team: {effort, model}}], terminal, window}
+{default_provider, ephemeral_after_ms, headless, master_start, placement: {NAME: {NAME: {default_login: {…}, logins: [{…}], reason}}}, places, project_teams: {NAME: {NAME: {effort, model}}}, providers: [{default_login: {provider, source}, logins: [{label, provider, signed_out, source}], models: [{id, login, name, source}], provider, team: {effort, model}}], terminal, window}
 ```
 
 ### `vendetta agent commands`

@@ -128,7 +128,8 @@ enum ChatBubble {
         /// Text on at most so many lines.
         case lines(NSAttributedString, Int)
         case tools([NSAttributedString])
-        case code(language: NSAttributedString, code: NSAttributedString, raw: String)
+        /// `raw` is what Copy takes: none while the code is still being written.
+        case code(language: NSAttributedString, code: NSAttributedString, raw: String?)
         case table([[NSAttributedString]])
         case changes([(mark: NSAttributedString, text: NSAttributedString)])
         /// A plan's phases, as `ProgressList` draws them.
@@ -416,8 +417,10 @@ enum ChatBubble {
     }
 
     /// Markdown as `MarkdownView` draws it, its start (or end) with Show more once it is long.
+    /// The last block of a `streaming` one is still being written.
     @MainActor private static func markdown(_ row: Row, cut: Collapse?, streaming: Bool = false) -> [Part] {
-        if streaming, !row.collapsed, let (prefix, tail) = splitStreaming(row.message.text) {
+        // Only once its finished start is long enough to collapse, as the whole is then: both end in Show less.
+        if streaming, !row.collapsed, let (prefix, tail) = splitStreaming(row.message.text), RenderedMarkdown.of(prefix).cut(cut) != nil {
             let size = UIApplication.shared.preferredContentSizeCategory.rawValue
             let prefixParts: [Part]
             if let hit = lastStreaming, hit.id == row.message.id, hit.prefix == prefix,
@@ -437,7 +440,8 @@ enum ChatBubble {
             let tailParsed = RenderedMarkdown.of(tail)
             var parts = prefixParts
             var nest = Nest()
-            add(tailParsed.blocks[...], to: &parts, nest: &nest, secondary: false, row)
+            add(tailParsed.blocks[...], to: &parts, nest: &nest, secondary: false, unfinished: tailParsed.blocks.last?.isTool == false, row)
+            parts.append(.more(title: "Show less", expand: false))
             return parts
         }
         let rendered = RenderedMarkdown.of(row.message.text)
@@ -448,7 +452,8 @@ enum ChatBubble {
         if collapsible && row.collapsed && tail { parts.append(.more(title: "Earlier updates", expand: true)) }
         let shown = row.collapsed ? range.map { rendered.blocks[$0] } ?? rendered.blocks[...] : rendered.blocks[...]
         var nest = Nest()
-        add(shown, to: &parts, nest: &nest, secondary: false, row)
+        let growing = streaming && shown.endIndex == rendered.blocks.endIndex && shown.last?.isTool == false
+        add(shown, to: &parts, nest: &nest, secondary: false, unfinished: growing, row)
         if collapsible && !(row.collapsed && tail) {
             parts.append(.more(title: row.collapsed ? "Show more" : "Show less", expand: row.collapsed))
         }
@@ -456,9 +461,11 @@ enum ChatBubble {
     }
 
     /// Blocks as parts, each where `nest` puts it: the first takes its markers and gap, and what
-    /// follows only its place and bars.
+    /// follows only its place and bars. The last of `unfinished` ones is still being written: its
+    /// links, whose addresses may be half there, and its Copy wait for the rest of it.
     @MainActor private static func add(
-        _ blocks: some Sequence<RenderedMarkdown.Block>, to parts: inout [Part], nest: inout Nest, secondary: Bool, _ row: Row
+        _ blocks: some Sequence<RenderedMarkdown.Block>, to parts: inout [Part], nest: inout Nest, secondary: Bool,
+        unfinished: Bool = false, _ row: Row
     ) {
         func put(_ part: Part) {
             let plain = nest.left == 0 && nest.markers.isEmpty && nest.bars.isEmpty && nest.gap == nil
@@ -468,7 +475,16 @@ enum ChatBubble {
             for index in nest.bars.indices { nest.bars[index].joins = true }
         }
         let outermost = nest.left == 0
-        for (index, run) in MarkdownView.runs(blocks, hidingTools: row.hidesToolCalls).enumerated() {
+        let runs = MarkdownView.runs(blocks, hidingTools: row.hidesToolCalls)
+        for (index, run) in runs.enumerated() {
+            let growing = unfinished && (index == runs.count - 1 || !outermost)
+            func words(_ value: AttributedString, _ font: TextFont = .body, secondary: Bool) -> NSAttributedString {
+                let drawn = rich(value, font, secondary: secondary)
+                guard growing else { return drawn }
+                let plain = NSMutableAttributedString(attributedString: drawn)
+                plain.removeAttribute(.link, range: NSRange(location: 0, length: plain.length))
+                return plain
+            }
             if index > 0 && !outermost { nest.gap = innerGap }
             if run.count > 1 || run[0].isTool {
                 put(.tools(run.compactMap { block in
@@ -480,9 +496,9 @@ enum ChatBubble {
             switch run[0].kind {
             case .heading(let level, let text):
                 let font = level <= 2 ? TextFont(style: .headline) : TextFont(bold: true)
-                put(.text(rich(text, font, secondary: secondary), top: 2))
+                put(.text(words(text, font, secondary: secondary), top: 2))
             case .paragraph(let text):
-                put(.text(rich(text, secondary: secondary), top: 0))
+                put(.text(words(text, secondary: secondary), top: 0))
             case .quote(let callout, let blocks):
                 let left = nest.left
                 nest.bars.append((x: left, color: callout?.bar ?? Quiet.rule2UI, joins: false))
@@ -495,7 +511,7 @@ enum ChatBubble {
                 } else if blocks.isEmpty {
                     put(.text(rich(AttributedString(" ")), top: 0))
                 }
-                add(blocks, to: &parts, nest: &nest, secondary: secondary || callout == nil, row)
+                add(blocks, to: &parts, nest: &nest, secondary: secondary || callout == nil, unfinished: growing, row)
                 nest.bars.removeLast()
                 nest.left = left
                 nest.gap = nil
@@ -508,7 +524,7 @@ enum ChatBubble {
                     nest.markers.append((text: marker, x: left))
                     nest.left = left + TextMeasure.size(marker, width: 100_000).width + 6
                     if item.blocks.isEmpty { put(.text(rich(AttributedString(" ")), top: 0)) }
-                    add(item.blocks, to: &parts, nest: &nest, secondary: secondary || item.checked == true, row)
+                    add(item.blocks, to: &parts, nest: &nest, secondary: secondary || item.checked == true, unfinished: growing, row)
                 }
                 nest.left = left
                 nest.gap = nil
@@ -518,10 +534,10 @@ enum ChatBubble {
                     language: NSAttributedString(string: language ?? "code", attributes: [
                         .font: caption, .foregroundColor: Quiet.mutedUI,
                     ]),
-                    code: monospaced(highlighted, dark: row.dark), raw: code))
+                    code: monospaced(highlighted, dark: row.dark), raw: growing ? nil : code))
             case .table(let header, let rows):
                 func cells(_ cells: [AttributedString], header: Bool) -> [NSAttributedString] {
-                    cells.map { rich($0, TextFont(style: .footnote, bold: header), secondary: header) }
+                    cells.map { words($0, TextFont(style: .footnote, bold: header), secondary: header) }
                 }
                 put(.table([cells(header, header: true)] + rows.map { cells($0, header: false) }))
             case .rule:

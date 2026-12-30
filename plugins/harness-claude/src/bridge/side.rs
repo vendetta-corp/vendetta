@@ -1,6 +1,7 @@
 //! What the record and its socket ask of Claude ([`Harness`]), with a Mod or without a terminal,
 //! and when a model, an effort or a compaction newly told is in Claude's transcript too.
 
+use super::jobs::Jobs;
 use super::wire::{Compacted, HeaderEffort, Held, SwitchLines, Switching, queued, recorded};
 use super::{POLICY_WAIT_FOR, background_shells, command_time, limit, login_renewed};
 use anyhow::Result;
@@ -11,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::native::{Running, Usage};
+use vendetta_harness::status::BackgroundKind;
 use vendetta_keeper::host::Harness;
 use vendetta_keeper::wire::{Hit, Queued};
 
@@ -32,6 +34,8 @@ pub(super) struct Side {
     pub(super) switches: SwitchLines,
     /// A compaction that ended, until the transcript tells of it.
     pub(super) compacted: Option<Compacted>,
+    /// Which commands and watchers the transcript says were left running, and which are over.
+    pub(super) jobs: Jobs,
 }
 
 impl Harness for Side {
@@ -47,6 +51,17 @@ impl Harness for Side {
     }
     fn shells(root: u32) -> Vec<(String, u32)> {
         background_shells(root)
+    }
+    fn look(&mut self, session: &str, turn: bool, now_ms: i64) -> bool {
+        self.jobs.look(session, turn, now_ms)
+    }
+    fn left(&self, turn: bool) -> Vec<(String, BackgroundKind)> {
+        (self.jobs.open(turn).into_iter())
+            .map(|(id, kind)| (id.to_owned(), kind))
+            .collect()
+    }
+    fn over(&self, id: &str, turn: bool) -> bool {
+        self.jobs.over(id, turn)
     }
     fn resets_ms(hit: &Hit, usage: Option<&Usage>) -> Option<i64> {
         limit::resets_ms(hit, usage, chrono::Utc::now())

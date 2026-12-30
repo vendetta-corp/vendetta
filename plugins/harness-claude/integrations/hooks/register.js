@@ -69,6 +69,10 @@ function nativeApi($) {
       get: () => $.state.get({ plugin: 'vendetta', key: 'stopped' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'stopped' }, value, { ifVersion: version }),
     },
+    left: {
+      get: () => $.state.get({ plugin: 'vendetta', key: 'left' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'left' }, value, { ifVersion: version }),
+    },
     loop: {
       get: () => $.state.get({ plugin: 'vendetta', key: 'loop' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'loop' }, value, { ifVersion: version }),
@@ -387,7 +391,7 @@ export const register = on => {
   let linksChecked = null;
   on('classic.Stop', async ($, e, next) => {
     // What the main loop's turn leaves running in the background.
-    if (e.agent_id === undefined) bridge.turnLeft(e.background_tasks);
+    if (e.agent_id === undefined) await bridge.turnLeft(nativeApi($), e.background_tasks);
     const result = await next(e);
     if (result.preventContinuation || e.stop_hook_active || turn === null || linksChecked === turn) return result;
     linksChecked = turn;

@@ -44,6 +44,19 @@ pub trait Harness: Default {
     fn shells(_root: u32) -> Vec<(String, u32)> {
         Vec::new()
     }
+    /// Reads on in its own records which work `session` left running in the background, and
+    /// whether that changed; `turn`: a turn runs.
+    fn look(&mut self, _session: &str, _turn: bool, _now_ms: i64) -> bool {
+        false
+    }
+    /// The commands and watchers those say were left running.
+    fn left(&self, _turn: bool) -> Vec<(String, BackgroundKind)> {
+        Vec::new()
+    }
+    /// Whether they say that the work `id` is over.
+    fn over(&self, _id: &str, _turn: bool) -> bool {
+        false
+    }
     /// When the usage limit `hit` resets, where known.
     fn resets_ms(_hit: &Hit, _usage: Option<&Usage>) -> Option<i64> {
         None
@@ -93,7 +106,7 @@ pub struct Host<H> {
     pub unwritten: bool,
     /// The persisted observation and when it last changed.
     pub observed: Option<Observed>,
-    /// The session, and the work other than shells its harness last named there.
+    /// The session, and the work other than shells last named there.
     pub working: (String, Vec<Background>),
     /// The session's slash commands, as the harness last sent them.
     pub commands: Option<Vec<Reported>>,
@@ -109,6 +122,8 @@ pub struct Host<H> {
     /// even when the harness does not name it, as one that was reloaded knows nothing
     /// of the turn that started it.
     pub shells: Vec<String>,
+    /// The background work the record last named.
+    pub background: Vec<Background>,
     /// What the harness itself keeps for it.
     pub own: H,
     /// When the model or effort last changed, or the context was compacted, as the record tells it.
@@ -145,6 +160,7 @@ impl<H: Harness> Host<H> {
             dialog_ends: VecDeque::new(),
             serving: HashMap::new(),
             shells: Vec::new(),
+            background: Vec::new(),
             choice_ms: observed.as_ref().and_then(|was| was.choice_ms),
             limit_resets: None,
             own: H::default(),
@@ -309,7 +325,8 @@ impl<H: Harness> Host<H> {
     }
     /// Finds the session's background shells running under the program, and judges
     /// again which serve: those whose own command holds a listening TCP socket,
-    /// steadily ([`vendetta_harness::serving`]). Whether either changed.
+    /// steadily ([`vendetta_harness::serving`]). Reads on in the harness's records which
+    /// jobs were left running. Whether any of it changed.
     pub fn judge_servers(&mut self, now: Instant) -> bool {
         let before = self.servers();
         let running: HashMap<String, u32> = H::shells(self.identity.pid)
@@ -326,7 +343,18 @@ impl<H: Harness> Host<H> {
         }
         let found = shells != self.shells;
         self.shells = shells;
-        found || self.servers() != before
+        // Headless, the program itself lists what runs.
+        let told = !self.headless && {
+            let turn = !self.rests();
+            let now = chrono::Utc::now().timestamp_millis();
+            self.own.look(&self.identity.session_id, turn, now)
+        };
+        found || told || self.servers() != before
+    }
+    /// Whether no turn is at work.
+    pub fn rests(&self) -> bool {
+        (self.snapshot.as_ref())
+            .is_none_or(|s| matches!(s.state, State::Idle | State::Limited | State::Unknown))
     }
     /// The background shells judged servers, sorted.
     pub fn servers(&self) -> Vec<String> {
@@ -362,6 +390,12 @@ impl<H: Harness> Host<H> {
             self.identity.session_id.clone(),
             without_shells(&background),
         );
+        // Whether a turn runs, as far as is known.
+        let turn = match state {
+            State::Unknown => self.observed.as_ref().map(|was| was.state),
+            state => Some(state),
+        }
+        .is_some_and(|state| matches!(state, State::Running | State::Approval));
         // A server is judged here, never by the harness. Before a new keeper has
         // judged a restored shell, what the previous keeper noted stands.
         let serves = |id: &str, was: bool| match self.serving.get(id) {
@@ -371,32 +405,44 @@ impl<H: Harness> Host<H> {
         for work in &mut background {
             work.serving = work.kind == BackgroundKind::Shell && serves(&work.id, work.serving);
         }
-        // Within a turn the harness hears of no shell's end: one no longer running is over.
-        if !self.headless && matches!(state, State::Running | State::Approval) {
-            background.retain(|work| {
-                work.kind != BackgroundKind::Shell || self.shells.contains(&work.id)
+        let add = |background: &mut Vec<Background>, id: &str, kind| {
+            if background.len() < MAX_BACKGROUND && !background.iter().any(|work| work.id == id) {
+                background.push(Background {
+                    id: id.to_owned(),
+                    kind,
+                    serving: kind == BackgroundKind::Shell && serves(id, false),
+                    commands: Vec::new(),
+                });
+            }
+        };
+        // The harness names what the last turn's end left: which of it is over, and
+        // what was left running since, its records say. A command runs as long as
+        // its process does.
+        if !self.headless {
+            background.retain(|work| match work.kind {
+                BackgroundKind::Shell if turn => self.shells.contains(&work.id),
+                BackgroundKind::Shell | BackgroundKind::Monitor => !self.own.over(&work.id, turn),
+                _ => true,
             });
-        }
-        // A turn that ended with nothing the harness names still working: each
-        // background shell running under the program is its work all the same, as a
-        // harness's part that was reloaded knows nothing of the turn that started it.
-        // While a subagent works, the harness's list stands: its own commands run there too.
-        if matches!(state, State::Idle | State::Input | State::Unknown)
-            && background.iter().all(|work| work.serving)
-        {
-            for id in &self.shells {
-                if background.len() < MAX_BACKGROUND
-                    && !background.iter().any(|work| work.id == *id)
-                {
-                    background.push(Background {
-                        id: id.clone(),
-                        kind: BackgroundKind::Shell,
-                        serving: serves(id, false),
-                        commands: Vec::new(),
-                    });
+            for (id, kind) in self.own.left(turn) {
+                if kind != BackgroundKind::Shell || self.shells.contains(&id) {
+                    add(&mut background, &id, kind);
                 }
             }
         }
+        // A turn that ended with nothing named still working: each background
+        // shell running under the program is its work all the same, as one a
+        // subagent started. While a subagent works, the list stands: its own
+        // commands run there too.
+        if !turn
+            && matches!(state, State::Idle | State::Input | State::Unknown)
+            && background.iter().all(|work| work.serving)
+        {
+            for id in &self.shells {
+                add(&mut background, id, BackgroundKind::Shell);
+            }
+        }
+        self.background.clone_from(&background);
         let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
         // The main loop's own state, written as it is with the background work: the
         // worker shows an ended turn with work left running as running

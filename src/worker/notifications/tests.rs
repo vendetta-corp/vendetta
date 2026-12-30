@@ -26,6 +26,7 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
         project: "PRIVATE_PROJECT".into(),
         tab: "PRIVATE_TAB".into(),
         background: Vec::new(),
+        turn: None,
     }
 }
 
@@ -482,12 +483,7 @@ fn observed_turns_alert_once_after_the_hold_unless_a_hook_did() {
         &listing(&[("a", "idle", false, ""), ("b", "idle", false, "")]),
         start + HOLD / 2,
     );
-    transitions.alerted(
-        Some(held_by("conversation-a")),
-        start + HOLD / 2,
-        0,
-        Activity::Completed,
-    );
+    transitions.alerted(held_by("conversation-a"), start + HOLD / 2, 0);
     assert_eq!(
         kinds(transitions.due(start + HOLD)),
         [("b".to_owned(), Activity::Completed as u8)]
@@ -605,7 +601,7 @@ fn an_alert_holds_back_none_of_its_sessions_copy_elsewhere() {
         };
         transitions.observe(&at("running"), start);
         transitions.observe(&at("idle"), start);
-        transitions.alerted(Some(held_by(told)), start, 0, Activity::Completed);
+        transitions.alerted(held_by(told), start, 0);
         assert_eq!(transitions.due(start + HOLD).len(), alerts, "{told}");
     }
 }
@@ -638,12 +634,7 @@ fn questions_apart_in_time_alert_though_seen_together() {
         ]
     );
     // Its hook told this one already: no second alert.
-    transitions.alerted(
-        Some(held_by("conversation-a")),
-        start + HOLD,
-        9_000,
-        Activity::Input,
-    );
+    transitions.alerted(held_by("conversation-a"), start + HOLD, 9_000);
     transitions.observe(&asking("idle", false, 9_010), start + HOLD);
     transitions.observe(&asking("input", true, 9_020), start + HOLD);
     assert!(transitions.due(start + HOLD * 2).is_empty());
@@ -673,15 +664,80 @@ fn a_turn_that_failed_right_after_another_ended_is_told() {
     );
     // Its hook told this one already: no second alert.
     let later = start + HOLD * 2;
-    transitions.alerted(
-        Some(held_by("conversation-a")),
-        later,
-        21_000,
-        Activity::Error,
-    );
-    transitions.observe(&at("running", "", 20_000), later);
+    let told = failure("a", None, 21_000);
+    assert_eq!(transitions.failure(told, Some(20_000)), Some(false));
+    let mut running = at("running", "", 20_000);
+    running[0]["turn_started_ms"] = 20_000.into();
+    transitions.observe(&running, later);
     transitions.observe(&at("idle", "Agent error", 21_010), later);
     assert!(transitions.due(later + HOLD).is_empty());
+}
+
+fn failure(process: &str, turn: Option<&str>, at_ms: i64) -> Failure {
+    Failure {
+        chat: held_by("conversation-a"),
+        process: process.into(),
+        turn: turn.map(str::to_owned),
+        at_ms,
+        owed: false,
+    }
+}
+
+/// Two terminals show one session (#786): each tells of its failures, dated
+/// apart, and each failure is told once however close the next one is.
+#[test]
+fn a_failure_two_terminals_show_is_told_once_and_two_failures_twice() {
+    let mut transitions = Transitions::default();
+    let mut told = |process: &str, turn: Option<&str>, began: i64, at_ms: i64| {
+        let failure = failure(process, turn, at_ms);
+        transitions.failure(failure, Some(began)).is_some()
+    };
+    assert!(told("a", Some("t1"), 1_000, 1_005));
+    assert!(!told("b", Some("t1"), 1_006, 1_009), "the other terminal's");
+    assert!(told("b", Some("t2"), 1_010, 1_012), "the next failure");
+    assert!(!told("a", Some("t2"), 1_011, 1_013));
+    // A harness that names no turns.
+    assert!(told("c", None, 2_000, 2_010));
+    assert!(!told("c", None, 2_000, 2_010));
+    assert!(told("c", None, 2_011, 2_020));
+    // One that names turns by their prompt: one that began since is another.
+    assert!(told("d", Some("p"), 3_000, 3_010));
+    assert!(!told("d", Some("p"), 3_000, 3_015), "its record rewritten");
+    assert!(told("d", Some("p"), 3_020, 3_030));
+    // Another chat's turn may have the same id.
+    let elsewhere = Failure {
+        chat: held_by("conversation-b"),
+        ..failure("e", Some("t1"), 1_005)
+    };
+    assert_eq!(transitions.failure(elsewhere, None), Some(false));
+}
+
+/// The next worker tells no failure again, but to managers still waiting for
+/// it, and its chat has its note then too.
+#[test]
+fn a_failure_told_before_a_restart_leaves_no_second_note() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let next = |relaying: &[&str], turn: &str, at_ms: i64| {
+        let mut last = Transitions::default();
+        last.observe(&listing(&[("a", "running", false, "")]), start);
+        let told = failure("b", Some("t1"), now_ms - 1_000);
+        assert_eq!(last.failure(told, None), Some(false));
+        let relaying = relaying.iter().map(|process| process.to_string()).collect();
+        let kept = serde_json::to_vec(&last.kept(&relaying, now_ms)).unwrap();
+        let kept = serde_json::from_slice(&kept).unwrap();
+        let mut next = Transitions::resumed(Some(kept), now_ms);
+        next.failed_now.insert("a".into(), (turn.into(), at_ms));
+        let mut shown = listing(&[("a", "input", false, "Agent error")]);
+        shown[0]["updated_ms"] = at_ms.into();
+        next.observe(&shown, start);
+        let due = next.due(start + HOLD);
+        due.iter().map(|alert| alert.noted).collect::<Vec<_>>()
+    };
+    assert!(next(&[], "t1", now_ms - 990).is_empty());
+    assert_eq!(next(&[], "t2", now_ms - 990), [false], "another failure");
+    assert_eq!(next(&["a"], "t1", now_ms - 990), [true], "to its managers");
 }
 
 #[test]
@@ -1624,6 +1680,7 @@ fn a_quiet_reply_a_sandbox_recorded_alerts_the_owner_of_no_one() {
                 background: 0,
                 muted: false,
                 quiet,
+                noted: false,
             },
             &mut awaiting,
         );
@@ -1648,7 +1705,7 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
         relay: None,
         feed: None,
     };
-    let route = |process: &str, key: &str, activity: Activity, detail: &str, muted: bool| {
+    let told = |process: &str, key: &str, activity: Activity, detail: &str, muted: bool, noted| {
         let happened = Happened {
             process: process.into(),
             key: key.into(),
@@ -1667,6 +1724,7 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
             background: 1,
             muted,
             quiet: false,
+            noted,
         };
         // Work it left running holds back a finished turn's end, never a failure's.
         assert_eq!(happened.early(), activity == Activity::Completed);
@@ -1680,6 +1738,9 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
             .map(|note| note["text"].as_str().unwrap().to_owned())
             .collect();
         texts
+    };
+    let route = |process: &str, key: &str, activity: Activity, detail: &str, muted: bool| {
+        told(process, key, activity, detail, muted, false)
     };
     let credit = "Agent error · the model's account is out of credit";
     let said = ["The agent's turn failed: the model's account is out of credit"];
@@ -1695,6 +1756,7 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
         ),
         ["The agent's turn failed with an error; its terminal says why"]
     );
+    assert!(told("p", "failed-f", Activity::Error, credit, true, true).is_empty());
     assert!(route("p", "failed-d", Activity::Completed, "Turn complete", false).is_empty());
     let inner = vendetta_protocol::process_key("b", "fixture", 7, "1");
     let boxed = vendetta_protocol::sandbox_key("box", &inner).unwrap();
@@ -1732,6 +1794,7 @@ fn a_quiet_turns_end_is_no_alert_and_the_next_question_or_approval_still_is() {
                 background: 0,
                 muted: false,
                 quiet,
+                noted: false,
             },
             awaiting,
         )
@@ -1782,6 +1845,7 @@ fn a_listing_of_a_quiet_turns_end_an_event_told_is_no_alert_and_the_next_questio
         background: 0,
         muted: false,
         quiet: true,
+        noted: false,
     };
     let at = |state: &str, question: bool, at_ms: i64| {
         let mut agents = listing(&[("a", state, question, "")]);
@@ -1841,6 +1905,7 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
         background,
         muted: false,
         quiet: true,
+        noted: false,
     };
     let at = |state: &str, started: i64, at_ms: i64| {
         let mut agents = listing(&[("a", state, false, "")]);
@@ -2002,12 +2067,7 @@ fn a_restart_repeats_no_event_its_hook_told_though_the_listing_dates_it_later() 
         let mut last = Transitions::default();
         last.observe(&listing(&[("a", "running", false, "")]), start);
         // Its hook's event alerts at once; the listing's waits for the hold.
-        last.alerted(
-            Some(held_by("conversation-a")),
-            start,
-            10_000,
-            Activity::Completed,
-        );
+        last.alerted(held_by("conversation-a"), start, 10_000);
         let mut shown = listing(&[("a", state, false, "")]);
         shown[0]["updated_ms"] = listed_ms.into();
         last.observe(&shown, start);

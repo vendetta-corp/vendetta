@@ -47,6 +47,14 @@ pub fn force_restart_prompt() -> String {
     crate::restart::FORCE_RESTART_PROMPT.into()
 }
 
+/// What the confirmation of a forced restart, or of a switch to headless or a
+/// terminal, is titled.
+#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = restartQuestion))]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn restart_question(name: &str, headless: Option<bool>) -> String {
+    crate::restart::question(name, headless)
+}
+
 /// What a forced switch to headless or a terminal asks before it runs.
 #[cfg_attr(feature = "wasm", wasm_bindgen(js_name = forceSwitchPrompt))]
 #[cfg_attr(feature = "ffi", uniffi::export)]

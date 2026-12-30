@@ -16,6 +16,11 @@ export function forceRestartPrompt(): string {
   return kit.forceRestartPrompt();
 }
 
+/** The title of that question, or of a switch's to headless or a terminal. */
+export function restartQuestion(name: string, headless?: boolean): string {
+  return kit.restartQuestion(name, headless);
+}
+
 /** What a switch to headless or a terminal refused as busy asks before forcing. */
 export function forceSwitchPrompt(headless: boolean): string {
   return kit.forceSwitchPrompt(headless);

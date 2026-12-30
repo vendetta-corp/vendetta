@@ -50,7 +50,7 @@ fn pick(worker: &Worker, refused: &[&str]) -> Result<Value> {
 fn judged(worker: &Worker) {
     wait(
         || "its harnesses are judged".into(),
-        || worker.0.run(crate::worker::harnesses::known),
+        || (worker.0).run(|| crate::worker::harnesses::known(worker.0.config())),
     );
 }
 

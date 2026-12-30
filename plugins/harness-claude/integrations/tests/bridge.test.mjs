@@ -1129,25 +1129,6 @@ const settledWhere = async (harness, count) => {
   return harness.settles.at(count - 1);
 };
 
-test('an aborted turn leaves the next its commands, which the helper judges, and not its watchers', { timeout: 2000 }, async () => {
-  const harness = await nativeHookHarness();
-  try {
-    await harness.invoke('turn.start', { turnId: 'turn', text: 'render' }, async () => ({ turnId: 'turn' }));
-    await harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'serve', command: 'npm run dev', run_in_background: true },
-      async () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b-serve' } }));
-    await harness.invoke('tool.call', { tool: 'Monitor', tool_use_id: 'watch', description: 'until ready', timeout_ms: 60000, command: 'until x; do sleep 1; done' },
-      async () => ({ result: { taskId: 'b-watch', timeoutMs: 60000 } }));
-    assert.equal(harness.states.at(-1).background.length, 2);
-    // Claude sends no Stop for it.
-    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
-    const before = harness.states.at(-1).seq;
-    await harness.invoke('turn.start', { turnId: 'turn-2', text: 'again' }, async () => ({ turnId: 'turn-2' }));
-    const next = await harness.stateWhere(state => state.seq > before && state.state === 'running');
-    assert.deepEqual(next.background, [{ id: 'b-serve', kind: 'shell' }]);
-  } finally {
-    await harness.close();
-  }
-});
 test('a turn that ends while background work runs names it for the worker and takes prompts', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   let agents = [];
@@ -1166,14 +1147,6 @@ test('a turn that ends while background work runs names it for the worker and ta
       async () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b-serve' } }));
     await harness.invoke('tool.call', { tool: 'Monitor', tool_use_id: 'watch', description: 'until ready', timeout_ms: 60000, command: 'until x; do sleep 1; done' },
       async () => ({ result: { taskId: 'b-watch', timeoutMs: 60000 } }));
-    // They show while the turn still runs, too.
-    const during = harness.states.at(-1);
-    assert.equal(during.state, 'running');
-    assert.deepEqual(during.background, [
-      { id: 'b-build', kind: 'shell' },
-      { id: 'b-serve', kind: 'shell' },
-      { id: 'b-watch', kind: 'monitor' },
-    ]);
     // A background subagent Claude lists as working, outliving the turn.
     agents = [{ id: 'child', status: 'running', description: 'sheets', type: 'general-purpose' }];
     await harness.invoke('turn.start', { turnId: 'child-turn', text: 'sheets', agentId: 'child' }, async () => ({ turnId: 'child-turn' }));
@@ -1196,6 +1169,7 @@ test('a turn that ends while background work runs names it for the worker and ta
       { id: 'b-watch', kind: 'monitor' },
       { id: 'w-1', kind: 'task' },
     ]);
+    assert.deepEqual(finished.left, { at: harness.clockNow.value, named: ['b-build', 'b-serve', 'b-watch', 'w-1'] });
     // The subagent's calls show while it works.
     call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'child-bash', agentId: 'child',
       command: 'sleep 30\necho done', description: 'Wait', timeout: 60000 }, () => local.promise);
@@ -3328,6 +3302,35 @@ test('a message sent again and again while the owner types leaves their words as
   assert.equal(box.text, 'hello');
 });
 
+test('what a turn left is kept over a reload in the same process, and a list cut short names no end', async () => {
+  let stored = { version: 0 };
+  const left = {
+    get: async () => stored,
+    set: async (value, version) => version === stored.version ? (stored = { value, version: version + 1 }, { isSet: true }) : { isSet: false },
+  };
+  const instance = (root = '1:2') => {
+    const { bridge, $ } = fixture();
+    bridge.root = root;
+    Object.assign($, { left, clock: { now: async () => 5000.5 } });
+    return { bridge, $ };
+  };
+  const watch = id => ({ id, type: 'monitor' });
+  const first = instance();
+  await first.bridge.turnLeft(first.$, [watch('m1'), { id: 'child', type: 'subagent' }]);
+  const kept = { at: 5000, named: ['m1'] };
+  assert.deepEqual(first.bridge.snapshot().left, kept);
+  // More than it reports, or one it can't name: the last whole list stands.
+  for (const tasks of [Array.from({ length: 65 }, (_, n) => watch(`m${n}`)), [{ type: 'monitor' }]]) {
+    await first.bridge.turnLeft(first.$, tasks);
+    assert.deepEqual(first.bridge.snapshot().left, kept);
+  }
+  for (const [root, left] of [['1:2', kept], ['3:4', undefined]]) {
+    const next = instance(root);
+    await next.bridge.restoreLeft(next.$);
+    assert.deepEqual(next.bridge.snapshot().left, left);
+  }
+});
+
 test('a reload of the Mod keeps Escape\'s stop, in the same session and process alone', async () => {
   let stored = { version: 0 };
   const stop = {
@@ -5053,6 +5056,8 @@ test("each form Claude draws for an MCP server says how its terminal takes an an
 // `session.state` does, `busy` in a turn under a panel the person opened.
 async function coveredTurn(turnId = 'turn') {
   const harness = await nativeHookHarness();
+  // Its first heartbeat over: the beats are counted from here.
+  await settle();
   const fills = [];
   harness.$.prompt.read = async () => ({ text: '', cursor: 0 });
   harness.$.prompt.fill = async input => { fills.push(input); return { isFilled: false, refusal: 'dialog', text: '' }; };
@@ -5300,7 +5305,7 @@ test('an info-only panel is answered in the chat and never run; a panel is refus
   $.session.version = async () => ({ version: '2.1.336', base: '2.1.336', builtAt: '2026-12-01T10:00:00Z' });
   $.settings = { read: async () => ({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'guard.sh' }] }] } }) };
   const settled = () => calls.filter(c => c.url.endsWith('/settle')).at(-1).body;
-  const send = async (text, n) => bridge.dispatch($, { id: String(n).repeat(32), session_id: 'session', op: 'submit', text }, bridge.socket);
+  const send = async (text, n, more) => bridge.dispatch($, { id: String(n).repeat(32), session_id: 'session', op: 'submit', text, ...more }, bridge.socket);
   await send('/mcp', 1);
   assert.equal(settled().status, 'accepted');
   assert.equal(settled().output, 'MCP servers (2):\n• github (user): connected, 2 tools\n• jira (project): failed');
@@ -5314,6 +5319,8 @@ test('an info-only panel is answered in the chat and never run; a panel is refus
   assert.equal(settled().output, 'Claude Code 2.1.336, built 2026-12-01\nPlugins: 1 on\nMCP servers: 1 connected; jira (failed)\nPermission mode: default');
   await send('/tasks', 6);
   assert.equal(settled().output, 'Nothing runs in the background.');
+  await send('/tasks', 6, { background: [{ id: 'b1', kind: 'shell' }, { id: 'm1', kind: 'monitor' }, { id: 'a1', kind: 'subagent' }] });
+  assert.equal(settled().output, 'Running in the background (2):\n• Shell: b1\n• Monitor: m1');
   for (const [text, n] of [['/config', 7], ['/model', 8], ['/mcp enable jira', 9]]) {
     await send(text, n);
     assert.equal(settled().status, 'rejected', text);

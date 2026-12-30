@@ -102,6 +102,10 @@ pub struct Entry {
     /// finished with it still running.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background: Vec<serde_json::Value>,
+    /// The harness's id of the turn, where it names one: the same in each
+    /// terminal that shows the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
     pub updated_ms: i64,
     pub title: String,
     pub project: String,

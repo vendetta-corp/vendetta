@@ -15,7 +15,7 @@ pub struct KitLoginEntry {
     pub provider: String,
     /// `own` or `coordinator`.
     pub source: String,
-    /// "Claude on desk", "omp's own login".
+    /// "Claude on desk", "omp's own login", "Codex on desk · signed out".
     pub label: String,
     /// Whether it may be picked on the place; a denied one shows grayed.
     pub allowed: bool,
@@ -82,6 +82,8 @@ pub fn row(
                 .map(|denied| denied.reason.clone())
         })
     };
+    // The options tell of their own worker's logins alone.
+    let here = place.is_empty() || place == HOST;
     let harness_denied = verdict.and_then(|verdict| verdict.reason.clone());
     let mut entries: Vec<KitLoginEntry> = listed
         .logins
@@ -90,13 +92,17 @@ pub fn row(
             let reason = harness_denied.clone().or_else(|| denial(login));
             let provider = login.provider.name().to_owned();
             let source = wire_name(login.source);
+            // The server names the harness whose own login it is.
+            let mut label = if login.provider == LoginProvider::Native {
+                login.label.clone()
+            } else {
+                crate::words::login(&provider, &source, host.map(str::to_owned))
+            };
+            if login.signed_out && here {
+                label.push_str(" · signed out");
+            }
             KitLoginEntry {
-                // The server names the harness whose own login it is.
-                label: if login.provider == LoginProvider::Native {
-                    login.label.clone()
-                } else {
-                    crate::words::login(&provider, &source, host.map(str::to_owned))
-                },
+                label,
                 provider,
                 source,
                 allowed: reason.is_none(),

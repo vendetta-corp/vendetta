@@ -180,7 +180,7 @@ function JobRow({ job, now, onOpen }: { job: Job; now: number; onOpen: () => voi
 export function JobList({ topic, provider, subagents, opened, onOpen }: { topic: string; provider?: string; /** The chat lists its subagents itself. */ subagents: boolean; opened: boolean; onOpen: (job: Job) => void }) {
   const now = useNow();
   const [list, setList] = useState<Jobs>();
-  const harness = provider ? providerName(provider) : "Its agent";
+  const harness = provider ? providerName(provider) : undefined;
   useJobReads(topic, undefined, LIST_MS, opened, (answer) => setList((held) => jobsView(held, answer, harness, subagents)));
   if (!list) return <p className="jobs__note">Loading…</p>;
   return (

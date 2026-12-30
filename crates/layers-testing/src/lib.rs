@@ -645,6 +645,9 @@ impl Plugin for Routed {
         }))
         .unwrap()
     }
+    fn sign_in(&self, _: &vendetta_harness::wire::ModelsRequest) -> vendetta_harness::wire::SignIn {
+        fixture::signed_in()
+    }
 }
 
 /// What a [`WATCHED`] transcript says of its agent so far.

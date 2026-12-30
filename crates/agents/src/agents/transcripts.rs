@@ -434,14 +434,15 @@ pub fn read_tool_detail(
 }
 
 /// The jobs of `background` that still run, in the words of the harness's own
-/// records, and `open` of them in full. Of a harness that has no words for
-/// them, their kinds.
+/// records, and `open` in full, also when it is none of them. `pid`: the live
+/// agent's process. Of a harness that has no words for them, their kinds.
 pub fn read_jobs(
     provider: &str,
     session_id: &str,
     conversation: &str,
     hint: Option<&Path>,
     background: &[Background],
+    pid: Option<u32>,
     open: Option<&str>,
 ) -> Result<AgentJobs> {
     let kind = |work: &Background| match work.kind {
@@ -456,19 +457,22 @@ pub fn read_jobs(
         .collect();
     // Sub-agents are told of by their own list, with what they do now.
     let worded = |work: &&&Background| work.kind != BackgroundKind::Subagent;
-    let ids: Vec<String> = (now.iter().filter(worded))
+    let mut ids: Vec<String> = (now.iter().filter(worded))
         .map(|work| work.id.clone())
         .collect();
+    let any = !ids.is_empty();
+    if let Some(open) = open.filter(|open| ids.iter().all(|id| id != open)) {
+        ids.push(open.to_owned());
+    }
     let told = match keeps_transcripts(provider) && !ids.is_empty() {
         true => harness_link::link(provider)?
             .get()
             .jobs(&vendetta_harness::wire::JobsRead {
                 session: session(session_id, hint),
                 conversation: conversation.to_owned(),
-                open: open
-                    .filter(|open| ids.iter().any(|id| id == open))
-                    .map(str::to_owned),
-                ids: ids.clone(),
+                open: open.map(str::to_owned),
+                ids,
+                pid,
             })
             .map(Some)
             .or_else(
@@ -479,8 +483,8 @@ pub fn read_jobs(
             )?,
         false => None,
     };
-    let untold = told.is_none() && !ids.is_empty();
-    let mut told = told.unwrap_or_default();
+    let untold = told.is_none() && any;
+    let told = told.unwrap_or_default();
     let jobs = now
         .into_iter()
         .filter_map(|work| {
@@ -493,8 +497,11 @@ pub fn read_jobs(
             })
         })
         .collect::<Vec<_>>();
-    let open = (told.open.take()).filter(|open| jobs.iter().any(|job| job.id == open.id));
-    Ok(AgentJobs { jobs, untold, open })
+    Ok(AgentJobs {
+        jobs,
+        untold,
+        open: told.open,
+    })
 }
 
 /// The full text of one unchanged final reply.

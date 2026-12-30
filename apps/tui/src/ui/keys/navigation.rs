@@ -19,7 +19,7 @@ impl App {
         self.schedule_manager = None;
         self.tasks_screen = None;
         self.overview = None;
-        self.launched_target = None;
+        self.launched = None;
         self.query.clear();
         self.agent_filter = View::All;
         self.attention_only = false;

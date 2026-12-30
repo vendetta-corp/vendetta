@@ -142,12 +142,12 @@ impl Control {
             || !history::recorded(key).is_empty())
     }
 
-    /// The provider of the live agent a conversation key names, and what it runs
-    /// in the background now; nothing when none runs.
+    /// The process of the live agent a conversation key names, and what it runs
+    /// in the background now.
     pub(super) fn background(
         &mut self,
         key: &str,
-    ) -> Result<(String, Vec<vendetta_harness::status::Background>)> {
+    ) -> Result<(Option<u32>, Vec<vendetta_harness::status::Background>)> {
         let (_, panes) = self.snapshot()?;
         let live = panes
             .iter()
@@ -161,8 +161,7 @@ impl Control {
         let background = live
             .zip(self.recent.as_ref())
             .and_then(|(agent, scan)| scan.backgrounds.get(&agent.pid).cloned());
-        let provider = live.map(|agent| agent.provider.to_string());
-        Ok((provider.unwrap_or_default(), background.unwrap_or_default()))
+        Ok((live.map(|agent| agent.pid), background.unwrap_or_default()))
     }
 
     /// When the process of an agent, or an exited one's last, started. Known within one boot.

@@ -11653,7 +11653,7 @@ public struct KitLoginEntry {
      */
     public var source: String
     /**
-     * "Claude on desk", "omp's own login".
+     * "Claude on desk", "omp's own login", "Codex on desk · signed out".
      */
     public var label: String
     /**
@@ -11680,7 +11680,7 @@ public struct KitLoginEntry {
          * `own` or `coordinator`.
          */source: String, 
         /**
-         * "Claude on desk", "omp's own login".
+         * "Claude on desk", "omp's own login", "Codex on desk · signed out".
          */label: String, 
         /**
          * Whether it may be picked on the place; a denied one shows grayed.
@@ -23802,6 +23802,10 @@ public struct ToastSubject {
      * The server did not tell a manager: its reason.
      */
     public var unnotified: String?
+    /**
+     * For a restart that switched where the agent runs: headless, or in a terminal.
+     */
+    public var headless: Bool?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -23822,12 +23826,16 @@ public struct ToastSubject {
          */detail: String, 
         /**
          * The server did not tell a manager: its reason.
-         */unnotified: String?) {
+         */unnotified: String?, 
+        /**
+         * For a restart that switched where the agent runs: headless, or in a terminal.
+         */headless: Bool?) {
         self.name = name
         self.count = count
         self.on = on
         self.detail = detail
         self.unnotified = unnotified
+        self.headless = headless
     }
 }
 
@@ -23853,6 +23861,9 @@ extension ToastSubject: Equatable, Hashable {
         if lhs.unnotified != rhs.unnotified {
             return false
         }
+        if lhs.headless != rhs.headless {
+            return false
+        }
         return true
     }
 
@@ -23862,6 +23873,7 @@ extension ToastSubject: Equatable, Hashable {
         hasher.combine(on)
         hasher.combine(detail)
         hasher.combine(unnotified)
+        hasher.combine(headless)
     }
 }
 
@@ -23878,7 +23890,8 @@ public struct FfiConverterTypeToastSubject: FfiConverterRustBuffer {
                 count: FfiConverterUInt32.read(from: &buf), 
                 on: FfiConverterBool.read(from: &buf), 
                 detail: FfiConverterString.read(from: &buf), 
-                unnotified: FfiConverterOptionString.read(from: &buf)
+                unnotified: FfiConverterOptionString.read(from: &buf), 
+                headless: FfiConverterOptionBool.read(from: &buf)
         )
     }
 
@@ -23888,6 +23901,7 @@ public struct FfiConverterTypeToastSubject: FfiConverterRustBuffer {
         FfiConverterBool.write(value.on, into: &buf)
         FfiConverterString.write(value.detail, into: &buf)
         FfiConverterOptionString.write(value.unnotified, into: &buf)
+        FfiConverterOptionBool.write(value.headless, into: &buf)
     }
 }
 
@@ -32537,13 +32551,13 @@ public func jobsLabel(count: UInt32) -> String  {
 /**
  * The list of an agent's background jobs, over the one `held`: `jobs` is the wire's JSON, or the read `failed`.
  */
-public func jobsView(held: KitJobs?, jobs: String?, failed: String?, harness: String, subagents: Bool) -> KitJobs  {
+public func jobsView(held: KitJobs?, jobs: String?, failed: String?, harness: String?, subagents: Bool) -> KitJobs  {
     return try!  FfiConverterTypeKitJobs_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_jobs_view(
         FfiConverterOptionTypeKitJobs.lower(held),
         FfiConverterOptionString.lower(jobs),
         FfiConverterOptionString.lower(failed),
-        FfiConverterString.lower(harness),
+        FfiConverterOptionString.lower(harness),
         FfiConverterBool.lower(subagents),$0
     )
 })
@@ -33803,6 +33817,18 @@ public func restartOffersForce(message: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_restart_offers_force(
         FfiConverterString.lower(message),$0
+    )
+})
+}
+/**
+ * What the confirmation of a forced restart, or of a switch to headless or a
+ * terminal, is titled.
+ */
+public func restartQuestion(name: String, headless: Bool?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_restart_question(
+        FfiConverterString.lower(name),
+        FfiConverterOptionBool.lower(headless),$0
     )
 })
 }
@@ -35261,7 +35287,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_jobs_label() != 14834) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_jobs_view() != 15194) {
+    if (uniffi_vendetta_kit_checksum_func_jobs_view() != 30624) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_kept_voice_expired() != 25749) {
@@ -35643,6 +35669,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_restart_offers_force() != 1470) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_restart_question() != 3644) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_rich_inline() != 34603) {

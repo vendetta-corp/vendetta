@@ -119,11 +119,7 @@ struct ChatModalHost: ViewModifier {
         case .delete(let topic, let title): AgentDeletion.question([.chat(topic, title: title)])
         case .dissolve(_, let title): "Stop managing \(title)'s team?"
         case .restart(let ask):
-            switch ask.headless {
-            case true?: "Go on headless?"
-            case false?: "Go on in a terminal?"
-            case nil: "Restart \(model.listing.displayName(ask.topic))?"
-            }
+            restartQuestion(name: model.listing.displayName(ask.topic), headless: ask.headless)
         case nil: ""
         }
     }
@@ -476,11 +472,7 @@ struct RestartConfirmation: ViewModifier {
     @Binding var ask: RestartAsk?
 
     private var title: String {
-        switch ask?.headless {
-        case true?: "Go on headless?"
-        case false?: "Go on in a terminal?"
-        case nil: "Restart \(ask.map { model.listing.displayName($0.topic) } ?? "")?"
-        }
+        ask.map { restartQuestion(name: model.listing.displayName($0.topic), headless: $0.headless) } ?? ""
     }
 
     func body(content: Content) -> some View {

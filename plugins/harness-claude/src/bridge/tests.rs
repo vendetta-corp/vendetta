@@ -68,6 +68,7 @@ fn host() -> Mod {
         dialog_ends: VecDeque::new(),
         serving: Default::default(),
         shells: Vec::new(),
+        background: Vec::new(),
         own: Default::default(),
         choice_ms: None,
         limit_resets: None,
@@ -378,6 +379,85 @@ fn a_background_shell_the_mod_no_longer_names_still_keeps_the_turn_running() {
     assert_eq!(kept.background_shown().state, State::Running);
     assert!(ended.background.is_empty(), "{ended:?}");
     assert_eq!(ended.background_shown().state, State::Idle);
+}
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_mod_that_forgot_the_turn_has_its_jobs_listed_and_not_its_other_commands() {
+    use super::jobs::tests::{ENDED, queued, result};
+    use std::{io::Write as _, process::Command};
+    let dir = tempfile::tempdir().unwrap();
+    let tasks = dir.path().join("tasks");
+    fs::create_dir(&tasks).unwrap();
+    // A command in the background and one the turn waits on: both print to a file.
+    let mut claude = Command::new("sh")
+        .arg("-c")
+        .arg("sleep 30 > \"$0/bback.output\" & sleep 30 > \"$0/bfore.output\" & wait")
+        .arg(&tasks)
+        .spawn()
+        .unwrap();
+    let mut transcript = tempfile::NamedTempFile::new().unwrap();
+    let mut host = host();
+    host.identity.pid = claude.id();
+    host.hook = dir.path().join("claude-native.json");
+    host.judge_servers(Instant::now());
+    host.own.jobs.path = Some(transcript.path().into());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while background_shells(claude.id()).len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut wrote = |record: Value| writeln!(transcript, "{record}").unwrap();
+    let watcher = |id: &str| {
+        result(
+            now,
+            json!({"taskId": id, "timeoutMs": 60_000, "persistent": false}),
+        )
+    };
+    wrote(result(now, json!({"backgroundTaskId": "bback"})));
+    wrote(watcher("m1"));
+    let state = |host: &mut Mod, state: &str| {
+        let seq = host.seq + 1;
+        let body = format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"{state}","can_submit":true,"background":[]}}"#
+        );
+        host.control("/state", body.as_bytes()).unwrap();
+    };
+    let named = |host: &Mod| -> Vec<String> {
+        let record: HookRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+        record.background.into_iter().map(|work| work.id).collect()
+    };
+    state(&mut host, "running");
+    let running = named(&host);
+    // The watcher ends within the turn, and another outlives the turn's abort.
+    wrote(queued(now, "m1", ENDED));
+    wrote(watcher("m2"));
+    let told = host.judge_servers(Instant::now());
+    host.persist().unwrap();
+    let ended = named(&host);
+    state(&mut host, "idle");
+    let aborted = named(&host);
+    // A turn that ends names what it left: `m2` was dropped without a word.
+    let seq = host.seq + 1;
+    let at = now + 1;
+    let body = format!(
+        r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"background":[],"left":{{"at":{at},"named":[]}}}}"#
+    );
+    host.control("/state", body.as_bytes()).unwrap();
+    let dropped = named(&host);
+    for pid in vendetta_harness::serving::children(claude.id()) {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+    let _ = claude.wait();
+    host.judge_servers(Instant::now());
+    host.persist().unwrap();
+    let record: HookRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+    // Nothing is left to wait on: the agent reads finished.
+    assert_eq!((record.state, record.background.len()), (State::Idle, 0));
+    assert_eq!(running, ["bback", "m1"]);
+    assert!(told);
+    assert_eq!(ended, ["bback", "m2"]);
+    assert_eq!(aborted, ["bback", "m2"]);
+    assert_eq!(dropped, ["bback"]);
 }
 #[test]
 fn a_turn_ended_on_the_usage_limit_is_recorded_limited_until_another_starts() {

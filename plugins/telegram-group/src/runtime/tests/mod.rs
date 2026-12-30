@@ -1283,6 +1283,7 @@ fn sample_history_entry() -> Value {
             activity: None,
             detail: String::new(),
             background: Vec::new(),
+            turn: None,
             updated_ms: 100,
             title: "backend-api".into(),
             project: "vendetta".into(),

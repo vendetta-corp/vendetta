@@ -28,7 +28,7 @@ use vendetta_protocol::{
     rpc::coordinator::{
         COORDINATOR_UNREACHABLE, CoordinatorStatusReply, HARNESSES_PROTOCOL, HOMES_PROTOCOL, Join,
         Joined, LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, LinkState, ListWorkersReply,
-        WorkerSetIcon, WorkerState,
+        MASTER_START_PROTOCOL, MasterStart, WorkerSetIcon, WorkerState,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -697,6 +697,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     let mut socket = dial(url, Duration::from_secs(10))?;
     let build = vendetta_people::people::sharing::build_info();
     let (mut plugins_told, plugins_state) = crate::plugins::install::auto::state();
+    let mut master_told = master_start(path).unwrap_or_default();
     serve::send(
         &mut socket,
         &Line::Other(Own::Hello(LinkHello {
@@ -707,8 +708,8 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
             revision: build.revision,
             build: build.build,
             app_url: app_url(path),
-            master_harness: master_harness(path),
-            master_logins: master_harness(path).map(|harness| master_logins(&harness)),
+            master_harness: master_told.harness.clone(),
+            master_logins: master_told.logins.clone(),
             plugins_state: Some(plugins_state),
         })),
     )?;
@@ -979,15 +980,23 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 link.send(&Line::Other(Own::PluginsState(plugins)))?;
                 plugins_told = version;
             }
-            // Its harnesses, whenever another may start here.
+            // Its harnesses, whenever another may start here, and what its
+            // Master starts on, once that is other than its hello said.
             if negotiated >= HARNESSES_PROTOCOL
-                && let Some(harnesses) = super::harnesses::known()
-                && harnesses_told.as_ref() != Some(&harnesses)
+                && let Some(known) = super::harnesses::known(path)
             {
-                link.send(&Line::Other(Own::Harnesses {
-                    harnesses: harnesses.clone(),
-                }))?;
-                harnesses_told = Some(harnesses);
+                if harnesses_told.as_ref() != Some(&known.harnesses) {
+                    link.send(&Line::Other(Own::Harnesses {
+                        harnesses: known.harnesses.clone(),
+                    }))?;
+                    harnesses_told = Some(known.harnesses);
+                }
+                if negotiated >= MASTER_START_PROTOCOL
+                    && let Some(master) = known.master.filter(|master| *master != master_told)
+                {
+                    link.send(&Line::Other(Own::MasterStart(master.clone())))?;
+                    master_told = master;
+                }
             }
             if checked.elapsed() >= check {
                 checked = Instant::now();
@@ -1017,20 +1026,25 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     result
 }
 
-/// This worker's app endpoint, where apps reach it while the coordinator
-/// does not answer: its app plugin's `public_url` as `ws(s)://…/v1`.
-/// The harness this worker's Master starts on: `[master.start] harness`,
-/// else the default harness; none when it starts by a command of its own.
-fn master_harness(path: &Path) -> Option<String> {
+/// What this worker's Master starts on: `[master.start] harness`, else the
+/// default harness, and its logins; neither when it starts by a command of its
+/// own. None while the config does not read.
+pub(super) fn master_start(path: &Path) -> Option<MasterStart> {
     let config = vendetta_base::config::Config::load(Some(path.to_owned())).ok()?;
-    let start = config.master.start?;
-    if !start.command.is_empty() {
-        return None;
-    }
-    start.harness.or_else(|| {
-        vendetta_agents::agents::harnesses::default_provider()
-            .ok()
-            .map(|provider| provider.to_string())
+    let harness = config
+        .master
+        .start
+        .filter(|start| start.command.is_empty())
+        .and_then(|start| {
+            start.harness.or_else(|| {
+                vendetta_agents::agents::harnesses::default_provider()
+                    .ok()
+                    .map(|provider| provider.to_string())
+            })
+        });
+    Some(MasterStart {
+        logins: harness.as_deref().map(master_logins),
+        harness,
     })
 }
 
@@ -1055,6 +1069,8 @@ fn master_logins(harness: &str) -> vendetta_protocol::rpc::coordinator::MasterLo
     }
 }
 
+/// This worker's app endpoint, where apps reach it while the coordinator
+/// does not answer: its app plugin's `public_url` as `ws(s)://…/v1`.
 fn app_url(path: &Path) -> Option<String> {
     let table = vendetta_base::settings::shared::Layers::read(path)
         .ok()?
@@ -1412,9 +1428,15 @@ fn join_answer(url: &str, join: &Join) -> Result<Own> {
 }
 
 /// Removes what the coordinator told this worker, kept in `directory`: its Master, its app's
-/// address, its workers, and its proxies.
+/// address, its workers, its proxies, and the logins it lacks.
 fn forget_coordinator(directory: &Path) {
-    for file in [MASTER_FILE, APP_FILE, WORKERS_FILE, "proxies.json"] {
+    for file in [
+        MASTER_FILE,
+        APP_FILE,
+        WORKERS_FILE,
+        vendetta_base::proxies::FILE,
+        vendetta_people::claude_proxy::LACKS_FILE,
+    ] {
         let _ = std::fs::remove_file(directory.join(file));
     }
     crate::plugins::install::auto::forget();
@@ -1701,13 +1723,16 @@ mod tests {
         assert!(remember_app(directory, &app).unwrap());
         assert!(remember_workers(directory, &ListWorkersReply::default()).unwrap());
         std::fs::write(directory.join(MASTER_FILE), "{}").unwrap();
+        let lacked = directory.join(vendetta_people::claude_proxy::LACKS_FILE);
         std::fs::write(directory.join("proxies.json"), "{}").unwrap();
+        std::fs::write(&lacked, "[]").unwrap();
         std::fs::write(directory.join("enrollment.json"), "{}").unwrap();
         forget_coordinator(directory);
         assert_eq!(told_app(directory), ToldApp::default());
         assert_eq!(told_workers(directory), None);
         assert!(!directory.join(MASTER_FILE).exists());
         assert!(!directory.join("proxies.json").exists());
+        assert!(!lacked.exists());
         assert!(
             directory.join("enrollment.json").exists(),
             "leave removes it itself, last"

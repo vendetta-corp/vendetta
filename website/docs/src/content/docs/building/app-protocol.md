@@ -799,7 +799,8 @@ another instead of `text` and then cards. `fixtures/kit/tool_parts.json` holds i
 `agent_jobs {request, topic?, job?}` asks what the chat's agent runs in the background now, answered with
 `agent_jobs_result {request, topic?, jobs}` to that connection alone, without `seq`. `jobs` is the worker's
 [`read_agent_jobs`](/building/protocol/#methods) answer, `{jobs, untold?, open?}`; `job` names one of them, whose command
-and latest output come as `open`. It is read as asked and kept nowhere. Ask only while the list or the job is on the
+and latest output come as `open`, also when it is no longer in `jobs`. Only `open.ended` says that it ended: one that
+is merely not listed may still run, so say that this can't be told and go on asking. It is read as asked and kept nowhere. Ask only while the list or the job is on the
 screen, one request at a time: the clients ask again after 5 s for the list and 2 s for an open job, and drop an
 answer for one closed meanwhile. The text is what a program printed: draw it as plain text, never as Markdown.
 
@@ -1923,13 +1924,14 @@ its mark from that worker's `run` in `workers`, as the kit's `PlaceView.run` is 
 (`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`, or `auto`, which ends `pinned`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label}], default_login?:{provider, source}}], project_teams?, placement?, headless?}`:
+`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label, signed_out?}], default_login?:{provider, source}}], project_teams?, placement?, headless?}`:
 what `create` may take, `project_teams` (`{PROJECT: {PROVIDER: {model?, effort?}}}`) a
 project's team settings where its workflows set others than `team`; its efforts are the [harness](#harnesses)'s, and a running agent of one
 with `changes_model_live` takes `set_choice`. `logins` is every login a new agent of the
 provider can start on here (`provider` `claude`, `codex`, `google`, or `native`, the
 harness's own; `source` `own` or `coordinator`, coordinator ones only while joined and
-served; `label` what the Login row calls a `native` one, the others worded by their computer), `default_login` the one a create naming none takes;
+served; `label` what the Login row calls a `native` one, the others worded by their computer; `signed_out`: the
+coordinator has no such login and neither has this worker, whose own a start takes), `default_login` the one a create naming none takes;
 a model's `login` is the login it runs on (absent: every one), `source` set when only that
 source has it, so the model list shows the picked login's. `placement`
 (`{PLACE: {PROVIDER: {reason?, logins?:[{provider, source, reason}], default_login?}}}`, only
@@ -2161,7 +2163,8 @@ are sent again once it takes input. Optional `headless` switches it to headless 
 terminal (`true`) or to a terminal (`false`), and when absent keeps how it ran. It replies
 `{resending, continues?}`: how many, and `continues` as `stop`'s. Refused, `ok: false` with
 a message starting `busy:`, while it works or a question or approval is open: clients ask
-(the kit's `force_restart_prompt`, or `force_switch_prompt` when switching) and send
+(the kit's `restart_question` with `force_restart_prompt`, or `force_switch_prompt` when
+switching) and send
 `restart {topic, force: true, headless?}`.
 
 `interrupt {topic}` ends the agent's current turn, as Escape does in its

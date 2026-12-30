@@ -548,7 +548,7 @@ pub fn sync() {
         // A proxy that moved, to the coordinator or back: the reports of
         // whichever ran it go, and the other's come.
         let mut mirrored = MIRRORED.lock().unwrap();
-        if mirrored.0 != claude {
+        if mirrored.0 && !claude {
             vendetta_people::claude_proxy::forget_coordinator();
         }
         if mirrored.1 != git {

@@ -448,11 +448,11 @@ pub fn jobs_view(
     held: Option<crate::agent_jobs::KitJobs>,
     jobs: Option<String>,
     failed: Option<String>,
-    harness: String,
+    harness: Option<String>,
     subagents: bool,
 ) -> crate::agent_jobs::KitJobs {
     let answer = crate::agent_jobs::answer(jobs.as_deref(), failed);
-    crate::agent_jobs::jobs_view(held, answer, &harness, subagents)
+    crate::agent_jobs::jobs_view(held, answer, harness.as_deref(), subagents)
 }
 
 /// The open job `held`, after an answer.
