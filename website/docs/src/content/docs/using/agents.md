@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-30
 lead: false
 ---
 
@@ -101,7 +101,8 @@ workers, [share them from the coordinator](/running/coordinator/#confirmed-share
 which launchd and systemd may keep shorter than your shell's. `vendetta status` names each
 program the worker does not find, and exits 1. That includes a harness you never installed
 but turned on with a `[plugins.harness-ID]` table: turn it off with
-`vendetta plugin disable harness-ID`. For one you have, give its full path:
+`vendetta plugin disable harness-ID`. For one you have, give its full path,
+or a script's that ends in `exec PROGRAM "$@"`:
 
 ```toml
 [harnesses.codex]
