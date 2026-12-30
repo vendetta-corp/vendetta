@@ -47,6 +47,10 @@ struct SavedLaunch {
     /// The login it started on, which a resume starts on again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     login: Option<vendetta_protocol::rpc::ui::AgentLogin>,
+    /// That login was picked for the conversation as it ran ([`switch`]): it
+    /// goes along to another computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    picked: bool,
     /// It ran without a terminal, and comes back so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     headless: bool,
@@ -436,6 +440,7 @@ pub fn of_ended(entry: &crate::agents::history::Entry) -> Result<ChatLaunch> {
             choice: flags.split(&configured).0,
             others: entry.session_profile_id.is_some(),
             headless: false,
+            login: None,
         });
     };
     let (own, others) = flags.split(&saved.own(&configured, &flags, &[]));
@@ -448,6 +453,7 @@ pub fn of_ended(entry: &crate::agents::history::Entry) -> Result<ChatLaunch> {
         choice,
         others: !others.is_empty() || saved.profile_marker().is_some(),
         headless: saved.headless,
+        login: saved.login.filter(|_| saved.picked),
     })
 }
 
@@ -470,7 +476,8 @@ fn started_with(entry: &crate::agents::history::Entry) -> Result<SavedLaunch> {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
-        headless: false,
+        picked: false,
+        headless: runs_headless(&entry.server),
     })
 }
 
@@ -510,16 +517,45 @@ pub fn check_headless(entry: &crate::agents::history::Entry) -> Result<()> {
     crate::terminals::headless::check(&entry.provider, &saved.cwd, &command)
 }
 
-/// Has the conversation of `entry` start `headless`, or in a terminal, from now on.
-pub fn set_headless(entry: &crate::agents::history::Entry, headless: bool) -> Result<()> {
-    let mut saved = started_with(entry)?;
-    saved.headless = headless;
-    save_started_with(entry, &saved)
+/// What a conversation's next starts change to; what is absent stays.
+#[derive(Clone, Debug, Default)]
+pub struct Switch {
+    /// Without a terminal, or in one.
+    pub headless: Option<bool>,
+    /// The logins it runs on.
+    pub login: Option<crate::agents::logins::Taken>,
 }
 
-/// Has the conversation of `entry`, which moves here, go on with the model and effort of `launch`
-/// and in its kind, with a terminal or without, and nothing else of it: whatever the other computer
-/// said, no other argument is taken. What it was started with here before stays, beside those.
+/// A [`Switch`] made, which can be taken back.
+pub struct Switched(SavedLaunch);
+
+/// Has the conversation of `entry` start as `to` says from now on.
+pub fn switch(entry: &crate::agents::history::Entry, to: &Switch) -> Result<Switched> {
+    let before = started_with(entry)?;
+    let mut saved = started_with(entry)?;
+    if let Some(headless) = to.headless {
+        saved.headless = headless;
+    }
+    if let Some(taken) = &to.login {
+        saved.logins = crate::agents::logins::wire(&taken.logins);
+        saved.login = taken.pick();
+        saved.picked = true;
+    }
+    save_started_with(entry, &saved)?;
+    Ok(Switched(before))
+}
+
+impl Switched {
+    /// It starts as it did before.
+    pub fn undo(&self, entry: &crate::agents::history::Entry) -> Result<()> {
+        save_started_with(entry, &self.0)
+    }
+}
+
+/// Has the conversation of `entry`, which moves here, go on with the model and effort of `launch`,
+/// in its kind, with a terminal or without, and on the login picked for it where that is served
+/// here, and nothing else of it: whatever the other computer said, no other argument is taken. What
+/// it was started with here before stays, beside those.
 pub fn came_with(entry: &crate::agents::history::Entry, launch: &ChatLaunch) -> Result<()> {
     let provider = vendetta_base::harnesses::id_of(&entry.provider)
         .with_context(|| format!("Unknown provider: {}", entry.provider))?;
@@ -527,6 +563,14 @@ pub fn came_with(entry: &crate::agents::history::Entry, launch: &ChatLaunch) -> 
     let (choice, _) = flags.split(&launch.choice);
     let mut saved = started_with(entry)?;
     saved.headless = launch.headless;
+    if let Some(login) = launch.login {
+        let taken = crate::agents::logins::overlay(provider, &[], Some(login));
+        let served = taken.pick() == Some(login)
+            && crate::agents::logins::check_served(provider, &taken).is_ok();
+        saved.logins = Vec::new();
+        saved.login = served.then_some(login);
+        saved.picked = served;
+    }
     // A session profile keeps its own.
     if saved.profile_marker().is_none() {
         let configured = crate::agents::harnesses::policy(provider)?.arguments;
@@ -896,10 +940,7 @@ struct RememberLaunch<'a> {
     /// repeats: after the configured ones, before what is this start's alone.
     own: std::ops::Range<usize>,
     resume: Option<&'a ResumeGuard>,
-    saved: Option<(
-        &'a [vendetta_protocol::rpc::ui::AgentLogin],
-        Option<vendetta_protocol::rpc::ui::AgentLogin>,
-    )>,
+    saved: Option<&'a SavedLaunch>,
 }
 
 fn remember_launch<H: Terminal + ?Sized>(
@@ -918,9 +959,10 @@ fn remember_launch<H: Terminal + ?Sized>(
     crate::agents::above::above().launch_ready(provider)?;
     // The logins a resume took before, else this launch's.
     let taken = match saved {
-        Some((saved, login)) => crate::agents::logins::overlay(provider, saved, login),
+        Some(saved) => crate::agents::logins::overlay(provider, &saved.logins, saved.login),
         None => crate::agents::logins::current(provider),
     };
+    let picked = saved.is_some_and(|saved| saved.picked);
     let logins = &taken.logins;
     // The coordinator's proxies, as they are now: never kept with the launch.
     let mut environment = crate::agents::above::above().launch_environment(provider, logins);
@@ -951,6 +993,7 @@ fn remember_launch<H: Terminal + ?Sized>(
         scheduled_by: None,
         logins: crate::agents::logins::wire(logins),
         login: taken.pick(),
+        picked,
         headless: host.headless(),
     };
     save_launch_value(
@@ -1096,11 +1139,39 @@ fn restore_guarded<H: Terminal + ?Sized>(
         .flatten();
     // First: for a folder that is gone it says how to go on in another.
     let resume = resume_arguments(&entry)?;
-    if let Some(mut saved) = read_private_json::<SavedLaunch>(&process_launch_path(
+    let saved = read_private_json::<SavedLaunch>(&process_launch_path(
         &entry.server,
         entry.pid,
         &entry.process_start,
-    )?)? {
+    )?)?;
+    if let Some(settings) = masters(host, &entry)? {
+        if let Some(saved) = &saved {
+            saved.validate(&entry)?;
+        }
+        let held = crate::agents::master_start::Guard::wait(
+            host.socket(),
+            &entry.project,
+            crate::agents::master_start::START_WAIT,
+        )?;
+        let receipt = master(
+            host,
+            MasterLaunch {
+                held: Some(&held),
+                settings: &settings,
+                provider: &entry.provider,
+                cwd: &entry.cwd,
+                destination: LaunchDestination::New {
+                    name: &entry.project,
+                },
+                file: Some(Path::new(&entry.session_file)),
+                resume: Some(guard),
+                saved,
+            },
+        )?;
+        guard.record(host, &receipt)?;
+        return Ok(receipt);
+    }
+    if let Some(mut saved) = saved {
         saved.follow(&entry.provider, &entry.session_id)?;
         let profile = saved.validate_profile(crate::agents::session_profiles::restore(&entry)?)?;
         saved.validate(&entry)?;
@@ -1122,7 +1193,7 @@ fn restore_guarded<H: Terminal + ?Sized>(
                     command: &command,
                     own,
                     resume: Some(guard),
-                    saved: Some((&saved.logins, saved.login)),
+                    saved: Some(&saved),
                 },
             )
         })?;
@@ -1184,6 +1255,155 @@ fn restore_guarded<H: Terminal + ?Sized>(
     Ok(receipt)
 }
 
+/// `[master.start]`, where the conversation of `entry` is the Master's and that starts it again.
+fn masters<H: Terminal + ?Sized>(
+    host: &H,
+    entry: &crate::agents::history::Entry,
+) -> Result<Option<crate::agents::master_start::Settings>> {
+    use crate::agents::master_start;
+    if host.headless()
+        || !master_start::is_master(
+            master_start::project(host.socket())?,
+            &entry.project,
+            &entry.cwd,
+        )
+    {
+        return Ok(None);
+    }
+    let settings = master_start::start()?;
+    Ok(master_start::resumes(&settings, &entry.provider)?.then_some(settings))
+}
+
+/// A start of the Master, whose own launcher gives it its instructions.
+struct MasterLaunch<'a> {
+    /// The single-launch fence, where the caller holds it.
+    held: Option<&'a crate::agents::master_start::Guard>,
+    settings: &'a crate::agents::master_start::Settings,
+    provider: &'a str,
+    cwd: &'a str,
+    destination: LaunchDestination<'a>,
+    /// The transcript it goes on with.
+    file: Option<&'a Path>,
+    resume: Option<&'a ResumeGuard>,
+    /// What that conversation was started with.
+    saved: Option<SavedLaunch>,
+}
+
+fn master<H: Terminal + ?Sized>(host: &H, launch: MasterLaunch<'_>) -> Result<LaunchReceipt> {
+    let MasterLaunch {
+        held,
+        settings,
+        provider,
+        cwd,
+        destination,
+        file,
+        resume,
+        saved,
+    } = launch;
+    let (own, picked) = saved.as_ref().map_or_else(Default::default, |saved| {
+        (saved.own.clone().unwrap_or_default(), saved.picked)
+    });
+    let taken = match &saved {
+        Some(saved) => crate::agents::logins::overlay(provider, &saved.logins, saved.login),
+        None => crate::agents::logins::current(provider),
+    };
+    let mut command: Vec<String> = resume
+        .map(|guard| format!("{START}={}", guard.mark))
+        .into_iter()
+        .collect();
+    command.extend(crate::agents::master_start::command(
+        settings,
+        Path::new(cwd),
+        file,
+        &taken,
+        &own,
+    )?);
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
+    let receipt = match held {
+        Some(held) => {
+            let project = host.launch_project(&destination)?;
+            master_command_with_resume(host, held, &project, cwd, destination, &command, resume)?
+        }
+        None => command_with_resume(host, cwd, destination, &command, resume)?,
+    };
+    // The owner's command signs in as it does: nothing of it is kept.
+    if crate::agents::master_start::harness(settings)?.is_none() {
+        return Ok(receipt);
+    }
+    let root = host.launched(&receipt)?;
+    let saved = SavedLaunch {
+        provider: provider.into(),
+        cwd: cwd.into(),
+        command: crate::agents::harnesses::program(provider, Path::new(cwd))?,
+        own: Some(own),
+        session: None,
+        resumed: resume.map(|guard| guard.session.clone()),
+        launched_by: None,
+        scheduled_by: None,
+        logins: crate::agents::logins::wire(&taken.logins),
+        login: taken.pick(),
+        picked,
+        headless: false,
+    };
+    save_launch_value(
+        &process_launch_path(&root.server, root.pane_pid, &root.pane_start)?,
+        &saved,
+    )?;
+    Ok(receipt)
+}
+
+/// Starts the Master in its folder, on a new conversation and the logins
+/// [`logins::current`](crate::agents::logins::current) says.
+pub fn fresh_master<H: Terminal + ?Sized>(
+    host: &H,
+    held: &crate::agents::master_start::Guard,
+    settings: &crate::agents::master_start::Settings,
+    cwd: &str,
+    destination: LaunchDestination<'_>,
+) -> Result<LaunchReceipt> {
+    let harness = crate::agents::master_start::harness(settings)?;
+    master(
+        host,
+        MasterLaunch {
+            held: Some(held),
+            settings,
+            provider: harness.as_deref().unwrap_or_default(),
+            cwd,
+            destination,
+            file: None,
+            resume: None,
+            saved: None,
+        },
+    )
+}
+
+/// Resumes the Master's conversation `session`, whose transcript is `file`,
+/// for a schedule, as it was started last.
+pub fn scheduled_master<H: Terminal + ?Sized>(
+    host: &H,
+    settings: &crate::agents::master_start::Settings,
+    provider: &str,
+    cwd: &str,
+    destination: LaunchDestination<'_>,
+    session: &str,
+    file: &Path,
+) -> Result<LaunchReceipt> {
+    let saved = read_private_json(&conversation_launch_path(provider, session)?)?;
+    master(
+        host,
+        MasterLaunch {
+            held: None,
+            settings,
+            provider,
+            cwd,
+            destination,
+            file: Some(file),
+            resume: None,
+            saved,
+        },
+    )
+}
+
 /// Start a native agent pane without changing the selected window or pane.
 /// The configured session names the real project session.
 pub fn scheduled<H: Terminal + ?Sized>(
@@ -1226,7 +1446,7 @@ pub fn scheduled<H: Terminal + ?Sized>(
                 command: &command,
                 own,
                 resume: Some(guard),
-                saved: Some((&saved.logins, saved.login)),
+                saved: Some(&saved),
             },
         )?;
         guard.record(host, &receipt)?;
@@ -1444,15 +1664,6 @@ pub fn profile<H: Terminal + ?Sized>(
 
 /// Launch argv directly, sharing the exact placement and background semantics
 /// of provider launches. The env prefix guarantees tmux never uses a shell.
-pub fn command<H: Terminal + ?Sized>(
-    host: &H,
-    cwd: &str,
-    destination: LaunchDestination<'_>,
-    command: &[&str],
-) -> Result<LaunchReceipt> {
-    command_with_resume(host, cwd, destination, command, None)
-}
-
 fn command_with_resume<H: Terminal + ?Sized>(
     host: &H,
     cwd: &str,
@@ -1495,9 +1706,9 @@ fn master_guard<H: Terminal + ?Sized>(
     }
 }
 
-/// Caller already holds the shared durable lock (automatic startup uses
-/// this entry point to avoid acquiring the same lock twice).
-pub fn master_command<H: Terminal + ?Sized>(
+/// Caller already holds the shared durable lock.
+#[cfg(test)]
+pub(super) fn master_command<H: Terminal + ?Sized>(
     host: &H,
     guard: &crate::agents::master_start::Guard,
     project: &str,
@@ -1526,7 +1737,11 @@ fn master_command_with_resume<H: Terminal + ?Sized>(
     ensure_master_absent(host, project)
         .and_then(|()| guard.claim(project))
         .map_err(vendetta_scheduler::not_yet)?;
-    let receipt = place(host, cwd, destination, command, resume)?;
+    let receipt = place(host, cwd, destination, command, resume).inspect_err(|error| {
+        if error.is::<NothingStarted>() {
+            let _ = guard.unclaim();
+        }
+    })?;
     let master = host.launched(&receipt)?;
     ensure!(
         master.server == receipt.server_key,

@@ -30,6 +30,7 @@ fn a_restore_requires_matching_persisted_metadata() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        picked: false,
         headless: false,
         command: vec![
             "env".into(),
@@ -412,6 +413,7 @@ fn saved_profile_cannot_be_missing_or_substituted() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        picked: false,
         headless: false,
         command: vec![
             "env".into(),
@@ -454,6 +456,7 @@ fn a_resume_launch_names_its_conversation_for_that_process_alone() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        picked: false,
         headless: false,
         command: vec!["/bin/claude".into()],
     };
@@ -485,6 +488,7 @@ fn a_launch_remembers_the_conversation_or_schedule_that_launched_it() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        picked: false,
         headless: false,
         command: vec!["/bin/claude".into()],
     };
@@ -523,6 +527,7 @@ fn saved_launch_rejects_corruption_symlinks_and_conversation_changes() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        picked: false,
         headless: false,
         command: vec![std::env::current_exe().unwrap().to_str().unwrap().into()],
     };
@@ -839,6 +844,7 @@ fn a_resume_takes_the_configured_flags_and_variables_as_they_are_now() {
         scheduled_by: None,
         logins: Vec::new(),
         login: None,
+        picked: false,
         headless: false,
     };
     let policy = crate::agents::harnesses::LaunchPolicy {
@@ -1006,6 +1012,13 @@ fn only_the_very_process_a_start_began_is_its() {
     assert!(!last.is_process(own + 1));
 }
 
+fn kind(headless: bool) -> Switch {
+    Switch {
+        headless: Some(headless),
+        login: None,
+    }
+}
+
 /// A chat that came from another computer runs with the model it had there, and with nothing else that
 /// one says; what it was started with here before stays.
 #[test]
@@ -1030,6 +1043,7 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
         choice: strings(choice),
         others,
         headless: false,
+        login: None,
     };
     came_with(&entry, &said(&["--model", "large", "--unsafe"], true)).unwrap();
     let there = of_ended(&entry).unwrap();
@@ -1052,7 +1066,7 @@ fn a_moved_chat_keeps_its_model_and_takes_no_other_argument() {
     came_with(&entry, &without).unwrap();
     assert!(is_headless(&entry) && of_ended(&entry).unwrap().headless);
     assert!(ran_headless("fixture", "one"));
-    set_headless(&entry, false).unwrap();
+    switch(&entry, &kind(false)).unwrap();
     assert!(!is_headless(&entry) && !ran_headless("fixture", "one"));
 }
 
@@ -1088,14 +1102,14 @@ fn the_newest_start_alone_says_whether_a_chat_has_a_terminal() {
     let headless = || ran_headless("fixture", "one");
     assert!(!headless(), "it never ran");
     let first = ran(&without, 1, began - 3000);
-    set_headless(&first, true).unwrap();
+    switch(&first, &kind(true)).unwrap();
     assert!(headless());
     // By hand, in a terminal: no launch of it is saved.
     ran("", 2, began - 2000);
     assert!(!headless(), "it has a terminal since");
     let third = ran(&without, 3, began - 1000);
     assert!(headless());
-    set_headless(&third, false).unwrap();
+    switch(&third, &kind(false)).unwrap();
     assert!(!headless(), "it was told to change");
     // Started a moment ago, and in no record yet.
     let path = resume_store()

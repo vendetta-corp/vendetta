@@ -1,6 +1,8 @@
 //! Tests for Master launch receipt validation and directory setup.
 
 use super::*;
+use vendetta_base::logins::Login;
+use vendetta_protocol::LoginProvider;
 
 fn directory() -> PathBuf {
     let nonce = vendetta_protocol_rt::process::uuid().unwrap();
@@ -211,7 +213,7 @@ fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
         (cwd, vec!["fixture"], "bad:name"),
     ] {
         assert!(
-            crate::terminals::terminal::Terminal::launch_master_command(
+            crate::agents::launch::master_command(
                 &terminals,
                 &guard,
                 "configured-master",
@@ -226,7 +228,7 @@ fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
     }
     guard.claim("configured-master").unwrap();
     let intent = fs::read(dir.join("intent.json")).unwrap();
-    let error = crate::terminals::terminal::Terminal::launch_master_command(
+    let error = crate::agents::launch::master_command(
         &terminals,
         &guard,
         "configured-master",
@@ -371,7 +373,7 @@ fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_maste
     let owners = start(vec!["/bin/my-master".into(), "--yes".into()]);
     // Its own logins, a marker its terminal carries cleared.
     assert_eq!(
-        super::command(&owners, &dir, None).unwrap(),
+        super::command(&owners, &dir, None, &Taken::default(), &[]).unwrap(),
         [
             cwd.as_str(),
             "VENDETTA_LOGINS=",
@@ -381,7 +383,14 @@ fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_maste
         ]
     );
     assert_eq!(
-        super::command(&owners, &dir, Some(std::path::Path::new("/s/a.jsonl"))).unwrap(),
+        super::command(
+            &owners,
+            &dir,
+            Some(std::path::Path::new("/s/a.jsonl")),
+            &Taken::default(),
+            &[]
+        )
+        .unwrap(),
         [
             cwd.as_str(),
             "VENDETTA_LOGINS=",
@@ -392,10 +401,13 @@ fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_maste
             "/s/a.jsonl"
         ]
     );
-    // The test registry's fixture harness declares no Master.
-    let mut fixture = start(Vec::new());
-    fixture.harness = Some("fixture".into());
-    let error = format!("{:#}", super::command(&fixture, &dir, None).unwrap_err());
+    // This one of the test registry declares no Master.
+    let mut other = start(Vec::new());
+    other.harness = Some(vendetta_layers_testing::BRIDGED.into());
+    let error = format!(
+        "{:#}",
+        super::command(&other, &dir, None, &Taken::default(), &[]).unwrap_err()
+    );
     assert!(error.contains("runs no Master"), "{error}");
 }
 
@@ -417,6 +429,21 @@ impl vendetta_harness::Harness for Answers {
     }
 }
 
+fn launcher<'a>(
+    harness: &'a Answers,
+    policy: &'a crate::agents::harnesses::LaunchPolicy,
+    taken: &'a Taken,
+    own: &'a [String],
+) -> super::Launcher<'a> {
+    super::Launcher {
+        id: "answers",
+        harness,
+        policy,
+        taken,
+        own,
+    }
+}
+
 #[test]
 fn a_harness_answering_a_command_no_host_can_launch_is_refused() {
     crate::agents::above::stand_in();
@@ -431,13 +458,19 @@ fn a_harness_answering_a_command_no_host_can_launch_is_refused() {
             argv: argv.iter().map(|part| (*part).to_owned()).collect(),
             env: env.iter().map(|part| (*part).to_owned()).collect(),
         });
-        super::from(&settings, &dir, None, Some(("answers", &harness, &policy)))
+        super::from(
+            &settings,
+            &dir,
+            None,
+            Some(launcher(&harness, &policy, &Taken::default(), &[])),
+        )
     };
     assert_eq!(
-        answer(&["/state/launchers/m", "--x"], &["A=1"]).unwrap()[1..],
+        answer(&["/state/launchers/m", "--x"], &["A=1"]).unwrap(),
         [
             "VENDETTA_LOGINS=",
             "VENDETTA_LOGIN=",
+            &format!("VENDETTA_MASTER_CWD={}", dir.display()),
             "A=1",
             "/state/launchers/m",
             "--x"
@@ -472,21 +505,34 @@ fn the_master_takes_its_harness_arguments_and_environment() {
     let mut settings = start(Vec::new());
     settings.arguments = vec!["--model=sonnet".into()];
     let dir = std::env::temp_dir();
-    let command = super::from(&settings, &dir, None, Some(("answers", &harness, &policy))).unwrap();
+    // On the logins it is given, and with its conversation's own model.
+    let taken = Taken {
+        logins: [(LoginProvider::Claude, Login::Coordinator)].into(),
+        login: Some(LoginProvider::Claude),
+    };
+    let own = ["--model=haiku".to_owned()];
+    let command = super::from(
+        &settings,
+        &dir,
+        None,
+        Some(launcher(&harness, &policy, &taken, &own)),
+    )
+    .unwrap();
     // Its own come last: `env` and the harness take the last of two.
     assert_eq!(
         command,
         [
+            "VENDETTA_LOGINS=claude=coordinator",
+            "VENDETTA_LOGIN=claude=coordinator",
             "KEY=value",
             "VENDETTA_MASTER_CWD=/else",
             &format!("VENDETTA_MASTER_CWD={}", dir.display()),
-            "VENDETTA_LOGINS=",
-            "VENDETTA_LOGIN=",
             "A=1",
             "/state/launchers/m",
             "--skip",
             "--model=opus",
             "--model=sonnet",
+            "--model=haiku",
         ]
     );
 }

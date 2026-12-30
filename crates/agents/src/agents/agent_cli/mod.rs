@@ -531,6 +531,10 @@ pub enum Command {
         /// In a terminal from now on (refused if already in a terminal).
         #[arg(long, hide = true)]
         regular: bool,
+        /// On this login from now on, as `create --login` takes it (refused
+        /// if it runs on that one already).
+        #[arg(long = "login", value_name = "PROVIDER[=SOURCE]", value_parser = login_argument)]
+        login: Option<Value>,
     },
     /// Delete a member of your team you no longer need, its task done: stops
     /// it if live and idle, then deletes its conversation from Vendetta with

@@ -6,11 +6,7 @@
 //! [`Terminals`] is every terminal this user has, each behind `vendetta_terminal::Backend`;
 //! the core's launch rules (`crate::agents::launch`) run on top. Agents outside every
 //! terminal need none of this.
-use crate::{
-    agents::discovery::Agent,
-    agents::history::Entry,
-    agents::master_start::{Guard, Receipt},
-};
+use crate::{agents::discovery::Agent, agents::history::Entry, agents::master_start::Receipt};
 use anyhow::Result;
 use std::{
     path::{Path, PathBuf},
@@ -215,26 +211,6 @@ pub trait Terminal: Send + Sync {
         session_id: Option<&str>,
     ) -> Result<LaunchReceipt> {
         crate::agents::launch::scheduled(self, provider, cwd, session, arguments, session_id)
-    }
-
-    fn launch_command(
-        &self,
-        cwd: &str,
-        destination: LaunchDestination<'_>,
-        command: &[&str],
-    ) -> Result<LaunchReceipt> {
-        crate::agents::launch::command(self, cwd, destination, command)
-    }
-
-    fn launch_master_command(
-        &self,
-        guard: &Guard,
-        project: &str,
-        cwd: &str,
-        destination: LaunchDestination<'_>,
-        command: &[&str],
-    ) -> Result<LaunchReceipt> {
-        crate::agents::launch::master_command(self, guard, project, cwd, destination, command)
     }
 
     /// Reopen an exited conversation from history.

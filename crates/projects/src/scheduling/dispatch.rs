@@ -344,13 +344,18 @@ fn launch_master(
                 session_id: &session.id,
             },
         );
-    let command = vendetta_agents::agents::master_start::command(
+    vendetta_agents::agents::launch::scheduled_master(
+        &**host,
         settings,
-        Path::new(&schedule.cwd),
-        Some(saved),
-    )?;
-    let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    host.launch_command(&schedule.cwd, destination, &command)
+        &schedule.provider,
+        &schedule.cwd,
+        destination,
+        schedule
+            .session_id
+            .as_deref()
+            .context("No exact master conversation")?,
+        saved,
+    )
 }
 /// What a run submits: a plugin's run is marked, so its plugin can tell the
 /// turn it starts (docs/protocol.md, "Plugin schedules").
