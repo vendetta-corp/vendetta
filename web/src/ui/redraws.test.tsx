@@ -77,3 +77,39 @@ test("live text in an open logged chat works out nothing of the list and draws o
   expect(seen.kit).toEqual([]);
   expect(others).not.toHaveBeenCalled();
 });
+
+/** The longest queue of state updates a component on the page holds. React queues an update to the value already held, and frees it only as the component next draws. */
+function longestQueue(container: HTMLElement): number {
+  type Update = { next: Update };
+  type Hook = { queue?: { pending?: Update | null } | null; next?: Hook | null };
+  type Fiber = { tag: number; memoizedState: Hook | null; child: Fiber | null; sibling: Fiber | null; stateNode: { current: Fiber } };
+  const FUNCTION = [0, 11, 15];
+  const key = Object.keys(container).find((name) => name.startsWith("__reactContainer$"))!;
+  let hooks = 0;
+  let longest = 0;
+  const walk = (first: Fiber | null) => {
+    for (let fiber = first; fiber; fiber = fiber.sibling) {
+      for (let hook = FUNCTION.includes(fiber.tag) ? fiber.memoizedState : null; hook; hook = hook.next ?? null) {
+        hooks++;
+        const last = hook.queue?.pending;
+        let length = last ? 1 : 0;
+        for (let update = last?.next; update && update !== last; update = update.next) length++;
+        longest = Math.max(longest, length);
+      }
+      walk(fiber.child);
+    }
+  };
+  walk((container as unknown as Record<string, Fiber>)[key].stateNode.current);
+  // Fewer: React keeps them elsewhere now, and this sees nothing.
+  expect(hooks).toBeGreaterThan(100);
+  return longest;
+}
+
+test("events that change nothing on the page leave nothing behind in it", async () => {
+  const { store, container } = await openApp("#/topic/t4");
+  await waitFor(() => expect(all("img").length).toBeGreaterThan(0));
+  // The app's start leaves a few of its own.
+  const before = longestQueue(container);
+  for (let i = 0; i < 50; i++) act(() => store.changed());
+  expect(longestQueue(container)).toBeLessThan(before + 10);
+});
