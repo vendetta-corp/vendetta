@@ -67,13 +67,13 @@ impl State {
     }
 
     /// A chat's pinned pages as their files now are; a page whose file is
-    /// gone is left out.
+    /// gone, or that its agent may not show, is left out.
     pub(super) fn pins(&self, topic: &TopicMeta) -> Vec<wire::Pin> {
         topic
             .pins
             .iter()
             .filter_map(|page| {
-                let info = self.page_info(page)?;
+                let info = self.pin_info(&topic.id, page)?;
                 Some(wire::Pin {
                     page: page.clone(),
                     title: info.title,
@@ -81,6 +81,12 @@ impl State {
                 })
             })
             .collect()
+    }
+
+    /// A page pinned to `topic`, while its chat shows it.
+    fn pin_info(&self, topic: &str, page: &str) -> Option<PageInfo> {
+        self.page_info(page)
+            .filter(|_| self.shown_in(topic, page) != Some(false))
     }
 
     /// A page's current blob ID and title, read again only when its file changed.
@@ -160,6 +166,36 @@ impl State {
         })
     }
 
+    /// Whether the agent of the chat `topic` may show `page`, as a device names
+    /// it, by the one rule its cards follow ([`Home::shows`]). None while whose
+    /// pages the chat has is not known.
+    fn shown_in(&self, topic: &str, page: &str) -> Option<bool> {
+        let home = self.pages_home(topic)?;
+        let page = match self.page_home(page) {
+            PageHome::Here(own) => own,
+            PageHome::On { .. } => page.to_owned(),
+        };
+        // The coordinator's app has its worker's pages by their own names too.
+        let own = (self.own_worker.as_ref())
+            .filter(|_| !page.contains('~'))
+            .is_some_and(|own| home.shows(&vendetta_protocol::fleet_page(&own.name, &page)));
+        Some(own || home.shows(&page))
+    }
+
+    /// Refuses a page that the agent of the chat `topic` may not show, however a
+    /// device came to name it. The root chat, `None`, has no agent.
+    pub(crate) fn check_shown(&self, topic: Option<&str>, page: &str) -> Result<()> {
+        let Some(topic) = topic else { return Ok(()) };
+        let shown = self
+            .shown_in(topic, page)
+            .context("Which pages this chat has is not known yet. Try again in a moment.")?;
+        ensure!(
+            shown,
+            "page_not_shown: This chat's agent has no page of that name."
+        );
+        Ok(())
+    }
+
     /// A final reply as its agent wrote it, with its page links pointed at the
     /// pages kept here, and those pages; none where it links none.
     pub(super) fn linked_pages(
@@ -225,11 +261,13 @@ impl State {
     }
 
     /// A page by name as the web client opens it: its current blob ID and
-    /// title, and the chat it was last delivered or pinned in (`null` for
+    /// title, and the chat it was last delivered or pinned in, while that one's
+    /// agent may show it, else `from`, the chat it is opened from (`null` for
     /// the root chat or none). `copy`: what is here of another worker's may be
     /// older than the page, as is all that is left of a worker's no longer in
     /// the fleet.
-    pub(crate) fn open_page(&self, page: &str, copy: bool) -> Result<Value> {
+    pub(crate) fn open_page(&self, from: Option<&str>, page: &str, copy: bool) -> Result<Value> {
+        self.check_shown(from, page)?;
         let (own, left) = match self.page_home(page) {
             PageHome::Here(own) => {
                 let left = own.contains('~');
@@ -242,7 +280,10 @@ impl State {
         let info = self
             .page_info(page)
             .context("That page is no longer in the pages folder")?;
-        let topic = self.page_topic(page);
+        let topic = self
+            .page_topic(page)
+            .filter(|topic| self.shown_in(topic, page) != Some(false))
+            .or_else(|| from.map(str::to_owned));
         let mut opened = json!({"blob": info.blob, "title": info.title, "topic": topic});
         if copy || left {
             opened["copy"] = json!(true);
@@ -281,12 +322,15 @@ impl State {
             .clone();
         self.page_info(&page)
             .context("That page is no longer in the pages folder")?;
+        self.check_shown(Some(topic), &page)?;
         if !meta.pins.contains(&page) {
-            // Pages whose files are gone make room first.
+            // Pages the chat no longer shows make room first.
             let mut pins: Vec<String> = meta
                 .pins
                 .iter()
-                .filter(|pinned| meta.pins.len() < MAX_PINS || self.page_info(pinned).is_some())
+                .filter(|pinned| {
+                    meta.pins.len() < MAX_PINS || self.pin_info(topic, pinned).is_some()
+                })
                 .cloned()
                 .collect();
             ensure!(

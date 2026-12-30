@@ -7,8 +7,8 @@ kinds and routes. Beyond it:
   - On a node with `chat_key`, `{chat: {}}` opens that conversation: messaging fills the
     topic and drops the click when the chat isn't this person's. A `page_view` there gets
     that chat as `topic`; a plugin's own `topic` is dropped.
-  - `page_view` (kit `ui::page_view`) opens a pages-folder page with the chat `page`
-    `open` names, else `topic`; `preview: true` has no chat and refuses send and save.
+  - `page_view` (kit `ui::page_view`) opens a pages-folder page from the chat `topic`, beside
+    the chat `page` `open` answers; `preview: true` has no chat and refuses send and save.
     Save as app (kit `ui::save_as_app_draft`, into the composer, never sent) shows unless
     a held page opens this one with `page_view`; it waits for the `apps` plugin's `nav`
     page.

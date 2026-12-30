@@ -1138,10 +1138,17 @@ impl Message {
     }
 
     /// Whether a send that failed or was refused offers Send again: never one
-    /// the worker refused for a project sandbox, which says why instead.
+    /// the worker refused for a project sandbox, which says why instead, nor
+    /// one from a page that never went: its page sends it again.
     pub fn offers_send_again(&self) -> bool {
         matches!(self.delivery, Some(Delivery::Failed | Delivery::Rejected))
             && self.refusal.is_none()
+            && !(self.delivery == Some(Delivery::Failed) && self.lost_its_page())
+    }
+
+    /// Whether it came from a page, and what it went with is not kept.
+    pub(crate) fn lost_its_page(&self) -> bool {
+        self.page.is_some() && self.unsent.is_none()
     }
 
     /// Whether it is the owner's and on no server as far as this device knows: on its way, or failed.

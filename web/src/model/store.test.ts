@@ -555,6 +555,25 @@ describe("pages", () => {
     expect(store.toast).toMatchObject({ text: "No page has that name", error: true });
   });
 
+  it("opens a page from the chat its link is in, else the link as any other", async () => {
+    const { store, sent, receive } = connected();
+    const tab = vi.fn();
+    vi.stubGlobal("window", Object.assign(Object.create(window), { open: tab }));
+    const href = "https://hub.example/?page=plan";
+    const opening = store.openPageLink("plan", { topic: "t7", href });
+    expect(sent[0]).toMatchObject({ type: "page", action: "open", args: { page: "plan", topic: "t7" } });
+    receive({ type: "page_result", request: sent[0].request, ok: true, data: { blob: "b9", title: "Plan", topic: "t7" } });
+    expect(await opening).toBe(true);
+    expect(tab).not.toHaveBeenCalled();
+    store.closeLinkedPage();
+    const refused = store.openPageLink("plan", { topic: "t7", href });
+    receive({ type: "page_result", request: sent[1].request, ok: false, reason: "page_not_shown", message: "This chat's agent has no page of that name." });
+    expect(await refused).toBe(false);
+    expect(tab.mock.calls).toEqual([[href, "_blank", "noopener,noreferrer"]]);
+    expect([store.linkedPage, store.toast]).toEqual([undefined, undefined]);
+    vi.unstubAllGlobals();
+  });
+
   it("shows a refused pin as an error", async () => {
     const { store, sent, receive } = connected();
     const refused = store.pinPage("t1", "b7");

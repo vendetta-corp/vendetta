@@ -230,7 +230,7 @@ impl Chat {
             }
             frame.to_string()
         };
-        if message.unsent.is_none() && message.page_marks.is_some() {
+        if message.lost_its_page() || message.unsent.is_none() && message.page_marks.is_some() {
             return false;
         }
         let frame = message.unsent.clone().unwrap_or_else(shown);
