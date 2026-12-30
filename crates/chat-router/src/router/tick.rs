@@ -407,6 +407,8 @@ impl Router {
         self.note_left(agents);
         self.unknown_since
             .retain(|key, _| agents.iter().any(|agent| &agent.process_key == key));
+        self.unheard
+            .retain(|_, asked| asked.elapsed() < chats::UNHEARD_RECHECK);
         self.unwritten_since
             .retain(|key, _| agents.iter().any(|agent| &agent.conversation_key == key));
         self.answered_approvals
@@ -525,6 +527,8 @@ impl Router {
                     .any(|agent| agent.process_key == self.state.topics[index].process_key)
             {
                 self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "○"))
+            } else if self.unheard.contains_key(key) {
+                continue;
             } else {
                 self.archive(index).map(|_| ())
             };

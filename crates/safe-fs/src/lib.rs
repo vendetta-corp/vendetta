@@ -144,21 +144,27 @@ pub fn write_private_new(path: &Path, raw: &[u8]) -> io::Result<()> {
     file.write_all(raw)
 }
 
-/// Reads at most `max_bytes` from a regular file at `path` without following
-/// symlinks or blocking on FIFOs and devices.
-pub fn read_regular_bytes(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+/// Opens the regular file at `path` to read, without following symlinks or
+/// blocking on FIFOs and devices.
+pub fn open_regular(path: &Path) -> io::Result<File> {
     let file = File::options()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | NOFOLLOW)
         .open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.file_type().is_file() {
+    if !file.metadata()?.file_type().is_file() {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
             format!("{} is not a regular file", path.display()),
         ));
     }
-    if metadata.len() > max_bytes {
+    Ok(file)
+}
+
+/// Reads at most `max_bytes` from a regular file at `path` without following
+/// symlinks or blocking on FIFOs and devices.
+pub fn read_regular_bytes(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+    let file = open_regular(path)?;
+    if file.metadata()?.len() > max_bytes {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             format!("{} exceeds the {max_bytes} byte size limit", path.display()),
@@ -212,6 +218,8 @@ mod tests {
         assert!(read_regular_text(&link, 64).is_err());
         assert!(read_regular_text(&fifo, 64).is_err());
         assert!(read_regular_text(Path::new("/dev/null"), 64).is_err());
+        assert!(open_regular(&regular).is_ok());
+        assert!(open_regular(&link).is_err() && open_regular(&fifo).is_err());
     }
 
     #[test]

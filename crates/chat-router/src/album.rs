@@ -44,7 +44,7 @@ pub struct Collection {
     pub last: Instant,
     #[cfg(not(feature = "testing"))]
     pub(crate) last: Instant,
-    members: Vec<Incoming>,
+    pub(super) members: Vec<Incoming>,
     target: Option<(String, String)>,
     rejection: Option<Rejection>,
     /// The member count a transport that sends albums whole gave.
@@ -104,7 +104,7 @@ impl Rejection {
 
 pub(super) struct Deferred {
     receipt: usize,
-    update: Incoming,
+    pub(super) update: Incoming,
 }
 
 impl Router {

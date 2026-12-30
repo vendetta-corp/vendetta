@@ -192,7 +192,7 @@ fn mark(file: &File, end: u64) -> Result<u64> {
 
 /// Reads the records before the line at `start`, the nearest first, up to one that is too long or
 /// not readable.
-fn records_before(file: &File, start: u64) -> impl FnMut() -> Option<Value> {
+pub(in crate::served) fn records_before(file: &File, start: u64) -> impl FnMut() -> Option<Value> {
     let mut start = start;
     move || {
         let (record, at) = line_before(file, start)?;

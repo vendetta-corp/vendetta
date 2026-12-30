@@ -52,7 +52,7 @@ enum Step {
 }
 
 pub struct Wizard {
-    destination: Destination,
+    pub(super) destination: Destination,
     token: String,
     receipt: Option<String>,
     text_receipt: Option<String>,
@@ -90,7 +90,7 @@ impl Again {
 }
 
 pub(super) struct Initial {
-    update: Incoming,
+    pub(super) update: Incoming,
     pub(super) expires: Instant,
     unseen: Option<Again>,
     confirmation: Option<(String, String, Agent)>,

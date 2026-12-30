@@ -1462,6 +1462,72 @@ fn app_message_that_waits_does_not_name_an_older_row() {
     }
 }
 
+/// The chat's log has its rows up to `n` as the server last heard.
+fn app_log_is(hub: &crate::app::Hub, n: u64) {
+    let mut state = hub.lock();
+    let kept = crate::app::live_log::KeptChat {
+        log: crate::app_wire::ChatInLog {
+            worker: String::new(),
+            chat: "log".into(),
+        },
+        n,
+        at_ms: 1,
+        created_ms: 1,
+        said: None,
+        queue: Vec::new(),
+        queue_only: false,
+    };
+    state.logs_listed("", vec![("conversation-a".into(), kept)], true);
+}
+
+/// The same words sent again after a restart, which forgot the first, are not the first's row (#1477).
+#[test]
+fn app_same_words_sent_again_after_a_restart_are_two() {
+    // Its host's clock may be behind, so the time of its row tells nothing.
+    for behind_ms in [0, 60_000] {
+        let (directory, harness, hub, mut router) = app_fixture("idle");
+        router.tick().unwrap();
+        let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+        app_text(&hub, &topic, "continue");
+        router.tick().unwrap();
+        let first = log_row(1, now_ms() - behind_ms, "continue", Value::Null);
+        app_shows(&hub, &topic, std::slice::from_ref(&first));
+        assert_eq!(app_rows(&hub), ["record/1"]);
+        drop((router, hub));
+
+        let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+        let mut router = app_router(directory.path(), &harness, &hub);
+        router.tick().unwrap();
+        app_log_is(&hub, 1);
+        app_text(&hub, &topic, "continue");
+        router.tick().unwrap();
+        assert_eq!(
+            app_shows(&hub, &topic, std::slice::from_ref(&first)).len(),
+            2
+        );
+        assert_eq!(app_rows(&hub), [Value::Null]);
+
+        let second = log_row(2, now_ms() - behind_ms, "continue", Value::Null);
+        assert_eq!(app_shows(&hub, &topic, &[first, second]).len(), 2);
+        assert_eq!(app_rows(&hub), ["record/2"]);
+    }
+}
+
+/// Nor is one its agent was given and has not read, which has no place in the log yet.
+#[test]
+fn app_same_words_sent_again_are_not_the_row_of_a_message_not_read_yet() {
+    let (_directory, _harness, hub, mut router) = app_fixture("running");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    app_log_is(&hub, 1);
+    let mut given = log_row(2, now_ms(), "continue", Value::Null);
+    given.n = None;
+    app_text(&hub, &topic, "continue");
+    router.tick().unwrap();
+    assert_eq!(app_shows(&hub, &topic, &[given]).len(), 2);
+    assert_eq!(app_rows(&hub), [Value::Null]);
+}
+
 /// What the core sends for the app's progress content, which always selects
 /// reasoning: each thinking block a marked response of its own.
 fn thinking(harness: &Arc<Mutex<Harness>>, turn: &str, text: &str) {

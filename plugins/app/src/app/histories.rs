@@ -139,7 +139,7 @@ impl State {
     pub(crate) fn drop_messages(&mut self, topic: &str) {
         let gone = self.messages.remove(&Some(topic.to_owned()));
         for message in gone.into_iter().flatten() {
-            self.went_again.retain(|_, last| *last != message.id);
+            self.forget_message(&message.id);
         }
         self.histories.says.remove(topic);
         self.logs.queues.remove(topic);

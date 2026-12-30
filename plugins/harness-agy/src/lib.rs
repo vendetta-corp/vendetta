@@ -12,6 +12,7 @@ mod faults;
 pub mod hook;
 pub mod index;
 mod install;
+mod jobs;
 pub mod keep;
 mod log;
 
@@ -37,6 +38,7 @@ fn registered(
 mod live;
 mod screen;
 mod status;
+mod subagents;
 mod tail;
 mod usage;
 
@@ -48,8 +50,9 @@ use std::{
     time::Duration,
 };
 use vendetta_harness::{
-    Command, HiddenInput, HookStatus, Message, ParseContext, Plugin, ProgressItem, Reported,
-    ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line, owned,
+    Background, Command, HiddenInput, HookStatus, JobAt, JobOutput, JobWords, Message,
+    ParseContext, Plugin, ProgressItem, Reported, ResumeTarget, SessionLayout, TurnEvent,
+    Unattended, UsageRecords, complete_line, owned,
     wire::{Asks, Decided, Noted},
 };
 use vendetta_protocol::{
@@ -459,11 +462,9 @@ impl Plugin for Agy {
             if stop_hook(value).is_some() {
                 return None;
             }
-            let ended: Vec<String> = hook::tasks_ended(value).map(str::to_owned).collect();
-            return Some(if ended.is_empty() {
-                HiddenInput::Wake
-            } else {
-                HiddenInput::FollowUp(ended)
+            return Some(match jobs::told_over(value) {
+                Some(ended) => HiddenInput::FollowUp(vec![ended.to_owned()]),
+                None => HiddenInput::Wake,
             });
         }
         if log::stopped(value) {
@@ -493,8 +494,32 @@ impl Plugin for Agy {
     }
 
     fn jobs(&self, value: &Value) -> Vec<String> {
-        let started = hook::task_started(value).filter(|_| value["source"] == "MODEL");
-        started.map(str::to_owned).into_iter().collect()
+        let started = jobs::started(value).map(str::to_owned);
+        started.into_iter().collect()
+    }
+
+    fn background<'v>(&self, value: &'v Value) -> Vec<Background<'v>> {
+        jobs::given(value).map(Background::Started).collect()
+    }
+
+    fn ended_work<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        jobs::over(value)
+    }
+
+    fn tells_jobs(&self) -> bool {
+        true
+    }
+
+    fn job_words(&self, name: &str, input: &Value) -> JobWords {
+        jobs::words(name, input)
+    }
+
+    fn job_output(&self, job: &JobAt) -> Option<JobOutput> {
+        jobs::output(job.id, job.transcript)
+    }
+
+    fn subagents(&self, _id: &str, transcript: &Path) -> Vec<vendetta_harness::native::Subagent> {
+        subagents::read(transcript)
     }
 
     fn is_user_input(&self, value: &Value) -> bool {

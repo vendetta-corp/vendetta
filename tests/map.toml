@@ -1309,9 +1309,9 @@ note = "The same in an owned hidden Kitty, and with its window scrolled back int
 [[test]]
 run = "python3 tests/codex_server.py"
 tier = "nightly"
-paths = ["plugins/harness-codex/src/**", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "crates/agents/src/agents/harness/**", "crates/agents/src/agents/owner.rs", "crates/harness/src/**", "crates/protocol/src/harness.rs", "crates/agents/src/agents/stopping.rs", "crates/agents/src/agents/deletion.rs", "src/control/methods/auth.rs", "src/control/methods/agent_ops.rs", "src/control/methods/conversation/prompts.rs", "crates/agents/src/terminals/screen.rs", "tests/codex_server.py", "tests/fixtures/codex_screen.py"]
+paths = ["plugins/harness-codex/src/**", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "crates/agents/src/agents/harness/**", "crates/agents/src/agents/owner.rs", "crates/harness/src/**", "crates/protocol/src/harness.rs", "crates/agents/src/agents/stopping.rs", "crates/agents/src/agents/deletion.rs", "src/control/methods/auth.rs", "src/control/methods/agent_ops.rs", "src/control/methods/conversation/prompts.rs", "crates/agents/src/terminals/screen.rs", "crates/projects/src/scheduling/dispatch.rs", "tests/codex_server.py", "tests/fixtures/codex_screen.py"]
 before = ["itest"]
-note = "Stand-ins for Codex 0.179 on an owned worker, once in each form it draws its composer in (ruled, shaded, bare): two terminals of one folder share a background server. Each is listed with its own state, conversation, and title, the server is not; a tool the server runs is its conversation's agent; after /new and /resume a terminal shows what its title names, and a message sent meanwhile goes to the one it was for or nowhere; one sent under a menu goes past it, and a command is refused; an answered permission reads so; the last terminal closed ends its turn, one closed as another switches to its conversation leaves it; another home's hung server costs nothing; nothing outlives the server."
+note = "Stand-ins for Codex 0.179 on an owned worker, once in each form it draws its composer in (ruled, shaded, bare): two terminals of one folder share a background server. Each is listed with its own state, conversation, and title, the server is not; a tool the server runs is its conversation's agent; a schedule's run reaches the chat a terminal shows; after /new and /resume a terminal shows what its title names, and a message sent meanwhile goes to the one it was for or nowhere; one sent under a menu goes past it, and a command is refused; an answered permission reads so; the last terminal closed ends its turn, one closed as another switches to its conversation leaves it; another home's hung server costs nothing; nothing outlives the server."
 
 [[test]]
 run = "python3 tests/claude_unblock.py"
@@ -2319,9 +2319,9 @@ note = "Codex and agy in an owned sandbox, the in-container part only: the image
 [[test]]
 run = "python3 tests/agy_headless.py"
 tier = "nightly"
-paths = ["plugins/harness-agy/src/**", "crates/keeper/**", "crates/agents/src/terminals/headless.rs", "crates/agents/src/agents/native.rs", "crates/harness/src/native.rs", "src/control/methods/restart.rs", "tests/agy_headless.py", "tests/fixtures/agy.py", "tests/fixtures/claude_live.py"]
+paths = ["plugins/harness-agy/src/**", "crates/keeper/**", "crates/agents/src/terminals/headless.rs", "crates/agents/src/agents/native.rs", "crates/harness/src/native.rs", "src/control/methods/restart.rs", "crates/harness/src/served/jobs.rs", "tests/agy_headless.py", "tests/fixtures/agy.py", "tests/fixtures/claude_live.py"]
 before = ["itest"]
-note = "Antigravity without a terminal, by a stand-in that speaks agy 1.6.3's lines: its id and note, a streamed reply, a picture, questions, a permission, a plan, a message joining a turn and one taken back, stops, a background command, its keeper killed in a turn and with a permission or a form open, model and effort, faults, a dead agy, a change to a terminal and back, a resume."
+note = "Antigravity without a terminal, by a stand-in that speaks agy 1.6.3's lines: its id and note, a streamed reply, a picture, questions, a permission, a plan, a message joining a turn and one taken back, stops, a background command, a timer and a sub-agent with what each does and prints, over a keeper's death and a change of kind, its keeper killed in a turn and with a permission or a form open, model and effort, faults, a dead agy, a change to a terminal and back, a resume."
 
 [[test]]
 run = "python3 tests/agy_live.py"

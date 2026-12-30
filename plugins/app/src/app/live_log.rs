@@ -6,7 +6,7 @@
 use super::{log::is_shared, *};
 use crate::media_store::{FilesOf, Noted};
 use vendetta_kit::models::{AgentState, Message};
-use vendetta_protocol::rpc::chat_log::QueuedRow;
+use vendetta_protocol::rpc::chat_log::{LogRow, QueuedRow};
 
 /// How much later than it was said a message lands here.
 const LANDS_MS: i64 = 5_000;
@@ -27,6 +27,9 @@ pub(crate) struct LiveLogs {
     lines: BTreeMap<String, wire::ChatLine>,
     /// Each chat's newest reply that came live, before the log says it.
     newest: HashMap<String, Newest>,
+    /// Of the owner's messages held here, by ID: the chat of the log each was sent in, and the place
+    /// of its newest row then.
+    sent_after: HashMap<String, (String, u64)>,
     /// The queues the apps were told of.
     pub(super) queues: HashMap<String, wire::Queue>,
 }
@@ -217,6 +220,30 @@ impl State {
     pub(super) fn name_log(&self, message: &mut wire::Message) {
         let log_chat = self.log_chat_of(&message.topic);
         name_log(message, log_chat);
+    }
+
+    /// Notes how far the log goes as the owner's `message` is sent.
+    pub(super) fn note_sent_after(&mut self, message: &wire::Message) {
+        if message.from == Sender::Owner
+            && let Some(kept) = message.topic.as_ref().and_then(|topic| self.kept_of(topic))
+        {
+            let after = (kept.log.chat.clone(), kept.n);
+            self.logs.sent_after.insert(message.id.clone(), after);
+        }
+    }
+
+    /// Whether `row` was in the log before the owner's message `id` was sent.
+    pub(super) fn is_before(&self, row: &LogRow, id: &str) -> bool {
+        let after = self.logs.sent_after.get(id);
+        after.is_some_and(|(chat, newest)| {
+            *chat == row.chat && row.n.is_some_and(|n| n.cast_unsigned() <= *newest)
+        })
+    }
+
+    /// Lets go of what is noted of a message no longer held.
+    pub(super) fn forget_message(&mut self, id: &str) {
+        self.went_again.retain(|_, last| last != id);
+        self.logs.sent_after.remove(id);
     }
 
     /// A message landed or changed: what a list says of its chat follows.

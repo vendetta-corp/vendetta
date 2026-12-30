@@ -464,6 +464,9 @@ pub fn open_with(
                     tell();
                 }
                 let mut listing = json!({"entries":entries});
+                if harness.history_incomplete {
+                    listing["incomplete"] = json!(true);
+                }
                 if !harness.recorded.is_empty() {
                     let recorded = harness.recorded.iter();
                     listing["recorded"] = recorded

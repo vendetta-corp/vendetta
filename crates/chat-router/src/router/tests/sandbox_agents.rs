@@ -361,6 +361,53 @@ fn an_exited_agent_elsewhere_with_no_conversation_left_ends_its_chat() {
     }
 }
 
+/// How often the history was asked of one conversation.
+pub(super) fn histories_asked(harness: &Arc<Mutex<Harness>>) -> usize {
+    let harness = harness.lock();
+    let calls = harness.calls.iter();
+    calls
+        .filter(|(name, args)| name == "list_history" && args["conversation_key"].is_string())
+        .count()
+}
+
+/// The worker has yet to reach the sandbox, so its history leaves the agent out and says it is
+/// incomplete: no exit, so its open card and its chat stay, until the history has its end.
+#[test]
+fn an_incomplete_history_that_lacks_an_agent_ends_neither_its_card_nor_its_chat() {
+    let (_directory, harness, mut router) = sandbox_fixture("idle", false);
+    harness.lock().approval_buttons = true;
+    super::question_menus::open_approval(&harness, &"a".repeat(32));
+    router.tick().unwrap();
+    assert_eq!(harness.lock().tracked.len(), 1);
+    router.absent_wait = Duration::ZERO;
+    router.left_retry = Duration::from_secs(600);
+    let mut entry = {
+        let mut h = harness.lock();
+        h.history_incomplete = true;
+        h.agents.remove(0)
+    };
+    router.tick().unwrap();
+    // Asked once, it is not asked again at every turn.
+    let asked = histories_asked(&harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(asked > 0);
+    assert_eq!(histories_asked(&harness), asked);
+    assert!(!router.state.topics[0].closed);
+    assert!(harness.lock().unanswerable.is_empty());
+
+    entry["exited"] = json!(true);
+    harness.lock().history = vec![entry];
+    // Its minute is over.
+    for asked in router.unheard.values_mut() {
+        *asked = asked.checked_sub(chats::UNHEARD_RECHECK).unwrap();
+    }
+    router.tick().unwrap();
+    assert!(router.state.topics[0].closed);
+    assert_eq!(harness.lock().unanswerable.len(), 1);
+}
+
 /// The router starts with the worker, which has yet to reach the sandbox: the
 /// history names the agent only later, and its last answer still comes.
 #[test]

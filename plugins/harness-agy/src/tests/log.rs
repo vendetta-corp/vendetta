@@ -61,7 +61,12 @@ fn prompts(records: &[LogRecord]) -> Vec<&str> {
 }
 
 fn step(step: u64, kind: &str, more: Value) -> Value {
-    let mut record = json!({"step_index": step, "type": kind, "source": "MODEL", "status": "DONE",
+    let source = if kind == "SYSTEM_MESSAGE" {
+        "SYSTEM"
+    } else {
+        "MODEL"
+    };
+    let mut record = json!({"step_index": step, "type": kind, "source": source, "status": "DONE",
         "created_at": "2026-12-28T01:05:32Z"});
     for (name, value) in more.as_object().unwrap() {
         record[name] = value.clone();
@@ -213,7 +218,7 @@ fn the_owners_words_are_whole_and_what_a_hook_adds_is_not_noted() {
         4,
         "The following system message was injected by a SessionStart hook:\nnote",
     ));
-    records.push(system(5, "content=Task id \"t/1\" finished"));
+    records.push(system(5, &format!("[Message] timestamp=2026-12-28T09:00:00Z sender={ID}/task-1 priority=MESSAGE_PRIORITY_HIGH content=Task id \"{ID}/task-1\" finished with result: 0")));
     records.push(system(6, "sender=another says hello"));
     records.push(step(7, "PLANNER_RESPONSE", json!({"status": "CANCELED"})));
     records.push(step(8, "CHECKPOINT", json!({"content": "# Resuming"})));
@@ -270,7 +275,9 @@ fn only_what_is_surely_nobodys_words_is_no_use_of_a_chat() {
         step(3, "PLANNER_RESPONSE", call),
         result,
         step(5, "CHECKPOINT", json!({"content": "x"})),
-        system("content=Task id \"t/1\" finished"),
+        system(&format!(
+            "[Message] timestamp=2026-12-28T09:00:00Z sender={ID}/task-1 priority=MESSAGE_PRIORITY_HIGH content=Task id \"{ID}/task-1\" finished with result: 0"
+        )),
     ];
     assert!(!used(&quiet).unwrap());
     assert!(used(&[typed(2, "after")]).unwrap());
