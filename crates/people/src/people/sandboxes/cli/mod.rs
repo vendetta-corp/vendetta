@@ -38,9 +38,10 @@ use lifecycle::{
 };
 pub(crate) use lifecycle::{Purge, ensure_created, finished, proxies_ready, untouched};
 use lifecycle::{
-    create, finish_box, linked, make_mount_points, remove, status, update, volumes_ready,
+    create, finish_box, linked, make_mount_points, not_stopped, remove, status, stop, update,
+    volumes_ready,
 };
-pub use lifecycle::{fetch, start, updating};
+pub use lifecycle::{fetch, start, stopped_ms, updating};
 pub use project::ProjectCommand;
 pub(super) use project::clone_url;
 use project::project;
@@ -449,6 +450,7 @@ impl Sandboxes {
             runtime,
             image,
         } = ready;
+        not_stopped(&sandbox)?;
         let own = if sandbox.remote() {
             super::ssh_hosts::own_volumes(&runtime, &sandbox, &image)
         } else {
@@ -577,11 +579,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         }
         Command::Stop { name, .. } => {
             let sandbox = context.sandbox(&name)?;
-            // An attached sandbox's host says whether there is one.
-            if !sandbox.attached {
-                context.owned(&sandbox)?.context("No such sandbox")?;
-            }
-            context.on(&sandbox)?.stop(&sandbox.container)?;
+            stop(&context, &sandbox)?;
             println!("Stopped {name}");
             Ok(())
         }
