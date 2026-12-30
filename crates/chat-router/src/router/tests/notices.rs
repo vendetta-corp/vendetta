@@ -581,6 +581,50 @@ fn a_secret_card_of_an_unlinked_computer_says_so_and_comes_back() {
     }
 }
 
+/// The edit that hides a card may have arrived though its answer was lost: the computer
+/// back by the next look, or the plugin restarted, its card is written again.
+#[test]
+fn a_secret_card_that_may_be_hidden_is_written_again() {
+    const WORKER: &str = "00112233aabbccdd";
+    for restarted in [false, true] {
+        let ((directory, harness, mut router), text) = asks("secret", true);
+        let id = vendetta_protocol::worker_prompt(WORKER, "r-0011223344556677");
+        open_secret(&harness, &mut router, &id);
+        router.tick().unwrap();
+        let card = newest(&harness);
+        let requests = std::mem::take(&mut harness.lock().secret_requests);
+        {
+            let mut h = harness.lock();
+            h.secrets_unanswered = vec![WORKER.into()];
+            h.secrets_unlinked = true;
+            h.fail_edit_only = true;
+        }
+        router.secret_workers_changed();
+        router.tick().unwrap();
+        {
+            let mut h = harness.lock();
+            h.fail_edit_only = false;
+            h.secrets_unanswered.clear();
+            h.secret_requests = requests;
+        }
+        if restarted {
+            drop(router);
+            router = reopen(&directory, &harness);
+            router.configure_secret_approvals(true);
+        }
+        router.secrets.retry_at = None;
+        router.tick().unwrap();
+        let (_, message, back) = harness.lock().edits.last().unwrap().clone();
+        assert_eq!(message, card);
+        assert!(back.to_string().contains(text), "{restarted}: {back}");
+        // Known to have arrived, it is not written a third time.
+        let edits = harness.lock().edits.len();
+        router.secrets.due = true;
+        router.tick().unwrap();
+        assert_eq!(harness.lock().edits.len(), edits);
+    }
+}
+
 /// Lost in one chat and confirmed in another, it waits in neither.
 #[test]
 fn a_secret_card_confirmed_in_another_chat_is_not_waited_for() {

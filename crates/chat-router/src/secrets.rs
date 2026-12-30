@@ -82,6 +82,18 @@ impl Secrets {
     }
 }
 
+/// What a card's message shows.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Shows {
+    #[default]
+    Card,
+    /// An edit went out, and whether it arrived is not known: made again either way.
+    Unsure,
+    /// Nothing to decide: no worker it is of can be reached.
+    Away,
+}
+
 /// A card on screen. Forgotten before its answer goes out, so an answer is
 /// never replayed.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -96,12 +108,15 @@ pub(super) struct SecretMenu {
     /// Binds the buttons to this card.
     token: String,
     expires_ms: u64,
-    /// Its message is hidden: no worker it is of can be reached.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    away: bool,
+    #[serde(default, skip_serializing_if = "SecretMenu::is_card")]
+    now: Shows,
 }
 
 impl SecretMenu {
+    fn is_card(now: &Shows) -> bool {
+        *now == Shows::Card
+    }
+
     fn ids(&self) -> impl Iterator<Item = &String> {
         std::iter::once(&self.request).chain(&self.also)
     }
@@ -175,7 +190,7 @@ impl Router {
     pub(super) fn secret_workers_changed(&mut self) {
         let elsewhere = |id: &String| vendetta_protocol::prompt_worker(id).is_some();
         let mut cards = self.state.secret_cards.iter();
-        self.secrets.due |= cards.any(|card| !card.away && card.ids().any(elsewhere));
+        self.secrets.due |= cards.any(|card| card.now != Shows::Away && card.ids().any(elsewhere));
     }
 
     /// Reads the open requests after the worker reports a change, or a card
@@ -228,7 +243,7 @@ impl Router {
                 .filter(|request| shown.insert(&request.id));
             if request.is_none() && card.silent(&answer).next().is_some() && card.expires_ms > now {
                 // One asked in vain may only be slow: a press finds out.
-                if !card.away && card.silent(&answer).all(|silent| !silent.asked) {
+                if card.now != Shows::Away && card.silent(&answer).all(|silent| !silent.asked) {
                     self.hide_secret(&card, &silent_names(&card, &answer));
                 }
                 continue;
@@ -247,7 +262,7 @@ impl Router {
                     if let Some(transport) = self.effect_or_skip() {
                         let _ = transport.clear_keyboard(&card.destination, &card.message);
                     }
-                } else if card.away || !ids(request).eq(card.ids()) {
+                } else if card.now != Shows::Card || !ids(request).eq(card.ids()) {
                     self.restate_secret(&card, request);
                 }
                 continue;
@@ -338,7 +353,7 @@ impl Router {
             kept.token = token;
             kept.request.clone_from(&request.id);
             kept.also = also;
-            kept.away = false;
+            kept.now = Shows::Card;
         });
     }
 
@@ -363,18 +378,23 @@ impl Router {
         self.edit_secret(card, part, |kept| {
             // The buttons of before decide nothing.
             kept.token = token;
-            kept.away = true;
+            kept.now = Shows::Away;
         });
     }
 
-    /// Edits the card's message to `part`, and then the card. Tried again after a
-    /// while; a message that is gone takes its card along, so a new one can come.
+    /// Edits the card's message to `part`, and then the card, saved as unsure until
+    /// the edit is known to have arrived. Tried again after a while; a message that is gone takes its card along, so a new one can come.
     fn edit_secret(
         &mut self,
         card: &SecretMenu,
         part: Option<Rendered>,
         change: impl FnOnce(&mut SecretMenu),
     ) {
+        let mut cards = self.state.secret_cards.iter_mut();
+        if let Some(kept) = cards.find(|kept| kept.token == card.token) {
+            kept.now = Shows::Unsure;
+        }
+        let _ = self.save();
         let edited = part.and_then(|part| {
             let transport = self.effect_or_skip()?;
             Some(transport.edit(&card.destination, &card.message, &part))
@@ -434,7 +454,7 @@ impl Router {
             message,
             token,
             expires_ms: request.expires_ms,
-            away: false,
+            now: Shows::Card,
         });
         // In whichever chat an earlier card of it went.
         self.secrets_open(|id| id != request.id);
