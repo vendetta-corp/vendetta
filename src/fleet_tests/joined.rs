@@ -395,8 +395,14 @@ fn a_persons_agent_is_listed_once_and_only_the_app_hears_of_it() {
         let state = state.clone();
         Arc::new(move |method, _| {
             let mut answer = lists(name, method)?;
+            // Its other lists stay: a worker rereads the overview by itself, and the others
+            // hear of that one.
+            let turn = match method {
+                "list_agents" => state.load(Ordering::SeqCst),
+                _ => 0,
+            };
             let theirs = json!({"id": "", "process_key": key, "conversation_key": key,
-                "title": format!("turn {}", state.load(Ordering::SeqCst)),
+                "title": format!("turn {turn}"),
                 "provider": "claude", "updated_ms": 4});
             for list in ["agents", "entries", "running"] {
                 if let Some(rows) = answer[list].as_array_mut() {
