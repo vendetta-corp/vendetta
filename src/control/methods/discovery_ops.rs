@@ -5,7 +5,6 @@ use super::{
     agents, ancestors, bail, conversation_key, discovery, ensure, fs, history, merge_live_limits,
     process_key, transcripts,
 };
-use serde_json::{Value, json};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct SessionIdentity {
@@ -451,40 +450,6 @@ impl Control {
         agents::offered(open, &found, &kept, |folder| Path::new(folder).is_dir())
     }
 
-    /// This worker's agents, as a schedule's run looks for its own among them,
-    /// each with its transcript. What another chat's agent is doing, or runs,
-    /// is never the run's concern: an agent's children are its own
-    /// (`discovery::without_nested`), and a resume checks for itself that its
-    /// conversation does not run yet (`launch::ResumeGuard`).
-    pub(crate) fn schedule_agents(&mut self) -> Result<Value> {
-        // Without another worker's agents: a run for those goes there, and
-        // they carry fleet handles no prompt here resolves.
-        let mut listed = self.call("list_agents", json!({"local": true}))?;
-        // An empty listing is no proof that nothing runs when no process was read.
-        ensure!(
-            discovery::processes().contains_key(&std::process::id()),
-            "Scheduling process discovery is unavailable"
-        );
-        // Private scheduling discovery retains profile-specific transcript locations.
-        // Generic session-root discovery cannot safely find isolated Master profiles.
-        // Sandboxes' and people's agents, listed with this worker's, carry
-        // handles only their route resolves: a schedule's run reaches them
-        // through the worker's client, never this listing.
-        let agents = listed["agents"]
-            .as_array_mut()
-            .context("Invalid agent discovery result")?;
-        let mut own = Vec::with_capacity(agents.len());
-        for mut agent in agents.drain(..) {
-            let id = agent["id"].as_str().context("Agent lacks handle")?;
-            let Ok((_, _, _, hint)) = self.message_target(id) else {
-                continue;
-            };
-            agent["session_file"] = json!(hint);
-            own.push(agent);
-        }
-        *agents = own;
-        Ok(listed)
-    }
     /// Gives each live overview agent with an exact transcript its newest
     /// messages as `peek`, oldest first, each one plain paragraph. A transcript
     /// that cannot be read leaves the agent without one.
