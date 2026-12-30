@@ -5,6 +5,7 @@ Checked: the config it writes (loopback listen, public_url, master_worker) runs 
 owned coordinator; the unit is placed when missing, then reloaded, enabled, and
 restarted; an existing config is refused without --force and replaced with it;
 with no user manager it says to run the coordinator by hand and starts nothing.
+Where a worker is already, agents may start on it: `agents = true`, and it says so.
 `vendetta web setup` does the same for `vendetta-web`, and says how to get it while missing."""
 import contextlib
 import os
@@ -54,7 +55,7 @@ def main():
 
         stand_in(manager=True)
         port = waiting.free_port()
-        done = setup('--no-worker', '--listen', f'127.0.0.1:{port}', '--public-url', 'https://fleet.example.ts.net/',
+        done = setup('--listen', f'127.0.0.1:{port}', '--public-url', 'https://fleet.example.ts.net/',
                      '--master-worker', 'desk')
         assert done.returncode == 0, done
         text = config.read_text()
@@ -67,9 +68,10 @@ def main():
         ], log.read_text()
         said = done.stdout
         assert 'vendetta coordinator invite' in said and \
-            'vendetta coordinator join https://fleet.example.ts.net CODE' in said and \
-            'vendetta coordinator worker' in said, said
-        print('PASS setup --no-worker writes listen, public_url, and master_worker, places the unit, and enables and restarts it')
+            'vendetta coordinator join https://fleet.example.ts.net CODE' in said, said
+        # No worker here, so nothing about agents.
+        assert 'agents' not in text and 'agents' not in said, (text, said)
+        print('PASS setup writes listen, public_url, and master_worker, places the unit, and enables and restarts it')
 
         # The config it wrote runs a coordinator, as the unit would.
         coord_log = temp / 'coordinator.log'
@@ -86,10 +88,10 @@ def main():
         # An existing config stays without --force.
         unit.write_text(unit.read_text() + '# kept\n')
         log.write_text('')
-        refused = setup('--no-worker', '--master-worker', 'other')
+        refused = setup('--master-worker', 'other')
         assert refused.returncode != 0 and '--force' in refused.stderr, refused
         assert config.read_text() == text and log.read_text() == '', 'a refused setup changed something'
-        forced = setup('--no-worker', '--force', '--listen', f'127.0.0.1:{port}')
+        forced = setup('--force', '--listen', f'127.0.0.1:{port}')
         assert forced.returncode == 0, forced
         replaced = config.read_text()
         assert 'master_worker' not in replaced and 'public_url' not in replaced, replaced
@@ -131,6 +133,15 @@ def main():
         assert gone.returncode == 0 and not (temp / 'prefix/bin/vendetta-web').exists(), gone
         assert '--user disable --now vendetta-web.service' in log.read_text().splitlines(), log.read_text()
         print("PASS web setup places, enables, and starts the web app's unit, once its program is there; removing web disables it")
+
+        # A worker is here already, so its agents stay allowed.
+        (temp / 'config/vendetta/config.toml').write_text('')
+        log.write_text('')
+        beside = setup('--force', '--listen', f'127.0.0.1:{port}')
+        assert beside.returncode == 0 and 'Remove that line to keep them off' in beside.stdout, beside
+        assert 'agents = true' in config.read_text(), config.read_text()
+        assert '--user restart vendetta-coordinator.service' in log.read_text(), log.read_text()
+        print('PASS where a worker is already, setup lets agents start on it and says so')
 
 
 if __name__ == '__main__':

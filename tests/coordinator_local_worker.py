@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""End-to-end test of a coordinator's local worker on owned directories (no real
-service, no key): warnings when coordinator.toml has worker plugins without a local
-worker, `vendetta coordinator worker` over loopback (safe to run twice, elsewhere
-left alone), `config show` naming coordinator.toml, live reload of coordinator.toml,
-and graceful lease handover with a slow-exiting plugin (never two at once)."""
+"""End-to-end test of the coordinator's own worker on owned directories (no real
+service, no key): a plugin named in coordinator.toml has the running coordinator join
+this computer's worker by itself, no agent starts there until `agents = true`, one
+joined elsewhere is left alone, `config show` names coordinator.toml, it is reread
+live, and a lease is handed over with a slow-exiting plugin (never two at once)."""
 import contextlib
 import json
 import os
@@ -41,7 +41,7 @@ def main():
             VENDETTA_TEST_NO_SERVICE='1',
             VENDETTA_TEST_LEASE_TTL_MS='3000',
             VENDETTA_TEST_COORDINATOR_POLL_MS='200',
-            VENDETTA_TEST_SETUP_WAIT_MS='5000',
+            VENDETTA_TEST_OWN_WORKER_MS='200',
         )
 
         # Coordinator + local worker share one computer's XDG_CONFIG_HOME / XDG_STATE_HOME.
@@ -92,18 +92,14 @@ with open(log, 'a') as f:
 
         coord_toml = temp / 'hc/vendetta/coordinator.toml'
         coord_toml.parent.mkdir(parents=True)
-        coord_toml.write_text(
-            f'[coordinator]\nlisten = "127.0.0.1:{port}"\n\n'
-            f'[plugins.slow-forges]\n'
-            f'lease = "forges"\n'
-            f'command = ["{sys.executable}", "{slow_plugin}", "local"]\n'
-        )
+        def write_config(plugin='', agents=''):
+            coord_toml.write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n{agents}\n{plugin}')
 
-        # 1. With a worker plugin in coordinator.toml and no local worker yet:
-        #    config check, coordinator status, and coordinator's log all say so.
-        chk = run_cli(host_env, 'config', 'check')
-        assert 'vendetta coordinator worker' in chk.stderr, chk.stderr
-
+        # 1. Naming no plugin, the coordinator has no worker join.
+        slow_table = (f'[plugins.slow-forges]\n'
+                      f'lease = "forges"\n'
+                      f'command = ["{sys.executable}", "{slow_plugin}", "local"]\n')
+        write_config()
         coord_log = temp / 'host-coord.log'
         coord_proc = subprocess.Popen(
             [str(BINARY), 'coordinator', 'run'],
@@ -112,16 +108,12 @@ with open(log, 'a') as f:
             stderr=subprocess.STDOUT,
         )
         stack.callback(lambda: (coord_proc.terminate(), coord_proc.wait(timeout=30)))
-        waiting.wait(
-            lambda: 'vendetta coordinator worker' in coord_log.read_text(errors='replace'),
-            'coordinator log did not warn about missing local worker',
-            15,
-        )
-        status_no_worker = run_cli(host_env, 'coordinator', 'status', check=False)
-        assert 'vendetta coordinator worker' in status_no_worker.stderr, status_no_worker.stderr
-        print('PASS config check, coordinator status, and coordinator log warn with `vendetta coordinator worker`')
+        said = lambda: coord_log.read_text(errors='replace')
+        coordinator = Coordinator(host_env, 'local-worker-test')
+        workers = lambda: coordinator.call('list_workers')['workers']
+        assert workers() == [], workers()
 
-        # 2. Remote worker B joins first and acquires the `forges` lease while local worker is away.
+        # 2. Remote worker B joins first and acquires the `forges` lease before the coordinator has a worker.
         remote_env = dict(
             base_env,
             XDG_CONFIG_HOME=str(temp / 'rc'),
@@ -134,7 +126,7 @@ with open(log, 'a') as f:
             f'lease = "forges"\n'
             f'command = ["{sys.executable}", "{slow_plugin}", "remote"]\n'
         )
-        invite = Coordinator(host_env, 'local-worker-test').call('coordinator_invite', {'name': 'remote'})
+        invite = coordinator.call('coordinator_invite', {'name': 'remote'})
         run_cli(remote_env, 'coordinator', 'join', f'http://127.0.0.1:{port}', invite['code'], '--name', 'remote')
         remote_proc = subprocess.Popen(
             [str(BINARY), 'notify', 'run'],
@@ -156,15 +148,21 @@ with open(log, 'a') as f:
         )
         print('PASS remote worker holds leased plugin while coordinator worker is away')
 
-        # 3. `vendetta coordinator worker` joins over loopback with no code, prints
-        #    what the owner will see (apps' list + [[placement]]), and is safe to run twice.
-        attached = run_cli(host_env, 'coordinator', 'worker')
-        assert '[[placement]]' in attached.stdout and 'computer list' in attached.stdout, attached.stdout
-        again = run_cli(host_env, 'coordinator', 'worker')
-        assert 'already joined to this coordinator' in again.stdout, again.stdout
-        print('PASS `vendetta coordinator worker` joins over loopback and is safe to run twice')
+        # 3. The plugin named, and nothing else done: this computer's worker joins over loopback,
+        #    and with no service manager here the log names the one command that starts it.
+        assert [worker['name'] for worker in workers()] == ['remote'], workers()
+        write_config(slow_table)
+        waiting.wait(lambda: "this computer's worker joined" in said(), 'the worker did not join by itself', 20)
+        waiting.wait(lambda: 'vendetta notify start' in said(), 'nothing says how to start it', 10)
+        host_config = temp / 'hc/vendetta/config.toml'
+        assert f'url = "http://127.0.0.1:{port}"' in host_config.read_text(), host_config.read_text()
+        waiting.wait(lambda: len(workers()) == 2, 'the worker is not listed', 10)
+        own = next(worker for worker in workers() if worker['name'] != 'remote')
+        assert own.get('no_agents') is True, own
+        print('PASS a plugin in coordinator.toml has the coordinator join its own worker by itself')
 
-        # A worker already joined elsewhere is left as it is, and that is said.
+        # A worker joined to another coordinator is left as it is, and that is said once.
+        other_port = waiting.free_port()
         elsewhere_env = dict(
             host_env,
             XDG_CONFIG_HOME=str(temp / 'ec'),
@@ -172,12 +170,19 @@ with open(log, 'a') as f:
         )
         elsewhere_dir = temp / 'ec/vendetta'
         elsewhere_dir.mkdir(parents=True)
-        (elsewhere_dir / 'coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
+        (elsewhere_dir / 'coordinator.toml').write_text(
+            f'[coordinator]\nlisten = "127.0.0.1:{other_port}"\nagents = true\n')
         (elsewhere_dir / 'config.toml').write_text('[coordinator]\nurl = "https://other.example"\n')
-        left_alone = run_cli(elsewhere_env, 'coordinator', 'worker')
-        assert 'already joined to another coordinator' in left_alone.stdout, left_alone.stdout
-        assert 'https://other.example' in (elsewhere_dir / 'config.toml').read_text()
-        print('PASS worker joined elsewhere is left as it is')
+        elsewhere_log = temp / 'elsewhere.log'
+        elsewhere_proc = subprocess.Popen(
+            [str(BINARY), 'coordinator', 'run'],
+            env=owned_worker.guarded(elsewhere_env),
+            stdout=open(elsewhere_log, 'ab'),
+            stderr=subprocess.STDOUT,
+        )
+        stack.callback(lambda: (elsewhere_proc.terminate(), elsewhere_proc.wait(timeout=30)))
+        left = 'joined to another coordinator (https://other.example)'
+        waiting.wait(lambda: left in elsewhere_log.read_text(), 'nothing says it is joined elsewhere', 15)
 
         # 4. `config show` names `coordinator.toml` for the worker plugin table.
         shown = run_cli(host_env, 'config', 'show', 'plugins.slow-forges').stdout
@@ -215,6 +220,27 @@ with open(log, 'a') as f:
         assert forges_lease['epoch'] >= 2, forges_lease
         print('PASS lease handed over to coordinator worker at epoch >= 2 with zero overlap')
 
+        # No agent starts there, and it says what allows them; `agents = true` does at once.
+        control = owned_worker.Control(host_env, 'local-worker-test')
+
+        def start():
+            """Why no agent may start on it; None once one may."""
+            error = control.frame('create_agent', {'provider': 'claude', 'project_id': 'chats', 'place': 'host',
+                                                   'check_only': True}).get('error')
+            return error if 'harness_denied' in str(error) else None
+
+        refused = waiting.wait(start, 'an agent may start on the coordinator\'s computer', 15)
+        assert '[coordinator] agents = true' in str(refused), refused
+        write_config(slow_table, 'agents = true')
+        waiting.wait(lambda: start() is None, '`agents = true` did not open it live', 15)
+        assert not any(worker.get('no_agents') for worker in workers()), workers()
+        write_config(slow_table)
+        waiting.wait(start, 'taking it out did not close it live', 15)
+        assert elsewhere_log.read_text().count(left) == 1, elsewhere_log.read_text()
+        assert 'https://other.example' in (elsewhere_dir / 'config.toml').read_text()
+        assert said().count('vendetta notify start') == 1, said()
+        print('PASS agents are refused there until `agents = true`, live; a worker joined elsewhere is left alone')
+
         # 6. Local worker goes away -> remote worker takes it back after TTL.
         local_proc.terminate()
         local_proc.wait(timeout=30)
@@ -249,13 +275,7 @@ with open(log, 'a') as f:
 
         # 8. Live reload of coordinator.toml without restart: disabling slow-forges stops it.
         local_stops_before = sum(1 for e in events() if e[0] == 'stop' and e[1] == 'local')
-        coord_toml.write_text(
-            f'[coordinator]\nlisten = "127.0.0.1:{port}"\n\n'
-            f'[plugins.slow-forges]\n'
-            f'enabled = false\n'
-            f'lease = "forges"\n'
-            f'command = ["{sys.executable}", "{slow_plugin}", "local"]\n'
-        )
+        write_config(slow_table + 'enabled = false\n')
         waiting.wait(
             lambda: sum(1 for e in events() if e[0] == 'stop' and e[1] == 'local') > local_stops_before,
             'disabling plugin in coordinator.toml did not stop it live',
@@ -272,8 +292,7 @@ with open(log, 'a') as f:
             20,
         )
         crash_log = temp / 'crash-count.log'
-        coord_toml.write_text(
-            f'[coordinator]\nlisten = "127.0.0.1:{port}"\n\n'
+        write_config(
             f'[plugins.slow-forges]\n'
             f'lease = "forges"\n'
             f'command = ["/bin/sh", "-c", "echo x >> {crash_log}; exit 1"]\n'
