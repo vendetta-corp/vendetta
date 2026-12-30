@@ -42,6 +42,18 @@ const BUILTINS: &[(&str, &str)] = &[("model", "Switch the model"), ("compact", "
 
 pub struct Fixture;
 
+/// Signed out while `$FIXTURE_AGENT_DIR/signed-out` is there.
+pub(crate) fn signed_in() -> vendetta_harness::wire::SignIn {
+    let Some(root) = vendetta_instance::var_os("FIXTURE_AGENT_DIR").map(PathBuf::from) else {
+        return vendetta_harness::wire::SignIn::default();
+    };
+    let file = root.join("signed-out");
+    vendetta_harness::wire::SignIn {
+        signed_in: Some(!file.exists()),
+        files: vec![file],
+    }
+}
+
 impl Plugin for Fixture {
     fn id(&self) -> &'static str {
         ID
@@ -157,16 +169,8 @@ impl Plugin for Fixture {
         }
         roots
     }
-    /// Signed out while `$FIXTURE_AGENT_DIR/signed-out` is there.
     fn sign_in(&self, _: &vendetta_harness::wire::ModelsRequest) -> vendetta_harness::wire::SignIn {
-        let Some(root) = vendetta_instance::var_os("FIXTURE_AGENT_DIR").map(PathBuf::from) else {
-            return vendetta_harness::wire::SignIn::default();
-        };
-        let file = root.join("signed-out");
-        vendetta_harness::wire::SignIn {
-            signed_in: Some(!file.exists()),
-            files: vec![file],
-        }
+        signed_in()
     }
     fn session_layout(&self, id: &str) -> Option<SessionLayout> {
         Some(SessionLayout {

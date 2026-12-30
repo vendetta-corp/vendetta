@@ -523,9 +523,24 @@ pub fn report(report: &ProxyReport, from: Option<u64>) -> Result<bool> {
 }
 
 vendetta_instance::instance_local! {
-    /// The logins the coordinator lacks: it looked, and there is none.
-    static LACKS: std::sync::Mutex<std::collections::BTreeSet<LoginProvider>> =
-        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    /// The logins the coordinator lacks: it looked, and there is none. Read
+    /// from [`LACKS_FILE`] first, so an agent started after a restart, before
+    /// the coordinator reported again, takes the login it would have before.
+    static LACKS: std::sync::Mutex<Option<std::collections::BTreeSet<LoginProvider>>> =
+        std::sync::Mutex::new(None);
+}
+
+/// Where [`LACKS`] is kept, in the coordinator's directory.
+pub const LACKS_FILE: &str = "lacked-logins.json";
+
+fn with_lacks<R>(f: impl FnOnce(&mut std::collections::BTreeSet<LoginProvider>) -> R) -> R {
+    let mut lacks = LACKS.lock().unwrap();
+    f(lacks.get_or_insert_with(|| {
+        std::fs::read(vendetta_base::proxies::coordinator_dir().join(LACKS_FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }))
 }
 
 /// Keeps which logins the coordinator's `source` says it lacks. One it could
@@ -533,36 +548,48 @@ vendetta_instance::instance_local! {
 fn keep_lacks(source: &ClaudeSource) {
     let codex = source.codex.as_ref();
     let agy = source.agy.as_ref();
-    let mut lacks = LACKS.lock().unwrap();
-    for (login, said) in [
-        (
-            LoginProvider::Claude,
-            Some((source.present, &source.refresh)),
-        ),
-        (
-            LoginProvider::Codex,
-            codex.map(|one| (one.present, &one.refresh)),
-        ),
-        (
-            LoginProvider::Google,
-            agy.map(|one| (one.present, &one.refresh)),
-        ),
-    ] {
-        match said {
-            Some((true, _)) => {
-                lacks.remove(&login);
+    with_lacks(|lacks| {
+        let before = lacks.clone();
+        for (login, said) in [
+            (
+                LoginProvider::Claude,
+                Some((source.present, &source.refresh)),
+            ),
+            (
+                LoginProvider::Codex,
+                codex.map(|one| (one.present, &one.refresh)),
+            ),
+            (
+                LoginProvider::Google,
+                agy.map(|one| (one.present, &one.refresh)),
+            ),
+        ] {
+            match said {
+                Some((true, _)) => {
+                    lacks.remove(&login);
+                }
+                Some((false, refresh)) if refresh.as_deref() == Some(SIGNED_OUT) => {
+                    lacks.insert(login);
+                }
+                _ => {}
             }
-            Some((false, refresh)) if refresh.as_deref() == Some(SIGNED_OUT) => {
-                lacks.insert(login);
-            }
-            _ => {}
         }
-    }
+        if *lacks == before {
+            return;
+        }
+        let path = vendetta_base::proxies::coordinator_dir().join(LACKS_FILE);
+        let written = serde_json::to_vec(lacks)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| vendetta_protocol_rt::write_private(&path, &bytes));
+        if let Err(error) = written {
+            eprintln!("Coordinator: keeping which logins it lacks: {error:#}");
+        }
+    });
 }
 
 /// Whether the coordinator has no `login`, as it last could tell.
 pub fn coordinator_lacks(login: LoginProvider) -> bool {
-    LACKS.lock().unwrap().contains(&login)
+    with_lacks(|lacks| lacks.contains(&login))
 }
 
 /// Whether the coordinator has `login` for this worker's agents; none while that
@@ -600,7 +627,8 @@ pub fn forget(from: u64) {
 /// The coordinator no longer runs the Claude proxy for this worker.
 pub fn forget_coordinator() {
     COORDINATOR.forget();
-    LACKS.lock().unwrap().clear();
+    with_lacks(|lacks| lacks.clear());
+    let _ = std::fs::remove_file(vendetta_base::proxies::coordinator_dir().join(LACKS_FILE));
 }
 
 vendetta_instance::instance_local! {

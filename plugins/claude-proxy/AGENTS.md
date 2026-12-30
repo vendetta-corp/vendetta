@@ -47,9 +47,9 @@
   only their own), else `[claude] login` (`auto`: the coordinator's while joined to one that
   runs the proxy). Under `auto` the host's agents take a login of their own where the
   coordinator has none (`people::proxies::falls_back`), unless a placement rule denies it.
-- "Has none" means it looked: the report's `refresh` is `signed_out`. A locked keychain, a
-  file half written, or a keyring read with `secret-tool` (which says the same of a locked
-  one) is `present: false` alone, and the worker keeps what it last knew.
+- "Has none" means it looked: the report's `refresh` is `signed_out`. A locked keychain or
+  keyring (`secret-tool search` lists its item, `lookup` just fails) or a file half written
+  is `present: false` alone, and the worker keeps what it last knew, over its restart too.
 - A joined worker's own plugin serves targets on its login, and is the reserve for the
   coordinator's: renewed though idle, one request a connection. The host's agents on this
   worker's login use its `claude` login directly.

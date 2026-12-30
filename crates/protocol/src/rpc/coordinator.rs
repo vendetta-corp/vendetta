@@ -26,9 +26,12 @@ use serde_json::Value;
 /// moved (`homes`). 15: chats that move (`home_move`). 16: what goes along with one
 /// (`home_about`'s `marks` and `launch`), and the messages that waited for it (`take_waiting`).
 /// 17: a worker's `plugin_offers` list (services, UI contributions, page names).
-/// 18: running agents move (`waiting` state, `home_ready`, `home_waiting`).
+/// 18: running agents move (`waiting` state, `home_ready`, `home_waiting`). 19: what
+/// a worker's Master starts on now, when that changes (`master_start`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 18;
+pub const LINK_PROTOCOL: u32 = 19;
+/// The first link protocol that tells a worker's [`MasterStart`] after its hello.
+pub const MASTER_START_PROTOCOL: u32 = 19;
 /// The first link protocol that tells a worker's `plugin_offers` list.
 pub const OFFERS_PROTOCOL: u32 = 17;
 /// The oldest link protocol a worker sends its coordinator calls to other
@@ -349,6 +352,17 @@ pub struct Join {
 pub struct Joined {
     pub worker_id: String,
     pub token: String,
+}
+
+/// What a worker's Master starts on there, as its hello says it
+/// (`master_harness`, `master_logins`), told again when it changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MasterStart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logins: Option<MasterLogins>,
 }
 
 /// A link's first frame, worker to coordinator, over TLS.

@@ -175,6 +175,13 @@ pub fn label(provider: &str, login: LoginProvider, source: Login) -> String {
 /// `provider`'s logins in `launch_options`: every one a start may pick here,
 /// and the one a start naming none takes.
 pub fn offered(provider: &str) -> (Vec<LaunchLogin>, Option<AgentLogin>) {
+    let default = default_taken(provider);
+    // The pick alone: a harness answers for the login its agents start on.
+    let signed_out = default.login.filter(|login| {
+        fallen(provider).contains(login)
+            && default.logins.get(login) == Some(&Login::Own)
+            && crate::agents::harnesses::signed_in(provider, &default.logins) == Some(false)
+    });
     let logins = uses(provider)
         .into_iter()
         .flat_map(|login| {
@@ -184,10 +191,11 @@ pub fn offered(provider: &str) -> (Vec<LaunchLogin>, Option<AgentLogin>) {
                     provider: login,
                     source: source.into(),
                     label: label(provider, login, source),
+                    signed_out: source == Login::Own && signed_out == Some(login),
                 })
         })
         .collect();
-    (logins, default_taken(provider).pick())
+    (logins, default.pick())
 }
 
 /// The logins a create of `provider` naming `requested` takes, over its

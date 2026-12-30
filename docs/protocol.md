@@ -2698,7 +2698,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-A link speaks link protocol 6 to 17 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
+A link speaks link protocol 6 to 19 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
 that range is refused. The coordinator works with workers over 12 alone (`WORKERS_PROTOCOL`): one that
 speaks an older one is linked for its update.
 
@@ -2729,6 +2729,10 @@ From link protocol 13 a worker says which harnesses start on its host, at link a
 changes: `{"harnesses": {harnesses: [{harness, refused?}]}}`, `refused` why one does not (its program
 is missing, a placement rule denies it, it is signed out). [Auto](coordinator.md#auto) picks by it; of a
 worker that said nothing, each may start.
+
+The hello's `master_harness` and `master_logins` say what the worker's Master starts on, by which the
+coordinator picks the [Master's worker](coordinator.md#the-master). From link protocol 19 a worker says it
+again when that changes, on the link that is up: `{"master_start": {harness?, logins?}}`.
 
 ### Routing
 

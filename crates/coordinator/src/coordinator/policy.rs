@@ -101,9 +101,11 @@ pub(super) fn line(own: &Own) -> Option<For> {
         // Its own lists, which the owner's workers read.
         Own::Agents(_) | Own::List { .. } => Some(For::Every),
         // The owner's devices and read markers, and what the fleet installs.
-        Own::Paired { .. } | Own::Reads { .. } | Own::PluginsState(_) | Own::Harnesses { .. } => {
-            Some(For::Owners)
-        }
+        Own::Paired { .. }
+        | Own::Reads { .. }
+        | Own::PluginsState(_)
+        | Own::Harnesses { .. }
+        | Own::MasterStart(_) => Some(For::Owners),
         // A connection's first line, answered before any link.
         Own::Hello(_)
         | Own::Join(_)
