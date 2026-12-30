@@ -16,6 +16,9 @@ composer in (fixtures/codex_screen.py).
   descends from the first and has its environment, and whichever conversation
   what the tool runs names, as a Codex of its own does.
 - A schedule's run to a conversation that one of the terminals shows reaches it there.
+  One to a conversation whose terminal closed resumes it, beside the server. After
+  `/new` there, a run to the new conversation reaches that terminal, and one to the
+  conversation it left resumes that in another.
 - After `/new` a terminal shows the new conversation, and after `/resume` of the
   other's that one: a message for the one it left is refused, and one sent
   just as it leaves goes to its conversation. A command, which the terminal
@@ -155,8 +158,14 @@ def enter(text):
         if text.startswith("/"):
             ran.append("› " + text)
 
+def begin():
+    """The conversation `resume` names, or a new one."""
+    if "resume" in sys.argv:
+        return ask(view=sys.argv[sys.argv.index("resume") + 1])["id"]
+    return ask(open=True)["id"]
+
 try:
-    shows = ask(open=True)["id"]
+    shows = begin()
 except OSError:
     here = os.path.dirname(os.path.abspath(sys.argv[0]))
     subprocess.Popen(["codex", "app-server", "--listen", "unix://", "--managed-daemon"],
@@ -164,7 +173,7 @@ except OSError:
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(HOME + "/server.log", "w"))
     while not os.path.exists(HOME + "/ready"):
         time.sleep(.02)
-    shows = ask(open=True)["id"]
+    shows = begin()
 drawn = shows
 print("\x1b[?2004h", end="", flush=True)
 threading.Thread(target=draw, daemon=True).start()
@@ -433,7 +442,12 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
     tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'hold', '-x', '120', '-y', '30', 'cat')
     tmux_socket = tmux('display-message', '-p', '#{socket_path}')
     config = temp / 'worker.toml'
-    config.write_text(f'[plugins.terminal-tmux]\nsocket = "{tmux_socket}"\n')
+    config.write_text(f'[plugins.terminal-tmux]\nsocket = "{tmux_socket}"\n'
+                      f'[harnesses.codex]\ncommand = ["{codex}"]\n')
+    # A terminal that a run opens there is of this test's form, too.
+    tmux('set-option', '-g', 'default-terminal', codex_screen.FORMS[codex_screen.FORM])
+    if codex_screen.FORM == 'shaded':
+        codex_screen.attach(SERVER, 'hold', ENV, 120, 31)
     try:
         with owned_worker.worker(BINARY, tmux_socket, config, ENV, temp / 'worker.log'):
             control = owned_worker.Control(ENV, 'codex-server-test')
@@ -548,23 +562,62 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
                 scheduler = subprocess.Popen([*cli, 'run'], env=owned_worker.guarded(ENV), stdout=log, stderr=log)
             try:
                 wait_for(lambda: schedule('status', '--json')['running'], 'the scheduler did not start')
-                schedule('add', '--id', 'running', '--provider', 'codex', '--session-id', alpha['session_id'],
-                         '--cwd', str(project), '--tmux-session', 'first', '--prompt', 'SCHEDULED', '--on-demand')
-                schedule('run-now', '--id', 'running')
 
-                def ended():
-                    runs = owned_worker.kept_runs(ENV, 'running')
-                    return runs and runs[0]['finished_ms'] and runs[0]
-                run = wait_for(ended, lambda: f'the run did not end: {shown()}', timeout=90)
-                assert run['status'] == 'succeeded' and run['receipt']['action'] == 'live', run
+                def run(title, text):
+                    """A schedule's run of `text` to the conversation `title`: how it reached it."""
+                    name = text.lower()
+                    schedule('add', '--id', name, '--provider', 'codex', '--session-id', ask(title)['id'],
+                             '--cwd', str(project), '--tmux-session', 'hold', '--prompt', text, '--on-demand')
+                    schedule('run-now', '--id', name)
+
+                    def ended():
+                        runs = owned_worker.kept_runs(ENV, name)
+                        return runs and runs[0]['finished_ms'] and runs[0]
+                    done = wait_for(ended, lambda: f'the run {text} did not end: {shown()}', timeout=120)
+                    assert done['status'] == 'succeeded', (done, shown())
+                    wait_for(lambda: got(title, text), lambda: f'{text} never arrived: {shown()}')
+                    ask(title, finish=True)
+                    return done['receipt']['action']
+
+                def opened(title):
+                    """The terminal a run opened for the conversation `title`, by its pane."""
+                    one = wait_for(lambda: next((one for one in listed() if one['session_id'] == ask(title)['id']), None),
+                                   lambda: f'{title} is not listed: {shown()}')
+                    pids[one['pane']] = one['pid']
+                    reads(one['pane'], 'input', title)
+                    return one['pane']
+
+                assert run('ALPHA', 'SCHEDULED') == 'live', shown()
+                assert not got('BETA', 'SCHEDULED') and len(listed()) == 2, shown()
+                reads('first', 'input', 'ALPHA')
+                print('PASS a scheduled run reaches the conversation a terminal shows')
+
+                start('away')
+                say('away', 'ETA')
+                reads('away', 'running', 'ETA')
+                ask('ETA', finish=True)
+                control.call('close_agent', {'id': reads('away', 'input', 'ETA')['id']})
+                wait_for(lambda: not agent('away'), lambda: f'closed, still listed: {shown()}')
+                assert run('ETA', 'RESUMED') == 'resumed', shown()
+                resumed = opened('ETA')
+                assert len(listed()) == 3, shown()
+                print('PASS a scheduled run resumes a conversation of the server whose terminal closed')
+
+                say(resumed, '/new')
+                say(resumed, 'IOTA')
+                reads(resumed, 'running', 'IOTA')
+                ask('IOTA', finish=True)
+                reads(resumed, 'input', 'IOTA')
+                assert run('IOTA', 'SWITCHED') == 'live' and len(listed()) == 3, shown()
+                assert run('ETA', 'LEFT') == 'resumed' and len(listed()) == 4, shown()
+                assert not got('IOTA', 'LEFT') and not got('ETA', 'SWITCHED'), shown()
+                for pane in (resumed, opened('ETA')):
+                    control.call('close_agent', {'id': agent(pane)['id']})
+                    wait_for(lambda: not agent(pane), lambda: f'closed, still listed: {shown()}')
+                print('PASS a terminal a run opened is found by the conversation it shows now, not its first')
             finally:
                 scheduler.terminate()
                 scheduler.wait(timeout=30)
-            wait_for(lambda: got('ALPHA', 'SCHEDULED'), lambda: f'the prompt never arrived: {shown()}')
-            assert not got('BETA', 'SCHEDULED') and len(listed()) == 2, shown()
-            ask('ALPHA', finish=True)
-            reads('first', 'input', 'ALPHA')
-            print('PASS a scheduled run reaches the conversation a terminal shows')
 
             say('first', '/new')
             say('first', 'GAMMA')

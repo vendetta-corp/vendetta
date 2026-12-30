@@ -496,11 +496,13 @@ impl Monitor {
             // A conversation Vendetta resumed is known before its provider
             // reports it, from the launch that resumed it in this pane.
             for agent in &mut pane.agents {
-                // One that reports it shows none has left the one resumed.
+                // One that reports it shows none has left the one resumed, and a shared server's
+                // client may have: only the worker asks.
                 if agent.session_id.is_empty()
                     && agent.source == "process"
                     && agent.pid == pane.pid
                     && !shared::conversation_unknown(agent.provider.as_str(), agent.pid)
+                    && (vendetta_base::in_worker() || agent.detail != shared::UNSURE)
                     && let Some(id) = crate::agents::launch::resumed_session(
                         &pane.server,
                         &agent.provider,

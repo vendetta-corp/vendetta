@@ -2,7 +2,6 @@
 //! A live exact match always stays in place. Launch/submit errors are deliberately
 //! propagated: the durable scheduler must retain its claim and never replay them.
 
-use crate::projects::handle::Handle;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -12,7 +11,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_agents::agents::handle::Open;
 use vendetta_agents::terminals::terminal::{
     LaunchDestination, LaunchReceipt, Terminal, TerminalRef,
 };
@@ -43,6 +41,8 @@ fn worker_wait() -> Duration {
 }
 /// How long a listing of the worker may take.
 const WORKER_LISTS: Duration = Duration::from_secs(20);
+/// How long the worker may take to resume a conversation.
+const WORKER_RESUMES: Duration = Duration::from_secs(240);
 /// How long the worker may take over one call of a run.
 const WORKER_CALL: Duration = Duration::from_secs(60);
 /// How long until the worker is asked again.
@@ -74,40 +74,59 @@ fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
     }))
 }
 
-fn agents(control: &mut dyn Handle) -> Result<Vec<Value>> {
-    let mut value = control.schedule_agents().map_err(not_yet)?;
-    let mut agents: Vec<Value> = serde_json::from_value(value["agents"].take())
-        .context("Invalid scheduling agent discovery")?;
-    name_by_worker(&mut agents);
-    Ok(agents)
+/// The run's connection to the worker, made anew once it was lost. A listing's ids belong to the
+/// connection it came over.
+#[derive(Default)]
+struct Worker(Option<vendetta_protocol_rt::Client>);
+
+impl Worker {
+    fn call(&mut self, method: &str, arguments: Value, timeout: Duration) -> Result<Value> {
+        let client = match self.0.take() {
+            Some(client) => client,
+            None => worker_client()?,
+        };
+        let answer = client.call_timeout(method, arguments, timeout);
+        let lives = |error: &anyhow::Error| error.is::<vendetta_protocol_rt::Answered>();
+        if answer.as_ref().err().is_none_or(lives) {
+            self.0 = Some(client);
+        }
+        answer
+    }
+
+    /// This computer's own agents as the worker lists them, each with its transcript: only the
+    /// worker asks a server that terminals share, as Codex's, what each of them shows. While it
+    /// is away or just started, the run waits.
+    fn agents(&mut self) -> Result<Vec<Value>> {
+        let mut listed = self
+            .call("list_agents", json!({"local": true}), WORKER_LISTS)
+            .map_err(not_yet)?;
+        if listed["partial"] == true {
+            return Err(not_yet(anyhow::anyhow!(
+                "The worker just started and does not list every agent yet"
+            )));
+        }
+        let mut agents: Vec<Value> = serde_json::from_value(listed["agents"].take())
+            .context("Invalid scheduling agent discovery")?;
+        // A sandbox's and another person's agents run elsewhere.
+        agents.retain(|agent| agent["sandbox"].is_null());
+        for agent in &mut agents {
+            agent["session_file"] = json!(transcript(agent));
+        }
+        Ok(agents)
+    }
 }
 
-/// Gives each of `agents` with no conversation the one the worker lists it with: only the worker
-/// asks a server that terminals share, as Codex's, what each of them shows. One it does not name
-/// either, or while it is away, stays without.
-fn name_by_worker(agents: &mut [Value]) {
-    let nameless = |agent: &Value| agent["session_id"].as_str().unwrap_or_default().is_empty();
-    if !agents.iter().any(nameless) {
-        return;
-    }
-    let Ok(listed) = worker_client().and_then(|client| {
-        client.call_timeout("list_agents", json!({"local": true}), WORKER_LISTS)
-    }) else {
-        return;
-    };
-    let listed = listed["agents"].as_array().map_or(&[][..], Vec::as_slice);
-    for agent in agents.iter_mut().filter(|agent| nameless(agent)) {
-        let same = |other: &&Value| {
-            ["process_key", "pane", "server_key"]
-                .iter()
-                .all(|key| other[*key] == agent[*key])
-        };
-        if let Some(named) = listed.iter().find(same).filter(|named| !nameless(named)) {
-            for key in ["session_id", "conversation_key"] {
-                agent[key] = named[key].clone();
-            }
-        }
-    }
+/// The transcript the journal has for a listed agent: a Master's own profile keeps it where no
+/// search by conversation looks.
+fn transcript(agent: &Value) -> Option<std::path::PathBuf> {
+    let pid = u32::try_from(agent["pid"].as_u64()?).ok()?;
+    vendetta_agents::agents::history::session_file(
+        vendetta_protocol_rt::process::boot_id(),
+        agent["provider"].as_str()?,
+        pid,
+        &vendetta_protocol_rt::process::process_start(pid),
+        agent["session_id"].as_str()?,
+    )
 }
 
 /// The one live agent that runs `session`, alone in its pane, or none. Two, as while one is
@@ -343,14 +362,9 @@ fn submitted_text(schedule: &Schedule) -> String {
 }
 
 /// The run's prompt to `agent`, which this process listed, through the worker.
-fn submit(
-    control: &mut dyn Handle,
-    schedule: &Schedule,
-    agent: &Value,
-    mode: &str,
-) -> Result<Value> {
+fn submit(worker: &mut Worker, schedule: &Schedule, agent: &Value, mode: &str) -> Result<Value> {
     if schedule.master {
-        still_master(control, schedule, agent).map_err(not_yet)?;
+        still_master(worker, schedule, agent).map_err(not_yet)?;
     }
     if !guard(schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
@@ -369,9 +383,9 @@ fn submit(
 }
 
 /// Checks that `agent` is the configured Master still.
-fn still_master(control: &mut dyn Handle, schedule: &Schedule, agent: &Value) -> Result<()> {
+fn still_master(worker: &mut Worker, schedule: &Schedule, agent: &Value) -> Result<()> {
     let config = vendetta_base::config::load_current()?;
-    let current = agents(control)?;
+    let current = worker.agents()?;
     let master = unique_master(&current, master_of(&config))?
         .context("Configured master disappeared before submission")?;
     ensure!(
@@ -701,7 +715,7 @@ fn dispatch_once(
         if let Some(sandbox) = sandbox_project(schedule) {
             return dispatch_declared_sandbox(&sandbox, schedule, &source.folder, agent);
         }
-        return dispatch_declared(host, schedule, &source.folder, agent);
+        return dispatch_declared(schedule, &source.folder, agent);
     }
     if let Some(sandbox) = sandbox_project(schedule) {
         return dispatch_sandbox(&sandbox, schedule);
@@ -721,15 +735,7 @@ fn dispatch_once(
     {
         target.session_file = None;
     }
-    let live = exact_match(
-        &agents(&mut *crate::projects::handle::open(
-            host.clone(),
-            Open::default(),
-        ))?,
-        &schedule.provider,
-        id,
-    )?
-    .is_some();
+    let live = exact_match(&Worker::default().agents()?, &schedule.provider, id)?.is_some();
     let reason = if live {
         None
     } else {
@@ -878,23 +884,18 @@ fn cloning(client: &vendetta_protocol_rt::Client, id: &str) -> Result<Option<Str
 /// A project file schedule's run for a declared agent: a prompt to its
 /// conversation while it runs, else a certain failure. It never launches:
 /// starting declared agents is the worker's.
-fn dispatch_declared(
-    host: &Arc<vendetta_agents::terminals::terminal::Terminals>,
-    schedule: &Schedule,
-    folder: &str,
-    id: &str,
-) -> Result<Value> {
+fn dispatch_declared(schedule: &Schedule, folder: &str, id: &str) -> Result<Value> {
     let declared = declared_agent(schedule, folder, id)?;
     let session = declared
         .session_id
         .as_deref()
         .filter(|_| declared.provider == schedule.provider)
         .with_context(|| format!("declared_not_running: {id} has no conversation yet"))?;
-    let mut control = crate::projects::handle::open(host.clone(), Open::default());
-    let listed = agents(&mut *control)?;
+    let mut worker = Worker::default();
+    let listed = worker.agents()?;
     let found = exact_match(&listed, &schedule.provider, session)?;
     if found.is_none() && declared.idle_stopped && !declared.paused && declared.failed.is_none() {
-        return wake_declared(&mut *control, schedule, &declared, session, &listed);
+        return wake_declared(&mut worker, schedule, &declared, session, &listed);
     }
     let agent = found
         .with_context(|| not_running(&declared))
@@ -902,7 +903,7 @@ fn dispatch_declared(
             Some(_) => not_yet(error),
             None => error,
         })?;
-    submit(&mut *control, schedule, agent, "live")
+    submit(&mut worker, schedule, agent, "live")
 }
 
 /// Declared agent `id` of `folder`, once the schedule's prompt is checked.
@@ -937,7 +938,7 @@ fn not_running(declared: &vendetta_agents::agents::bindings::Declared) -> String
 /// A declared agent stopped while idle: its conversation resumed, as anyone
 /// who prompts it resumes it, and the run's prompt sent once it takes input.
 fn wake_declared(
-    control: &mut dyn Handle,
+    worker: &mut Worker,
     schedule: &Schedule,
     declared: &vendetta_agents::agents::bindings::Declared,
     session: &str,
@@ -952,10 +953,13 @@ fn wake_declared(
             )
         })?
         .to_owned();
-    let history = control.call(
-        "list_history",
-        json!({"conversation_key": key, "limit": 50}),
-    )?;
+    let history = worker
+        .call(
+            "list_history",
+            json!({"conversation_key": key, "limit": 50}),
+            WORKER_LISTS,
+        )
+        .map_err(not_yet)?;
     let entry = history["entries"]
         .as_array()
         .into_iter()
@@ -977,8 +981,18 @@ fn wake_declared(
         "provider": schedule.provider, "expected_session_id": session,
         "requested_tmux_session": schedule.tmux_session, "action": "resumed",
     });
-    let resumed = control.call("resume_agent", json!({"id": entry["id"]}))?;
-    let server = field(&resumed, "server_key")?.to_owned();
+    // A refusal is certain; a connection lost once asked may have resumed it, one lost before
+    // that has not.
+    let resumed = worker
+        .call("resume_agent", json!({"id": entry["id"]}), WORKER_RESUMES)
+        .map_err(|error| match vendetta_protocol_rt::may_have_run(&error) {
+            true => uncertain(error, startup_receipt.clone()),
+            false if error.is::<vendetta_protocol_rt::Answered>() => error,
+            false => not_yet(error),
+        })?;
+    let server = field(&resumed, "server_key")
+        .map_err(|error| uncertain(error, startup_receipt.clone()))?
+        .to_owned();
     let target = resumed["target"].as_str().unwrap_or_default().to_owned();
     let process_key = resumed["process_key"]
         .as_str()
@@ -997,7 +1011,7 @@ fn wake_declared(
     };
     let mut resuming = schedule.clone();
     resuming.session_id = Some(session.to_owned());
-    await_startup(control, &resuming, before, &awaited, &mut startup_receipt)
+    await_startup(worker, &resuming, before, &awaited, &mut startup_receipt)
         .map_err(|error| uncertain(error, startup_receipt))
 }
 
@@ -1169,11 +1183,7 @@ fn reuse_in_sandbox(
     receipt["mode"] = json!("resumed");
     // A refusal is certain; an ended connection may have resumed it.
     client
-        .call_timeout(
-            "resume_agent",
-            json!({"id": entry["id"]}),
-            Duration::from_secs(240),
-        )
+        .call_timeout("resume_agent", json!({"id": entry["id"]}), WORKER_RESUMES)
         .map_err(|error| {
             if vendetta_protocol_rt::uncertain(&error) {
                 uncertain(error, receipt.clone())
@@ -1322,8 +1332,8 @@ fn dispatch_target(
             "New mode cannot specify a saved session file"
         );
     }
-    let mut control = crate::projects::handle::open(host.clone(), Open::default());
-    let before = agents(&mut *control)?;
+    let mut worker = Worker::default();
+    let before = worker.agents()?;
     if schedule.master {
         let config = vendetta_base::config::load_current()?;
         if let Some(master) = unique_master(&before, master_of(&config)).map_err(not_yet)? {
@@ -1341,7 +1351,7 @@ fn dispatch_target(
     if let Some(id) = &schedule.session_id
         && let Some(agent) = exact_match(&before, &schedule.provider, id)?
     {
-        return submit(&mut *control, schedule, agent, "live");
+        return submit(&mut worker, schedule, agent, "live");
     }
     // A Master resumes its exact transcript, in the cwd its header records.
     let resolved;
@@ -1486,7 +1496,7 @@ fn dispatch_target(
         Awaited::Pane(launch.location())
     };
     await_startup(
-        &mut *control,
+        &mut worker,
         schedule,
         &before,
         &awaited,
@@ -1512,28 +1522,29 @@ trait StartupProbe {
     fn read_input(&mut self, id: &str) -> Result<Value>;
 }
 
-impl StartupProbe for dyn Handle + '_ {
+impl StartupProbe for Worker {
     fn list(&mut self) -> Result<Vec<Value>> {
-        agents(self)
+        self.agents()
     }
     fn read_input(&mut self, id: &str) -> Result<Value> {
         self.call(
             "read_agent",
             json!({"id": id, "lines": 1, "check_input": true}),
+            WORKER_LISTS,
         )
     }
 }
 
 fn await_startup(
-    control: &mut dyn Handle,
+    worker: &mut Worker,
     schedule: &Schedule,
     before: &[Value],
     awaited: &Awaited,
     startup_receipt: &mut Value,
 ) -> Result<Value> {
-    let agent = await_ready(control, schedule, before, awaited, startup_receipt)?;
+    let agent = await_ready(worker, schedule, before, awaited, startup_receipt)?;
     submit(
-        control,
+        worker,
         schedule,
         &agent,
         if schedule.session_id.is_some() {
@@ -1545,9 +1556,10 @@ fn await_startup(
 }
 
 /// Waits for the launched agent to appear with a durable conversation and take
-/// input, returning its listed entry; nothing is sent yet.
+/// input, returning its listed entry; nothing is sent yet. A worker that goes away meanwhile is
+/// waited for beyond the agent's own time.
 fn await_ready(
-    probe: &mut (impl StartupProbe + ?Sized),
+    probe: &mut impl StartupProbe,
     schedule: &Schedule,
     before: &[Value],
     awaited: &Awaited,
@@ -1583,10 +1595,15 @@ fn await_ready(
         Some(pane) => format!("launched pane {pane}"),
         None => "launched headless agent".to_owned(),
     };
-    let deadline = Instant::now() + startup_timeout();
+    let started = Instant::now();
+    let mut deadline = started + startup_timeout();
     let mut last_reason = String::from("No exact durable conversation was discovered.");
     loop {
-        let current = probe.list()?;
+        let current = probe.list().unwrap_or_else(|error| {
+            deadline = started + startup_timeout() + worker_wait();
+            last_reason = format!("{error:#}");
+            Vec::new()
+        });
         let mut launched = current.iter().filter(|agent| {
             if agent["server_key"].as_str() != Some(server) {
                 return false;
@@ -1649,36 +1666,22 @@ fn await_ready(
                 }
                 exact_match(&current, &schedule.provider, id)?
                     .context("Launched conversation disappeared")?;
-                let status = match probe.read_input(field(agent, "id")?) {
-                    Ok(status) => status,
-                    // Listed as a wrapper that has since exec'd the provider,
-                    // or gone: nothing was sent, so list again.
-                    Err(error)
-                        if error
-                            .downcast_ref::<vendetta_agents::agents::listed::Stale>()
-                            .is_some() =>
-                    {
-                        last_reason = "The launched process changed before it took input.".into();
+                match probe.read_input(field(agent, "id")?) {
+                    Ok(status) if status["input_ready"] == true => return Ok(agent.clone()),
+                    Ok(status) => {
+                        last_reason = blocked_words(&status);
                         ensure!(
-                            Instant::now() < deadline,
-                            "Timed out waiting for safe input on {where_label}; no prompt sent. {last_reason}"
+                            !matches!(
+                                status["input_blocked_reason"].as_str(),
+                                Some("approval" | "question_pending")
+                            ),
+                            "Scheduled startup requires human interaction; no prompt sent. {last_reason}"
                         );
-                        thread::sleep(Duration::from_millis(200));
-                        continue;
                     }
-                    Err(error) => return Err(error),
-                };
-                if status["input_ready"] == true {
-                    return Ok(agent.clone());
+                    // Listed as a wrapper that has since exec'd the provider, or gone, or the
+                    // worker is: nothing was sent, so list again.
+                    Err(error) => last_reason = format!("{error:#}"),
                 }
-                last_reason = blocked_words(&status);
-                ensure!(
-                    !matches!(
-                        status["input_blocked_reason"].as_str(),
-                        Some("approval" | "question_pending")
-                    ),
-                    "Scheduled startup requires human interaction; no prompt sent. {last_reason}"
-                );
             }
         }
         ensure!(
@@ -2080,6 +2083,73 @@ mod tests {
         .unwrap()
     }
 
+    /// The answer of a worker that runs no agent.
+    fn runs_nothing(method: &str, _: &Value) -> Option<Value> {
+        assert_eq!(method, "list_agents");
+        Some(json!({"agents": []}))
+    }
+
+    fn resumes(file: &Path, folder: &Path) -> Schedule {
+        serde_json::from_value(json!({
+            "id": "test", "cron": "* * * * *", "enabled": true,
+            "provider": "fixture", "session_id": "expected-session",
+            "session_file": file, "cwd": folder,
+            "tmux_session": "isolated-test", "prompt": "never delivered",
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn wrong_saved_header_is_rejected_before_tmux_creation() {
+        vendetta_layers_testing::serve();
+        let directory = vendetta_layers_testing::tempdir().unwrap();
+        let saved = directory.path().join("saved.jsonl");
+        let header = json!({"type": "session", "id": "other-session", "cwd": directory.path()});
+        std::fs::write(&saved, format!("{header}\n")).unwrap();
+        let schedule = resumes(&saved, directory.path());
+        let socket = directory.path().join("absent.sock");
+        beside("20000", runs_nothing, || {
+            let host = vendetta_agents::terminals::terminal::at(&socket);
+            let error = dispatch(&host, &schedule).unwrap_err().to_string();
+            assert!(
+                error.contains("Transcript header does not match"),
+                "{error}"
+            );
+            std::fs::remove_file(&saved).unwrap();
+            let error = dispatch(&host, &schedule).unwrap_err().to_string();
+            assert!(error.contains("Transcript file is unavailable"), "{error}");
+        });
+        assert!(!socket.exists());
+    }
+
+    /// The scheduler runs on while the config changes: a run launches with the
+    /// harness settings of its own time.
+    #[test]
+    fn a_run_reads_the_harness_settings_anew() {
+        vendetta_layers_testing::serve();
+        let directory = vendetta_layers_testing::tempdir().unwrap();
+        let config = directory.path().join("config.toml");
+        let schedule = resumes(&directory.path().join("gone.jsonl"), directory.path());
+        beside("20000", runs_nothing, || {
+            let host =
+                vendetta_agents::terminals::terminal::at(&directory.path().join("absent.sock"));
+            vendetta_base::config::set_running(Some(config.clone()));
+            // What the next run launches with, once one ran with `text` as the config.
+            let after = |text: &str| {
+                std::fs::write(&config, text).unwrap();
+                dispatch(&host, &schedule).unwrap_err();
+                let policy = vendetta_agents::agents::harnesses::policy("fixture").unwrap();
+                (policy.arguments, policy.environment)
+            };
+            let given = after("[harnesses.fixture]\nargs = ['--given']\nenv = { A = '1' }\n");
+            assert_eq!(given, (vec!["--given".into()], vec!["A=1".into()]));
+            // One that doesn't read changes nothing.
+            assert_eq!(after("[harnesses.fixture\n"), given);
+            assert_eq!(after(""), (Vec::new(), Vec::new()));
+            vendetta_base::config::set_running(None);
+        });
+    }
+
     /// A run for a live agent, `chat`, handed to a worker that lists `agents` and answers the
     /// `send_message`s with `answers`, then takes any: the outcome, and each message sent.
     fn handed(
@@ -2134,31 +2204,80 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_only_the_worker_can_name_is_found_by_its_conversation() {
-        let row = |session: &str, process: &str| {
-            json!({"provider": "fixture", "session_id": session, "process_key": process,
-                "conversation_key": format!("key-{session}"), "pane": "%1", "server_key": "s",
-                "cwd": "/"})
-        };
-        let listed = json!([row("chat", "shown"), row("", "new"), row("other", "named")]);
+    fn a_run_finds_its_agents_in_the_workers_listing_once_that_is_whole() {
+        let mut asked = 0;
         let answer = move |method: &str, params: &Value| {
             assert_eq!((method, params), ("list_agents", &json!({"local": true})));
-            Some(json!({"agents": listed}))
+            asked += 1;
+            let mut listed = json!({"agents": [
+                agent("fixture", "chat", "own", "%1"),
+                {"provider": "fixture", "session_id": "chat", "process_key": "p", "pane": "",
+                    "sandbox": {"name": "box"}},
+            ]});
+            match asked {
+                1 => listed["partial"] = json!(true),
+                // It restarts just then.
+                2 => return None,
+                _ => {}
+            }
+            Some(listed)
         };
-        let scanned = [row("", "shown"), row("", "new"), row("own", "named")];
         beside("20000", answer, || {
-            let mut agents = scanned.clone();
-            name_by_worker(&mut agents);
-            assert_eq!(agents, scanned, "the worker is away");
+            let mut worker = Worker::default();
+            assert!(worker.agents().unwrap_err().is::<NotYet>(), "away");
             while worker_client().is_err() {
                 thread::sleep(WORKER_AGAIN);
             }
-            name_by_worker(&mut agents);
-            assert_eq!(
-                agents,
-                [row("chat", "shown"), row("", "new"), row("own", "named")]
-            );
+            for _ in 0..2 {
+                assert!(worker.agents().unwrap_err().is::<NotYet>());
+            }
+            let agents = worker.agents().unwrap();
+            assert_eq!(agents.len(), 1, "{agents:?}");
+            assert_eq!(agents[0]["process_key"], "own");
         });
+    }
+
+    #[test]
+    fn a_launched_agent_is_waited_for_while_the_worker_goes_away() {
+        let mut asked = Vec::new();
+        let answer = move |method: &str, params: &Value| {
+            asked.push(method.to_owned());
+            let times = asked.iter().filter(|other| *other == method).count();
+            match (method, times) {
+                ("list_agents", 1) | ("read_agent", 2) => None,
+                ("list_agents", _) => {
+                    let mut own = agent("fixture", "one", "own", "%1");
+                    for (key, value) in [
+                        ("id", "agent-1"),
+                        ("server_key", "s"),
+                        ("window", "@1"),
+                        ("tmux_session_id", "$1"),
+                        ("project", "Work"),
+                    ] {
+                        own[key] = json!(value);
+                    }
+                    Some(json!({"agents": [own]}))
+                }
+                ("read_agent", 1) => Some(json!({"error": "Unknown agent handle"})),
+                ("read_agent", _) => {
+                    assert_eq!(params["check_input"], true);
+                    Some(json!({"input_ready": times > 3}))
+                }
+                _ => panic!("{method}"),
+            }
+        };
+        let found = beside("20000", answer, || {
+            let awaited = Awaited::Pane(TerminalRef::new("s".into(), "$1:@1.%1".into()));
+            let mut receipt = json!({});
+            await_ready(
+                &mut Worker::default(),
+                &nightly(),
+                &[],
+                &awaited,
+                &mut receipt,
+            )
+        });
+        assert_eq!(found.unwrap()["process_key"], "own");
     }
 
     #[test]

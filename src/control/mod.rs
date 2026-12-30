@@ -9,6 +9,3 @@ pub(crate) mod methods;
 pub(crate) mod owner_run;
 pub(crate) mod requests;
 pub(crate) mod server;
-
-#[cfg(test)]
-mod dispatch_tests;

@@ -797,7 +797,7 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, 
         return Err(uncertain());
     }
     bail!(
-        "Nothing was stopped: the agent has a question or approval open, or it changed. Resolve it in the agent's terminal first."
+        "Nothing was stopped: the agent has a question or approval open, or it changed. Answer it or interrupt the agent first."
     )
 }
 
@@ -985,13 +985,18 @@ pub(super) fn chat_agent(
     let (id, agent) = listed_agent(client, conversation, undone)?;
     ensure!(
         agent["state"] != "approval",
-        "An approval is waiting in the agent's terminal; resolve it there first. {undone}"
+        "An approval is waiting; answer it or interrupt the agent first. {undone}"
     );
+    no_question(&agent, undone)?;
+    Ok((id, process_of(&agent)))
+}
+
+fn no_question(agent: &Value, undone: &str) -> Result<()> {
     ensure!(
         agent["question_pending"] != true,
         "A question is waiting; answer or cancel it first. {undone}"
     );
-    Ok((id, process_of(&agent)))
+    Ok(())
 }
 
 fn process_of(agent: &Value) -> String {
@@ -1048,19 +1053,29 @@ pub(super) fn listed_agent(
 
 /// Ends the running turn of the live agent behind a chat through the core's
 /// `interrupt_agent`, as Escape does: natively for Claude, omp, and OpenCode,
-/// Ctrl+C in the terminal for others. The agent keeps running; nothing is
+/// Ctrl+C in the terminal for others. The owner's ends one that waits on an
+/// approval too. The agent keeps running; nothing is
 /// added to the chat (its caller marks the newest message), and nothing is retried.
 pub(super) fn interrupt_turn(shared: &Shared, conversation: &str) -> Result<Value> {
     const UNDONE: &str = "Nothing was interrupted.";
     let client = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
-    let (id, _) = chat_agent(&client, conversation, UNDONE)?;
+    let (id, agent) = listed_agent(&client, conversation, UNDONE)?;
+    no_question(&agent, UNDONE)?;
+    let mut params = json!({"id": id});
+    if agent["state"] == "approval" {
+        ensure!(
+            !shared_by_another(conversation),
+            "sharer_only: Only the person who shares this project can end a turn that waits on an approval. {UNDONE}"
+        );
+        params["approval"] = true.into();
+    }
     let uncertain = || {
         anyhow::Error::new(vendetta_protocol_rt::Uncertain(
             "The interrupt's outcome is unknown; check the agent before trying again.".into(),
         ))
     };
     let receipt = client
-        .call_timeout("interrupt_agent", json!({"id": id}), CALL_TIMEOUT)
+        .call_timeout("interrupt_agent", params, CALL_TIMEOUT)
         .map_err(|error| unsent(&error, UNDONE).unwrap_or_else(uncertain))?;
     if receipt["id"] != id.as_str() {
         return Err(uncertain());

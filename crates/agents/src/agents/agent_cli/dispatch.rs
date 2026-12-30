@@ -293,7 +293,7 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
         }
         Command::Interrupt { agent } => typed(InterruptAgent {
             id: resolve_id(client, &agent, Scope::Live)?,
-            held: None,
+            ..InterruptAgent::default()
         })?,
         Command::Wait {
             agent,
