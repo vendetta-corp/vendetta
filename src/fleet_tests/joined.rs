@@ -660,3 +660,72 @@ fn a_made_hosts_answer_names_its_own_agents_alone() {
     assert_eq!(info(&one), theirs);
     assert_ne!(info(&host), theirs);
 }
+
+/// The worker the rest goes to may have no harness of the others' agents: the app's
+/// harnesses and logos are of every worker, whichever that is, and stay while one is off.
+#[test]
+fn the_app_has_every_workers_harnesses_and_logos() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let harness = |id: &str, hash: &str, launchable: bool| {
+        json!({"id": id, "name": id, "capabilities": [], "launchable": launchable,
+            "icon": {"glyph": "x", "fallback": "x", "color": "#000000",
+                "logo": {"hash": hash.repeat(64)}}})
+    };
+    let having = |name: &'static str, listed: Value| -> Answer {
+        Arc::new(move |method, params| match method {
+            "harnesses" => Ok(listed.clone()),
+            "harness_logo" => Ok(json!({"data": format!("{name}'s {}", params["id"])})),
+            _ => lists(name, method),
+        })
+    };
+    // Enrolled first, it answers the rest.
+    let bare = StandIn::join(&coordinator, "bare");
+    let lists_none = json!({"harnesses": [harness("program", "a", false)],
+        "unfound": [{"id": "claude", "program": "claude"}, {"id": "omp", "program": "omp"}]});
+    let _bare = bare.link_listing(&coordinator, having("bare", lists_none));
+    let app = connect(&socket);
+    let ids = || {
+        let listed = app.call("harnesses", json!({})).unwrap();
+        let ids = |list: &str| {
+            let rows = listed[list].as_array().into_iter().flatten();
+            rows.map(|row| row["id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        (ids("harnesses"), ids("unfound"))
+    };
+    let said = |harnesses: &[&str], unfound: &[&str]| {
+        let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        (owned(harnesses), owned(unfound))
+    };
+    wait(
+        || format!("{:?}", ids()),
+        || (ids() == said(&["program"], &["claude", "omp"])).then_some(()),
+    );
+    app.subscribe(&[Topic::Harnesses]).unwrap();
+    while let Ok(Some(_)) = app.next_event(Duration::from_millis(700)) {}
+
+    let full = StandIn::join(&coordinator, "full");
+    let has = json!({"harnesses": [harness("program", "a", false), harness("claude", "c", true)]});
+    let link = full.link_listing(&coordinator, having("full", has));
+    let heard = app.next_event(Duration::from_secs(10)).unwrap();
+    assert_eq!(heard, Some(Event::Harnesses));
+    assert_eq!(app.call("teams", json!({})).unwrap()["by"], "bare");
+    assert_eq!(ids(), said(&["program", "claude"], &["omp"]));
+    let logo = json!({"id": "claude", "hash": "c".repeat(64), "format": "svg"});
+    let read = app.call("harness_logo", logo.clone()).unwrap();
+    assert_eq!(read["data"], "full's \"claude\"");
+
+    link.close();
+    wait(
+        || "full is off".into(),
+        || {
+            let away = app.call("harness_logo", logo.clone()).err()?;
+            format!("{away:#}")
+                .starts_with("worker_unreachable: ")
+                .then_some(())
+        },
+    );
+    assert_eq!(ids(), said(&["program", "claude"], &["omp"]));
+}

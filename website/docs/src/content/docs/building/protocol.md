@@ -612,7 +612,9 @@ id no harness has as the id itself with their generic agent icon.
 
 `harnesses {}` answers `{harnesses: [harness], unfound?: [{id, program}],
 undeclared?: [id]}`, in the worker's order (`unfound`: the enabled harnesses, declared or not, whose
-program the worker does not find; `undeclared`: those it finds whose plugin is installed and has not declared them):
+program the worker does not find; `undeclared`: those it finds whose plugin is installed and has not declared them).
+A coordinator's app gets those of all the owner's workers as one, the linked ones' first and the Master's
+before the others', with what one that is off last told. A harness:
 
 ```json
 {"id": "claude", "name": "Claude",
@@ -2815,7 +2817,7 @@ From link protocol 11 the worker's `list_agents` for these lines, and only here,
 of people who share with it too; `fleet_list` leaves them out. It then tells the lists the
 coordinator joins itself the same way, as `{"list": {list, told}}`, with `list` the method that
 answers it (`list_history`, `overview`, `list_projects`, `project_files`, `alerts`, `agent_notes`,
-`live`, `notifications`, `pictures`) and `told` a line as above. A row is an entry with the field it is in as
+`live`, `notifications`, `pictures`, `plugin_offers`, `harnesses`) and `told` a line as above. A row is an entry with the field it is in as
 `@in`, or the rest of the answer as `{"@rest": answer}`. The coordinator asks for a whole one with
 `{"list_again": {list}}`.
 

@@ -229,10 +229,21 @@ impl Router {
         }
     }
 
+    /// Lists the agents anew: the last listing left out those of the harnesses the
+    /// worker did not list then.
+    pub(super) fn list_again(&mut self) {
+        let observed = &mut self.observed;
+        observed.previous = observed.agents.take().or_else(|| observed.previous.take());
+        observed.deletions_settled = false;
+        observed.bindings_checked = false;
+    }
+
     /// Discovery for periodic work: reuses the last result until the core
     /// reports a change. Guarded actions keep calling `discover` directly.
     pub(super) fn discover_observed(&mut self) -> Result<Vec<Agent>> {
         self.apply_events();
+        // Read before the held listing is taken: a change of it drops that.
+        self.harnesses();
         if self.observed.inbox.is_some()
             && let Some(agents) = self.observed.agents.clone()
         {
