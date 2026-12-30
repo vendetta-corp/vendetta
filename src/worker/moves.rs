@@ -59,6 +59,8 @@ const WHY: usize = 120;
 struct Troubles {
     alert: Option<Alerter>,
     of: Mutex<HashMap<String, Trouble>>,
+    /// When a move that waits for a whole copy is tried again.
+    copies: Mutex<HashMap<String, CopyRetry>>,
 }
 
 struct Trouble {
@@ -70,8 +72,8 @@ struct Trouble {
 
 impl Troubles {
     fn new(alert: Option<Alerter>) -> Arc<Self> {
-        let of = Mutex::default();
-        Arc::new(Self { alert, of })
+        let (of, copies) = Default::default();
+        Arc::new(Self { alert, of, copies })
     }
 
     /// Forgets the moves that are over.
@@ -175,7 +177,6 @@ pub fn start(
             let mut seen = 0;
             let under_way: Arc<Mutex<BTreeSet<String>>> = Arc::default();
             let stalled: Arc<Mutex<HashMap<String, (i64, u64)>>> = Arc::default();
-            let copy_tries: Arc<Mutex<HashMap<String, CopyRetry>>> = Arc::default();
             let troubles = Troubles::new(alert);
             loop {
                 heartbeat.beat();
@@ -201,7 +202,8 @@ pub fn start(
                     .lock()
                     .unwrap()
                     .retain(|key, _| leaving.iter().any(|h| h.conversation == *key));
-                copy_tries
+                troubles
+                    .copies
                     .lock()
                     .unwrap()
                     .retain(|key, _| leaving.iter().any(|h| h.conversation == *key));
@@ -213,7 +215,7 @@ pub fn start(
                     {
                         continue;
                     }
-                    if let Some(retry) = copy_tries.lock().unwrap().get(&home.conversation)
+                    if let Some(retry) = troubles.copies.lock().unwrap().get(&home.conversation)
                         && retry.term == home.term
                         && retry.seen == cur_seen
                         && now < retry.until
@@ -227,7 +229,6 @@ pub fn start(
                         cur_seen,
                         &under_way,
                         &stalled,
-                        &copy_tries,
                         &troubles,
                         &tmux_socket,
                         scans.clone(),
@@ -296,7 +297,6 @@ fn leave(
     start_seen: u64,
     under_way: &Arc<Mutex<BTreeSet<String>>>,
     stalled: &Arc<Mutex<HashMap<String, (i64, u64)>>>,
-    copy_tries: &Arc<Mutex<HashMap<String, CopyRetry>>>,
     troubles: &Arc<Troubles>,
     tmux_socket: &Path,
     scans: Option<vendetta_agents::agents::handle::SharedScan>,
@@ -307,7 +307,6 @@ fn leave(
     }
     let done = Done(key, start_seen, under_way.clone());
     let stalled = stalled.clone();
-    let copy_tries = copy_tries.clone();
     let troubles = troubles.clone();
     let tmux_socket = tmux_socket.to_path_buf();
     let spawned = vendetta_instance::Builder::new()
@@ -318,14 +317,14 @@ fn leave(
             match try_leave(&home, &heartbeat, &tmux_socket, scans) {
                 Ok(()) => {
                     troubles.went(&home);
-                    copy_tries.lock().unwrap().remove(&home.conversation);
+                    troubles.copies.lock().unwrap().remove(&home.conversation);
                 }
                 Err(error) => {
                     let why = format!("{error:#}");
                     eprintln!("Moving chats: waiting chat does not advance for now");
                     if copy_not_ready(&why) {
                         let count = {
-                            let mut map = copy_tries.lock().unwrap();
+                            let mut map = troubles.copies.lock().unwrap();
                             let entry = map.entry(home.conversation.clone()).or_insert(CopyRetry {
                                 term: home.term,
                                 tries: 0,
@@ -342,13 +341,14 @@ fn leave(
                             entry.tries
                         };
                         if count >= COPY_TROUBLE_AFTER {
-                            troubles.failed(&home, &why, true);
+                            // An upload may go on well all this time.
+                            troubles.failed(&home, &why, false);
                         }
                         drop(done);
                         homes::wake();
                         return;
                     }
-                    copy_tries.lock().unwrap().remove(&home.conversation);
+                    troubles.copies.lock().unwrap().remove(&home.conversation);
                     let for_good = permanent_refusal(&why);
                     if for_good {
                         stalled
