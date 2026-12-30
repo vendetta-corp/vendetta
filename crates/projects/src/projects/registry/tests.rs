@@ -167,21 +167,48 @@ fn worktrees_are_checkouts_of_one_record_and_namesakes_are_two() {
 }
 
 #[test]
-fn past_the_most_checkouts_the_first_clone_stays_first_and_the_oldest_worktree_goes() {
+fn past_the_most_checkouts_gone_ones_go_then_worktrees_and_never_the_first_clone() {
     let mut saved = Saved::default();
-    let mut add = |top: &str, worktree, now| {
-        file(&mut saved, "git:h.dev/o/api", "api", top, worktree, now);
+    let add = |saved: &mut Saved, top: &str, worktree, now| {
+        file(saved, "git:h.dev/o/api", "api", top, worktree, now);
     };
-    add("/h/api", false, 1);
-    add("/h/two", false, 2);
-    for n in 0..MAX_CHECKOUTS as i64 {
-        add(&format!("/h/wt-{n}"), true, 3 + n);
+    let own = |saved: &Saved| -> Vec<String> {
+        (saved.projects[0].checkouts.iter())
+            .filter(|checkout| checkout.own_host())
+            .map(|checkout| checkout.path.clone())
+            .collect()
+    };
+    add(&mut saved, "/h/api", false, 1);
+    add(&mut saved, "/h/wt", true, 2);
+    // Another worker's, seen before any here: neither counted nor dropped.
+    let theirs = Checkout {
+        worker: "bbbb".into(),
+        place: "b".into(),
+        path: "/b/api".into(),
+        worktree: true,
+        ..Checkout::default()
+    };
+    saved.projects[0].checkouts.push(theirs.clone());
+    let most = MAX_CHECKOUTS as i64;
+    for n in 2..most {
+        add(&mut saved, &format!("/h/two-{n}"), false, 1 + n);
     }
-    let paths: Vec<_> = (saved.projects[0].checkouts.iter())
-        .map(|checkout| checkout.path.as_str())
-        .collect();
-    assert_eq!(paths.len(), MAX_CHECKOUTS);
-    assert_eq!(paths[..3], ["/h/api", "/h/two", "/h/wt-2"]);
+    assert_eq!(own(&saved).len(), MAX_CHECKOUTS);
+    // A clone gone goes before the worktree, though it was seen later.
+    let gone = saved.projects[0].checkouts.last_mut().unwrap();
+    gone.state = CheckoutState::Gone;
+    let gone = gone.path.clone();
+    add(&mut saved, "/h/three", false, 100);
+    assert!(!own(&saved).contains(&gone));
+    assert_eq!(own(&saved)[..3], ["/h/api", "/h/wt", "/h/two-2"]);
+    // Then the worktree, then another clone; one just filed is always kept.
+    add(&mut saved, "/h/four", false, 101);
+    assert_eq!(own(&saved)[..2], ["/h/api", "/h/two-2"]);
+    add(&mut saved, "/h/wt", true, 102);
+    assert_eq!(own(&saved)[..2], ["/h/api", "/h/two-3"]);
+    assert_eq!(own(&saved).last().unwrap(), "/h/wt");
+    assert_eq!(own(&saved).len(), MAX_CHECKOUTS);
+    assert!(saved.projects[0].checkouts.contains(&theirs));
 }
 
 #[test]
