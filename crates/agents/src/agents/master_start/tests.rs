@@ -226,21 +226,20 @@ fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
     }
     guard.claim("configured-master").unwrap();
     let intent = fs::read(dir.join("intent.json")).unwrap();
-    assert!(
-        crate::terminals::terminal::Terminal::launch_master_command(
-            &terminals,
-            &guard,
-            "configured-master",
-            cwd,
-            crate::terminals::terminal::LaunchDestination::New {
-                name: "configured-master"
-            },
-            &["fixture"],
-        )
-        .unwrap_err()
-        .to_string()
-        .contains("already attempted")
-    );
+    let error = crate::terminals::terminal::Terminal::launch_master_command(
+        &terminals,
+        &guard,
+        "configured-master",
+        cwd,
+        crate::terminals::terminal::LaunchDestination::New {
+            name: "configured-master",
+        },
+        &["fixture"],
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("already attempted"), "{error}");
+    // A scheduled run waits for the start that claimed it.
+    assert!(error.is::<vendetta_scheduler::NotYet>());
     assert_eq!(fs::read(dir.join("intent.json")).unwrap(), intent);
     assert!(!dir.join("absent.sock").exists());
     assert!(!dir.join("receipt.json").exists());

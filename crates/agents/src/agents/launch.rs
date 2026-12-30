@@ -1478,7 +1478,8 @@ fn command_with_resume<H: Terminal + ?Sized>(
 }
 
 /// A launch into the Master's folder in its project is the Master's, under
-/// its single-launch fence; any other in Chats is an ordinary chat.
+/// its single-launch fence; any other in Chats is an ordinary chat. Refused,
+/// nothing was launched: the start that holds the fence may settle soon.
 fn master_guard<H: Terminal + ?Sized>(
     host: &H,
     project: &str,
@@ -1486,10 +1487,9 @@ fn master_guard<H: Terminal + ?Sized>(
 ) -> Result<Option<crate::agents::master_start::Guard>> {
     let master = crate::agents::master_start::project(host.socket())?;
     if crate::agents::master_start::is_master(master, project, cwd) {
-        Ok(Some(crate::agents::master_start::Guard::acquire(
-            host.socket(),
-            project,
-        )?))
+        crate::agents::master_start::Guard::acquire(host.socket(), project)
+            .map(Some)
+            .map_err(vendetta_scheduler::not_yet)
     } else {
         Ok(None)
     }
@@ -1522,8 +1522,10 @@ fn master_command_with_resume<H: Terminal + ?Sized>(
         host.launch_project(&destination)? == project,
         "Master launch destination changed"
     );
-    ensure_master_absent(host, project)?;
-    guard.claim(project)?;
+    // As in `master_guard`: up to here nothing was launched.
+    ensure_master_absent(host, project)
+        .and_then(|()| guard.claim(project))
+        .map_err(vendetta_scheduler::not_yet)?;
     let receipt = place(host, cwd, destination, command, resume)?;
     let master = host.launched(&receipt)?;
     ensure!(

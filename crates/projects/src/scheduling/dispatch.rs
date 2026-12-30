@@ -2122,6 +2122,78 @@ mod tests {
         assert!(!socket.exists());
     }
 
+    /// A run that has to resume the Master while a start of it still settles: refused with nothing
+    /// launched, it waits, and the Master that start brings gets the prompt, once.
+    #[test]
+    fn a_run_waits_for_a_starting_master_and_reaches_it_once() {
+        use vendetta_agents::agents::master_start;
+        vendetta_layers_testing::serve();
+        crate::above::install();
+        for (by_plugin, settles) in [(true, true), (true, false), (false, true)] {
+            let directory = vendetta_layers_testing::tempdir().unwrap();
+            let config = directory.path().join("config.toml");
+            let given = "[master.start]\ncommand = ['fixture']\n\
+                [harnesses.fixture]\ncommand = ['/bin/sh']\n";
+            std::fs::write(&config, given).unwrap();
+            let socket = directory.path().join("absent.sock");
+            let saved = directory.path().join("saved.jsonl");
+            let data = directory.path().join("data");
+            let (tell, sent) = std::sync::mpsc::channel();
+            let mut lists = 0;
+            let answer = move |method: &str, params: &Value| match method {
+                "list_agents" => {
+                    lists += 1;
+                    let listed = lists > 1 && settles;
+                    let master = json!({"id": "agent-1", "provider": "fixture", "master": true,
+                        "project": vendetta_protocol::CHATS, "session_id": "expected-session",
+                        "conversation_key": "chat", "process_key": "one", "server_key": "tmux",
+                        "tmux_session_id": "$1", "window": "@1", "pane": "%1", "pid": 0,
+                        "saves_messages": true});
+                    Some(json!({"agents": if listed { vec![master] } else { vec![] }}))
+                }
+                "send_message" => {
+                    tell.send(params["text"].clone()).unwrap();
+                    Some(json!({"submitted": true}))
+                }
+                other => panic!("{other}"),
+            };
+            let outcome = beside(if settles { "20000" } else { "5000" }, answer, || {
+                vendetta_instance::current()
+                    .unwrap()
+                    .set_var("XDG_DATA_HOME", &data);
+                let folder = vendetta_protocol_rt::master_directory();
+                std::fs::create_dir_all(&folder).unwrap();
+                let header = json!({"type": "session", "id": "expected-session", "cwd": folder});
+                std::fs::write(&saved, format!("{header}\n")).unwrap();
+                vendetta_base::config::set_running(Some(config.clone()));
+                let master = vendetta_base::config::load_current().unwrap().master;
+                master_start::configure(&master, Some(&socket), Some(config.clone())).unwrap();
+                let _starting =
+                    master_start::Guard::acquire(&socket, vendetta_protocol::CHATS).unwrap();
+                let schedule = Schedule {
+                    master: by_plugin,
+                    tmux_session: vendetta_protocol::CHATS.into(),
+                    ..resumes(&saved, &folder)
+                };
+                let host = vendetta_agents::terminals::terminal::at(&socket);
+                let outcome = dispatch(&host, &schedule);
+                vendetta_base::config::set_running(None);
+                outcome
+            });
+            let sent: Vec<Value> = sent.try_iter().collect();
+            if settles {
+                assert_eq!(outcome.unwrap()["submitted"], true);
+                assert_eq!(sent, ["never delivered"]);
+            } else {
+                let error = outcome.unwrap_err();
+                assert!(error.is::<NotYet>(), "{error:#}");
+                assert!(error.to_string().contains("already in progress"), "{error}");
+                assert!(sent.is_empty(), "{sent:?}");
+            }
+            assert!(!socket.exists());
+        }
+    }
+
     /// The scheduler runs on while the config changes: a run launches with the
     /// harness settings of its own time.
     #[test]
