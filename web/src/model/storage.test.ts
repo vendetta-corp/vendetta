@@ -43,7 +43,7 @@ vi.mock("idb-keyval", () => {
 });
 
 import * as chat from "../kit/chatState";
-import { createPersistence, readLocal, writeLocal } from "./storage";
+import { createPersistence, heldSends, readLocal, writeLocal } from "./storage";
 
 describe("a choice kept in this browser", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -70,6 +70,24 @@ describe("a choice kept in this browser", () => {
     vi.stubGlobal("localStorage", { getItem: refuse, setItem: refuse, removeItem: refuse });
     expect(readLocal("homeTab", "chats")).toBe("chats");
     expect(() => writeLocal("homeTab", "projects")).not.toThrow();
+  });
+});
+
+describe("the owner's sends kept beside the chats", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("are kept before the page can end, each on its own", () => {
+    const saved: Record<string, string> = {};
+    vi.stubGlobal("localStorage", Object.defineProperties(saved, {
+      getItem: { value: (key: string) => saved[key] ?? null },
+      setItem: { value: (key: string, value: string) => void (saved[key] = value) },
+      removeItem: { value: (key: string) => void delete saved[key] },
+    }));
+    writeLocal("other.held.x", "another server's");
+    heldSends.keep({ a: '{"text":"one"}', b: '{"text":"two"}' });
+    expect(heldSends.load()).toEqual({ a: '{"text":"one"}', b: '{"text":"two"}' });
+    heldSends.drop(["a"]);
+    expect(heldSends.load()).toEqual({ b: '{"text":"two"}' });
   });
 });
 

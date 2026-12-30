@@ -10,7 +10,11 @@ vi.mock("idb-keyval", () => {
   return {
     createStore: (db: string) => ({ name: db }),
     get: async (key: string, store: { name: string }) => of(store).get(key),
-    set: async (key: string, value: unknown, store: { name: string }) => void of(store).set(key, value),
+    set: async (key: string, value: unknown, store: { name: string }) => {
+      // Written after the call returns, as IndexedDB does.
+      await undefined;
+      of(store).set(key, value);
+    },
     del: async (key: string, store: { name: string }) => void of(store).delete(key),
     clear: async (store: { name: string }) => of(store).clear(),
     keys: async (store: { name: string }) => [...of(store).keys()],
@@ -93,6 +97,14 @@ describe("attachments in this browser", () => {
     expect(outbox().has("b9")).toBe(false);
     expect(downloads().has("b9")).toBe(true);
     expect(index().get("b9")).toMatchObject({ size: 10 });
+  });
+
+  it("say once an upload's bytes are kept", async () => {
+    const cache = new BlobCache(100);
+    cache.store("local-c3-0", bytes(5));
+    expect(outbox().has("local-c3-0")).toBe(false);
+    await cache.stored(["local-c3-0", "local-other-0"]);
+    expect(outbox().has("local-c3-0")).toBe(true);
   });
 
   it("forget an attachment wherever it is kept", async () => {

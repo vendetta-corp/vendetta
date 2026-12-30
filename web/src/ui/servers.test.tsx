@@ -1,7 +1,7 @@
 // A page at an address of its own, paired with several servers: which one it is on, choosing another,
 // and what is unsent waiting for its own. Both servers here are the file's mock, under two names.
 import { readFileSync } from "node:fs";
-import { createStore, get, keys, delMany } from "idb-keyval";
+import { createStore, keys, delMany } from "idb-keyval";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MOCK, all, mock, openApp, reloadApp, screen, sentFrames, waitFor, within } from "../test/app";
 
@@ -14,7 +14,8 @@ const OFF = { key: "off", server: "ws://127.0.0.1:9/v1", token: "mock-token" };
 
 const state = () => createStore("vendetta-state.one", "kv");
 /** The messages kept beside the first server's chats, by ID, as the kit saves them. */
-const kept = async () => Object.fromEntries(Object.entries((await get<Record<string, string>>("held", state())) ?? {}).map(([id, saved]) => [id, JSON.parse(saved) as { text: string }]));
+const HELD = "vendetta.one.held.";
+const kept = async () => Object.fromEntries(Object.keys(localStorage).filter((name) => name.startsWith(HELD)).map((name) => [name.slice(HELD.length), JSON.parse(JSON.parse(localStorage.getItem(name)!) as string) as { text: string }]));
 
 type User = Awaited<ReturnType<typeof openApp>>["user"];
 const mine = (text: string) => all(".message--owner").filter((el) => el.textContent?.includes(text));

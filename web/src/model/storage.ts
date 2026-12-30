@@ -1,11 +1,10 @@
 // What this browser keeps in IndexedDB, for the server the page is on: chat history, attachments,
 // and unsent things; and narrated audio, for all of them.
-import { type UseStore, clear, createStore, del, delMany, entries, get, keys, set, setMany, update } from "idb-keyval";
+import { type UseStore, clear, createStore, del, delMany, entries, get, keys, set, setMany } from "idb-keyval";
 import { type ChatState, STATE_VERSION, sameMeta, saveChat, saveMeta, tryRestoreState } from "../kit/chatState";
-import type { Message } from "../kit/models";
 import type { KeptVoice } from "../kit/voice";
 import { keeping, refuse, unneeded } from "./local";
-import { openStore } from "./servers";
+import { namesHere, openStore, readHere, writeHere } from "./servers";
 
 export { readLocal, writeLocal } from "./local";
 export { credentials, readHere, writeEntryHere, writeHere } from "./servers";
@@ -241,27 +240,25 @@ export const keptLog = {
   clear: () => del("log", state).catch(() => {}),
 };
 
-/** A send as this browser may still hold it from before the kit saved it: when, and as which device, it first went. */
-export interface HeldSend {
-  message: Message;
-  at?: number;
-  device?: string;
-  went?: boolean;
-}
+/** Before a send's client ID, among this server's small values. */
+const HELD = "held.";
 
 /**
  * The owner's sends kept here or failed, by client ID, as the kit saves them, each until it is seen to have arrived or the owner discards it.
  * They are kept beside the chats: another tab on this server saves its own copy of those, without them.
+ * Each is kept as soon as it is given, in localStorage: a write to IndexedDB is lost when the page ends first.
  */
 export const heldSends = {
-  load: async (): Promise<Record<string, string | HeldSend>> => (await get<Record<string, string | HeldSend>>("held", state).catch(() => undefined)) ?? {},
-  keep: (sends: Record<string, string>) => keeping("held", update<Record<string, string>>("held", (kept) => ({ ...kept, ...sends }), state)),
-  drop: (ids: string[]) =>
-    keeping(
-      "held",
-      update<Record<string, string>>("held", (kept) => Object.fromEntries(Object.entries(kept ?? {}).filter(([id]) => !ids.includes(id))), state),
-    ),
-  clear: () => del("held", state).catch(() => {}),
+  load: (): Record<string, string> => Object.fromEntries(namesHere(HELD).flatMap((name) => {
+    const saved = readHere<unknown>(name, undefined);
+    return typeof saved === "string" ? [[name.slice(HELD.length), saved]] : [];
+  })),
+  keep(sends: Record<string, string>) {
+    for (const [id, saved] of Object.entries(sends)) writeHere(HELD + id, saved);
+  },
+  drop(ids: string[]) {
+    for (const id of ids) writeHere(HELD + id, undefined);
+  },
 };
 
 /** An attachment of a chat's draft, as this device keeps it: its bytes and what they are. */
@@ -338,6 +335,8 @@ export function overLimit(index: [string, DownloadUse][], limit: number = DOWNLO
  */
 export class BlobCache {
   private urls = new Map<string, string>();
+  /** Writes to the outbox under way, by ID. */
+  private storing = new Map<string, Promise<void>>();
   private pruneTimer?: ReturnType<typeof setTimeout>;
 
   constructor(private limit: number = DOWNLOADS_LIMIT) {}
@@ -359,9 +358,17 @@ export class BlobCache {
   /** Keeps one attachment: in the outbox when `kept` (an upload not yet sent, by default), else as a download. */
   store(id: string, data: Blob, kept: boolean = id.startsWith("local-")): string {
     const url = this.hold(id, data);
-    if (kept) void keeping(id, set(id, data, outboxStore));
+    if (kept) {
+      const write = keeping(id, set(id, data, outboxStore)).finally(() => this.storing.get(id) === write && this.storing.delete(id));
+      this.storing.set(id, write);
+    }
     else void this.download(id, data);
     return url;
+  }
+
+  /** Waits until this browser kept these, or refused to: they then survive the page's end. */
+  async stored(ids: string[]) {
+    await Promise.all(ids.map((id) => this.storing.get(id)));
   }
 
   /** Has one attachment while the page is open, and stores nothing. */

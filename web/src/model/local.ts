@@ -43,6 +43,15 @@ export function writeEntry(name: string, key: string, value: unknown) {
   writeLocal(name, value === undefined ? others : { ...others, [key]: value });
 }
 
+/** The names kept that start with `start`. */
+export function localNames(start: string): string[] {
+  try {
+    return Object.keys(localStorage).filter((name) => name.startsWith(PREFIX + start)).map((name) => name.slice(PREFIX.length));
+  } catch {
+    return [];
+  }
+}
+
 /** Forgets every value whose name starts with `start`. */
 export function dropLocal(start: string) {
   try {
