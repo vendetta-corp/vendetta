@@ -1266,6 +1266,45 @@ fn a_failed_turn_has_the_wakeups_counted_again() {
 }
 
 #[test]
+fn the_next_keeper_hears_the_answer_of_a_command_under_way() {
+    let list = json!({"type": "system", "subtype": "commands_changed", "commands": [
+        {"name": "model", "builtin": true}]});
+    let begun = |text: &str| {
+        let (mut was, folder) = keeper();
+        was.heard(&list);
+        let worker = submit(&mut was, text);
+        runs(&mut was, "running");
+        lifecycle(&mut was, "queued");
+        lifecycle(&mut was, "started");
+        drop((worker, folder));
+        was
+    };
+    let switch = |keeper: &Keeper| {
+        let switch = snapshot(keeper).switch.as_ref().unwrap();
+        (switch.running, switch.took.clone())
+    };
+    let was = begun("/model opus");
+    let (mut keeper, _folder) = next(&was, Default::default(), "running", json!([]));
+    assert_eq!(switch(&keeper), (true, None));
+    // The worker, which heard nothing of it, gives it again.
+    let worker = submit(&mut keeper, "/model opus");
+    let said = "Set model to `Opus 5.6` for this session only";
+    keeper.heard(&json!({"type": "result", "num_turns": 0, "result": said}));
+    lifecycle(&mut keeper, "completed");
+    assert!(answered(worker).unwrap().contains(said));
+    assert_eq!(switch(&keeper), (false, Some("opus".into())));
+    let runs_on = snapshot(&keeper).effort.as_ref().unwrap().running(None);
+    assert_eq!(runs_on.model, "Opus 5.6");
+    // It ended while no keeper listened: nothing is under way.
+    let (keeper, _folder) = next(&was, Default::default(), "idle", json!([]));
+    assert_eq!(switch(&keeper), (false, None));
+    assert_eq!(keeper.noted()["turns"]["now"], Value::Null);
+    // Only a name is noted, no other words.
+    let noted = begun("/model some private words").noted().to_string();
+    assert!(!noted.contains("private"), "{noted}");
+}
+
+#[test]
 fn context_cost_model_and_effort_refresh_on_change_not_timer() {
     let folder = tempfile::tempdir().unwrap();
     let identity = Identity {

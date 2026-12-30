@@ -86,6 +86,18 @@ impl Slash {
         });
         Self { id, sets }
     }
+
+    /// For the next keeper: a name alone, never other words typed there.
+    fn noted(&self) -> Value {
+        let name = |to: &&(_, String)| to.1.len() <= 100 && !to.1.contains(char::is_whitespace);
+        json!(self.sets.as_ref().filter(name))
+    }
+
+    fn restored(id: String, noted: &Value) -> Self {
+        let to = noted[1].as_str().unwrap_or_default();
+        let what = noted[0].as_str().unwrap_or_default();
+        Self::new(id, &format!("/{what} {to}"))
+    }
 }
 
 /// A request on its way to Claude.
@@ -116,15 +128,18 @@ impl Turns {
     }
 
     /// For the next keeper ([`super`]): the messages not read yet, whether Claude has each and
-    /// whether it was asked for it back, and what is known of the turn.
+    /// whether it was asked for it back, the command it carries out, and what is known of the turn.
     pub(super) fn noted(&self) -> Value {
+        let slash = |id: &str| self.slashes.iter().find(|slash| slash.id == id);
         let messages: Value = (self.unread().into_iter())
             .map(|id| {
                 json!({"id": id, "sure": !self.unsure.contains(&id), "back": self.asked_back(&id),
-                    "slash": self.slashes.iter().any(|slash| slash.id == id)})
+                    "slash": slash(&id).is_some(), "sets": slash(&id).map(Slash::noted)})
             })
             .collect();
-        json!({"messages": messages, "joined": self.joined, "named": self.named})
+        let now = self.now.as_deref().and_then(slash);
+        let now = now.map(|slash| json!({"id": slash.id, "sets": slash.noted()}));
+        json!({"messages": messages, "now": now, "joined": self.joined, "named": self.named})
     }
 
     fn asked_back(&self, id: &str) -> bool {
@@ -147,6 +162,11 @@ impl Turns {
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
         self.joined = noted["joined"] == true;
         self.named = noted["named"] == true;
+        if let Some(id) = noted["now"]["id"].as_str() {
+            self.note(id.to_owned(), Delivery::Read);
+            let slash = Slash::restored(id.to_owned(), &noted["now"]["sets"]);
+            self.carries_out(desk, slash);
+        }
         for message in noted["messages"].as_array().into_iter().flatten() {
             let Some(id) = message["id"].as_str().map(str::to_owned) else {
                 continue;
@@ -156,7 +176,8 @@ impl Turns {
             }
             self.note(id.clone(), Delivery::Waiting);
             if message["slash"] == true {
-                self.slashes.push(Slash::new(id.clone(), ""));
+                let slash = Slash::restored(id.clone(), &message["sets"]);
+                self.slashes.push(slash);
             }
             if self.in_transcript(&id) {
                 self.read(desk, id);
@@ -176,6 +197,13 @@ impl Turns {
                 if !self.unsure.contains(&id) && !self.asked_back(&id) {
                     self.read(desk, id);
                 }
+            }
+            // Nor does it carry out a command.
+            let unread = self.unread();
+            self.slashes.retain(|slash| unread.contains(&slash.id));
+            self.now = None;
+            if let Some(switch) = &mut desk.snapshot().switch {
+                switch.running = false;
             }
         }
     }
@@ -272,7 +300,7 @@ impl Turns {
                 self.began(desk, id);
             }
             "result" => {
-                self.in_turn = false;
+                (self.in_turn, self.joined) = (false, false);
                 if self.now.is_some() && line["num_turns"] == 0 {
                     return self.answered(desk, line["result"].as_str().unwrap_or_default());
                 }
@@ -292,7 +320,7 @@ impl Turns {
                 }
                 desk.running = running;
                 if !running {
-                    self.in_turn = false;
+                    (self.in_turn, self.joined) = (false, false);
                     compacting(desk, false);
                 }
             }
@@ -483,21 +511,26 @@ impl Turns {
         }
         self.read(desk, id.clone());
         self.joined |= self.in_turn;
-        if let Some(slash) = self.slashes.iter().find(|slash| slash.id == id) {
+        if let Some(at) = self.slashes.iter().position(|slash| slash.id == id) {
             within(desk, &id, ENDS);
-            if matches!(slash.sets, Some(("model", _))) {
-                let id = id.clone();
-                let took = desk.snapshot().switch.take().and_then(|was| was.took);
-                desk.snapshot().switch = Some(ModelSwitch {
-                    id,
-                    running: true,
-                    took,
-                });
-            }
-            self.now = Some(id);
+            let slash = self.slashes.remove(at);
+            self.carries_out(desk, slash);
         } else {
             finish(desk, &id, Delivery::Read);
         }
+    }
+
+    fn carries_out(&mut self, desk: &mut Desk, slash: Slash) {
+        if matches!(slash.sets, Some(("model", _))) {
+            let took = desk.snapshot().switch.take().and_then(|was| was.took);
+            desk.snapshot().switch = Some(ModelSwitch {
+                id: slash.id.clone(),
+                running: true,
+                took,
+            });
+        }
+        self.now = Some(slash.id.clone());
+        self.slashes.push(slash);
     }
 
     /// Settles a message whose time is up by what is known of it: whether anything is.
@@ -569,6 +602,10 @@ impl Turns {
         // One that comes again is told how it stands, never run.
         let known = self.fate(&id).map(|fate| *fate);
         if let Some(fate) = known.filter(|_| !self.unsure.contains(&id)) {
+            // Its answer is still to come.
+            if self.now.as_ref() == Some(&id) {
+                return within(desk, &id, ENDS);
+            }
             return desk.host.finish(Settlement::Accepted, Some(fate), None);
         }
         // Claude may have taken it where no keeper heard that.
