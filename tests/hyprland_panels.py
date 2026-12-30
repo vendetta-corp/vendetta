@@ -147,9 +147,10 @@ def layers(namespace):
 
 def fullscreen(monitor):
     """Whether a window is fullscreen on what `monitor` shows now, its open special
-    workspace included. A maximized window (mode 1) leaves the HUD's layer drawn."""
-    shown = {monitor[key]['id'] for key in ('activeWorkspace', 'specialWorkspace') if monitor[key]['name']}
-    return any(client['workspace']['id'] in shown and client['fullscreen'] >= 2
+    workspace included, by name: newer Hyprlands give only numbered workspaces an id.
+    A maximized window (mode 1) leaves the HUD's layer drawn."""
+    shown = {monitor[key]['name'] for key in ('activeWorkspace', 'specialWorkspace')} - {''}
+    return any(client['workspace']['name'] in shown and client['fullscreen'] >= 2
                for client in hyprctl('clients'))
 
 
