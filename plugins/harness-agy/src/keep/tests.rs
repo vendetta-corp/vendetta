@@ -5,6 +5,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use tempfile::TempDir;
 use vendetta_harness::native::Delivery;
+use vendetta_harness::status::BackgroundKind;
 use vendetta_keeper::wire::Identity;
 
 const ID: &str = "8450c25d-669c-4a04-9749-d85544c1b90a";
@@ -257,7 +258,7 @@ fn a_command_in_the_background_leaves_the_agent_at_rest_with_its_prompt_open() {
         "args": args, "status": "in_progress", "kind": "execute"}),
     );
     talk.row(json!({"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "RUNNING",
-        "content": format!("Tool is running as a background task with task id: {ID}/task-3 for it")}));
+        "content": format!("Created At: 2026-12-28T09:00:00Z\nTool is running as a background task with task id: {ID}/task-3\nTask Description: serve it")}));
     talk.chunk(4, "\n\nIt runs");
     assert_eq!(talk.state(), State::Running);
     talk.reply(4, "It runs");
@@ -921,4 +922,99 @@ fn a_command_whose_process_is_gone_runs_no_longer_though_agy_says_nothing() {
     talk.keeper.tick(later(60)).unwrap();
     assert!(!talk.keeper.work.goes_on());
     assert!(talk.keeper.desk.snapshot().background.is_empty());
+}
+
+const CHILD: &str = "5550c25d-669c-4a04-9749-d85544c1b90a";
+
+impl Talk {
+    /// A turn that calls `name` at `step`, is answered `told`, and replies.
+    fn left(&mut self, step: u64, name: &str, args: Value, told: &str) {
+        self.row(json!({"step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "created_at": "2026-12-28T09:00:00Z", "tool_calls": [{"name": name, "args": args}]}));
+        self.row(
+            json!({"step_index": step + 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-28T09:00:01Z",
+            "content": format!("Created At: 2026-12-28T09:00:01Z\n{told}")}),
+        );
+        self.reply(step + 2, "Waiting");
+        self.keeper.follow();
+        self.keeper.settle();
+    }
+
+    fn message(&mut self, step: u64, sender: &str, words: &str) {
+        self.row(json!({"step_index": step, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE",
+            "content": format!("<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-28T09:01:00Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={words}\n</SYSTEM_MESSAGE>")}));
+        self.keeper.follow();
+        self.keeper.settle();
+    }
+
+    fn beside(&mut self) -> Vec<(String, BackgroundKind)> {
+        let snapshot = self.keeper.desk.snapshot();
+        let beside = snapshot.background.iter();
+        beside.map(|one| (one.id.clone(), one.kind)).collect()
+    }
+}
+
+#[test]
+fn a_timer_and_a_sub_agent_run_beside_the_agent_until_agy_says_so_over_a_take_over() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "wait");
+    talk.said(1, "wait");
+    let args = json!({"DurationSeconds": 900, "Prompt": "secret", "TimerCondition": "any"});
+    let timer = format!("{ID}/task-3");
+    let told = format!("Tool is running as a background task with task id: {timer}\n");
+    talk.left(2, "schedule", args, &told);
+    let args = json!({"Prompt": "secret", "Role": "secret", "TypeName": "self"});
+    let told = format!(
+        "Completed At: 2026-12-28T09:00:01Z\nCreated the following subagent:\n{{\n  \"conversationId\": \"{CHILD}\"\n}}"
+    );
+    talk.left(5, "invoke_subagent", args, &told);
+    let both = [
+        (timer, BackgroundKind::Task),
+        (CHILD.to_owned(), BackgroundKind::Subagent),
+    ];
+    assert_eq!(talk.beside(), both);
+    assert!(talk.keeper.work.goes_on());
+    let mut talk = talk.taken_over();
+    talk.keeper.settle();
+    assert_eq!(talk.beside(), both);
+    // The sub-agent's report ends it, and the timer that waited for any message.
+    talk.message(8, CHILD, "secret");
+    assert!(talk.beside().is_empty());
+    assert!(!talk.keeper.work.finished(), "it wakes the agent");
+    // More work for it, which the keeper that took over knows of too.
+    talk.row(json!({"step_index": 9, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+        "created_at": "2026-12-28T09:02:00Z",
+        "tool_calls": [{"name": "send_message", "args": {"Recipient": CHILD, "Message": "secret"}}]}));
+    talk.keeper.follow();
+    talk.keeper.settle();
+    assert_eq!(talk.beside(), both[1..]);
+}
+
+#[test]
+fn a_sub_agent_that_rests_without_a_report_runs_no_longer() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "wait");
+    talk.said(1, "wait");
+    let told = format!(
+        "Completed At: 2026-12-28T09:00:01Z\nCreated the following subagent:\n{{\n  \"conversationId\": \"{CHILD}\"\n}}"
+    );
+    talk.left(2, "invoke_subagent", json!({"Role": "Look"}), &told);
+    let own = crate::transcript(talk.root.path(), CHILD);
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    let reply = json!({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+        "created_at": "2026-12-28T09:00:20Z", "content": "Done"});
+    let mut call = reply.clone();
+    call["tool_calls"] = json!([{"name": "view_file", "args": {}}]);
+    std::fs::write(&own, format!("{call}\n")).unwrap();
+    let now = Instant::now();
+    let later = |seconds| now + Duration::from_secs(seconds);
+    talk.keeper.tick(later(2)).unwrap();
+    talk.keeper.tick(later(60)).unwrap();
+    assert_eq!(talk.beside().len(), 1);
+    std::fs::write(&own, format!("{call}\n{reply}\n")).unwrap();
+    talk.keeper.tick(later(62)).unwrap();
+    assert_eq!(talk.beside().len(), 1, "its report may be on its way");
+    talk.keeper.tick(later(120)).unwrap();
+    assert!(talk.beside().is_empty());
 }

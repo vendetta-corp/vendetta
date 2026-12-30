@@ -9,7 +9,9 @@ owner's.
 - Questions, a permission and a plan are the owner's: answered, declined, dismissed, changed.
 - A message to a working one waits for its step to end, and can be taken back until then. Stopped,
   its turn ends.
-- A command in the background keeps no turn open, and one that was killed counts no longer.
+- A command in the background keeps no turn open, and one that was killed counts no longer. Each job
+  is listed in its own words and opens with what it printed; a sub-agent shows what it does. What
+  ended leaves the list, over a change of keeper, of kind, and a resume.
 - Its keeper killed in a turn, or with a permission or a form open, another goes on, and agy is not
   told to begin again.
 - Model and effort change as it runs, and a command of agy's holds up no message; what needs a
@@ -170,6 +172,27 @@ def main():
                 records = (owned_worker.native_records(env) / 'keep').glob('*.json')
                 return [task for path in records for task in json.loads(path.read_text()).get('parts', {}).get('work', {}).get('tasks', [])]
 
+            def jobs(job=None):
+                """What is listed of its background jobs, as many as it counts, and the open one."""
+                there = agent() or {}
+                told = rpc.call('read_agent_jobs', {'conversation_key': key, **({'job': job} if job else {})})
+                assert not told.get('untold'), told
+                listed = [(one['kind'], one.get('title')) for one in told.get('jobs', [])]
+                quiet = sum(kind != 'subagent' for kind, _ in listed)
+                counts = there.get('background', {}).get('jobs', 0), there.get('running_jobs', 0)
+                return told if counts == (len(listed), quiet) else None
+
+            def shows(*wanted):
+                """Waits for these jobs, and gives their ids."""
+                def there():
+                    told = jobs()
+                    listed = told and [(one['kind'], one.get('title')) for one in told.get('jobs', [])]
+                    return (listed == list(wanted)) and [[one['id'] for one in told.get('jobs', [])]]
+                return wait(there, lambda: f'{jobs()}\n{now()}')[0]
+
+            def subagents():
+                return rpc.call('read_agent_progress', {'id': agent()['id'], 'from_turn_start': True})['subagents']
+
             def keeps(state='idle'):
                 """Notes the running agy and its keeper, to look at and to end."""
                 there = wait(lambda: agent(state), now)
@@ -295,10 +318,18 @@ def main():
             send('WORD BACKGROUND')
             wait(lambda: (agent() or {}).get('background', {}).get('jobs') == 1, now)
             wait(lambda: any('SYNTHETIC REPLY BACKGROUND' in row for row in said()), now)
+            [job] = shows(('command', 'Owned BACKGROUND'))
+            opened = wait(lambda: (jobs(job) or {}).get('open', {}).get('output') and jobs(job), now)
+            assert opened['open']['output'] == 'PRINTED BACKGROUND' and 'go/BACKGROUND' in opened['open']['command'], opened
+            assert opened['jobs'][0]['started_ms'] > 0 and not opened['open'].get('ended'), opened
+            for other in (f'{session}/task-1', f'{session}/../../x', f'{session}/task-1/../task-2', '/etc/hosts'):
+                assert 'output' not in jobs(other).get('open', {}), jobs(other)
             during = send('WORD DURING', agent()['state'])
             assert during.get('delivery') != 'waiting', during
             wait(lambda: any('SYNTHETIC REPLY DURING' in row for row in said()), now)
             (go / 'BACKGROUND').touch()
+            shows()
+            assert jobs(job)['open']['ended'] is True, jobs(job)
             send('WORD LOST')
             wait(lambda: (agent() or {}).get('background', {}).get('jobs') == 1, now)
             wait(lambda: any('SYNTHETIC REPLY LOST' in row for row in said()), now)
@@ -308,7 +339,25 @@ def main():
             wait(lambda: any(lost in task and task[2] for task in tasks()), lambda: f'{tasks()}\n{now()}')
             os.kill(lost, signal.SIGKILL)
             wait(lambda: agent('idle') and not agent().get('background'), now)
+            shows()
             print('PASS with a command in the background, it takes a message at once; a killed one is over', flush=True)
+
+            send('WORD BESIDE')
+            both = ('task', 'Timer, 15 min: Owned BESIDE'), ('subagent', None)
+            [timer, helper] = shows(*both)
+            [one] = wait(subagents, now)
+            assert (one['id'], one['description'], one['kind']) == (helper, 'Owned BESIDE helper', 'self'), one
+            assert 'owned-look' in one['tools'][0]['detail'] and one['started_ms'] > 0, one
+            opened = jobs(timer)['open']
+            assert opened['output'] == '' and 'command' not in opened, opened
+            replaced()
+            assert shows(*both) == [timer, helper]
+            assert not jobs(timer)['open'].get('ended'), jobs(timer)
+            (go / 'BESIDE').touch()
+            shows()
+            wait(lambda: any('SYNTHETIC REPLY BESIDE woke' in row for row in said()), now)
+            wait(lambda: agent('idle') and not subagents(), now)
+            print('PASS a timer and a sub-agent are listed over a change of keeper, until they are over', flush=True)
 
             for one in ('STEPS', 'HOLD'):
                 (go / one).unlink()
@@ -388,6 +437,7 @@ def main():
             assert any('in the middle of its turn' in note for note in notes()), notes()
             print('PASS a failing agy and a dead one say so, and the next message goes on', flush=True)
 
+            (go / 'TERMINAL').touch()
             for headless in (False, True):
                 before = agent()['pid']
                 switch = cli('restart', key, '--headless' if headless else '--regular')
@@ -396,6 +446,13 @@ def main():
                 there = keeps()
                 assert there.get('headless', False) is headless and bool(there.get('pane')) is not headless, there
                 assert there['conversation_key'] == key, there
+                if not headless:
+                    [job] = shows(('command', 'Owned TERMINAL'))
+                    opened = jobs(job)['open']
+                    assert (opened['command'], opened['output']) == ('owned-terminal-command', 'PRINTED TERMINAL'), opened
+                    (go / 'TERMINAL-ends').touch()
+                shows()
+                assert not subagents(), subagents()
             send('WORD RETURNED')
             answered('RETURNED')
             print('PASS it changes to a terminal and back, in one conversation', flush=True)
@@ -413,7 +470,8 @@ def main():
             assert there['headless'] is True and there['conversation_key'] == key, (resumed, there)
             send('WORD RESUMED')
             answered('RESUMED')
-            assert any('SYNTHETIC REPLY FIRST' in row for row in said()), said()
+            shows()
+            assert any('SYNTHETIC REPLY AGAIN' in row for row in said()), said()
             assert heard('session/new') == began, (began, heard('session/new'))
             print('PASS stopped, it is resumed, and no second one opens its conversation', flush=True)
     finally:

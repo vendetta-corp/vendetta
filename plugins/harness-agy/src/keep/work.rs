@@ -2,14 +2,15 @@
 //! long as a command of its runs in the background, though its reply is done.
 
 use super::Desk;
-use crate::hook::{task_started, tasks_ended};
+use crate::jobs::{Jobs, rests};
 use crate::tail::{Call, Row, calls};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::path::Path;
 use std::time::{Duration, Instant};
 use vendetta_harness::Plugin;
 use vendetta_harness::serving::{Judge, children, commands_listeners};
-use vendetta_harness::status::{Background, BackgroundKind, MAX_BACKGROUND};
+use vendetta_harness::status::{Background, BackgroundKind};
 use vendetta_protocol_rt::process::{command_line, process_start};
 
 /// The most calls remembered, for the name each has in the history.
@@ -19,7 +20,7 @@ const LOOK: Duration = Duration::from_secs(1);
 /// How many times the process of one is looked for.
 const LOOKS: u8 = 10;
 
-/// How long agy has to say that a command ended, once nothing of it runs.
+/// How long agy has to say that a job ended, once nothing of it runs.
 fn gone() -> Duration {
     vendetta_protocol::timer("AGY_GONE", Duration::from_secs(5))
 }
@@ -42,6 +43,9 @@ struct Task {
     start: Option<String>,
     /// Since when nothing of it runs.
     gone: Option<Instant>,
+    /// A sub-agent's transcript as last looked at: its length, since when it has its work, and
+    /// whether it is done with that.
+    seen: (u64, String, bool),
     judge: Judge,
 }
 
@@ -58,20 +62,35 @@ impl Task {
             pid: None,
             start: None,
             gone: None,
+            seen: Default::default(),
         }
     }
 
-    /// Whether its process, and all it started in its group, are gone for so long that agy will not
-    /// tell of it.
-    fn ended(&mut self, now: Instant) -> bool {
-        let (Some(pid), Some(start)) = (self.pid, &self.start) else {
-            return false;
+    /// Whether nothing of it runs for so long that agy will not tell of it: its process, and all
+    /// that started in its group, or a sub-agent's work.
+    fn ended(&mut self, jobs: &Jobs, data: Option<&Path>, now: Instant) -> bool {
+        let runs = match (self.pid, &self.start) {
+            (Some(pid), Some(start)) => process_start(pid) == *start || group_runs(pid),
+            _ => !self.rests(jobs, data),
         };
-        if process_start(pid) == *start || group_runs(pid) {
+        if runs {
             self.gone = None;
             return false;
         }
         now >= *self.gone.get_or_insert(now) + gone()
+    }
+
+    fn rests(&mut self, jobs: &Jobs, data: Option<&Path>) -> bool {
+        let id = &self.background.id;
+        let (Some(data), Some(since)) = (data, jobs.since(id)) else {
+            return false;
+        };
+        let length = crate::transcript(data, id).metadata();
+        let length = length.map_or(0, |found| found.len());
+        if self.seen.0 != length || self.seen.1 != since {
+            self.seen = (length, since.to_owned(), rests(data, id, since));
+        }
+        self.seen.2
     }
 
     fn lacks_process(&self) -> bool {
@@ -94,9 +113,10 @@ pub(super) struct Work {
     /// The last step known, and whether it is a reply the agent can stop at.
     step: u64,
     finished: bool,
+    jobs: Jobs,
     tasks: Vec<Task>,
     known: VecDeque<Known>,
-    /// The calls of the rows no line of agy's was matched with yet, or that began a task.
+    /// The calls of the rows no line of agy's was matched with yet.
     rows: VecDeque<Call>,
     /// Where the last row that makes calls begins.
     pub(super) calls_at: u64,
@@ -151,7 +171,7 @@ impl Work {
     }
 
     /// A row of the transcript.
-    pub(super) fn row(&mut self, desk: &mut Desk, row: &Row) {
+    pub(super) fn row(&mut self, desk: &Desk, row: &Row) {
         let value = &row.value;
         let step = value["step_index"].as_u64().unwrap_or_default();
         if value["type"] == "PLANNER_RESPONSE" && step >= self.step {
@@ -168,50 +188,24 @@ impl Work {
                 self.rows.pop_front();
             }
         }
-        if let Some(id) = task_started(value) {
-            self.began(desk, id, step);
-        }
-        let mut ended = tasks_ended(value).peekable();
-        if value["type"] == "SYSTEM_MESSAGE" && ended.peek().is_some() {
-            // It wakes the agent.
+        if self.jobs.read(value) {
             self.finished = false;
-            for id in ended {
-                self.tasks.retain(|task| task.background.id != id);
-            }
         }
+        self.sync(desk);
         self.pair();
     }
 
-    fn began(&mut self, desk: &Desk, id: &str, step: u64) {
-        let known = self.known.iter().rev();
-        let mut inputs = known.map(|known| (&known.name, &known.input, known.row.as_deref()));
-        // Its call is in the row before, by the step that answers it.
-        let ends = |row: Option<&str>| {
-            let number = row.and_then(|row| row.rsplit('-').nth(1)?.parse::<u64>().ok());
-            let index = row.and_then(|row| row.rsplit('-').next()?.parse::<u64>().ok());
-            number.zip(index).is_some_and(|(n, i)| n + 1 + i == step)
-        };
-        let row = self.rows.iter().find(|call| call.step == step);
-        let (name, input) = match (row, inputs.find(|(_, _, row)| ends(*row))) {
-            (Some(call), _) => (&*call.name, &call.input),
-            (None, Some((name, input, _))) => (name.as_str(), input),
-            _ => ("run_command", &Value::Null),
-        };
-        let kind = match name {
-            "run_command" => BackgroundKind::Shell,
-            _ => BackgroundKind::Task,
-        };
-        let background = Background {
-            id: id.to_owned(),
-            kind,
-            serving: false,
-            commands: Vec::new(),
-        };
-        let command = input["CommandLine"].as_str().unwrap_or_default();
-        let task = Task::new(background, command);
-        let had = self.tasks.iter().any(|task| task.background.id == id);
-        if !had && self.tasks.len() < MAX_BACKGROUND && task.background.valid() {
-            self.tasks.push(task);
+    /// Goes by what the transcript says runs.
+    fn sync(&mut self, desk: &Desk) {
+        self.tasks
+            .retain(|task| self.jobs.runs(&task.background.id));
+        let had = self.tasks.len();
+        for job in self.jobs.running() {
+            if self.tasks.iter().all(|task| task.background.id != job.id) {
+                self.tasks.push(Task::new(job.background(), &job.command));
+            }
+        }
+        if self.tasks.len() > had {
             self.find(desk.host.identity.pid);
             self.look = Some(Instant::now() + LOOK);
         }
@@ -245,13 +239,19 @@ impl Work {
 
     /// Judges which commands in the background only serve, and which are gone. Whether something
     /// changed.
-    pub(super) fn tick(&mut self, desk: &Desk, now: Instant) -> bool {
+    pub(super) fn tick(&mut self, desk: &Desk, data: Option<&Path>, now: Instant) -> bool {
         if self.look.is_none_or(|at| now < at) {
             return false;
         }
         self.find(desk.host.identity.pid);
         let had = self.tasks.len();
-        self.tasks.retain_mut(|task| !task.ended(now));
+        self.tasks.retain_mut(|task| {
+            let ended = task.ended(&self.jobs, data, now);
+            if ended {
+                self.jobs.ended(&task.background.id);
+            }
+            !ended
+        });
         let mut changed = self.tasks.len() != had;
         for task in &mut self.tasks {
             if let Some(pid) = task.pid {
@@ -293,7 +293,7 @@ impl Work {
         let tasks = tasks.map(|task| (&task.background, task.pid, &task.start));
         let known = self.known.iter().map(|known| (&known.call, &known.row));
         json!({"step": self.step, "finished": self.finished, "calls_at": self.calls_at,
-            "tasks": tasks.collect::<Vec<_>>(), "calls": known.collect::<Vec<_>>()})
+            "tasks": tasks.collect::<Vec<_>>(), "jobs": self.jobs.noted(), "calls": known.collect::<Vec<_>>()})
     }
 
     pub(super) fn restore(&mut self, noted: &Value) {
@@ -302,6 +302,8 @@ impl Work {
         self.calls_at = noted["calls_at"].as_u64().unwrap_or_default();
         let tasks: Vec<(Background, Option<u32>, Option<String>)> =
             serde_json::from_value(noted["tasks"].clone()).unwrap_or_default();
+        let running: Vec<Background> = tasks.iter().map(|(task, ..)| task.clone()).collect();
+        self.jobs = Jobs::restored(&noted["jobs"], &running);
         self.tasks = (tasks.into_iter())
             .map(|(background, pid, start)| Task {
                 pid,

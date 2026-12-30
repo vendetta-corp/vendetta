@@ -652,7 +652,7 @@ impl Speaker for Keeper {
             return Ok(false);
         }
         let mut changed = self.follow();
-        changed |= self.work.tick(&self.desk, now);
+        changed |= self.work.tick(&self.desk, self.tail.data().as_deref(), now);
         self.live.tick(&mut self.desk, now);
         if let Some(end) = self.turns.tick(&mut self.desk, now, self.work.finished()) {
             self.ended(end);

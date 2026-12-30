@@ -83,6 +83,11 @@ impl Tail {
         Some(self.path.as_ref()?.ancestors().nth(3)?.to_owned())
     }
 
+    /// agy's own folder.
+    pub(crate) fn data(&self) -> Option<PathBuf> {
+        crate::jobs::data_of(self.path.as_ref()?)
+    }
+
     /// The rows written since the last call; half a one waits for its end.
     pub(crate) fn read(&mut self) -> Vec<Row> {
         self.rows().unwrap_or_default()

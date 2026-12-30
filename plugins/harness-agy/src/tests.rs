@@ -684,6 +684,7 @@ fn agy_calls_get_made_up_ids_and_record_no_results() {
     assert!(!Agy.records_results());
 }
 
+mod jobs;
 mod log;
 
 mod tools {
@@ -878,14 +879,15 @@ fn history_entries(
 fn a_prompt_after_what_agy_goes_on_with_joins_it_and_one_after_a_hooks_note_does_not() {
     const CONV: &str = "4a1d8b7e-2c3f-4a9b-8e12-5f6a7b8c9d79";
     let started = || {
-        let text =
-            format!("Tool is running as a background task with task id: {CONV}/task-1\nLog:");
+        let text = format!(
+            "Created At: 2026-12-14T13:52:14+02:00\nTool is running as a background task with task id: {CONV}/task-1\nLog:"
+        );
         ("MODEL", "GENERIC", "RUNNING", text)
     };
     let told = |content: &str| ("SYSTEM", "SYSTEM_MESSAGE", "DONE", content.to_owned());
     let ended = |step: u32| {
         told(&format!(
-            "[Message] sender={CONV}/task-{step} content=Task id \"{CONV}/task-{step}\" finished"
+            "[Message] timestamp=2026-12-14T11:52:55Z sender={CONV}/task-{step} content=Task id \"{CONV}/task-{step}\" finished"
         ))
     };
     let note = "The following system message was injected by a PreInvocation hook:\nPRIVATE";
@@ -893,7 +895,10 @@ fn a_prompt_after_what_agy_goes_on_with_joins_it_and_one_after_a_hooks_note_does
         (ended(1), true),
         (ended(900), true),
         (told("Stop hook blocked termination: go on"), true),
-        (told("[Message] sender=another content=PRIVATE_MAIL"), true),
+        (
+            told("[Message] timestamp=2026-12-14T11:52:55Z sender=another content=PRIVATE_MAIL"),
+            true,
+        ),
         (told(note), false),
     ] {
         let turn = [
@@ -944,14 +949,15 @@ fn history_gives_as_many_entries_as_asked_for_past_stopped_steps() {
 fn a_system_message_opens_a_turn_unless_it_ends_a_task_of_the_same_one() {
     const CONV: &str = "4a1d8b7e-2c3f-4a9b-8e12-5f6a7b8c9d78";
     let started = |step: u32| {
-        let text =
-            format!("Tool is running as a background task with task id: {CONV}/task-{step}\nLog:");
+        let text = format!(
+            "Created At: 2026-12-14T13:52:14+02:00\nTool is running as a background task with task id: {CONV}/task-{step}\nLog:"
+        );
         ("MODEL", "GENERIC", "RUNNING", text)
     };
     let told = |content: &str| ("SYSTEM", "SYSTEM_MESSAGE", "DONE", content.to_owned());
     let ended = |step: u32| {
         told(&format!(
-            "[Message] sender={CONV}/task-{step} content=Task id \"{CONV}/task-{step}\" finished"
+            "[Message] timestamp=2026-12-14T11:52:55Z sender={CONV}/task-{step} content=Task id \"{CONV}/task-{step}\" finished"
         ))
     };
     let failed = || ("SYSTEM", "ERROR_MESSAGE", "DONE", String::new());
@@ -965,7 +971,7 @@ fn a_system_message_opens_a_turn_unless_it_ends_a_task_of_the_same_one() {
         // One of an earlier turn, and another agent's message.
         ended(900),
         replies("PRIVATE_TASK"),
-        told("[Message] sender=another content=PRIVATE_MAIL"),
+        told("[Message] timestamp=2026-12-14T11:52:55Z sender=another content=PRIVATE_MAIL"),
         replies("PRIVATE_REPLY"),
         // Another's task, before any work on the prompt.
         asks("And this"),
@@ -982,7 +988,7 @@ fn a_system_message_opens_a_turn_unless_it_ends_a_task_of_the_same_one() {
         // Another agent's message, after a stop that may have been the owner's.
         asks("And that"),
         canceled(),
-        told("[Message] sender=another content=PRIVATE_MAIL"),
+        told("[Message] timestamp=2026-12-14T11:52:55Z sender=another content=PRIVATE_MAIL"),
         replies("PRIVATE_REPLY"),
         // A request tried again, and one given up.
         asks("Go on"),
@@ -990,7 +996,7 @@ fn a_system_message_opens_a_turn_unless_it_ends_a_task_of_the_same_one() {
         replies("Went on"),
         asks("Once more"),
         failed(),
-        told("[Message] sender=another content=PRIVATE_MAIL"),
+        told("[Message] timestamp=2026-12-14T11:52:55Z sender=another content=PRIVATE_MAIL"),
         replies("PRIVATE_REPLY"),
     ];
     assert_eq!(

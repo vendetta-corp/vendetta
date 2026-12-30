@@ -31,8 +31,13 @@
 - A root conversation's start gets the `vendetta` skill line and workflows as a system
   message; a turn's first model call gets them again only when their digest changed (kept in
   `scratch/.vendetta-workflows`).
-- A Stop with `fullyIdle` false ends the turn, its running tasks (`running_tasks`) as
-  background work; agy wakes it as each ends.
+- A Stop with `fullyIdle` false ends the turn, what still runs as background work; agy wakes it as
+  each ends.
+- What runs is told by `src/jobs.rs` alone (commands, timers, sub-agents): the hook's count, the
+  keeper's and the lists go by it. A message's sender ended, but for "still running"; a timer with a
+  `TimerCondition` is dropped in silence at such a message; a restart of agy stops all, said at the
+  next prompt; a sub-agent whose own transcript ends in its reply is over, reported or not.
+- A job's output is read only from its own conversation's `.system_generated/tasks`.
 - Dead `vendetta://` links go back once (`executionNum` 0; `continuationActive` stays false
   across agy's blocks); the reader skips the final for the `SYSTEM_MESSAGE` agy writes.
 - A written `vendetta.toml` is checked (`check_project_file`, 3 s); its error replaces the

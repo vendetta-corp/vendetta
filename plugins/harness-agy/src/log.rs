@@ -1,7 +1,7 @@
 //! What the message log keeps of agy's records beside its prompts and replies: which call a step
 //! answers, questions and their answers, what was refused, and the files of a conversation.
 
-use crate::{hook, index};
+use crate::{index, jobs};
 use serde_json::{Map, Value, json};
 use std::{
     fs,
@@ -182,7 +182,7 @@ pub(crate) fn noted(value: &Value, input: &HiddenInput) -> Option<Noted> {
 pub(crate) fn quiet(value: &Value) -> bool {
     match value["type"].as_str().unwrap_or_default() {
         "PLANNER_RESPONSE" | "CHECKPOINT" | "ERROR_MESSAGE" => true,
-        "SYSTEM_MESSAGE" => is_hooks(value) || hook::tasks_ended(value).next().is_some(),
+        "SYSTEM_MESSAGE" => is_hooks(value) || jobs::told_over(value).is_some(),
         "GENERIC" => answered(value).is_some() && value[CALLED]["name"] != ASK && !denied(value),
         _ => false,
     }

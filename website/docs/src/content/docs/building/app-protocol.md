@@ -194,7 +194,7 @@ Events (`type`):
   agent thinks. A `topic` event follows each change. It is live state, never history, for
   each device to show or hide. `subagents`, whatever `state` is but `exited`, lists the
   sub-agents the agent runs now, background ones that outlive its turn too (Claude's
-  working subagents, omp's task sub-agents and async task jobs, Codex's spawned agents),
+  working subagents, omp's task sub-agents and async task jobs, Codex's spawned agents, agy's sub-agents),
   oldest started first, at most 16, each `{id, description, status, kind?, name?, model?,
   started_ms?, activity?, tools?}`: its task, `running`, `waiting`, or `pending`, its agent
   type, model, start (for its running time), what it says it is doing when that differs

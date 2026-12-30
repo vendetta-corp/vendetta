@@ -2319,9 +2319,9 @@ note = "Codex and agy in an owned sandbox, the in-container part only: the image
 [[test]]
 run = "python3 tests/agy_headless.py"
 tier = "nightly"
-paths = ["plugins/harness-agy/src/**", "crates/keeper/**", "crates/agents/src/terminals/headless.rs", "crates/agents/src/agents/native.rs", "crates/harness/src/native.rs", "src/control/methods/restart.rs", "tests/agy_headless.py", "tests/fixtures/agy.py", "tests/fixtures/claude_live.py"]
+paths = ["plugins/harness-agy/src/**", "crates/keeper/**", "crates/agents/src/terminals/headless.rs", "crates/agents/src/agents/native.rs", "crates/harness/src/native.rs", "src/control/methods/restart.rs", "crates/harness/src/served/jobs.rs", "tests/agy_headless.py", "tests/fixtures/agy.py", "tests/fixtures/claude_live.py"]
 before = ["itest"]
-note = "Antigravity without a terminal, by a stand-in that speaks agy 1.6.3's lines: its id and note, a streamed reply, a picture, questions, a permission, a plan, a message joining a turn and one taken back, stops, a background command, its keeper killed in a turn and with a permission or a form open, model and effort, faults, a dead agy, a change to a terminal and back, a resume."
+note = "Antigravity without a terminal, by a stand-in that speaks agy 1.6.3's lines: its id and note, a streamed reply, a picture, questions, a permission, a plan, a message joining a turn and one taken back, stops, a background command, a timer and a sub-agent with what each does and prints, over a keeper's death and a change of kind, its keeper killed in a turn and with a permission or a form open, model and effort, faults, a dead agy, a change to a terminal and back, a resume."
 
 [[test]]
 run = "python3 tests/agy_live.py"
