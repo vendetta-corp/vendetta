@@ -347,6 +347,12 @@ def look():
     elif extra:
         print(f"first move these plugin tables out of {short(CONFIG)} into config.toml, which the version before refuses: {', '.join(extra)}")
     free = free and extra == []
+    agents = agents_setting()
+    if agents is None:
+        print(f"NOT KNOWN whether {short(CONFIG)} sets [coordinator] agents, which the version before refuses: this Python reads no TOML")
+    elif agents:
+        print(f"first take agents out of [coordinator] in {short(CONFIG)}: the version before refuses it, and lets agents start on this computer unless a [[placement]] rule denies it")
+    free = free and agents is False
     for path in chats_files():
         try:
             value, _ = read(path)
@@ -481,6 +487,19 @@ def worker_coordinator_plugins():
     if not isinstance(plugins, dict):
         return []
     return sorted(name for name in plugins if name not in OLD_COORDINATOR_PLUGINS)
+
+
+def agents_setting():
+    """Whether coordinator.toml sets [coordinator] agents, which the version before refuses;
+    None when this Python reads no TOML."""
+    if not CONFIG.exists():
+        return False
+    try:
+        import tomllib  # not in macOS's Python
+    except ImportError:
+        return None
+    coordinator = tomllib.loads(CONFIG.read_text()).get("coordinator")
+    return isinstance(coordinator, dict) and "agents" in coordinator
 
 
 def launch_settings():

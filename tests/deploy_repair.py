@@ -238,6 +238,14 @@ def main() -> None:
         assert "refuses whole: harnesses.claude.args, harnesses.codex.env\n" in said, said
         write(config, b"[[shared]]\nsettings.icons = 'nerd'\n# settings.harnesses.claude.args = ['x']\n")
         assert "going back is free" in run("--look")
+
+        # `[coordinator] agents`, either way it is set, is the owner's to take out.
+        for on in (b"true", b"false"):
+            write(config, b"[coordinator]\nlisten = '127.0.0.1:1'\nagents = " + on + b"\n")
+            said = run("--look", ok=False)
+            assert "first take agents out of [coordinator]" in said and "NOT free" in said, said
+        write(config, b"[coordinator]\nlisten = '127.0.0.1:1'\n# agents = true\n")
+        assert "going back is free" in run("--look")
     print("deploy_repair: ok")
 
 
