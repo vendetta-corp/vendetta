@@ -680,6 +680,17 @@ mod tests {
                 .is_none()
         );
 
+        // Nor does a row with what this worker would drop, or a client not show.
+        for c in
+            ('\0'..=char::MAX).filter(|c| c.is_control() || vendetta_kit::secret_card::hidden(*c))
+        {
+            let row = vendetta_protocol::secrets::ConfigChange {
+                title: format!("a{c}b"),
+                detail: "Types secrets agents may read into web pages".into(),
+            };
+            assert!(!vendetta_secrets::worded_secrets(&[row]), "{c:?}");
+        }
+
         // Two workers with identical Secrets cards merge into one card naming both.
         let mut from_b: Vec<_> =
             theirs(b, "b", json!({"requests": [raises_secrets(b, srows)]})).collect();

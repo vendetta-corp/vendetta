@@ -2479,6 +2479,39 @@ fn pending_secrets_card_is_raised_and_alerted_once_across_restarts() {
 }
 
 #[test]
+fn a_card_that_cannot_show_every_change_is_confirmed_in_a_terminal_alone() {
+    let setup = setup();
+    let vaults: Vec<String> = (0..200).map(|n| format!("\"test://V{n}\"")).collect();
+    *setup.config.lock().unwrap() = format!("[secrets]\nagent_vaults = [{}]\n", vaults.join(","));
+    setup.secrets.check_pending();
+    let card = setup.secrets.requests(&Who::Owner)[0].clone();
+    let confirm = card.confirm.unwrap();
+    assert_eq!(confirm.changes, [crate::asks::elsewhere()]);
+    let yes = DecideArgs {
+        request: card.id.clone(),
+        allow: true,
+        scope: None,
+        minutes: None,
+        vault: None,
+        value: None,
+        also: Vec::new(),
+    };
+    let refused = setup.secrets.decide(&APP(), &yes).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("vendetta secret confirm"),
+        "{refused:#}"
+    );
+    assert!(setup.secrets.confirm(&Who::Owner, &confirm.hash).is_err());
+    // It waits still; the terminal, which lists them all, confirms it.
+    assert_eq!(setup.secrets.requests(&Who::Owner).len(), 1);
+    let pending = setup.secrets.policy_view().unwrap().config_pending.unwrap();
+    setup.secrets.confirm(&Who::Owner, &pending.hash).unwrap();
+    let view = setup.secrets.policy_view().unwrap();
+    assert_eq!(view.config.agent_vaults.len(), 200);
+    assert!(view.config_pending.is_none());
+}
+
+#[test]
 fn corrupt_or_newer_pending_json_falls_back_to_empty_without_breaking_store() {
     let setup = setup();
     let dir = setup.dir.path().join("secrets");
