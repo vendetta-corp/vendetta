@@ -529,6 +529,15 @@ final class AppModel {
     var chatPeople: [String: [WireNotePerson]] = [:]
     /// Shared chats whose note is on its way.
     var notesSending: Set<String> = []
+    /// The draft each chat's Queue sent, until the server answers: its message box keeps it, and sends nothing, meanwhile.
+    var queueing: [String: String] = [:]
+    /// The draft the server last took into a chat's queue: its message box lets go of it.
+    struct QueuedDraft: Equatable {
+        let id = UUID()
+        let topic: String
+        let text: String
+    }
+    var queuedDraft: QueuedDraft?
     /// Why the worker refused each request it refused, by request ID, until read.
     @ObservationIgnored var refusals: [String: WireRefusal] = [:]
     /// A chat currently waiting to move or moving to another computer.
