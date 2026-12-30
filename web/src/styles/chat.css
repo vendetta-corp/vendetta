@@ -847,6 +847,9 @@ button.thinking__label {
   font-size: var(--text-sm);
   color: var(--ink-2);
 }
+.transcript p {
+  max-width: none;
+}
 .reply-quote {
   display: grid;
   gap: 1px;

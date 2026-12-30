@@ -23,8 +23,8 @@ for (const [width, height] of [[390, 844], [1280, 800], [1920, 1000], [2560, 130
       expect(Math.abs(gap), `${selector}: from its right edge to the column's`).toBeLessThan(1);
     };
     for (const block of [".md > p", ".md-heading", ".md-list", ".md blockquote", ".md-table", ".code", ".thinking"]) await fills(block);
-    // No text makes the chat scroll sideways.
-    expect(await page.locator(".chat__scroll").evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    // Nothing is wider than its message, whose row would cut it off.
+    expect(await column.locator(".bubble").evaluateAll((all) => all.filter((el) => el.scrollWidth > el.clientWidth).length)).toBe(0);
     if (process.env.E2E_SHOTS) {
       for (const colorScheme of ["dark", "light"] as const) {
         await page.emulateMedia({ colorScheme });
@@ -37,3 +37,12 @@ for (const [width, height] of [[390, 844], [1280, 800], [1920, 1000], [2560, 130
     }
   });
 }
+
+test("a voice message's words fill its card", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await open(page, "#/topic/t4");
+  const words = page.locator(".message--owner .transcript p").first();
+  await words.scrollIntoViewIfNeeded();
+  await expect(words).toBeVisible();
+  expect(await words.evaluate((el) => el.parentElement!.getBoundingClientRect().right - el.getBoundingClientRect().right)).toBeLessThan(1);
+});
