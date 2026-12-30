@@ -35,8 +35,8 @@ const LARGEST: u64 = 128_000_000;
 /// How long a read waits on agy's lock.
 const BUSY: Duration = Duration::from_millis(200);
 
-/// Where the copies lie, below the plugin's state folder.
-const COPIES: &str = "agy-databases";
+/// Where the copies lie, below Vendetta's state folder: what is there goes with its chat.
+const COPIES: &str = "transcripts/agy";
 
 /// The one that writes them is asked for with every look at a chat, the one that is to read them
 /// once a chat comes, often just after an update.
@@ -86,6 +86,7 @@ pub(crate) fn state(transcript: &Path, id: &str) -> Option<SessionState> {
         plain(&database)?.len() + plain(&beside(&database, "-wal")).map_or(0, |log| log.len());
     let too_large = size > LARGEST;
     let copies = copies();
+    sweep(&database, &copies);
     let file = match too_large {
         true => None,
         false => at_rest(&database, &copies, id).unwrap_or_else(|error| {
@@ -128,7 +129,6 @@ fn at_rest(database: &Path, copies: &Path, id: &str) -> Result<Option<PathBuf>> 
         return Ok(None);
     }
     vendetta_protocol_rt::private_state_directory(copies)?;
-    sweep(database, copies);
     back_up(database, &copy, written)?;
     Ok(Some(copy.canonicalize()?))
 }
@@ -154,7 +154,7 @@ fn sweep(database: &Path, copies: &Path) {
 
 /// Has all of `database` as it is at one moment in `copy`, which says it is of `written`.
 fn back_up(database: &Path, copy: &Path, written: SystemTime) -> Result<()> {
-    let part = copy.with_extension("part");
+    let part = beside(copy, ".part");
     remove(&part)?;
     let made = File::options()
         .write(true)
@@ -292,8 +292,9 @@ mod tests {
         open.execute("INSERT INTO steps VALUES ('two')", [])
             .unwrap();
         fs::write(copies.join("gone.db"), "").unwrap();
-        let copy = at_rest(&database, &copies, ID).unwrap().unwrap();
+        sweep(&database, &copies);
         assert!(!copies.join("gone.db").exists());
+        let copy = at_rest(&database, &copies, ID).unwrap().unwrap();
         assert_eq!(steps(&copy), 2);
         // agy ends: the database is whole by itself.
         drop(open);

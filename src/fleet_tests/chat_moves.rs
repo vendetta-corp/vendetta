@@ -309,6 +309,29 @@ fn given_up(step: &'static str) {
     assert!(!desk.starts.exists(), "{step}");
 }
 
+/// With the file its harness goes on from, and what lies beside that one.
+#[test]
+fn all_that_was_put_there_goes_when_it_is_given_up() {
+    let desk = desk();
+    let file = |worker: &Worker, end: &str| {
+        let folder = carried(worker).join("work-at-a");
+        folder.join(format!("{SESSION}.db{end}"))
+    };
+    std::fs::write(file(&desk.a, ""), "1 as this one reads it").unwrap();
+    broken(&desk, "placed");
+    let all = ["", "-wal", "-shm"].map(|end| file(&desk.b, end));
+    assert!(all[0].exists());
+    std::fs::write(&all[1], "logged").unwrap();
+    std::fs::write(&all[2], "").unwrap();
+    desk.move_to("a");
+    desk.b.0.run(|| BREAKS.lock().unwrap().0 = None);
+    wait(
+        || format!("nothing is left at b: {all:?}"),
+        || (!all.iter().any(|path| path.exists())).then_some(()),
+    );
+    assert!(file(&desk.a, "").exists());
+}
+
 macro_rules! at {
     ($($name:ident $given:ident $step:literal;)*) => {$(
         #[test]

@@ -423,7 +423,8 @@ pub(crate) fn remove_left(under_way: &BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
-/// Removes a conversation's own files: each folder that has its id for a name, and each file that has.
+/// Removes a conversation's own files: each folder that has its id for a name, and each file that has;
+/// and the file its harness goes on from, with what SQLite keeps beside one.
 /// Its transcript goes last, by which one that was cut off is found again.
 fn remove_files(provider: &str, session: &str, transcript: &Path) -> Result<()> {
     let of = vendetta_harness::wire::SessionRef {
@@ -431,7 +432,15 @@ fn remove_files(provider: &str, session: &str, transcript: &Path) -> Result<()> 
         hint: Some(transcript.to_owned()),
     };
     let named = harness_link::held(provider)?.get().session_files(&of)?;
-    let files = named.into_iter().flat_map(|named| named.files);
+    let named = named.unwrap_or_default();
+    let state = named.state_path.into_iter().flat_map(|file| {
+        ["", "-wal", "-shm", "-journal"].map(|end| {
+            let mut name = file.clone().into_os_string();
+            name.push(end);
+            PathBuf::from(name)
+        })
+    });
+    let files = named.files.into_iter();
     let its = |path: &Path| {
         let mut folders = path.ancestors().skip(1);
         let folder = folders.find(|folder| folder.file_name().is_some_and(|name| name == session));
@@ -440,7 +449,10 @@ fn remove_files(provider: &str, session: &str, transcript: &Path) -> Result<()> 
             its.then(|| path.to_owned())
         })
     };
-    let all: BTreeSet<PathBuf> = files.filter_map(|file| its(&file.path)).collect();
+    let all: BTreeSet<PathBuf> = files
+        .filter_map(|file| its(&file.path))
+        .chain(state)
+        .collect();
     let (last, first): (Vec<_>, Vec<_>) = (all.into_iter())
         .chain([transcript.to_owned()])
         .partition(|path| transcript.starts_with(path));

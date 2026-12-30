@@ -35,6 +35,11 @@ pub(crate) fn session_files(provider: &Kit, session: &SessionRef) -> Result<Opti
             Some((metadata, path)) => found.files.push(listed(&state.name, path, &metadata)),
             None => found.left_out += 1,
         }
+        let roots = provider.session_roots(std::env::home_dir().as_deref());
+        found.state_path = (roots.iter())
+            .find(|root| transcript.starts_with(root))
+            .or(roots.first())
+            .and_then(|root| provider.session_place(root, Path::new(&state.name), id));
         found.state = Some(state);
     }
     Ok(Some(found))

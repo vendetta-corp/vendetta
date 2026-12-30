@@ -1,6 +1,7 @@
 //! The transcripts Vendetta keeps itself, of harnesses whose own store is private to them
 //! (`plugin_transcripts`): their plugin writes `STATE/transcripts/HARNESS/SESSION.jsonl`, with the
-//! folder `SESSION` of its pictures beside it. Each goes with its chat.
+//! folder `SESSION` of its pictures beside it, or `SESSION.db`, a copy of a harness's own database.
+//! Each goes with its chat.
 
 use super::Key;
 use std::{
@@ -27,7 +28,9 @@ fn names(path: &Path) -> Vec<String> {
 
 /// The conversation a file or folder is of, also one a killed terminal left half written.
 fn session_of(name: &str) -> &str {
-    name.split_once(".jsonl")
+    [".jsonl", ".db"]
+        .into_iter()
+        .find_map(|end| name.split_once(end))
         .map_or(name, |(session, _)| session)
 }
 
@@ -92,6 +95,8 @@ mod tests {
             fs::write(folder.join(format!("{session}.jsonl")), "{}\n").unwrap();
             // Of a terminal killed as it wrote.
             fs::write(folder.join(format!("{session}.jsonl.1-ab.tmp")), "").unwrap();
+            fs::write(folder.join(format!("{session}.db")), "").unwrap();
+            fs::write(folder.join(format!("{session}.db.part")), "").unwrap();
         }
         delete(&key("ses_a")).unwrap();
         delete(&key("ses_a")).unwrap();
@@ -100,7 +105,7 @@ mod tests {
             delete(&key(outside)).unwrap();
         }
         assert_eq!(kept(), BTreeSet::from([key("ses_b")]));
-        assert_eq!(all_of(&folder, "ses_b").len(), 3);
+        assert_eq!(all_of(&folder, "ses_b").len(), 5);
         assert!(folder.join("ses_b/picture.png").exists() && !folder.join("ses_a").exists());
     }
 }

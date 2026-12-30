@@ -14,7 +14,7 @@
   copy.
 - `src/saved.rs`: `conversations/ID.db`, all that agy resumes from (`brain/ID` only keeps the transcript in one
   file; agy writes the index entry again itself). What agy writes stays in the `-wal` beside it until agy
-  ends. It is copied as it is while that is empty, else by SQLite's backup into the plugin's state folder, after a quiet
+  ends. It is copied as it is while that is empty, else by SQLite's backup to `STATE/transcripts/agy/ID.db`, which goes with its chat, after a quiet
   minute or once no agy holds its presence lock. Only ever read there: `mode=ro` creates `-wal` and `-shm`
   where none are, so a header is read from the file. Changed in place, it is sent whole each time: of 100 real ones
   half have under 4 MB, the largest 48 MB, packed about 6:1. Hence the quiet minute and the limit of 128 MB.

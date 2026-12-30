@@ -395,6 +395,22 @@ fn a_chat_from_another_computer_goes_on_from_its_database_alone() {
     let header = vendetta_harness::Plugin::session_header(&Agy, &mut first, id);
     assert_eq!(header, Some((id.to_owned(), String::new())));
 
+    // While its log holds something a copy goes along, and the database itself is named beside it.
+    let open = rusqlite::Connection::open(data.join(&state)).unwrap();
+    open.execute_batch("PRAGMA journal_mode = WAL; INSERT INTO steps VALUES ('one');")
+        .unwrap();
+    let instance = vendetta_instance::Instance::new("agy-copies");
+    let session = SessionRef {
+        session_id: id.into(),
+        hint: Some(transcript.clone()),
+    };
+    let found = instance.run(|| Served::unguarded(&Agy).session_files(&session));
+    let found = found.unwrap().unwrap();
+    let copy = found.files.iter().find(|file| file.name == state).unwrap();
+    assert!(copy.path.ends_with(format!("transcripts/agy/{id}.db")));
+    let own = found.state_path.unwrap().canonicalize().unwrap();
+    assert_eq!(own, data.join(&state).canonicalize().unwrap());
+
     placed.state = None;
     assert!(place(&placed).is_err(), "nothing to go on from");
 }

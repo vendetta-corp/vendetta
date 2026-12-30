@@ -8,7 +8,7 @@ use vendetta_protocol::{FinalReference, Profile, rpc::homes::ChatState};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
-pub const CONTRACT: u32 = 22;
+pub const CONTRACT: u32 = 23;
 
 /// The error of a call a harness does not answer.
 fn unsupported<T>(call: &str) -> Result<T> {

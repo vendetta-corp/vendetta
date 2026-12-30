@@ -252,6 +252,9 @@ pub struct SessionFiles {
     /// `files` once it stands still, and else in `left_out`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<vendetta_protocol::rpc::homes::ChatState>,
+    /// Where the harness has that file; the one among `files` may be a copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_path: Option<PathBuf>,
 }
 
 /// A file of a conversation's.

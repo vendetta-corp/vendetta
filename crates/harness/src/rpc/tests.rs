@@ -126,6 +126,7 @@ impl Harness for Echo {
     fn session_files(&self, session: &SessionRef) -> Result<Option<SessionFiles>> {
         Ok(Some(SessionFiles {
             state: None,
+            state_path: None,
             files: vec![SessionFile {
                 name: session.session_id.clone(),
                 path: "/session".into(),
