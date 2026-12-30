@@ -99,6 +99,7 @@ def main():
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
                    VENDETTA_TEST_RELAY_WINDOW_MS='300', VENDETTA_TEST_AGENT_SCAN_MS='250',
                    VENDETTA_TEST_ALERT_HOLD_MS='250', VENDETTA_TEST_ALERT_REPEAT_MS='100', VENDETTA_TEST_FAST_RESTARTS='1',
+                   VENDETTA_TEST_RESUME_SETTLES_MS='1000',
                    VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1')
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env,
                        capture_output=True)
