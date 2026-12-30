@@ -461,7 +461,8 @@ impl Asked {
                 );
             }
         }
-        desk.refuse("The plan was changed since. Nothing was approved.");
+        // Without words, as where a terminal shows it: the card before reads as over.
+        desk.host.finish(Settlement::Rejected, None, None);
         self.show(desk);
         true
     }
