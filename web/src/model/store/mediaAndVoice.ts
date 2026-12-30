@@ -395,4 +395,16 @@ export class MediaAndVoiceSlice {
     this.showToast(outcome.message, true);
     return false;
   }
+
+  /** Queues a chat's draft for after the turn. It stays the draft until the server took it, and past that where the owner changed it since. */
+  async queueDraft(this: AppStore, topic: string, mentions: MentionRef[]) {
+    const text = this.draft(topic).trim();
+    if (!text || this.queueing.has(topic)) return;
+    this.queueing = new Set(this.queueing).add(topic);
+    this.changed();
+    const taken = await this.queue("add", topic, { text, mentions });
+    this.queueing = new Set([...this.queueing].filter((id) => id !== topic));
+    if (taken && this.draft(topic).trim() === text) this.replaceDraft("", topic);
+    this.changed();
+  }
 }

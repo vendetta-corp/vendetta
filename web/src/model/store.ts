@@ -212,6 +212,8 @@ export class AppStore {
   restarting: ReadonlySet<string> = new Set();
   /** Chats whose agents' turns are being interrupted, until Vendetta answers. */
   interrupting: ReadonlySet<string> = new Set();
+  /** Chats whose draft is on its way to their queue, until Vendetta answers: the draft stays, and nothing else is sent from it. */
+  queueing: ReadonlySet<string> = new Set();
   /**
    * Chats whose turn this device interrupted, with the newest message then: the
    * server adds nothing for an interrupt, so the chat marks it here until a newer message.

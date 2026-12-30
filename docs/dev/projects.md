@@ -22,6 +22,7 @@ Projects as records across places (`projects::{registry,branch,placement,placing
 
 ### Starting an agent
 
+- Of a project's clones on one place, a start takes the one filed first while it is there, wherever agents ran since: a record's `checkouts` keep the order they were filed in.
 - A launch on a place with no checkout clones the origin there (the place's git proxy, or providers in a sandbox), or is refused before anything starts: `local:`, an origin unreachable from there, or a person's sandbox given no git. Clones are jobs; the launch is asked again after.
 - A sandbox's clone is always its sandbox's own project. A project's own container is no place of it: a launch there goes through the sandbox's project. A sandbox running another project is never offered.
 - No place given: the project's `default_place`, `host` unless set. Only `project_set` makes it `pinned`; else the apps' forms start on Auto. Filing a sandbox's clone never moves another project's default. A default on a sandbox that neither holds the project nor is its own reads and runs as `host`, and becomes it at that sandbox's next report.

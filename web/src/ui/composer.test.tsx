@@ -2,7 +2,7 @@
 // Send sends at once, an attachment leaves no Queue; idle, Send alone. Where each button sits and the
 // strip's look: e2e/composer.spec.ts.
 import { expect, test } from "vitest";
-import { all, mock, openApp, screen, strip, waitFor, within } from "../test/app";
+import { type Opened, all, go, mock, openApp, reloadApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
 
 const field = () => screen.getByRole("textbox", { name: "Message" });
 /** The row's buttons, without its model and context figures. */
@@ -66,6 +66,84 @@ for (const size of [
     expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
   });
 }
+
+const queueButton = () => screen.getByRole("button", { name: "Queue for after this turn" });
+/** The messages the page asked the server to queue. */
+const added = () => sentFrames(["queue"]).map((frame) => frame.text);
+/** Holds the server's answers to queue changes until each `answer()`. */
+function holdQueue(store: Opened["store"]) {
+  const queue = store.queue.bind(store);
+  const held: (() => void)[] = [];
+  store.queue = async (...change) => {
+    const outcome = await queue(...change);
+    await new Promise<void>((resolve) => held.push(resolve));
+    return outcome;
+  };
+  return async () => {
+    await waitFor(() => expect(held).toHaveLength(1));
+    held.pop()!();
+  };
+}
+
+test("Queue keeps the words in the box until the server took them, and sends them once", async () => {
+  const { user, store } = await openApp("#/topic/t1");
+  const answer = holdQueue(store);
+  await user.type(field(), "after this");
+  await user.click(queueButton());
+  expect(field()).toHaveTextContent(/^after this$/);
+  expect(store.draft("t1")).toBe("after this");
+  expect(queueButton()).toBeDisabled();
+  expect(send()).toBeDisabled();
+  await user.type(field(), "{Enter}");
+  await user.keyboard("{Control>}{Enter}{/Control}");
+  await answer();
+  await waitFor(() => expect(field()).toHaveTextContent(/^$/));
+  expect(store.draft("t1")).toBe("");
+  expect(added()).toEqual(["after this"]);
+  expect(sentFrames(["send"])).toHaveLength(0);
+
+  // More typed before the answer: it stays as it is.
+  await user.type(field(), "then this");
+  await user.click(queueButton());
+  await user.type(field(), " and that");
+  await answer();
+  await waitFor(() => expect(queueButton()).toBeEnabled());
+  expect(field()).toHaveTextContent(/^then this and that$/);
+  expect(store.draft("t1")).toBe("then this and that");
+
+  // Left and opened again before the answer: the box lets go of it all the same.
+  await user.click(queueButton());
+  go("#/topic/t2");
+  await waitFor(() => expect(screen.getByRole("main", { name: "Fix the HUD resize" })).toBeInTheDocument());
+  go("#/topic/t1");
+  await waitFor(() => expect(field()).toHaveTextContent(/^then this and that$/));
+  await answer();
+  await waitFor(() => expect(field()).toHaveTextContent(/^$/));
+  expect(store.draft("t1")).toBe("");
+});
+
+test("a refused Queue leaves the box alone, with what was typed since", async () => {
+  const { user, store } = await openApp("#/topic/t1");
+  const answer = holdQueue(store);
+  await mock("/fail?request=queue.add&message=The%20queue%20is%20full");
+  await user.type(field(), "after this");
+  await user.click(queueButton());
+  await user.type(field(), " and that");
+  await answer();
+  await waitFor(() => expect(document.querySelector(".toast")).toHaveTextContent("The queue is full"));
+  await waitFor(() => expect(queueButton()).toBeEnabled());
+  expect(field()).toHaveTextContent(/^after this and that$/);
+  expect(store.draft("t1")).toBe("after this and that");
+});
+
+test("a page that reloads before the server took a queued message still has its words", async () => {
+  const { user } = await openApp("#/topic/t1", { delays: { "queue.add": 60_000 } });
+  await user.type(field(), "after this");
+  await user.click(queueButton());
+  await waitFor(() => expect(added()).toEqual(["after this"]));
+  await reloadApp();
+  expect(field()).toHaveTextContent(/^after this$/);
+});
 
 test("a mouse's attach menu has no camera entry", async () => {
   const { user } = await openApp("#/topic/t4");
