@@ -56,7 +56,8 @@ fn host() -> Mod {
         healthy: Some(Instant::now()),
         pending: None,
         settled: None,
-        hook: PathBuf::from("/unusable"),
+        // Below no folder, so root cannot write it either.
+        hook: PathBuf::from("/dev/null/unusable"),
         hook_inode: None,
         written: None,
         unwritten: false,
