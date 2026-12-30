@@ -966,21 +966,29 @@ impl<H: Harness> Host<H> {
                     json!({"op":"answer","question_id":question_id,"answers":answers,"cancel":cancel}),
                 ))
             }
-            Operation::Interrupt { held, prompt } => {
+            Operation::Interrupt {
+                held,
+                prompt,
+                approval,
+            } => {
                 // The harness repeats these guards and aborts only the main loop's turn.
+                let approval = approval && !held;
                 ensure!(
                     self.fresh()
                         && self.pending.is_none()
-                        && self
-                            .snapshot
-                            .as_ref()
-                            .is_some_and(|s| s.state == State::Running && s.question.is_none()),
+                        && self.snapshot.as_ref().is_some_and(|s| {
+                            (s.state == State::Running || s.state == State::Approval && approval)
+                                && s.question.is_none()
+                        }),
                     "Interrupt unavailable"
                 );
                 ensure!(prompt.is_none() || held, "Only Send now names its prompt");
                 let mut command = json!({"op":"interrupt"});
                 if held {
                     command["held"] = json!(true);
+                }
+                if approval {
+                    command["approval"] = json!(true);
                 }
                 if let Some(prompt) = prompt {
                     ensure!(

@@ -120,6 +120,10 @@ pub struct AgentDialog {
 #[serde(deny_unknown_fields)]
 pub struct InterruptAgent {
     pub id: String,
+    /// Also a turn that waits on an approval, which goes unanswered: the
+    /// owner's alone, as the approval's answer is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approval: bool,
     /// Send now on this waiting prompt (its `send_message` id): only while
     /// it still waits; one that already joined the turn leaves it running
     /// (`taken`), as does one still held in a turn that took an earlier one

@@ -218,6 +218,20 @@ fn stop_sends_one_sigterm_a_guard_spares_dialogs_and_a_gone_handle_refuses_all()
             "{state}"
         );
         assert!(agent.alive_as_started() && !signals.exists(), "{state}");
+        // Nor does an interrupt type into it, the owner's own neither.
+        for approval in [false, true] {
+            let refused = world
+                .call("interrupt_agent", json!({"id": id, "approval": approval}))
+                .unwrap();
+            assert_eq!(refused["rejected"], true, "{state}: {refused}");
+            let why = if state == "question" {
+                "question_pending"
+            } else {
+                "approval"
+            };
+            assert_eq!(refused["reason"], why);
+        }
+        assert!(agent.alive_as_started() && !signals.exists(), "{state}");
     }
     // Stop: exactly one SIGTERM, its process alone.
     let closed = world.call("close_agent", json!({"id": id})).unwrap();

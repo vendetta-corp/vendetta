@@ -673,21 +673,25 @@ fn an_interrupt_outlasts_the_mods_turn_end_wait() {
 #[test]
 fn interrupt_needs_a_running_turn_without_a_question() {
     let mut host = host();
-    let interrupt_as = |host: &Mod, held: bool| {
+    let interrupt_as = |host: &Mod, held: bool, approval: bool| {
         let request = External {
             v: 1,
             identity: host.identity.clone(),
-            op: Operation::Interrupt { held, prompt: None },
+            op: Operation::Interrupt {
+                held,
+                prompt: None,
+                approval,
+            },
         };
         host.operation(request, &mut host.response())
     };
-    let interrupt = |host: &Mod| interrupt_as(host, false);
+    let interrupt = |host: &Mod| interrupt_as(host, false, false);
     assert!(interrupt(&host).is_err(), "idle");
     host.snapshot.as_mut().unwrap().state = State::Running;
     assert_eq!(interrupt(&host).unwrap(), Some(json!({"op":"interrupt"})));
     // Send now's asks the Mod to check its held prompts first.
     assert_eq!(
-        interrupt_as(&host, true).unwrap(),
+        interrupt_as(&host, true, false).unwrap(),
         Some(json!({"op":"interrupt","held":true}))
     );
     let parsed: External = serde_json::from_value(
@@ -698,7 +702,8 @@ fn interrupt_needs_a_running_turn_without_a_question() {
         parsed.op,
         Operation::Interrupt {
             held: true,
-            prompt: None
+            prompt: None,
+            approval: false
         }
     ));
     // Send now names its prompt, so the Mod tells it from one the turn took.
@@ -709,6 +714,7 @@ fn interrupt_needs_a_running_turn_without_a_question() {
         op: Operation::Interrupt {
             held: true,
             prompt: Some(prompt.into()),
+            approval: false,
         },
     };
     assert_eq!(
@@ -717,8 +723,14 @@ fn interrupt_needs_a_running_turn_without_a_question() {
     );
     host.snapshot.as_mut().unwrap().state = State::Input;
     assert!(interrupt(&host).is_err(), "a question is open");
+    // One that waits on an approval ends only where the owner says so, never for Send now.
     host.snapshot.as_mut().unwrap().state = State::Approval;
-    assert!(interrupt(&host).is_err(), "a permission dialog is open");
+    assert!(interrupt(&host).is_err(), "an approval opened meanwhile");
+    assert!(interrupt_as(&host, true, true).is_err(), "Send now");
+    assert_eq!(
+        interrupt_as(&host, false, true).unwrap(),
+        Some(json!({"op":"interrupt","approval":true}))
+    );
     host.snapshot.as_mut().unwrap().state = State::Running;
     host.healthy = None;
     assert!(interrupt(&host).is_err(), "stale");

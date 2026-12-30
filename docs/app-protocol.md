@@ -2164,7 +2164,8 @@ switching) and send
 terminal (`interrupt_agent`); the agent keeps running and waits for the next
 prompt. Claude, omp, and OpenCode take it natively, also outside tmux; other
 agents get Ctrl+C in their terminal. It is refused unless the agent is
-running, and while a question or approval is open. It replies `{}` once the
+running, and while a question is open. Behind an approval it ends the turn, the approval
+unanswered, for the owner's own Claude and agents without a terminal. It replies `{}` once the
 agent took it; the chat's `topic` event then shows the agent ready, and the
 chat's newest message gets `interrupted: true` in an `edit`, so every device
 marks where the turn was cut short. Nothing is added to the chat, and messages

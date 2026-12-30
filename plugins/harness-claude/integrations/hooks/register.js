@@ -117,7 +117,8 @@ export const register = on => {
   // Observed: the dialog is the owner's, in the terminal or from Vendetta
   // (bridge.approve); a plan's takes their answer here (bridge.planAnswered). A Mod that handles this event
   // turns Claude's own variable off, which runs its dangerous removals with no
-  // prompt: set, the session's dialogs are read from its state instead.
+  // prompt: set, the session's dialogs are read from its state instead, a plan's
+  // too (bridge.plansShown).
   let dialogsHeard = false;
   const hearDialogs = async api => {
     if (dialogsHeard) return;

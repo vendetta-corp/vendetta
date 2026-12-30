@@ -932,6 +932,7 @@ mod tests {
             reason: None,
             agent: Some("Review the diff".into()),
             terminal: true,
+            typed: None,
             call: None,
             always: None,
             words: false,

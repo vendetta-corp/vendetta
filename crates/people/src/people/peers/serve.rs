@@ -968,6 +968,10 @@ impl Session {
             method != "resume_agent" || params["cwd"].is_null(),
             "sharer_only: only the person who shares it has it go on in another folder"
         );
+        ensure!(
+            method != "interrupt_agent" || params["approval"] != true,
+            "sharer_only: only the person who shares it decides its approvals"
+        );
         let shown = match params["id"].as_str() {
             Some(id) => {
                 let shown = self

@@ -121,6 +121,10 @@ pub struct Approval {
     /// and where they are kept. Absent where it offers none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub always: Option<String>,
+    /// An Allow of this plan is typed into its dialog in the agent's terminal,
+    /// which it needs; the agent goes on in this permission mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
     /// Its Deny takes the owner's words, as a plan's does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub words: bool,
@@ -205,6 +209,12 @@ impl Approval {
                 .as_deref()
                 .is_none_or(|always| !always.is_empty() && line(always, MAX_ALWAYS)),
             "Invalid approval rule"
+        );
+        ensure!(
+            self.typed
+                .as_deref()
+                .is_none_or(|mode| self.plan.is_some() && !mode.is_empty() && line(mode, 64)),
+            "Invalid approval mode"
         );
         ensure!(
             self.agent

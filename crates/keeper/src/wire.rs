@@ -157,6 +157,9 @@ pub enum Operation {
         /// Send now's prompt, by the command id the harness accepted it under.
         #[serde(default)]
         prompt: Option<String>,
+        /// The owner's own: ends a turn that waits on an approval too.
+        #[serde(default)]
+        approval: bool,
     },
     Approve {
         approval_id: String,

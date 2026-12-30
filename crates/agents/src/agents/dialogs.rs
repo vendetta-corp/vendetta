@@ -774,6 +774,103 @@ pub fn answer(
     Ok(Outcome::NotClosed)
 }
 
+/// The option, from 1, of Claude's plan dialog that goes on with the plan in
+/// permission mode `mode`: without prompts only where the session was so before
+/// it planned, else asking about each edit. None that clears its context, and
+/// none of another dialog.
+fn plan_option(read: &Blocker, mode: &str) -> Option<usize> {
+    let Blocker::Choice {
+        question: Some(question),
+        options,
+        cursor,
+        ..
+    } = read
+    else {
+        return None;
+    };
+    let yes = |at: usize| {
+        let label = options.get(at).map(|option| words(&option.label));
+        label.is_some_and(|label| label.to_lowercase().starts_with("yes"))
+    };
+    // On the option that takes words, the key would be one of them.
+    if !words(question).ends_with("Would you like to proceed?") || !cursor.is_none_or(yes) {
+        return None;
+    }
+    let named = |what: &str| {
+        let label = |at: usize| words(&options[at].label).to_lowercase();
+        (0..options.len())
+            .find(|&at| yes(at) && label(at).contains(what) && !label(at).contains("clear"))
+            .map(|at| at + 1)
+    };
+    match mode {
+        "bypassPermissions" => named("bypass"),
+        _ => named("manually approve"),
+    }
+    .filter(|&option| option <= 9)
+}
+
+/// Approves the plan `approval` in its dialog in the agent's pane, where its
+/// Mod can only show it: one key, once, while the Mod tells of that very plan
+/// and the screen shows its dialog.
+pub(super) fn approve_plan(
+    agent: &Agent,
+    start: &str,
+    pane: Option<&Pane>,
+    host: &dyn Terminal,
+    approval: &str,
+    mode: &str,
+) -> Result<Outcome> {
+    let Some(pane) = live(pane) else {
+        return Ok(Outcome::Refused("no_terminal"));
+    };
+    if unclosed(approval) {
+        return Ok(Outcome::Refused("terminal_only"));
+    }
+    if vendetta_protocol_rt::process::foreground(agent.pid) != Some(true) {
+        return Ok(Outcome::Refused("not_on_screen"));
+    }
+    let Some(_typing_lock) = crate::agents::screen_input::try_lock_pane(pane) else {
+        return Ok(Outcome::Refused("not_on_screen"));
+    };
+    let input = host.pin(pane)?;
+    let last = std::cell::Cell::new(None);
+    let shown = || {
+        let option =
+            pane_blocker(agent, Some(pane), host)?.and_then(|read| plan_option(&read, mode));
+        let open = crate::agents::interactive::read_approvals(agent, start)?;
+        let plan = open.iter().find(|open| open.id == approval);
+        // A subagent's plan would have a dialog like it.
+        let alone = plan
+            .is_some_and(|plan| open.iter().filter(|other| other.tool == plan.tool).count() == 1);
+        let same = last
+            .replace(option)
+            .is_none_or(|before| Some(before) == option);
+        Ok(alone && option.is_some() && same)
+    };
+    match drawn_past_grace(shown, std::thread::sleep) {
+        Ok(true) => {}
+        Ok(false) => return Ok(Outcome::Refused("not_on_screen")),
+        Err(error) => return Ok(Outcome::Refused(not_known(&error))),
+    }
+    let option = last
+        .take()
+        .context("The plan's dialog has no such option")?;
+    remember_unclosed_on_failure(agent, start, approval, || {
+        input.key(press(&option.to_string()))
+    })?;
+    if closes(
+        || match crate::agents::interactive::read_approvals(agent, start) {
+            // The plan edited meanwhile has another id, and its dialog is still open.
+            Ok(open) => open.iter().all(|open| open.typed.is_none()),
+            Err(_) => crate::agents::discovery::process_start(agent.pid) != start,
+        },
+    ) {
+        return Ok(Outcome::Answered);
+    }
+    remember_unclosed(agent, start, approval);
+    Ok(Outcome::NotClosed)
+}
+
 /// Whether `gone` says so within [`CLOSE_WAIT`] of the keys.
 fn closes(mut gone: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + vendetta_protocol::deadline("DIALOG_CLOSE", CLOSE_WAIT);
@@ -964,6 +1061,41 @@ mod tests {
             answer: Some(answer),
             asks: false,
         }
+    }
+
+    /// A plan goes on in no looser a mode than the agent planned from, its context
+    /// kept, and nothing else's dialog is taken for a plan's.
+    #[test]
+    fn a_plan_is_approved_by_the_option_of_the_mode_before_it_alone() {
+        let shown = |question: &str, labels: &[&str]| Blocker::Choice {
+            question: Some(question.into()),
+            options: dialog(DialogAnswer::Pick, labels).options,
+            cursor: Some(0),
+            words: None,
+        };
+        let asked = "1. One\nWould you like to proceed?";
+        let options = [
+            "Yes, clear context and bypass permissions",
+            "Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session",
+            "Yes, manually approve edits",
+            "Tell Claude what to change",
+        ];
+        let plan = shown(asked, &options);
+        assert_eq!(plan_option(&plan, "bypassPermissions"), Some(2));
+        for mode in ["default", "acceptEdits", "auto", "dontAsk", "unheard"] {
+            assert_eq!(plan_option(&plan, mode), Some(3), "{mode}");
+        }
+        assert_eq!(
+            plan_option(&shown(asked, &options[2..]), "bypassPermissions"),
+            None
+        );
+        let mut writing = plan;
+        if let Blocker::Choice { cursor, .. } = &mut writing {
+            *cursor = Some(3);
+        }
+        assert_eq!(plan_option(&writing, "bypassPermissions"), None);
+        let other = shown("Do you want to proceed?", &options);
+        assert_eq!(plan_option(&other, "bypassPermissions"), None);
     }
 
     #[test]

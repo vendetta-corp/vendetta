@@ -70,7 +70,7 @@ pub struct Chat {
     pub starting: bool,
     /// Its start failed and can run again.
     pub retry: bool,
-    /// Its agent works a turn.
+    /// Its agent works a turn, or one of the owner's own waits on an approval: Interrupt ends it.
     pub running: bool,
     /// Its agent is gone.
     pub exited: bool,
@@ -115,7 +115,8 @@ impl Chat {
                 .start
                 .as_ref()
                 .is_some_and(|s| s.phase == vendetta_app_wire::StartPhase::Failed && s.retry),
-            running: topic.state == AgentState::Running,
+            running: topic.state == AgentState::Running
+                || topic.state == AgentState::Approval && topic.linked().is_none(),
             exited: topic.state == AgentState::Exited,
             over: topic.ended.is_some(),
             shared: topic.linked(),
@@ -444,7 +445,6 @@ fn item(
     let pending = c.pending.iter().any(|p| base(p) == base(action));
     let enabled = !pending
         && match action {
-            // Only a running turn can end.
             "interrupt" => topic.running,
             // Not while its Stop is on its way.
             "restart" | "goHeadless" | "goTerminal" => !topic.stopping,
@@ -754,6 +754,31 @@ mod tests {
             wrong.len(),
             wrong.join("\n")
         );
+    }
+
+    #[test]
+    fn interrupt_ends_a_turn_that_waits_on_an_approval_of_the_owners_own_agent_alone() {
+        let offered = |state: AgentState, linked: bool| {
+            let topic = Topic {
+                state,
+                shared: linked
+                    .then(|| serde_json::from_str(r#"{"by": "Ana", "state": "linked"}"#).unwrap()),
+                ..Topic::default()
+            };
+            let chat = Chat::of(&topic);
+            assert_eq!(chat.shared.is_some(), linked);
+            let ctx = Context {
+                interrupt: true,
+                ..Context::default()
+            };
+            menu(&chat, &ctx, &|_| None)
+                .into_iter()
+                .flatten()
+                .any(|item| item.action == "interrupt" && item.enabled)
+        };
+        assert!(offered(AgentState::Running, false) && offered(AgentState::Approval, false));
+        assert!(offered(AgentState::Running, true) && !offered(AgentState::Approval, true));
+        assert!(!offered(AgentState::Idle, false) && !offered(AgentState::Question, false));
     }
 
     #[test]

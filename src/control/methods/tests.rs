@@ -584,6 +584,15 @@ fn nobody_but_the_owner_answers_an_approval() {
             let refused = refused.unwrap_err().to_string();
             assert!(refused.starts_with("owner_only:"), "{who}: {refused}");
         }
+        // Nor does one of them end a turn that waits on an approval.
+        let over = json!({"id": "none", "approval": true});
+        let refused = caller.call("interrupt_agent", over).unwrap_err();
+        assert!(
+            refused.to_string().starts_with("owner_only:"),
+            "{who}: {refused}"
+        );
+        let plain = caller.call("interrupt_agent", json!({"id": "none"}));
+        assert_eq!(plain.unwrap()["rejected"], true, "{who}");
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -594,6 +603,8 @@ fn nobody_but_the_owner_answers_an_approval() {
     let mut owner = control().owner(Owner::Always);
     let gone = owner.call("answer_agent_approval", reject).unwrap();
     assert_eq!(gone["rejected"], true, "{gone}");
+    let over = owner.call("interrupt_agent", json!({"id": "none", "approval": true}));
+    assert_eq!(over.unwrap()["rejected"], true);
     let mut both = approve;
     both["words"] = json!("Yes, but");
     assert!(owner.call("answer_agent_approval", both).is_err());

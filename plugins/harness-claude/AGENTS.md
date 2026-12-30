@@ -50,7 +50,8 @@ The owner's rules: change only when asked; add new ones here.
 - A Mod that handles PermissionRequest turns Claude's
   `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` off: with it set, register no handler
   for that event; `session.state` waiting on a permission prompt tells of dialogs instead, until
-  it waits on nobody.
+  it waits on nobody. A plan is then rejected by ending its call and approved by one key in its
+  dialog (`dialogs::approve_plan`), never into a looser mode than the one before planning.
 - A turn ending while background work it started runs reads running until that work ends; the
   owner hears it finished only then, managers at once (naming what runs) and not again. It
   still takes prompts. Which commands and watchers a turn left running, and their
@@ -105,7 +106,8 @@ The owner's rules: change only when asked; add new ones here.
 
 ## Questions, approvals, dialogs
 
-Only the owner answers. Agents, the Master, schedules, Telegram, and Discord never answer a
+Only the owner answers. An interrupt closes an open approval for them alone (`approval: true`), a
+Send now never. Agents, the Master, schedules, Telegram, and Discord never answer a
 plan or other dialog, or close a panel.
 
 - AskUserQuestion: a note goes in `annotations[question].notes`, a multi-select's words after

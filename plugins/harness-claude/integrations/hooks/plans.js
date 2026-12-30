@@ -1,7 +1,9 @@
 // A plan the main loop made, open in its dialog, which the owner approves or
 // rejects from Vendetta. Claude takes that answer from its PermissionRequest
-// hook alone, held until the dialog closes: the terminal's own keeps working,
-// and whoever answers first is the one it follows.
+// hook, held until the dialog closes: the terminal's own keeps working, and
+// whoever answers first is the one it follows. In a session where the Mod
+// handles no such event, a rejection ends the call and an approval is typed
+// into the dialog (`held.typed`).
 
 // How often the held hook looks for an answer, and in how many of those looks
 // the plan's file is read: the terminal can edit it while the dialog is open.
@@ -37,7 +39,9 @@ export function answersPlan({ allow, words }) {
  * closes, and gives the decision Claude takes; undefined leaves it as it was.
  * `held.open()` says the dialog still waits, `held.refuse(answer)` that an
  * answer did nothing, `held.changed()` that the plan is another one now, and
- * `held.given(answer)` that the decision goes to Claude. Each wait is Claude's
+ * `held.given(answer)` that the decision goes to Claude. `held.typed(answer)`,
+ * where there is one, takes an approval of the plan as shown, and the dialog
+ * stays open for it. Each wait is Claude's
  * own clock: a hook that waits on anything else is dropped after 40 s. */
 export async function awaitPlan(api, ask, held, said) {
   for (let look = 1; ; look++) {
@@ -63,6 +67,11 @@ export async function awaitPlan(api, ask, held, said) {
     }
     if (!answer) continue;
     const { allow, words } = answer.command;
+    if (allow && held.typed) {
+      ask.answer = null;
+      await held.typed(answer);
+      continue;
+    }
     answer.message = words?.trim() ? `The owner rejected this plan from Vendetta. What they want changed:\n\n${words.trim()}` : REJECTED;
     held.given(answer);
     if (!allow) return { behavior: 'deny', message: answer.message };
@@ -75,5 +84,5 @@ export async function awaitPlan(api, ask, held, said) {
 /** Whether the call ended as this answer says, not as the terminal's did. */
 export function tookAnswer(answer, plan, result) {
   return answer.command.allow ? !result?.isError && result?.result?.plan === plan
-    : result?.isError === true && result.text === answer.message;
+    : (result?.isError === true && result.text === answer.message) || result?.deny === answer.message;
 }

@@ -64,7 +64,7 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 
 - OMP/Claude/OpenCode questions use native APIs and keep the local UI; custom replies bind to exact prompts; stale answers never become ordinary input. Approvals stay with the owner.
 - OMP/OpenCode native images and text prompts use the guarded bridge when advertised (so long pastes never hit paste dialogs); slash commands stay terminal input. Other providers get explicit private-file/caption/path delivery.
-- Interrupts end only a running turn: native abort for Claude/OMP/OpenCode, one Ctrl+C in the pinned pane for others; refused while idle or with a question/approval open.
+- Interrupts end only a running turn: native abort for Claude/OMP/OpenCode, one Ctrl+C in the pinned pane for others; refused while idle or with a question/approval open, but the owner's from an app, which ends an approval's turn too.
 - Remove question buttons once resolved; a menu the app lost to a restart is shown again once. Keep failed/uncertain answer controls; cleanup never replays an answer or uncertain edit.
 - After a confirmed Telegram answer, send a plain-text receipt of question and accepted answer (or cancellation). Never claim a rejected or uncertain answer was accepted, persist receipt text, or replay an uncertain receipt.
 

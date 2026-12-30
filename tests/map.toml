@@ -1410,10 +1410,10 @@ note = "A real Claude Code conversation goes on at another worker from the coord
 [[test]]
 run = "python3 tests/claude_plan.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/plans.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge/**", "crates/keeper/**", "tests/claude_plan.py"]
+paths = ["plugins/harness-claude/integrations/hooks/plans.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge/**", "plugins/harness-claude/src/blocker.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/interactive.rs", "crates/keeper/**", "tests/claude_plan.py"]
 before = ["itest"]
 needs = "claude"
-note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: a plan held past a hook's time, rejected with words, changed under an old answer, approved into the mode before planning, answered in the terminal, and refused to another real agent."
+note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: a plan held past a hook's time, rejected with words, changed under an old answer, approved into the mode before planning, answered in the terminal, and refused to another real agent; with prompts off for good, rejected, approved by its dialog's key, and interrupted by the owner alone."
 
 [[test]]
 run = "python3 tests/claude_safety_prompts.py"

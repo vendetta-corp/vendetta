@@ -85,6 +85,7 @@ pub fn approval(id: String, tool: &str, input: &Value, call: Option<&str>) -> Ap
         reason: None,
         agent: None,
         terminal: false,
+        typed: None,
         always: None,
         words: true,
         call: call.map(key_of),
