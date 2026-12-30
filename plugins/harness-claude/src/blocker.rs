@@ -77,16 +77,20 @@ pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
             shown[shown.len().saturating_sub(30)..].to_vec()
         }
     };
-    let region: Vec<&str> = trim_blank(&region);
+    let width = lines.iter().map(|line| line.chars().count()).max();
+    let whole = top.filter(|&top| {
+        lines[top].starts_with('\u{2594}') && Some(lines[top].chars().count()) == width
+    });
+    let mut region: Vec<&str> = trim_blank(&region);
+    // A tall dialog can end above the rule with the session's name.
+    if whole.is_some() && region.last().is_some_and(|line| upper(line)) {
+        region.pop();
+        region = trim_blank(&region);
+    }
     if region.is_empty() {
         return None;
     }
-    let width = lines.iter().map(|line| line.chars().count()).max();
-    let titled = top.is_some_and(|top| {
-        lines[top].starts_with('\u{2594}')
-            && Some(lines[top].chars().count()) == width
-            && lines[top + 1] == region[0]
-    });
+    let titled = whole.is_some_and(|top| lines[top + 1] == region[0]);
     let footed = footed(&region);
     let title = region[0].trim();
     if (footed || titled)
@@ -188,11 +192,11 @@ fn option(line: &str) -> Option<(usize, DialogOption)> {
 }
 
 /// A dialog of options numbered from 1, the lines before the first its
-/// question.
+/// question: a plan there may number its own.
 fn choice(region: &[&str]) -> Option<Blocker> {
     let first = region
         .iter()
-        .position(|line| option(line).is_some_and(|(n, _)| n == 1))?;
+        .rposition(|line| option(line).is_some_and(|(n, _)| n == 1))?;
     let mut options = Vec::new();
     for line in &region[first..] {
         match option(line) {
@@ -330,6 +334,39 @@ mod tests {
         };
         assert_eq!(options.len(), 4);
         assert_eq!(options[3].label, "Chat about this");
+    }
+
+    /// A plan's own numbered steps are its question's, not its options.
+    #[test]
+    fn a_plan_that_numbers_its_steps_is_asked_with_the_dialogs_options() {
+        let plan = "   Ready to code?\n   Here is Claude's plan:\n  ╌╌╌╌╌╌╌╌╌╌\n   Plan\n   1. One\n   2. Two\n  ╌╌╌╌╌╌╌╌╌╌\n  ──────────\n   Would you like to proceed?\n\n   ❯ 1. Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session\n     2. Yes, manually approve edits\n     3. Tell Claude what to change\n        shift+tab to approve with this feedback\n\n   ctrl+g to edit in Vim · ~/.claude/plans/a.md · esc to cancel";
+        let Some(Blocker::Choice {
+            question, options, ..
+        }) = blocker(&under(plan))
+        else {
+            panic!("not a choice");
+        };
+        assert!(question.unwrap().ends_with("\nWould you like to proceed?"));
+        let labels: Vec<_> = options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session",
+                "Yes, manually approve edits",
+                "Tell Claude what to change"
+            ]
+        );
+    }
+
+    /// The session's name can be drawn under a dialog, which a quoted one is not.
+    #[test]
+    fn a_dialog_over_the_sessions_name_is_still_a_choice() {
+        let ask = "   Would you like to proceed?\n\n   ❯ 1. Yes, manually approve edits\n     2. Tell Claude what to change\n\n   ctrl+g to edit in Vim · esc to cancel";
+        let name = format!("{} Synthetic plan fixture ─", "─".repeat(55));
+        let open = format!("● ok\n{}\n{ask}\n{name}\n\n", "▔".repeat(80));
+        assert!(matches!(blocker(&open), Some(Blocker::Choice { .. })));
+        let quoted = open.replace(&"▔".repeat(80), &format!("  {}", "▔".repeat(76)));
+        assert!(matches!(blocker(&quoted), Some(Blocker::Unknown { .. })));
     }
 
     /// A model switch the Mod sees no hook of: only the worker reads which.

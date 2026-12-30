@@ -2,9 +2,9 @@
 """What a real Claude Code still runs in the background, against a stand-in model, once in a
 terminal and once without one, with a temporary folder of its own (`CLAUDE_CODE_TMPDIR`):
 
-- One turn starts a command and three watchers, then works on in the foreground: Claude stops one
-  watcher for its much output; the other three are listed, it and the foreground command are not,
-  and the count on the agent agrees.
+- One turn starts a command and three watchers, then works on in the foreground: all four are listed,
+  the foreground command is not. Claude stops one watcher for its much output: it leaves the list, and
+  the count on the agent agrees.
 - In a terminal, the Mod's helper is killed meanwhile: the one after it lists the same three.
 - One watcher ends while the turn goes on: it leaves the list, and asked for, it ended.
 - The others' output is read from Claude's own temporary folder.
@@ -39,7 +39,8 @@ def until(gate):
     return f'for i in $(seq 1200); do [ -e owned-{gate} ] && break; sleep 0.1; done'
 
 
-# Claude runs these one after another in the one turn.
+# Claude runs these one after another in the one turn. It stops a watcher only once that has printed too much
+# for 30 seconds on end: the noisy one prints for a minute at least, on any computer.
 CALLS = [
     ('toolu_command', 'Bash', {'command': f'echo command-said; {until("command")}',
                                'description': 'Owned command', 'run_in_background': True}),
@@ -147,6 +148,12 @@ def check(headless):
                             and (one['state'] == 'running') == running) and told
                 return wait(holds, lambda: f'Not just {names}: {now()}', timeout=timeout)['jobs']
 
+            def stopped_by_claude(job):
+                """Claude's transcript says that it stopped the watcher `job`."""
+                return any('[Monitor stopped' in line and job in line
+                           for path in (config / 'projects').rglob('*.jsonl')
+                           for line in path.read_text(errors='replace').splitlines())
+
             def helpers():
                 return {int(path.name[:-5].split('-')[4])
                         for path in owned_worker.native_records(env).glob('claude-native-*.json')}
@@ -163,8 +170,11 @@ def check(headless):
             assert sent.get('submitted') is True, sent
 
             every = ('Owned command', 'Owned watcher', 'Owned brief watcher')
-            started = {job['title']: job['id'] for job in listed(*every, timeout=90)}
+            noisy = 'Owned noisy watcher'
+            started = {job['title']: job['id'] for job in listed(*every, noisy, timeout=90)}
             wait(lambda: 'owned-foreground' in json.dumps(doing()), now)
+            wait(lambda: stopped_by_claude(started[noisy]),
+                 lambda: f'Claude did not stop the noisy watcher: {now()}', timeout=90)
             listed(*every)
             print('PASS a turn\'s command and watchers are listed, its foreground command and a watcher '
                   'Claude stopped are not', flush=True)

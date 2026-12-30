@@ -372,9 +372,6 @@ impl Handle for SpyHandle {
     fn create_for(&mut self, _manager: &str, _arguments: Value) -> Result<Value> {
         unreachable!()
     }
-    fn schedule_agents(&mut self) -> Result<Value> {
-        unreachable!()
-    }
 }
 
 #[test]

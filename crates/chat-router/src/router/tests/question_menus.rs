@@ -2308,6 +2308,35 @@ fn a_refused_approval_says_why_it_can_no_longer_be_answered() {
     }
 }
 
+/// A plan whose dialog the agent's screen does not show stays open, and so does its card.
+#[test]
+fn an_approval_whose_answer_alone_was_refused_keeps_its_buttons() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().approval_buttons = true;
+    router.tick().unwrap();
+    open_approval(&harness, &"a".repeat(32));
+    router.tick().unwrap();
+    harness.lock().approval_receipt =
+        Some(json!({"id": "live-a", "answered": false, "rejected": true, "reason": "invalid"}));
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let allow = button(&harness, "Allow once");
+    click(&harness, 1, destination.clone(), &allow);
+    router.tick().unwrap();
+    assert!(harness.lock().unanswerable.is_empty());
+    assert!(
+        harness
+            .lock()
+            .refusals
+            .iter()
+            .any(|text| text.contains("this is still open"))
+    );
+    harness.lock().approval_receipt = None;
+    click(&harness, 2, destination, &allow);
+    router.tick().unwrap();
+    assert_eq!(approval_calls(&harness).len(), 2);
+    assert!(router.state.topics[0].approvals.is_empty());
+}
+
 #[test]
 fn a_restarted_agent_retires_what_the_process_before_asked() {
     use crate::app_wire::{Answerable, UnanswerableReason};

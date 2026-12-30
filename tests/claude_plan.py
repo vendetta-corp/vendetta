@@ -13,6 +13,12 @@ which opens Claude's dialog. The owner answers it from a terminal of their own:
 
 Another Claude agent of the worker's that answers the plan from its shell is refused, as is a
 process the worker does not supervise; the plan stays open.
+
+With Claude's own variable that turns every prompt off, where the Mod hears no dialog:
+
+- Rejected with words, the model reads them; approved, the dialog's key is typed and Claude goes on
+  without prompts, as before planning.
+- The owner alone interrupts a turn that waits on a plan, which approves nothing; the agent then stops.
 """
 import json
 import os
@@ -79,7 +85,7 @@ while True:
     asked = json.loads(request.read_text())
     request.unlink()
     agent = next(a for a in call("list_agents")["result"]["agents"] if a["process_key"] == asked["process_key"])
-    answer = call("answer_agent_approval", {**asked["answer"], "id": agent["id"]})
+    answer = call(asked["method"], {**asked["answer"], "id": agent["id"]})
     (directory / "response.tmp").write_text(json.dumps(answer))
     (directory / "response.tmp").replace(directory / "response.json")
 '''
@@ -180,8 +186,10 @@ def main():
             return rpc.call('read_agent_approval', {'id': agent['id']})['approvals'] if agent else []
 
         def answer(id, allow, words=None):
-            asked = {'approval_id': id, 'allow': allow, **({'words': words} if words else {})}
-            (approver / 'request.tmp').write_text(json.dumps({'process_key': keys['plan'], 'answer': asked}))
+            return as_owner('answer_agent_approval', {'approval_id': id, 'allow': allow, **({'words': words} if words else {})})
+
+        def as_owner(method, asked):
+            (approver / 'request.tmp').write_text(json.dumps({'process_key': keys['plan'], 'method': method, 'answer': asked}))
             (approver / 'request.tmp').replace(approver / 'request.json')
             response = wait(lambda: (approver / 'response.json').exists()
                             and json.loads((approver / 'response.json').read_text()),
@@ -201,7 +209,8 @@ def main():
 
         def send(prompt):
             agent = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)
-            assert rpc.call('send_message', {'id': agent['id'], 'text': prompt}).get('submitted') is True
+            sent = rpc.call('send_message', {'id': agent['id'], 'text': prompt})
+            assert sent.get('submitted') is True, f'{sent}\n{screen()}'
 
         keys['plan'] = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)['process_key']
         send(PROMPT)
@@ -272,6 +281,46 @@ def main():
         assert late.get('rejected') is True and not late.get('answered'), late
         wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)
         print('PASS a plan answered in the terminal is told no more, and a late answer does nothing')
+
+        for session in ('plan', 'other'):
+            tmux('kill-session', '-t', session)
+        wait(lambda: not any(agent['provider'] == 'claude' for agent in rpc.call('list_agents')['agents']),
+             'The sessions before did not end', timeout=30)
+        keys.clear()
+        settings = json.loads((config / 'settings.json').read_text()) if (config / 'settings.json').exists() else {}
+        (config / 'settings.json').write_text(json.dumps({**settings, 'skipDangerousModePermissionPrompt': True}))
+        tmux('new-session', '-d', '-s', 'plan', '-x', '160', '-y', '60', '-c', str(project),
+             'env', 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1', 'claude', '--dangerously-skip-permissions')
+        keys['plan'] = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)['process_key']
+        send(PROMPT)
+        first = plan(FIRST)
+        told = answer(first, False, WORDS)
+        assert told.get('answered') is True, f'{told}\n{screen()}'
+        second = plan(SECOND)
+        assert 'SYNTHETIC WORDS NOT TOLD' not in screen(), screen()
+        wait(lambda: PLAN_DIALOG in screen(), lambda: f'The dialog did not open:\n{screen()}')
+        assert not (project / 'owned-after-plan.txt').exists(), screen()
+        told = answer(second, True)
+        assert told.get('answered') is True, f'{told}\n{screen()}'
+        wait(lambda: DONE in screen(), lambda: f'The turn did not end:\n{screen()}', timeout=60)
+        assert (project / 'owned-after-plan.txt').exists(), screen()
+        print('PASS with every prompt off, a plan is rejected with words, and approved into the mode before planning')
+
+        send(TERMINAL_PROMPT)
+        third = plan(THIRD)
+        refused = rpc.call('interrupt_agent', {'id': claude()['id']})
+        assert refused.get('rejected') is True and refused.get('reason') == 'approval', refused
+        refused = owned_worker.call_without_terminal(
+            env, 'interrupt_agent', {'approval': True}, process_key=keys['plan']).get('error') or ''
+        assert 'owner_only' in refused, refused
+        assert plan(THIRD) == third, 'A refused interrupt touched the plan'
+        interrupted = as_owner('interrupt_agent', {'approval': True})
+        assert not interrupted.get('rejected'), interrupted
+        agent = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)
+        assert agent['process_key'] == keys['plan'] and PLAN_DIALOG not in screen() and not approvals(), screen()
+        rpc.call('close_agent', {'id': agent['id']})
+        wait(lambda: claude() is None, lambda: f'Claude did not stop: {claude()}', timeout=30)
+        print('PASS the owner alone interrupts a turn that waits on a plan, and its agent then stops')
     finally:
         if owner is not None:
             owner.close()

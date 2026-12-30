@@ -1113,8 +1113,8 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         true => String::new(),
         false => current.process(),
     };
-    // Whoever resumes a declared one ends its pause; the worker on its own only
-    // wakes one stopped while idle.
+    // Whoever resumes a declared one ends its pause; the worker on its own and a
+    // schedule's run only wake one stopped while idle.
     let keys = [conversation.as_str(), process.as_str()];
     let its_file = vendetta_agents::agents::bindings::declared_here(&conversation, &process);
     if let Some(cwd) = &args.cwd {
@@ -1127,7 +1127,9 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     }
     let declared = if !its_file {
         None
-    } else if control.worker_caller() && control.saved_owners != Some(true) {
+    } else if control.schedule_runs()
+        || control.worker_caller() && control.saved_owners != Some(true)
+    {
         let claim = vendetta_agents::agents::bindings::claim_wake(&keys)?;
         ensure!(
             claim.is_some(),

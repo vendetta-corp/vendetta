@@ -129,6 +129,7 @@ impl Control {
         // Asked before it is routed: the agent's worker takes it as the owner's.
         if self.depth == 0
             && (OWNER_DECIDES.contains(&name)
+                || name == "interrupt_agent" && arguments["approval"] == true
                 || vendetta_protocol::reach::OF_THE_OWNER.contains(&name)
                     && self.supervised_caller())
         {

@@ -383,8 +383,4 @@ impl projects::Handle for Control {
     fn create_for(&mut self, manager: &str, arguments: Value) -> Result<Value> {
         Control::create_for(self, manager, arguments)
     }
-
-    fn schedule_agents(&mut self) -> Result<Value> {
-        Control::schedule_agents(self)
-    }
 }

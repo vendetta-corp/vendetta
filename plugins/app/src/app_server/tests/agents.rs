@@ -465,6 +465,9 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
                 };
                 match name {
                     "ok" => Some(Ok(json!({"id": id, "interrupt_sent": true}))),
+                    "approval" if params["approval"] == true => {
+                        Some(Ok(json!({"id": id, "interrupt_sent": true})))
+                    }
                     "idle" => refusal("not_running"),
                     "refused" => refusal("screen_unread"),
                     _ => None,
@@ -559,9 +562,10 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
         );
         assert!(reply["message"].as_str().unwrap().contains(says), "{reply}");
     }
+    // Over an approval, as the owner's.
+    assert_eq!(interrupt("4", &chats["approval"])["ok"], true);
     let before = sent(&calls.lock().unwrap());
     for (request, chat, says) in [
-        ("4", "approval", "approval is waiting"),
         ("5", "asking", "question is waiting"),
         ("6", "gone", "not running"),
     ] {
@@ -738,7 +742,7 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
         refused["message"]
             .as_str()
             .unwrap()
-            .contains("Resolve it in the agent's terminal"),
+            .contains("Answer it or interrupt the agent first"),
         "{refused}"
     );
     // Refused before any signal: no agent, two agents, or an open approval or question.

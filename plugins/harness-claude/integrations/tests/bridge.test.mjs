@@ -3755,14 +3755,13 @@ test('an interrupt aborts only the running main turn, once, and settles by the a
   for (const setup of [
     () => {},
     bridge => { running(bridge); bridge.tools.set('tool-1', { tool: 'AskUserQuestion' }); },
-    bridge => { running(bridge); bridge.asks.set('tool-1', { shown: true }); },
   ]) {
     const { bridge, $, calls } = fixture();
     const aborts = [];
     $.turn = { abort: async args => { aborts.push(args); } };
     setup(bridge);
     await bridge.dispatch($, interrupt, bridge.socket);
-    assert.deepEqual(aborts, [], 'idle, a question, or a permission dialog aborts nothing');
+    assert.deepEqual(aborts, [], 'idle or a question aborts nothing');
     assert.deepEqual(settled(calls), ['rejected']);
   }
 
@@ -3888,9 +3887,14 @@ test('the owner declines the main loop\'s permission dialog from Vendetta: the c
 });
 
 // A plan the main loop asks to go on with, its dialog open: `file` is what its plan file holds.
-const planning = async ({ plan = '# Ship it\n\n- one\n- two\n', check = {}, more = {} } = {}) => {
+// `byState`, its dialog is known by Claude's state alone; `modes` are those the session was in.
+const planning = async ({ plan = '# Ship it\n\n- one\n- two\n', check = {}, more = {}, byState = false, modes = [] } = {}) => {
   globalThis.crypto ??= webcrypto;
-  const harness = await nativeHookHarness();
+  const harness = await nativeHookHarness(byState ? { variables: { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: '1' } } : {});
+  for (const mode of modes) {
+    harness.store.set('mode', { value: mode, version: 1 });
+    await harness.invoke('state.set', { value: mode }, async () => ({ isSet: true }), { plugin: 'engine', key: 'mode' });
+  }
   const { after } = harness.$.clock;
   harness.$.clock.after = (ms, fn) => (ms === PLAN_LOOK_MS ? new Promise(resolve => setImmediate(resolve)) : after(ms, fn));
   const it = { harness, plan, file: plan, local: deferred(), reads: 0 };
@@ -3904,6 +3908,10 @@ const planning = async ({ plan = '# Ship it\n\n- one\n- two\n', check = {}, more
   await harness.invoke('turn.start', { turnId: 'turn', text: 'plan' }, async () => ({ turnId: 'turn' }));
   it.call = harness.invoke('tool.call', { tool: 'ExitPlanMode', tool_use_id: 'plan', ...input }, async () => {
     await harness.invoke('tool.check', { tool: 'ExitPlanMode', tool_use_id: 'plan', input, approver: 'person', ...check }, async () => ({ decision: 'ask', reason: 'Exit plan mode?' }));
+    if (byState) {
+      await harness.invoke('session.state', { status: 'waiting', waitingFor: 'permission prompt' }, async () => ({}));
+      return it.local.promise;
+    }
     // Claude's: the hook beside its dialog, whichever ends first.
     const decided = harness.invoke('classic.PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: input }, async () => ({}));
     it.hook = decided;
@@ -3962,6 +3970,60 @@ test('the owner rejects a plan from Vendetta, and Claude reads their words', { t
       assert.equal((await settledWhere(it.harness, 2)).status, 'accepted');
     } finally { await it.close(); }
   }
+});
+
+test('with dialogs read from Claude\'s state, the owner rejects a plan, and approves the one shown by its dialog alone', { timeout: 4000 }, async () => {
+  for (const [modes, typed] of [[['bypassPermissions', 'plan'], 'bypassPermissions'], [['plan'], 'default']]) {
+    const it = await planning({ byState: true, modes });
+    try {
+      const { approvals: [open] } = await it.asking(ask => ask.plan);
+      assert.deepEqual([open.plan, open.typed, open.terminal], [it.plan, typed, undefined]);
+      // Approved, it still waits: only the dialog's keys go on with it.
+      it.harness.poll(approve(open.id, true));
+      assert.equal((await settledWhere(it.harness, 1)).status, 'terminal');
+      assert.equal(it.harness.states.at(-1).approvals[0].id, open.id);
+      // Another plan by then, it is not for typing.
+      it.file = '# Ship less\n';
+      it.harness.poll(approve(open.id, true));
+      assert.equal((await settledWhere(it.harness, 2)).status, 'rejected');
+      const { approvals: [edited] } = await it.asking(ask => ask.plan === '# Ship less\n');
+      assert.notEqual(edited.id, open.id);
+      it.harness.poll(approve(edited.id, false, { words: 'Smaller steps, please.' }));
+      assert.match((await it.call).deny, /Smaller steps, please\./);
+      assert.equal((await settledWhere(it.harness, 3)).status, 'accepted');
+      assert.equal((await it.harness.stateWhere(state => state.state !== 'approval')).state, 'running');
+    } finally { await it.close(); }
+  }
+});
+
+test('an interrupt ends the call whose dialog is open, a plan\'s or a subagent\'s, for the owner alone', { timeout: 4000 }, async () => {
+  const stop = (more = {}) => ({ id: [...webcrypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join(''), session_id: 'session', op: 'interrupt', ...more });
+  for (const byState of [true, false]) {
+    const it = await planning({ byState });
+    try {
+      await it.asking(ask => ask.plan);
+      // A plain one, as an agent's sent before the dialog opened, and Send now's close none.
+      for (const [nth, more] of [{}, { held: true }, { held: true, approval: true }].entries()) {
+        it.harness.poll(stop(more));
+        assert.equal((await settledWhere(it.harness, nth + 1)).status, 'rejected');
+      }
+      it.harness.poll(stop({ approval: true }));
+      assert.match((await it.call).deny, /interrupted this turn/);
+      assert.equal(it.approved, undefined);
+      await it.harness.invoke('turn.complete', { turnId: 'turn', reason: 'completed', isAborted: false }, async () => ({ text: '' }));
+      assert.equal((await settledWhere(it.harness, 4)).status, 'accepted');
+      assert.equal((await it.harness.stateWhere(state => state.state !== 'approval')).approvals, undefined);
+    } finally { await it.close(); }
+  }
+  // The main turn over, a subagent still asks.
+  const { bridge, $, calls } = fixture();
+  const ended = [];
+  bridge.state = 'idle';
+  bridge.asks.set('child-bash', { shown: true, agent: 'child' });
+  bridge.agentCalls.set('child-bash', { interrupt: result => ended.push(result) });
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'interrupt', approval: true }, bridge.socket);
+  assert.deepEqual(ended, [{ deny: 'The owner interrupted this turn from Vendetta.' }]);
+  assert.deepEqual(calls.filter(call => call.url.endsWith('/settle')).map(call => call.body.status), ['accepted']);
 });
 
 test('a plan edited in the terminal is another plan: the answer for the one before does nothing', { timeout: 2000 }, async () => {
