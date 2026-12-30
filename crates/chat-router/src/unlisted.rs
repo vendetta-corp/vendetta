@@ -40,7 +40,7 @@ pub(super) struct Before {
 
 /// An input that was read and not taken yet.
 pub(super) struct Left {
-    destination: Destination,
+    pub(super) destination: Destination,
     since: Instant,
     /// Its message shows that it waits.
     marked: bool,

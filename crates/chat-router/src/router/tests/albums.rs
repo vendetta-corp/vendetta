@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn album_member(sequence: i64, destination: Destination) -> Incoming {
+pub(super) fn album_member(sequence: i64, destination: Destination) -> Incoming {
     let mut update = rich_update(sequence, destination);
     update.message_id = Some(sequence.to_string());
     update.media_group_id = Some("album-group".into());

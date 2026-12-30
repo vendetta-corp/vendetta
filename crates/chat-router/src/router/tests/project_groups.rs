@@ -699,6 +699,86 @@ fn a_chat_that_changes_group_keeps_what_is_held_for_its_agent() {
     assert_eq!(super::question_menus::last_delivery(&harness, 43), None);
 }
 
+/// So does an open delete confirmation: its Yes deletes the chat.
+#[test]
+fn a_chat_that_changes_group_keeps_its_delete_confirmation() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    let destination = regrouped(&harness, &mut router, |harness, router| {
+        update(router, harness, 42, "/delete", false);
+        router.tick().unwrap();
+        assert_eq!(router.delete_confirmations.len(), 1);
+    });
+    let token = button(&harness, "Yes, delete");
+    click(&harness, 43, destination, &token);
+    router.tick().unwrap();
+    let said = harness.lock().callbacks.last().unwrap().1.clone();
+    assert!(said.starts_with("Deletion accepted"), "{said}");
+}
+
+/// So does a failed voice note's Retry.
+#[test]
+fn a_chat_that_changes_group_keeps_its_voice_retry() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    harness.lock().voices.insert(
+        "private-voice-file".into(),
+        super::super::harness::tagged_wav(1),
+    );
+    router.transcriber = Some(Arc::new(FakeTranscriber {
+        harness: harness.clone(),
+        text: "heard on retry".into(),
+    }));
+    let destination = regrouped(&harness, &mut router, |harness, router| {
+        // Where a failed voice note offers Retry.
+        harness.lock().telegram = true;
+        harness.lock().fail_transcription = true;
+        queue_voice(router, harness, 42);
+        tick_voice(router).unwrap();
+        harness.lock().fail_transcription = false;
+    });
+    let token = retry_button(&harness).expect("a Retry button");
+    click(&harness, 43, destination, &token);
+    tick_voice(&mut router).unwrap();
+    assert_eq!(
+        super::question_menus::sent_prompts(&harness),
+        ["heard on retry"]
+    );
+}
+
+/// So does an album whose first members came before the move, with what was
+/// sent behind it: all go once, and nothing is told as lost.
+#[test]
+fn a_chat_that_changes_group_keeps_its_split_album() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    for id in ["file-42", "file-44"] {
+        let mut harness = harness.lock();
+        harness.documents.insert(id.into(), b"file".to_vec());
+    }
+    let destination = regrouped(&harness, &mut router, |harness, router| {
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let member = super::albums::album_member(42, destination);
+        harness.lock().rich_updates.push(member);
+        update(router, harness, 43, "behind", false);
+        router.tick().unwrap();
+        assert_eq!(router.deferred_inputs.len(), 1);
+    });
+    let member = super::albums::album_member(44, destination.clone());
+    harness.lock().rich_updates.push(member);
+    router.tick().unwrap();
+    assert_eq!(router.albums.len(), 1);
+    assert_eq!(router.state.albums.len(), 1);
+    super::albums::quiet_album(&mut router);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let sent = super::question_menus::sent_prompts(&harness);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(
+        sent[0].contains("caption-42") && sent[0].contains("caption-44"),
+        "{sent:?}"
+    );
+    assert_eq!(sent[1], "behind");
+}
+
 /// A sandbox is its own project (owner, 2026-12-04). Its agents' chats that
 /// sat with a checkout of the same repository, once both carried that
 /// repository's id, move to the sandbox project's group once: the live ones,
