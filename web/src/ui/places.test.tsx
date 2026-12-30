@@ -18,6 +18,14 @@ async function project(name: string, before?: () => Promise<unknown>) {
 
 const placeNote = () => document.querySelector(".new-chat__where");
 
+/** The fleet's mac, not mac-mini beside it. */
+const MAC = /^mac(?!-)/;
+
+/** Picks a place of acme-art.shop by its name in the open sheet, once listed: the form shows the places it knew until it has read them again. */
+async function pickPlace(user: Awaited<ReturnType<typeof openApp>>["user"], name: RegExp) {
+  await user.click(await within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).findByRole("option", { name }));
+}
+
 test("a new agent starts on its project's default place, or another picked from its places", async () => {
   const { user } = await project("acme-art.shop");
   await user.click(within(document.querySelector<HTMLElement>(".screen--project .screen__head")!).getByRole("button", { name: "New agent" }));
@@ -203,7 +211,7 @@ test("hosts first, then the project's sandbox: one with no checkout clones there
   await waitFor(() => expect(chat.getByRole("button", { name: "Host: This computer, new sandbox" })).toHaveTextContent(/^This computernew sandbox$/));
   expect(placeNote()).toHaveTextContent("Makes a sandbox for acme-art.shop first");
   await user.click(chat.getByRole("button", { name: "Host: This computer, new sandbox" }));
-  await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[3]);
+  await pickPlace(user, MAC);
   await chat.findByRole("button", { name: "Host: mac" });
   expect(placeNote()).toHaveTextContent("Clones acme-art.shop there first");
   // Claude may not run there, which is known once what it can start with was read.
@@ -266,7 +274,7 @@ test("a place's rules gray a denied harness and login with the reason, and a pla
   await user.click(await screen.findByRole("menuitemradio", { name: "Claude on gpu-rig" }));
   // The Mac denies omp Claude from this worker: the pick moves to its default there, the denied login grayed with why.
   await user.click(chat.getByRole("button", { name: "Host: gpu-rig" }));
-  await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[3]);
+  await pickPlace(user, MAC);
   await chat.findByRole("button", { name: "Host: mac" });
   // Under the place, one muted line each: the harnesses it refuses, then the chosen harness's logins.
   expect(all("p", chat.getByTestId("new-chat-placement")).map((p) => p.textContent)).toEqual([
@@ -296,11 +304,14 @@ test("a place's rules gray a denied harness and login with the reason, and a pla
 test("a place that denies the chosen harness moves it to one it allows", async () => {
   const { user } = await project("acme-art.shop");
   await mock("/fleet-places");
+  // The sheet is open before the Mac is listed.
+  await mock("/delay?request=agents.projects&ms=500");
   await user.click(within(document.querySelector<HTMLElement>(".screen--project .screen__head")!).getByRole("button", { name: "New agent" }));
   const chat = newChatScreen();
   await chat.findByRole("button", { name: "Harness: Claude" });
   await user.click(await chat.findByRole("button", { name: "Host: gpu-rig" }));
-  await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[3]);
+  await pickPlace(user, MAC);
+  await chat.findByRole("button", { name: "Host: mac" });
   await waitFor(() => expect(chat.queryByRole("button", { name: "Harness: Claude" })).toBeNull());
   expect(chat.getByRole("button", { name: /^Login: / })).not.toHaveTextContent("Claude");
 });
@@ -338,10 +349,10 @@ test("a login the new place refuses gives way to the preselected one, and stays 
   // On gpu-rig everything is allowed: no lines. The Mac refuses that pick; back on gpu-rig, the preselected one stays.
   expect(chat.queryByTestId("new-chat-placement")).not.toBeInTheDocument();
   await user.click(chat.getByRole("button", { name: "Host: gpu-rig" }));
-  await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[3]);
+  await pickPlace(user, MAC);
   await chat.findByRole("button", { name: "Login: Claude on the coordinator" });
   await user.click(chat.getByRole("button", { name: "Host: mac" }));
-  await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[0]);
+  await pickPlace(user, /^gpu-rig/);
   await chat.findByRole("button", { name: "Login: Claude on gpu-rig" });
   await user.type(chat.getByRole("textbox", { name: "First message" }), "Check the cart");
   await user.click(chat.getByRole("button", { name: "Start the agent in acme-art.shop" }));
