@@ -53,8 +53,11 @@ pub fn with_instructions<T>(instructions: Option<String>, launch: impl FnOnce() 
     launch()
 }
 
-/// These terminals' launches, placed in none of them.
-pub struct Headless<'a>(pub &'a Terminals);
+/// The launches of `provider`, placed in none of these terminals.
+pub struct Headless<'a> {
+    pub terminals: &'a Terminals,
+    pub provider: &'a str,
+}
 
 fn no_screen<T>() -> Result<T> {
     bail!("This agent runs without a terminal")
@@ -62,7 +65,7 @@ fn no_screen<T>() -> Result<T> {
 
 impl Terminal for Headless<'_> {
     fn socket(&self) -> &Path {
-        self.0.socket()
+        self.terminals.socket()
     }
     fn server_key(&self) -> Result<String> {
         Ok(server())
@@ -71,10 +74,10 @@ impl Terminal for Headless<'_> {
         true
     }
     fn panes(&self) -> Result<Vec<Pane>> {
-        Terminal::panes(self.0)
+        Terminal::panes(self.terminals)
     }
     fn sessions(&self) -> Result<(String, Vec<Session>)> {
-        Terminal::sessions(self.0)
+        Terminal::sessions(self.terminals)
     }
     fn capture(&self, _: &Pane, _: u32) -> Result<String> {
         no_screen()
@@ -113,7 +116,7 @@ impl Terminal for Headless<'_> {
         let instructions = INSTRUCTIONS
             .with(|slot| slot.borrow_mut().take())
             .filter(|text| !text.is_empty());
-        let keep = keeper(cwd, command, instructions.is_some())
+        let keep = keeper(self.provider, cwd, command, instructions.is_some())
             .map_err(|error| NothingStarted(format!("{error:#}")))?;
         Ok(LaunchReceipt {
             target: String::new(),
@@ -124,9 +127,9 @@ impl Terminal for Headless<'_> {
     }
 }
 
-/// Refuses what surely would not run without a terminal.
-pub fn check(cwd: &str, command: &[&str]) -> Result<()> {
-    let mut check = program(cwd, command)?;
+/// Refuses a `command` of `provider` that surely would not run without a terminal.
+pub fn check(provider: &str, cwd: &str, command: &[&str]) -> Result<()> {
+    let mut check = program(provider, cwd)?;
     let check = check.args(["keep", "--check"]).args(command);
     let said = check.stdin(Stdio::null()).output()?;
     let why = String::from_utf8_lossy(&said.stderr);
@@ -245,24 +248,23 @@ fn waits_here(kept: &Kept) -> bool {
     })
 }
 
-/// The program that keeps what `command` starts, where one may run.
-fn program(cwd: &str, command: &[&str]) -> Result<Command> {
+/// The program that keeps agents of `provider`, where one may run.
+fn program(provider: &str, cwd: &str) -> Result<Command> {
     vendetta_base::settings::person::refuse_host("a launch")?;
     vendetta_base::settings::sandboxes::refuse_clone(cwd)?;
-    let id = crate::agents::launch::launches(command).context("Unknown harness")?;
     ensure!(
-        crate::agents::harness::capabilities(&id).headless,
-        "{id} agents can't run without a terminal"
+        crate::agents::harness::capabilities(provider).headless,
+        "{provider} agents can't run without a terminal"
     );
-    let program = crate::agents::native::helper_program(&id)?;
+    let program = crate::agents::native::helper_program(provider)?;
     let mut program = vendetta_instance::command(program);
     program.current_dir(cwd);
     Ok(program)
 }
 
-/// The keeper of what `command` starts, not running yet.
-fn keeper(cwd: &str, command: &[&str], has_instructions: bool) -> Result<Command> {
-    let mut keep = program(cwd, command)?;
+/// The keeper of the agent of `provider` that `command` starts, not running yet.
+fn keeper(provider: &str, cwd: &str, command: &[&str], has_instructions: bool) -> Result<Command> {
+    let mut keep = program(provider, cwd)?;
     keep.arg("keep");
     if has_instructions {
         keep.arg("--instructions-stdin");

@@ -1,5 +1,6 @@
 // Keeps one authenticated WebSocket alive with reconnect and resume.
 import type { Endpoints, WorkerAddress } from "../kit/connect";
+import { faultName } from "../kit/faults";
 import * as kit from "../kit/rust";
 
 export type Credentials = { kind: "token"; token: string } | { kind: "pairing"; code: string; deviceName: string };
@@ -450,11 +451,10 @@ export class Session {
   }
 
   private frameError(error: unknown, frame?: Record<string, unknown>) {
-    console.error("Vendetta: a frame from the server could not be applied", frame?.type, error);
     try {
       this.options.onFrameError?.(error, frame);
     } catch (again) {
-      console.error("Vendetta: handling that failure failed too", again);
+      console.error(`Vendetta: handling a failed frame failed too, ${faultName({ step: "session", error: again })}`);
     }
   }
 

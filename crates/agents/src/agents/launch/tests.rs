@@ -149,13 +149,28 @@ fn a_launch_that_started_nothing_leaves_no_claim() {
     let launched = |command| {
         let guard = reacquire(dir.path(), "thread");
         let destination = LaunchDestination::New { name: "project" };
-        place(&stub, "/", destination, &[command], Some(&guard)).unwrap_err()
+        let error = place(&stub, "/", destination, &[command], Some(&guard)).unwrap_err();
+        (error.to_string(), guard.claimed.get())
     };
-    let refused = launched("refused");
-    assert_eq!(refused.to_string(), "Taken. Nothing was started.");
+    assert_eq!(
+        launched("refused"),
+        ("Taken. Nothing was started.".into(), false)
+    );
     // Free for the next try, which is not answered: that one stays fenced.
-    launched("lost");
+    assert!(launched("lost").1);
     assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+}
+
+#[test]
+fn a_resume_that_fails_before_its_launch_started_nothing() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let mut entry = crate::agents::harness::sessions::tests::exited_entry(dir.path());
+    entry.provider = "fixture".into();
+    entry.session_id = "--last".into();
+    let terminals = crate::terminals::terminal::Terminals::new(dir.path().join("unused.sock"));
+    let error = restore(&terminals, &entry).unwrap_err();
+    assert!(error.is::<NothingStarted>(), "{error:#}");
 }
 
 #[test]

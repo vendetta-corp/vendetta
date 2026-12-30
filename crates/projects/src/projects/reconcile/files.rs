@@ -89,7 +89,8 @@ pub(super) fn fetch_change(
 
 impl Reconciler {
     /// The workflows each trusted file applies, by its project, as the
-    /// owner approved them: a file that stopped checking keeps its last.
+    /// owner approved them: a file that stopped checking, or can't be read,
+    /// keeps its last; one gone from its branch has none.
     /// With a coordinator, those of the files this worker runs are sent up,
     /// and those other workers run are taken from it, so a project's agents
     /// read them on every worker.
@@ -112,13 +113,12 @@ impl Reconciler {
             let Some(applied) = seen.applied.as_ref().filter(|_| trust.trusts(folder)) else {
                 continue;
             };
-            if applied.workflows.is_empty() {
-                continue;
-            }
             let id = file::project_key(folder);
-            let named = id.as_deref().and_then(crate::projects::registry::name_of);
-            for project in std::iter::once(applied.project.clone()).chain(named) {
-                add(project, &applied.workflows);
+            if !applied.workflows.is_empty() {
+                let named = id.as_deref().and_then(crate::projects::registry::name_of);
+                for project in std::iter::once(applied.project.clone()).chain(named) {
+                    add(project, &applied.workflows);
+                }
             }
             if let Some(id) = id {
                 own.insert(id, applied.workflows.clone());
@@ -138,9 +138,18 @@ impl Reconciler {
             return;
         }
         let store = crate::projects::registry::store();
+        // One trusted whose file was never read here, as after a restart: what it says is not known.
+        let unknown = |root: &String| {
+            trust.trusts(root)
+                && self
+                    .files
+                    .get(root)
+                    .is_none_or(|seen| seen.applied.is_none())
+        };
         let runs: BTreeSet<String> = self
             .roots
             .iter()
+            .filter(|root| !unknown(root))
             .filter_map(|root| file::project_key(root))
             .filter(|id| store.runs_declared(id))
             .collect();
@@ -313,10 +322,11 @@ impl Reconciler {
                     if let Some(at) = at {
                         fetched.push(at);
                     }
-                    read.text
+                    // With no commit nothing was read: not fetched yet, or its ref is unreadable.
+                    (read.text, !read.commit.is_empty())
                 });
-            let text = match read {
-                Ok(text) => text,
+            let (text, known) = match read {
+                Ok(read) => read,
                 Err(error) => {
                     let seen = self.files.entry(root.clone()).or_default();
                     seen.error = Some(format!("{error:#}"));
@@ -329,6 +339,9 @@ impl Reconciler {
                 seen.text = None;
                 seen.error = None;
                 seen.missing = true;
+                if known {
+                    seen.applied = Some(Checked::none(&root));
+                }
                 continue;
             };
             let seen = self.files.entry(root.clone()).or_default();
