@@ -24,11 +24,11 @@ pub const SYNCED_PROVIDER: (&str, &str) = ("synced", "vendetta");
 /// Config's secrets as the file reads now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FromConfig {
+    /// `[secrets]`, a platform whose own table turns its cards off
+    /// (`secret_approvals`) off in `approvals` too.
     pub policy: Policy,
     /// Every `{ secret = REF }` in a `[plugins.NAME]` table, `new` unset.
     pub references: Vec<ConfigReference>,
-    /// Plugins whose table sets `secret_approvals = false`.
-    pub approvals_off: Vec<String>,
     /// Each plugin's `command`, for those whose table sets one.
     pub commands: BTreeMap<String, Vec<String>>,
     /// Each `{ command = [...] }` value under a `[plugins.NAME]` table: the
@@ -60,7 +60,7 @@ pub fn read_config(path: &std::path::Path) -> Result<FromConfig> {
 
 pub(crate) fn parse_config(raw: &str) -> Result<FromConfig> {
     let table: toml::Table = toml::from_str(raw).context("Parse the config")?;
-    let policy = match table.get("secrets") {
+    let mut policy: Policy = match table.get("secrets") {
         Some(section) => section
             .clone()
             .try_into()
@@ -71,6 +71,8 @@ pub(crate) fn parse_config(raw: &str) -> Result<FromConfig> {
         Some(toml::Value::Table(plugins)) => plugin_tables(plugins, ""),
         _ => FromConfig::default(),
     };
+    // Off in either wins.
+    policy.approvals.append(&mut config.policy.approvals);
     config.policy = policy;
     Ok(config)
 }
@@ -101,7 +103,7 @@ pub fn coordinator_commands(plugins: &toml::Table) -> BTreeMap<String, Vec<Strin
 /// What `[plugins]` names of secrets, each plugin named `prefix` + its table.
 fn plugin_tables(plugins: &toml::Table, prefix: &str) -> FromConfig {
     let mut references = Vec::new();
-    let mut approvals_off = Vec::new();
+    let mut policy = Policy::default();
     let mut commands = BTreeMap::new();
     let mut commanded = Vec::new();
     for (plugin, value) in plugins {
@@ -134,8 +136,9 @@ fn plugin_tables(plugins: &toml::Table, prefix: &str) -> FromConfig {
             &mut references,
             &mut commanded,
         );
-        if value.get("secret_approvals") == Some(&toml::Value::Boolean(false)) {
-            approvals_off.push(plugin.clone());
+        // Anything but `true` is off.
+        if (value.get("secret_approvals")).is_some_and(|on| *on != toml::Value::Boolean(true)) {
+            policy.approvals.insert(plugin.clone(), false);
         }
     }
 
@@ -143,9 +146,8 @@ fn plugin_tables(plugins: &toml::Table, prefix: &str) -> FromConfig {
         reference.command = commands.get(&reference.plugin).cloned().unwrap_or_default();
     }
     FromConfig {
-        policy: Policy::default(),
+        policy,
         references,
-        approvals_off,
         commands,
         commanded,
     }
@@ -351,12 +353,20 @@ pub(crate) fn pending(
         })
         .collect();
     let in_force = tightened(&current.policy, &confirmed.policy);
-    let loosens = added(&current.policy, &in_force) != Policy::default();
-    if !loosens && providers.is_empty() && references.iter().all(|reference| !reference.new) {
+    let added = added(&current.policy, &in_force);
+    if added == Policy::default()
+        && providers.is_empty()
+        && references.iter().all(|reference| !reference.new)
+    {
         return None;
     }
+    // Of `approvals`, what comes back on: off needs no confirmation.
+    let waits = Policy {
+        approvals: added.approvals,
+        ..current.policy.clone()
+    };
     Some(PendingConfig {
-        hash: hash(&current.policy, &references, &providers),
+        hash: hash(&waits, &references, &providers),
         policy: current.policy.clone(),
         references,
         providers,

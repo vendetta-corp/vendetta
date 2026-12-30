@@ -2478,6 +2478,143 @@ fn pending_secrets_card_is_raised_and_alerted_once_across_restarts() {
     assert_eq!(alerted2.lock().unwrap().len(), 1);
 }
 
+/// Off applies at once; on again waits for the owner, however it is written.
+#[test]
+fn a_platforms_cards_come_back_once_the_owner_confirms() {
+    const TABLE: &str = "[plugins.telegram]\nsecret_approvals = false\n";
+    const SECTION: &str = "[secrets]\napprovals = { telegram = false }\n";
+    for (off, on) in [
+        (TABLE, "[plugins.telegram]\n"),
+        (TABLE, "[plugins.telegram]\nsecret_approvals = true\n"),
+        (TABLE, "[plugins.other]\nsecret_approvals = true\n"),
+        (TABLE, ""),
+        (TABLE, "[secrets]\napprovals = { telegram = true }\n"),
+        (SECTION, ""),
+        (SECTION, "[secrets]\napprovals = { telegram = true }\n"),
+        (SECTION, "[plugins.telegram]\nsecret_approvals = true\n"),
+    ] {
+        let setup = setup();
+        let write = |text: &str| *setup.config.lock().unwrap() = text.to_owned();
+        let shows = |name: &str| setup.secrets.approvals_on(name).unwrap();
+        let cards = || setup.secrets.requests(&Who::Owner);
+        // Never off: on, and nothing is asked.
+        write(on);
+        setup.secrets.check_pending();
+        assert!(shows("telegram") && cards().is_empty(), "{on}");
+
+        write(off);
+        assert!(!shows("telegram") && !shows("coordinator-telegram"));
+        assert!(shows("discord"));
+        setup.secrets.check_pending();
+        assert!(cards().is_empty(), "off asks nothing: {off}");
+
+        // Kept over a restart.
+        *setup.secrets.store.lock().unwrap() = None;
+        write(on);
+        assert!(!shows("telegram") && !shows("coordinator-telegram"), "{on}");
+        let refused = methods::serve(
+            &setup.secrets,
+            "secret_requests",
+            serde_json::json!({}),
+            Ok(TELEGRAM()),
+            &stop(),
+        );
+        assert!(refused.is_err(), "{on}");
+        setup.secrets.check_pending();
+        let card = cards().remove(0);
+        let confirm = card.confirm.unwrap();
+        assert_eq!(confirm.changes.len(), 1, "{on}");
+        assert_eq!(confirm.changes[0].title, "telegram");
+        // Another computer takes the card as it is.
+        assert!(asks::worded_secrets(&confirm.changes));
+        assert!(asks::verify_secrets_confirm_hash(&confirm.changes, &confirm.hash).is_some());
+
+        // Denied: off still. Off and on again: its card again.
+        let decide = |id: &str, allow: bool| {
+            let args = serde_json::json!({"request": id, "allow": allow});
+            let args = serde_json::from_value(args).unwrap();
+            setup.secrets.decide(&APP(), &args).unwrap();
+            setup.secrets.check_pending();
+        };
+        decide(&card.id, false);
+        assert!(cards().is_empty() && !shows("telegram"));
+        write(off);
+        setup.secrets.check_pending();
+        write(on);
+        setup.secrets.check_pending();
+        decide(&cards()[0].id, true);
+        assert!(cards().is_empty() && shows("telegram"), "{on}");
+        let view = setup.secrets.policy_view().unwrap();
+        assert!(view.config_pending.is_none(), "{on}");
+    }
+}
+
+/// What a terminal listed before a platform's cards came to wait is not a yes to them.
+#[test]
+fn a_yes_covers_only_the_platforms_it_listed() {
+    let setup = setup();
+    let write = |text: &str| *setup.config.lock().unwrap() = text.to_owned();
+    let pending = || setup.secrets.policy_view().unwrap().config_pending.unwrap();
+    let vault = "[secrets]\nagent_vaults = [\"test://Builds\"]\n";
+    write(vault);
+    let listed = pending().hash;
+    write(&format!(
+        "{vault}[plugins.telegram]\nsecret_approvals = false\n"
+    ));
+    setup.secrets.check_pending();
+    // Off waits for nobody, and what else waits is the same.
+    assert_eq!(pending().hash, listed);
+    write(vault);
+    assert!(setup.secrets.confirm(&Who::Owner, &listed).is_err());
+    assert!(!setup.secrets.approvals_on("telegram").unwrap());
+}
+
+/// While the config can't be read, what was off stays off and no card says otherwise.
+#[test]
+fn an_unreadable_config_changes_no_platforms_cards() {
+    let setup = setup();
+    let write = |text: &str| *setup.config.lock().unwrap() = text.to_owned();
+    write("[plugins.telegram]\nsecret_approvals = \"off\"\n");
+    setup.secrets.check_pending();
+    write("[plugins.telegram\n");
+    setup.secrets.check_pending();
+    assert!(!setup.secrets.approvals_on("telegram").unwrap());
+    assert!(setup.secrets.requests(&Who::Owner).is_empty());
+    let view = setup.secrets.policy_view().unwrap();
+    assert!(view.config_pending.is_none());
+
+    // A card already up stays, and a yes to it is none while it can't be checked.
+    write("");
+    setup.secrets.check_pending();
+    let card = setup.secrets.requests(&Who::Owner).remove(0);
+    write("[plugins.telegram\n");
+    setup.secrets.check_pending();
+    assert_eq!(setup.secrets.requests(&Who::Owner).len(), 1);
+    let args = serde_json::json!({"request": card.id, "allow": true});
+    let args = serde_json::from_value(args).unwrap();
+    assert!(setup.secrets.decide(&APP(), &args).is_err());
+    assert!(!setup.secrets.approvals_on("telegram").unwrap());
+}
+
+/// The app shows no card while its own are off, so the owner is told.
+#[test]
+fn the_owner_is_told_when_the_apps_own_cards_wait() {
+    let setup = setup();
+    let fake = Arc::new(FakeOwnerAgents::default());
+    (fake.in_an_app).store(true, Ordering::Relaxed);
+    setup.secrets.install_owner_agents(fake);
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hears = told.clone();
+    *setup.secrets.tell.lock().unwrap() = Some(Arc::new(move |text: &str| {
+        hears.lock().unwrap().push(text.to_owned());
+    }));
+    for (text, count) in [("[plugins.app]\nsecret_approvals = false\n", 0), ("", 1)] {
+        *setup.config.lock().unwrap() = text.to_owned();
+        setup.secrets.check_pending();
+        assert_eq!(told.lock().unwrap().len(), count, "{text}");
+    }
+}
+
 #[test]
 fn a_card_that_cannot_show_every_change_is_confirmed_in_a_terminal_alone() {
     let setup = setup();

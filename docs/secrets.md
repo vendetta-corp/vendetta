@@ -108,7 +108,7 @@ An agent asking for an item in
 another vault is told it doesn't exist, and you see no card.
 
 Changes to `[secrets]` that let agents do more (a vault, an allow entry, YOLO), or turn a
-platform's `approvals` back on, wait for `vendetta secret confirm`, as references do. The
+platform's cards back on (`approvals`, or its table's `secret_approvals`), wait for `vendetta secret confirm`, as references do. The
 card lists every change whole; when there is more than a card can show it says so, and you
 confirm in a terminal. Changes that let agents do less apply at once.
 
@@ -160,7 +160,8 @@ only the cards of agents on the worker you are logged in to, and say so. Answer 
 app, or in a terminal on the machine whose agent asks. This prevents accidents; it is not a security
 boundary.
 
-Telegram and Discord show cards unless their table says `secret_approvals = false`.
+Telegram and Discord show cards unless their table says `secret_approvals = false`. Off applies
+at once; removing the line, or `true`, shows cards again once you confirm it with `vendetta secret confirm`.
 They never show an ask or a confirmation (below): those are in the apps and the chooser.
 With a coordinator, one turned off on a worker shows no card of that worker's agents anywhere.
 
