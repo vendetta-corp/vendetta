@@ -177,13 +177,6 @@ fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Va
     let args: ProjectSet = serde_json::from_value(arguments)?;
     let store = vendetta_projects::projects::registry::store();
     store.writable()?;
-    if let Some(place) = args
-        .default_place
-        .as_ref()
-        .filter(|place| *place != vendetta_protocol::rpc::projects::AUTO)
-    {
-        store.check_place(place)?;
-    }
     let before = vendetta_projects::projects::registry::records()?
         .into_iter()
         .find(|record| record.id == args.id);

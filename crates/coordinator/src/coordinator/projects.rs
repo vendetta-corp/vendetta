@@ -88,25 +88,21 @@ impl View<'_> {
     }
 
     /// A place as the caller names it, stored: its own `host` and sandboxes,
-    /// another worker by name. `None` names nothing known.
+    /// any worker, itself too, by name. `None` names nothing known.
     fn stored(&self, place: &str) -> Option<String> {
-        let other = |name: &str| {
-            self.workers
-                .iter()
-                .find(|worker| worker.name == name && worker.id != self.caller)
+        let id = |name: &str| {
+            let worker = self.workers.iter().find(|worker| worker.name == name)?;
+            Some(worker.id.as_str())
         };
-        match vendetta_projects::places::parse(place, |name| other(name).is_some()) {
-            vendetta_projects::places::Place::Worker { worker, place } => {
-                Some(vendetta_projects::places::join(&other(worker)?.id, place))
-            }
-            vendetta_projects::places::Place::Own(HOST) => Some(self.caller.to_owned()),
-            vendetta_projects::places::Place::Own(sandbox)
-                if self.sandboxes.iter().any(|known| known == sandbox) =>
-            {
-                Some(vendetta_projects::places::join(self.caller, sandbox))
-            }
-            vendetta_projects::places::Place::Own(_) => None,
-        }
+        let (worker, place) =
+            match vendetta_projects::places::parse(place, |name| id(name).is_some()) {
+                vendetta_projects::places::Place::Worker { worker, place } => (id(worker)?, place),
+                vendetta_projects::places::Place::Own(place) => (self.caller, place),
+            };
+        let known = worker != self.caller
+            || place == HOST
+            || self.sandboxes.iter().any(|sandbox| sandbox == place);
+        known.then(|| vendetta_projects::places::join(worker, place))
     }
 
     fn checkout(&self, checkout: &Checkout) -> Option<Checkout> {
@@ -712,7 +708,7 @@ mod tests {
     }
 
     #[test]
-    fn a_place_naming_another_worker_is_that_workers_though_a_sandbox_shares_its_name() {
+    fn a_place_naming_a_worker_is_that_workers_though_a_sandbox_shares_its_name() {
         let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
         let view = View {
             caller: "aaaa",
@@ -723,7 +719,10 @@ mod tests {
         assert_eq!(view.stored("beta/gpu").as_deref(), Some("bbbb/gpu"));
         assert_eq!(view.stored("lab").as_deref(), Some("aaaa/lab"));
         assert_eq!(view.stored("host").as_deref(), Some("aaaa"));
-        assert_eq!(view.stored("alpha"), None);
+        // The caller's own name is its host, and `NAME/SANDBOX` its sandbox.
+        assert_eq!(view.stored("alpha").as_deref(), Some("aaaa"));
+        assert_eq!(view.stored("alpha/beta").as_deref(), Some("aaaa/beta"));
+        assert_eq!(view.stored("alpha/gone"), None);
         assert_eq!(view.stored("gamma/gpu"), None);
         assert_eq!(view.shown("bbbb/gpu").as_deref(), Some("beta/gpu"));
         assert_eq!(view.shown("aaaa/lab").as_deref(), Some("lab"));
@@ -968,6 +967,35 @@ mod tests {
                 .to_string()
                 .starts_with(refusals::PLACE_UNKNOWN)
         );
+        // By the caller's own name, as the coordinator's app names its places: a
+        // sandbox named as a worker is still the caller's.
+        let mut sandboxes = sync("/a/api");
+        for name in ["box", "beta"] {
+            let checkout = json!({"place": name, "path": "/work", "seen_ms": 1});
+            (sandboxes["records"][0]["checkouts"].as_array_mut().unwrap()).push(checkout);
+            (sandboxes["places"].as_array_mut().unwrap()).push(json!({"place": name}));
+        }
+        let serve = |method: &str, params: Value| {
+            projects.serve(&workers, &BTreeSet::new(), "aaaa", &[], method, params)
+        };
+        serve("projects_sync", sandboxes).unwrap();
+        for (place, stored) in [
+            ("alpha", "aaaa"),
+            ("host", "aaaa"),
+            ("alpha/box", "aaaa/box"),
+            ("box", "aaaa/box"),
+            ("alpha/beta", "aaaa/beta"),
+            ("beta", "bbbb"),
+            ("beta/gpu", "bbbb/gpu"),
+        ] {
+            let id = "git:git.example.dev/o/api";
+            let set = json!({"id": id, "default_place": place});
+            serve("projects_set", set).unwrap();
+            assert_eq!(projects.record(id).unwrap().default_place, stored);
+        }
+        let unknown = json!({"id": "git:git.example.dev/o/api", "default_place": "alpha/gone"});
+        let refused = serve("projects_set", unknown).unwrap_err().to_string();
+        assert!(refused.starts_with(refusals::PLACE_UNKNOWN), "{refused}");
         // What beta stops reporting it no longer has; a removed worker keeps nothing.
         projects
             .serve(
