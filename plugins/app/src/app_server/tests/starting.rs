@@ -2224,6 +2224,80 @@ fn a_restart_goes_on_with_a_start_whose_first_message_is_saved() {
     }
 }
 
+/// The app's process ends again while it asks for the first message, its worker gone: that is no
+/// failure of the start, which the next one goes on with, saying so where the message is lost.
+#[test]
+fn a_second_restart_while_the_message_is_asked_for_fails_no_start() {
+    // SAFETY: nextest runs each test in a process of its own, and nothing else runs yet.
+    unsafe {
+        std::env::set_var("VENDETTA_TEST_START_LOOK_MS", "20");
+        std::env::set_var("VENDETTA_TEST_AGENT_WAITS_MS", "60000");
+    }
+    for saved in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let socket_path = directory.path().join("control.sock");
+        let answers = Arc::new(AtomicBool::new(false));
+        let there = answers.clone();
+        let chat = Mutex::new(String::new());
+        let calls = fake_control(socket_path.clone(), move |method, params| match method {
+            "create_agent" if params["check_only"] == true => {
+                *chat.lock().unwrap() = params["chat"].as_str().unwrap().to_owned();
+                Some(Ok(
+                    json!({"checked":true,"conversation_key":begun_for(&params["chat"])}),
+                ))
+            }
+            // The launch never answers.
+            "create_agent" => {
+                Gate::default().pass();
+                None
+            }
+            "prompts" if !there.load(Ordering::SeqCst) => None,
+            "prompts" if saved => Some(Ok(json!({"prompts":[{"prompt":params["prompts"][0],
+                "conversation_key":"c","delivery":"waiting","changed_ms":1,
+                "origin":{"kind":"owner"},"text_hash":""}]}))),
+            "prompts" => Some(Ok(json!({"prompts":[]}))),
+            "list_agents" => {
+                let chat = chat.lock().unwrap().clone();
+                Some(Ok(
+                    json!({"agents":[{"id":"a","chat":chat,"process_key":"proc-1",
+                    "conversation_key":begun_for(&json!(chat))}]}),
+                ))
+            }
+            "process_gone" => Some(Ok(json!({"gone":false}))),
+            "deliver_first" => Some(Ok(json!({"outcome":"sent"}))),
+            _ => None,
+        });
+        let control = socket_path.to_str().unwrap();
+        let fixture = fixture_with(Some(control));
+        let (mut socket, _, _) = pair(&fixture);
+        let topic = create_saved(&mut socket);
+        wait_until("the launch", || {
+            of(&calls.lock().unwrap(), "create_agent").len() == 2
+        });
+        let fixture = restarted(fixture, Some(control));
+        wait_until("the question", || {
+            !of(&calls.lock().unwrap(), "prompts").is_empty()
+        });
+        fixture.stop.store(true, Ordering::Release);
+        wait_until("the start's thread to stop", || {
+            !fixture.hub.lock().run(&topic).unwrap().running
+        });
+        assert_eq!(start(&fixture, &topic).unwrap()["phase"], "launching");
+        answers.store(true, Ordering::SeqCst);
+        let fixture = restarted(fixture, Some(control));
+        if saved {
+            wait_until("the start's end", || start(&fixture, &topic).is_none());
+        } else {
+            wait_until("the failure", || {
+                start(&fixture, &topic).unwrap()["phase"] == "failed"
+            });
+        }
+        let calls = calls.lock().unwrap();
+        assert_eq!(of(&calls, "create_agent").len(), 2, "no second agent");
+        assert_eq!(of(&calls, "deliver_first").len(), usize::from(saved));
+    }
+}
+
 #[test]
 fn deleting_a_starting_chat_takes_its_saved_message_back() {
     let directory = tempfile::tempdir().unwrap();
