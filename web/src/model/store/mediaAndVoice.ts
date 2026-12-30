@@ -1,5 +1,6 @@
 // Attachments, RPC requests, tool call details, narration, voice mode, command mode, and queue actions.
 import * as chat from "../../kit/chatState";
+import type { JobsAnswer } from "../../kit/jobs";
 import { logFile } from "../../kit/log";
 import { type MentionRef } from "../../kit/mentions";
 import { type Ref } from "../../kit/references";
@@ -167,6 +168,12 @@ export class MediaAndVoiceSlice {
     });
     this.toolDetailInFlight.set(cacheKey, promise);
     return promise;
+  }
+
+  /** An agent's background jobs now, and `job` in full; nothing of it is kept. */
+  async fetchAgentJobs(this: AppStore, topic: string, job?: string): Promise<JobsAnswer> {
+    const outcome = await this.request({ type: "agent_jobs", topic, ...(job ? { job } : {}) }, 15);
+    return outcome.kind === "done" ? { jobs: (outcome.value as Wire.AgentJobsResult).jobs } : { failed: outcome.message };
   }
 
   // MARK: Narration and voice mode

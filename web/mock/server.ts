@@ -38,6 +38,7 @@ import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { secretCardRoute } from "./secrets";
 import { progressRoute, resetProgress } from "./progress";
 import { liveEditsRoute, resetLiveEdits } from "./live_edits";
+import { demoJobs, handleAgentJobs, jobsRoute, resetJobs } from "./jobs";
 import { handleToolDetail, resetToolDetails, toolDetailsRoute } from "./tool_details";
 import { elevenLabsClose, elevenLabsMessage, elevenLabsOpen, handleVoice, resetVoice, voiceDropped, voiceRoute, voiceUpgrade } from "./voice";
 import { crowdedRoute } from "./rows";
@@ -179,6 +180,8 @@ function handle(ws: any, frame: J) {
       return;
     case "tool_detail":
       return handleToolDetail(ws, frame);
+    case "agent_jobs":
+      return handleAgentJobs(ws, frame);
     case "tasks":
       return setTimeout(() => out(ws, JSON.stringify({ type: "tasks", available: true, tasks: tasks.filter((t) => t.status !== "done" && t.status !== "canceled"), timezone: tasksZone, as_of: new Date().toISOString(), pending: 1 })), 300);
     case "task":
@@ -262,6 +265,7 @@ const served = Bun.serve<J>({
       setBranches({});
       resetLiveEdits();
       resetToolDetails();
+      resetJobs();
       return new Response("reset");
     }
     const url = new URL(request.url);
@@ -479,6 +483,8 @@ const served = Bun.serve<J>({
     if (secretCard) return secretCard;
     const liveEdits = liveEditsRoute(url);
     if (liveEdits) return liveEdits;
+    const jobs = jobsRoute(url);
+    if (jobs) return jobs;
     const toolDetails = toolDetailsRoute(url);
     if (toolDetails) return toolDetails;
     if (url.pathname === "/command-feed") return new Response(commandFeed());
@@ -963,6 +969,7 @@ if (!process.env.MOCK_QUIET) {
 }
 // Its subagents work beside it: one reading, one waiting on a dialog, one started minutes ago.
 if (!process.env.MOCK_QUIET) setSubagents("t1", demoSubagents(Date.now()));
+if (!process.env.MOCK_QUIET) demoJobs("t1");
 // And finishes its turn a little later.
 if (!process.env.MOCK_QUIET) setTimeout(() => {
   emit({ type: "message", message: add({ topic: "t1", from: "agent", ts: Date.now(), text: "The composer is wired. Voice notes record as WAV and send in one tap." }) });

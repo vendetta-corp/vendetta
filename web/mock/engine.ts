@@ -215,6 +215,14 @@ export function setSubagents(topic: string, subagents: J[]) {
   emit({ type: "topic", topic: topics[topic] });
 }
 
+/** How many jobs a chat's agent has in the background, servers among them, whatever its state; a topic event follows. */
+export function setRunningJobs(topic: string, count: number) {
+  if (!topics[topic]) return;
+  const { running_jobs: _, ...rest } = topics[topic];
+  topics[topic] = count ? { ...rest, running_jobs: count } : rest;
+  emit({ type: "topic", topic: topics[topic] });
+}
+
 export function reply(topic: string | null, text: string, delay = 600, extra: J = {}) {
   later(() => emit({ type: "message", message: addLive({ topic, from: "agent", ts: Date.now(), text, ...extra }) }), delay);
 }
