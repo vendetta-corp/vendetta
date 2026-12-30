@@ -22,6 +22,7 @@ serde_json.workspace = true
 vendetta-instance = { path = "../../crates/instance" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-protocol-rt = { path = "../../crates/protocol-rt" }
+vendetta-keeper = { path = "../../crates/keeper" }
 vendetta-harness = { path = "../../crates/harness" }
 vendetta-safe-fs = { path = "../../crates/safe-fs" }
 

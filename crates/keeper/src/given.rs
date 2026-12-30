@@ -30,6 +30,10 @@ impl Given {
             *fate = now;
         }
     }
+    /// All of them, oldest first, and what became of each.
+    pub fn all(&self) -> impl DoubleEndedIterator<Item = (&str, Delivery)> {
+        self.0.iter().map(|(id, fate)| (id.as_str(), *fate))
+    }
     /// Those nothing became of yet.
     pub fn unread(&self) -> impl Iterator<Item = &str> {
         let unread = self.0.iter();

@@ -5162,6 +5162,7 @@ dependencies = [
  "tempfile",
  "vendetta-harness",
  "vendetta-instance",
+ "vendetta-keeper",
  "vendetta-protocol",
  "vendetta-protocol-rt",
  "vendetta-safe-fs",
