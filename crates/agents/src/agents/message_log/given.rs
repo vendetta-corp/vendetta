@@ -61,6 +61,8 @@ enum Word {
     Refused { key: Key, id: String, waits: bool },
     /// Its sender does not try the message of this name again after all.
     GivenUp(String),
+    /// The rows that messages of the conversation were stored as, by the bridge of an agent that ended.
+    Stored(Key, Vec<StoredRow>),
 }
 
 vendetta_instance::instance_local! {
@@ -116,6 +118,20 @@ pub fn waits_again(key: Key, id: String) -> bool {
         key,
         id,
         waits: true,
+    })
+}
+
+/// The agent of the conversation `key` ended, and its messages are these rows. Whether that was
+/// heard: not while no log is open.
+pub fn were_stored(key: Key, rows: Vec<StoredRow>) -> bool {
+    say(Word::Stored(key, rows))
+}
+
+/// Whether the row of the message `name` was just said, and is not taken yet.
+fn said_to_be_stored(name: &str) -> bool {
+    let words = words();
+    words.iter().flatten().any(|word| {
+        matches!(word, Word::Stored(_, rows) if rows.iter().any(|row| message_of(&row.id) == name))
     })
 }
 
@@ -471,6 +487,21 @@ pub(super) struct Messages {
     waits: Option<Instant>,
 }
 
+impl Messages {
+    /// Takes the rows its bridge said. It keeps the newest alone, and a message may be read long
+    /// after it was named.
+    fn stored(&mut self, rows: Vec<StoredRow>) {
+        self.rows
+            .retain(|row| self.open.iter().any(|open| open.name == row.id));
+        for mut row in rows {
+            row.id = message_of(&row.id);
+            if !self.rows.contains(&row) {
+                self.rows.push(row);
+            }
+        }
+    }
+}
+
 impl Keeper {
     /// The messages the worker before this one gave, with nothing said of them since.
     pub(super) fn find_given(&mut self) -> Result<(), Error> {
@@ -604,6 +635,11 @@ impl Keeper {
                         messages.open.retain(|open| !(open.kept && open.id == id));
                     }
                     self.settle_given(&key, State::Refused, None, |open| open.id == id)?;
+                }
+                Word::Stored(key, rows) => {
+                    if let Some(messages) = self.given.get_mut(&key) {
+                        messages.stored(rows);
+                    }
                 }
                 Word::GivenUp(name) => {
                     let keys: Vec<Key> = self.given.keys().cloned().collect();
@@ -760,8 +796,12 @@ impl Keeper {
             // Not listed yet.
             (None, None) => false,
         };
-        // What its keeper noted says first which it never read, and is gone only once that is said.
-        exited && !crate::terminals::headless::is_noted(key, to) && !said_to_wait(&open.id)
+        // What its keeper noted says first which it never read and which rows the others are, and is
+        // gone only once that is said.
+        exited
+            && !crate::terminals::headless::is_noted(key, to)
+            && !said_to_wait(&open.id)
+            && !said_to_be_stored(&open.name)
     }
 
     /// Asks the bridge of the conversation's agent what became of its messages.
@@ -784,16 +824,7 @@ impl Keeper {
         // One given again since it was asked goes by its new id.
         self.take_given()?;
         if let Some(messages) = self.given.get_mut(key) {
-            // It keeps the newest alone, and a message may be read long after it was named.
-            let mut told = std::mem::take(&mut messages.rows);
-            told.retain(|row| messages.open.iter().any(|open| open.name == row.id));
-            for mut row in rows {
-                row.id = message_of(&row.id);
-                if !told.contains(&row) {
-                    told.push(row);
-                }
-            }
-            messages.rows = told;
+            messages.stored(rows);
         }
         for (id, fate) in fates {
             self.fate(key, id, fate)?;

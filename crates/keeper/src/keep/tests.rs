@@ -326,3 +326,23 @@ fn a_command_goes_to_the_speaker_and_the_next_one_knows_what_is_unread() {
     assert!(next.joining() && next.desk.out.is_empty());
     assert_eq!(next.unread(), [PROMPT]);
 }
+
+#[test]
+fn the_rows_of_messages_are_noted_and_the_next_keeper_goes_on_with_them() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = std::fs::canonicalize(folder.path()).unwrap();
+    let mut held = held(&folder.join("keep"), "60");
+    let mut talker = talker(&folder);
+    let rows = [native::StoredRow {
+        id: "one".into(),
+        row: "u1".into(),
+        part: 0,
+    }];
+    talker.desk.host.rows.extend(rows.clone());
+    held.note(&talker).unwrap();
+    let noted = std::fs::read(held.pipes.notes()).unwrap();
+    let noted: native::Kept = serde_json::from_slice(&noted).unwrap();
+    assert_eq!(noted.rows, rows);
+    let next = next::<Talker>(host(&folder, "given"), (), noted).unwrap();
+    assert_eq!(next.desk.host.rows, rows);
+}

@@ -640,6 +640,10 @@ impl Speaker for Keeper {
     fn settle(&mut self) {
         self.settle();
     }
+    /// It may have written a message down and ended before its next line.
+    fn gone(&mut self) {
+        self.follow();
+    }
     fn rests(&self) -> bool {
         !self.desk.running
             && !self.asks.waits()

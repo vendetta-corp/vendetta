@@ -1985,6 +1985,7 @@ fn a_chat_whose_agent_ended_in_its_turn_is_told_of_a_message_it_was_not_given() 
             session: key.1.clone(),
             running: true,
             unread: Vec::new(),
+            rows: Vec::new(),
             half: false,
             parts: Value::Null,
         });
@@ -1998,6 +1999,27 @@ fn a_chat_whose_agent_ended_in_its_turn_is_told_of_a_message_it_was_not_given() 
     assert_eq!(lost(12), format!("{ended} {waits}"));
 }
 
+/// What the keeper of `agent`, which ended in its turn, noted of its messages: the file of that.
+fn noted(agent: &(Agent, String), unread: Vec<String>, rows: Vec<StoredRow>) -> PathBuf {
+    let folder = vendetta_harness::native::keep_directory();
+    fs::create_dir_all(&folder).unwrap();
+    let noted = folder.join("one.json");
+    let (provider, session) = session_key(&agent.0);
+    let left = vendetta_harness::native::Kept {
+        provider,
+        pid: agent.0.pid,
+        start: agent.1.clone(),
+        session,
+        running: true,
+        unread,
+        rows,
+        half: false,
+        parts: Value::Null,
+    };
+    fs::write(&noted, serde_json::to_vec(&left).unwrap()).unwrap();
+    noted
+}
+
 /// A message given to an agent without a terminal, which ended before it read it, as its keeper
 /// noted: the file of that.
 fn left_unread(desk: &Desk, keeper: &mut Keeper) -> PathBuf {
@@ -2009,21 +2031,7 @@ fn left_unread(desk: &Desk, keeper: &mut Keeper) -> PathBuf {
     assert_eq!(state("left").0, State::Given);
     desk.read(keeper);
     keeper.targets = desk.targets_of(false);
-    let folder = vendetta_harness::native::keep_directory();
-    fs::create_dir_all(&folder).unwrap();
-    let noted = folder.join("one.json");
-    let left = vendetta_harness::native::Kept {
-        provider: key.0,
-        pid: agent.pid,
-        start,
-        session: key.1,
-        running: true,
-        unread: vec![id.unwrap().unwrap()],
-        half: false,
-        parts: Value::Null,
-    };
-    fs::write(&noted, serde_json::to_vec(&left).unwrap()).unwrap();
-    noted
+    noted(&(agent, start), vec![id.unwrap().unwrap()], Vec::new())
 }
 
 fn said_of_lost() -> Vec<String> {
@@ -2087,4 +2095,77 @@ fn a_message_its_agent_left_unread_waits_again_when_the_log_opens_last() {
     keeper.take_given().unwrap();
     keeper.follow_given().unwrap();
     assert_eq!(state("left").0, State::Waiting);
+}
+
+/// An agent without a terminal took two messages of the same words, and ended before the log read
+/// its transcript, whose records name none: the ids of the messages, and its keeper's note.
+fn left_stored(desk: &Desk, keeper: &mut Keeper) -> ([String; 2], PathBuf) {
+    let agent = agent(false);
+    let ids = ["one", "two"].map(|_| give(keeper, &agent, "same words"));
+    keeper.targets = desk.targets_of(false);
+    for row in ["u1", "u2"] {
+        desk.write(&[desk.prompt(row, "same words", false)]);
+    }
+    // The other way round than they were given: only its keeper can tell.
+    let rows = [(&ids[1], "u1"), (&ids[0], "u2")].map(|(id, row)| StoredRow {
+        id: id.clone(),
+        row: row.into(),
+        part: 0,
+    });
+    let noted = noted(&agent, Vec::new(), rows.into());
+    (ids, noted)
+}
+
+#[test]
+fn a_message_is_the_row_its_ended_agents_keeper_noted() {
+    for stopped in [false, true] {
+        let desk = Desk::new("log-stored");
+        desk.instance
+            .set_var("XDG_RUNTIME_DIR", desk.folder.path().join("run"));
+        let _entered = desk.instance.enter();
+        let mut keeper = desk.giving();
+        let ([one, two], noted) = left_stored(&desk, &mut keeper);
+        if stopped {
+            let boot = vendetta_protocol_rt::process::boot_id();
+            let process = vendetta_protocol::process_key(boot, "claude", u32::MAX, "99");
+            let by = vendetta_protocol::rpc::agents::EndedBy::Stopped;
+            crate::agents::stopping::set_ended(&process, Some(by));
+        }
+        desk.read(&mut keeper);
+        let given = [one.clone(), two.clone()].map(|id| (None, Some(id), State::Given));
+        assert_eq!(messages(&keeper), given, "its keeper's note is there");
+        crate::terminals::headless::tend();
+        assert!(!noted.exists());
+        assert_eq!(said_of_lost().is_empty(), stopped);
+        desk.read(&mut keeper);
+        assert_eq!(
+            messages(&keeper),
+            [read("u1", 0, &two), read("u2", 0, &one)]
+        );
+    }
+}
+
+#[test]
+fn the_rows_an_ended_agents_keeper_noted_stay_until_the_log_opens() {
+    let desk = Desk::new("log-stored-opens");
+    desk.instance
+        .set_var("XDG_RUNTIME_DIR", desk.folder.path().join("run"));
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let ([one, two], noted) = left_stored(&desk, &mut keeper);
+    // The worker starts again, and lists its agents before its log is open.
+    drop(keeper);
+    given::open(false);
+    inbox::expected();
+    crate::terminals::headless::tend();
+    assert!(noted.exists() && said_of_lost().is_empty());
+    let mut keeper = desk.giving();
+    keeper.targets = desk.targets_of(false);
+    crate::terminals::headless::tend();
+    assert!(!noted.exists());
+    desk.read(&mut keeper);
+    assert_eq!(
+        messages(&keeper),
+        [read("u1", 0, &two), read("u2", 0, &one)]
+    );
 }
