@@ -163,7 +163,6 @@ pub enum Watch {
         offset: u64,
         digest: u64,
         lines: usize,
-        bytes: usize,
         /// When a turn was seen stopped, before it read this.
         stopped_ms: Option<i64>,
     },
@@ -194,7 +193,6 @@ impl Watch {
             offset,
             digest: digest(text),
             lines: lines(text),
-            bytes: vendetta_harness::served::input_bytes(text),
             stopped_ms: None,
         })
     }
@@ -202,7 +200,7 @@ impl Watch {
 
 /// The transcript as proof that an agent took what is typed to it, for where
 /// its screen shows no sign of it: a long message scrolled off, or one pasted
-/// behind what already stood in its prompt.
+/// behind what stood in its prompt.
 pub struct Proof {
     target: Target,
     watch: InputWatch,
@@ -232,14 +230,14 @@ impl Proof {
                 offset,
                 digest: digest(text),
                 lines: lines(text),
-                bytes: vendetta_harness::served::input_bytes(text),
             },
             at: std::time::SystemTime::now(),
         })
     }
 
-    /// Whether the transcript has it by now.
-    pub fn shown(&self) -> bool {
+    /// Whether the transcript has it by now, or `whole` as one message: the
+    /// words known to have stood in the prompt, with it behind them.
+    pub fn shown(&self, whole: Option<&str>) -> bool {
         let mut watch = self.watch.clone();
         if watch.path.as_os_str().is_empty() {
             let Some(path) = self.begun() else {
@@ -247,7 +245,16 @@ impl Proof {
             };
             watch.path = path;
         }
-        transcript_shows(self.target.provider.as_str(), &watch).is_ok_and(|seen| seen.found)
+        let provider = self.target.provider.as_str();
+        let found =
+            |watch: &InputWatch| transcript_shows(provider, watch).is_ok_and(|seen| seen.found);
+        found(&watch)
+            || whole.is_some_and(|whole| {
+                watch.digest = digest(whole);
+                // A message that only holds it is another one.
+                watch.lines = 0;
+                found(&watch)
+            })
     }
 
     /// The transcript of a conversation that had none.
@@ -1104,7 +1111,6 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
                 offset,
                 digest,
                 lines,
-                bytes,
                 ..
             }) => {
                 let Some(path) = path.clone().or_else(|| session_file(target)) else {
@@ -1115,7 +1121,6 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
                     offset: *offset,
                     digest: *digest,
                     lines: *lines,
-                    bytes: *bytes,
                 };
                 let seen = transcript_shows(&target.provider, &watch);
                 let seen = seen.unwrap_or(InputSeen {
@@ -1337,7 +1342,6 @@ mod tests {
             offset,
             digest: digest("look again"),
             lines: 1,
-            bytes: vendetta_harness::served::input_bytes("look again"),
             stopped_ms: None,
         };
         let id = prompts.lock().unwrap().track(
@@ -1406,21 +1410,21 @@ mod tests {
         begins("known");
         target.session_id = "known".into();
         let before = proof(&target);
-        assert!(!before.shown(), "the same words before it");
+        assert!(!before.shown(None), "the same words before it");
         begins("known");
-        assert!(!before.shown());
+        assert!(!before.shown(None));
 
         target.session_id.clear();
         let unnamed = proof(&target);
-        assert!(!unnamed.shown());
+        assert!(!unnamed.shown(None));
         tells("known");
-        assert!(!unnamed.shown(), "a transcript older than it");
+        assert!(!unnamed.shown(None), "a transcript older than it");
         std::fs::remove_file(crate::agents::hooks::directory().join(format!("{pid}-known.json")))
             .unwrap();
         tells("fresh");
-        assert!(!unnamed.shown());
+        assert!(!unnamed.shown(None));
         begins("fresh");
-        assert!(unnamed.shown());
+        assert!(unnamed.shown(None));
     }
 
     /// A turn stopped before it read them drops them, and their texts are known
@@ -1439,7 +1443,6 @@ mod tests {
                 offset: std::fs::metadata(&path).unwrap().len(),
                 digest: digest(text),
                 lines: lines(text),
-                bytes: vendetta_harness::served::input_bytes(text),
                 stopped_ms: None,
             };
             prompts.lock().unwrap().track(
@@ -1520,7 +1523,6 @@ mod tests {
                 offset: 0,
                 digest: digest("queued"),
                 lines: 1,
-                bytes: vendetta_harness::served::input_bytes("queued"),
                 stopped_ms: None,
             };
             let to = target(pid, start, stored);
@@ -1596,7 +1598,6 @@ mod tests {
                 offset: 0,
                 digest: 1,
                 lines: 1,
-                bytes: 1,
                 stopped_ms: None,
             }),
             Origin::owner(),

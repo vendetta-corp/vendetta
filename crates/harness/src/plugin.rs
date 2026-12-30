@@ -445,6 +445,14 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// The words that stand in the agent's prompt on `screen` (plain text):
+    /// text typed now goes behind them, and both become one message. `None`
+    /// when there are none, or the screen may not show them as they are (cut,
+    /// scrolled, wrapped).
+    fn standing(&self, _screen: &str) -> Option<String> {
+        None
+    }
+
     /// What has the keys on `screen`, for a harness that declares
     /// `terminal_holds`: text goes into an `Empty` prompt alone, and Enter is
     /// pressed on one that holds `Text`, all of `text`. `None` when it cannot

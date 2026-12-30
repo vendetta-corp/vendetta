@@ -95,6 +95,11 @@ impl Turns {
         !self.held.is_empty()
     }
 
+    /// Whether the owner asked agy to stop, and the turn is not over yet.
+    pub(super) fn stops(&self) -> bool {
+        self.stopping.is_some()
+    }
+
     /// Whether agy has a prompt it has not answered.
     pub(super) fn open(&self) -> bool {
         !self.sent.is_empty()
@@ -447,13 +452,16 @@ impl Turns {
         let mut fates: Vec<_> = self.given.all().rev().take(MAX_NOTED).collect();
         fates.reverse();
         json!({"sent": sent.collect::<Vec<_>>(), "fates": fates, "joined": self.joined, "compacts": self.compacts,
-            "commands": self.commands})
+            "stopping": self.stops(), "commands": self.commands})
     }
 
     pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
         self.over = true;
         self.joined = noted["joined"] == true;
         self.compacts = noted["compacts"] == true;
+        // The command that asked for it ended with the keeper that had it.
+        let stopping = noted["stopping"] == true;
+        self.stopping = stopping.then(|| (String::new(), Instant::now() + STOPS));
         self.commands = serde_json::from_value(noted["commands"].clone()).unwrap_or_default();
         for sent in noted["sent"].as_array().into_iter().flatten() {
             self.sent.push(Sent {

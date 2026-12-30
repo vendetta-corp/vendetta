@@ -19,11 +19,6 @@ pub fn input_lines(text: &str) -> usize {
     text.trim().lines().count()
 }
 
-/// How long [`input_digest`]'s text is.
-pub fn input_bytes(text: &str) -> usize {
-    text.trim().len()
-}
-
 /// Whether the transcript past `watch.offset` has a user-input record whose
 /// text has `watch.digest`, or one of a turn stopped before it, and the offset
 /// past its last whole line read.
@@ -73,21 +68,13 @@ pub(super) fn user_input_since(kit: &Kit, watch: &InputWatch) -> Result<InputSee
 const MAX_HASHED: usize = 16 * 1024 * 1024;
 
 /// Whether `text` is the prompt watched for, or, `joined` (prompts queued
-/// behind a turn recorded as one, line by line), holds it as a run of its lines
-/// or at its end: pasted behind what a stop put back in the prompt, it goes on
-/// in that one's last line.
+/// behind a turn recorded as one, line by line), holds it as a run of its lines.
 fn holds(text: &str, watch: &InputWatch, joined: bool) -> bool {
     if input_digest(text) == watch.digest {
         return true;
     }
     if !joined || watch.lines == 0 {
         return false;
-    }
-    let whole = text.trim().as_bytes();
-    if let Some(before) = whole.len().checked_sub(watch.bytes)
-        && crate::hash_bytes(&whole[before..]) == watch.digest
-    {
-        return true;
     }
     let lines: Vec<&str> = text.lines().collect();
     let mut hashed = 0;
@@ -111,7 +98,6 @@ mod tests {
             offset: 0,
             digest: input_digest(text),
             lines: input_lines(text),
-            bytes: input_bytes(text),
         }
     }
 
@@ -127,11 +113,9 @@ mod tests {
         assert!(holds(&joined, &watch(&joined), false));
         assert!(!holds(&joined, &watch("never sent"), true));
         assert!(!holds("one", &watch("one\ntwo"), true));
-        // Pasted behind what a stop put back.
-        let behind = "put back\nand thisnew\nmessage";
-        assert!(holds(behind, &watch("new\nmessage"), true));
-        assert!(!holds(behind, &watch("new\nmessage"), false));
-        assert!(!holds(behind, &watch("new"), true));
+        for other in ["make it ok", "book"] {
+            assert!(!holds(other, &watch("ok"), true), "{other}");
+        }
     }
 
     #[test]

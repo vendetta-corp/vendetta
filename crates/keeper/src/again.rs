@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 /// What the agent is told then.
 pub const CONTINUE: &str = "Your previous response was cut off by a temporary API error. Continue where you left off, without repeating work you already finished.";
 
-/// How long after each fault in a row, as `integrations/hooks/continuation.js` of Claude's harness
-/// has it for its terminals.
+/// How long after each fault in a row.
 const DELAYS: [Duration; 3] = [
     Duration::from_secs(5),
     Duration::from_secs(30),

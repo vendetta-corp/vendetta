@@ -69,6 +69,7 @@ pub enum Request {
     InterruptStep { screen: String },
     ClearKey { screen: String },
     Typed { screen: String, text: String },
+    Standing { screen: String },
     Holds { screen: Drawn, text: String },
     Watch { agents: Vec<Watched> },
     Clients(ClientsQuery),
@@ -131,6 +132,7 @@ impl Request {
             Self::InterruptStep { .. } => "interrupt_step",
             Self::ClearKey { .. } => "clear_key",
             Self::Typed { .. } => "typed",
+            Self::Standing { .. } => "standing",
             Self::Holds { .. } => "holds",
             Self::Watch { .. } => "watch",
             Self::Clients(_) => "clients",
@@ -194,6 +196,7 @@ impl Request {
             Self::InterruptStep { .. } => limits(256 * KIB, KIB, 2),
             Self::ClearKey { .. } => limits(256 * KIB, 64, 2),
             Self::Typed { .. } => limits(320 * KIB, KIB, 2),
+            Self::Standing { .. } => limits(256 * KIB, 16 * KIB, 2),
             // A view says up to what the screen does.
             Self::Holds { .. } => limits(MIB, 64 * KIB, 2),
             Self::Watch { .. } => limits(256 * KIB, 64, 2),
@@ -443,6 +446,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::InterruptStep { screen } => json(harness.interrupt_step(&screen)?),
         Request::ClearKey { screen } => json(harness.clear_key(&screen)?),
         Request::Typed { screen, text } => json(harness.typed(&screen, &text)?),
+        Request::Standing { screen } => json(harness.standing(&screen)?),
         Request::Holds { screen, text } => json(harness.holds(&screen, &text)?),
         Request::Watch { agents } => json(harness.watch(&agents)?),
         Request::Clients(query) => json(harness.clients(&query)?),
@@ -802,6 +806,11 @@ macro_rules! by_requests {
             self.call(&Request::Typed {
                 screen: screen.to_owned(),
                 text: text.to_owned(),
+            })
+        }
+        fn standing(&self, screen: &str) -> Result<Option<String>> {
+            self.call(&Request::Standing {
+                screen: screen.to_owned(),
             })
         }
         fn holds(&self, screen: &Drawn, text: &str) -> Result<Option<crate::native::Holds>> {

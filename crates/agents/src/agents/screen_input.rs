@@ -773,8 +773,9 @@ pub fn before(
 /// Confirms `text`, just typed into `agent`'s prompt and submitted, was
 /// taken: its screen shows it queued or as its newest prompt. Still in its
 /// prompt, it is submitted once more; still there, or nowhere, the error
-/// says so, unless its transcript, the `proof`, has it. `before` is
-/// [`before`]'s reading; without one nothing is checked.
+/// says so, unless its transcript, the `proof`, has it, alone or behind the
+/// words that surely stood in its prompt. `before` is [`before`]'s reading;
+/// without one nothing is checked.
 /// Yields at once when `typing_lock` is preempted by an owner Stop.
 pub fn confirm(
     agent: &Agent,
@@ -788,13 +789,15 @@ pub fn confirm(
     let (Some((earlier, was)), Some(pane), Some(link)) = (before, pane, harness(agent)) else {
         return Ok(());
     };
+    let standing = proof.and_then(|_| link.get().standing(&earlier).ok().flatten());
+    let whole = standing.map(|standing| standing + text);
     confirm_with(
         text,
         (earlier, was),
         || host.capture(pane, 0),
         |screen| link.get().typed(screen, text),
         || input.key(press("enter")),
-        || proof.is_some_and(Proof::shown),
+        || proof.is_some_and(|proof| proof.shown(whole.as_deref())),
         ConfirmTiming {
             typing_lock,
             wait: TYPED_WAIT,

@@ -161,6 +161,48 @@ fn shown_of(harness: &str, id: &str, state: &str) -> Pane {
     pane
 }
 
+/// What stood in the prompt before it and the message are one in the transcript:
+/// that proves it, and no other message that only ends as it does.
+#[test]
+fn a_message_behind_what_stood_in_the_prompt_is_proven_by_both_together() {
+    use super::prompts::{Proof, Target, Watch};
+    let pane = shown_in("%stood", "idle");
+    let directory = tempfile::tempdir().unwrap();
+    // SAFETY: tests run in processes of their own (nextest).
+    unsafe { std::env::set_var("FIXTURE_AGENT_DIR", directory.path()) };
+    let sessions = directory.path().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let says = |said: &str| {
+        let header = serde_json::json!({"type": "session", "id": "s", "cwd": "/w"});
+        let said =
+            serde_json::json!({"type": "message", "message": {"role": "user", "content": said}});
+        std::fs::write(sessions.join("1_s.jsonl"), format!("{header}\n{said}\n")).unwrap();
+    };
+    let target = Target {
+        boot: "boot".into(),
+        provider: vendetta_layers_testing::RECORDED.parse().unwrap(),
+        pid: 1,
+        start: "1".into(),
+        session_id: "s".into(),
+        conversation_key: "s".into(),
+    };
+    let watch = Watch::transcript(&target, "ok");
+    let proof = Proof::of(&target, "ok", watch.as_ref()).unwrap();
+    says("make it ok");
+    for whole in [None, Some("itok"), Some("it ok")] {
+        assert!(!proof.shown(whole), "{whole:?}");
+    }
+    says("make itok");
+    assert!(!proof.shown(None));
+
+    let host = Stub::new(Some("❯ make it\n"));
+    let agent = &pane.agents[0];
+    let before = screen_input::before(agent, Some(&pane), &host, "ok").unwrap();
+    host.0.lock().unwrap().screen = Some("working");
+    let text = ("ok", Some(&proof));
+    screen_input::confirm(agent, Some(&pane), &host, &host, text, before, None).unwrap();
+}
+
 #[test]
 fn a_dialog_holds_typed_input_and_an_unread_screen_is_no_clear_one() {
     let pane = shown_in("held", "idle");

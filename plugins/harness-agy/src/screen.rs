@@ -348,6 +348,22 @@ pub(crate) fn typed(screen: &str, text: &str) -> Option<Typed> {
     Some(Typed::Absent)
 }
 
+/// The words that stand in agy's prompt, where its box shows them for sure: one
+/// row that ends well before the pane does. More rows hide whether a line ended
+/// or wrapped, and a full one may be cut.
+pub(crate) fn standing(screen: &str) -> Option<String> {
+    let lines = lines(screen);
+    let (top, _) = prompt_box(&lines)?;
+    let &[row] = parse(&lines)?.prompt else {
+        return None;
+    };
+    // A character may take two columns.
+    let columns: usize = row.chars().map(|c| 2 - usize::from(c.is_ascii())).sum();
+    let words = row.trim_start().strip_prefix('>')?.trim();
+    let sure = !words.is_empty() && columns + 4 <= lines[top].trim().chars().count();
+    sure.then(|| words.to_owned())
+}
+
 /// Whether the `▸` row at `at` could be the prompt starting `wanted`: its
 /// text, with the lines it wraps onto, starts with it, or, cut short with
 /// `...` to fit a narrow pane, is the start of it. A row cut too short to
@@ -748,6 +764,17 @@ mod tests {
             "  Press up to edit queued messages",
         );
         assert_eq!(typed(&wide, long), queued(1));
+    }
+
+    #[test]
+    fn what_stands_in_its_prompt_is_told_only_where_it_is_sure() {
+        let standing = |prompt: &str| standing(&screen("> one", prompt, &[], IDLE));
+        assert_eq!(standing("> Say only: two").unwrap(), "Say only: two");
+        assert_eq!(standing(">"), None);
+        assert_eq!(standing("> Say only:\n  two"), None);
+        assert_eq!(standing(&format!("> {}", "a".repeat(38))), None);
+        assert_eq!(standing(&format!("> {}", "\u{4e00}".repeat(18))), None);
+        assert_eq!(super::standing("Signing in..."), None);
     }
 
     /// agy 1.5.30's answer to `/model` naming no model: a long list.

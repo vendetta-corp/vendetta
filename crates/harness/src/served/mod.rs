@@ -14,7 +14,7 @@ pub(crate) mod transcripts;
 mod usage;
 mod watch;
 
-pub use fates::{input_bytes, input_digest, input_lines};
+pub use fates::{input_digest, input_lines};
 pub use sessions::{find_session, no_session};
 pub use titles::TitleIndex;
 
@@ -408,6 +408,10 @@ impl Harness for Served {
 
     fn typed(&self, screen: &str, text: &str) -> Result<Option<crate::native::Typed>> {
         Ok(self.kit.typed(screen, text))
+    }
+
+    fn standing(&self, screen: &str) -> Result<Option<String>> {
+        Ok(self.kit.standing(screen))
     }
 
     fn holds(

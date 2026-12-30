@@ -154,6 +154,11 @@ pub trait Harness: Send + Sync {
     fn typed(&self, _screen: &str, _text: &str) -> Result<Option<crate::native::Typed>> {
         unsupported("typed")
     }
+    /// The words that stand in the agent's prompt on `screen`; `None` when it
+    /// is empty or the harness cannot tell all of them for sure.
+    fn standing(&self, _screen: &str) -> Result<Option<String>> {
+        unsupported("standing")
+    }
     /// What has the keys on `screen`, and whether its prompt holds `text`;
     /// `None` when the harness cannot tell.
     fn holds(

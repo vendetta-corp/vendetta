@@ -484,7 +484,6 @@ pub struct InputWatch {
     pub offset: u64,
     pub digest: u64,
     pub lines: usize,
-    pub bytes: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

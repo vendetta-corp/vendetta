@@ -359,6 +359,67 @@ fn the_owner_takes_over_from_an_agent_that_waits_to_go_on() {
     assert_eq!(talk.keeper.again.due(), None);
 }
 
+/// Its answer crosses the owner's Stop: agy says that the turn ended, not that it was stopped.
+#[test]
+fn a_stopped_turn_is_not_gone_on_with_whatever_agy_answers() {
+    let ends = json!({"result": {"stopReason": "end_turn"}});
+    let fails = json!({"error": {"code": -32603, "message": BUSY}});
+    for (answer, taken_over) in [
+        (&ends, false),
+        (&fails, false),
+        (&ends, true),
+        (&fails, true),
+    ] {
+        let mut talk = Talk::new();
+        talk.submit(FIRST, "one");
+        talk.said(0, "one");
+        talk.chunk(2, BUSY);
+        talk.sent();
+        talk.keeper.asked(&json!({"op": "interrupt"}));
+        assert_eq!(talk.methods(), ["session/cancel"]);
+        if taken_over {
+            talk = talk.taken_over();
+            talk.chunk(2, BUSY);
+        }
+        let mut answer = answer.clone();
+        answer["id"] = json!(format!("p-{FIRST}"));
+        talk.heard(answer);
+        assert_eq!((talk.state(), talk.keeper.again.due()), (State::Idle, None));
+        let later = Instant::now() + Duration::from_secs(600);
+        talk.keeper.tick(later).unwrap();
+        assert_eq!((talk.state(), talk.sent()), (State::Idle, vec![]));
+        // The next turn is not a stopped one.
+        talk.submit(NEXT, "two");
+        cut_off(&mut talk, NEXT);
+        assert!(talk.keeper.again.due().is_some());
+    }
+}
+
+#[test]
+fn a_turn_that_cannot_go_on_says_that_it_failed() {
+    let why = Some("the provider answered with error 503");
+    let error = |talk: &mut Talk| talk.keeper.desk.snapshot().turn_error.clone();
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    let mut child = permission("8");
+    child["params"]["toolCall"]["toolCallId"] = json!("call_1:call_2");
+    talk.heard(child);
+    cut_off(&mut talk, FIRST);
+    talk.sent();
+    assert_eq!(error(&mut talk), None);
+    let at = talk.keeper.again.due().unwrap();
+    talk.keeper.tick(at).unwrap();
+    assert_eq!((error(&mut talk).as_deref(), talk.sent()), (why, vec![]));
+    assert_eq!(talk.keeper.again.due(), None);
+
+    // Nor does the next keeper go on with it.
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    cut_off(&mut talk, FIRST);
+    let mut talk = talk.taken_over();
+    assert_eq!(error(&mut talk).as_deref(), why);
+}
+
 #[test]
 fn a_compaction_shows_while_it_runs_and_what_it_took_is_no_context() {
     let used = |talk: &mut Talk| {

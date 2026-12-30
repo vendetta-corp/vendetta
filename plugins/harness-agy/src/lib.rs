@@ -284,6 +284,10 @@ impl Plugin for Agy {
         screen::typed(screen, text)
     }
 
+    fn standing(&self, screen: &str) -> Option<String> {
+        screen::standing(screen)
+    }
+
     // Sessions.
 
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {

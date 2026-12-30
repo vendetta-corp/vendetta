@@ -66,8 +66,9 @@
 - A typed prompt is confirmed on the screen (`typed`: the newest `>` prompt, a line of a
   joined one, or a `▸` queued one, cut with `...` in a narrow pane, counted against those
   before), or by its row in the transcript, which also has what the screen can't show: a long
-  one, or one behind what Esc put back. Still in the prompt it gets Enter once more; else the send
-  is an error, never `submitted`. Queued prompts run joined line by line (`joins_queued`): each
+  one, or one behind what Esc put back, whose row is both together. That proves it only where the
+  prompt showed those words for sure (`standing`: one row, not cut). Still in the prompt it gets
+  Enter once more; else the send is an error, never `submitted`. Queued prompts run joined line by line (`joins_queued`): each
   reads delivered; the apps show no extra bubble.
 - The reply under way is only in the conversation's own database (`src/live.rs`), in a format of
   agy's: read while a read waits, read-only, and what doesn't fit is no text, never an error.

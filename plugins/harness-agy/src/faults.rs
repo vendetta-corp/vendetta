@@ -85,11 +85,14 @@ pub(crate) fn limit(said: &str) -> Option<Fault> {
     let lower = said.to_lowercase();
     let lower = lower.replace("disk quota", "").replace("disc quota", "");
     let busy = BUSY.iter().any(|word| lower.contains(word));
-    let used_up = ["quota", "limit reached"]
+    let resets = resets(&lower);
+    // "Limit reached" alone may be the context's, which no reset ends.
+    let used_up = ["quota", "usage limit", "spending limit"]
         .iter()
         .any(|word| lower.contains(word))
+        || lower.contains("limit reached") && resets.is_some()
         || lower.contains("resource_exhausted") && !busy;
-    used_up.then(|| Fault::Limit(resets(&lower)))
+    used_up.then_some(Fault::Limit(resets))
 }
 
 /// An error agy answered a request with.
@@ -202,8 +205,14 @@ mod tests {
             ("Model quota reached. Resets in\n  1d1h", hours(25.0)),
             ("Model quota exhausted. Resets in a while", None),
             ("RESOURCE_EXHAUSTED (code 429): secret", None),
+            ("5-hour usage limit reached", None),
+            ("Spending limit reached", None),
+            ("Weekly limit reached. Resets in 2h30m0s.", hours(2.5)),
         ] {
             assert_eq!(fault(said), Fault::Limit(resets), "{said}");
+        }
+        for said in ["Context limit reached", "Token limit reached: 1048576"] {
+            assert!(matches!(fault(said), Fault::Failed(_)), "{said}");
         }
         assert_eq!(limit("write /x: disk quota exceeded"), None);
         assert!(warns(

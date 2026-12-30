@@ -435,6 +435,9 @@ impl Plugin for Screened {
             Typed::Absent
         })
     }
+    fn standing(&self, screen: &str) -> Option<String> {
+        Some(screen.strip_prefix("❯ ")?.trim().to_owned())
+    }
 }
 
 struct Matched;

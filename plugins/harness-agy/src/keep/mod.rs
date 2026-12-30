@@ -102,6 +102,8 @@ pub struct Keeper {
     asks: asks::Asked,
     live: live::Live,
     again: Again,
+    /// The fault that cut off the turn `again` is to go on with.
+    cut_off: Option<String>,
 }
 
 /// The keeper's program: `keep …`.
@@ -135,6 +137,7 @@ impl Keeper {
             asks: Default::default(),
             live: Default::default(),
             again: Default::default(),
+            cut_off: None,
         }
     }
 
@@ -235,6 +238,11 @@ impl Keeper {
 
     /// The turn is over.
     fn ended(&mut self, end: End) {
+        // agy's answer may have crossed the owner's Stop.
+        let end = match self.turns.stops() {
+            true => End::Stopped,
+            false => end,
+        };
         let fault = self.fault.take().map(|said| faults::fault(&said));
         let whole = matches!(end, End::Done) && fault.is_none();
         let fault = match end {
@@ -247,8 +255,9 @@ impl Keeper {
         match fault {
             // The message that waits goes on in its place.
             Some(Fault::Passing(cause)) if !self.turns.holds() => {
-                if !self.again.failed(Instant::now()) {
-                    desk.snapshot().turn_error = Some(cause);
+                match self.again.failed(Instant::now()) {
+                    true => self.cut_off = Some(cause),
+                    false => desk.snapshot().turn_error = Some(cause),
                 }
             }
             fault => {
@@ -607,10 +616,13 @@ impl Speaker for Keeper {
     }
     fn noted(&self) -> Value {
         let snapshot = self.desk.host.snapshot.as_ref();
+        // The next keeper does not go on with the turn: it failed.
+        let cut_off = self.again.due().and(self.cut_off.as_ref());
+        let error = snapshot.and_then(|now| now.turn_error.as_ref());
         json!({
             "tail": self.tail.at,
             "running": self.desk.running,
-            "error": snapshot.and_then(|now| now.turn_error.as_ref()),
+            "error": error.or(cut_off),
             "limit": snapshot.and_then(|now| now.limit.as_ref()).map(|hit| &hit.message),
             "resets": self.desk.host.limit_resets.as_ref().and_then(|(_, at)| *at),
             "title": snapshot.and_then(|now| now.title.clone()).flatten().map(Some),
@@ -651,9 +663,11 @@ impl Speaker for Keeper {
             && !self.choices.waits()
             && self.turns.unread().is_empty();
         if let Some(goes_on) = self.again.tick(now, ready) {
-            if goes_on {
-                self.turns.say(&mut self.desk, CONTINUE)?;
+            if goes_on && self.turns.say(&mut self.desk, CONTINUE).is_ok() {
                 self.begins();
+            } else {
+                self.again.over();
+                self.desk.snapshot().turn_error = self.cut_off.take();
             }
             changed = true;
         }
