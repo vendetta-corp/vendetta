@@ -51,7 +51,7 @@ WORDS = 'Make it smaller, please'
 FIRST = '# First plan\n\n1. One\n2. Two\n'
 SECOND = '# Second plan\n\n1. One\n'
 EDITED = '# Second plan, changed\n\n1. One\n'
-RACED = '# Second plan, changed again\n\n1. One\n'
+RACED = '# Second plan, changed as taken\n\n1. One\n'
 THIRD = '# Third plan\n\n- Only this\n'
 CALL = {'command': 'touch owned-after-plan.txt', 'description': 'Owned fixture file'}
 TITLE_ASK = 'Write a title of 3 to 6 words'
@@ -280,25 +280,28 @@ def main():
         assert 'SYNTHETIC WORDS NOT TOLD' not in screen()
         print('PASS a plan held past a hook\'s time is rejected with words the model reads, and it plans on')
 
+        # Before anything else changes the file: Claude takes a text that is not the one it asked with
+        # from the answer, and writes it there.
+        changed = change_as_taken(second, SECOND, RACED)
+        assert changed.get('rejected') is True and not changed.get('answered'), changed
+        raced = plan(RACED)
+        assert raced != second and DIALOG not in screen(), screen()
+        print('PASS a plan whose file changes as Claude takes it is asked about anew')
+
         late = answer(first, True)
         assert late.get('rejected') is True and not late.get('answered'), late
         files = list((config / 'plans').glob('*.md'))
-        [file] = [file for file in files if file.read_text() == SECOND]
+        [file] = [file for file in files if file.read_text() == RACED]
         file.write_text(EDITED)
         edited = plan(EDITED)
-        assert edited != second
-        late = answer(second, True)
-        assert late.get('rejected') is True and not late.get('answered'), late
+        assert edited != raced
+        for before in second, raced:
+            late = answer(before, True)
+            assert late.get('rejected') is True and not late.get('answered'), late
         assert plan(EDITED) == edited, 'An answer for the plan before touched this one'
         print('PASS an answer for a plan that changed or is over does nothing')
 
-        changed = change_as_taken(edited, EDITED, RACED)
-        assert changed.get('rejected') is True and not changed.get('answered'), changed
-        raced = plan(RACED)
-        assert raced != edited and DIALOG not in screen(), screen()
-        print('PASS a plan whose file changes as Claude takes it is asked about anew')
-
-        assert answer(raced, True).get('answered') is True
+        assert answer(edited, True).get('answered') is True
         # As before planning, a command asks: Claude went on, and in no wider mode.
         wait(lambda: DIALOG in screen(), lambda: f'The command after the plan did not ask:\n{screen()}', timeout=60)
         [asks] = wait(approvals, lambda: f'{claude()}\n{screen()}')

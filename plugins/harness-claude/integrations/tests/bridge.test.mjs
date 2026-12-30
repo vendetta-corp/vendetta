@@ -3907,14 +3907,15 @@ const planning = async ({ plan = '# Ship it\n\n- one\n- two\n', check = {}, more
   const input = { plan, planFilePath: '/plans/a.md', ...more };
   await harness.invoke('turn.start', { turnId: 'turn', text: 'plan' }, async () => ({ turnId: 'turn' }));
   it.call = harness.invoke('tool.call', { tool: 'ExitPlanMode', tool_use_id: 'plan', ...input }, async () => {
-    await harness.invoke('tool.check', { tool: 'ExitPlanMode', tool_use_id: 'plan', input: { ...input, plan: it.file }, approver: 'person', ...check }, async () => ({ decision: 'ask', reason: 'Exit plan mode?' }));
+    const asked = { ...input, plan: it.file };
+    await harness.invoke('tool.check', { tool: 'ExitPlanMode', tool_use_id: 'plan', input: asked, approver: 'person', ...check }, async () => ({ decision: 'ask', reason: 'Exit plan mode?' }));
     if (byState) {
       await harness.invoke('session.state', { status: 'waiting', waitingFor: 'permission prompt' }, async () => ({}));
       it.dialogs++;
       return it.local.promise;
     }
     // Claude's: the hook beside its dialog, whichever ends first.
-    const decided = harness.invoke('classic.PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: input }, async () => ({}));
+    const decided = harness.invoke('classic.PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: asked }, async () => ({}));
     it.hook = decided;
     const { decision } = await Promise.race([decided.then(said => said.decision ? said : new Promise(() => {})), it.local.promise]);
     if (decision.behavior === 'deny') return { result: `Error: ${decision.message}`, text: decision.message, isError: true };
@@ -4065,8 +4066,56 @@ test('a plan answered in its hook that Claude took from its changed file is aske
   } finally { await it.close(); }
 });
 
+test('an answer for a plan Claude has left its dialog with does nothing, and the next one is taken', { timeout: 4000 }, async () => {
+  for (const byState of [true, false]) {
+    const it = await planning({ byState });
+    const { approvals: [open] } = await it.asking(ask => ask.plan);
+    const said = byState ? 'terminal' : 'accepted';
+    let told = 0;
+    const answered = async (id, allow, status) => {
+      it.harness.poll(approve(id, allow));
+      assert.equal((await settledWhere(it.harness, ++told)).status, status);
+    };
+    // While Claude goes back to planning, the plan before is over.
+    it.harness.$.tool = { call: async () => {
+      if (!byState) {
+        it.file = it.taken;
+        told++;
+      }
+      await answered(open.id, true, 'rejected');
+      await answered(open.id, false, 'rejected');
+      return { result: { message: 'Entered plan mode.' } };
+    } };
+    try {
+      if (byState) {
+        await answered(open.id, true, 'terminal');
+        it.file = '# Another plan\n';
+        // The dialog is closed, its call not yet over: a rejection would leave plan mode behind.
+        await it.harness.invoke('session.state', { status: 'busy' }, async () => ({}));
+        await answered(open.id, false, 'rejected');
+        await pressed(it);
+      } else {
+        it.taken = '# Another plan\n';
+        it.harness.poll(approve(open.id, true));
+      }
+      const { approvals: [again] } = await it.asking(ask => ask.id !== open.id && ask.plan === '# Another plan\n');
+      if (byState) {
+        while (it.dialogs < 2) await settle();
+        await answered(again.id, true, said);
+        await pressed(it);
+        assert.equal((await it.call).result.plan, it.file);
+      } else {
+        it.harness.poll(approve(again.id, true));
+        assert.equal((await it.call).result.plan, it.taken);
+        assert.equal((await settledWhere(it.harness, ++told)).status, said);
+      }
+    } finally { await it.close(); }
+  }
+});
+
 test('a plan that changed is rejected as any other, or by ending the turn where Claude can\'t plan on', { timeout: 4000 }, async () => {
-  for (const plans of [async () => ({ result: {} }), async () => ({ deny: 'No.' }), async () => { throw new Error('No such tool'); }]) {
+  for (const plans of [async () => ({ result: {} }), async () => ({ deny: 'No.' }),
+    async () => ({ result: 'Error: not now', text: 'not now', isError: true }), async () => { throw new Error('No such tool'); }]) {
     const it = await planning({ byState: true });
     const aborted = [];
     it.harness.$.tool = { call: plans };
@@ -4077,7 +4126,8 @@ test('a plan that changed is rejected as any other, or by ending the turn where 
       await settledWhere(it.harness, 1);
       it.file = '# Another plan\n';
       await pressed(it);
-      if ((await plans().catch(() => ({}))).result) {
+      const { result, isError } = await plans().catch(() => ({}));
+      if (result && !isError) {
         while (it.dialogs < 2) await settle();
         const { approvals: [again] } = await it.asking(ask => ask.plan === it.file);
         it.harness.poll(approve(again.id, false, { words: 'Smaller steps, please.' }));

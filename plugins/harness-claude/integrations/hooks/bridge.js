@@ -947,7 +947,7 @@ export class NativeBridge {
     ask.plan = plan ?? null;
     if (!plan) return undefined;
     const held = {
-      open: () => this.asks.get(id) === ask && this.tools.get(id) === entry,
+      open: () => !ask.left && this.asks.get(id) === ask && this.tools.get(id) === entry,
       refuse: answer => this.settlePlan(api, answer, 'rejected'),
       changed: () => {
         ask.id = dialogId();
@@ -985,6 +985,11 @@ export class NativeBridge {
     }
     if (entry.planned) void this.settlePlan(api, entry.planned.answer, 'rejected');
     entry.planned = undefined;
+    // The one before takes no answer until the call asks anew. Its key's sender
+    // would read it gone as approved.
+    const ask = this.asks.get(id);
+    if (ask && this.dialogsByState) ask.left = true;
+    else this.asks.delete(id);
     return true;
   }
   // Plans on, for the call to ask about its plan as it is now: Claude left plan
@@ -993,7 +998,8 @@ export class NativeBridge {
   async plansOn(api) {
     const turnId = this.currentTurn;
     try {
-      if ((await api.tool.call({ tool: 'EnterPlanMode' })).result) return null;
+      const { result, isError } = await api.tool.call({ tool: 'EnterPlanMode' });
+      if (result && !isError) return null;
     } catch { /* As refused. */ }
     if (turnId !== null) void api.turn.abort({ turnId }).catch(() => {});
     return { deny: PLAN_CHANGED };
@@ -2187,7 +2193,7 @@ export class NativeBridge {
   // unrun and the same call, made again soon by the same loop, runs once.
   // Settled when the call has ended (`answered`).
   async approve(api, command, socket) {
-    const plan = [...this.asks.values()].find(ask => ask.shown && ask.plan?.shown && ask.id === command.approval_id);
+    const plan = [...this.asks.values()].find(ask => ask.shown && !ask.left && ask.plan?.shown && ask.id === command.approval_id);
     if (plan) return this.answerPlan(api, command, socket, plan);
     if (command.words !== undefined) return this.settle(api, command, 'rejected', socket);
     const found = () => {
@@ -2426,7 +2432,12 @@ export class NativeBridge {
       for (const ask of opened) ask.shown = true;
       if (opened.length) this.dialogShown(api, opened.map(ask => ask.agent).filter(agent => agent !== null));
     } else if (waitingOn === null && this.asking()) {
-      for (const [id, ask] of this.asks) ask.shown = this.tools.get(id)?.approved !== undefined;
+      for (const [id, ask] of this.asks) {
+        // A plan approved here is told until its call says which one it took, and takes no more answers.
+        const approved = this.tools.get(id)?.approved;
+        if (typeof approved === 'string') ask.left = true;
+        ask.shown = approved !== undefined;
+      }
       void this.publish(api);
     }
   }
