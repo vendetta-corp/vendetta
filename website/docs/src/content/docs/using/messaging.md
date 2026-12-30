@@ -282,6 +282,8 @@ vault the agent named; pick another in the app. To show no cards here:
 secret_approvals = false
 ```
 
+Cards come back once you remove it and [confirm](/using/secrets/#what-agents-see) that.
+
 Input is refused while the agent has a pending approval, is in an
 unknown state, or has been replaced by a new process. A refused message is never
 replayed later; send it again.
