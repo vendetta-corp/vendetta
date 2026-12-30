@@ -1,34 +1,26 @@
 //! The Claude Mod's helper (`vendetta-harness-claude bridge`), the Mod's
 //! private transport to the worker. Sensitive snapshots and commands never
 //! leave memory.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Write,
     os::{
         fd::AsRawFd,
-        unix::{
-            fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-            net::{UnixListener, UnixStream},
-        },
+        unix::net::{UnixListener, UnixStream},
     },
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use vendetta_harness::native::{self, Known, NativeRecord, earlier_records};
-use vendetta_harness::status::{Background, BackgroundKind};
-use vendetta_protocol::State;
-#[cfg(test)]
-use {std::os::unix::fs::PermissionsExt, vendetta_harness::status::HookRecord};
+use vendetta_harness::native::{self, NativeRecord};
+use vendetta_keeper::transport::{DeadlineReader, Socket, read_line};
+use vendetta_keeper::wire::Identity;
+use vendetta_keeper::{
+    Executable, FRESH, IO_TIME, earlier, parent, peer, private_dir, prune, uid, valid_session,
+};
 
-const FRESH: Duration = Duration::from_secs(5);
-/// How often a record whose state stands is written again for its heartbeat:
-/// each write wakes the worker. Well inside the worker's own 5 s freshness
-/// (`crates/agents/src/agents/native.rs`): at 5 s, a record went stale for a
-/// moment before each beat, and its chat flipped stale and back.
-const BEAT: Duration = Duration::from_secs(2);
 /// How long a poll of the Mod's is left open for a command. Each request makes
 /// Claude read the file of every session in its folder, so an idle Mod sends few.
 /// Below Claude's own limit of a request, 30 s. A Claude that hangs, not stopped by
@@ -57,32 +49,25 @@ const SLASH_TIME: Duration = Duration::from_secs(8);
 /// end, then settles; the helper outlasts that wait. The worker allows 10 s.
 const INTERRUPT_TIME: Duration = Duration::from_secs(5);
 const BODY_LIMIT: usize = 256 * 1024;
-const EXTERNAL_LIMIT: usize = 128 * 1024;
-/// What the open approvals an inspection names take of that together.
-const MAX_APPROVALS_BYTES: usize = 96 * 1024;
-/// A command list is larger than any other reply.
-const COMMANDS_LIMIT: usize = 512 * 1024;
-const IO_TIME: Duration = Duration::from_millis(250);
-/// Prompt fates the helper keeps for the worker.
-const MAX_FATES: usize = 64;
 
 mod host;
+mod http;
 mod jobs;
 mod keep;
 mod limit;
 mod pipe;
-mod reads;
-mod transport;
+mod side;
 mod wire;
 
-use host::Host;
-pub(crate) use keep::run as keep;
-use transport::{DeadlineReader, Socket, http, read_line, respond_http};
-#[cfg(test)]
-use transport::{SocketOwner, lifetime_gone, readable, reclaim_socket};
-#[cfg(test)]
-use wire::*;
-use wire::{Asked, Bootstrap, Identity};
+use host::Mod;
+use http::{http, respond_http};
+use side::Told;
+use wire::{Asked, Bootstrap};
+
+/// `keep`: a Claude without a terminal ([`keep::Keeper`]).
+pub(crate) fn keep(arguments: &[String]) -> Result<()> {
+    vendetta_keeper::keep::run::<keep::Keeper>(arguments)
+}
 
 /// How long the wait is told, at most: Claude retries the fetch for less.
 pub(super) const POLICY_WAIT_FOR: Duration = Duration::from_secs(120);
@@ -124,227 +109,15 @@ pub(super) fn verify_self(root: u32, start: &str) -> Result<()> {
     native::verify_child(std::process::id(), root)
 }
 
-pub(super) fn uid() -> u32 {
-    vendetta_protocol_rt::process::uid()
-}
-pub(super) fn parent(pid: u32) -> Result<u32> {
-    vendetta_protocol_rt::process::info(pid)
-        .map(|(parent, _)| parent)
-        .context("Missing process parent")
-}
 /// Whether Claude was started with a display name (`-n`/`--name`).
 pub(super) fn named(args: &[u8]) -> bool {
     args.split(|byte| *byte == 0)
         .take_while(|arg| *arg != b"--")
         .any(|arg| arg == b"-n" || arg == b"--name" || arg.starts_with(b"--name="))
 }
-/// The last known state, its question, session, and time an earlier helper of
-/// this root recorded: a new helper is no activity.
-/// What a record last said, and when that last changed.
-#[derive(Clone)]
-pub(super) struct Observed {
-    pub(super) state: State,
-    pub(super) question: bool,
-    pub(super) session: String,
-    /// The id of the dialog open in Claude's terminal; `None` when unknown,
-    /// as an earlier helper's record does not say.
-    pub(super) dialog: Option<Option<String>>,
-    /// The open approvals' ids; `None` when unknown, as `dialog`.
-    pub(super) approvals: Option<Vec<String>>,
-    /// When the newest of them opened.
-    pub(super) approval_ms: Option<i64>,
-    /// The turn it was in, where the Mod named one.
-    pub(super) turn: Option<String>,
-    /// The permission mode last reported, kept while a snapshot omits it.
-    pub(super) permission_mode: Option<String>,
-    /// When the model or effort last changed.
-    pub(super) choice_ms: Option<i64>,
-    /// When the compaction it was in began.
-    pub(super) compacting_ms: Option<i64>,
-    /// The conversation's display name last reported in the record.
-    pub(super) title: Option<String>,
-    /// When the helper that said so was last there.
-    pub(super) heard: i64,
-    pub(super) at: i64,
-}
 
-pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Option<Observed> {
-    records
-        .iter()
-        .filter_map(|(path, _)| {
-            let meta = fs::symlink_metadata(path).ok()?;
-            if !meta.is_file() || meta.len() > 64 * 1024 {
-                return None;
-            }
-            let record: NativeRecord = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-            let hook = &record.hook;
-            if hook.provider != ID || hook.pid != root || hook.process_start != start {
-                return None;
-            }
-            Some(record)
-        })
-        .max_by_key(|record| record.hook.heartbeat_ms)
-        .and_then(|record| {
-            let known = match record.hook.state {
-                State::Unknown => record.known?,
-                state => Known {
-                    state,
-                    question: record.hook.question_pending.unwrap_or(false),
-                },
-            };
-            Some(Observed {
-                state: known.state,
-                question: known.question,
-                session: record.hook.session_id,
-                dialog: None,
-                approvals: None,
-                approval_ms: record.hook.approval_ms,
-                turn: record.hook.turn.clone(),
-                permission_mode: record.hook.permission_mode.clone(),
-                choice_ms: record.hook.choice_ms,
-                compacting_ms: record.hook.compacting_ms,
-                title: record.hook.title.clone(),
-                heard: record.hook.heartbeat_ms,
-                at: record.hook.updated_ms,
-            })
-        })
-}
-
-/// The work of `background` that only the Mod can name: the helper finds the
-/// shells itself.
-pub(super) fn without_shells(background: &[Background]) -> Vec<Background> {
-    background
-        .iter()
-        .filter(|work| work.kind != BackgroundKind::Shell)
-        .cloned()
-        .collect()
-}
-
-/// The session the root's newest earlier helper served, and the work other than
-/// shells it last named there.
-pub(super) fn working(
-    records: &[(PathBuf, bool)],
-    root: u32,
-    start: &str,
-) -> (String, Vec<Background>) {
-    records
-        .iter()
-        .filter_map(|(path, _)| NativeRecord::read(path))
-        .map(|record| record.hook)
-        .filter(|hook| hook.provider == ID && hook.pid == root && hook.process_start == start)
-        .max_by_key(|hook| hook.heartbeat_ms)
-        .map(|hook| (hook.session_id, without_shells(&hook.background)))
-        .unwrap_or_default()
-}
-
-/// The first session of the root, as its earlier helpers' `records` have it.
-pub(super) fn first_session(records: &[(PathBuf, bool)], root: u32, start: &str) -> Option<String> {
-    records
-        .iter()
-        .filter_map(|(path, _)| NativeRecord::read(path))
-        .filter(|record| {
-            let hook = &record.hook;
-            hook.provider == ID && hook.pid == root && hook.process_start == start
-        })
-        .min_by_key(|record| record.hook.heartbeat_ms)
-        .map(|record| record.first_session)
-        .filter(|session| !session.is_empty())
-}
-
-/// The records earlier helpers of the root left in `records`.
-pub(super) fn earlier(records: &Path, root: u32, start: &str, own: &Path) -> Vec<(PathBuf, bool)> {
-    earlier_records(records, ID, root, start, own)
-}
-
-pub(super) fn prune(records: &[(PathBuf, bool)]) {
-    for (path, gone) in records {
-        if *gone {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
-
-pub(super) fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
-    vendetta_protocol_rt::process::peer(stream).context("Missing peer identity")
-}
-pub(super) fn valid_session(session: &str) -> bool {
-    !session.is_empty() && session.len() <= 4096 && !session.chars().any(char::is_control)
-}
 pub(super) fn valid_cwd(cwd: &str) -> bool {
     cwd.len() <= 4096 && Path::new(cwd).is_absolute() && !cwd.contains('\0')
-}
-/// Writes `bytes` to the record at `path` whole, through a temporary of
-/// this process's and this write's own (one a crash left never blocks it),
-/// remade with its folder when that went; the record's metadata.
-pub(super) fn store(path: &Path, bytes: &[u8]) -> Result<fs::Metadata> {
-    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let temporary = path.with_extension(format!(
-        "{}.{}.tmp",
-        std::process::id(),
-        WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let open = || {
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-    };
-    let mut file = match open() {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            private_dir(path.parent().context("Native record without a folder")?)?;
-            open()?
-        }
-        opened => opened?,
-    };
-    let written = file
-        .write_all(bytes)
-        .and_then(|()| file.metadata())
-        .and_then(|meta| fs::rename(&temporary, path).map(|()| meta));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    Ok(written?)
-}
-
-pub(super) fn private_dir(path: &Path) -> Result<()> {
-    ensure!(path.is_absolute(), "Private directory must be absolute");
-    let mut current = PathBuf::new();
-    for component in path.components() {
-        ensure!(
-            matches!(component, Component::RootDir | Component::Normal(_)),
-            "Invalid private directory"
-        );
-        current.push(component);
-        match fs::symlink_metadata(&current) {
-            Ok(meta) => ensure!(
-                meta.is_dir() && !meta.file_type().is_symlink(),
-                "Unsafe directory component"
-            ),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                fs::DirBuilder::new().mode(0o700).create(&current)?
-            }
-            Err(e) => return Err(e.into()),
-        }
-    }
-    let meta = fs::symlink_metadata(path)?;
-    ensure!(
-        meta.uid() == uid() && meta.mode() & 0o777 == 0o700,
-        "Directory must be owned mode 0700"
-    );
-    Ok(())
-}
-
-pub(super) fn nonce() -> Result<String> {
-    let mut bytes = [0u8; 16];
-    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut value = String::with_capacity(32);
-    for byte in bytes {
-        value.push(HEX[(byte >> 4) as usize] as char);
-        value.push(HEX[(byte & 15) as usize] as char);
-    }
-    Ok(value)
 }
 
 pub(super) fn wait_listeners(
@@ -427,21 +200,21 @@ pub(super) fn command_time(command: &Value, slash: bool) -> Duration {
         COMMAND_TIME
     }
 }
-fn wake_deadline(host: &Host, health: Instant) -> Instant {
+fn wake_deadline(host: &Mod, health: Instant) -> Instant {
     let mut deadline = health;
     if let Some(pending) = &host.pending {
         deadline = deadline.min(pending.deadline);
     }
-    if let Some(switching) = &host.switching {
+    if let Some(switching) = &host.own.switching {
         deadline = deadline.min(switching.look);
     }
-    if let Some(compacted) = &host.compacted {
+    if let Some(compacted) = &host.own.compacted {
         deadline = deadline.min(compacted.look);
     }
     if let Some(due) = host.reads.due() {
         deadline = deadline.min(due);
     }
-    if let Some(held) = &host.held {
+    if let Some(held) = &host.own.held {
         deadline = deadline.min(held.since + host.hold_for(held));
     } else if let Some(healthy) = host.healthy {
         deadline = deadline.min(healthy + FRESH);
@@ -495,7 +268,7 @@ pub(crate) fn note() -> Result<()> {
 }
 
 /// The Mod is gone, or takes nothing any more: one still there starts the next helper.
-fn end(host: &mut Host) -> Result<()> {
+fn end(host: &mut Mod) -> Result<()> {
     host.invalidate();
     let _ = host.persist();
     Ok(())
@@ -550,14 +323,14 @@ pub(crate) fn run() -> Result<()> {
         native::record_prefix(ID, root, &start),
         std::process::id()
     ));
-    let prior = earlier(&records, root, &start, &hook);
+    let prior = earlier(&records, ID, root, &start, &hook);
     let identity = Identity {
         provider: ID.to_string(),
         pid: root,
         process_start: start.clone(),
         session_id: bootstrap.session_id,
     };
-    let mut host = Host::new(identity, hook, &prior)?;
+    let mut host = Mod::new(identity, hook, &prior)?;
     host.persist()?;
     // The state a replaced helper left reads until this one's Mod reports;
     // the next prune takes it.
@@ -597,12 +370,12 @@ pub(crate) fn run() -> Result<()> {
             }
             // A shell starts or stops listening between the Mod's reports, and
             // while a poll is open nothing else renews the record's heartbeat.
-            if host.judge_servers(Instant::now()) || host.held.is_some() {
+            if host.judge_servers(Instant::now()) || host.own.held.is_some() {
                 host.persist()?;
             }
             // A helper this one replaced may still have been exiting at start.
             if Instant::now() >= prune_deadline {
-                prune(&earlier(&records, root, &start, &host.hook));
+                prune(&earlier(&records, ID, root, &start, &host.hook));
                 prune_deadline = Instant::now() + prune_every;
             }
         }
@@ -667,45 +440,13 @@ pub(crate) fn run() -> Result<()> {
         wait_listeners(
             &control.listener,
             &external.listener,
-            host.held.as_ref().and_then(|held| match &held.asked {
+            host.own.held.as_ref().and_then(|held| match &held.asked {
                 Asked::Http(stream) => Some(stream),
                 Asked::Pipe(_) => None,
             }),
             pipe.waits_on(),
             wake_deadline(&host, health_deadline),
         )?;
-    }
-}
-
-/// The running vendetta binary, to notice an upgrade replacing it.
-pub(super) struct Executable {
-    pub(super) path: PathBuf,
-    pub(super) dev: u64,
-    pub(super) ino: u64,
-}
-
-impl Executable {
-    fn current() -> std::io::Result<Self> {
-        use std::os::unix::fs::MetadataExt;
-        let path = std::env::current_exe()?;
-        // Inspect the running inode, not a replacement racing startup at path.
-        let metadata = vendetta_protocol_rt::process::program(std::process::id())
-            .ok_or_else(|| std::io::Error::other("The running program is unknown"))?;
-        Ok(Self {
-            path,
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-        })
-    }
-
-    fn replaced(&self) -> bool {
-        use std::os::unix::fs::MetadataExt;
-        fs::metadata(&self.path).is_ok_and(|metadata| {
-            metadata.is_file()
-                && metadata.len() > 0
-                && metadata.mode() & 0o111 != 0
-                && (metadata.dev(), metadata.ino()) != (self.dev, self.ino)
-        })
     }
 }
 

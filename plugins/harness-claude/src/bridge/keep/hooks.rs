@@ -3,7 +3,7 @@
 //! (`appendSystemPrompt` in `initialize`, updated on `UserPromptSubmit` when they or the role
 //! change). Every worker call runs on a thread of its own so nothing blocks the keeper loop.
 
-use super::Desk;
+use super::{Desk, Talk};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::{Read, Write};

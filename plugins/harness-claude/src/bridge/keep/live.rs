@@ -1,6 +1,6 @@
 //! What a headless Claude is writing right now, for `read_agent_live`, in memory alone.
 //!
-//! Pieces of the main conversation's text go into [`super::Desk`]'s shared [`super::super::reads::Reads`]
+//! Pieces of the main conversation's text go into [`super::Desk`]'s shared [`vendetta_keeper::reads::Reads`]
 //! only while someone reads along. Each block is identified by `(api_message_id, index)` and
 //! mapped to a rising number in `Reads`; its finished `assistant` line carries the transcript
 //! row's `uuid`, ending it as `row_source(uuid, part)`. Nothing of the text is ever persisted.
@@ -262,14 +262,14 @@ fn user_text(content: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::host::Host;
-    use super::super::super::wire::Identity;
+    use super::super::super::side::Host;
     use super::super::Desk;
     use super::*;
     use serde_json::json;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
     use std::time::{Duration, Instant};
+    use vendetta_keeper::wire::Identity;
 
     const SESSION: &str = "f1bc30ff-acfd-4994-8c05-43957680a635";
 

@@ -1,8 +1,8 @@
-//! The two named pipes a headless Claude reads from and writes to. It holds both ends of each, so
+//! The two named pipes a program without a terminal reads from and writes to. It holds both ends of each, so
 //! neither closes with its keeper. Only whole lines are given: a half-written one with another
-//! after it ends Claude.
+//! after it may end the program.
 
-use super::super::private_dir;
+use super::private_dir;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
@@ -24,7 +24,7 @@ const READ_LIMIT: usize = 1024 * 1024;
 /// What a pipe takes whole or not at all, on every system.
 const WHOLE: usize = 512;
 
-pub(super) struct Pipes {
+pub struct Pipes {
     paths: [PathBuf; 2],
     input: File,
     output: File,
@@ -32,7 +32,7 @@ pub(super) struct Pipes {
     line: Vec<u8>,
     /// The line being read is too long.
     skipping: bool,
-    /// What Claude has not taken yet: the rest of a line, and whole ones after it.
+    /// What the program has not taken yet: the rest of a line, and whole ones after it.
     unsent: Vec<u8>,
     /// What it took last ended within a line.
     mid_line: bool,
@@ -48,14 +48,14 @@ fn make(path: &Path) -> Result<()> {
     let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     // SAFETY: `name` is a path that ends in NUL.
     if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } != 0 {
-        return Err(std::io::Error::last_os_error()).context("Make Claude's pipes");
+        return Err(std::io::Error::last_os_error()).context("Make the program's pipes");
     }
     Ok(())
 }
 
 impl Pipes {
     /// New pipes named by `nonce`, in `folder`.
-    pub(super) fn make(folder: &Path, nonce: &str) -> Result<Self> {
+    pub fn make(folder: &Path, nonce: &str) -> Result<Self> {
         private_dir(folder)?;
         let paths = ["in", "out"].map(|end| folder.join(format!("{nonce}.{end}")));
         let lock = keep_lock(&paths[0]).context("The keeper has no lock")?;
@@ -67,8 +67,8 @@ impl Pipes {
         Self::open(paths, lock)
     }
 
-    /// Those of the Claude that reads `input`, which holds both, when they have no keeper.
-    pub(super) fn of(input: &Path) -> Result<Self> {
+    /// Those of the program that reads `input`, which holds both, when they have no keeper.
+    pub fn of(input: &Path) -> Result<Self> {
         let lock = keep_lock(input).context("It has a keeper")?;
         Self::open(["in", "out"].map(|end| input.with_extension(end)), lock)
     }
@@ -93,28 +93,28 @@ impl Pipes {
     }
 
     /// Where its keeper notes what it knows.
-    pub(super) fn notes(&self) -> PathBuf {
+    pub fn notes(&self) -> PathBuf {
         self.paths[0].with_extension("json")
     }
 
-    /// Whether a keeper that ends now may leave half a line to Claude.
-    pub(super) fn may_break(&self) -> bool {
+    /// Whether a keeper that ends now may leave half a line to the program.
+    pub fn may_break(&self) -> bool {
         self.mid_line || self.unsent.len() > WHOLE
     }
 
     /// Whether nothing is half read or half written, so that another keeper can go on.
-    pub(super) fn rests(&self) -> bool {
+    pub fn rests(&self) -> bool {
         self.unsent.is_empty() && self.line.is_empty() && !self.skipping
     }
 
-    /// Claude's own ends: its input, and its output.
-    pub(super) fn ends(&self) -> Result<(File, File)> {
+    /// The program's own ends: its input, and its output.
+    pub fn ends(&self) -> Result<(File, File)> {
         Ok((both_ways(&self.paths[0])?, both_ways(&self.paths[1])?))
     }
 
-    /// The whole lines in the next [`READ_LIMIT`] of what Claude wrote; what is no JSON is passed
+    /// The whole lines in the next [`READ_LIMIT`] of what the program wrote; what is no JSON is passed
     /// over.
-    pub(super) fn read(&mut self) -> Result<Vec<Value>> {
+    pub fn read(&mut self) -> Result<Vec<Value>> {
         let mut lines = Vec::new();
         let mut chunk = [0; 64 * 1024];
         let mut taken = 0;
@@ -146,15 +146,15 @@ impl Pipes {
         Ok(lines)
     }
 
-    /// Puts `line` behind what Claude has not taken yet.
-    pub(super) fn say(&mut self, line: &Value) -> Result<()> {
+    /// Puts `line` behind what the program has not taken yet.
+    pub fn say(&mut self, line: &Value) -> Result<()> {
         serde_json::to_writer(&mut self.unsent, line)?;
         self.unsent.push(b'\n');
         Ok(())
     }
 
-    /// Gives Claude as much as it takes now.
-    pub(super) fn flush(&mut self) -> Result<()> {
+    /// Gives the program as much as it takes now.
+    pub fn flush(&mut self) -> Result<()> {
         while !self.unsent.is_empty() {
             match self.input.write(&self.unsent) {
                 Ok(written) => {
@@ -170,13 +170,8 @@ impl Pipes {
         Ok(())
     }
 
-    /// Waits until Claude wrote, takes more, someone calls at `socket`, `wake` is readable, or `until`.
-    pub(super) fn wait(
-        &self,
-        socket: &UnixListener,
-        wake: Option<RawFd>,
-        until: Instant,
-    ) -> Result<()> {
+    /// Waits until the program wrote, takes more, someone calls at `socket`, `wake` is readable, or `until`.
+    pub fn wait(&self, socket: &UnixListener, wake: Option<RawFd>, until: Instant) -> Result<()> {
         let watch = |fd, events| libc::pollfd {
             fd,
             events,
@@ -204,7 +199,7 @@ impl Pipes {
         Ok(())
     }
 
-    pub(super) fn remove(&self) {
+    pub fn remove(&self) {
         clear_kept(&self.paths[0]);
     }
 }
@@ -215,7 +210,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_line_claude_has_in_part_may_break_until_its_end() {
+    fn a_line_the_program_has_in_part_may_break_until_its_end() {
         let folder = tempfile::tempdir().unwrap();
         let mut pipes = Pipes::make(&folder.path().join("keep"), "one").unwrap();
         let (mut input, _output) = pipes.ends().unwrap();
@@ -234,7 +229,7 @@ mod tests {
             assert!(input.read(&mut taken).unwrap() > 0);
             pipes.flush().unwrap();
         }
-        // The rest is short, and still the end of a line Claude has in part.
+        // The rest is short, and still the end of a line the program has in part.
         assert!(!pipes.unsent.is_empty() && pipes.may_break());
         while !pipes.unsent.is_empty() {
             assert!(input.read(&mut taken).unwrap() > 0);

@@ -5,7 +5,7 @@
 //! refused. One without a number asks for no answer, and an event not known here is passed over:
 //! what only streams out of Claude, as a reply's text would, needs nothing more.
 
-use super::{BODY_LIMIT, IO_TIME};
+use super::BODY_LIMIT;
 use anyhow::{Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,6 +15,7 @@ use std::{
     os::fd::AsRawFd,
     time::Instant,
 };
+use vendetta_keeper::IO_TIME;
 
 /// The most one line may take; an event over [`BODY_LIMIT`] is refused, not the pipe.
 const LINE_LIMIT: usize = 4 * BODY_LIMIT;

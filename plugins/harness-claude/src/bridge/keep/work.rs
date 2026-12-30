@@ -1,10 +1,10 @@
 //! What goes on around a headless Claude's turns: background work, servers, sub-agents, wake-ups,
 //! context use, cost, model and effort, rate limits, and login failures.
 
-use super::super::limit;
+use super::super::side::Told;
 use super::super::wire::HeaderEffort;
 use super::turns::plain;
-use super::{Desk, answer};
+use super::{Desk, Talk, answer};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -14,6 +14,7 @@ use vendetta_harness::status::{Background, BackgroundKind, MAX_BACKGROUND};
 use vendetta_harness::usage::{ContextUse, model_name};
 use vendetta_harness::wire::ToolCall;
 use vendetta_harness_claude::Switch;
+use vendetta_keeper::wire::Hit;
 
 const MAX_LIMITS: usize = 8;
 const MAX_SHOWN_TOOLS: usize = 4;
@@ -59,7 +60,7 @@ pub(super) struct Work {
     /// Last turn's running state, to detect a new turn starting.
     was_running: bool,
     /// Usage limit the last turn ended on, until the next turn starts.
-    limit: Option<limit::Hit>,
+    limit: Option<Hit>,
     /// Rate-limit kind and ISO reset time for `noted()` (never free text).
     limit_note: Option<(String, Option<String>)>,
     /// Login failure the last turn ended on, until the next turn starts.
@@ -485,7 +486,7 @@ impl Work {
             return;
         };
         if let Some(header) = HeaderEffort::named(model, self.effort.clone()) {
-            desk.snapshot().effort = Some(header);
+            desk.host.own.effort = Some(header);
             desk.host.note_header();
         }
     }
@@ -876,7 +877,7 @@ impl Work {
         if kind.is_none() && self.limit_note.is_some() {
             return;
         }
-        let hit = limit::Hit { message };
+        let hit = Hit { message };
         if hit.valid() {
             self.limit = Some(hit.clone());
             desk.snapshot().limit = Some(hit);
