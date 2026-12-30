@@ -188,11 +188,13 @@ impl App {
             .into_iter()
             .flatten()
             .filter_map(|page| Some(page.as_str()?.to_owned()))
+            .filter(|page| state.shows_page(topic.as_deref(), page))
             .collect();
         for path in message.payload["pages"].as_array().into_iter().flatten() {
             let Some(page) = path
                 .as_str()
                 .and_then(|path| read_page(Path::new(path), &self.pages))
+                .filter(|page| state.shows_page(topic.as_deref(), &page.name))
             else {
                 continue;
             };

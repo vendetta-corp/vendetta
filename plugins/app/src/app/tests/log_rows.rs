@@ -59,7 +59,8 @@ fn send(hub: &Arc<Hub>, topic: &Option<String>, kind: AttachmentKind, source: &s
 #[test]
 fn a_row_shows_the_photo_and_the_voice_the_owner_sent_after_a_restart_too() {
     let (directory, hub, mut app) = hub();
-    let topic = topic(&mut app).thread;
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
     let photo = send(&hub, &topic, AttachmentKind::Photo, "photo");
     let voice = send(&hub, &topic, AttachmentKind::Voice, "voice");
     drop((app, hub));
@@ -104,7 +105,8 @@ fn a_row_shows_the_photo_and_the_voice_the_owner_sent_after_a_restart_too() {
 #[test]
 fn a_row_no_request_names_shows_what_all_its_messages_carried() {
     let (_directory, hub, mut app) = hub();
-    let topic = topic(&mut app).thread;
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
     let draw = |source: &str| {
         let row = LogRow {
             source: Some(source.into()),
@@ -144,7 +146,8 @@ fn a_row_no_request_names_shows_what_all_its_messages_carried() {
 #[test]
 fn a_reply_s_row_has_its_files_and_one_that_was_not_kept_none() {
     let (_directory, hub, mut app) = hub();
-    let topic = topic(&mut app).thread;
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
     let text = "Here they are";
     let anchor = vendetta_protocol::reference::reply_anchor(text);
     let mut ids = Vec::new();
@@ -176,7 +179,8 @@ fn a_reply_s_row_has_its_files_and_one_that_was_not_kept_none() {
 #[test]
 fn a_reply_s_row_has_its_files_in_the_order_the_reply_names_them() {
     let (_directory, hub, mut app) = hub();
-    let topic = topic(&mut app).thread;
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
     let text = "![first](/work/first.png), ![second](out/second.png) and ![third](/work/third.png)";
     let anchor = vendetta_protocol::reference::reply_anchor(text);
     for (name, width) in [("third", 4), ("other", 5), ("out/second", 3), ("first", 2)] {
@@ -213,7 +217,8 @@ fn a_question_draws_what_it_asks_and_a_tool_call_nothing() {
 #[test]
 fn spoken_notes_of_marks_have_their_recordings() {
     let (_directory, hub, mut app) = hub();
-    let topic = topic(&mut app).thread;
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
     let mark: wire::Mark = serde_json::from_value(json!({
         "number": 1, "blob": "m-3f2a9c0d4b1e8f7a6c5d4e3f2a1b0c9d", "at_ms": 1}))
     .unwrap();
@@ -273,6 +278,8 @@ fn spoken_notes_of_marks_have_their_recordings() {
 struct Linking {
     _directory: tempfile::TempDir,
     hub: Arc<Hub>,
+    app: App,
+    destination: Destination,
     topic: Option<String>,
     pages: PathBuf,
 }
@@ -295,7 +302,8 @@ impl Linking {
         let mut app = app
             .with_web(address, Some("https://web.example"))
             .with_pages(folder.clone());
-        let topic = topic(&mut app).thread;
+        let destination = topic(&mut app);
+        let topic = destination.thread.clone();
         let mut state = hub.lock();
         let desk = wire::TopicWorker {
             id: DESK.into(),
@@ -329,6 +337,8 @@ impl Linking {
         Self {
             _directory: directory,
             hub,
+            app,
+            destination,
             topic,
             pages: folder,
         }
@@ -350,6 +360,16 @@ impl Linking {
             blob.file_name.clone().unwrap()
         });
         (shown.text, pages.collect())
+    }
+
+    /// The pages the live message of the same words carries.
+    fn deliver(&mut self, text: &str) -> Vec<String> {
+        let parts = self.app.render(text, Format::Markdown).unwrap();
+        self.app.send(&self.destination, &parts[0]).unwrap();
+        let state = self.hub.lock();
+        let sent = state.messages[&self.topic].back().unwrap();
+        let names = sent.blobs.iter().map(|blob| blob.file_name.clone());
+        names.map(Option::unwrap).collect()
     }
 
     fn file(&self, page: &str) -> String {
@@ -429,7 +449,7 @@ fn a_link_to_a_strangers_server_shows_no_page_and_stays_as_it_is() {
 #[test]
 fn a_sandboxes_reply_shows_its_own_page_and_none_of_its_computers() {
     let kept = ["mac~plan", "plan", "mac~lab--plan", "mac~secret", "secret"];
-    let chat = Linking::new(&on_the_mac(Some("lab")), true, &kept);
+    let mut chat = Linking::new(&on_the_mac(Some("lab")), true, &kept);
     let own = chat.draw("[plan](file:///agent/.local/state/vendetta/pages/plan.html)");
     let shown = format!("[plan]({})", chat.file("mac~lab--plan"));
     assert_eq!(own, (shown, vec!["mac~lab--plan".into()]));
@@ -446,4 +466,18 @@ fn a_sandboxes_reply_shows_its_own_page_and_none_of_its_computers() {
             "{link}: {text}"
         );
     }
+    // However it is written, in the log's row and in the live message.
+    let there = format!("{LINKS_AT}mac~secret");
+    for text in [
+        format!("[it][r]\n\n[r]: {there}"),
+        format!("[it][r]\n\n[r]: {mine}"),
+        format!("[it]({})", there.replace('~', "\\~")),
+        format!("```\n{there}\n```"),
+        format!("[{there}](https://example.com)"),
+    ] {
+        assert_eq!(chat.draw(&text).1, Vec::<String>::new(), "{text}");
+        assert_eq!(chat.deliver(&text), Vec::<String>::new(), "{text}");
+    }
+    let own = format!("[plan]({})", chat.file("mac~lab--plan"));
+    assert_eq!(chat.deliver(&own), ["mac~lab--plan"]);
 }

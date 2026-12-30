@@ -282,6 +282,27 @@ impl Home {
         }
     }
 
+    /// Whether the agent's replies may show the page kept here as `name`: any, but for one in a
+    /// sandbox or shared by someone, which has its sandbox's and those of the apps its chat uses.
+    pub fn shows(&self, name: &str) -> bool {
+        let Some(sandbox) = &self.sandbox else {
+            return self.person.is_none();
+        };
+        if let Some(person) = &self.person {
+            return name.starts_with(&shared_page(person, sandbox, ""));
+        }
+        let there = match self.away {
+            true => self
+                .worker
+                .as_ref()
+                .and_then(|worker| page_of(worker, name)),
+            false => Some(name),
+        };
+        there.is_some_and(|there| {
+            there.starts_with(&host_page(sandbox, "")) || app_page(&self.key, there)
+        })
+    }
+
     /// The name the app opens `page` by, reading it where it is; none for
     /// another person's, which only their agent's handle reaches.
     fn opened_as(&self, page: &Page) -> Option<String> {
