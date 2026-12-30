@@ -212,7 +212,6 @@ extension AppModel {
             guard let feed = feeds[id], let topic = feed.topic else { continue }
             let away = unreachableWorker(topic)
             let state = shownState(topic)
-            let team = teamStates(id)
             var place = PlacePart.Facts()
             // Until its agent runs, its start says where it will.
             let to = topic.start?.goes(among: workers)
@@ -236,7 +235,7 @@ extension AppModel {
             words.starting = topic.starting || topic.declared?.failed != nil
             words.putAway = topic.settled != nil || (topic.snoozedUntilMs ?? 0) > Int64(Date().timeIntervalSince1970 * 1000)
             words.preview = asks ? asking?.row : feed.lines.said
-            words.team = team
+            words.team = teamStates(id)
             words.subagents = feed.subagents.count
             var strip = StripLine.Facts(state: state)
             strip.away = away?.name
@@ -247,7 +246,7 @@ extension AppModel {
             strip.step = feed.plan?.stepStatus == .running ? feed.plan?.step : nil
             // Only a call still in flight.
             strip.call = feed.tool.flatMap { $0.call.done ? nil : $0 }.map { .init(name: $0.call.name, detail: $0.call.detail) }
-            strip.team = team
+            strip.member = topic.teamMember
             strip.jobs = Int(topic.background?.jobs ?? 0)
             strip.jobsSinceMs = topic.background?.since_ms
             strip.compactingMs = topic.compactingMs

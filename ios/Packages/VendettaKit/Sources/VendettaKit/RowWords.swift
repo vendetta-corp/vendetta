@@ -132,15 +132,18 @@ public struct StripLine: Equatable, Sendable {
     public var text: String
     /// The app counts up from here beside the text; nil where the text says the time.
     public var sinceMs: Int64?
+    /// The chat a tap on the words opens: the member a team waits for or works through.
+    public var opens: String?
 
-    public init(state: AgentState, text: String, sinceMs: Int64? = nil) {
+    public init(state: AgentState, text: String, sinceMs: Int64? = nil, opens: String? = nil) {
         self.state = state
         self.text = text
         self.sinceMs = sinceMs
+        self.opens = opens
     }
 
-    public struct Facts: Encodable, Hashable, Sendable {
-        public struct Call: Encodable, Hashable, Sendable {
+    public struct Facts: Encodable, Equatable, Sendable {
+        public struct Call: Encodable, Equatable, Sendable {
             public var name: String
             public var detail: String?
 
@@ -163,7 +166,8 @@ public struct StripLine: Equatable, Sendable {
         public var step: String?
         /// The newest tool call of a running turn.
         public var call: Call?
-        public var team: [String] = []
+        /// Whom an idle manager's team waits for or works through, as the server words it.
+        public var member: WireTopicMember?
         /// Background jobs that keep an ended turn going, and since when.
         public var jobs = 0
         public var jobsSinceMs: Int64?
@@ -183,10 +187,11 @@ public struct StripLine: Equatable, Sendable {
         var state: String
         var text: String
         var sinceMs: Int64?
+        var opens: String?
     }
 
     public static func of(_ facts: Facts) -> StripLine? {
         let shown: Shown? = RowWords.ask(facts) { stripLine(json: $0) }
-        return shown.map { StripLine(state: AgentState(rawValue: $0.state) ?? .unknown, text: $0.text, sinceMs: $0.sinceMs) }
+        return shown.map { StripLine(state: AgentState(rawValue: $0.state) ?? .unknown, text: $0.text, sinceMs: $0.sinceMs, opens: $0.opens) }
     }
 }
