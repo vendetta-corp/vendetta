@@ -318,8 +318,8 @@ impl<H: Harness> Host<H> {
     }
     /// The program goes on in another session.
     pub fn enter(&mut self, session: String) {
+        self.left.retain(|known| *known != session);
         let left = std::mem::replace(&mut self.identity.session_id, session);
-        self.left.retain(|known| *known != left);
         if self.left.len() >= MAX_FATES {
             self.left.pop_front();
         }

@@ -6,7 +6,7 @@ import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 import { localCommand, answerCommand, refusal } from './answers.js';
 import { LiveReply } from './live.js';
-import { PLAIN, Rows, joinedParts, steering } from './rows.js';
+import { PLAIN, Rows, joinedParts, same, steering } from './rows.js';
 
 const MAX_HELD = 16;
 // A command still running this long with no dialog (/compact compacting) is
@@ -592,6 +592,8 @@ export class NativeBridge {
     this.sending = new Set();
     /** Counts the conversations this process left, by `/clear` or `/resume`. */
     this.conversation = 0;
+    /** The session the helper was last told of. */
+    this.told = null;
     /** What Claude's queue was given and has not begun, each with the conversation it is for. */
     this.queued = new Set();
     this.rows = new Rows();
@@ -766,8 +768,9 @@ export class NativeBridge {
     if (e.origin?.kind !== 'plugin' || e.origin.name !== 'vendetta') return null;
     const queued = [...this.queued].find(({ refused, command, args, text }) => !refused && (typeof e.command === 'string'
       ? command === e.command && args.trim() === (e.args ?? '').trim()
-      : text !== undefined && text === e.text));
-    if (!queued || queued.conversation === this.conversation) return null;
+      : same(text, e.text)));
+    if (!queued) return null;
+    if (queued.conversation === this.conversation) { this.queued.delete(queued); return null; }
     queued.refused = true;
     return OUTLIVED;
   }
@@ -1361,7 +1364,7 @@ export class NativeBridge {
     this.stir(api);
     const sent = { key };
     this.sent = sent;
-    sent.done = this.post(api, socket, 'state', snapshot).then(() => {}, () => { if (this.sent === sent) { this.sent = null; this.stir(api); } });
+    sent.done = this.post(api, socket, 'state', snapshot).then(() => { this.told = snapshot.session_id; }, () => { if (this.sent === sent) { this.sent = null; this.stir(api); } });
     return sent.done;
   }
   // The state goes first: whoever is told a command settled sends its next one at
@@ -1380,12 +1383,13 @@ export class NativeBridge {
   }
   // What became of accepted prompts after their settlement: read once in
   // Claude's input, dropped when Claude refused them. Told once, never retried.
-  delivered(api, ids, state) {
+  async delivered(api, ids, state) {
     void this.fated(api, ids, state);
-    const socket = this.socket;
-    if (!socket || !this.session || !ids.length) return Promise.resolve();
-    return Promise.all(ids.map(id => this.post(api, socket, 'delivery', { v: 1, session_id: this.session, id, state })
-      .catch(() => {}))).then(() => {});
+    if (!this.socket || !this.session || !ids.length) return;
+    // The helper takes it only of the session it was last told of.
+    if (this.told !== this.session) await this.publish(api);
+    const { socket, session } = this;
+    if (socket) await Promise.all(ids.map(id => this.post(api, socket, 'delivery', { v: 1, session_id: session, id, state }).catch(() => {})));
   }
   // Changes what the session keeps of the prompts it was given; whether it did.
   async keepTaken(api, change) {

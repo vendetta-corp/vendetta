@@ -434,8 +434,10 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
       if (queued) { answerPoll({ command: queued }); queued = null; }
       return polled.promise;
     } else if (event === 'settle') { settles.push(body); settled.resolve(body); }
-    else if (event === 'delivery') deliveries.push(body);
-    else if (event === 'row') rows.push(body);
+    else if (event === 'delivery') {
+      if (body.session_id !== states.at(-1)?.session_id) throw new Error('Invalid prompt delivery');
+      deliveries.push(body);
+    } else if (event === 'row') rows.push(body);
     else if (event === 'decision') { decisions.push(body); await decisionHeld; }
     return { v: 1, ok: true };
   };
@@ -2704,6 +2706,7 @@ const clearedMidTurn = async (commands = []) => {
     async ends(turnId) { await harness.invoke('turn.complete', { turnId, reason: 'end_turn', isAborted: false }, async () => ({ text: '' })); await steps(); },
     async clears() {
       await harness.invoke('session.end', { reason: 'clear', sessionId: 'session' }, async () => { session = 'fresh'; harness.store.clear(); return {}; });
+      await harness.invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' }, async () => ({ cwd: '/project' }));
       await steps();
     },
     async drains() { while (queue.length) { await queue.shift()(); await steps(); } },
@@ -2749,7 +2752,7 @@ test('a held command Claude queued behind /clear never runs there, and what was 
     assert.deepEqual(claude.fates(), [['2', 'dropped', 'session']]);
     await claude.drains();
     assert.deepEqual(claude.ran, []);
-    assert.deepEqual(claude.fates().map(([id, state]) => [id, state]), [['2', 'dropped'], ['1', 'dropped']]);
+    assert.deepEqual(claude.fates(), [['2', 'dropped', 'session'], ['1', 'dropped', 'fresh']]);
   } finally { await claude.close(); }
 });
 
@@ -3555,7 +3558,7 @@ test('a message refused as the conversation is cleared is told so before the new
   await bridge.dispatch($, submit(1, 'hello'), bridge.socket);
   await bridge.publish($);
   const told = calls.filter(({ url }) => /\/(state|settle)$/.test(url)).map(({ body }) => body.status ?? body.session_id);
-  assert.deepEqual(told, ['session', 'rejected', 'fresh']);
+  assert.deepEqual([...new Set(told)], ['session', 'rejected', 'fresh']);
 });
 
 test('a prompt submitted while idle settles as read', { timeout: 2000 }, async () => {
