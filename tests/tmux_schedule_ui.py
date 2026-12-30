@@ -10,8 +10,10 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import tempfile
+import termios
 import time
 
 import owned_worker
@@ -69,6 +71,17 @@ def main():
             key('-N', str(len(old) + 48), 'BSpace')
             text(new)
 
+        def resize(height):
+            # The narrow pane at `height`, once the chooser's terminal has that size too: tmux
+            # cuts what it shows first.
+            tmux('resize-window', '-t', chooser, '-x', '40', '-y', str(height))
+            terminal = os.open(tmux('display-message', '-p', '-t', chooser, '#{pane_tty}'),
+                               os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+            try:
+                wait(lambda: termios.tcgetwinsize(terminal) == (height, 40), 'the terminal kept its old size')
+            finally:
+                os.close(terminal)
+
         def record(identifier):
             return next((r for r in schedule('list') if r['schedule']['id'] == identifier), None)
 
@@ -102,7 +115,10 @@ def main():
                 schedule('add', '--id', identifier, '--cron', '0 9 * * *', '--provider', 'omp',
                          '--new', '--cwd', str(root), '--tmux-session', project,
                          '--prompt', 'ISOLATED UI ONLY NEVER DISPATCH')
+            chooser_pid = root / 'chooser.pid'
             command = shlex.join([str(binary.with_name("vendetta-tui")), '--socket', socket, '--config', str(config)])
+            # Beneath a shell: tmux continues a program of its own that is stopped.
+            command = shlex.join(['sh', '-c', f'echo $$ > {shlex.quote(str(chooser_pid))}; exec {command}']) + '; true'
             # The chooser's own repository names its project; its tmux session never does.
             own = root / 'chooser'
             own.mkdir()
@@ -212,16 +228,31 @@ def main():
             wait(listed, 'cancel did not return to the list')
             assert record('created-ui')['schedule']['cron'] == '30 11 * * *'
             for height in (24, 12):
-                tmux('resize-window', '-t', chooser, '-x', '40', '-y', str(height))
-                # Drawn at the new size, the list has its title on the first row and its keys on
-                # the last; what the terminal cut to size has one of them.
-                wait(lambda: (rows := screen().splitlines()) and rows[0].startswith('Schedules ·')
-                     and 'e edit' in rows[-1],
-                     'the list did not draw at the new size')
+                resize(height)
                 key('e')
                 fields_to('Prompt')
-                assert 'back' in screen(), screen()
+                wait(lambda: 'Esc back' in screen(), 'the form did not draw at the new size')
                 key('Escape')
+                wait(listed, 'cancel did not return to the list')
+            # Resized and back before the editor's first frame: the size is the last frame's again,
+            # but tmux cut what that frame drew.
+            resize(24)
+            key('e')
+            forms = []
+            wait(lambda: forms.append(screen()) or 'Esc back' in forms[-1], 'the form did not draw at the new size')
+            key('Escape')
+            wait(listed, 'cancel did not return to the list')
+            pid = int(chooser_pid.read_text())
+            os.kill(pid, signal.SIGSTOP)
+            try:
+                tmux('send-keys', '-t', chooser, 'e')
+                resize(12)
+                resize(24)
+            finally:
+                os.kill(pid, signal.SIGCONT)
+            wait(lambda: screen() == forms[-1], 'the form opened during a resize is garbled')
+            key('Escape')
+            wait(listed, 'cancel did not return to the list')
             tmux('resize-window', '-t', chooser, '-x', '100', '-y', '30')
             key('d')
             wait(lambda: 'Delete this schedule?' in screen() and 'created-ui' in screen(), 'delete did not ask first')

@@ -97,6 +97,9 @@ pub fn run(
         // The second Escape of an Alt+Esc split by `escapes`.
         let mut pending: Option<Event> = None;
         let mut frames = Frames::new(Instant::now());
+        // Resized since the last frame. A size that changed and changed back is
+        // the last frame's again, but the terminal cut what the frame drew.
+        let mut resized = false;
         let mut event_context = std::task::Context::from_waker(&waker);
         // Leaves the chooser for `target`; with `exit_on_jump` off, shows it
         // and stays, and only Abort (`abort`) closes the chooser.
@@ -430,6 +433,10 @@ pub fn run(
                 frames.new_to_show();
             }
             if frames.due(Instant::now()) {
+                if std::mem::take(&mut resized) {
+                    let size = terminal.size()?;
+                    terminal.resize(size.into())?;
+                }
                 terminal.draw(|f| app.draw(f))?;
             }
             // A chat that frame showed first is read, and drawn so.
@@ -464,6 +471,7 @@ pub fn run(
                 },
             };
             frames.used(Instant::now());
+            resized |= matches!(event, Event::Resize(..));
             // A pane typed into gets Alt+Esc as it came.
             let event = if app.interaction.is_some() {
                 event
