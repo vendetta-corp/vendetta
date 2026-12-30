@@ -4,6 +4,8 @@ import VendettaKit
 /// Why a page could not be opened by name, as the viewer says it.
 struct PageOpenFailure: Error, Equatable {
     var message: String
+    /// The chat it was opened from has no such page.
+    var notShown = false
 }
 
 /// One page followed for its saved state while it shows: the blob watched, who hears each
@@ -39,7 +41,7 @@ extension AppModel {
     /// Opens the paired server's own link to a page by the page's name; false for any other link.
     func openOwnPage(_ url: URL, from topic: String?) -> Bool {
         guard isOwn(url), let page = PageLink.name(url) else { return false }
-        openPageView(PageView(page: page, topic: topic))
+        openPageView(PageView(page: page, topic: topic, link: url))
         return true
     }
 
@@ -57,14 +59,26 @@ extension AppModel {
         return openOwnPage(url, from: topic)
     }
 
-    /// What `open` answers for a page by name: its current blob, title, and chat.
-    func openPage(named page: String) async -> Result<PageView.Opened, PageOpenFailure> {
-        switch await pageRequest(.open(page: page), timeout: 20) {
+    /// What `open` answers for a page by name, from the chat `topic`: its current blob, title, and chat.
+    func openPage(named page: String, from topic: String? = nil) async -> Result<PageView.Opened, PageOpenFailure> {
+        let id = UUID().uuidString
+        let outcome = await request(PageAction.open(page: page, topic: topic).fields, id: id, timeout: 20)
+        let refusal = refusals.removeValue(forKey: id)
+        switch outcome {
         case .done(let data):
             return PageView.Opened(data, name: page).map(Result.success) ?? .failure(.init(message: "The server sent a page this app cannot open"))
         case .failed(let message), .uncertain(let message):
-            return .failure(.init(message: message))
+            return .failure(.init(message: message, notShown: refusal == .pageNotShown))
         }
+    }
+
+    /// What the viewer shows of `view`; none once its link was left to the system, as its chat has no such page.
+    func openViewed(_ view: PageView, leave: @MainActor (URL) -> Void = { MessageLink.open($0) }) async -> Result<PageView.Opened, PageOpenFailure>? {
+        let opened = await openPage(named: view.page, from: view.preview ? nil : view.topic)
+        guard case .failure(let failure) = opened, failure.notShown, let link = view.link else { return opened }
+        if pageViewAsk == view { pageViewAsk = nil }
+        leave(link)
+        return nil
     }
 
     // MARK: Live state
