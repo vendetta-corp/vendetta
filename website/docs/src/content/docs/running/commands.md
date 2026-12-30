@@ -1634,7 +1634,7 @@ Options:
       --effort <EFFORT>
           The provider's effort, such as high; `vendetta agent options` lists each provider's (default: as --model)
       --login <PROVIDER[=SOURCE]>
-          The login it starts on: a PROVIDER `vendetta agent options` lists for the harness, and =own or =coordinator for its source (default: the configured source). Without --login: `[harnesses.ID] login`, else the harness's first, or the place's default where its rules deny that
+          The login it starts on: a PROVIDER `vendetta agent options` lists for the harness, and =own or =coordinator for its source (default: the configured source, or its other where the place's rules deny that; the answer's `login` says which). Without --login: `[harnesses.ID] login`, else the harness's first, or the place's default where its rules deny that
       --profile <PROFILE>
           An immutable session profile, as JSON, for a harness that takes one
       --manager

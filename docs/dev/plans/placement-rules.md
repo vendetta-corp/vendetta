@@ -55,7 +55,9 @@ uses, after `--login`, per-target `--claude-login`, `[harnesses.X.logins]`, `[cl
     own Claude login on a place makes starts there take the coordinator's on their own.
     It says so: the agent's `info` `logins` show what it took, the apps preselect it, and
     `vendetta agent create` prints which login it took.
-  - Logins named explicitly (`--login`, app `logins`) are never swapped: denied is refused.
+  - A login named with its source (`--login claude=own`, what the apps send) is never swapped:
+    denied is refused. Named by its provider alone (`--login claude`), it takes that
+    provider's allowed source, never another provider's.
 
 ## Where it is enforced
 

@@ -819,6 +819,34 @@ fn a_login_denied_as_its_own_stays_the_coordinators_where_it_lacks_it() {
     });
 }
 
+/// #487: a create naming a login's provider alone takes its other source where
+/// rules deny the configured one; one naming the source is refused.
+#[test]
+fn a_login_named_without_its_source_moves_where_that_is_denied() {
+    use vendetta_protocol::{LoginProvider::Codex, rpc::ui::LoginSource};
+    let (_coordinator, worker) = routing_under(
+        "[[placement]]\ndeny = \"*\"\nlogin = { codex = \"coordinator\" }\n",
+        &format!("{ROUTED}logins = {{ codex = \"coordinator\" }}\n"),
+    );
+    wait(
+        || "the coordinator's rules did not come".to_owned(),
+        || {
+            let rules = worker.0.run(vendetta_base::placement::active).rules;
+            (!rules.is_empty()).then_some(())
+        },
+    );
+    let resolve = |pick: Value| {
+        let pick = serde_json::from_value(pick).unwrap();
+        (worker.0).run(|| vendetta_projects::rules::resolve("", "routed", Some(pick)))
+    };
+    let taken = resolve(json!({"provider": "codex"})).unwrap();
+    let pick = taken.pick().unwrap();
+    assert_eq!((pick.provider, pick.source), (Codex, LoginSource::Own));
+    let named = json!({"provider": "codex", "source": "coordinator"});
+    let refused = resolve(named).unwrap_err().to_string();
+    assert!(refused.starts_with("login_denied"), "{refused}");
+}
+
 /// A source the config names is never swapped.
 #[test]
 fn a_named_coordinators_login_stays_where_the_coordinator_lacks_it() {
