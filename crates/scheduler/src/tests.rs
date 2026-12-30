@@ -850,7 +850,7 @@ fn reusing_runs_remember_the_started_conversation_and_target_it() {
     );
 
     // An uncertain run that named its new conversation is remembered, and
-    // blocks every schedule that targets it until acknowledged.
+    // holds back no other schedule that targets it.
     let mut state = paths.state().unwrap();
     let index = state
         .records
@@ -884,10 +884,10 @@ fn reusing_runs_remember_the_started_conversation_and_target_it() {
     state.records.push(other);
     paths.save("state.json", &state).unwrap();
     let outcome = execute_with(&paths, Some("other"), 105 * 60, None, |_| {
-        panic!("shared uncertain conversation")
+        Ok(receipt("live-message", "third-conversation"))
     })
     .unwrap();
-    assert_eq!(outcome[0]["status"], "blocked_uncertain");
+    assert_eq!(outcome[0]["status"], "succeeded");
 }
 
 fn hook(data: Option<&str>) -> Trigger {
@@ -2230,7 +2230,7 @@ fn durable_claim_survives_interruption_and_blocks_new_and_same_identity() {
 }
 
 #[test]
-fn failed_dispatch_is_observable_private_and_blocks_shared_identity() {
+fn failed_dispatch_is_observable_private_and_blocks_only_itself() {
     let (_root, paths) = setup();
     let mut state = paths.state().unwrap();
     let mut second = state.records[0].clone();
@@ -2250,11 +2250,83 @@ fn failed_dispatch_is_observable_private_and_blocks_shared_identity() {
         Some("reject [prompt redacted]")
     );
     assert!(state.history[0].finished_ms.is_some());
-    let output = execute_with(&paths, Some("second"), 102 * 60, None, |_| {
-        panic!("duplicate identity")
+    let output = execute_with(&paths, Some("test"), 102 * 60, None, |_| {
+        panic!("must not replay")
     })
     .unwrap();
     assert_eq!(output[0]["status"], "blocked_uncertain");
+    let output = execute_with(&paths, Some("second"), 102 * 60, None, |_| {
+        Ok(serde_json::json!({"session_id": "exact-id"}))
+    })
+    .unwrap();
+    assert_eq!(output[0]["status"], "succeeded");
+}
+
+/// A reminder for the chat of a schedule that failed, was interrupted, or
+/// fails in the same pass fires at its time, once, also after a restart.
+#[test]
+fn a_failed_schedule_holds_back_no_other_for_its_chat() {
+    let add_reminder = |paths: &Paths| {
+        let mut state = paths.state().unwrap();
+        let mut reminder = state.records[0].clone();
+        reminder.schedule.id = "reminder".into();
+        reminder.schedule.cron = None;
+        reminder.schedule.at = Some("1970-01-01T01:45:00Z".into());
+        reminder.schedule.enabled = true;
+        reminder.last_claimed_minute = None;
+        reminder.last_outcome = None;
+        reminder.recovery_needed = false;
+        state.records.push(reminder);
+        paths.save("state.json", &state).unwrap();
+    };
+    for before in ["failed", "interrupted", "same pass"] {
+        let (_root, paths) = setup();
+        match before {
+            "failed" => {
+                execute_with(&paths, None, 101 * 60, None, |_| bail!("no agent")).unwrap();
+            }
+            "interrupted" => {
+                let killed = std::panic::catch_unwind(|| {
+                    execute_with(&paths, None, 101 * 60, None, |_| panic!("killed")).unwrap();
+                });
+                assert!(killed.is_err());
+            }
+            _ => {}
+        }
+        add_reminder(&paths);
+        let mut sent = 0;
+        // The second pass is a restarted scheduler's.
+        for now in [105 * 60, 106 * 60] {
+            let paths = Paths::at(paths.dir.clone()).unwrap();
+            execute_with(&paths, None, now, None, |schedule| {
+                if schedule.id == "test" {
+                    assert_eq!(before, "same pass", "replayed");
+                    bail!("no agent")
+                }
+                sent += 1;
+                Ok(serde_json::json!({}))
+            })
+            .unwrap();
+        }
+        assert_eq!(sent, 1, "{before}");
+        let state = paths.state().unwrap();
+        assert!(state.records[0].recovery_needed, "{before}");
+        let runs: Vec<_> = state
+            .history
+            .iter()
+            .map(|run| (run.id.as_str(), run.status.as_str()))
+            .collect();
+        let first = if before == "interrupted" {
+            "uncertain"
+        } else {
+            "failed"
+        };
+        assert_eq!(
+            runs,
+            [("test", first), ("reminder", "succeeded")],
+            "{before}"
+        );
+    }
 }
 
 #[test]
