@@ -67,6 +67,10 @@ pub(super) fn add(
             "{} exists and is not a person Vendetta added",
             root_of(name).display()
         );
+        crate::people::page_names::check_new_person(
+            &vendetta_protocol_rt::state_directory(),
+            name,
+        )?;
     }
     // The admin's own endpoint, as their worker knows it.
     let (owner_url, owner_port) = crate::people::tailnet::ask_app_address();

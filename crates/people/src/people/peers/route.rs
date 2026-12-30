@@ -347,6 +347,16 @@ fn forward(
         "peer_unsupported: \"After this turn\" is not offered in a chat someone shares with you. \
          Send it once the turn has ended."
     );
+    if method == "read_agent_page"
+        && let Some((sandbox, _)) = sandbox_identity(&target.key)
+    {
+        let asked = vendetta_protocol::PageOwner {
+            person: Some(target.person.clone()),
+            sandbox: sandbox.to_owned(),
+        };
+        let names = crate::people::page_names::known();
+        crate::people::page_names::check_own(names, asked, text(args, "page"))?;
+    }
     let link = link_of(peers, &target.person)?;
     let mut forwarded = args.clone();
     if matches!(method, "send_message" | "send_image") {

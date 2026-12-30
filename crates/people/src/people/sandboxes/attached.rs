@@ -176,6 +176,10 @@ pub fn attach(config: Option<PathBuf>, on_host: &str, name: &str) -> Result<()> 
         !settings.projects.contains_key(name),
         "{name} is already a sandbox project here"
     );
+    let state = vendetta_protocol_rt::state_directory();
+    crate::people::page_names::check_new_sandbox(&state, name).with_context(|| {
+        format!("{name} cannot be attached: it needs another name in the host {on_host}'s Vendetta")
+    })?;
     settings.projects.insert(
         name.to_owned(),
         Project {
@@ -187,7 +191,6 @@ pub fn attach(config: Option<PathBuf>, on_host: &str, name: &str) -> Result<()> 
             ..Project::default()
         },
     );
-    let state = vendetta_protocol_rt::state_directory();
     let sandbox = Sandbox::new(&settings, name, &state)?;
     let runtime = Runtime::for_sandbox(&settings, &sandbox)?;
     let mut found: BTreeMap<String, vendetta_provision::Container> = runtime.driver.call(

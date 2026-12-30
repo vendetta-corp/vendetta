@@ -124,6 +124,7 @@ pub(super) fn list_sandboxes(links: &Links) -> Result<wire::SandboxList> {
         .unwrap_or_default();
     Ok(wire::SandboxList {
         sandboxes,
+        answered: Vec::new(),
         host: wire::HostPlace {
             os: std::env::consts::OS.to_owned(),
             tags,

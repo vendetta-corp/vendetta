@@ -87,6 +87,16 @@ pub(crate) fn own_name() -> String {
     user_name(uid).unwrap_or_else(|| format!("uid{uid}"))
 }
 
+/// The names of everyone else this worker's state knows, being added or ready.
+pub(crate) fn names(state: &Path) -> Result<std::collections::BTreeSet<String>> {
+    let Some(settings) = vendetta_base::settings::person::current() else {
+        let registry = crate::people::members::registry::Store::peek(state)?;
+        return Ok(registry.instances.into_iter().map(|it| it.name).collect());
+    };
+    let people = person_directory(state, settings).people;
+    Ok(people.into_iter().map(|person| person.name).collect())
+}
+
 /// Where an instance keeps the directory its admin last sent.
 pub(crate) fn people_path(state: &Path) -> PathBuf {
     state.join("people.json")

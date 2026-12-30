@@ -28,6 +28,9 @@ vendetta share ana --skill writing-plans  # --off turns it off
 vendetta share groceries --with ana # share your project groceries with Ana
 ```
 
+A new person's name has no two dashes together and none at an end, and is not that of a
+[sandbox project](sandboxes.md#sandbox-projects).
+
 Run them as yourself; nothing needs `sudo`. `--dry-run` on `add`, `update`, and `remove`
 prints every step and runs nothing. Every step checks before it acts, so rerunning a
 command that failed finishes it; `list` shows an unfinished one as setting up, with its step.

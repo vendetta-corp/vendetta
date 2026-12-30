@@ -7,13 +7,13 @@ use crate::people::sandboxes::{Sandbox, Settings, chats, cli, configured, instan
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
-use vendetta_protocol::{Event, SandboxState};
+use vendetta_protocol::{Event, PageNames, SandboxState};
 
 pub(super) type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 
@@ -147,23 +147,17 @@ impl Links {
         self.links.lock().unwrap().get(name).cloned()
     }
 
-    /// The sandbox a page named `SANDBOX--PAGE` is of, and its name there. A
-    /// name that fits two sandboxes is refused: `a--b--plan` is `b--plan` of
-    /// `a` as well as `plan` of `a--b`.
-    pub(crate) fn page(&self, name: &str) -> Result<Option<(Arc<Link>, String)>> {
-        let mut fits = name
-            .match_indices("--")
-            .filter(|(at, _)| at + 2 < name.len())
-            .filter_map(|(at, _)| Some((self.get(&name[..at])?, name[at + 2..].to_owned())));
-        let first = fits.next();
-        if let (Some((one, _)), Some((other, _))) = (&first, fits.next()) {
-            bail!(
-                "Two sandboxes can have a page {name}: {} and {}",
-                one.sandbox.name,
-                other.sandbox.name
-            );
-        }
-        Ok(first)
+    /// The names of the sandboxes linked.
+    pub(crate) fn names(&self) -> BTreeSet<String> {
+        self.links.lock().unwrap().keys().cloned().collect()
+    }
+
+    /// The sandbox a page named `SANDBOX--PAGE` is of, by the `names` there
+    /// are, and its name there. None for a page kept here.
+    pub(crate) fn page(&self, names: &PageNames, name: &str) -> Option<(Arc<Link>, String)> {
+        let owner = names.owner(name).filter(|owner| owner.person.is_none())?;
+        let page = name.strip_prefix(owner.prefix().as_str())?.to_owned();
+        Some((self.get(&owner.sandbox)?, page))
     }
 
     /// The link of `name`, reading the projects again first when it has

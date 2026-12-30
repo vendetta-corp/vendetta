@@ -26,6 +26,7 @@ pub(super) use {lifecycle::takes_chat, listings::prompts_of};
 
 use super::link::{Link, Links};
 use crate::people::handle::write_words;
+use crate::people::page_names;
 use crate::people::remote::{Bounds, Wrapping};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
@@ -33,7 +34,8 @@ use std::{sync::Arc, time::Duration};
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::{coordinator::WORKER_UNCERTAIN, people as wire};
 use vendetta_protocol::{
-    SandboxState, process_identity, prompt_sandbox, sandbox_identity, sandbox_key, sandbox_prompt,
+    PageOwner, SandboxState, process_identity, prompt_sandbox, sandbox_identity, sandbox_key,
+    sandbox_prompt,
 };
 
 /// What the sandbox route calls on a control handle, beyond people's own.
@@ -180,6 +182,7 @@ pub(super) fn read_page(
     match link.call("read_page", serde_json::to_value(read)?, within) {
         Ok(page) => Ok(wire::PageFile {
             page: named,
+            sandbox: Some(link.sandbox.name.clone()),
             ..serde_json::from_value(page)?
         }),
         Err(error) if vendetta_protocol_rt::unanswered(&error) => match super::inside::page(&named)
@@ -188,6 +191,8 @@ pub(super) fn read_page(
                 page: named,
                 data,
                 copy: true,
+                person: None,
+                sandbox: Some(link.sandbox.name.clone()),
             }),
             Err(_) if vendetta_protocol_rt::uncertain(&error) => {
                 bail!("sandbox_unreachable: {} did not answer", link.sandbox.name)
@@ -261,6 +266,11 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             let read: wire::ReadAgentPage = serde_json::from_value(args.clone())?;
             let target = id_target(control, args)?
                 .with_context(|| format!("{name} is for a sandbox agent"))?;
+            let asked = PageOwner {
+                person: None,
+                sandbox: target.sandbox.clone(),
+            };
+            page_names::check_own(page_names::known(), asked, &read.page)?;
             let page = forward::forward(&links, &target, name, serde_json::to_value(read)?)?;
             Ok(serde_json::to_value(serde_json::from_value::<
                 wire::AgentPage,
@@ -269,7 +279,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         "read_page" => {
             control.require_owner(name)?;
             let mut read: wire::ReadPage = serde_json::from_value(args.clone())?;
-            let Some((link, page)) = links.page(&read.page)? else {
+            let Some((link, page)) = links.page(&page_names::known(), &read.page) else {
                 return Ok(None);
             };
             let named = std::mem::replace(&mut read.page, page);
@@ -278,7 +288,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         }
         "page_state" => {
             let mut read: wire::ReadPageState = serde_json::from_value(args.clone())?;
-            let Some((link, page)) = links.page(&read.page)? else {
+            let Some((link, page)) = links.page(&page_names::known(), &read.page) else {
                 return Ok(None);
             };
             control.require_owner(name)?;
@@ -292,7 +302,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         // Never kept here instead: the page's agent would not see it.
         "save_page_state" => {
             let mut save: wire::SavePageState = serde_json::from_value(args.clone())?;
-            let Some((link, page)) = links.page(&save.page)? else {
+            let Some((link, page)) = links.page(&page_names::known(), &save.page) else {
                 return Ok(None);
             };
             control.require_owner(name)?;

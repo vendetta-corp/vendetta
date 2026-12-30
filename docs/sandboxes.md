@@ -55,6 +55,9 @@ state directory, changed only through `vendetta sandbox project`:
 | `vendetta sandbox project set NAME [--memory 4g] [--cpus N] [--disk 30G]` | Its size, applied when its sandbox is next recreated; `""` (or `--cpus 0`) goes back to the default. |
 | `vendetta sandbox project list` | The sandbox projects as JSON. |
 
+A new project's name has no two dashes together and none at an end, and is not that of
+[a person](people.md) here; a folder named so is renamed first.
+
 The admin adds `--person PERSON` to `project add`, `project remove`, `project list`, `start`,
 `stop`, `recreate`, `fetch`, and `update`: that person's Vendetta does it as them, and the steps
 show here. With a [coordinator](coordinator.md), `--at WORKER` on any of them, `update-all`, and
@@ -506,7 +509,9 @@ Claude proxy socket: never another's, a worker's socket, or your files.
   sandbox's clone.
 - Telegram, Discord, and the apps send a sandbox agent photos and text, not documents.
   A page its reply links is copied from the sandbox as `NAME--page`, from a sandbox on another
-  worker as `WORKER~NAME--page`.
+  worker as `WORKER~NAME--page`. It shows in the chats of that sandbox only: of names that
+  begin alike, the longest one's, and a shared page's before that of a sandbox named like the
+  person. A page whose name there would be another's is not copied: name it without `--`.
 - A stopped sandbox's conversations show as exited. Resuming one, or starting an agent in
   the project, starts the sandbox.
 - When its link is down, its agents keep their last state, marked unreachable, and refuse

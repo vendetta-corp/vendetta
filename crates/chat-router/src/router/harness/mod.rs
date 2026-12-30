@@ -400,6 +400,8 @@ pub struct Harness {
     pub shows_pages: bool,
     /// Whose pages each final reply may show.
     pub page_homes: Vec<super::pages::Home>,
+    /// Whose `read_page` says its pages are: its `person` and `sandbox`.
+    pub page_owner: Value,
     /// Optional document byte limit for `linked_files` (defaults to 1024).
     pub linked_file_limit: Option<u64>,
     /// The router runs away from its worker, as the coordinator's app does.

@@ -539,8 +539,9 @@ fn a_page_is_read_in_its_sandbox_and_its_copy_only_while_the_sandbox_says_nothin
             .map(|page| serde_json::to_value(page).unwrap())
             .map_err(|error| error.to_string())
     };
-    let copy = Ok(json!({"page": "m--plan", "data": "b2xk", "copy": true}));
-    assert_eq!(read("plan"), Ok(json!({"page": "m--plan", "data": "bmV3"})));
+    let copy = Ok(json!({"page": "m--plan", "data": "b2xk", "copy": true, "sandbox": "m"}));
+    let fresh = json!({"page": "m--plan", "data": "bmV3", "sandbox": "m"});
+    assert_eq!(read("plan"), Ok(fresh));
     // That the page is gone is the answer, whatever is kept here.
     linked
         .sandbox
