@@ -1,8 +1,8 @@
 //! The commands and watchers a Claude in a terminal left running, and which are over, as its
 //! transcript says: a reloaded Mod has forgotten them, and hears of no end within a turn. Whether
-//! a command still runs its process says; nothing else tells of a watcher.
+//! a command still runs its process says; of a watcher only what a turn's end names tells besides.
 
-use super::wire::transcript;
+use super::wire::{Left, transcript};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -39,6 +39,8 @@ const MARKS: [&str; 4] = [
 struct Job {
     /// None for one whose start wasn't read.
     kind: Option<BackgroundKind>,
+    /// When it began, in milliseconds, or was first known.
+    began: i64,
     /// When it was over, in milliseconds.
     over: Option<i64>,
 }
@@ -57,20 +59,41 @@ pub(super) struct Jobs {
     /// Inside a line that is passed over.
     skips: bool,
     jobs: HashMap<String, Job>,
+    /// What the last ended turn left running.
+    left: Option<Left>,
     looked: i64,
+}
+
+/// Whether `job` is a watcher Claude dropped without a word: begun before the turn's end that
+/// doesn't name it.
+fn dropped(left: &Option<Left>, id: &str, job: &Job) -> bool {
+    job.kind == Some(BackgroundKind::Monitor)
+        && (left.as_ref())
+            .is_some_and(|left| job.began < left.at && !left.named.iter().any(|named| named == id))
 }
 
 impl Jobs {
     /// Those of a process started at `since`, whose earlier helper last named `watchers`.
     pub(super) fn new(since: i64, watchers: impl Iterator<Item = String>) -> Self {
+        let began = chrono::Utc::now().timestamp_millis();
         let open = |id| {
-            let kind = Some(BackgroundKind::Monitor);
-            (id, Job { kind, over: None })
+            let (kind, over) = (Some(BackgroundKind::Monitor), None);
+            (id, Job { kind, began, over })
         };
         Self {
             since,
             jobs: watchers.map(open).collect(),
             ..Self::default()
+        }
+    }
+
+    /// Closes the watchers an ended turn no longer names; those whose start is read later too.
+    pub(super) fn turn_left(&mut self, left: Left) {
+        self.left = Some(left);
+        for (id, job) in &mut self.jobs {
+            if job.over.is_none() && dropped(&self.left, id, job) {
+                job.over = Some(0);
+            }
         }
     }
 
@@ -169,11 +192,14 @@ impl Jobs {
                 return false;
             }
             // One that runs again under its id is open again.
-            let (kind, over) = (Some(kind), None);
-            self.jobs.insert(id.to_owned(), Job { kind, over });
+            let (kind, began, over) = (Some(kind), at.unwrap_or(now), None);
+            let mut job = Job { kind, began, over };
+            job.over = dropped(&self.left, id, &job).then_some(0);
+            self.jobs.insert(id.to_owned(), job);
         } else if let Some(id) = work_over(&value) {
             let job = self.jobs.entry(id.to_owned()).or_insert(Job {
                 kind: None,
+                began: now,
                 over: None,
             });
             // Told again as the agent hears of it.
@@ -289,8 +315,9 @@ pub(super) mod tests {
                 2_000,
                 json!({"taskId": "m2", "timeoutMs": 60_000, "persistent": false})
             ),
+            result(2_000, json!({"taskId": "m3", "timeoutMs": 60_000})),
         ]));
-        assert_eq!(book.open(), ["b1", "b2", "m1", "m2"]);
+        assert_eq!(book.open(), ["b1", "b2", "m1", "m2", "m3"]);
         assert_eq!(book.jobs.open(true)[2].1, BackgroundKind::Monitor);
         assert!(!book.jobs.look("s", true, 10_000));
         // A watcher's event is no end, whatever it says; nor is the same text elsewhere.
@@ -301,13 +328,16 @@ pub(super) mod tests {
         quoted["message"]["content"][0]["content"] = removed["content"].clone();
         removed["operation"] = json!("remove");
         assert!(!book.write(&[queued(3_000, "m1", event), quoted, removed]));
-        assert_eq!(book.open(), ["b1", "b2", "m1", "m2"]);
-        // Ends: by itself, by its time, stopped.
+        assert_eq!(book.open(), ["b1", "b2", "m1", "m2", "m3"]);
+        // Ends: by itself, by its time, for its much output, stopped.
         let expired = "<summary>Monitor event: \"x\"</summary>\n\
             <event>[Monitor expired after 2s; still running]</event>";
+        let noisy = "<summary>Monitor event: \"x\"</summary>\n<event>[Monitor stopped \u{2014} too \
+            much output (12 events suppressed over 3s). Restart with a more selective source.]</event>";
         assert!(book.write(&[
             queued(9_000, "m1", ENDED),
             queued(9_000, "m2", expired),
+            queued(9_000, "m3", noisy),
             result(
                 9_000,
                 json!({"message": "stopped", "task_id": "b2", "task_type": "local_bash"})
@@ -324,6 +354,35 @@ pub(super) mod tests {
         // An id that starts again is open again.
         assert!(book.write(&[result(9_500, json!({"backgroundTaskId": "b2"}))]));
         assert_eq!(book.open(), ["b2"]);
+    }
+
+    #[test]
+    fn a_watcher_an_ended_turn_no_longer_names_is_over() {
+        let watcher = |ms, id: &str| result(ms, json!({"taskId": id, "timeoutMs": 60_000}));
+        let mut book = Book::new();
+        let left = |at, named: &[&str]| Left {
+            at,
+            named: named.iter().map(|id| id.to_string()).collect(),
+        };
+        // `m1` was dropped without a word, the end of `m2` stands before its start.
+        book.write(&[
+            watcher(2_000, "m1"),
+            queued(2_000, "m2", ENDED),
+            watcher(2_000, "m2"),
+            watcher(2_000, "m3"),
+            result(2_000, json!({"backgroundTaskId": "b1"})),
+        ]);
+        assert_eq!(book.open(), ["b1", "m1", "m2", "m3"]);
+        book.jobs.turn_left(left(5_000, &["m3"]));
+        // A command's process tells of it. One begun since isn't the list's to name.
+        assert_eq!(book.open(), ["b1", "m3"]);
+        book.write(&[watcher(6_000, "m4")]);
+        book.jobs.turn_left(left(5_000, &["m3"]));
+        assert_eq!(book.open(), ["b1", "m3", "m4"]);
+        // Its start read only after the turn's end was told.
+        book.write(&[watcher(4_000, "m5")]);
+        assert_eq!(book.open(), ["b1", "m3", "m4"]);
+        assert!(book.jobs.over("m5", false));
     }
 
     #[test]

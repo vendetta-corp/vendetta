@@ -931,7 +931,6 @@ fn session_roots(home: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Where a Claude started with this environment writes its transcripts.
 /// The folder of a session's job outputs, in Claude's temporary folder.
 fn tasks_folder(transcript: &Path) -> Option<PathBuf> {
     Some(
@@ -952,6 +951,7 @@ fn named_output(value: &Value) -> Option<&str> {
     field(head, "output-file")
 }
 
+/// Where a Claude started with this environment writes its transcripts.
 fn process_session_roots(environment: &[String]) -> Option<Vec<PathBuf>> {
     let variable = |name: &str| {
         environment
@@ -1694,7 +1694,7 @@ fn field<'v>(head: &'v str, tag: &str) -> Option<&'v str> {
 }
 
 /// The background task whose end a notification tells of. A monitor's events have no status, nor
-/// has its time running out.
+/// has its time running out or its being stopped for too much output.
 fn notified_end(text: &str) -> Option<&str> {
     let (head, body) = notification(text)?;
     let rest = body.split_once("</summary>").map_or(body, |(_, rest)| rest);
@@ -1702,7 +1702,13 @@ fn notified_end(text: &str) -> Option<&str> {
         Some(status) => matches!(status, "completed" | "failed" | "killed" | "stopped"),
         None => rest.split_once("<event>").is_some_and(|(_, event)| {
             let event = event.trim_start();
-            event.starts_with("[Monitor expired after") || event.starts_with("[Monitor timed out")
+            [
+                "[Monitor expired after",
+                "[Monitor timed out",
+                "[Monitor stopped",
+            ]
+            .iter()
+            .any(|end| event.starts_with(end))
         }),
     };
     ended.then(|| field(head, "task-id"))?

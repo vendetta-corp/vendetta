@@ -1169,6 +1169,7 @@ test('a turn that ends while background work runs names it for the worker and ta
       { id: 'b-watch', kind: 'monitor' },
       { id: 'w-1', kind: 'task' },
     ]);
+    assert.deepEqual(finished.left, { at: harness.clockNow.value, named: ['b-build', 'b-serve', 'b-watch', 'w-1'] });
     // The subagent's calls show while it works.
     call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'child-bash', agentId: 'child',
       command: 'sleep 30\necho done', description: 'Wait', timeout: 60000 }, () => local.promise);
@@ -3301,6 +3302,35 @@ test('a message sent again and again while the owner types leaves their words as
   assert.equal(box.text, 'hello');
 });
 
+test('what a turn left is kept over a reload in the same process, and a list cut short names no end', async () => {
+  let stored = { version: 0 };
+  const left = {
+    get: async () => stored,
+    set: async (value, version) => version === stored.version ? (stored = { value, version: version + 1 }, { isSet: true }) : { isSet: false },
+  };
+  const instance = (root = '1:2') => {
+    const { bridge, $ } = fixture();
+    bridge.root = root;
+    Object.assign($, { left, clock: { now: async () => 5000.5 } });
+    return { bridge, $ };
+  };
+  const watch = id => ({ id, type: 'monitor' });
+  const first = instance();
+  await first.bridge.turnLeft(first.$, [watch('m1'), { id: 'child', type: 'subagent' }]);
+  const kept = { at: 5000, named: ['m1'] };
+  assert.deepEqual(first.bridge.snapshot().left, kept);
+  // More than it reports, or one it can't name: the last whole list stands.
+  for (const tasks of [Array.from({ length: 65 }, (_, n) => watch(`m${n}`)), [{ type: 'monitor' }]]) {
+    await first.bridge.turnLeft(first.$, tasks);
+    assert.deepEqual(first.bridge.snapshot().left, kept);
+  }
+  for (const [root, left] of [['1:2', kept], ['3:4', undefined]]) {
+    const next = instance(root);
+    await next.bridge.restoreLeft(next.$);
+    assert.deepEqual(next.bridge.snapshot().left, left);
+  }
+});
+
 test('a reload of the Mod keeps Escape\'s stop, in the same session and process alone', async () => {
   let stored = { version: 0 };
   const stop = {
@@ -5026,6 +5056,8 @@ test("each form Claude draws for an MCP server says how its terminal takes an an
 // `session.state` does, `busy` in a turn under a panel the person opened.
 async function coveredTurn(turnId = 'turn') {
   const harness = await nativeHookHarness();
+  // Its first heartbeat over: the beats are counted from here.
+  await settle();
   const fills = [];
   harness.$.prompt.read = async () => ({ text: '', cursor: 0 });
   harness.$.prompt.fill = async input => { fills.push(input); return { isFilled: false, refusal: 'dialog', text: '' }; };

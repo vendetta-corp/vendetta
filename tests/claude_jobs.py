@@ -2,13 +2,15 @@
 """What a real Claude Code still runs in the background, against a stand-in model, once in a
 terminal and once without one, with a temporary folder of its own (`CLAUDE_CODE_TMPDIR`):
 
-- One turn starts a command and two watchers, then works on in the foreground: the three are
-  listed, the foreground command is not, and the count on the agent agrees.
+- One turn starts a command and three watchers, then works on in the foreground: Claude stops one
+  watcher for its much output; the other three are listed, it and the foreground command are not,
+  and the count on the agent agrees.
 - In a terminal, the Mod's helper is killed meanwhile: the one after it lists the same three.
 - One watcher ends while the turn goes on: it leaves the list, and asked for, it ended.
 - The others' output is read from Claude's own temporary folder.
-- The turn is aborted, and in a terminal Claude reloads the changed Mod: the command and the other watcher stay listed and the agent reads
-  running; each leaves the list as it ends, and the agent then reads idle.
+- The turn is aborted, and in a terminal Claude reloads the changed Mod: the command and the other
+  watcher stay listed and the agent reads running, also as another turn ends; each leaves the list
+  as it ends, and the agent then reads idle.
 
 Run after the itest build, through `tests/slot --integration`: python3 tests/claude_jobs.py"""
 import contextlib
@@ -29,7 +31,7 @@ from fixtures.waiting import wait  # noqa: E402
 PROGRAMS = ('vendetta', 'vendetta-harness-claude', 'vendetta-terminal-tmux')
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC JOBS PROMPT for the owned fixture'
-GATES = ('command', 'watcher', 'brief', 'foreground')
+GATES = ('command', 'watcher', 'brief', 'noisy', 'foreground')
 
 
 def until(gate):
@@ -45,6 +47,8 @@ CALLS = [
                                   'description': 'Owned watcher', 'timeout_ms': 300000, 'persistent': True}),
     ('toolu_brief', 'Monitor', {'command': until('brief'),
                                 'description': 'Owned brief watcher', 'timeout_ms': 300000, 'persistent': True}),
+    ('toolu_noisy', 'Monitor', {'command': 'for i in $(seq 6000); do echo "noise $i"; sleep 0.01; done; ' + until('noisy'),
+                                'description': 'Owned noisy watcher', 'timeout_ms': 300000, 'persistent': True}),
     ('toolu_foreground', 'Bash', {'command': until('foreground'), 'description': 'Owned foreground',
                                   'timeout': 300000}),
 ]
@@ -78,7 +82,9 @@ def check(headless):
                 'hasCompletedOnboarding': True, 'theme': 'dark', 'bypassPermissionsModeAccepted': True,
                 'projects': {str(project): {'hasTrustDialogAccepted': True}},
                 'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
-            (config / 'settings.json').write_text(json.dumps({'permissions': {'allow': ['Bash', 'Monitor']}}))
+            (config / 'settings.json').write_text(json.dumps({
+                'permissions': {'allow': ['Bash', 'Monitor']},
+                'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'touch owned-stopped'}]}]}}))
             worker_config = root / 'config.toml'
             worker_config.write_text(owned_worker.tmux_table(socket) + '\n[plugins.harness-claude]\n')
             (root / 'run').mkdir(mode=0o700)
@@ -123,7 +129,7 @@ def check(headless):
                 screen = '' if headless else tmux('capture-pane', '-p', '-t', 'jobs')
                 return f'{agent()}\n{jobs() if agent() else None}\n{doing() if agent() else None}\n{screen}\n{log.read_text(errors="replace")[-3000:]}'
 
-            def listed(*names, running=True):
+            def listed(*names, running=True, timeout=30):
                 """The list holds just `names`, and the agent says as many and is working."""
                 def holds():
                     told, one = jobs(), agent()
@@ -131,7 +137,7 @@ def check(headless):
                     return (sorted(job.get('title') for job in told['jobs']) == sorted(names)
                             and not told.get('untold') and count == len(names)
                             and (one['state'] == 'running') == running) and told
-                return wait(holds, lambda: f'Not just {names}: {now()}')['jobs']
+                return wait(holds, lambda: f'Not just {names}: {now()}', timeout=timeout)['jobs']
 
             def helpers():
                 return {int(path.name[:-5].split('-')[4])
@@ -149,10 +155,11 @@ def check(headless):
             assert sent.get('submitted') is True, sent
 
             every = ('Owned command', 'Owned watcher', 'Owned brief watcher')
-            started = {job['title']: job['id'] for job in listed(*every)}
+            started = {job['title']: job['id'] for job in listed(*every, timeout=90)}
             wait(lambda: 'owned-foreground' in json.dumps(doing()), now)
             listed(*every)
-            print('PASS a turn\'s command and watchers are listed, its foreground command is not', flush=True)
+            print('PASS a turn\'s command and watchers are listed, its foreground command and a watcher '
+                  'Claude stopped are not', flush=True)
 
             if not headless:
                 # What tells of them starts anew in the turn, knowing nothing of it.
@@ -194,9 +201,15 @@ def check(headless):
                 assert not jobs(started[name])['open'].get('ended'), now()
             print('PASS both outlive the aborted turn, and the agent reads running', flush=True)
 
-            (project / 'owned-watcher').touch()
-            listed('Owned command')
+            # A turn that ends names both; a watcher it left out would be over.
+            sent = rpc.call('send_message', {'id': agent()['id'], 'text': 'SYNTHETIC SECOND PROMPT'})
+            assert sent.get('submitted') is True, sent
+            wait((project / 'owned-stopped').exists, now)
+            listed(*every[:2])
             (project / 'owned-command').touch()
+            listed('Owned watcher')
+            print('PASS a watcher the next turn leaves running stays listed as it ends', flush=True)
+            (project / 'owned-watcher').touch()
             listed(running=False)
             for name in every[:2]:
                 assert jobs(started[name])['open'].get('ended') is True, now()

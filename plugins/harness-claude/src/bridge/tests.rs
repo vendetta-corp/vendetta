@@ -436,14 +436,28 @@ fn a_mod_that_forgot_the_turn_has_its_jobs_listed_and_not_its_other_commands() {
     let ended = named(&host);
     state(&mut host, "idle");
     let aborted = named(&host);
+    // A turn that ends names what it left: `m2` was dropped without a word.
+    let seq = host.seq + 1;
+    let at = now + 1;
+    let body = format!(
+        r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"background":[],"left":{{"at":{at},"named":[]}}}}"#
+    );
+    host.control("/state", body.as_bytes()).unwrap();
+    let dropped = named(&host);
     for pid in vendetta_harness::serving::children(claude.id()) {
         let _ = Command::new("kill").arg(pid.to_string()).status();
     }
     let _ = claude.wait();
+    host.judge_servers(Instant::now());
+    host.persist().unwrap();
+    let record: HookRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+    // Nothing is left to wait on: the agent reads finished.
+    assert_eq!((record.state, record.background.len()), (State::Idle, 0));
     assert_eq!(running, ["bback", "m1"]);
     assert!(told);
     assert_eq!(ended, ["bback", "m2"]);
     assert_eq!(aborted, ["bback", "m2"]);
+    assert_eq!(dropped, ["bback"]);
 }
 #[test]
 fn a_turn_ended_on_the_usage_limit_is_recorded_limited_until_another_starts() {

@@ -257,6 +257,9 @@ impl Mod {
                 self.seq = sent.seq;
                 self.host.own.effort = sent.effort;
                 self.snapshot = Some(snapshot);
+                if let Some(left) = sent.left {
+                    self.host.own.jobs.turn_left(left);
+                }
                 self.note_header();
                 self.note_compacted();
                 self.healthy = Some(Instant::now());
