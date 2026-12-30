@@ -6555,10 +6555,17 @@ fn enter_opens_an_agents_chat_in_the_full_chooser_and_its_pane_in_a_picker() {
     };
     // The full chooser: its chat, the message box taking the keys.
     let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    rendered(&mut app, 160, 40);
     assert!(!app.chat_panel_shown());
     assert!(matches!(enter(&mut app), Flow::Stay));
     assert!(app.chat_panel_shown());
     assert!(app.chat_typing);
+    // Too narrow for the preview: in Chats, where it shows.
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    rendered(&mut app, 50, 40);
+    assert!(matches!(enter(&mut app), Flow::Stay));
+    assert!(app.chats_shown);
+    assert!(!app.chat_panel && !app.chat_typing);
     // A picker, `picker_enter` being `pane` by default: its pane, as a jump.
     let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
     app.config.enter = app.config.picker_enter;
@@ -6759,12 +6766,10 @@ fn headless_launch_is_revealed_by_process_key_and_shows_headless_details() {
     app.icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
     app.panes = panes();
     app.rebuild();
-    app.launched_target = Some(crate::launch_ui::LaunchedTarget::Process(
-        "boot:claude:42:1".into(),
-    ));
+    app.launched = Some(AwaitedStart::resumed("boot:claude:42:1".into()));
     // Not listed yet: target stays pending.
     app.reveal_launched();
-    assert!(app.launched_target.is_some());
+    assert!(app.launched.is_some());
 
     // Listed as a headless agent in unplaced: selected and expanded by process_key.
     app.unplaced.push(vendetta_protocol::agent::Agent {
@@ -6802,7 +6807,7 @@ fn headless_launch_is_revealed_by_process_key_and_shows_headless_details() {
     );
     app.rebuild();
     app.reveal_launched();
-    assert!(app.launched_target.is_none());
+    assert!(app.launched.is_none());
     assert_eq!(app.selected_hostless().map(|a| a.pid), Some(42));
     assert!(
         app.chat_only()

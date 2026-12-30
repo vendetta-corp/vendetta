@@ -108,8 +108,14 @@ impl App {
     }
 
     /// Opens the selected agent's chat in the preview, its message box
-    /// taking the keys once the chat is listed.
+    /// taking the keys once the chat is listed; in the Chats view while the
+    /// preview is off or does not fit.
     pub(super) fn open_chat_panel(&mut self) {
+        if !self.preview_visible(self.screen.width, self.screen.height) {
+            self.open_agent_chat();
+            return;
+        }
+        self.by_state = None;
         if !self.chat_panel_shown() {
             self.chat_panel = true;
             self.chat_typing = false;

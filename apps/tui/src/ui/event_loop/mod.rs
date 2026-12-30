@@ -220,7 +220,10 @@ pub fn run(
             if let Some(dialog) = &mut app.launch_dialog
                 && let Some(Ok(target)) = dialog.outcome()
             {
-                app.launched_target = target;
+                app.launched = target.map(|target| AwaitedStart {
+                    target,
+                    opens_chat: dialog.opens_chat,
+                });
                 // A manager without its brief keeps the dialog open to say so.
                 if dialog.manager() && !dialog.warned() {
                     app.notice = "The new manager has its brief.".into();
@@ -481,7 +484,7 @@ pub fn run(
                 // A launched agent not listed yet is not selected once the
                 // owner has moved on: a key may be a hint they read before.
                 if app.launch_dialog.is_none() {
-                    app.launched_target = None;
+                    app.launched = None;
                 }
             }
             let abort = aborts(&app, &event);

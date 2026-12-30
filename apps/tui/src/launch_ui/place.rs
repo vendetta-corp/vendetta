@@ -34,6 +34,7 @@ impl Dialog {
             error: String::new(),
             warning: String::new(),
             started_on: None,
+            opens_chat: false,
             shared: None,
             projects: Vec::new(),
             runs: Vec::new(),

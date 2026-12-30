@@ -433,7 +433,6 @@ impl App {
                         return None;
                     }
                     if self.enter_opens_chat() {
-                        self.by_state = None;
                         self.open_chat_panel();
                     } else if let Some(target) = self.open_selected(terminals) {
                         return Some(Flow::Exit(Some(target)));
