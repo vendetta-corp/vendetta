@@ -501,7 +501,8 @@ export class AppStore {
     // Unsent attachments and kept voice notes live only here: ask the browser not to evict them.
     void persistStorage();
     void this.blobs.prune();
-    Promise.all([persistence.load(), heldSends.load()]).then(([saved, held]) => {
+    void persistence.load().then((saved) => {
+      const held = heldSends.load();
       if ((saved || Object.keys(held).length) && this.state.epoch === "") {
         // A send the page ended with goes again once Vendetta answers.
         this.loadHeld(held, saved ?? this.state);

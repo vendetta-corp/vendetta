@@ -6,7 +6,7 @@ import { type ServerLink, hostOf, serverLink } from "../../kit/serverLink";
 import { pairing } from "../../kit/support";
 import { allKept } from "../local";
 import { type Place, choose, here, placeAt, placeHere } from "../servers";
-import { type HeldSend, heldSends, persistence } from "../storage";
+import { heldSends, persistence } from "../storage";
 import type { AppStore } from "../store";
 import { unfinishedWork } from "../unfinished";
 import { UNCONFIRMED, UNREADABLE, routePath } from "./types";
@@ -111,30 +111,20 @@ export class ServersSlice {
       this.recorded.add(id);
       sends[id] = saved;
     }
-    if (Object.keys(sends).length) void heldSends.keep(sends);
+    heldSends.keep(sends);
   }
 
   /** The state as saved, with the sends kept beside it: a message another tab's copy lacks is put back. */
-  takeHeld(this: AppStore, state: chat.ChatState, kept: Record<string, string | HeldSend>): chat.ChatState {
+  takeHeld(this: AppStore, state: chat.ChatState, kept: Record<string, string>): chat.ChatState {
     for (const [id, saved] of Object.entries(kept)) {
       this.recorded.add(id);
-      if (typeof saved === "string") {
-        state = chat.loadSend(state, id, saved);
-        continue;
-      }
-      if (chat.saveSend(state, id)) continue;
-      const { message, at, device, went } = saved;
-      state = chat.addOutgoing(state, { ...message, clientId: id });
-      if (message.unsent) state = chat.keepSend(state, id, JSON.parse(message.unsent) as Record<string, unknown>);
-      // Of an earlier pairing, its server knows nothing.
-      if (went) state = chat.wentTo(state, id, (device === this.device && at) || 1);
-      if (message.delivery === "failed") state = chat.failLocal(state, id, message.error ?? "Not sent");
+      state = chat.loadSend(state, id, saved);
     }
     return state;
   }
 
   /** Puts the sends kept into the chats as `saved`, or as they are, each to go again as it may. */
-  loadHeld(this: AppStore, kept: Record<string, string | HeldSend>, saved = this.state) {
+  loadHeld(this: AppStore, kept: Record<string, string>, saved = this.state) {
     const [state, failed] = chat.failUnconfirmed(this.takeHeld(saved, kept));
     this.state = state;
     this.record([...failed, ...Object.keys(kept)]);
@@ -148,7 +138,7 @@ export class ServersSlice {
       this.recorded.delete(id);
       this.letGo(id, chat.findLocal(this.state, id)?.blobs.length ?? 0);
     }
-    void heldSends.drop(done);
+    heldSends.drop(done);
   }
 
   /**

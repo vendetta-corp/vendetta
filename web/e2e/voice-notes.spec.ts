@@ -77,15 +77,23 @@ test("a tap on the microphone explains how to record", async ({ page }) => {
 test("a voice note Vendetta refuses waits in the chat, across a reload, until Retry sends it", async ({ page }) => {
   await open(page, "#/topic/t5");
   await fetch(`${MOCK}/fail?request=send&message=${encodeURIComponent("Voice notes must be at most 5 minutes")}`);
+  // The page loads again the moment it says why, before anything still being written is.
+  await page.evaluate(() => {
+    new MutationObserver((_, seen) => {
+      if (!document.querySelector(".message--owner .failed-mark")) return;
+      seen.disconnect();
+      location.reload();
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const reloaded = page.waitForEvent("load");
   await holdToRecord(page);
+  await reloaded;
+  await online(page);
+  // Nothing is lost: the note, why it was refused, and its audio are still here to send.
   const failed = page.locator(".message--owner").filter({ has: page.locator(".audio") });
+  await expect(failed).toHaveCount(1);
   await expect(failed.locator(".failed-mark")).toContainText("Voice notes must be at most 5 minutes");
   await fetch(`${MOCK}/fail?request=send&clear`);
-  // The page closing loses nothing: the note and its audio are still here to send.
-  await page.reload();
-  await online(page);
-  await expect(failed).toHaveCount(1);
-  await expect(failed.locator(".audio")).toBeVisible();
   await failed.locator(".failed-mark").click();
   await expect(failed.locator(".transcript")).toContainText("transcribed");
   await expect(failed).toHaveCount(1);

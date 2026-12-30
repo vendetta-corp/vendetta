@@ -79,7 +79,10 @@ export class SendingSlice {
         return;
       }
       this.setUploading(clientId, undefined);
+      // Kept before it goes, as its frame is: a refusal finds it here, however soon the page ends.
+      const stored = this.blobs.stored(attachments.map((_, index) => `local-${clientId}-${index}`));
       const read = await uploads(attachments).catch(() => this.readKept(clientId, attachments));
+      await stored;
       if (!read) return this.failLocal(clientId, UNREADABLE);
       frame.attachments = read;
       if (!going()) return;
