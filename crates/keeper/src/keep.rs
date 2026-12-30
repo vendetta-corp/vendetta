@@ -94,7 +94,8 @@ pub trait Speaker: Sized {
 
     /// Whether process `name` with arguments `args` is the harness's program.
     fn is_program(name: &str, args: &[u8]) -> bool;
-    /// Refuses while another program has the conversation `session`.
+    /// Refuses while another program has the conversation `session`; empty for a new one that the
+    /// program names itself.
     fn alone(session: &str) -> Result<()>;
     fn before(session: &str) -> Self::Before;
     /// Of a program just started: its first lines go to the desk. `instructions` came on stdin.
@@ -429,8 +430,16 @@ fn keep<S: Speaker>(
                 return speaker.desk_mut().host.write(true);
             }
         }
+        // A program that names its conversation itself is not told of, nor noted, before it did.
+        let named = !speaker.desk().host.identity.session_id.is_empty();
+        ensure!(
+            named || now < first_answer,
+            "{} named no conversation in time",
+            S::NAME
+        );
         // What the keeper before told stands until the program answered this one.
-        if (changed || beat || speaker.desk().host.written.is_none())
+        if named
+            && (changed || beat || speaker.desk().host.written.is_none())
             && (!speaker.joining() || now >= first_answer)
         {
             speaker.desk_mut().host.persist()?;
@@ -442,13 +451,13 @@ fn keep<S: Speaker>(
         for line in speaker.desk_mut().out.drain(..) {
             held.pipes.say(&line)?;
         }
-        if changed || outgoing || held.half || held.noted.is_empty() {
+        if named && (changed || outgoing || held.half || held.noted.is_empty()) {
             // Noted before the program gets it. One it answered had no half line.
             held.half = held.pipes.may_break() || held.half && !speaker.opened();
             held.note(&speaker)?;
         }
         held.pipes.flush()?;
-        if !held.told && (speaker.opened() || now >= first_answer) {
+        if !held.told && named && (speaker.opened() || now >= first_answer) {
             let mut starter = std::io::stdout();
             writeln!(starter, "{}", json!({"pid": root, "start": start}))?;
             starter.flush()?;

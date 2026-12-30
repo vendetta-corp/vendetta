@@ -153,6 +153,13 @@ impl<H: Harness> Host<H> {
             reads_along: false,
         })
     }
+    /// The program named its conversation, which it has done only once it started.
+    pub fn named(&mut self, session: &str) {
+        if self.first_session.is_empty() {
+            self.first_session = session.to_owned();
+        }
+        self.identity.session_id = session.to_owned();
+    }
     pub fn fresh(&self) -> bool {
         self.own.there() || self.healthy.is_some_and(|at| at.elapsed() < FRESH)
     }
@@ -372,8 +379,8 @@ impl<H: Harness> Host<H> {
         }
         // A turn that ended with nothing the harness names still working: each
         // background shell running under the program is its work all the same, as a
-        // Mod a deploy reloaded knows nothing of the turn that started it. While
-        // a subagent works, the harness's list stands: its own commands run there too.
+        // harness's part that was reloaded knows nothing of the turn that started it.
+        // While a subagent works, the harness's list stands: its own commands run there too.
         if matches!(state, State::Idle | State::Input | State::Unknown)
             && background.iter().all(|work| work.serving)
         {
