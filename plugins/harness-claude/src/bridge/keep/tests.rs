@@ -2745,19 +2745,35 @@ fn initial_name_renames_new_session_and_sets_record_title_until_changed() {
         rename["request"],
         json!({"subtype": "rename_session", "title": "HeadlessSub"})
     );
-    assert_eq!(snapshot(&keeper).title.as_deref(), Some("HeadlessSub"));
+    assert_eq!(snapshot(&keeper).title, Some(Some("HeadlessSub".into())));
 
     // session_title_changed updates snapshot.title, and an empty title clears it.
     hears(
         &mut keeper,
         r#"{"type":"system","subtype":"session_title_changed","title":"Renamed By User"}"#,
     );
-    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Renamed By User"));
+    assert_eq!(
+        snapshot(&keeper).title,
+        Some(Some("Renamed By User".into()))
+    );
     hears(
         &mut keeper,
         r#"{"type":"system","subtype":"session_title_changed","title":""}"#,
     );
-    assert_eq!(snapshot(&keeper).title, None);
+    let recorded = |keeper: &mut Keeper| {
+        keeper.desk.host.healthy = Some(Instant::now());
+        keeper.desk.host.persist().unwrap();
+        let record = native::NativeRecord::read(&folder.path().join("record.json"));
+        record.unwrap().hook.title
+    };
+    // Cleared, it stays so; a snapshot that says nothing of it, as the Mod's, leaves it.
+    assert_eq!(recorded(&mut keeper), None);
+    keeper.desk.snapshot().title = Some(Some("Named".into()));
+    assert_eq!(recorded(&mut keeper).as_deref(), Some("Named"));
+    keeper.desk.snapshot().title = None;
+    assert_eq!(recorded(&mut keeper).as_deref(), Some("Named"));
+    keeper.desk.snapshot().title = Some(None);
+    assert_eq!(recorded(&mut keeper), None);
 }
 
 /// Sends a `live` read request on `keeper`'s socket interface; returns the reader's end.
@@ -3623,7 +3639,10 @@ fn a_conversation_is_named_once_from_what_its_owner_asked() {
         named["request"],
         json!({"subtype": "rename_session", "title": "Generated Title"})
     );
-    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Generated Title"));
+    assert_eq!(
+        snapshot(&keeper).title,
+        Some(Some("Generated Title".into()))
+    );
 
     // If session_title_changed arrives before the answer, the interim name stays.
     let (mut keeper, _folder) = self::keeper();
@@ -3639,7 +3658,10 @@ fn a_conversation_is_named_once_from_what_its_owner_asked() {
         "request_id": asked["request_id"], "response": {"title": "Late Generated"}}}),
     );
     assert!(keeper.desk.out.is_empty());
-    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Chosen Meanwhile"));
+    assert_eq!(
+        snapshot(&keeper).title,
+        Some(Some("Chosen Meanwhile".into()))
+    );
 
     // One that has a name keeps it.
     let (mut keeper, _folder) = self::keeper();

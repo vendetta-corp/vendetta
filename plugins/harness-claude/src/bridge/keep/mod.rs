@@ -127,7 +127,7 @@ impl Keeper {
         // One with nothing in it yet, so that nothing is supposed of it.
         desk.snapshot().live = true;
         if let Some(title) = &initial_name {
-            desk.snapshot().title = Some(title.clone());
+            desk.snapshot().title = Some(Some(title.clone()));
         }
         let opening = Some(desk.ask(hooks::initialize(workflows))?);
         Ok(Self {

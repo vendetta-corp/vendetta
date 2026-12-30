@@ -201,7 +201,7 @@ impl Turns {
         self.takes(desk, &response["commands"]);
         if let Some(title) = self.initial_name.take() {
             self.named = true;
-            desk.snapshot().title = Some(title.clone());
+            desk.snapshot().title = Some(Some(title.clone()));
             let _ = desk.ask(json!({"subtype": "rename_session", "title": title}));
         }
     }
@@ -310,7 +310,7 @@ impl Turns {
                     self.named = true;
                     self.asked.retain(|ask| !matches!(ask.what, Ask::Title(_)));
                 }
-                desk.snapshot().title = title;
+                desk.snapshot().title = Some(title);
             }
             _ => {}
         }
@@ -394,7 +394,7 @@ impl Turns {
                     .map(str::trim)
                     .filter(|title| !title.is_empty())
                     .unwrap_or(&other);
-                desk.snapshot().title = Some(title.to_owned());
+                desk.snapshot().title = Some(Some(title.to_owned()));
                 let _ = desk.ask(json!({"subtype": "rename_session", "title": title}));
                 return;
             }
