@@ -1681,6 +1681,8 @@ fn a_quiet_reply_a_sandbox_recorded_alerts_the_owner_of_no_one() {
                 muted: false,
                 quiet,
                 noted: false,
+                managers_only: false,
+                next_started_ms: None,
             },
             &mut awaiting,
         );
@@ -1725,6 +1727,8 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
             muted,
             quiet: false,
             noted,
+            managers_only: false,
+            next_started_ms: None,
         };
         // Work it left running holds back a finished turn's end, never a failure's.
         assert_eq!(happened.early(), activity == Activity::Completed);
@@ -1795,6 +1799,8 @@ fn a_quiet_turns_end_is_no_alert_and_the_next_question_or_approval_still_is() {
                 muted: false,
                 quiet,
                 noted: false,
+                managers_only: false,
+                next_started_ms: None,
             },
             awaiting,
         )
@@ -1846,6 +1852,8 @@ fn a_listing_of_a_quiet_turns_end_an_event_told_is_no_alert_and_the_next_questio
         muted: false,
         quiet: true,
         noted: false,
+        managers_only: false,
+        next_started_ms: None,
     };
     let at = |state: &str, question: bool, at_ms: i64| {
         let mut agents = listing(&[("a", state, question, "")]);
@@ -1906,6 +1914,8 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
         muted: false,
         quiet: true,
         noted: false,
+        managers_only: false,
+        next_started_ms: None,
     };
     let at = |state: &str, started: i64, at_ms: i64| {
         let mut agents = listing(&[("a", state, false, "")]);
@@ -1916,7 +1926,8 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
     transitions.observe(&at("idle", 0, 1_000), start);
     transitions.observe(&at("running", 2_000, 2_000), start);
     assert!(!router.route(told(3_000, 0), &mut awaiting));
-    for (_, chat, at_ms) in awaiting.quiet_ended.drain(..) {
+    for (process, chat, at_ms) in awaiting.quiet_ended.drain(..) {
+        transitions.ended(&process, Activity::Completed, at_ms);
         transitions.quiet_ended(chat, start, at_ms);
     }
     transitions.observe(&at("idle", 2_000, 3_000), start);
@@ -1924,8 +1935,8 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
     transitions.observe(&at("running", 5_000, 5_000), start + HOLD);
     transitions.observe(&at("idle", 5_000, 8_000), start + HOLD);
     assert_eq!(
-        kinds(transitions.due(start + HOLD * 3)),
-        [("a".to_owned(), Activity::Completed as u8)],
+        turns_due(&mut transitions, start + HOLD * 3),
+        [(8_000, false, None)],
         "the owner's turn alerts"
     );
     // A quiet end that left background work running notes nothing.
@@ -1944,8 +1955,88 @@ fn left_running(jobs: Option<u64>, ended: i64) -> Vec<serde_json::Value> {
     agents
 }
 
+/// Agent `a`, its turn begun at `began` while it runs, else ended at `ended`.
+fn turn_at(began: Option<i64>, ended: i64) -> Vec<serde_json::Value> {
+    let state = if began.is_some() { "running" } else { "idle" };
+    let mut agents = listing(&[("a", state, false, "")]);
+    agents[0]["updated_ms"] = began.unwrap_or(ended).into();
+    agents[0]["turn_started_ms"] = began.into();
+    agents
+}
+
+/// Each due turn's end, whether its managers alone hear it, and when the next began.
+fn turns_due(transitions: &mut Transitions, now: Instant) -> Vec<(i64, bool, Option<i64>)> {
+    let due = transitions.due(now);
+    due.iter()
+        .map(|turn| (turn.updated_ms, turn.managers_only, turn.next_started_ms))
+        .collect()
+}
+
+#[test]
+fn a_turn_soon_after_a_told_one_is_its_managers_alone_once() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    transitions.observe(&turn_at(Some(1_000), 0), start);
+    transitions.observe(&turn_at(None, 2_000), start);
+    assert_eq!(
+        turns_due(&mut transitions, start + HOLD),
+        [(2_000, false, None)]
+    );
+    // The next ends within the window, first with work left running.
+    let now = start + HOLD;
+    transitions.observe(&turn_at(Some(4_000), 0), now);
+    transitions.observe(&left_running(Some(1), 5_000), now);
+    let early = transitions.due(now + HOLD);
+    assert_eq!(early.len(), 1);
+    assert!(early[0].managers_only && early[0].background == 1);
+    transitions.observe(&left_running(None, 5_000), now + HOLD);
+    assert_eq!(
+        turns_due(&mut transitions, now + HOLD * 2),
+        [(5_000, true, None)]
+    );
+    // One its hook told, dated a little apart by the listing, is no other.
+    let now = now + HOLD * 2;
+    transitions.observe(&turn_at(Some(6_000), 0), now);
+    transitions.ended("a", Activity::Completed, 7_000);
+    transitions.alerted(held_by("conversation-a"), now, 7_000);
+    transitions.observe(&turn_at(None, 7_100), now);
+    assert_eq!(turns_due(&mut transitions, now + HOLD), []);
+}
+
+#[test]
+fn a_turn_the_next_followed_at_once_is_its_managers_alone_and_a_resumed_one_nobodys() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    transitions.observe(&turn_at(Some(1_000), 0), start);
+    transitions.observe(&turn_at(None, 2_000), start);
+    // The same turn runs on: its beginning is the same.
+    transitions.observe(&turn_at(Some(1_000), 0), start);
+    assert_eq!(turns_due(&mut transitions, start + HOLD), []);
+    // It ends, and the next begins within the hold.
+    let now = start + HOLD;
+    transitions.observe(&turn_at(None, 3_000), now);
+    transitions.observe(&turn_at(Some(3_500), 0), now);
+    assert_eq!(
+        turns_due(&mut transitions, now + HOLD),
+        [(3_000, true, Some(3_500))]
+    );
+    // That told nobody but them: the next alerts the owner.
+    transitions.observe(&turn_at(None, 5_000), now + HOLD);
+    // One more began and ended before it is due.
+    transitions.observe(&turn_at(Some(6_000), 0), now + HOLD);
+    transitions.observe(&turn_at(None, 7_000), now + HOLD);
+    assert_eq!(
+        turns_due(&mut transitions, now + HOLD * 2),
+        [(5_000, false, Some(6_000)), (7_000, true, None)]
+    );
+}
+
 fn owner_hears(due: &[Observed]) -> usize {
-    let told = |alert: &&Observed| alert.activity == Activity::Completed && alert.background == 0;
+    let told = |alert: &&Observed| {
+        alert.activity == Activity::Completed && alert.background == 0 && !alert.managers_only
+    };
     due.iter().filter(told).count()
 }
 

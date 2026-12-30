@@ -473,6 +473,8 @@ pub(crate) fn run(
                         muted: false,
                         quiet: false,
                         noted: false,
+                        managers_only: false,
+                        next_started_ms: None,
                     };
                     // A turn told its managers while background work runs holds back
                     // nothing: the owner hears of it once that work ends.
@@ -530,6 +532,8 @@ pub(crate) fn run(
                 muted,
                 quiet: entry.route.quiet,
                 noted: false,
+                managers_only: false,
+                next_started_ms: None,
             };
             if router.route(happened, &mut awaiting) {
                 let chat = held_by(&entry.conversation_key);
@@ -565,6 +569,8 @@ pub(crate) fn run(
                     muted: alert.muted,
                     quiet: false,
                     noted: alert.noted,
+                    managers_only: alert.managers_only,
+                    next_started_ms: alert.next_started_ms,
                 },
                 &mut awaiting,
             );

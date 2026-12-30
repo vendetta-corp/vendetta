@@ -161,25 +161,27 @@ const SANDBOX_REPLY_WAIT: Duration = Duration::from_secs(4);
 /// one written in the last few minutes.
 #[cfg(test)]
 pub(super) fn last_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<String> {
-    last_final(provider, session_id, hint, i64::MAX, None).map(|(text, _)| text)
+    last_final(provider, session_id, hint, i64::MAX, None, None).map(|(text, _)| text)
 }
 
 /// [`last_reply`] with its reference anchor, over all its text.
 /// The turn ending at `ended_ms`: for agy, prompts written about then or after
 /// are the next turn's (agy runs its turn's end as it starts the prompts queued
-/// behind it), not what the turn ended with.
+/// behind it), not what the turn ended with. So they are for any harness whose
+/// next turn began, at `next_ms`, and all written since is that turn's.
 pub(super) fn last_final(
     provider: &str,
     session_id: &str,
     hint: Option<&Path>,
     ended_ms: i64,
     started_ms: Option<i64>,
+    next_ms: Option<i64>,
 ) -> Option<(String, String)> {
     if session_id.is_empty() {
         return None;
     }
     // This loop waits on no harness: its own thread reads, for at most a while.
-    let skip_queued = provider == "agy";
+    let skip_queued = provider == "agy" || next_ms.is_some();
     let (provider, session_id, hint) = (
         provider.to_owned(),
         session_id.to_owned(),
@@ -198,6 +200,7 @@ pub(super) fn last_final(
     let shape: Vec<(bool, i64)> = entries
         .iter()
         .map(|entry| (entry.owner, entry.ts_ms))
+        .take_while(|(_, ts_ms)| next_ms.is_none_or(|next| *ts_ms < next))
         .collect();
     let last = &entries[turn_reply(&shape, ended_ms, started_ms, skip_queued)?];
     if chrono::Utc::now().timestamp_millis() - last.ts_ms > 5 * 60 * 1000 {
@@ -219,7 +222,8 @@ const NEXT_PROMPT_SLACK_MS: i64 = 2_000;
 
 /// Which of `entries` (whether the owner wrote it, and when, oldest first)
 /// a turn ending at `ended_ms` ended with: the newest, or for `skip_queued`
-/// (`agy`, which writes queued prompts as its turn ends) the newest before
+/// (`agy`, which writes queued prompts as its turn ends, or a turn the next
+/// followed) the newest before
 /// those prompts when it belongs to this turn (`started_ms`, when known);
 /// none when a prompt came before it.
 pub(super) fn turn_reply(
@@ -415,6 +419,12 @@ pub(super) struct Happened<'a> {
     pub(super) quiet: bool,
     /// A failure whose note is in its chat already.
     pub(super) noted: bool,
+    /// A finished turn soon after another event, or that the next followed at
+    /// once: no alert, but its managers hear every turn.
+    pub(super) managers_only: bool,
+    /// When its agent's next turn began, if it has: what was written since is
+    /// not this turn's reply.
+    pub(super) next_started_ms: Option<i64>,
 }
 
 impl Happened<'_> {
@@ -540,8 +550,8 @@ impl Router<'_> {
         let manager = (!managers.is_empty()).then_some(());
         // A turn that ended with background work still running: its managers hear
         // it finished now; everyone else once that work ends.
-        let early = happened.early();
-        if early && (manager.is_none() || self.relay.is_none()) {
+        let unalerted = happened.early() || happened.managers_only;
+        if unalerted && (manager.is_none() || self.relay.is_none()) {
             return false;
         }
         let master = happened.master;
@@ -557,7 +567,7 @@ impl Router<'_> {
             }
         });
         // While a device is in command mode, the Master hears of it too.
-        let feed = self.feed.filter(|_| devices && !early).filter(|_| {
+        let feed = self.feed.filter(|_| devices && !unalerted).filter(|_| {
             scope.is_some_and(|scope| vendetta_agents::agents::command_feed::covered(kind, scope))
         });
         // A manager's reply to a team update alerts nobody unless it flagged it.
@@ -602,6 +612,7 @@ impl Router<'_> {
                         happened.session_file,
                         happened.updated_ms,
                         happened.turn_started_ms,
+                        happened.next_started_ms,
                     ),
                 },
             )
@@ -687,8 +698,9 @@ impl Router<'_> {
                 let (alert, owner) = if kind == relay::Kind::Approval {
                     let heard = relay.owner_heard(&happened.process, happened.updated_ms);
                     (None, alert.filter(|_| !heard))
-                } else if early {
-                    // No manager took it: the owner hears once the work ends.
+                } else if unalerted {
+                    // Though no manager took it: the owner hears once the work
+                    // ends, or not at all of a turn so soon after another event.
                     (None, None)
                 } else {
                     (alert, None)
@@ -700,7 +712,7 @@ impl Router<'_> {
                 // member's next event, or `hold_background`; a turn its managers
                 // heard of while its background work ran is not told again when
                 // that work ends.
-                let hold = early && relay::hold_ms() > 0;
+                let hold = happened.early() && relay::hold_ms() > 0;
                 let told = kind != relay::Kind::Finished
                     || hold
                     || relay::first_telling(&happened.key, happened.updated_ms, &anchor, &text);
