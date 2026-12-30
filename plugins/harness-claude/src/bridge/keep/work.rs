@@ -89,6 +89,12 @@ struct AgentWork {
     last_call: Option<ToolCall>,
 }
 
+fn forget_context(desk: &mut Desk) {
+    if let Some(usage) = desk.snapshot().usage.as_mut() {
+        usage.context = None;
+    }
+}
+
 impl Work {
     /// Non-sensitive state for the next keeper ([`super`]): never prompts, answers, tool
     /// arguments, task texts, or replies.
@@ -375,7 +381,21 @@ impl Work {
         }
     }
 
+    /// The context is unknown from a compaction's start until Claude, asked after it, says it.
+    fn compacts(&mut self, desk: &mut Desk, now: bool) {
+        let was = std::mem::replace(&mut self.compacting, now);
+        if now {
+            forget_context(desk);
+            self.context_req = None;
+        } else if was {
+            self.ask_context(desk);
+        }
+    }
+
     fn ask_context(&mut self, desk: &mut Desk) {
+        if self.compacting {
+            return;
+        }
         self.context_req = desk
             .ask(json!({"subtype": "get_context_usage", "detail": "summary"}))
             .ok();
@@ -480,7 +500,7 @@ impl Work {
                     self.transient_error = false;
                     self.api_error = false;
                 } else if !running {
-                    self.compacting = false;
+                    self.compacts(desk, false);
                     self.agents.retain(|_, agent| agent.background);
                 }
                 self.was_running = running;
@@ -502,19 +522,10 @@ impl Work {
                 }
             }
             "status" => {
-                let was = self.compacting;
-                self.compacting = line["status"] == "compacting";
-                if was && !self.compacting {
-                    if let Some(usage) = desk.snapshot().usage.as_mut() {
-                        usage.context = None;
-                    }
-                    self.ask_context(desk);
-                }
+                self.compacts(desk, line["status"] == "compacting");
             }
             "compact_boundary" => {
-                if let Some(usage) = desk.snapshot().usage.as_mut() {
-                    usage.context = None;
-                }
+                forget_context(desk);
                 self.ask_context(desk);
             }
             "background_tasks_changed" => self.heard_background_tasks(desk, line),

@@ -1631,6 +1631,25 @@ fn unanswered_context_and_usage_requests_are_replaced_and_compaction_clears_cont
     assert_eq!(usage.context.as_ref().unwrap().used, 12000);
     assert_eq!(usage.cost_usd, Some(0.02));
 
+    // From a compaction's start none is shown, nor asked for before its end.
+    let context = |keeper: &Keeper| {
+        let usage = snapshot(keeper).usage.as_ref().unwrap();
+        usage.context.as_ref().map(|context| context.used)
+    };
+    keeper.desk.out.clear();
+    keeper.heard(&json!({"type": "system", "subtype": "status", "status": "compacting"}));
+    assert_eq!(context(&keeper), None);
+    keeper.heard(&json!({"type": "system", "subtype": "compact_boundary"}));
+    assert!(find_req(&keeper.desk.out, "get_context_usage").is_none());
+    keeper.heard(&json!({"type": "system", "subtype": "status", "status": null}));
+    let after = find_req(&keeper.desk.out, "get_context_usage").unwrap();
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": after, "response": {"totalTokens": 3000, "maxTokens": 200000}}}),
+    );
+    assert_eq!(context(&keeper), Some(3000));
+    keeper.desk.out.clear();
+
     // Compaction clears stale context immediately until the fresh get_context_usage answers.
     keeper.heard(&json!({"type": "system", "subtype": "compact_boundary"}));
     assert!(
