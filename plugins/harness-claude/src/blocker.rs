@@ -77,16 +77,20 @@ pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
             shown[shown.len().saturating_sub(30)..].to_vec()
         }
     };
-    let region: Vec<&str> = trim_blank(&region);
+    let width = lines.iter().map(|line| line.chars().count()).max();
+    let whole = top.filter(|&top| {
+        lines[top].starts_with('\u{2594}') && Some(lines[top].chars().count()) == width
+    });
+    let mut region: Vec<&str> = trim_blank(&region);
+    // A tall dialog can end above the rule with the session's name.
+    if whole.is_some() && region.last().is_some_and(|line| upper(line)) {
+        region.pop();
+        region = trim_blank(&region);
+    }
     if region.is_empty() {
         return None;
     }
-    let width = lines.iter().map(|line| line.chars().count()).max();
-    let titled = top.is_some_and(|top| {
-        lines[top].starts_with('\u{2594}')
-            && Some(lines[top].chars().count()) == width
-            && lines[top + 1] == region[0]
-    });
+    let titled = whole.is_some_and(|top| lines[top + 1] == region[0]);
     let footed = footed(&region);
     let title = region[0].trim();
     if (footed || titled)
@@ -352,6 +356,17 @@ mod tests {
                 "Tell Claude what to change"
             ]
         );
+    }
+
+    /// The session's name can be drawn under a dialog, which a quoted one is not.
+    #[test]
+    fn a_dialog_over_the_sessions_name_is_still_a_choice() {
+        let ask = "   Would you like to proceed?\n\n   ❯ 1. Yes, manually approve edits\n     2. Tell Claude what to change\n\n   ctrl+g to edit in Vim · esc to cancel";
+        let name = format!("{} Synthetic plan fixture ─", "─".repeat(55));
+        let open = format!("● ok\n{}\n{ask}\n{name}\n\n", "▔".repeat(80));
+        assert!(matches!(blocker(&open), Some(Blocker::Choice { .. })));
+        let quoted = open.replace(&"▔".repeat(80), &format!("  {}", "▔".repeat(76)));
+        assert!(matches!(blocker(&quoted), Some(Blocker::Unknown { .. })));
     }
 
     /// A model switch the Mod sees no hook of: only the worker reads which.

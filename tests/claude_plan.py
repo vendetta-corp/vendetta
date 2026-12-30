@@ -209,7 +209,8 @@ def main():
 
         def send(prompt):
             agent = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)
-            assert rpc.call('send_message', {'id': agent['id'], 'text': prompt}).get('submitted') is True
+            sent = rpc.call('send_message', {'id': agent['id'], 'text': prompt})
+            assert sent.get('submitted') is True, f'{sent}\n{screen()}'
 
         keys['plan'] = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)['process_key']
         send(PROMPT)
@@ -293,12 +294,14 @@ def main():
         keys['plan'] = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)['process_key']
         send(PROMPT)
         first = plan(FIRST)
-        assert answer(first, False, WORDS).get('answered') is True
+        told = answer(first, False, WORDS)
+        assert told.get('answered') is True, f'{told}\n{screen()}'
         second = plan(SECOND)
-        assert 'SYNTHETIC WORDS NOT TOLD' not in screen()
+        assert 'SYNTHETIC WORDS NOT TOLD' not in screen(), screen()
         wait(lambda: PLAN_DIALOG in screen(), lambda: f'The dialog did not open:\n{screen()}')
-        assert not (project / 'owned-after-plan.txt').exists()
-        assert answer(second, True).get('answered') is True
+        assert not (project / 'owned-after-plan.txt').exists(), screen()
+        told = answer(second, True)
+        assert told.get('answered') is True, f'{told}\n{screen()}'
         wait(lambda: DONE in screen(), lambda: f'The turn did not end:\n{screen()}', timeout=60)
         assert (project / 'owned-after-plan.txt').exists(), screen()
         print('PASS with every prompt off, a plan is rejected with words, and approved into the mode before planning')
@@ -306,7 +309,7 @@ def main():
         send(TERMINAL_PROMPT)
         third = plan(THIRD)
         refused = rpc.call('interrupt_agent', {'id': claude()['id']})
-        assert refused.get('rejected') is True and refused.get('input_blocked_reason') == 'approval', refused
+        assert refused.get('rejected') is True and refused.get('reason') == 'approval', refused
         refused = owned_worker.call_without_terminal(
             env, 'interrupt_agent', {'approval': True}, process_key=keys['plan']).get('error') or ''
         assert 'owner_only' in refused, refused
