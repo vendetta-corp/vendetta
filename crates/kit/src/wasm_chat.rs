@@ -346,6 +346,7 @@ fn topic(t: &Topic) -> Value {
     set("limitResetsMs", json!(t.limit_resets_ms));
     set("backgroundJobs", json!(t.background_jobs));
     set("backgroundSinceMs", json!(t.background_since_ms));
+    set("runningJobs", json!(t.running_jobs));
     set("turnStartedMs", json!(t.turn_started_ms));
     set("permissionMode", json!(t.permission_mode));
     set("headless", json!(t.headless));

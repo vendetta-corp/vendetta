@@ -531,6 +531,7 @@ fn the_workers_state_shows_at_once_and_only_changes_reemit() {
                             choice_ms: None,
                             compacting_ms: None,
                             headless: false,
+                            running_jobs: 0,
                         },
                     )
                 })
@@ -588,6 +589,7 @@ fn a_stopped_chat_reads_exited_until_another_process_runs_its_conversation() {
             choice_ms: None,
             compacting_ms: None,
             headless: false,
+            running_jobs: 0,
         };
         state.set_live_states(
             &process
@@ -633,6 +635,43 @@ fn a_stopped_chat_reads_exited_until_another_process_runs_its_conversation() {
     assert_eq!(shown(&state), TopicState::Idle);
 }
 
+#[test]
+fn a_chat_counts_the_jobs_of_a_running_turn_and_its_servers() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    let key = "vendetta:conversation:v1/k";
+    state.conversation_keys.insert(chat.clone(), key.into());
+    let mut told = |live: TopicState, running_jobs: u32| {
+        let (epoch, seq) = (state.epoch.clone(), state.seq);
+        let live = crate::app::Live {
+            state: live,
+            turn_started_ms: None,
+            permission_mode: None,
+            choice_ms: None,
+            compacting_ms: None,
+            headless: false,
+            running_jobs,
+        };
+        state.set_live_states(&[(key.to_owned(), live)].into());
+        let events = state.events_after(&epoch, seq).unwrap();
+        (events.iter())
+            .map(|event| serde_json::from_str::<Value>(event).unwrap()["topic"].clone())
+            .map(|topic| (topic["state"].clone(), topic["running_jobs"].as_u64()))
+            .collect::<Vec<_>>()
+    };
+    told(TopicState::Running, 0);
+    assert_eq!(told(TopicState::Running, 2), [(json!("running"), Some(2))]);
+    assert!(told(TopicState::Running, 2).is_empty());
+    // A server its turn left: ready all the same.
+    assert_eq!(told(TopicState::Idle, 1), [(json!("idle"), Some(1))]);
+    state.mark_stopped(&chat, "first");
+    assert_eq!(
+        state.wire_topic(state.topic(&chat).unwrap()).running_jobs,
+        0
+    );
+}
+
 /// A compaction reaches the apps as it begins and as it ends, the chat's state as it was; one of
 /// an agent that is gone does not.
 #[test]
@@ -651,6 +690,7 @@ fn a_chat_says_since_when_its_agent_compacts() {
             choice_ms: None,
             compacting_ms,
             headless: false,
+            running_jobs: 0,
         };
         state.set_live_states(&[(key.to_owned(), live)].into());
         let events = state.events_after(&epoch, seq).unwrap();
@@ -699,6 +739,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         choice_ms: None,
         compacting_ms: None,
         headless: false,
+        running_jobs: 0,
     };
     emitted(&mut state, idle);
     // Running before the router's bindings bring the turn start: the
@@ -710,6 +751,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         choice_ms: None,
         compacting_ms: None,
         headless: false,
+        running_jobs: 0,
     };
     let topics = emitted(&mut state, running.clone());
     assert_eq!(topics.len(), 1);
@@ -724,6 +766,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
             choice_ms: None,
             compacting_ms: None,
             headless: false,
+            running_jobs: 0,
             ..running
         },
     );
@@ -749,6 +792,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         choice_ms: Some(3_000),
         compacting_ms: None,
         headless: false,
+        running_jobs: 0,
     };
     let topics = emitted(&mut state, switched.clone());
     assert_eq!(topics[0]["choice_ms"], 3_000);
@@ -771,6 +815,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         &mut state,
         crate::app::Live {
             headless: true,
+            running_jobs: 0,
             ..again
         },
     );

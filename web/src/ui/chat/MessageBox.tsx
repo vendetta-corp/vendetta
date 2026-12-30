@@ -1,8 +1,10 @@
 // The card at a chat's foot. On its top edge, whenever the agent isn't simply ready, what it is at: a tap opens its
-// plan, what waits to be sent and its subagents. Beneath it the newest message still waiting, then the message box.
+// plan, what waits to be sent, its subagents and its background jobs. Beneath it the newest message still waiting,
+// then the message box.
 import { ChevronUp, ListChecks, ListOrdered, Pause, SquareTerminal } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import * as chat from "../../kit/chatState";
+import { type Job, jobsLabel } from "../../kit/jobs";
 import { type Topic, elapsedText, subagentsLabel, toolText } from "../../kit/models";
 import { count } from "../../kit/teams";
 import type { Progress } from "../../kit/wire";
@@ -13,7 +15,7 @@ import { Button, StateGlyph, cx } from "../common";
 import { SEND_NOW } from "../MessageRow";
 import { ProgressList } from "../Progress";
 import { StartCard } from "../Start";
-import { SubagentList } from "../Subagents";
+import { JobList, JobSheet, SubagentList } from "../Subagents";
 import { Since, useStrip } from "./strip";
 
 type Action = chat.QueuedCard["actions"][number];
@@ -110,8 +112,8 @@ function Group({ title, action, children }: { title: string; action?: ReactNode;
   );
 }
 
-/** What the strip opens: the plan, the messages waiting, the subagents. */
-function Details({ topic, info, away, progress, waiting }: { topic: string; info: Topic; away: boolean; progress?: Progress; waiting: Waiting }) {
+/** What the strip opens: the plan, the messages waiting, the subagents, the background jobs. */
+function Details({ topic, info, away, progress, waiting, job, onJob }: { topic: string; info: Topic; away: boolean; progress?: Progress; waiting: Waiting; job?: Job; onJob: (job: Job) => void }) {
   const { cards, paused } = waiting;
   return (
     <div className="details">
@@ -150,6 +152,11 @@ function Details({ topic, info, away, progress, waiting }: { topic: string; info
           <SubagentList subagents={info.subagents} />
         </Group>
       )}
+      {info.runningJobs > 0 && (
+        <Group title="Background jobs">
+          <JobList topic={topic} provider={info.provider} subagents={!!info.subagents?.length} opened={!!job} onOpen={onJob} />
+        </Group>
+      )}
     </div>
   );
 }
@@ -168,10 +175,13 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
   const plan = useMemo(() => (progress ? chat.planBar(store.state, topic) : undefined), [topic, progress]);
   const { cards, paused } = waiting;
   const helpers = info.subagents?.length ?? 0;
+  const jobs = info.runningJobs;
+  // It stays open once its job, the last one, ended and the list went.
+  const [job, setJob] = useState<Job>();
   // One message waiting shows as itself, beneath the strip.
   const queued = paused || (!running && queue && !cards.length) ? chat.queueSummary(queue?.items.length ?? 0, queue?.paused) : cards.length > 1 ? chat.queueSummary(cards.length) : undefined;
   // One thing in words, the first that holds; the rest as figures at its right.
-  const says: { kind: "state" | "queue" | "plan" | "helpers"; icon: ReactNode; text: string } | undefined = said
+  const says: { kind: "state" | "queue" | "plan" | "helpers" | "jobs"; icon: ReactNode; text: string } | undefined = said
     ? { kind: "state", icon: <StateGlyph state={said.state} size={14} />, text: said.text }
     : paused
       ? { kind: "queue", icon: <Pause size={14} />, text: queued! }
@@ -181,13 +191,16 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
           ? { kind: "helpers", icon: <StateGlyph state="running" size={14} />, text: subagentsLabel(helpers) }
           : queued
             ? { kind: "queue", icon: <ListOrdered size={14} />, text: queued }
-            : undefined;
-  const opens = !!progress || cards.length > 0 || paused || helpers > 0;
-  const shown = open && opens;
+            : jobs
+              ? { kind: "jobs", icon: <SquareTerminal size={14} />, text: jobsLabel(jobs) }
+              : undefined;
+  const opens = !!progress || cards.length > 0 || paused || helpers > 0 || jobs > 0;
   const newest = cards.at(-1);
-  if (!says && !newest) return null;
+  const silent = !says && !newest;
+  const shown = open && opens && !silent;
   const beside = [
     helpers > 0 && says?.kind !== "helpers" && { text: count(helpers, "subagent") },
+    jobs > 0 && says?.kind !== "jobs" && !info.backgroundJobs && { text: count(jobs, "job") },
     queued && says?.kind !== "queue" && { text: queued, className: paused ? "tone-ask" : undefined },
     plan?.blocked && { text: `${progress?.summary.blocked ?? 1} blocked`, className: "strip__blocked" },
   ].filter((fact) => !!fact);
@@ -222,7 +235,7 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
   const label = says && [`${shown ? "Hide" : "Show"} ${progress ? "Progress" : "details"}: ${says.text}`, since, ...beside.map(({ text }) => text), done].filter(Boolean).join(", ");
   return (
     <>
-      {shown && <Details topic={topic} info={info} away={away} progress={progress} waiting={waiting} />}
+      {shown && <Details topic={topic} info={info} away={away} progress={progress} waiting={waiting} job={job} onJob={setJob} />}
       {says &&
         (opens ? (
           <button
@@ -241,7 +254,8 @@ function Strip({ topic, info, away }: { topic: string; info: Topic; away: boolea
           <div className="strip">{line}</div>
         ))}
       {newest && !shown && <QueuedMessages {...waiting} away={away} cards={[newest]} />}
-      {waiting.ordering && <QueueDialog topic={topic} onClose={() => waiting.setOrdering(false)} />}
+      {waiting.ordering && !silent && <QueueDialog topic={topic} onClose={() => waiting.setOrdering(false)} />}
+      {job && <JobSheet topic={topic} job={job} onClose={() => setJob(undefined)} />}
     </>
   );
 }

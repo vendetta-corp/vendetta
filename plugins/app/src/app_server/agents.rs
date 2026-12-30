@@ -182,6 +182,36 @@ pub(super) fn tool_detail(
     Ok(reply.detail)
 }
 
+/// What the chat's agent runs in the background, and `job` of it in full, read
+/// where it runs at this moment. Nothing for a chat with no agent here.
+pub(super) fn agent_jobs(
+    shared: &Shared,
+    topic: Option<&str>,
+    job: Option<String>,
+) -> Result<wire::AgentJobs> {
+    use vendetta_protocol::rpc::conversation::{ReadAgentJobs, without_it};
+    let conversation = match topic {
+        Some(topic) => chat_conversation(shared, topic)?,
+        None => None,
+    };
+    let Some(conversation_key) = conversation else {
+        return Ok(wire::AgentJobs::default());
+    };
+    // A connection of its own, as a tool call's read has.
+    let own = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
+    let asked = ReadAgentJobs {
+        conversation_key,
+        job,
+    };
+    own.request_timeout(&asked, Duration::from_secs(8))
+        .or_else(
+            |error| match without_it("read_agent_jobs", &format!("{error:#}")) {
+                Some(none) => Ok(serde_json::from_value(none)?),
+                None => Err(error),
+            },
+        )
+}
+
 /// The worker's `set_pin` for the agent behind a chat.
 pub(super) fn pin_args(
     shared: &Shared,

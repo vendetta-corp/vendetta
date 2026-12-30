@@ -158,7 +158,10 @@ Events (`type`):
   a turn's end for what waits to be sent; a `running` chat whose turn ended with background
   work still running (sub-agents, shells, tasks; servers aside) carries `background`,
   `{jobs, since_ms}` (live, never history): shown as "Background · 2 jobs · 12m", the time
-  since the turn ended, never as a running turn's timer; any other `running` chat carries
+  since the turn ended, never as a running turn's timer; `running_jobs` (live, never history),
+  how many commands, watchers, servers and other tasks its agent runs in the background,
+  whatever its `state`, sub-agents not counted and absent for none: a quiet way in to
+  [background jobs](#background-jobs), never a state; any other `running` chat carries
   `turn_started_ms` (live, never history), when its turn began by the worker, kept through
   approvals and questions: its working line's elapsed time counts from it on every client and
   open; `permission_mode` (live, never history), the harness's permission mode, shown as
@@ -791,6 +794,22 @@ in the order the agent made them. `kind` is `text` (markdown), `tool` (`text` is
 parts; the live-diffs setting turns `edit` parts into `tool` ones. Clients draw `parts` one after
 another instead of `text` and then cards. `fixtures/kit/tool_parts.json` holds its cases.
 
+### Background jobs
+
+`agent_jobs {request, topic?, job?}` asks what the chat's agent runs in the background now, answered with
+`agent_jobs_result {request, topic?, jobs}` to that connection alone, without `seq`. `jobs` is the worker's
+[`read_agent_jobs`](/building/protocol/#methods) answer, `{jobs, untold?, open?}`; `job` names one of them, whose command
+and latest output come as `open`. It is read as asked and kept nowhere. Ask only while the list or the job is on the
+screen, one request at a time: the clients ask again after 5 s for the list and 2 s for an open job, and drop an
+answer for one closed meanwhile. The text is what a program printed: draw it as plain text, never as Markdown.
+
+Sub-agents stand in the list by kind alone, as their words come with the running turn's `subagents`. `untold: true` with
+no jobs comes from a worker of a release without the read. A refusal is an `error` frame whose `request` is `agent_jobs`.
+It counts toward the reads a connection may have at once, with tool details.
+
+The kit says it all in words: `jobsView` gives the list's rows and its note, `jobRead` lays an answer over the open job, and
+says it ended, keeping what was shown.
+
 ### View modes and runs
 
 The reader's view mode (`reply`, `normal`, `all`; each device keeps its own and passes it to the kit's `rows`) decides what a chat shows. `reply`: owner prompts, final replies, questions, approvals; no in-between responses, thinking, tool calls or cards. `normal` (text, runs and cards stay visible): two or more tool calls (live edits counted) between two pieces of agent text, across responses, fold into one `run` part `{label, tools, seconds?, added, removed, working, parts}`: `label` is `Worked 9m · 17 tools · +14 −2` (`Working · …` while the newest run's calls go on). `seconds` comes from a transcript's times only; `added`/`removed` from live edits. Edit cards follow their run's line. `all`: no runs, each tool call opens (`ViewMode::opens_tools`). Also from the kit: an answered question's one line (`receipt` on its look, `receiptLine` on its thread), a live question's options numbered with their digit keys, on its row look (`options`, `submitsOnPick`; none once it takes no answer from here), a chat's plan as one bar (`planBar(topic)`: done/total, the step in hand, and its `stepStatus`, `running`, `blocked` or `pending`), and the cards for messages sent while the agent works (`queued`: waiting messages with Send now / Remove where the harness takes them, then the queue with Edit / Remove). `fixtures/kit/transcript.json` holds their cases.
@@ -837,6 +856,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `tool_detail {request, topic?, key}` | `tool_detail_result {request, topic?, key, detail?}` ([Tool details](#tool-details)) |
+| `agent_jobs {request, topic?, job?}` | `agent_jobs_result {request, topic?, jobs}` ([Background jobs](#background-jobs)) |
 | `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more}` ([Synchronization](#synchronization)) |
 | `log {request, action, args}` | `log_result {request, ok, value?, message?}` ([The message log](#the-message-log)) |
 | `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |

@@ -375,6 +375,7 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
         limit_resets_ms: None,
         auth_failed: None,
         background: None,
+        running_jobs: 0,
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: None,

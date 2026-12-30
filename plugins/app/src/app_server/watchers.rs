@@ -353,6 +353,7 @@ pub(super) fn live_states(listed: &Value) -> std::collections::HashMap<String, c
                     choice_ms: agent.choice_ms,
                     compacting_ms: agent.compacting_ms,
                     headless: agent.headless,
+                    running_jobs: agent.running_jobs,
                 },
             ))
         })

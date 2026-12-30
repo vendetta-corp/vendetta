@@ -170,7 +170,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         }
         // A call's output is the owner's to read, as a file is: asked here, before
         // anything is forwarded, and by conversation, never by handle.
-        "read_agent_tool" => {
+        "read_agent_tool" | "read_agent_jobs" => {
             crate::people::handle::ask_tool(|| control.require_linked_owner(name), name, args)?;
             let Some((person, inner)) = args["conversation_key"].as_str().and_then(peer_identity)
             else {
@@ -178,7 +178,12 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             };
             check_shared(&peers, person, &[inner], name)?;
             let link = link_of(&peers, person)?;
-            let forwarded = json!({"conversation_key": inner, "key": args["key"]});
+            let mut forwarded = json!({"conversation_key": inner});
+            for named in ["key", "job"] {
+                if let Some(value) = args.get(named) {
+                    forwarded[named] = value.clone();
+                }
+            }
             let mut result = link.call(&peers, name, forwarded, timeout(name, args))?;
             wrap(person, &mut result);
             Ok(Some(result))

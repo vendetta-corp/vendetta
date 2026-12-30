@@ -510,6 +510,7 @@ mod tests {
             "project_files",
             "project_set",
             "queue_prompt",
+            "read_agent_jobs",
             "read_agent_tool",
             "read_final",
             "read_page",

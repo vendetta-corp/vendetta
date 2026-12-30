@@ -1,4 +1,4 @@
-/* MARK: Subagents: a row each, and the sheet a row opens */
+/* MARK: Subagents and background jobs: a row each, and the sheet a row opens */
 
 .subagents__list {
   display: grid;
@@ -24,6 +24,24 @@
 }
 .subagents__row:hover {
   background: var(--hover);
+}
+.subagents__row.is-still {
+  background: none;
+  cursor: default;
+}
+.jobs__note {
+  margin: 4px 0;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+}
+.job-sheet .tool-call__section {
+  margin-top: var(--space-sm);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+.job-sheet .tool-call__code {
+  max-height: 40dvh;
 }
 .subagents__mark {
   flex: none;

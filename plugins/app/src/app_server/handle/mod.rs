@@ -7,8 +7,8 @@ mod commands;
 mod requests;
 
 pub(super) use calls::{
-    Busy, Calls, Lane, Recorded, ToolReads, cancel_timer, explain, spawn_in, spawn_narration,
-    spawn_reply, spawn_request, spawn_request_as, spawn_tool_detail,
+    Busy, Calls, Lane, Recorded, ToolReads, cancel_timer, explain, spawn_agent_jobs, spawn_in,
+    spawn_narration, spawn_reply, spawn_request, spawn_request_as, spawn_tool_detail,
 };
 pub(super) use requests::page_reply;
 
@@ -82,6 +82,7 @@ pub(super) fn handle(
             "get_message" => requests::handle_get_message(shared, value),
             "older" => requests::handle_older(shared, connection, value),
             "tool_detail" => requests::handle_tool_detail(shared, connection, value),
+            "agent_jobs" => requests::handle_agent_jobs(shared, connection, value),
             "send" => requests::handle_send(shared, connection, device, value),
             "upload_start" | "upload_chunk" => requests::handle_upload(shared, device, kind, value),
             "upload_cancel" => {

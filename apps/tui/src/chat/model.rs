@@ -91,6 +91,8 @@ pub(crate) enum Pending {
     Plugin(String, String),
     /// Usage & context's read of a chat's agent.
     Info(String),
+    /// A read of a chat's background jobs, or of the one named in full.
+    Jobs(String, Option<String>),
     /// A running agent's new model or effort: the chat, its provider.
     Choice(String, String),
     /// Moving a chat to another computer, or polling how a move stands.
@@ -105,6 +107,13 @@ pub(crate) enum Pending {
         topic: String,
         attempt: u64,
     },
+}
+
+/// What a read of a chat's background jobs said, `job` the one asked in full.
+pub(crate) struct JobsAnswer {
+    pub topic: String,
+    pub job: Option<String>,
+    pub answer: vendetta_kit::agent_jobs::Answer,
 }
 
 /// Usage & context for one chat.
@@ -183,6 +192,8 @@ pub(crate) struct Model {
     /// Usage & context by chat: the last reply read and when, and why the
     /// last read failed.
     pub infos: HashMap<String, Info>,
+    /// Answers for the view's jobs dialog, which keeps them only while it shows.
+    pub(super) jobs_answers: Vec<JobsAnswer>,
     /// A plugin page an action's result asked to open: plugin, page.
     pub follow: Option<(String, String)>,
     /// The chat whose restart the worker refused as busy, with its optional
@@ -273,6 +284,7 @@ impl Model {
             tasks: Vec::new(),
             contributions: Vec::new(),
             infos: HashMap::new(),
+            jobs_answers: Vec::new(),
             follow: None,
             force_restart: None,
             tasks_asked: false,
@@ -891,7 +903,7 @@ impl Model {
             return Changed::default();
         };
         // What an agent runs on shows on the message box and in its own view, in no message.
-        let figures = matches!(request.kind, Pending::Info(_));
+        let figures = matches!(request.kind, Pending::Info(_) | Pending::Jobs(..));
         let changed = Changed {
             open: !figures,
             link: figures,
@@ -1014,6 +1026,17 @@ impl Model {
             (Pending::Info(topic), Err((message, _, _))) => {
                 self.infos.entry(topic.clone()).or_default().error = Some(message);
             }
+            // A read: the dialog says why, never a toast.
+            (Pending::Jobs(topic, job), outcome) => self.jobs_answers.push(JobsAnswer {
+                topic: topic.clone(),
+                job: job.clone(),
+                answer: outcome
+                    .map_err(|(message, _, _)| message)
+                    .and_then(|frame| {
+                        let jobs = frame["jobs"].to_string();
+                        vendetta_kit::agent_jobs::answer(Some(&jobs), None)
+                    }),
+            }),
             (Pending::Choice(topic, provider), Ok(value)) => {
                 self.toast = Some(match super::usage::summary(&value, provider) {
                     Some(text) => (text, false),
@@ -1378,6 +1401,19 @@ impl Model {
             json!({"type": "agents", "action": "info", "args": {"topic": topic}}),
             false,
         );
+    }
+
+    /// Reads a chat's background jobs, or `job` in full, unless that read is out.
+    pub(crate) fn read_jobs(&mut self, topic: &str, job: Option<&str>) {
+        let asking = Pending::Jobs(topic.to_owned(), job.map(str::to_owned));
+        if self.requests.values().any(|r| r.kind == asking) {
+            return;
+        }
+        let mut frame = json!({"type": "agent_jobs", "topic": topic});
+        if let Some(job) = job {
+            frame["job"] = json!(job);
+        }
+        self.request(asking, frame, false);
     }
 
     /// Whether what was read of a chat's agent may be of an earlier [`Moment`].

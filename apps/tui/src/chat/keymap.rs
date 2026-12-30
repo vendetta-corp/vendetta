@@ -74,6 +74,8 @@ pub(crate) enum ChatAction {
     RetryHistory,
     /// The open chat's queue.
     Queue,
+    /// What the open chat's agent runs in the background.
+    Jobs,
     /// Attach a file by its path.
     AttachFile,
     /// Attach the clipboard's image or files, else paste its text.
@@ -192,6 +194,12 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
         Queue,
         "The chat's queue: edit, move, remove",
         &["Q"],
+    ),
+    (
+        "jobs",
+        Jobs,
+        "What the agent runs in the background",
+        &["B"],
     ),
     (
         "selectPrevious",

@@ -312,7 +312,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         }
         "delete_history" => return lifecycle::delete_history(control, &links, args),
         // A call's output is the owner's to read, as a file is.
-        "read_agent_tool" => {
+        "read_agent_tool" | "read_agent_jobs" => {
             // The owner is asked here before anything is forwarded, and the call
             // names a conversation, never a handle.
             crate::people::handle::ask_tool(|| control.require_linked_owner(name), name, args)?;

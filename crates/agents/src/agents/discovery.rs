@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_harness::{
-    status::HookRecord,
+    status::{Background, BackgroundKind, HookRecord},
     wire::{Process, Watched},
 };
 
@@ -101,6 +101,8 @@ pub(super) struct Signal {
     pub(super) approval_ms: Option<i64>,
     pub(super) auth_failed: Option<vendetta_protocol::AuthFailed>,
     pub(super) background: Option<vendetta_protocol::agent::BackgroundWork>,
+    /// What it runs in the background now but its sub-agents.
+    pub(super) running_jobs: u32,
     pub(super) permission_mode: Option<String>,
     pub(super) choice_ms: Option<i64>,
     /// When the compaction it is in began.
@@ -212,6 +214,8 @@ pub struct Monitor {
     unseen: HashMap<u32, vendetta_harness::native::Dialog>,
     /// The key of the call that asks each agent's pending question, by pid.
     asking: HashMap<u32, String>,
+    /// What each agent runs in the background, by pid.
+    backgrounds: HashMap<u32, Vec<Background>>,
     /// The background servers the last discovery found, which harnesses'
     /// agents share.
     servers: HashSet<u32>,
@@ -592,6 +596,7 @@ impl Monitor {
         self.hooked = hooks.keys().copied().collect();
         self.unseen.clear();
         self.asking.clear();
+        self.backgrounds.clear();
         let uid = Some(vendetta_protocol_rt::process::uid());
         let state = vendetta_protocol_rt::state_directory();
         let mut watched: BTreeMap<String, Vec<Watched>> = BTreeMap::new();
@@ -811,7 +816,15 @@ impl Monitor {
                         since_ms,
                     }
                 });
+                signal.running_jobs = hook
+                    .background
+                    .iter()
+                    .filter(|work| work.kind != BackgroundKind::Subagent)
+                    .count() as u32;
                 source = &harness.declaration.status_source;
+                if !hook.background.is_empty() {
+                    self.backgrounds.insert(pid, hook.background.clone());
+                }
                 if let Some(call) = hook
                     .question_call
                     .as_ref()
@@ -926,6 +939,7 @@ impl Monitor {
                     limit_resets_ms: signal.limit_resets_ms,
                     auth_failed: signal.auth_failed,
                     background: signal.background,
+                    running_jobs: signal.running_jobs,
                     turn_started_ms,
                     permission_mode: signal.permission_mode,
                     choice_ms: signal.choice_ms,
@@ -994,6 +1008,12 @@ impl Monitor {
     /// records say.
     pub fn asking(&self, pid: u32) -> Option<&str> {
         self.asking.get(&pid).map(String::as_str)
+    }
+
+    /// What each agent runs in the background, by pid, as the last discovery's records say:
+    /// sub-agents and servers too.
+    pub fn backgrounds(&self) -> &HashMap<u32, Vec<Background>> {
+        &self.backgrounds
     }
 
     /// The process table the last discovery read.

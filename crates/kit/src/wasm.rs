@@ -311,6 +311,37 @@ pub fn words_recorded_ago(at_ms: f64, now_ms: f64) -> String {
     crate::words::recorded_ago(at_ms as i64, now_ms as i64)
 }
 
+/// The list of an agent's background jobs, `agent_jobs::KitJobs` as JSON: over the one `held`, after
+/// the wire's `jobs` or a read that `failed`.
+#[wasm_bindgen(js_name = jobsView)]
+pub fn jobs_view(
+    held: Option<String>,
+    jobs: Option<String>,
+    failed: Option<String>,
+    harness: &str,
+    subagents: bool,
+) -> String {
+    let held = held.and_then(|held| serde_json::from_str(&held).ok());
+    let answer = crate::agent_jobs::answer(jobs.as_deref(), failed);
+    let view = crate::agent_jobs::jobs_view(held, answer, harness, subagents);
+    serde_json::to_string(&view).unwrap_or_default()
+}
+
+/// A row, `agent_jobs::KitJob` as JSON, opened: `agent_jobs::KitJobRead`.
+#[wasm_bindgen(js_name = jobOpened)]
+pub fn job_opened(job: &str) -> Option<String> {
+    let job = serde_json::from_str(job).ok()?;
+    serde_json::to_string(&crate::agent_jobs::job_opened(job)).ok()
+}
+
+/// The open job `held` after the wire's `jobs` or a read that `failed`.
+#[wasm_bindgen(js_name = jobRead)]
+pub fn job_read(held: &str, jobs: Option<String>, failed: Option<String>) -> Option<String> {
+    let held = serde_json::from_str(held).ok()?;
+    let answer = crate::agent_jobs::answer(jobs.as_deref(), failed);
+    serde_json::to_string(&crate::agent_jobs::job_read(held, answer)).ok()
+}
+
 /// `chat_notes::ChatHolds` as JSON; its notes, a sentence each.
 #[wasm_bindgen(js_name = chatNotes)]
 pub fn chat_notes(chat: &str, now_ms: f64) -> Vec<String> {

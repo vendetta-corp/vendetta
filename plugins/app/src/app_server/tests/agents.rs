@@ -1842,6 +1842,75 @@ fn a_tool_call_is_read_on_its_own_connection() {
     assert_ne!(on("read_agent_tool"), on("mute_agents"), "{seen:?}");
 }
 
+/// `agent_jobs` reads the list, and the job it names, where the agent runs; a worker of a release
+/// without it can't tell, and one that fails refuses in its words.
+#[test]
+fn background_jobs_are_read_from_the_agents_worker() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let answers = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let asked = answers.clone();
+    serve_control(socket_path.clone(), move |_, method, params| {
+        if method != "read_agent_jobs" {
+            return None;
+        }
+        let mut asked = asked.lock().unwrap();
+        asked.push(params.clone());
+        Some(match asked.len() {
+            1 => Ok(json!({"jobs": [{"id": "b1", "kind": "server"}], "untold": false})),
+            2 => Ok(
+                json!({"jobs": [{"id": "b1", "kind": "server"}], "untold": false,
+                "open": {"id": "b1", "command": "serve", "command_truncated": false,
+                    "output": "listening", "output_truncated": true}}),
+            ),
+            3 => Err("Unknown tool: read_agent_jobs".into()),
+            _ => Err("The agent didn't answer".into()),
+        })
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let thread = app.create("✓ omp / Worker", None).unwrap().thread.unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-omp","destination":{"channel":"app","thread":thread}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let mut ask = |job: Option<&str>| {
+        let mut frame = json!({"type":"agent_jobs","request":"j","topic":thread});
+        if let Some(job) = job {
+            frame["job"] = json!(job);
+        }
+        write(&mut socket, frame);
+        std::iter::repeat_with(|| next(&mut socket))
+            .take(50)
+            .find(|frame| frame["type"] == "agent_jobs_result" || frame["type"] == "error")
+            .unwrap()
+    };
+    let listed = ask(None);
+    assert_eq!(listed["jobs"]["jobs"][0]["kind"], "server", "{listed}");
+    assert_eq!(listed["request"], "j");
+    let opened = ask(Some("b1"));
+    assert_eq!(opened["jobs"]["open"]["output"], "listening", "{opened}");
+    assert_eq!(
+        *answers.lock().unwrap(),
+        [
+            json!({"conversation_key": "conv-omp"}),
+            json!({"conversation_key": "conv-omp", "job": "b1"})
+        ]
+    );
+    let older = ask(None);
+    assert_eq!(
+        older["jobs"],
+        json!({"jobs": [], "untold": true}),
+        "{older}"
+    );
+    let failed = ask(None);
+    assert_eq!(failed["type"], "error", "{failed}");
+    assert_eq!(failed["request"], "agent_jobs", "{failed}");
+}
+
 /// `agents move` forwards to `move_agent`, checks status without `to`, and
 /// turns every worker refusal into its wire `reason` and sentence.
 #[test]

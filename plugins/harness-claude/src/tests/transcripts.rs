@@ -1185,6 +1185,64 @@ both! {
         assert!(again.messages.is_empty());
     }
 
+    fn claude_background_jobs_are_told_in_words_with_the_open_ones_output() {
+        let dir = tempdir();
+        let (path, mut file) = claude_file(dir.path());
+        let tasks = dir.path().join("tasks");
+        fs::create_dir(&tasks).unwrap();
+        let started = |call: &str, result: Value| {
+            let mut record = claude_record(dir.path(), call, "user", "", json!([
+                {"type":"tool_result","tool_use_id":call,"content":"started"}
+            ]));
+            record["toolUseResult"] = result;
+            record["timestamp"] = json!("2026-01-02T03:04:05.000Z");
+            record
+        };
+        let command = format!("npm run build\n{}", "x".repeat(20_000));
+        writeln!(file, "{}", claude_record(dir.path(), "a1", "assistant", "tool_use", json!([
+            {"type":"tool_use","id":"toolu_a","name":"Bash","input":{"command":command,"description":"Build the site","run_in_background":true}},
+            {"type":"tool_use","id":"toolu_b","name":"Bash","input":{"command":"sleep 5 &&\n  echo made","run_in_background":true}},
+            {"type":"tool_use","id":"toolu_c","name":"Monitor","input":{"command":"tail -f made.log","description":"Watch the log","timeout_ms":60000}}
+        ]))).unwrap();
+        writeln!(file, "{}", started("toolu_a", json!({"backgroundTaskId":"ba","backgroundOutputPath":tasks.join("ba.output")}))).unwrap();
+        writeln!(file, "{}", started("toolu_b", json!({"backgroundTaskId":"bb","backgroundOutputPath":tasks.join("bb.output")}))).unwrap();
+        writeln!(file, "{}", started("toolu_c", json!({"taskId":"mc","timeoutMs":60000,"persistent":false}))).unwrap();
+        fs::write(tasks.join("ba.output"), "10%\r\u{1b}[32m100%\u{1b}[0m\nbuilt\n").unwrap();
+        // A link, as Claude's are for subagents, is never read.
+        fs::write(dir.path().join("private"), "private").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("private"), tasks.join("bb.output")).unwrap();
+
+        let told = jobs(CLAUDE_SESSION, Some(&path), &["ba", "bb", "mc", "zz"], Some("ba")).unwrap();
+        let titles: Vec<_> = told.jobs.iter().map(|job| (job.id.as_str(), job.title.as_deref(), job.ended)).collect();
+        assert_eq!(titles, [
+            ("ba", Some("Build the site"), false),
+            ("bb", Some("sleep 5 && echo made"), false),
+            ("mc", Some("Watch the log"), false),
+            ("zz", None, false),
+        ]);
+        assert_eq!(told.jobs[0].started_ms, Some(1_767_323_045_000));
+        assert_eq!(told.jobs[3].started_ms, None);
+        let open = told.open.unwrap();
+        assert_eq!((open.output.as_deref(), open.output_truncated), (Some("100%\nbuilt"), false));
+        assert!(open.command_truncated && open.command.unwrap().starts_with("npm run build\nxxx"));
+        let linked = jobs(CLAUDE_SESSION, Some(&path), &["bb"], Some("bb")).unwrap().open.unwrap();
+        assert_eq!((linked.command.as_deref(), linked.output), (Some("sleep 5 &&\n  echo made"), None));
+        // Only one of the jobs asked about is opened.
+        assert_eq!(jobs(CLAUDE_SESSION, Some(&path), &["bb"], Some("ba")).unwrap().open, None);
+
+        // What is written later is read too: an end, and a job not told of before.
+        writeln!(file, "{}", claude_record(dir.path(), "u9", "user", "", json!(
+            "<task-notification>\n<task-id>ba</task-id>\n<tool-use-id>toolu_a</tool-use-id>\n<status>completed</status>\n</task-notification>"
+        ))).unwrap();
+        writeln!(file, "{}", claude_record(dir.path(), "a2", "assistant", "tool_use", json!([
+            {"type":"tool_use","id":"toolu_z","name":"Bash","input":{"command":"make","run_in_background":true}}
+        ]))).unwrap();
+        writeln!(file, "{}", started("toolu_z", json!({"backgroundTaskId":"zz"}))).unwrap();
+        let told = jobs(CLAUDE_SESSION, Some(&path), &["ba", "zz"], None).unwrap();
+        assert!(told.jobs[0].ended);
+        assert_eq!((told.jobs[1].title.as_deref(), told.jobs[1].ended), (Some("make"), false));
+    }
+
     fn claude_tool_calls_are_read_in_full_by_their_keys() {
         use vendetta_protocol::relayed::ToolStatus;
         let dir = tempdir();

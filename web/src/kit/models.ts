@@ -128,6 +128,8 @@ export interface Topic {
   backgroundJobs?: number;
   /** While running only for background work: when its turn ended, by the worker. */
   backgroundSinceMs?: number;
+  /** How many jobs its agent has in the background, whatever its state, servers among them; its subagents aside. */
+  runningJobs: number;
   /** While running a turn: when it began, by the worker, for its elapsed time. */
   turnStartedMs?: number;
   /** Its harness's permission mode, shown after the effort; absent where it reports none. */

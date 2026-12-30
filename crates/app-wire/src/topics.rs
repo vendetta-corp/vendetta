@@ -80,6 +80,11 @@ pub struct Topic {
     /// turn ended, never as a running turn; live state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<TopicBackground>,
+    /// The commands, watchers, servers and other tasks its agent runs in the
+    /// background now, in a turn or after it; not its `subagents`. `agent_jobs`
+    /// tells of them; live state, never history.
+    #[serde(default, skip_serializing_if = "crate::live::is_zero")]
+    pub running_jobs: u32,
     /// While `running` a turn (not `background`): when the turn began, by the
     /// worker, so its elapsed time reads the same on every client and open;
     /// live state, never history.

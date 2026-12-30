@@ -7,9 +7,11 @@ use crate::agents::harness_link;
 use anyhow::Result;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use vendetta_harness::status::{Background, BackgroundKind, MAX_BACKGROUND};
 use vendetta_harness::wire::{
     self, Cursor, HistoryRead, MessagesRead, ProgressRead, SessionRef, TurnOverRead,
 };
+use vendetta_protocol::relayed::{AgentJob, AgentJobKind, AgentJobs};
 use vendetta_protocol::{FinalReference, ProgressContent};
 
 pub use vendetta_harness::wire::{HistoryContent, Message, ToolCall};
@@ -429,6 +431,70 @@ pub fn read_tool_detail(
             conversation: conversation.to_owned(),
             key: key.to_owned(),
         })
+}
+
+/// The jobs of `background` that still run, in the words of the harness's own
+/// records, and `open` of them in full. Of a harness that has no words for
+/// them, their kinds.
+pub fn read_jobs(
+    provider: &str,
+    session_id: &str,
+    conversation: &str,
+    hint: Option<&Path>,
+    background: &[Background],
+    open: Option<&str>,
+) -> Result<AgentJobs> {
+    let kind = |work: &Background| match work.kind {
+        BackgroundKind::Shell if work.serving => AgentJobKind::Server,
+        BackgroundKind::Shell => AgentJobKind::Command,
+        BackgroundKind::Monitor => AgentJobKind::Watcher,
+        BackgroundKind::Subagent => AgentJobKind::Subagent,
+        BackgroundKind::Task | BackgroundKind::Other => AgentJobKind::Task,
+    };
+    let now: Vec<&Background> = (background.iter().take(MAX_BACKGROUND))
+        .filter(|work| work.valid())
+        .collect();
+    // Sub-agents are told of by their own list, with what they do now.
+    let worded = |work: &&&Background| work.kind != BackgroundKind::Subagent;
+    let ids: Vec<String> = (now.iter().filter(worded))
+        .map(|work| work.id.clone())
+        .collect();
+    let told = match keeps_transcripts(provider) && !ids.is_empty() {
+        true => harness_link::link(provider)?
+            .get()
+            .jobs(&vendetta_harness::wire::JobsRead {
+                session: session(session_id, hint),
+                conversation: conversation.to_owned(),
+                open: open
+                    .filter(|open| ids.iter().any(|id| id == open))
+                    .map(str::to_owned),
+                ids: ids.clone(),
+            })
+            .map(Some)
+            .or_else(
+                |error| match format!("{error:#}").contains("unsupported:") {
+                    true => Ok(None),
+                    false => Err(error),
+                },
+            )?,
+        false => None,
+    };
+    let untold = told.is_none() && !ids.is_empty();
+    let mut told = told.unwrap_or_default();
+    let jobs = now
+        .into_iter()
+        .filter_map(|work| {
+            let words = told.jobs.iter().find(|job| job.id == work.id);
+            words.is_none_or(|job| !job.ended).then(|| AgentJob {
+                id: work.id.clone(),
+                kind: kind(work),
+                title: words.and_then(|job| job.title.clone()),
+                started_ms: words.and_then(|job| job.started_ms),
+            })
+        })
+        .collect::<Vec<_>>();
+    let open = (told.open.take()).filter(|open| jobs.iter().any(|job| job.id == open.id));
+    Ok(AgentJobs { jobs, untold, open })
 }
 
 /// The full text of one unchanged final reply.

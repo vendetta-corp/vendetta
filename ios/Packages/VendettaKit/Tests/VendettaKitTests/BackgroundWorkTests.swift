@@ -37,6 +37,17 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(saved.topics["t1"]?.background, WireTopicBackground(jobs: 1, since_ms: 5_000))
     }
 
+    func testATopicCarriesTheJobsItsAgentRunsWhateverItsState() throws {
+        XCTAssertEqual(chat(["running_jobs": 3]).runningJobs, 3)
+        XCTAssertEqual(chat(["state": "idle", "running_jobs": 1]).runningJobs, 1)
+        XCTAssertEqual(chat().runningJobs, 0)
+        var state = ChatState()
+        _ = state.apply(["type": "topic", "seq": 1, "topic": topic(["state": "idle", "running_jobs": 1])])
+        XCTAssertEqual(state.topics["t1"]?.runningJobs, 1)
+        XCTAssertNil(state.topics["t1"]?.background)
+        XCTAssertEqual(jobsLabel(count: 1), "1 background job")
+    }
+
     func testATopicCarriesItsTurnStartOnlyWhileItRunsATurn() throws {
         let started: JSON = .number(Double(nowMs - 15 * minute))
         XCTAssertEqual(chat(["turn_started_ms": started]).turnStartedMs, nowMs - 15 * minute)

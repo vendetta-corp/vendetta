@@ -159,6 +159,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::conversation::ReadAgentProgress>(),
         typed::<rpc::conversation::ReadAgentQuestion>(),
         typed::<rpc::conversation::ReadAgentTodos>(),
+        typed::<rpc::conversation::ReadAgentJobs>(),
         typed::<rpc::conversation::ReadAgentTool>(),
         typed::<rpc::conversation::ReadFinal>(),
         typed::<rpc::conversation::RecordPrompt>(),

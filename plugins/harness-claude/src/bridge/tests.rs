@@ -379,6 +379,18 @@ fn a_background_shell_the_mod_no_longer_names_still_keeps_the_turn_running() {
     // turn that started the job: the helper finds it under Claude.
     snapshot(&mut host, "[]");
     let kept = read(&host);
+    // While a turn runs, what the Mod says it started counts as long as it runs:
+    // the Mod hears of no command's end then.
+    let seq = host.seq + 1;
+    let running = format!(
+        r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"running","can_submit":true,"background":[{{"id":"bjob","kind":"shell"}},{{"id":"bover","kind":"shell"}},{{"id":"m1","kind":"monitor"}}]}}"#
+    );
+    host.control("/state", running.as_bytes()).unwrap();
+    let running = read(&host);
+    let named: Vec<_> = running.background.iter().map(|work| &work.id).collect();
+    assert_eq!(named, ["bjob", "m1"], "{running:?}");
+    assert_eq!(running.background_shown().background_since_ms, None);
+    snapshot(&mut host, "[]");
     // Its end leaves the ended turn idle.
     for pid in vendetta_harness::serving::children(claude.id()) {
         let _ = Command::new("kill").arg(pid.to_string()).status();

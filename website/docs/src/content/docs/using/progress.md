@@ -17,9 +17,10 @@ Whenever an agent isn't simply ready, the message box's top edge says what it is
 | Time | How long it has worked, or waited: `12s`, `1m`, `1h 3m` |
 | Subagents | How many it runs |
 | Queue | `2 queued`: how many of your messages wait |
+| Background | `1 background job`: what it left running, such as a server |
 | Plan | `3/7`: how many of its items are done, and any that are blocked |
 
-Tap or click the line for the plan as a list of steps, the messages that wait, and the subagents. The device remembers whether you left it open.
+Tap or click the line for the plan as a list of steps, the messages that wait, the subagents, and the [background jobs](/using/apps/#background-jobs). The device remembers whether you left it open.
 
 ## The plan
 

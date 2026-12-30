@@ -237,6 +237,7 @@ impl Chat {
             | "notes_result"
             | "media_result"
             | "tool_detail_result"
+            | "agent_jobs_result"
             | "transcribe_result"
             | "log_result"
             | "push_registered"

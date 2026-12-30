@@ -41,6 +41,8 @@ pub(super) struct Scan {
     pub(super) unplaced: Arc<Vec<Discovered>>,
     /// The process table it read.
     pub(super) processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
+    /// What each agent runs in the background, by pid.
+    pub(super) backgrounds: HashMap<u32, Vec<vendetta_harness::status::Background>>,
     /// `(process_start, executable)` for each pane and agent PID in this scan,
     /// read once when the scan is built.
     pub(super) pid_info: std::sync::Arc<HashMap<u32, (String, PathBuf)>>,
@@ -342,6 +344,7 @@ impl Control {
             panes: Arc::new(panes),
             unplaced: self.unplaced.clone(),
             processes: self.monitor.processes(),
+            backgrounds: self.monitor.backgrounds().clone(),
             pid_info: Arc::new(pid_info),
             generation,
             launches,
@@ -495,6 +498,7 @@ impl Control {
                 &identity.executable,
             ),
             background: agent.background,
+            running_jobs: agent.running_jobs,
             turn_started_ms: agent.turn_started_ms,
             permission_mode: agent.permission_mode.clone(),
             choice_ms: agent.choice_ms,

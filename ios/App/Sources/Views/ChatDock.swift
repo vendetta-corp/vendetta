@@ -79,9 +79,15 @@ struct ChatStrip: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // The sheet outlives the strip: a job that ends while it is read says so there.
+        VStack(spacing: 0) { strip }
+            .sheet(isPresented: $open) { WorkSheet(topic: topic) }
+    }
+
+    @ViewBuilder private var strip: some View {
         let feed = model.feed(topic)
         if let head = head(feed) {
-            let more = feed.plan != nil || feed.queued || feed.cards != nil || !feed.subagents.isEmpty
+            let more = feed.plan != nil || feed.queued || feed.cards != nil || !feed.subagents.isEmpty || feed.jobs != nil
             VStack(spacing: 0) {
                 if under { Hairline() }
                 Group {
@@ -99,12 +105,11 @@ struct ChatStrip: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(more ? .isButton : [])
-                .accessibilityHint(more ? "Opens its plan, what is queued and its subagents" : "")
+                .accessibilityHint(more ? "Opens its plan, what is queued, its subagents and background jobs" : "")
                 .accessibilityIdentifier("chat-strip")
                 if !alone, !under { Hairline() }
             }
             .modifier(Alone(alone: alone))
-            .sheet(isPresented: $open) { WorkSheet(topic: topic) }
             #if DEBUG
             // `MUX_OPEN_WORK=1` opens the sheet with the chat.
             .onAppear { if ProcessInfo.processInfo.environment["MUX_OPEN_WORK"] != nil { open = true } }
@@ -125,7 +130,8 @@ struct ChatStrip: View {
         if feed.queueStopped, let words = feed.queueWords { return StripLine(state: state, text: words) }
         if let plan = feed.plan { return StripLine(state: state, text: plan.says) }
         if let subagents = feed.words.subagents { return StripLine(state: state, text: subagents) }
-        return feed.queueWords.map { StripLine(state: state, text: $0) }
+        if let queue = feed.queueWords { return StripLine(state: state, text: queue) }
+        return feed.jobs.map { StripLine(state: state, text: $0) }
     }
 
     @ViewBuilder private func label(_ feed: ChatFeed, _ head: StripLine, more: Bool) -> some View {
@@ -133,18 +139,24 @@ struct ChatStrip: View {
         let starting = feed.topic?.starting == true
         let queued = starting ? nil : feed.queueWords.flatMap { $0 == head.text ? nil : $0 }
         let subagents = feed.words.subagents.flatMap { head.text.hasPrefix($0) ? nil : $0 }
+        // Where the words don't tell of them already.
+        let jobs = feed.jobs != nil && head.text != feed.jobs && feed.topic?.background == nil ? feed.topic?.runningJobs : nil
         // Its subagents beside a queue or a plan take a line of their own: the words above stay whole.
         // So does anything beside it in large letters.
         let large = typeSize.isAccessibilitySize
         // And both a queue and a plan beside a compaction, whose one word would be cut on a small phone.
         let compacts = feed.topic?.compactingMs != nil && queued != nil && feed.plan != nil
-        let two = compacts || subagents != nil && (queued != nil || feed.plan != nil) || large && (subagents != nil || queued != nil || feed.plan != nil)
+        let two = compacts || subagents != nil && (queued != nil || feed.plan != nil) || jobs != nil && (subagents != nil || queued != nil || feed.plan != nil) || large && (subagents != nil || jobs != nil || queued != nil || feed.plan != nil)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 // A stopped queue waits on the owner, whatever its agent does.
                 let stopped = feed.queueStopped && head.text == feed.queueWords
                 if stopped {
                     Image(systemName: "pause.fill").symbolSize(12).foregroundStyle(Quiet.askInk).symbolFrame(14)
+                        .accessibilityHidden(true)
+                } else if head.text == feed.jobs {
+                    // Its agent is ready: these say nothing of its state.
+                    Image(systemName: "terminal").symbolSize(12).foregroundStyle(Quiet.muted).symbolFrame(14)
                         .accessibilityHidden(true)
                 } else if !starting {
                     StateGlyph(state: head.state, size: 14)
@@ -156,21 +168,22 @@ struct ChatStrip: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if !two { waiting(feed, subagents: subagents, queued: queued) }
+                if !two { waiting(feed, subagents: subagents, jobs: jobs, queued: queued) }
                 if more {
                     Image(systemName: "chevron.up").symbolSize(11, .semibold).foregroundStyle(Quiet.muted)
                 }
             }
-            if two { waiting(feed, subagents: subagents, queued: queued).padding(.leading, 22) }
+            if two { waiting(feed, subagents: subagents, jobs: jobs, queued: queued).padding(.leading, 22) }
         }
         .padding(.vertical, two || large ? 8 : 0)
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 
-    private func waiting(_ feed: ChatFeed, subagents: String?, queued: String?) -> some View {
+    private func waiting(_ feed: ChatFeed, subagents: String?, jobs: Int?, queued: String?) -> some View {
         HStack(spacing: 10) {
             if let subagents { Text(subagents).foregroundStyle(Quiet.ink2) }
+            if let jobs { Text(jobs == 1 ? "1 job" : "\(jobs) jobs").foregroundStyle(Quiet.ink2) }
             if let queued { Text(queued).foregroundStyle(feed.queueStopped ? Quiet.askInk : Quiet.ink2) }
             if let plan = feed.plan {
                 if let blocked = feed.progress?.summary.blocked, blocked > 0 {
@@ -186,7 +199,7 @@ struct ChatStrip: View {
     }
 }
 
-/// What the strip stands for, whole: the plan, what is queued, and the subagents.
+/// What the strip stands for, whole: the plan, what is queued, the subagents and the background jobs.
 struct WorkSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -195,10 +208,19 @@ struct WorkSheet: View {
     @Environment(\.replyToProgressItem) private var reply
     let topic: String
     @State private var editing: QueuedCard?
+    @State private var jobs: JobsReader
+    @State private var path = NavigationPath()
+    @State private var detent = PresentationDetent.medium
+
+    init(topic: String) {
+        self.topic = topic
+        _jobs = State(initialValue: JobsReader(topic: topic))
+    }
 
     var body: some View {
         let feed = model.feed(topic)
-        NavigationStack {
+        let running = feed.topic?.runningJobs ?? 0
+        NavigationStack(path: $path) {
             List {
                 if let progress = feed.progress {
                     Section {
@@ -232,7 +254,21 @@ struct WorkSheet: View {
                         header("Subagents", "\(feed.subagents.count)")
                     }
                 }
-                if feed.progress == nil, !feed.queued, feed.cards == nil, feed.subagents.isEmpty {
+                if running > 0 {
+                    Section {
+                        ForEach(jobs.list?.jobs ?? []) { job in
+                            if job.opens {
+                                NavigationLink(value: job) { JobRow(job: job) }.modifier(WorkRow())
+                            } else {
+                                JobRow(job: job).modifier(WorkRow())
+                            }
+                        }
+                        JobsNote(list: jobs.list).modifier(WorkRow())
+                    } header: {
+                        header("Background jobs", "\(running)")
+                    }
+                }
+                if feed.progress == nil, !feed.queued, feed.cards == nil, feed.subagents.isEmpty, running == 0 {
                     Text("Nothing is planned or waiting now.").secondFont().foregroundStyle(Quiet.ink2).modifier(WorkRow())
                 }
             }
@@ -244,11 +280,23 @@ struct WorkSheet: View {
             .navigationTitle("Current work")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { SubagentDetail(feed: feed, id: $0) }
+            .navigationDestination(for: KitJob.self) { job in
+                // At half height its newest output is below the edge.
+                JobDetail(topic: topic, job: job).onAppear { detent = .large }
+            }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .modifier(EditsQueued(topic: topic, editing: $editing))
         }
+        .modifier(ReadsJobs(reader: jobs, shows: path.isEmpty))
+        #if DEBUG
+        // `MUX_OPEN_JOB=1` opens its first job.
+        .onChange(of: jobs.list) { old, new in
+            guard old == nil, ProcessInfo.processInfo.environment["MUX_OPEN_JOB"] != nil else { return }
+            if let job = new?.jobs.first { path.append(job) }
+        }
+        #endif
         .tint(Quiet.ink)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
     }
 
     private func header(_ title: String, _ count: String) -> some View {

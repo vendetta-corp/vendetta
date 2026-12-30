@@ -5,6 +5,7 @@
 //! export; `exports.rs` exports what both apps call alike, and `wasm.rs` and
 //! `ffi.rs` adapt the rest. Where the apps differed, the kit does what iOS did.
 
+pub mod agent_jobs;
 pub mod agent_toasts;
 pub mod approval;
 pub mod chat;

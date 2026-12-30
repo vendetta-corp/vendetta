@@ -4848,3 +4848,135 @@ fn move_dialog_guards_mid_turn_race_stale_replies_deletion_and_uncertain_outcome
     })));
     assert!(!view.model.moving.contains_key("t2"));
 }
+
+/// A chat whose agent runs a turn and two background jobs beside it.
+fn jobs_view(more: Value) -> ChatView {
+    let mut topic = team_topic("t1", "Parser", "running", Some("g1"), more);
+    topic["provider"] = json!("claude");
+    let mut snap = tool_parts_snapshot(0);
+    snap["topics"] = json!([topic]);
+    let mut view = view(&[snap]);
+    view.open_chat("t1");
+    view.model.outbox.clear();
+    view
+}
+
+/// The jobs reads that went and wait for an answer.
+fn jobs_asked(view: &mut ChatView) -> Vec<Value> {
+    view.poll();
+    let out = std::mem::take(&mut view.model.outbox);
+    out.into_iter()
+        .filter(|frame| frame["type"] == "agent_jobs")
+        .collect()
+}
+
+fn jobs_told(view: &mut ChatView, asked: &Value, jobs: Value) {
+    let frame = json!({"type": "agent_jobs_result", "request": asked["request"], "topic": "t1",
+        "jobs": jobs});
+    view.absorb(Incoming::Frame(frame), &mut Changed::default());
+}
+
+#[test]
+fn background_jobs_are_listed_and_one_opened_until_it_ends() {
+    let started = now_ms() - 5 * 60_000;
+    let mut view = jobs_view(json!({"running_jobs": 2, "subagents": [{"id": "s1",
+        "description": "Read the grammar", "status": "running", "activity": "Reading files"}]}));
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("2 background jobs · B"), "{screen}");
+    assert!(jobs_asked(&mut view).is_empty(), "nothing is read unasked");
+
+    press(&mut view, KeyCode::Char('B'));
+    let asked = jobs_asked(&mut view);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        (&asked[0]["topic"], &asked[0]["job"]),
+        (&json!("t1"), &Value::Null)
+    );
+    assert!(jobs_asked(&mut view).is_empty(), "one read at once");
+    let jobs = json!([
+        {"id": "a", "kind": "command", "title": "Run the checks", "started_ms": started},
+        {"id": "b", "kind": "server", "title": "Serve the site"},
+        {"id": "s1", "kind": "subagent"}]);
+    jobs_told(&mut view, &asked[0], json!({"jobs": jobs}));
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    for shown in [
+        "› Run the checks · Command · 5m",
+        "Serve the site · Server",
+        "Read the grammar",
+        "Reading files",
+        "Enter open",
+    ] {
+        assert!(screen.contains(shown), "{shown} in {screen}");
+    }
+    assert!(!screen.contains("Subagent ·"), "listed once: {screen}");
+    assert!(jobs_asked(&mut view).is_empty(), "rests between reads");
+
+    press(&mut view, KeyCode::Enter);
+    let first = jobs_asked(&mut view).remove(0);
+    assert_eq!(first["job"], "a");
+    let output: String = (1..=80).map(|n| format!("**check** {n} ok\n")).collect();
+    let open = json!({"id": "a", "command": "make check\n  --all", "output": output,
+        "output_truncated": true});
+    jobs_told(&mut view, &first, json!({"jobs": jobs, "open": open}));
+    // The end of the output, as written; up from it, its start and the whole command.
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("**check** 80 ok"), "{screen}");
+    assert!(!screen.contains("make check"), "{screen}");
+    press(&mut view, KeyCode::Home);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    for shown in ["make check", "  --all", "Earlier output is not shown"] {
+        assert!(screen.contains(shown), "{shown} in {screen}");
+    }
+
+    // It ends: what it showed stays, and it is read no more.
+    let Some(Dialog::Jobs(dialog)) = &mut view.dialog else {
+        panic!("open")
+    };
+    dialog.now_due();
+    let again = jobs_asked(&mut view).remove(0);
+    jobs_told(&mut view, &again, json!({"jobs": []}));
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(
+        screen.contains("This job ended.") && screen.contains("make check"),
+        "{screen}"
+    );
+    let Some(Dialog::Jobs(dialog)) = &mut view.dialog else {
+        panic!("open")
+    };
+    dialog.now_due();
+    assert!(jobs_asked(&mut view).is_empty());
+
+    // Back to the list, which reads at once; closed, its answer is dropped.
+    press(&mut view, KeyCode::Esc);
+    let late = jobs_asked(&mut view).remove(0);
+    assert_eq!(late["job"], Value::Null);
+    press(&mut view, KeyCode::Esc);
+    assert!(view.dialog.is_none());
+    jobs_told(&mut view, &late, json!({"jobs": jobs}));
+    assert!(view.dialog.is_none() && view.model.toast.is_none());
+    assert!(jobs_asked(&mut view).is_empty());
+}
+
+#[test]
+fn background_jobs_nobody_can_tell_of_say_so() {
+    let mut view = jobs_view(json!({"running_jobs": 1}));
+    press(&mut view, KeyCode::Char('B'));
+    let asked = jobs_asked(&mut view).remove(0);
+    let bare = json!({"untold": true, "jobs": [{"id": "a", "kind": "command"}]});
+    jobs_told(&mut view, &asked, bare);
+    let screen = drawn(&mut view, 100, 30).join("\n");
+    assert!(screen.contains("doesn't say what they are."), "{screen}");
+    press(&mut view, KeyCode::Enter);
+    assert!(jobs_asked(&mut view).is_empty(), "a bare row opens nothing");
+
+    // An app server of a release without the read refuses its frame: no toast.
+    let mut view = jobs_view(json!({"running_jobs": 1}));
+    press(&mut view, KeyCode::Char('B'));
+    let asked = jobs_asked(&mut view).remove(0);
+    let refused = json!({"type": "error", "code": "request", "request": "agent_jobs",
+        "id": asked["request"], "message": "Unsupported request"});
+    view.absorb(Incoming::Frame(refused), &mut Changed::default());
+    let screen = drawn(&mut view, 100, 30).join("\n");
+    assert!(screen.contains("too old to say what they are."), "{screen}");
+    assert!(view.model.toast.is_none());
+}

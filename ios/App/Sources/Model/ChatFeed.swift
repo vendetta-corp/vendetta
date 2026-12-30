@@ -136,6 +136,8 @@ final class ChatFeed {
     private(set) var strip: StripLine?
     /// The same as its info sheet leads: without the step in hand, and with what a card in the chat asks.
     private(set) var headline: StripLine?
+    /// "2 background jobs", as its strip says it where nothing else is said; nil with none.
+    private(set) var jobs: String?
     /// What those are worded from (`AppModel.refreshWords`).
     struct Said: Equatable {
         var place: PlacePart.Facts
@@ -143,6 +145,7 @@ final class ChatFeed {
         var run: WireRunKind?
         var words: RowWords.Facts
         var strip: StripLine.Facts
+        var jobs = 0
     }
     @ObservationIgnored private var said: Said?
 
@@ -159,6 +162,10 @@ final class ChatFeed {
         if old?.words != next.words {
             let words = RowWords.of(next.words)
             if self.words != words { self.words = words }
+        }
+        if old?.jobs != next.jobs {
+            let jobs = next.jobs > 0 ? jobsLabel(count: UInt32(next.jobs)) : nil
+            if self.jobs != jobs { self.jobs = jobs }
         }
         if old?.strip != next.strip {
             let strip = StripLine.of(next.strip)

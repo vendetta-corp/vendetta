@@ -68,6 +68,7 @@ impl Named {
             "read_agent_file" => json!({"anchor": "a", "path": "a.txt"}),
             "read_agent_file_image" => json!({"path": "a.png"}),
             "read_agent_page" => json!({"page": "a"}),
+            "read_agent_jobs" => json!({"job": "a"}),
             "read_agent_tool" => json!({"key": "a"}),
             "rename_agent" => json!({"name": "Renamed"}),
             "send_image" => super::reach::naming(method, &[], ""),

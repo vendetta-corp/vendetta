@@ -165,6 +165,11 @@ pub fn elapsed_shapes() -> Vec<SpanShape> {
     shapes(&[(i64::MIN, "{s}s"), (MINUTE, "{m}m"), (HOUR, "{h}h {m}m")])
 }
 
+/// How long something has run: "42s", "3m", "1h 5m".
+pub fn elapsed(ms: i64) -> String {
+    fill(&elapsed_shapes(), ms.max(0))
+}
+
 /// Each kind's stretches, for an app to keep: asked once.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]

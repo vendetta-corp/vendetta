@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { restartOffered } from "../../kit/chatMenu";
 import { type MoveTarget, canMoveChat, currentComputer, hostMoveStatus, hostOptions } from "../../kit/chatMove";
 import * as chat from "../../kit/chatState";
+import type { Job } from "../../kit/jobs";
 import { shortPath } from "../../kit/launch";
 import { chatNotes, permissionModeLabel } from "../../kit/rust";
 import { type Topic, sandboxDown, stateLabel } from "../../kit/models";
@@ -20,7 +21,7 @@ import { Button, ChatPicture, type Confirmation, Dialog, Menu, type MenuItem, Pr
 import { ModelPicks } from "../ModelPicks";
 import { MoveDialog } from "../MoveDialog";
 import { StartStatus } from "../Start";
-import { SubagentList } from "../Subagents";
+import { JobList, JobSheet, SubagentList } from "../Subagents";
 import { Limits, Meter, limitsTitle, useAgentInfo } from "../Usage";
 import { forceStopConfirmation, restartAgent, stopConfirmation, useStopControl, useUpdateLabel } from "../chatActions";
 import { useMinute } from "../minute";
@@ -423,6 +424,7 @@ interface AboutProps {
 }
 
 function About({ topic, info, provider, away, onChanges }: AboutProps) {
+  const [job, setJob] = useState<Job>();
   return (
     <>
       <State topic={topic} info={info} />
@@ -433,6 +435,12 @@ function About({ topic, info, provider, away, onChanges }: AboutProps) {
           <SubagentList subagents={info.subagents} />
         </Group>
       )}
+      {info.runningJobs > 0 && (
+        <Group title="Background jobs" note={<span className="num">{info.runningJobs}</span>}>
+          <JobList topic={topic} provider={provider} subagents={!!info.subagents?.length} opened={!!job} onOpen={setJob} />
+        </Group>
+      )}
+      {job && <JobSheet topic={topic} job={job} onClose={() => setJob(undefined)} />}
       <Team topic={topic} info={info} />
       <Notes info={info} />
     </>

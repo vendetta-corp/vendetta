@@ -1,7 +1,7 @@
 // One tool-call line inside a shown response: expands on demand via `tool_detail`
 // to show its input as labelled fields, capped tail output, status, and truncation notes.
 import { AlertCircle, Check, ChevronRight, Loader2 } from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { parseToolLine } from "../kit/models";
 import type * as Wire from "../kit/wire";
 import { store, useApp } from "../model/store";
@@ -9,6 +9,32 @@ import { HoldPlace } from "./chat/holdPlace";
 import { cx } from "./common";
 import { ToolLine } from "./Markdown";
 import { ToolInput } from "./ToolInput";
+
+/** Text as a program wrote it, plain, under its label; `cut` says what is missing. `follows`: it stays at its end as it grows, until scrolled up. */
+export function PlainSection({ label, text, cut, follows = false }: { label: string; text: string; cut?: string | false; follows?: boolean }) {
+  const box = useRef<HTMLPreElement>(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    if (follows && atEnd.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [follows, text]);
+  return (
+    <div className="tool-call__section" data-section={label.toLowerCase()}>
+      <div className="tool-call__label">
+        <span>{label}</span>
+        {cut && <span className="tool-call__truncated">{cut}</span>}
+      </div>
+      <pre
+        ref={box}
+        className="tool-call__code"
+        onScroll={({ currentTarget: at }) => {
+          atEnd.current = at.scrollHeight - at.scrollTop - at.clientHeight < 8;
+        }}
+      >
+        <code>{text}</code>
+      </pre>
+    </div>
+  );
+}
 
 export function ToolCallPart({ text, toolKey, topic }: { text: string; toolKey?: string; topic?: string }) {
   const call = parseToolLine(text);
@@ -151,15 +177,7 @@ export function ToolCallPart({ text, toolKey, topic }: { text: string; toolKey?:
                 </div>
               )}
               {detail.output !== undefined && (
-                <div className="tool-call__section" data-section="output">
-                  <div className="tool-call__label">
-                    <span>Output</span>
-                    {detail.output_truncated && <span className="tool-call__truncated">Output truncated</span>}
-                  </div>
-                  <pre className="tool-call__code">
-                    <code>{detail.output}</code>
-                  </pre>
-                </div>
+                <PlainSection label="Output" text={detail.output} cut={detail.output_truncated && "Output truncated"} />
               )}
               {detail.input.length === 0 && detail.output === undefined && (
                 <p className="tool-call__unavailable">

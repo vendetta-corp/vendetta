@@ -1105,6 +1105,7 @@ fn bridged(target: &Target) -> Agent {
         limit_resets_ms: None,
         auth_failed: None,
         background: None,
+        running_jobs: 0,
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: None,

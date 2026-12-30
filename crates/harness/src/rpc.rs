@@ -47,6 +47,7 @@ pub enum Request {
     PrepareInput(MessagesRead),
     Progress(ProgressRead),
     ToolDetail(ToolRead),
+    Jobs(JobsRead),
     History(HistoryRead),
     TurnOver(TurnOverRead),
     LogPart(LogRead),
@@ -107,6 +108,7 @@ impl Request {
             Self::PrepareInput(_) => "prepare_input",
             Self::Progress(_) => "progress",
             Self::ToolDetail(_) => "tool_detail",
+            Self::Jobs(_) => "jobs",
             Self::History(_) => "history",
             Self::TurnOver(_) => "turn_over",
             Self::LogPart(_) => "log_part",
@@ -167,6 +169,7 @@ impl Request {
             }
             Self::PrepareInput(_) => limits(64 * KIB, 64 * KIB, 2),
             Self::ToolDetail(_) => limits(8 * KIB, 64 * KIB, 5),
+            Self::Jobs(_) => limits(64 * KIB, 512 * KIB, 5),
             Self::History(_) => limits(64 * KIB, MIB, 5),
             // A part ends with the line it is in, which may hold ten pictures.
             Self::LogPart(_) => limits(8 * KIB, vendetta_protocol::MAX_FRAME, 10),
@@ -414,6 +417,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::PrepareInput(read) => json(harness.prepare_input(&read)?),
         Request::Progress(read) => json(harness.progress(&read)?),
         Request::ToolDetail(read) => json(harness.tool_detail(&read)?),
+        Request::Jobs(read) => json(harness.jobs(&read)?),
         Request::History(read) => json(harness.history(&read)?),
         Request::TurnOver(read) => json(harness.turn_over(&read)?),
         Request::LogPart(read) => json(harness.log_part(&read)?),
@@ -661,6 +665,9 @@ macro_rules! by_requests {
             read: &ToolRead,
         ) -> Result<Option<vendetta_protocol::relayed::ToolDetail>> {
             self.call(&Request::ToolDetail(read.clone()))
+        }
+        fn jobs(&self, read: &JobsRead) -> Result<JobsTold> {
+            self.call(&Request::Jobs(read.clone()))
         }
         fn history(&self, read: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {
             self.call(&Request::History(read.clone()))
