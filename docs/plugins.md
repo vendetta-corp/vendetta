@@ -211,7 +211,7 @@ agent of yours. What it takes, and how: [Skills and MCP servers](skills-and-tool
 
 On Linux, make your user Tailscale's operator once:
 `sudo tailscale set --operator=$USER`. On a Mac an administrator's account needs nothing.
-[For every worker of a coordinator](coordinator.md#pair-the-apps-with-it), turn it on there.
+On a coordinator's computer, put the table in `coordinator.toml`: [the coordinator runs it](coordinator.md#the-coordinators-config).
 
 The plugin serves your app endpoint (the port of whichever plugin serves
 [`endpoint`](protocol.md#methods-the-worker-asks-for): the app plugin's
@@ -616,9 +616,8 @@ owner_id = "me"
 ```
 
 Elsewhere the plugin reads `standby` and is not started; it starts when its worker gets
-the lease and stops when it loses it. A leased plugin configured in `coordinator.toml`
-belongs on the coordinator's own computer's worker whenever that worker is linked and
-wants it: a holder on another worker stops its plugin at its next renewal and releases
+the lease and stops when it loses it. The coordinator runs a leased plugin configured in
+`coordinator.toml` on its own computer: a holder on another worker stops its plugin at its next renewal and releases
 the lease once the plugin has exited, so two never run at once. `chat`, `telegram-group`,
 and `forges` keep running while the coordinator is unreachable; `personal-hub` stops
 within a minute. Without a `[coordinator]` table, `lease` is ignored and the plugin runs

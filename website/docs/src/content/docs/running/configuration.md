@@ -43,8 +43,8 @@ Vendetta reads two config files:
 - **`~/.config/vendetta/config.toml`**: every worker's own. Agents, harnesses, plugins,
   sandboxes, and everything else this host runs.
 - **`~/.config/vendetta/coordinator.toml`**: the [coordinator](/running/coordinator/)'s, read
-  by `vendetta coordinator run`; the worker on the coordinator's own computer also reads
-  its non-coordinator `[plugins.*]` tables (`config.toml` > `coordinator.toml` > `shared.toml`).
+  by `vendetta coordinator run`, with the `[plugins.*]` it runs. For a plugin in several
+  files, `config.toml` wins over `coordinator.toml`, then `shared.toml`.
 
 Each file takes only its own keys, and a table of the same name means different things
 in each: `[coordinator]` in `config.toml` names the coordinator this worker joined, in
@@ -260,7 +260,8 @@ places where their harness is denied. The coordinator doesn't pick a worker that
 Master's harness to run the Master. Running agents keep running when a rule changes.
 
 A worker joined to a [coordinator](/running/coordinator/#placement-rules) applies the coordinator's
-rules and ignores its own; `vendetta config check` and the log warn when it has some.
+rules and ignores its own; `vendetta config check` and the log warn when it has some. No rule opens the
+coordinator's own computer: [`[coordinator] agents`](/running/coordinator/#agents-on-the-coordinators-computer) does.
 `vendetta config check` reports a rule with both or neither of `deny`/`allow`, or an unknown
 harness, provider, source, `on` key, or OS.
 
