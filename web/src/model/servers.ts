@@ -58,6 +58,7 @@ const CHOSEN = "server";
 const VISIT = "visit";
 export type Visit = "notification" | "link";
 
+/** What is kept of one server is named by its key and a dot, which the names of what is kept for all of them never have. */
 const named = (key: string, name: string) => `${key}.${name}`;
 const pairings = () => readLocal<Pairing[]>("servers", []);
 
@@ -67,6 +68,13 @@ function tabs(): Storage | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** What the browser knows of a pairing's computers; a coordinator's are the owner's to choose too. */
+function fleetOf(pairing: Pairing) {
+  const saved = readLocal<string | null>(named(pairing.key, "endpoints"), null);
+  const { listed = [], paired_worker } = JSON.parse(saved ?? "{}") as { listed?: { id: string; name: string; url?: string }[]; paired_worker?: string };
+  return { listed, self: paired_worker, coordinator: (listed.length > 0 || !!pairing.used?.length) && !paired_worker };
 }
 
 const hrefOf = (url: string) => {
@@ -82,11 +90,8 @@ export function places(): Place[] {
   const paired = pairings();
   const own = new Set(paired.flatMap((pairing) => [pairing.key, hrefOf(pairing.server)]));
   const all = paired.flatMap((pairing): (Place & { rank: number })[] => {
-    const saved = readLocal<string | null>(named(pairing.key, "endpoints"), null);
-    const { listed = [], paired_worker } = JSON.parse(saved ?? "{}") as { listed?: { id: string; name: string; url?: string }[]; paired_worker?: string };
-    const coordinator = (listed.length > 0 || !!pairing.used?.length) && !paired_worker;
-    const self = listed.find((worker) => worker.id === paired_worker);
-    const name = coordinator ? "Coordinator" : (self?.name ?? new URL(pairing.server).hostname);
+    const { listed, self, coordinator } = fleetOf(pairing);
+    const name = coordinator ? "Coordinator" : (listed.find((worker) => worker.id === self)?.name ?? new URL(pairing.server).hostname);
     const now = listed.flatMap(({ id, name, url }): Computer[] => (url ? [{ key: id, name, url }] : []));
     const picked = pairing.used ?? [];
     const computers = coordinator ? [...now, ...picked.filter(({ key }) => !now.some((computer) => computer.key === key))] : [];
@@ -145,15 +150,54 @@ export const placeHere = () => places().find((place) => place.key === here);
 /** The pairing whose token this page holds: its computer may be another coordinator's by now. */
 const pairedBy = placeHere()?.pairing.key;
 
+/** Whether this page's pairing ended: it keeps nothing more of its server. */
+let ended = false;
+
 /** A small value kept for this page's server alone. */
 export const readHere = <T>(name: string, fallback: T): T => readLocal(named(here, name), fallback);
-export const writeHere = (name: string, value: unknown) => writeLocal(named(here, name), value);
+export const writeHere = (name: string, value: unknown) => {
+  if (!ended) writeLocal(named(here, name), value);
+};
 /** The names of this server's values that start with `start`. */
 export const namesHere = (start: string): string[] => localNames(named(here, start)).map((name) => name.slice(named(here, "").length));
-export const writeEntryHere = (name: string, key: string, value: unknown) => writeEntry(named(here, name), key, value);
+export const writeEntryHere = (name: string, key: string, value: unknown) => {
+  if (!ended) writeEntry(named(here, name), key, value);
+};
 
 /** The IndexedDB store `name` of this page's server. */
 export const openStore = (name: (typeof STORES)[number], table: string): UseStore => createStore(`${name}.${here}`, table);
+
+/** Forgets what is kept of servers this browser is no longer paired with, as when a tab closed while it unpaired. */
+function sweep() {
+  // Read after the names it is held against, as another tab may just have paired.
+  const paired = (): Set<string> | undefined => {
+    const all = readLocal<Pairing[] | null>("servers", null);
+    // Without a list to go by, nothing is known to be over.
+    if (!Array.isArray(all)) return undefined;
+    // Every computer a pairing has, even one `places` lists under another key.
+    return new Set([NEW, ...all.flatMap((pairing) => {
+      const { listed, coordinator } = fleetOf(pairing);
+      return [pairing.key, ...(pairing.used ?? []).map(({ key }) => key), ...(coordinator ? listed.map(({ id }) => id) : [])];
+    })]);
+  };
+  const names = localNames("").filter((name) => name.includes("."));
+  const keys = paired();
+  if (!keys) return;
+  for (const name of names) if (!keys.has(name.slice(0, name.indexOf(".")))) dropLocal(name);
+  void globalThis.indexedDB?.databases?.().then((kept) => {
+    // This page's own are open: one opened after its deletion is asked for would wait for the page's end.
+    const keys = paired()?.add(here);
+    if (!keys) return;
+    for (const { name = "" } of kept) if (STORES.some((store) => name.startsWith(`${store}.`)) && !keys.has(name.slice(name.indexOf(".") + 1))) indexedDB.deleteDatabase(name);
+  }).catch(() => {});
+}
+sweep();
+
+/** This page's pairing ended in another tab: nothing more is kept here, and what was goes. */
+export function endHere() {
+  ended = true;
+  sweep();
+}
 
 /** Sets a value of this tab alone; false where the browser keeps none. */
 function setTab(name: string, value: string): boolean {
@@ -257,20 +301,17 @@ export const credentials = {
   },
   /** Ends this page's pairing, and forgets all that was kept with it. */
   clear() {
+    // First, which also makes room for the list of those left.
+    ended = true;
+    dropLocal(named(here, ""));
     dropLocal(named(NEW, ""));
     tabs()?.removeItem(NEXT);
     const pairing = pairings().find((pairing) => pairing.key === pairedBy);
     if (!pairing) return;
-    const left = pairings().filter((other) => other.key !== pairing.key);
-    writeLocal("servers", left);
-    const still = new Set(places().map((place) => place.key));
-    for (const key of new Set([pairing.key, here, ...(pairing.used ?? []).map(({ key }) => key)])) {
-      // Another pairing reaches it too; but this page forgets its own.
-      if (key !== here && still.has(key)) continue;
-      dropLocal(named(key, ""));
-      // This page's own are open, and emptied as it unpairs.
-      if (key !== here) for (const store of STORES) globalThis.indexedDB?.deleteDatabase(`${store}.${key}`);
-    }
+    writeLocal("servers", pairings().filter((other) => other.key !== pairing.key));
+    // A computer another pairing reaches too stays, chosen under that one now; but this page forgets its own.
+    for (const place of places()) if (place.key !== here && pairing.used?.some(({ key }) => key === place.key)) remember(place);
+    sweep();
     tabs()?.removeItem(CHOSEN);
   },
 };

@@ -247,6 +247,102 @@ describe("the servers a page at its own address keeps", () => {
     expect((await page()).places().find((place) => place.key === "x")?.pairing.token).toBe("second-token");
   });
 
+  const names = () => Object.keys(localStorage).filter((name) => name.includes(".held.")).sort();
+  const stores = async () => (await indexedDB.databases()).map(({ name }) => name).sort();
+  const opened = (name: string) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open(name);
+    open.onsuccess = () => (open.result.close(), resolve());
+    open.onerror = () => reject(open.error);
+  });
+
+  it("forgets at its start what is left of a pairing that is over, and nothing of those that go on", async () => {
+    await pair("wss://attic.example/v1", "attic-token");
+    const attic = (await page()).placeHere()!.key;
+    const servers = await hub("a", "b");
+    const coordinator = servers.placeHere()!.key;
+    servers.choose(servers.places().find((place) => place.key === "a"));
+    // Chosen once, and listed no more; the other is listed, and was never chosen.
+    localStorage.setItem(`vendetta.${coordinator}.endpoints`, JSON.stringify(coordinatorOf("b")));
+    const going = [attic, coordinator, "a", "b"];
+    for (const key of [...going, "over"]) {
+      localStorage.setItem(`vendetta.${key}.held.m`, '"text"');
+      await opened(`vendetta-state.${key}`);
+    }
+    localStorage.setItem("vendetta.listBy", '"project"');
+    await opened("vendetta-narration");
+    await page();
+    expect(names()).toEqual(going.map((key) => `vendetta.${key}.held.m`).sort());
+    expect(localStorage.getItem("vendetta.listBy")).toBe('"project"');
+    await vi.waitFor(async () => expect(await stores()).toEqual([...going.map((key) => `vendetta-state.${key}`), "vendetta-narration"].sort()));
+  });
+
+  it("forgets nothing without a list of pairings it can read", async () => {
+    localStorage.setItem("vendetta.one.held.m", '"text"');
+    await opened("vendetta-state.one");
+    await page();
+    localStorage.setItem("vendetta.servers", "[{");
+    await page();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(names()).toEqual(["vendetta.one.held.m"]);
+    expect(await stores()).toEqual(["vendetta-state.one"]);
+  });
+
+  it("keeps a computer's things for the coordinator that still reaches it, once the one it was chosen under is unpaired", async () => {
+    const second = (await pair("wss://second.example/v1", "second-token")).placeHere()!.key;
+    localStorage.setItem(`vendetta.${second}.endpoints`, JSON.stringify(coordinatorOf("x")));
+    const servers = await hub("x");
+    servers.choose({ key: "x", name: "x-desk", url: "wss://x.example/v1", coordinator: false, pairing: servers.placeHere()!.pairing });
+    (await page()).writeHere("held.m", "text");
+    servers.credentials.clear();
+    // Listed there no more, it is still the owner's to choose.
+    localStorage.setItem(`vendetta.${second}.endpoints`, JSON.stringify(coordinatorOf()));
+    const now = await page();
+    expect(now.places().find((place) => place.key === "x")?.pairing.token).toBe("second-token");
+    expect(names()).toEqual(["vendetta.x.held.m"]);
+  });
+
+  it("unpairs in a browser whose storage is full", async () => {
+    await pair("wss://attic.example/v1", "attic-token");
+    const attic = (await page()).placeHere()!.key;
+    const servers = await hub();
+    servers.writeHere("held.m", "text");
+    localStorage.setItem(`vendetta.${attic}.held.m`, '"text"');
+    const size = () => Object.entries(localStorage).reduce((sum, [name, value]) => sum + name.length + String(value).length, 0);
+    const full = size();
+    const set = Kept.prototype.setItem;
+    // Not one byte more, and none anew while it is that full.
+    vi.spyOn(Kept.prototype, "setItem").mockImplementation(function (this: Kept, name, value) {
+      if (size() >= full) throw new DOMException("full", "QuotaExceededError");
+      set.call(this, name, value);
+    });
+    try {
+      servers.credentials.clear();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(names()).toEqual([`vendetta.${attic}.held.m`]);
+    expect((await page()).places().map((place) => place.pairing.token)).toEqual(["attic-token"]);
+  });
+
+  it("keeps nothing more once its pairing ended, here or in another tab", async () => {
+    const servers = await hub();
+    const other = await page({ tab: true });
+    servers.credentials.clear();
+    // Before the other tab hears of it.
+    other.writeHere("held.late", "text");
+    expect(names()).toHaveLength(1);
+    other.endHere();
+    for (const tab of [servers, other]) {
+      tab.writeHere("held.later", "text");
+      tab.writeEntryHere("drafts", "root", "text");
+    }
+    expect(JSON.stringify(localStorage)).not.toMatch(/text/);
+    // The same server, paired again, keeps its own as before.
+    const again = await pair(HUB, "hub-token");
+    again.writeHere("held.m", "text");
+    expect((await page()).readHere("held.m", "")).toBe("text");
+  });
+
   it("forgets, as it unpairs, the server Pair was pressed for", async () => {
     const servers = await hub();
     servers.pairNext({ url: "wss://other.example/v1", code: "CODE" });
