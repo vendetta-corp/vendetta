@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-30
 lead: false
 ---
 
@@ -790,6 +790,7 @@ coordinator's `local://`.
 | Key | Type | Default | What it sets |
 | --- | --- | --- | --- |
 | `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
+| `[coordinator] agents` | boolean | `false` | Whether agents may start on the coordinator's own computer. |
 | `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
 | `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
 | `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |

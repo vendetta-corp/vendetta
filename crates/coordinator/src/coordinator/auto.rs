@@ -192,6 +192,7 @@ impl Auto {
         let known = clones
             || registry.list().iter().any(|worker| {
                 registry.is_owner_worker(&worker.id)
+                    && !worker.no_agents
                     && !asked.refused.contains(&worker.name)
                     && worker.state == WorkerState::Linked
                     && checkout(record, &worker.id).is_some_and(|place| {
@@ -201,8 +202,11 @@ impl Auto {
         let mut candidates = Vec::new();
         let mut why = BTreeMap::new();
         for worker in registry.list() {
-            // Hosts that workers made, runs among them, take no turn.
-            if !registry.is_owner_worker(&worker.id) || asked.refused.contains(&worker.name) {
+            // Hosts that workers made, runs among them, take no turn, nor one without agents.
+            if !registry.is_owner_worker(&worker.id)
+                || worker.no_agents
+                || asked.refused.contains(&worker.name)
+            {
                 continue;
             }
             let place = match clones {

@@ -2,7 +2,7 @@
 //! plugins it runs, and what it gives every joined worker: `[[shared]]`
 //! settings and `[[placement]]` rules.
 
-use crate::settings::coordinator::endpoint;
+use crate::settings::{coordinator::endpoint, placement::MAX_RULES};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{
@@ -36,6 +36,8 @@ pub struct Settings {
     pub master_worker: Option<String>,
     /// `auto` starts a rollout when a release arrives; `notify` waits for you.
     pub updates: String,
+    /// Whether agents may start on the coordinator's own computer.
+    pub agents: bool,
 }
 
 impl Default for Settings {
@@ -45,6 +47,7 @@ impl Default for Settings {
             public_url: None,
             master_worker: None,
             updates: "notify".into(),
+            agents: false,
         }
     }
 }
@@ -166,6 +169,12 @@ impl Config {
             None => Vec::new(),
         };
         crate::settings::placement::shape(&placement)?;
+        // One is left for `placement::no_agents_on`, which workers are told with them.
+        ensure!(
+            placement.len() < MAX_RULES,
+            "coordinator.toml holds at most {} [[placement]] rules",
+            MAX_RULES - 1
+        );
         let shared: Vec<crate::settings::shared::Entry> = match table.remove("shared") {
             Some(value) => value.try_into().context("[[shared]]")?,
             None => Vec::new(),

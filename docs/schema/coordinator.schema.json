@@ -7,6 +7,11 @@
       "additionalProperties": false,
       "description": "The coordinator itself: where it listens and how workers reach it.\n\nGuide: [The coordinator's config](coordinator.md#the-coordinators-config)",
       "properties": {
+        "agents": {
+          "default": false,
+          "description": "Whether agents may start on the coordinator's own computer.",
+          "type": "boolean"
+        },
         "listen": {
           "default": "127.0.0.1:8760",
           "description": "Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy.",

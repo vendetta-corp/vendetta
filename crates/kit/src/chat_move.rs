@@ -68,7 +68,7 @@ pub fn targets(
     workers
         .iter()
         .filter(|w| w.state == WorkerState::Linked && w.run.is_none())
-        .filter(|w| here.is_none_or(|id| w.id != id))
+        .filter(|w| !w.no_agents && here.is_none_or(|id| w.id != id))
         .map(|w| Target {
             id: w.id.clone(),
             name: w.name.clone(),
@@ -132,7 +132,8 @@ pub fn can_move_chat(
     if !harness_moves(provider, harnesses) {
         return false;
     }
-    moving || workers.iter().filter(|w| w.run.is_none()).count() > 1
+    let takes = |w: &&WorkerAddress| w.run.is_none() && (!w.no_agents || here == Some(&*w.id));
+    moving || workers.iter().filter(takes).count() > 1
 }
 
 /// Computers listed in Details → Host, with the current one checked and any
@@ -160,6 +161,11 @@ pub fn host_options(
                 Some(to) => w.name == to,
                 None => here.is_some_and(|id| w.id == id),
             };
+            (w, current)
+        })
+        // One without agents is listed only for a chat that is there.
+        .filter(|(w, current)| *current || !w.no_agents)
+        .map(|(w, current)| {
             let reason = if current {
                 None
             } else if moving_to.is_some() {
@@ -310,6 +316,7 @@ mod tests {
             url: None,
             state,
             needs_update: false,
+            no_agents: false,
         }
     }
 
@@ -328,6 +335,49 @@ mod tests {
         let got = targets(&workers, None, Some("w2"));
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].name, "desk");
+    }
+
+    #[test]
+    fn a_computer_without_agents_is_offered_to_no_chat_but_named_for_its_own() {
+        let mut closed = worker("w2", "hub", WorkerState::Linked, false);
+        closed.no_agents = true;
+        let workers = vec![worker("w1", "desk", WorkerState::Linked, false), closed];
+        let harnesses = vec![Harness {
+            id: "claude".into(),
+            name: "Claude".into(),
+            logo: None,
+            capabilities: vec!["transcript_cwd".into()],
+            efforts: vec![],
+            launchable: true,
+            running: true,
+        }];
+        let moves = |here: &str| {
+            let (no, claude) = (false, Some("claude"));
+            can_move_chat(
+                &workers,
+                &harnesses,
+                claude,
+                Some(here),
+                None,
+                no,
+                no,
+                no,
+                no,
+                no,
+                no,
+                no,
+            )
+        };
+        let names = |here: &str| -> Vec<String> {
+            let options = host_options(&workers, Some(here), None, None, None, None);
+            options.into_iter().map(|option| option.name).collect()
+        };
+        assert!(targets(&workers, Some("w1"), None).is_empty());
+        assert_eq!((moves("w1"), names("w1")), (false, vec!["desk".into()]));
+        // A chat already there leaves it.
+        assert_eq!(targets(&workers, Some("w2"), None)[0].name, "desk");
+        let both = vec!["desk".into(), "hub".into()];
+        assert_eq!((moves("w2"), names("w2")), (true, both));
     }
 
     #[test]

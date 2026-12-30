@@ -22,6 +22,7 @@ pub mod message_logs;
 use vendetta_base::link;
 pub mod homes;
 pub mod master;
+pub mod own_worker;
 pub mod plugin_secrets;
 pub mod plugins;
 pub mod policy;
@@ -51,9 +52,8 @@ use vendetta_base::settings::coordinator::endpoint;
 pub enum Command {
     /// Run the coordinator: its control socket, and the workers' link on `listen`.
     Run,
-    /// Write a minimal coordinator.toml, enable and start the coordinator's
-    /// service (systemd user unit, or launchd agent), and join and start this
-    /// computer's worker unless `--no-worker` is given.
+    /// Write a minimal coordinator.toml, and enable and start the coordinator's
+    /// service (systemd user unit, or launchd agent).
     Setup {
         /// Where workers dial: a loopback address.
         #[arg(long, default_value = "127.0.0.1:8760")]
@@ -67,13 +67,7 @@ pub enum Command {
         /// Replace an existing coordinator.toml.
         #[arg(long)]
         force: bool,
-        /// Leave this computer's worker unconfigured and unjoined.
-        #[arg(long)]
-        no_worker: bool,
     },
-    /// Set up, join over loopback, and start this computer's worker with this
-    /// coordinator, with no invite code to type. Safe to run twice.
-    Worker,
     /// Make a single-use code a worker joins with, for 10 minutes.
     Invite {
         /// The joining worker's name; else the name it gives.
@@ -149,10 +143,7 @@ pub enum Command {
 
 pub fn command(command: Command) -> Result<()> {
     match command {
-        Command::Run => serve::run(),
-        Command::Setup { .. } | Command::Worker => {
-            unreachable!("main runs setup and worker")
-        }
+        Command::Run | Command::Setup { .. } => unreachable!("main runs run and setup"),
         Command::Invite { name } => enroll::invite_command(name),
         Command::Remove { name } => enroll::remove_command(&name),
         Command::Workers { json } => enroll::workers_command(json),

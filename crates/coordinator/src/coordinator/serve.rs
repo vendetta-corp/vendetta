@@ -226,10 +226,10 @@ impl Coordinator {
 
 /// `vendetta coordinator run`: [`serve`] as its own process, which any panic
 /// and SIGTERM, SIGINT, or SIGHUP end.
-pub fn run() -> Result<()> {
+pub fn run(join_own: super::own_worker::JoinOwn) -> Result<()> {
     vendetta_protocol_rt::exit_on_panic();
     stop_on_signals();
-    serve()
+    serve_with(Some(join_own))
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -307,8 +307,13 @@ impl HarnessWatcher {
 }
 
 /// The coordinator of the calling thread's folders, until a signal or [`stop`].
-/// Its listeners and loops outlive it; only a test runs it without [`run`].
+/// Its listeners and loops outlive it; only a test runs it without [`run`], and then without
+/// a worker of its own (`own_worker.rs`).
 pub fn serve() -> Result<()> {
+    serve_with(None)
+}
+
+fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
     let mut harnesses = HarnessWatcher::default();
     harnesses.refresh_now();
     let config = super::Config::load_tolerant(&super::config_path())?;
@@ -406,6 +411,7 @@ pub fn serve() -> Result<()> {
         active_sessions: Mutex::new((0, HashMap::new())),
         calls,
     });
+    coordinator.settings.refresh(&coordinator.registry);
     super::plugin_secrets::settle(&coordinator)?;
     adopt_handover(&coordinator);
     let outgoing = Arc::new(Outgoing::default());
@@ -546,9 +552,12 @@ pub fn serve() -> Result<()> {
         std::process::id(),
         socket_path.display()
     );
+    if let Some(join_own) = join_own {
+        super::own_worker::start(coordinator.clone(), format!("http://{address}"), join_own)?;
+    }
     let heartbeat = vendetta_protocol_rt::Heartbeat::new("Coordinator", Duration::from_secs(60));
     let mut awaited = coordinator.registry.awaited();
-    let mut warned_missing_worker = false;
+    let mut master_noted = false;
     loop {
         heartbeat.beat();
         if let Some(signal) = stopping() {
@@ -563,7 +572,10 @@ pub fn serve() -> Result<()> {
             return Ok(());
         }
         coordinator.master.refresh();
-        coordinator.settings.refresh();
+        coordinator.settings.refresh(&coordinator.registry);
+        coordinator
+            .master
+            .note_closed(&coordinator.registry, &mut master_noted);
         if !awaited.is_empty() {
             let now_awaited = coordinator.registry.awaited();
             if now_awaited != awaited {
@@ -579,16 +591,6 @@ pub fn serve() -> Result<()> {
             }
         }
         harnesses.refresh();
-        let needs_local_worker = coordinator.settings.has_enabled_worker_plugins()
-            && super::local_worker(&coordinator.registry).is_none();
-        if needs_local_worker && !warned_missing_worker {
-            eprintln!(
-                "Coordinator: coordinator.toml has plugins for this computer's worker, but no worker on this computer is joined: run `vendetta coordinator worker`"
-            );
-            warned_missing_worker = true;
-        } else if !needs_local_worker {
-            warned_missing_worker = false;
-        }
         if coordinator.router.quieted() {
             coordinator
                 .subscribers
@@ -674,7 +676,7 @@ pub(super) fn check_due(
 }
 
 /// How soon the main loop sees a signal.
-const STOP_CHECK: Duration = Duration::from_millis(50);
+pub(super) const STOP_CHECK: Duration = Duration::from_millis(50);
 
 /// The signal that asked the coordinator to stop, if one did.
 static STOP: AtomicI32 = AtomicI32::new(0);

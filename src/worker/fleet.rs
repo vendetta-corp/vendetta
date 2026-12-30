@@ -165,13 +165,16 @@ fn own_projects(control: &mut Control, args: &Value) -> Result<Value> {
     let mut listing: Projects =
         serde_json::from_value(control.call_inner("list_projects", args.clone())?)?;
     listing.runs.clear();
+    let closed = closed().is_some_and(|(_, own)| own);
     listing.projects.retain_mut(|project| {
         let record = &mut project.record;
         let nowhere = record.checkouts.is_empty();
         record
             .checkouts
             .retain(|checkout| checkout.worker.is_empty());
-        project.places.retain(|place| place.kind != PlaceKind::Run);
+        project
+            .places
+            .retain(|place| place.kind != PlaceKind::Run && !closed);
         if leaves(&record.default_place) {
             record.default_place = HOST.into();
         }
@@ -196,6 +199,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                 &unlinked(),
                 &vendetta_projects::projects::registry::fleet_places(),
             );
+            leave_out_closed(&mut listing);
             offer_auto(&mut listing, &runs());
             return Ok(Some(listing));
         }
@@ -1639,8 +1643,23 @@ fn projects(control: &mut Control, args: &Value, asked: Asked) -> Result<Value> 
         &known,
         &runs,
     );
+    leave_out_closed(&mut listing);
     offer_auto(&mut listing, &runs);
     Ok(listing)
+}
+
+/// The worker no agent may start on, by id, and whether it is this one.
+fn closed() -> Option<(String, bool)> {
+    let workers = crate::worker::coordinator::workers().workers;
+    let closed = workers.into_iter().find(|worker| worker.no_agents)?.id;
+    let own = vendetta_base::enrollment::enrolled_id().as_ref() == Some(&closed);
+    Some((closed, own))
+}
+
+fn leave_out_closed(listing: &mut Value) {
+    if let Some((closed, own)) = closed() {
+        joins::leave_out_closed(listing, Some(&closed), own);
+    }
 }
 
 /// The workers that are runs, by id.
@@ -1673,16 +1692,22 @@ fn offer_auto(listing: &mut Value, runs: &[String]) {
 fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut options: vendetta_protocol::rpc::agents::LaunchChoices =
         serde_json::from_value(control.call_inner("launch_options", args.clone())?)?;
-    let mut places = vec![vendetta_protocol::rpc::projects::HOST.to_owned()];
-    let own = control
-        .call_inner("list_sandboxes", json!({}))
-        .unwrap_or_default();
-    places.extend(sandbox_names(&own));
+    let mut places = Vec::new();
+    if !closed().is_some_and(|(_, own)| own) {
+        places.push(vendetta_protocol::rpc::projects::HOST.to_owned());
+        let own = control
+            .call_inner("list_sandboxes", json!({}))
+            .unwrap_or_default();
+        places.extend(sandbox_names(&own));
+    }
     // A worker that just linked is a place before what it has was synced.
     let me = vendetta_base::enrollment::enrolled_id();
     let synced = vendetta_projects::projects::registry::fleet_places();
     for worker in super::coordinator::workers().workers {
-        if worker.state != WorkerState::Linked || Some(&worker.id) == me.as_ref() {
+        if worker.state != WorkerState::Linked
+            || worker.no_agents
+            || Some(&worker.id) == me.as_ref()
+        {
             continue;
         }
         let theirs = synced.iter().filter(|place| place.worker == worker.id);

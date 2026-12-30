@@ -2753,8 +2753,11 @@ public struct WireWorkerAddress: Codable, Equatable, Sendable {
 	/// `unreachable` because its Vendetta is older than the coordinator's:
 	/// linked, and to be updated first.
 	public let needs_update: Bool?
+	/// No chat starts there nor moves there: the coordinator's own computer, unless its
+	/// config lets agents run there.
+	public let no_agents: Bool?
 
-	public init(id: String, name: String, os: String?, icon: String?, run: WireRunKind?, url: String?, state: WireWorkerState, needs_update: Bool?) {
+	public init(id: String, name: String, os: String?, icon: String?, run: WireRunKind?, url: String?, state: WireWorkerState, needs_update: Bool?, no_agents: Bool?) {
 		self.id = id
 		self.name = name
 		self.os = os
@@ -2763,6 +2766,7 @@ public struct WireWorkerAddress: Codable, Equatable, Sendable {
 		self.url = url
 		self.state = state
 		self.needs_update = needs_update
+		self.no_agents = no_agents
 	}
 }
 

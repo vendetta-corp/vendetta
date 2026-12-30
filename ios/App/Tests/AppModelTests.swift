@@ -3457,10 +3457,10 @@ final class AppModelTests: XCTestCase {
     /// confirmation wording, refusal decisions, and moving banner.
     func testMoveMenuEligibilityAndBanner() async throws {
         let workers = [
-            WireWorkerAddress(id: "w1", name: "desk", os: "linux", icon: nil, run: nil, url: nil, state: .linked, needs_update: false),
-            WireWorkerAddress(id: "w2", name: "mini", os: "macos", icon: nil, run: nil, url: nil, state: .linked, needs_update: false),
-            WireWorkerAddress(id: "w3", name: "away", os: "linux", icon: nil, run: nil, url: nil, state: .unreachable, needs_update: false),
-            WireWorkerAddress(id: "w4", name: "old", os: "linux", icon: nil, run: nil, url: nil, state: .unreachable, needs_update: true),
+            WireWorkerAddress(id: "w1", name: "desk", os: "linux", icon: nil, run: nil, url: nil, state: .linked, needs_update: false, no_agents: nil),
+            WireWorkerAddress(id: "w2", name: "mini", os: "macos", icon: nil, run: nil, url: nil, state: .linked, needs_update: false, no_agents: nil),
+            WireWorkerAddress(id: "w3", name: "away", os: "linux", icon: nil, run: nil, url: nil, state: .unreachable, needs_update: false, no_agents: nil),
+            WireWorkerAddress(id: "w4", name: "old", os: "linux", icon: nil, run: nil, url: nil, state: .unreachable, needs_update: true, no_agents: nil),
         ]
         let harnesses = [
             WireHarness(id: "claude", name: "Claude", logo: nil, capabilities: ["launch", "transcript_cwd"], efforts: [], launchable: true, running: true),
