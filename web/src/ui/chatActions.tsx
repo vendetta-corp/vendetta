@@ -8,7 +8,7 @@ import { canHeadlessOn, deletionWords, resumeNote } from "../kit/launch";
 import { useOwnName } from "./newAgentForm";
 import { fileKey } from "../kit/projectFiles";
 import { type StopControl, stopControl } from "../kit/stop";
-import { forceRestartPrompt, forceSwitchPrompt, restartOffersForce, updateLabel } from "../kit/restart";
+import { forceRestartPrompt, forceSwitchPrompt, restartOffersForce, restartQuestion, updateLabel } from "../kit/restart";
 import { providerName } from "../kit/usage";
 import { type Topic, unreachableWorker } from "../kit/models";
 import { outOfReach } from "../kit/rowLook";
@@ -98,7 +98,7 @@ export const forceStopConfirmation = (topic: string): Confirmation => ({
 
 /** Asks before restarting an agent that works or waits on a question: its current turn stops. */
 export const forceRestartConfirmation = (topic: string, headless?: boolean): Confirmation => ({
-  title: headless === undefined ? "Restart this agent?" : headless ? "Go on headless?" : "Go on in a terminal?",
+  title: restartQuestion(chat.displayName(store.state, topic), headless),
   message: headless === undefined ? forceRestartPrompt() : forceSwitchPrompt(headless),
   confirm: headless === undefined ? "Restart" : headless ? "Go on headless" : "Go on in a terminal",
   danger: true,

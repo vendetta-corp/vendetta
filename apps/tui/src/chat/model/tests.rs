@@ -837,21 +837,6 @@ fn a_chats_worker_icon_is_the_kits_for_its_os_and_the_owners_pick() {
     );
 }
 
-#[test]
-fn a_wanted_conversation_opens_once_a_chat_names_it() {
-    let mut model = online(&fixture("sync.json")[..1]);
-    model.want(crate::chat::KeyNames::of("key", None));
-    let mut topic = json!({"id": "t9", "title": "New", "state": "starting", "read": "0",
-        "created_ms": 1, "group": "g1", "master": false, "manager": false, "muted": false,
-        "kept": false, "ephemeral": false, "reload_pending": false,
-        "conversation": vendetta_protocol::reference::conversation_hash("key")});
-    model.apply(Incoming::Frame(
-        json!({"type": "topic", "seq": 50, "topic": topic.take()}),
-    ));
-    assert_eq!(model.open.as_deref(), Some("t9"));
-    assert!(model.wanted.is_none());
-}
-
 fn file(dir: &Path, name: &str, bytes: &[u8]) -> crate::chat::attach::Attachment {
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();

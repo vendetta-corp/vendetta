@@ -458,6 +458,42 @@ fn an_agents_chat_is_found_by_its_conversation_hash() {
     assert!(view.model.wanted.is_some());
 }
 
+#[test]
+fn a_conversation_asked_for_opens_once_a_chat_names_it_and_enter_writes_in_it() {
+    for write in [false, true] {
+        let mut view = view(&fixture("sync.json")[..1]);
+        view.open_chat("t1");
+        view.write();
+        view.composer.set_text("for t1");
+        view.focus = Focus::Chat;
+        if write {
+            assert!(!view.write_conversation("key"));
+            // No key meant for it reaches another chat meanwhile.
+            assert_eq!((view.open().is_none(), view.focus), (true, Focus::List));
+        } else {
+            assert!(!view.open_conversation("key"));
+        }
+        let mut topic = fixture("sync.json")[0]["topics"][1].clone();
+        topic["id"] = json!("t9");
+        topic["conversation"] = json!(vendetta_protocol::reference::conversation_hash("key"));
+        let frame = json!({"type": "topic", "seq": 900, "topic": topic});
+        view.absorb(session::Incoming::Frame(frame), &mut Changed::default());
+        assert_eq!(view.model.open.as_deref(), Some("t9"));
+        assert!(view.model.wanted.is_none());
+        let focus = if write { Focus::Composer } else { Focus::Chat };
+        assert_eq!(view.focus, focus);
+        // The box is this chat's; what was typed stays with the other.
+        assert_eq!(view.composer_topic.as_deref(), Some("t9"));
+        assert_eq!(view.composer.text(), "");
+        assert_eq!(view.model.ui("t1").draft, "for t1");
+        // Enter on a listed one ends the wait for another.
+        assert!(!view.write_conversation("other"));
+        assert!(view.write_conversation("key"));
+        assert!(view.model.wanted.is_none());
+        assert_eq!(view.focus, Focus::Composer);
+    }
+}
+
 /// Connected to one computer's app, which lists its own agents' chats alone.
 #[test]
 fn a_chat_of_another_computers_agent_is_said_to_be_on_the_coordinator() {

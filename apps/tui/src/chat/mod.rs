@@ -277,6 +277,8 @@ pub(crate) struct ChatView {
     chosen: Option<hosts::Chosen>,
     /// The conversation last asked for whose chat was not listed.
     sought: Option<String>,
+    /// Its message box takes the keys once it is.
+    write_sought: bool,
     /// What `chosen` is, once found: the coordinator or another computer.
     host: Option<hosts::Host>,
     /// It has answered since it was chosen.
@@ -435,6 +437,7 @@ impl ChatView {
             start,
             chosen: config.host.clone(),
             sought: None,
+            write_sought: false,
             host: None,
             reached: false,
             offer: None,
@@ -598,7 +601,11 @@ impl ChatView {
     }
 
     fn absorb(&mut self, incoming: session::Incoming, changed: &mut Changed) {
-        let applied = self.model.apply(incoming);
+        let mut applied = self.model.apply(incoming);
+        if self.open_sought() {
+            applied.list = true;
+            applied.open = true;
+        }
         for (topic, text) in std::mem::take(&mut self.model.returned) {
             self.give_back(&topic, text);
         }
