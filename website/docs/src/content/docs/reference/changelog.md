@@ -9,6 +9,44 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- Antigravity agents can run without a terminal, with questions, plans, permissions, live replies and messages during a turn in every app, and can switch to a terminal and back in the same conversation.
+- Antigravity agents show their background commands, timers and sub-agents, with what each does and its latest output.
+- Antigravity agents show replies as they grow in a terminal too, tell when they compact, and no longer report a message as failed when it arrived.
+- Antigravity agents without a terminal go on by themselves after a usage limit or a passing server fault.
+- With a coordinator, new agents' chats and harness logos no longer go missing in the app after a computer was briefly away.
+- A new agent's chat shows in the app even when Vendetta was restarted at the moment the chat was made.
+- A new chat no longer refuses messages when Vendetta restarts twice while it starts.
+- A chat and its open approval no longer close while the sandbox its agent runs in is only out of reach.
+- An agent whose start was cut short by a restart of Vendetta can be resumed again, once nothing of that start runs.
+- A Claude agent's plan can be approved or rejected from any app also with every prompt turned off.
+- Interrupt ends a turn that waits on an approval, so the agent can be stopped or deleted.
+- An approval, question or limit that soon follows an agent's previous alert is no longer dropped.
+- A card of a computer that can't be reached is hidden until the computer is back.
+- A manager hears every finished turn of its members, also one that ends shortly after another or just like it, and starts for an update though the worker restarts meanwhile.
+- A reminder or other schedule runs on time even if another schedule for the same chat failed earlier.
+- A schedule due while another schedule's run takes long runs right after it instead of being skipped.
+- A reminder due while the Master is starting waits for it instead of being lost.
+- Scheduled runs reach a Codex chat that is open in a terminal, was resumed, or whose terminal went on to another chat, instead of failing and pausing.
+- Queue keeps your words in the message box until Vendetta has them, on the web and the iPhone, so they are no longer lost if the app closes or the link drops.
+- The same words sent twice around a restart of the app server show as two messages at once.
+- A message to a chat you left with `/clear` continues that chat instead of saying its saved conversation is gone.
+- A message waiting for Claude's turn to end is dropped when `/clear` or `/resume` comes first, and no longer runs in the next conversation.
+- Deleting an old chat you left with `/clear` no longer removes the conversation that came after it.
+- A sandbox you stop stays stopped when a message was still waiting in it; your next message starts it and both go.
+- A chat that moves to another project group keeps its open delete confirmation, a half-sent album and a new session's first message.
+- Moving a chat no longer starts a second copy of a Claude without a terminal that was resumed just before.
+- On the coordinator's app, a project can be set to the computer the app is relayed through.
+- With several clones of a project on one computer, new agents start in the first one, not in the clone an agent last ran in.
+- `vendetta agent create --login PROVIDER` takes that provider's other source where a placement rule denies the configured one, instead of being refused.
+- A Claude session that starts during an update no longer loads a half-updated Vendetta integration, and one that keeps an older version gets a note in its chat.
+- Web: a chat's text runs the full width of the chat.
+- Web: an open tab no longer uses more and more memory.
+- A voice note Vendetta refused stays in the chat, with its audio and the reason, even when the page is reloaded right away.
+- Pictures and files in chats stay until they take 2 GiB together, however many there are.
+- iPhone: started by iOS before the first unlock after a reboot, the app keeps its chats, drafts and unsent messages.
+- After a crash or restart while a reply was being posted, a Telegram or Discord chat takes your messages at once instead of refusing them for 15 minutes.
+- A Discord message you edited before Vendetta read it reaches the agent.
+- On a Mac, program status is read again from tmux panes that were open before Vendetta started or updated.
 - See an agent's background jobs, and open one for its command and latest output, on the web, the iPhone and in the terminal app.
 - The coordinator's computer can run every plugin: name it in `coordinator.toml`, and that computer's worker is joined and started by itself.
 - No agent starts on the coordinator's computer unless `[coordinator] agents = true` is set: set it if you run agents there today.
