@@ -809,3 +809,40 @@ fn chats_are_worked_out_again_only_as_something_they_show_changes() {
     assert!(!shown("conversation-a").muted);
     assert!(router.chats.stands.is_none(), "it settles by time");
 }
+
+/// Its worker did not list the agent's harness: it shows once a worker does, though no
+/// agent changed.
+#[test]
+fn an_agent_of_a_harness_listed_later_gets_its_chat_at_that_change() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let mut late = agent("idle");
+    for (field, value) in [
+        ("id", "live-late"),
+        ("provider", "claude"),
+        ("conversation_key", "conversation-late"),
+        ("process_key", "process-late"),
+        ("session_id", "session-late"),
+        ("pane", "%99"),
+    ] {
+        late[field] = json!(value);
+    }
+    harness.lock().agents.push(late);
+    let listed = crate::router::harness::fixture_harnesses();
+    let others = listed.iter().filter(|harness| harness.id != "claude");
+    router.configure_harnesses(vendetta_protocol::Harnesses::new(others.cloned().collect()));
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let shown = |router: &Router| {
+        let mut topics = router.state.topics.iter();
+        topics.any(|topic| topic.conversation_key == "conversation-late")
+    };
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(!shown(&router));
+    inbox.push(vendetta_protocol::Event::Harnesses);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(shown(&router));
+}

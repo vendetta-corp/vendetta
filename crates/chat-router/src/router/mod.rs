@@ -962,7 +962,10 @@ impl Router {
             && let Ok(reply) = self.control.call("harnesses", json!({}))
             && let Ok(harnesses) = serde_json::from_value(reply["harnesses"].clone())
         {
-            self.harnesses = harnesses;
+            if self.harnesses != harnesses {
+                self.harnesses = harnesses;
+                self.list_again();
+            }
             self.harnesses_read = true;
         }
         &self.harnesses

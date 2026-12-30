@@ -36,6 +36,7 @@ use vendetta_protocol::{
     relayed_key,
     rpc::{
         coordinator::{FleetCall, OFFERS_PROTOCOL, valid_worker_id},
+        harnesses::HarnessLogo,
         homes::redirect,
         hosts::PROVISIONED_HOST,
         plugins::CallService,
@@ -61,6 +62,7 @@ const TOPICS: &[Topic] = &[
     Topic::Workers,
     Topic::Ui,
     Topic::Services,
+    Topic::Harnesses,
     Topic::Resync,
 ];
 
@@ -369,6 +371,16 @@ impl App {
         }
         if LISTS.contains(&method) && whole(method, &params) {
             return Ok(Some(self.list(method, &params)));
+        }
+        if method == "harnesses" {
+            let listed = coordinator.joined.harnesses(&coordinator)?;
+            return Ok(Some(serde_json::to_value(listed)?));
+        }
+        if method == "harness_logo" {
+            let logo: HarnessLogo = serde_json::from_value(params.clone())?;
+            let worker = coordinator.joined.has_logo(&coordinator, &logo)?;
+            let call = Direct::to(&worker, method, &params);
+            return ask(&coordinator, &self.plugin, call).map(Some);
         }
         if method == "cancel_alert" && self.cancel_later(id, &params)? {
             return Ok(None);
@@ -982,6 +994,7 @@ pub(super) fn events_of(method: &str) -> &'static [Event] {
         "agent_notes" => &[Event::Notes],
         "live" => &[Event::Live],
         "notifications" => &[Event::Notifications],
+        "harnesses" => &[Event::Harnesses],
         "pictures" => &[Event::Agents, Event::History],
         // The overview is read again after these.
         "overview" => &[Event::Agents],

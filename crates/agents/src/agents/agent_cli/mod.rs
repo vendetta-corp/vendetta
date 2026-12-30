@@ -647,7 +647,8 @@ pub struct CreateArgs {
     pub effort: Option<String>,
     /// The login it starts on: a PROVIDER `vendetta agent options` lists for
     /// the harness, and =own or =coordinator for its source (default: the
-    /// configured source). Without --login: `[harnesses.ID] login`, else
+    /// configured source, or its other where the place's rules deny that;
+    /// the answer's `login` says which). Without --login: `[harnesses.ID] login`, else
     /// the harness's first, or the place's default where its rules deny that.
     #[arg(long = "login", value_name = "PROVIDER[=SOURCE]", value_parser = login_argument, conflicts_with = "person")]
     pub login: Option<Value>,

@@ -398,14 +398,8 @@ pub(crate) fn execute_with(
                 .as_ref()
                 .and_then(|conversation| conversation.session_file.clone());
         }
-        let blocked = record.recovery_needed
-            || (schedule.session_id.is_some()
-                && state.records.iter().any(|other| {
-                    other.schedule.provider == schedule.provider
-                        && other.target() == schedule.session_id.as_deref()
-                        && other.recovery_needed
-                }));
-        if blocked {
+        // Its own failure alone: another's for the same chat holds nothing back.
+        if record.recovery_needed {
             outcomes.push(outcome(&schedule.id, "blocked_uncertain", None, None));
             continue;
         }

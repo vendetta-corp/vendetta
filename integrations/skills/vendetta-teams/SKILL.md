@@ -182,7 +182,7 @@ shares it (`vendetta share TARGET --codex --agy`), never with Claude.
 A harness's config can set its own: `[harnesses.omp] logins = { claude = "own", codex =
 "coordinator" }` (omp's Codex models then use the coordinator's Codex login). One agent can
 start on another: `vendetta agent create --login codex=coordinator` (one login; `--login
-codex` takes its configured source; `agent options` lists the logins each harness can
+codex` takes its configured source, or its other where a placement rule denies that; `agent options` lists the logins each harness can
 start on). `vendetta agent info
 AGENT` shows where a running agent takes them.
 

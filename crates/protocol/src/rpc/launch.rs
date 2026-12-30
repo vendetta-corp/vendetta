@@ -136,7 +136,8 @@ pub struct CreateAgent {
     /// source. Absent: its harness's `default_login`, or where placement
     /// denies that, the first one allowed. Refused `login_unavailable` while
     /// the coordinator cannot serve one named `coordinator`, `login_denied`
-    /// where a placement rule denies it.
+    /// where a placement rule denies it: named without its source, each of
+    /// that provider's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<LoginPick>,
     /// The manager whose team the new agent joins, muted, from its start: no
@@ -520,7 +521,8 @@ pub struct Delivered {
 }
 
 /// The login a create starts on: a provider, and its source; no source
-/// takes that provider's configured one (`--login PROVIDER`).
+/// takes that provider's configured one, or where placement denies that, its
+/// other (`--login PROVIDER`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LoginPick {

@@ -245,9 +245,11 @@ on = { tag = "shared" }
 
 A denied harness can't be picked on that place in the apps or the chooser, and a create
 naming it is refused `harness_denied`. A denied login is grayed out on the Login row. A
-create naming it is refused `login_denied`; a create naming no login takes the first allowed
-one there, and `vendetta agent create` prints it under `login`. Resumes and Retry are checked
-the same way. A schedule naming a place is checked when you create or change it; a run that
+create naming it with its source is refused `login_denied`. One naming only the provider
+(`--login codex`) takes that provider's other source, and is refused when that is denied too; it
+never takes another provider's login. One naming no login takes the first allowed there.
+`vendetta agent create` prints the login taken under `login`. Resumes and Retry keep the login
+they had, and are refused where it is denied. A schedule naming a place is checked when you create or change it; a run that
 is denied fails with the refusal. A [project file](project-file.md#placement)'s agents skip
 places where their harness is denied. The coordinator doesn't pick a worker that denies its
 Master's harness to run the Master. Running agents keep running when a rule changes.

@@ -309,7 +309,7 @@ logins = { claude = "own", codex = "coordinator" }  # own or coordinator, by cla
 A login a harness doesn't use is a config error. A new agent starts on one login: New agent in
 the apps offers them ("Claude on desk", "Codex on the coordinator", "omp's own
 login"), and `vendetta agent create --login codex=coordinator` does the same (`--login codex`
-takes Codex from its configured source). `[harnesses.ID] login = "codex"` sets the default,
+takes Codex from its configured source, or its other where a [placement rule](configuration.md#placement) denies that). `[harnesses.ID] login = "codex"` sets the default,
 else the first the harness runs on; the harness's other logins stay routed as configured.
 The coordinator's is offered only while joined to a coordinator that serves it and has that
 login, or where your config names it. A resume keeps the

@@ -178,6 +178,10 @@ pub(super) struct Observed {
     pub(super) background: usize,
     /// A sandbox's agent its sandbox mutes, as the listing says (#262).
     pub(super) muted: bool,
+    /// A finished turn the owner's windows hold back: its managers alone hear it.
+    pub(super) managers_only: bool,
+    /// When its process's next turn began, if it has.
+    pub(super) next_started_ms: Option<i64>,
 }
 
 /// Due alerts held until a plugin that shows agents' replies, the app, shows
@@ -451,6 +455,8 @@ impl Transitions {
             if state == "running" {
                 if let Some(at) = agent["turn_started_ms"].as_i64() {
                     self.started.insert(process.to_owned(), at);
+                } else if previous.is_some_and(|(was, _)| was == BACKGROUND) {
+                    self.started.insert(process.to_owned(), now_ms);
                 } else if previous.is_some_and(|(was, _)| was != "running") {
                     self.started.entry(process.to_owned()).or_insert(now_ms);
                 }
@@ -534,14 +540,11 @@ impl Transitions {
                     "idle" | "input" if failed_unseen && !question => Some(Activity::Error),
                     _ => None,
                 };
-                let ended = matches!(activity, Some(Activity::Completed | Activity::Error));
-                let turn_started_ms = if ended {
-                    self.started.remove(process)
-                } else {
-                    if !matches!(state.as_str(), "running" | BACKGROUND) {
-                        self.started.remove(process);
-                    }
-                    None
+                let turn_started_ms = match state.as_str() {
+                    "running" => None,
+                    // Its turn's end is told again once that work ends.
+                    BACKGROUND => self.started.get(process).copied(),
+                    _ => self.started.remove(process),
                 };
                 // A sandbox's agent: the sandbox's activity feed tells it
                 // (`take_activity`). Told here too, a manager heard its turn twice,
@@ -564,7 +567,11 @@ impl Transitions {
                             turn_started_ms,
                             turn: turn.filter(|_| activity == Activity::Error),
                             noted: false,
-                            quiet: agent["quiet"] == true,
+                            quiet: agent["quiet"] == true
+                                && !relay::marked_after(
+                                    key,
+                                    agent["updated_ms"].as_i64().unwrap_or(0),
+                                ),
                             background: if state == BACKGROUND {
                                 jobs.unwrap_or(1).max(1) as usize
                             } else {
@@ -572,6 +579,8 @@ impl Transitions {
                             },
                             // A host agent: the host's mutes say.
                             muted: false,
+                            managers_only: false,
+                            next_started_ms: None,
                         },
                     ));
                 }
@@ -601,6 +610,8 @@ impl Transitions {
                     quiet: false,
                     background: 0,
                     muted: muted_there(agent),
+                    managers_only: false,
+                    next_started_ms: None,
                 },
             );
         }
@@ -651,6 +662,37 @@ impl Transitions {
         self.quiet_ended.insert(chat, (now, at_ms));
     }
 
+    /// When the turn after `observed`'s began: the one running now, or one
+    /// that stopped since, in `later`.
+    fn next_started<'a>(
+        &self,
+        observed: &Observed,
+        later: impl Iterator<Item = &'a Observed>,
+    ) -> Option<i64> {
+        later
+            .filter(|later| later.process == observed.process)
+            .filter_map(|later| later.turn_started_ms)
+            .chain(self.started.get(&observed.process).copied())
+            .filter(|began| observed.updated_ms > 0 && *began >= observed.updated_ms)
+            .min()
+    }
+
+    /// Whether `observed` ends a turn that began after the last end told of
+    /// its chat, by any process that shows it. Undated, nothing tells them apart.
+    fn another_turn(&self, observed: &Observed, chat: &str) -> bool {
+        let shows = |process: &String| {
+            *process == observed.process
+                || (self.listed.get(process)).is_some_and(|listed| held_by(&listed.key) == chat)
+        };
+        if observed.updated_ms == 0 || self.recent.get(chat).is_some_and(|(_, at)| *at == 0) {
+            return false;
+        }
+        let told = self.told.iter().filter(|(process, _)| shows(process));
+        told.map(|(_, (at_ms, _))| *at_ms)
+            .max()
+            .is_none_or(|told| observed.turn_started_ms.is_some_and(|began| began >= told))
+    }
+
     pub(super) fn due(&mut self, now: Instant) -> Vec<Observed> {
         let repeat = vendetta_protocol::timer("ALERT_REPEAT", REPEAT);
         self.recent
@@ -662,7 +704,10 @@ impl Transitions {
             .partition(|(at, _)| *at <= now);
         self.pending = held;
         let mut alerts = Vec::new();
-        for (_, mut observed) in due {
+        for (index, (_, observed)) in due.iter().enumerate() {
+            let mut observed = observed.clone();
+            let later = due[index + 1..].iter().chain(&self.pending);
+            observed.next_started_ms = self.next_started(&observed, later.map(|(_, later)| later));
             let (at_ms, activity) = (observed.updated_ms, observed.activity);
             // Told already: a server it left stopped listening for a while.
             if observed.background == 0 && self.already_told(&observed.process, at_ms, activity) {
@@ -691,7 +736,8 @@ impl Transitions {
                 }
                 continue;
             }
-            // A turn that resumed or ended within the hold was a flicker, not an alert.
+            // A turn that resumed or ended within the hold was a flicker, not an
+            // alert; one the next followed at once is news to its managers.
             let current = self
                 .states
                 .as_ref()
@@ -706,12 +752,24 @@ impl Transitions {
                         || observed.updated_ms == 0
                         || observed.updated_ms.abs_diff(*at_ms) < repeat.as_millis() as u64)
             });
-            if current.is_none_or(|(state, _)| state == "running") {
+            let resumed = current.is_some_and(|(state, _)| state == "running");
+            if current.is_none() || resumed && observed.next_started_ms.is_none() {
                 continue;
+            }
+            if repeated || resumed {
+                observed.managers_only =
+                    activity == Activity::Completed && self.another_turn(&observed, &chat);
+                if resumed && !observed.managers_only {
+                    continue;
+                }
             }
             // Its managers' early word holds back nobody's alert once the work ends.
             if observed.background == 0 {
                 self.ended(&observed.process, activity, at_ms);
+            }
+            if observed.managers_only {
+                alerts.push(observed);
+                continue;
             }
             if repeated {
                 continue;

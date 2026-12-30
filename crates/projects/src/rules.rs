@@ -226,8 +226,9 @@ fn taken(start: Start) -> Taken {
 }
 
 /// The logins a create of `provider` on place `name` takes: the login it
-/// names, checked and never swapped; else its default, or where rules deny
-/// that, the first allowed. Refused `harness_denied`/`login_denied`.
+/// names with its source, checked and never swapped; one named by its provider
+/// alone from its configured source, or where rules deny that, the provider's
+/// other; else its default, or the first allowed. Refused `harness_denied`/`login_denied`.
 pub fn resolve(name: &str, provider: &str, requested: Option<LoginPick>) -> anyhow::Result<Taken> {
     let Some((place, sandbox)) = locate(name) else {
         return logins::resolve(provider, requested);
@@ -268,6 +269,15 @@ pub fn resolve(name: &str, provider: &str, requested: Option<LoginPick>) -> anyh
     let active = rules::active();
     if active.rules.is_empty() {
         return Ok(resolved);
+    }
+    if let Some(LoginPick {
+        provider: login,
+        source: None,
+    }) = requested
+    {
+        return rules::provider_start(active.rules(), &place, provider, &choices, login)
+            .map(taken)
+            .map_err(refusal);
     }
     if requested.is_some() || sandbox.is_some() {
         let start = Start {
