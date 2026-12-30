@@ -447,8 +447,8 @@ impl<H: Harness> Host<H> {
         let rests = !question && matches!(state, State::Idle | State::Input);
         let snapshot = self.snapshot.as_ref().filter(|_| rests && self.fresh());
         let detail = match snapshot.and_then(|s| s.turn_error.as_deref()) {
-            Some("") => "Agent error".to_owned(),
-            Some(cause) => format!("Agent error · {cause}"),
+            Some("") => native::FAILED.to_owned(),
+            Some(cause) => format!("{} · {cause}", native::FAILED),
             None => native::detail(
                 &self.identity.provider,
                 match state {

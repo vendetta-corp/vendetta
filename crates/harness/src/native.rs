@@ -55,6 +55,17 @@ pub fn detail(id: &str, state: &str) -> String {
     format!("{id}-native-{state}")
 }
 
+/// How a native record's detail begins once a turn failed; its cause may follow.
+pub const FAILED: &str = "Agent error";
+
+/// Whether `detail` is one harness `id`'s native record may have.
+pub fn is_detail(id: &str, detail: &str) -> bool {
+    STATES.iter().any(|state| detail == self::detail(id, state))
+        || detail
+            .strip_prefix(FAILED)
+            .is_some_and(|cause| cause.is_empty() || cause.starts_with(" · "))
+}
+
 pub use vendetta_protocol::relayed::{
     Approval, Delivery, MAX_APPROVAL_ARGUMENTS, MAX_APPROVAL_BYTES, MAX_APPROVALS, Subagent,
     SubagentStatus,
@@ -816,6 +827,21 @@ pub fn check_links() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_tells_a_state_or_a_failed_turn() {
+        for told in ["x-native-idle", "Agent error", "Agent error · no network"] {
+            assert!(is_detail("x", told), "{told}");
+        }
+        for told in [
+            "y-native-idle",
+            "x-native-",
+            "Agent errors",
+            "Turn complete",
+        ] {
+            assert!(!is_detail("x", told), "{told}");
+        }
+    }
 
     #[test]
     fn what_runs_completes_only_the_same_model_without_an_effort() {

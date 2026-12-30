@@ -117,12 +117,7 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
                 && meta.permissions().mode() & 0o777 == 0o600,
             "Unsafe native marker"
         );
-        ensure!(
-            native::STATES
-                .iter()
-                .any(|state| hook.detail == native::detail(id, state)),
-            "Invalid native detail"
-        );
+        ensure!(native::is_detail(id, &hook.detail), "Invalid native detail");
         let age = chrono::Utc::now()
             .timestamp_millis()
             .checked_sub(hook.heartbeat_ms)
