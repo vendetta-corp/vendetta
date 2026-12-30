@@ -565,6 +565,8 @@ struct ResumeGuard {
     _lock: File,
     path: PathBuf,
     session: String,
+    /// Whether this launch may have started something.
+    claimed: std::cell::Cell<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -652,6 +654,7 @@ impl ResumeGuard {
             _lock: lock,
             path: dir.join(format!("{key}.json")),
             session: String::new(),
+            claimed: false.into(),
         })
     }
 
@@ -659,11 +662,13 @@ impl ResumeGuard {
     fn claim(&self) -> Result<Option<ResumeIntent>> {
         let before = read_private_json(&self.path)?;
         save_launch_value(&self.path, &ResumeIntent { receipt: None })?;
+        self.claimed.set(true);
         Ok(before)
     }
 
     /// Nothing was started: as it was `before` the claim.
     fn unclaim(&self, before: Option<ResumeIntent>) -> Result<()> {
+        self.claimed.set(false);
         match before {
             Some(before) => save_launch_value(&self.path, &before),
             None => Ok(fs::remove_file(&self.path)?),
@@ -883,9 +888,26 @@ pub fn resumed_logins(entry: &crate::agents::history::Entry) -> crate::agents::l
     }
 }
 
+/// Starts the conversation of `entry` again. Whatever fails before its launch is made is
+/// [`NothingStarted`].
 pub fn restore<H: Terminal + ?Sized>(
     host: &H,
     entry: &crate::agents::history::Entry,
+) -> Result<LaunchReceipt> {
+    let mut guard = None;
+    restore_guarded(host, entry, &mut guard).map_err(|error| {
+        let claimed = guard.is_some_and(|guard| guard.claimed.get());
+        match claimed || error.is::<NothingStarted>() {
+            true => error,
+            false => NothingStarted(format!("{error:#}")).into(),
+        }
+    })
+}
+
+fn restore_guarded<H: Terminal + ?Sized>(
+    host: &H,
+    entry: &crate::agents::history::Entry,
+    guard: &mut Option<ResumeGuard>,
 ) -> Result<LaunchReceipt> {
     let mut entry = entry.clone();
     crate::agents::harness::recover_metadata(&mut entry)?;
@@ -899,7 +921,11 @@ pub fn restore<H: Terminal + ?Sized>(
                     == crate::agents::history::server_namespace(&entry.server)),
         "This history belongs to a different tmux socket"
     );
-    let guard = ResumeGuard::acquire(host, &entry.provider, &entry.session_id)?;
+    let guard = &*guard.insert(ResumeGuard::acquire(
+        host,
+        &entry.provider,
+        &entry.session_id,
+    )?);
     // The owner's workflows, as they stand now, for a harness that takes
     // them at launch: never saved, so each resume composes them again.
     let conversation =
@@ -944,7 +970,7 @@ pub fn restore<H: Terminal + ?Sized>(
                     },
                     command: &command,
                     own,
-                    resume: Some(&guard),
+                    resume: Some(guard),
                     saved: Some((&saved.logins, saved.login)),
                 },
             )
@@ -995,7 +1021,7 @@ pub fn restore<H: Terminal + ?Sized>(
                 },
                 command: &command,
                 own,
-                resume: Some(&guard),
+                resume: Some(guard),
                 saved: None,
             },
         )
