@@ -963,9 +963,9 @@ fn the_owner_heard_an_undated_approval_the_last_worker_told() {
         ("ended".to_owned(), owed(0)),
     ];
     relay.open.lock().unwrap().left = left.into();
-    assert!(relay.owner_heard("asked", 0));
-    assert!(relay.owner_heard("asked", 50_500));
     assert!(!relay.owner_heard("asked", 90_000));
+    assert!(relay.owner_heard("asked", 0));
+    assert!(!relay.owner_heard("asked", 0), "the next one is another");
     assert!(!relay.owner_heard("ended", 0));
     assert!(!relay.owner_heard("other", 0));
 }

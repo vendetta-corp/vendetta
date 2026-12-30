@@ -2529,8 +2529,19 @@ fn a_sign_in_alerts_after_another_question_or_first_listed_and_once() {
 
     let now_ms = chrono::Utc::now().timestamp_millis();
     let kept = transitions.kept(&HashSet::new(), now_ms);
-    let mut next = Transitions::resumed(Some(kept), now_ms);
-    assert_eq!(told(&mut next, "input", SIGN_IN), none);
+    for first in ["input", "idle", "unknown"] {
+        let mut next = Transitions::resumed(Some(kept.clone()), now_ms);
+        let detail = if first == "input" { SIGN_IN } else { "" };
+        assert_eq!(told(&mut next, first, detail), none);
+        assert_eq!(told(&mut next, "input", SIGN_IN), none, "after {first}");
+    }
+    let untold = transitions.kept(&HashSet::from(["a".to_owned()]), now_ms);
+    let mut next = Transitions::resumed(Some(untold), now_ms);
+    assert_eq!(
+        told(&mut next, "input", SIGN_IN),
+        [SIGN_IN],
+        "its managers wait"
+    );
     let mut next = Transitions::resumed(
         Some(Kept {
             saved_ms: now_ms,

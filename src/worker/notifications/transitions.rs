@@ -40,7 +40,7 @@ pub(super) struct Kept {
     pub(super) untold: Vec<String>,
     /// Those running only for background work their ended turn left.
     pub(super) waiting: Vec<String>,
-    /// Those at their harness's sign-in or setup screen.
+    /// Those at their harness's sign-in or setup screen, told already.
     pub(super) setups: Vec<String>,
     /// The turn end each process last told of.
     pub(super) told: BTreeMap<String, End>,
@@ -391,6 +391,7 @@ impl Transitions {
             ..failure
         });
         let mut setups: Vec<String> = self.setups.iter().cloned().collect();
+        setups.retain(|process| untold.binary_search(process).is_err());
         setups.sort();
         setups.truncate(RUNNING_KEPT);
         Kept {
@@ -490,10 +491,13 @@ impl Transitions {
             }
             let question = agent["question_pending"].as_bool().unwrap_or(false);
             // Its harness's sign-in or setup came up, or made way for another
-            // question: news though it asked before.
+            // question: news though it asked before. An agent that never reported
+            // and shows nothing may only be unread yet, as after a restart, or be
+            // signing in: the screen coming back is the same one.
             let setup =
                 state == "input" && question && owner_only(agent["detail"].as_str().unwrap_or(""));
-            let turned = if state == "unknown" {
+            let undated = agent["updated_ms"].as_i64().unwrap_or(0) == 0;
+            let turned = if state == "unknown" || state == "idle" && undated {
                 false
             } else if setup {
                 self.setups.insert(process.to_owned())
@@ -596,7 +600,7 @@ impl Transitions {
                 let activity = match state.as_str() {
                     "approval" if was != "approval" || another => Some(Activity::Approval),
                     "limited" if was != "limited" => Some(Activity::Limited),
-                    "input" if question && (turned || !(was == "input" && *asked)) => {
+                    "input" if question && (turned || !setup && !(was == "input" && *asked)) => {
                         Some(Activity::Input)
                     }
                     BACKGROUND if was == "running" => Some(Activity::Completed),

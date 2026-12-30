@@ -239,13 +239,18 @@ impl<T: Send + 'static> Relay<T> {
 
     /// Whether the last worker told the owner of the approval `process` asked
     /// for at `at_ms`, its managers not yet. One that never reported dates
-    /// nothing (0): what it is owed for is what it still waits on.
+    /// nothing (0): what it is owed for is what it still waits on. Said once.
     pub fn owner_heard(&self, process: &str, at_ms: i64) -> bool {
-        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        open.left
-            .get(process)
-            .filter(|owed| owed.approval_ms > 0)
-            .is_some_and(|owed| at_ms == 0 || owed.approval_ms.abs_diff(at_ms) < SAME_EVENT_MS)
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(owed) = open.left.get_mut(process) else {
+            return false;
+        };
+        let heard = owed.approval_ms > 0
+            && (at_ms == 0 || owed.approval_ms.abs_diff(at_ms) < SAME_EVENT_MS);
+        if heard {
+            owed.approval_ms = 0;
+        }
+        heard
     }
 
     /// Says whether an alert of the owner's goes anywhere now. What a restart
