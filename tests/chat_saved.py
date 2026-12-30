@@ -251,7 +251,7 @@ def main():
                    **{f'CHAT_SAVED_{name}': token for name, token in TOKENS.items()},
                    VENDETTA_TEST_DIRS='inherit',
                    VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_OWED_AGAIN_MS='500',
-                   VENDETTA_TEST_ROUTER_REST_MS='500', VENDETTA_TEST_REPLY_HELD_MS='3000')
+                   VENDETTA_TEST_ROUTER_REST_MS='500')
         for variable, name in (('XDG_DATA_HOME', 'd'), ('XDG_CACHE_HOME', 'k')):
             (root / name).mkdir(mode=0o700)
             env[variable] = str(root / name)
@@ -356,18 +356,10 @@ def main():
             else:
                 raise AssertionError(f'{chat.name}: the worker saved every message before it was stopped')
 
-        def posted():
-            files = (state / 'vendetta/notifications').glob('messaging-*.json')
-            topics = [topic for file in files for topic in json.loads(file.read_text())['topics']]
-            return not any((topic['pending'] or {}).get('kind') == 'reply' for topic in topics)
-
         Slow.waits = 2
         for _ in range(LATER):
-            # A chat takes no message while a reply it was killed with is uncertain, and says so.
+            # A reply one was killed with holds nothing up: the next message goes at once.
             settle()
-            count = -1
-            while count != (count := sum(len(chat.said) for chat in chats)) or not posted():
-                time.sleep(1)  # sleep-ok: until no reply came for that long
             for chat in chats:
                 write(chat, chance.random() < .5)
             time.sleep(chance.choice((0, .05, .2, .6)))  # sleep-ok: a random moment to kill at

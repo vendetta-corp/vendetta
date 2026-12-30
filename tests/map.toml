@@ -1255,7 +1255,7 @@ note = "Real Claude Code and real OpenCode 2 on an owned worker with synthetic m
 [[test]]
 run = "python3 tests/chat_saved.py"
 tier = "nightly"
-paths = ["src/control/methods/conversation/inbox.rs", "crates/chat-router/src/album.rs", "crates/chat-router/src/owed.rs", "crates/chat-router/src/router/tick.rs", "crates/chat-router/src/input/sending.rs", "plugins/telegram/src/telegram.rs", "plugins/discord/src/discord/**", "tests/claude_saved.py", "tests/chat_saved.py"]
+paths = ["src/control/methods/conversation/inbox.rs", "crates/chat-router/src/album.rs", "crates/chat-router/src/delivery_timeout.rs", "crates/chat-router/src/owed.rs", "crates/chat-router/src/router/tick.rs", "crates/chat-router/src/input/sending.rs", "plugins/telegram/src/telegram.rs", "plugins/discord/src/discord/**", "tests/claude_saved.py", "tests/chat_saved.py"]
 before = ["itest", "test-binary"]
 needs = "claude"
 

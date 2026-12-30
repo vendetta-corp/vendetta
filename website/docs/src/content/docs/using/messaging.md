@@ -1,7 +1,7 @@
 ---
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-30
 lead: false
 ---
 
@@ -350,8 +350,9 @@ it**:
 - For anything else the affected conversation pauses. On Telegram and in the app,
   after 15 minutes the operation is retired with a notice asking you to check the
   agent terminal. An uncertain reply is dropped without one.
-  In the app, a reply cut off as the app plugin itself ended holds nothing: the chat's
-  history shows it once the plugin is back.
+  A reply cut off as the messaging plugin itself ended holds nothing: the chat takes
+  your messages once the plugin is back. What was not posted of it is not sent later; the
+  app's history has it whole.
 - An uncertain deletion counts as done.
 - An unconfirmed tool image is skipped at once, so the final answer still arrives.
 - A send the platform refuses is not uncertain: a rate-limited reply waits and is
