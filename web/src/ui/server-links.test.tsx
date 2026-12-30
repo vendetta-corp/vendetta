@@ -160,3 +160,27 @@ test("a link at the address the server says is its own opens here, a stranger's 
   expect(carried).toHaveBeenCalledOnce();
   window.removeEventListener("vendetta-open-page", carried);
 }, 60_000);
+
+test("a page link opens the page from the chat it is in, and one that chat has no page for as any other link", async () => {
+  const { user } = await open("#/topic/t4");
+  const web = (route: string) => `${location.origin}/#/at/${ONE}/${route}`;
+  const links = { Named: web(`view/${PAGE}/t1`), Mine: web("view/mine"), Other: web("view/mine/t1") };
+  await mock(`/say?topic=t4&text=${encodeURIComponent(Object.entries(links).map(([name, href]) => `[${name}](${href})`).join(" "))}`);
+  const tab = vi.spyOn(window, "open").mockReturnValue(null);
+  const opened = () => sentFrames(["page"]).filter((frame) => frame.action === "open");
+  // Whichever chat the link names, it opens from the one it is in.
+  await user.click(await screen.findByRole("link", { name: "Named" }));
+  await waitFor(() => expect(screen.getByRole("dialog", { name: "Training log" })).toBeInTheDocument());
+  expect(opened().map((frame) => frame.args)).toEqual([{ page: PAGE, topic: "t4" }]);
+  expect(location.hash).toBe("#/topic/t4");
+  const { store } = await import("../model/store");
+  act(() => store.closeLinkedPage());
+  for (const [at, name] of (["Mine", "Other"] as const).entries()) {
+    await user.click(await screen.findByRole("link", { name }));
+    await waitFor(() => expect(tab).toHaveBeenCalledTimes(at + 1));
+    expect(tab).toHaveBeenLastCalledWith(links[name], "_blank", "noopener,noreferrer");
+  }
+  expect(opened().slice(1).map((frame) => frame.args)).toEqual([{ page: "mine", topic: "t4" }, { page: "mine", topic: "t4" }]);
+  expect(all(".toast--error")).toHaveLength(0);
+  tab.mockRestore();
+}, 60_000);

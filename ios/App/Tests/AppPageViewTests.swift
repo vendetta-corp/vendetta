@@ -32,11 +32,39 @@ extension AppModelTests {
         let on = try XCTUnwrap(UiOn(row["on"]))
         XCTAssertTrue(model.follow(on, plugin: "apps"))
         XCTAssertEqual(model.pageViewAsk, PageView(page: MockApps.instance, topic: MockApps.instanceChat))
-        // Never sent in its chat, the page opens with no chat of its own: the route's is used.
-        let opened = try await model.openPage(named: MockApps.instance).get()
+        // Never sent in its chat, the page has no chat of its own: opened from the route's, it is that one's.
+        let opened = try await model.openPage(named: MockApps.instance, from: MockApps.instanceChat).get()
         XCTAssertEqual(opened.blob, MockApps.pages[MockApps.instance]?.blob)
-        XCTAssertNil(opened.topic)
+        XCTAssertEqual(opened.topic, MockApps.instanceChat)
+        let alone = try await model.openPage(named: MockApps.instance).get()
+        XCTAssertNil(alone.topic)
         guard case .failure = await model.openPage(named: "no-such-page") else { return XCTFail("a missing page opened") }
+    }
+
+    func testAPageItsChatHasNotLeavesTheViewerAndOpensAsAnyOtherLink() async throws {
+        let model = await appsModel()
+        MockApps.notShown = ["t-coach": [MockApps.instance]]
+        defer { MockApps.notShown = [:] }
+        let link = try XCTUnwrap(URL(string: "https://mock.invalid/?page=\(MockApps.instance)"))
+        var left: [URL] = []
+        XCTAssertTrue(model.openOwnPage(link, from: "t-coach"))
+        let asked = await wait { model.pageViewAsk != nil }
+        XCTAssertTrue(asked)
+        let view = try XCTUnwrap(model.pageViewAsk)
+        let refused = await model.openViewed(view) { left.append($0) }
+        XCTAssertNil(refused)
+        XCTAssertNil(model.pageViewAsk)
+        XCTAssertEqual(left, [link])
+        XCTAssertTrue(model.refusals.isEmpty)
+        // With no link to leave to the system, the viewer says why.
+        guard case .failure(let failure)? = await model.openViewed(PageView(page: MockApps.instance, topic: "t-coach")) else {
+            return XCTFail("the page opened")
+        }
+        XCTAssertTrue(failure.notShown)
+        // From a chat that has it, it opens there.
+        let opened = await model.openViewed(PageView(page: MockApps.instance, topic: "t-running", link: link)) { left.append($0) }
+        XCTAssertEqual(try opened?.get().topic, "t-running")
+        XCTAssertEqual(left.count, 1)
     }
 
     func testAShownPageHearsTheAgentsRewriteAndStopsWhenItGoes() async throws {

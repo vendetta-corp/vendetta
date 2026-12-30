@@ -252,10 +252,12 @@ vendetta agent move KEY                # how it stands
 
 An idle agent is ended by its worker and goes on at the other computer in one step. One in a
 turn, asking a question, waiting on an approval, or running background work takes the move and
-waits until that ends (`--now` stops it first). It goes on from the coordinator's copy, so a
-computer whose agent ended may be off; what the copy lacks is said first. There it runs in the
-folder it had before, else its project's checkout, cloned if there is none, else a new folder in
-Chats. The agent starts and is told where it is.
+waits until that ends (`--now` stops it first). It goes on from the coordinator's copy, so the
+computer it leaves may be off if its agent ended; what the copy lacks is said first. The other
+computer must be on: it is asked whether it can take the conversation before anything is stopped,
+and if it can't, the agent runs on where it is. A move that gets stuck later sends you an alert.
+There it runs in the folder it had before, else its project's checkout, cloned if there is none,
+else a new folder in Chats. The agent starts and is told where it is.
 
 - Its name, team, mute, pin, schedules, model and effort go along. Other launch options stay,
   and its agent is told so.
@@ -268,8 +270,7 @@ Chats. The agent starts and is told where it is.
   running as if nothing had been.
 - Deleting it deletes what is left of it at the other computers too, once they are on.
 
-An Antigravity chat needs an `agy` there that is no older than the one it is from, and that computer on:
-both are checked before anything is stopped. Its copy is a minute behind a running agent.
+An Antigravity chat needs an `agy` there that is no older than the one it is from. Its copy is a minute behind a running agent.
 
 An agent may move only members of its own team, and none you keep. The Master, and an agent a
 `vendetta.toml` declares, stay where they are.

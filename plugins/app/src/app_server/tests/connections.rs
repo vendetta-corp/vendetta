@@ -473,6 +473,76 @@ fn a_sandboxes_page_opens_as_it_now_is_and_an_own_one_asks_nobody() {
     );
 }
 
+/// `open` from a chat answers for the pages its agent may show, asking nobody for any other.
+#[test]
+fn a_page_opens_from_a_chat_whose_agent_may_show_it() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let worker = Worker::serve(path.clone(), move |method, args| match method {
+        "read_page" => Reply::Ok(json!({"page": args["page"],
+            "data": STANDARD.encode("<title>Now</title>")})),
+        _ => Reply::Ok(json!({})),
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    std::fs::write(directory.path().join("plan.html"), "<title>Mine</title>").unwrap();
+    let own = vendetta_protocol::conversation_key("", "claude", 0, "", "session");
+    let sandbox = |name: &str| {
+        Some(wire::AgentSandbox {
+            name: name.into(),
+            state: wire::SandboxState::Running,
+        })
+    };
+    {
+        let mut state = fixture.hub.lock();
+        state.pages = directory.path().to_owned();
+        let chat = |topic: &str, key: String, sandbox| crate::app::BoundChat {
+            topic: topic.into(),
+            conversation_key: key,
+            local: true,
+            sandbox,
+            ..Default::default()
+        };
+        let inside = |name| vendetta_protocol::sandbox_key(name, &own).unwrap();
+        state.set_chats(vec![
+            chat("t1", inside("groceries"), sandbox("groceries")),
+            chat("t2", inside("garden"), sandbox("garden")),
+            chat("t3", own.clone(), None),
+        ]);
+    }
+    let (mut socket, _, _) = pair(&fixture);
+    for (topic, page, title) in [
+        ("t1", "groceries--plan", Some("Now")),
+        ("t1", "garden--plan", None),
+        ("t1", "plan", None),
+        ("t2", "groceries--plan", None),
+        ("t3", "plan", Some("Mine")),
+        ("t3", "groceries--plan", Some("Now")),
+        ("unknown", "plan", None),
+    ] {
+        let args = json!({"page": page, "topic": topic});
+        write(
+            &mut socket,
+            json!({"type": "page", "action": "open", "request": "o", "args": args}),
+        );
+        let answer = next_of(&mut socket, "page_result");
+        assert_eq!(answer["ok"], title.is_some(), "{topic} {page} {answer}");
+        match title {
+            Some(title) => {
+                assert_eq!(answer["data"]["title"], title, "{answer}");
+                assert_eq!(answer["data"]["topic"], topic, "{answer}");
+            }
+            None if topic == "unknown" => assert_eq!(answer.get("reason"), None, "{answer}"),
+            None => assert_eq!(
+                answer["reason"], "page_not_shown",
+                "{topic} {page} {answer}"
+            ),
+        }
+    }
+    let asked = json!({"page": "groceries--plan"});
+    assert_eq!(worker.called("read_page"), [asked.clone(), asked]);
+}
+
 /// The chats it may show changed: a connected device takes them all anew.
 #[test]
 fn a_connected_device_takes_the_chats_anew_when_their_epoch_changes() {

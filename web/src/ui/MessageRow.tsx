@@ -13,7 +13,7 @@ import { questionCard, showsButtons } from "../kit/question";
 import { serverLink } from "../kit/serverLink";
 import { outOfReach } from "../kit/rowLook";
 import { formatTime } from "../kit/time";
-import { REQUESTS, UNCONFIRMED, store, useApp } from "../model/store";
+import { REQUESTS, UNCONFIRMED, parseRoute, store, useApp } from "../model/store";
 import * as chat from "../kit/chatState";
 import type { MessageLook } from "../kit/chatState";
 import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu } from "./common";
@@ -765,7 +765,10 @@ export const MessageRow = memo(function MessageRow({
     // link the page it names. Other local paths go nowhere, and other servers' links are not ours.
     const target = pageLinkTarget(href);
     if (!target) {
-      if (route) location.hash = route;
+      // A page's route opens it from this chat, whichever one it names.
+      const view = route ? parseRoute(route) : undefined;
+      if (view?.kind === "page_view") void store.openPageLink(view.page, { topic: message.topic, href, preview: view.preview });
+      else if (route) location.hash = route;
       return !!route || href.startsWith("file:");
     }
     if (target.web && !(at ? route : target.origin && store.isOwnOrigin(target.origin))) return false;
@@ -775,7 +778,7 @@ export const MessageRow = memo(function MessageRow({
       return true;
     }
     if (target.web) {
-      void store.openPageLink(target.name);
+      void store.openPageLink(target.name, { topic: message.topic, href });
       return true;
     }
     return true;

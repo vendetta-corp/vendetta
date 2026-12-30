@@ -1745,7 +1745,7 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
 - A node's `on` may be `{copy: TEXT}` (the clipboard), and a `navigate` may carry a
   `draft` for the composer (`new_agent`, `forward`): the app follows them itself, with no
   `ui_action`. `{navigate: {page_view: {page, preview?, topic?}}}` opens a pages-folder page by
-  name, through `page` `open`, with the chat it answers beside it, else `topic`'s: messaging
+  name, through `page` `open` with that `topic`, and the chat it answers beside it: messaging
   sets `topic` on a node naming its chat (`chat_key`) and drops it from any other; `preview` opens it
   with sending and saving refused on the device and no chat.
 - A `page_preview {page, aspect?}` node draws a pages-folder page small and inert, opened
@@ -2313,7 +2313,8 @@ worker, written as a Markdown link or bare, attaches its page as a `file://` lin
 does, with the same limits. Clients open such a link to a page the message does
 not carry with `open`, which reads a page of another worker or of a sandbox
 there each time. While that one is out of reach or does not answer, it opens the
-copy kept here, and says that it is one. A link is to the server when it names the
+copy kept here, and says that it is one. `open` names the chat the link is in; refused
+with `page_not_shown`, the link opens as an ordinary web link. A link is to the server when it names the
 address the client is paired at or `web_base`; one to any other server opens as an
 ordinary web link.
 
@@ -2366,9 +2367,12 @@ each page this script API:
   page of another worker or a sandbox is asked for there every 3 s instead, and
   every 10 s while it is out of reach. A server
   without it answers `watch` with `ok: false`; clients then go without changes.
-- `open {page}` takes a page by its name and answers with `data` `{blob, title,
-  topic, copy?}`: its current content's blob ID, its title, and the chat it was last
-  delivered or pinned in, or `null` for the root chat or none. The server
+- `open {page, topic?}` takes a page by its name, `topic` the chat it is opened from,
+  and answers with `data` `{blob, title, topic, copy?}`: its current content's blob ID,
+  its title, and the chat it was last delivered or pinned in, else the one asked, or
+  `null` for the root chat or none. A chat opens the pages its agent may show: any
+  other is refused with `reason` `page_not_shown`, as are `pin` and a `send` with such a
+  `page`. The server
   remembers that chat for the newest 500 pages, across restarts. `copy` true says
   that the content may be old, for clients to show: the page is another worker's
   or a sandbox's, which could not be asked. One it says is gone is refused.

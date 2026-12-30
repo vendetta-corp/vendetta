@@ -4,7 +4,7 @@
 It speaks the lines agy 1.6.3 was recorded with, the words replaced, runs the hooks installed in its
 folder, and writes the transcript, the database, the index and the presence lock agy does, under
 `VENDETTA_TEST_AGY_HOME`, never in the owner's folder. `lay_out` puts one there. Any other start
-shows a conversation in a terminal and does nothing.
+is a conversation in a terminal, which answers what is typed to it (`Terminal`).
 
 It resumes from the database alone, which keeps what is new in its log until it ends, as agy's does.
 The file `version` makes it another agy.
@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+import tty
 import uuid
 
 VERSION = '1.6.3'
@@ -497,6 +498,59 @@ def leaves_work(home, talk):
     talk.hook('Stop', terminationReason='NO_TOOL_CALL', fullyIdle=True, executionNum=0)
 
 
+class Terminal:
+    """agy at its prompt in a terminal, drawn as its screen draws it: it answers each prompt typed into its
+    box at once, and starts its session only with the first."""
+
+    def __init__(self, home, talk):
+        self.home, self.talk, self.above, self.began = home, talk, ['An owned conversation in a terminal'], False
+        tty.setraw(0)
+        # As agy does, it asks for a paste in brackets.
+        self.typed, self.start = '', '\x1b[?2004h'
+        self.draw()
+
+    def draw(self):
+        rule = '\u2500' * os.get_terminal_size(1).columns
+        box = ('> ' + self.typed.replace('\n', '\n  ')).split('\n')
+        shown = [*self.above[-20:], rule, *box, rule, '? for shortcuts      auto \u00b7 Gemini 4 Neon \u00b7 medium']
+        sys.stdout.write(self.start + '\x1b[2J\x1b[H' + '\r\n'.join(shown))
+        sys.stdout.flush()
+
+    def answers(self, text):
+        if not self.began:
+            self.talk.hook('SessionStart')
+        self.began = True
+        self.talk.prompted(text)
+        self.talk.hook('PreInvocation', invocationNum=0)
+        words = re.findall(r'WORD ([A-Z]+)', text)
+        word = words[-1] if words else 'NONE'
+        reply = f'SYNTHETIC REPLY {self.talk.known() if word == "KNOWN" else word}'
+        self.talk.row('PLANNER_RESPONSE', 'MODEL', reply, model='gemini-4-neon-medium')
+        self.talk.titled('Owned title')
+        self.talk.hook('Stop', terminationReason='NO_TOOL_CALL', fullyIdle=True, executionNum=0)
+        self.above += [*('> ' + text.replace('\n', '\n  ')).split('\n'), reply]
+
+    def run(self):
+        """Takes keys: a paste in its brackets, Enter, and what is typed."""
+        came = b''
+        while more := os.read(0, 65536):
+            came += more
+            while came:
+                if came.startswith(b'\x1b[200~'):
+                    pasted, ended, rest = came[6:].partition(b'\x1b[201~')
+                    if not ended:
+                        break
+                    self.typed, came = self.typed + pasted.decode(), rest
+                elif came.startswith(b'\r'):
+                    text, self.typed, came = self.typed.strip(), '', came[1:]
+                    if text:
+                        self.answers(text)
+                else:
+                    key, came = came[:1], came[1:]
+                    self.typed += key.decode('ascii', 'ignore') if key >= b' ' else ''
+            self.draw()
+
+
 def main():
     arguments = sys.argv[1:]
     home = Path(os.environ['VENDETTA_TEST_AGY_HOME'])
@@ -520,9 +574,10 @@ def main():
         talk = Conversation(home, named[0] if named else str(uuid.uuid4()))
         if (home / 'go/TERMINAL').exists():
             threading.Thread(target=leaves_work, args=(home, talk), daemon=True).start()
-        print('An owned conversation in a terminal', flush=True)
-        while True:
-            signal.pause()
+            print('An owned conversation in a terminal', flush=True)
+            while True:
+                signal.pause()
+        Terminal(home, talk).run()
     else:
         sys.exit(1)
 

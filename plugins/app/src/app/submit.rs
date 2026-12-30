@@ -475,6 +475,7 @@ impl Hub {
                 let info = state
                     .page_info(page)
                     .context("That page is no longer in the pages folder")?;
+                state.check_shown(input.topic.as_deref(), page)?;
                 let place = state.page_place(input.topic.as_deref(), page, &path);
                 Some((info.title, place))
             }

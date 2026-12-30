@@ -317,15 +317,17 @@ pub struct ChatState {
     pub too_large: bool,
 }
 
-/// Whether the asked worker's harness can go on from a chat's files, asked before its agent is
-/// stopped where it is. A refusal says what is to be done first.
+/// Whether the asked worker can go on with a chat, asked before its agent is stopped where it is. A
+/// refusal says what is to be done first.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChatTakes {
     /// The chat's conversation_key.
     pub agent: String,
-    /// As its computer has it, or its copy.
-    pub state: ChatState,
+    /// What it goes on from, as its computer has it, or its copy; none of a harness that goes on
+    /// from the transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<ChatState>,
 }
 
 request!(ChatTakes = "chat_takes" => ChatTaken);

@@ -12,8 +12,8 @@ public enum PageAction: Equatable, Sendable {
     case load(blob: String)
     /// Replaces the page's saved value.
     case save(blob: String, data: JSON)
-    /// A page by its name: its current blob, title, and the chat it was last sent or pinned in.
-    case open(page: String)
+    /// A page by its name, from the chat `topic`: its current blob, title, and the chat it was last sent or pinned in.
+    case open(page: String, topic: String? = nil)
     /// Follows the page's saved value on this connection; `page_state` frames bring each change.
     case watch(blob: String)
     /// Stops following it.
@@ -40,7 +40,8 @@ public enum PageAction: Equatable, Sendable {
         case .unpin(let topic, let page): ["topic": .string(topic), "page": .string(page)]
         case .load(let blob): ["blob": .string(blob)]
         case .save(let blob, let data): ["blob": .string(blob), "data": data]
-        case .open(let page), .unwatch(let page): ["page": .string(page)]
+        case .open(let page, let topic?): ["page": .string(page), "topic": .string(topic)]
+        case .open(let page, nil), .unwatch(let page): ["page": .string(page)]
         case .watch(let blob): ["blob": .string(blob)]
         }
     }
@@ -139,18 +140,21 @@ public enum TimerAction: Equatable, Sendable {
 
 /// A pages-folder page a `page_view` route opens in the viewer (docs/dev/plugin-ui-on.md):
 /// its name, whether it runs as a preview (sending and saving off, no chat), and the
-/// chat messaging named for it, used when `open` names none.
+/// chat it opens from: the one messaging named for it, or the one its `link` is in.
 public struct PageView: Equatable, Hashable, Sendable, Identifiable {
     public var page: String
     public var preview: Bool
     public var topic: String?
+    /// The web link tapped for it, which opens as any other when that chat has no such page.
+    public var link: URL?
 
     public var id: String { (preview ? "preview/" : "view/") + page }
 
-    public init(page: String, preview: Bool = false, topic: String? = nil) {
+    public init(page: String, preview: Bool = false, topic: String? = nil, link: URL? = nil) {
         self.page = page
         self.preview = preview
         self.topic = topic
+        self.link = link
     }
 
     /// The page a `navigate` route names, read by the shared kit; nil for any other route.

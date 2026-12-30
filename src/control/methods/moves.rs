@@ -111,8 +111,8 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
     )?)?)
 }
 
-/// Whether the harness here can go on with a chat of another computer's, asked by the coordinator
-/// alone before anything is stopped there.
+/// Whether a chat of another computer's can go on here, asked by the coordinator alone before
+/// anything is stopped there: whatever is known ahead is refused now.
 pub(super) fn chat_takes(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     ensure!(
         control.is_coordinator_link() && control.is_linked_owner(),
@@ -125,9 +125,16 @@ pub(super) fn chat_takes(control: &mut Control, _name: &str, arguments: Value) -
         "unsupported: a {provider} chat can't go on on another computer yet"
     );
     vendetta_agents::agents::harnesses::launchable(Some(provider))?;
+    if let Some(program) = vendetta_agents::agents::harnesses::unfound(provider) {
+        bail!(
+            "unsupported: {}",
+            vendetta_agents::agents::harnesses::lacks(provider, &program)
+        );
+    }
+    conversation::inbox::ensure_can_be_told(provider, session)?;
     end_outdated(control, &agent)?;
     (vendetta_agents::agents::harness_link::held(provider)?.get())
-        .takes_session(session, Some(&state))?;
+        .takes_session(session, state.as_ref())?;
     Ok(serde_json::to_value(ChatTaken { takes: true })?)
 }
 

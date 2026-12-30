@@ -15,6 +15,12 @@ fn rewritten<T>(path: &Path, write: impl FnOnce() -> T) -> T {
     written
 }
 
+/// The chat's agent is known: one outside a sandbox.
+fn known(hub: &Hub, chat: &str) {
+    let key = vendetta_protocol::conversation_key("", "claude", 0, "", "session");
+    hub.lock().conversation_keys.insert(chat.into(), key);
+}
+
 #[test]
 fn replies_carry_linked_pages_from_the_pages_folder_only() {
     let (directory, hub, app) = hub();
@@ -137,6 +143,7 @@ fn pinned_pages_persist_follow_their_files_and_stop_at_ten() {
     let pages = directory.path().join("pages");
     let mut app = app.with_pages(pages.clone());
     let chat = topic(&mut app).thread.unwrap();
+    known(&hub, &chat);
     let first = write_page(
         &pages,
         "2026-10-29-arms",
@@ -255,6 +262,7 @@ fn pages_send_text_with_their_title_and_file() {
     let pages = directory.path().join("pages");
     let mut app = app.with_pages(pages.clone());
     let chat = topic(&mut app).thread.unwrap();
+    known(&hub, &chat);
     let blob = write_page(&pages, "2026-10-29-arms", "<title>Arms + Core</title>");
     let input = |text: Option<&str>, page: &str| OwnerInput {
         page_marks: None,
@@ -391,6 +399,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
     let mut app = app.with_pages(pages.clone());
     let destination = topic(&mut app);
     let chat = destination.thread.clone().unwrap();
+    known(&hub, &chat);
     let blob = write_page(&pages, "tracker", "<title>Tracker</title>");
     hub.submit(OwnerInput {
         page_marks: None,
@@ -570,7 +579,7 @@ fn a_link_to_a_page_kept_elsewhere_attaches_no_copy_and_opens_in_its_chat() {
             app.send(&destination, &rendered[0]).unwrap();
         }
         assert_eq!(
-            hub.lock().open_page(page, false).unwrap()["topic"],
+            hub.lock().open_page(None, page, false).unwrap()["topic"],
             json!(destination.thread),
             "{page}"
         );
@@ -584,8 +593,11 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     let mut app = app.with_pages(pages.clone());
     let first = topic(&mut app);
     let second = app.create("✓ Master", None).unwrap();
+    for chat in [&first, &second] {
+        known(&hub, chat.thread.as_ref().unwrap());
+    }
     let blob = write_page(&pages, "tracker", "<title>Tracker</title>");
-    let open = |hub: &Hub| hub.lock().open_page("tracker", false).unwrap();
+    let open = |hub: &Hub| hub.lock().open_page(None, "tracker", false).unwrap();
     assert_eq!(
         open(&hub),
         json!({"blob": blob, "title": "Tracker", "topic": null}),
@@ -603,7 +615,7 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
     reopened.lock().pages = pages.clone();
     assert_eq!(
-        reopened.lock().open_page("tracker", false).unwrap()["topic"],
+        reopened.lock().open_page(None, "tracker", false).unwrap()["topic"],
         json!(second.thread)
     );
     // A reply in the root chat, and a deleted chat, leave no chat.
@@ -620,7 +632,10 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     assert_eq!(open(&hub)["blob"], rewritten);
     assert_eq!(open(&hub)["title"], "Tracker v2");
     for refused in ["missing", "../tracker", ".hidden", ""] {
-        assert!(hub.lock().open_page(refused, false).is_err(), "{refused}");
+        assert!(
+            hub.lock().open_page(None, refused, false).is_err(),
+            "{refused}"
+        );
     }
     // Only the newest pages are remembered.
     {

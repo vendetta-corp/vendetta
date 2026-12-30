@@ -113,6 +113,9 @@ enum MockApps {
         return ["type": "blob", "blob": .string(blob), "mime": "text/html", "data": .string(Data(html.utf8).base64EncodedString())]
     }
 
+    /// The pages a chat's agent may not show, by the chat.
+    static var notShown: [String: Set<String>] = [:]
+
     /// `page` `open`, `watch`, and `unwatch` as messaging answers them; nil for the other actions.
     static func page(_ frame: JSON) -> JSON? {
         let args = frame["args"]
@@ -121,9 +124,13 @@ enum MockApps {
         case "open":
             let name = args["page"].string ?? ""
             seed()
-            if let found = pages[name] ?? chatPage(name) {
-                // As messaging: the chat a page was last sent or pinned in; an app in use has none.
-                reply["data"] = ["blob": .string(found.blob), "title": .string(found.title), "topic": pinnedIn(name).map(JSON.string) ?? .null]
+            let from = args["topic"].string
+            if let from, notShown[from]?.contains(name) == true {
+                reply = ["type": "page_result", "request": frame["request"], "ok": false, "reason": "page_not_shown",
+                         "message": "This chat's agent has no page of that name."]
+            } else if let found = pages[name] ?? chatPage(name) {
+                // As messaging: the chat a page was last sent or pinned in, else the one it opens from.
+                reply["data"] = ["blob": .string(found.blob), "title": .string(found.title), "topic": (pinnedIn(name) ?? from).map(JSON.string) ?? .null]
             } else {
                 reply = ["type": "page_result", "request": frame["request"], "ok": false, "message": "That page is no longer in the pages folder"]
             }

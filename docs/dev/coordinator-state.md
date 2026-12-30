@@ -24,10 +24,12 @@ Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agen
   each step (`reached`), and a new step gets a name there. Anything that keeps agents by key follows the record: on the coordinator by
   `homes::follow`, in a call by `homes::redirect`, in a list by `arrange`. The right to move is asked in `control/methods/moves.rs`, never later.
 - A harness that goes on from another file than the transcript says so with each look (`Plugin::session_state`): a copy without
-  that file can't be gone on from, whatever the owner knows, and the harness of the other worker is asked before anything stops (`chat_takes`).
+  that file can't be gone on from, whatever the owner knows.
+- The other worker is asked before anything stops (`chat_takes`), for every harness: whatever makes a move fail for good and can be known
+  ahead is refused there, since a chat that left and can't go on runs nowhere. What fails later is told to the owner once
+  (`Troubles` in `worker/moves.rs`).
 - An agent that stayed where its chat comes back to would write on in what is replaced: `end_outdated` (`control/methods/moves.rs`)
-  asks in `chat_takes` and right before placing, and never ends one at work or opened by hand. Only a chat with such a file has
-  `chat_takes` asked; any other's move waits at the placing and says why.
+  asks in `chat_takes` and right before placing, and never ends one at work or opened by hand.
 - A joined worker's team and mute changes are made on the copy last heard, held in memory with its
   version (never the file, which a failed write leaves behind).
 - Places: `projects::places` is the one reading of a place across workers (`WORKER[/SANDBOX]`;

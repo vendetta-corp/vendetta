@@ -255,6 +255,35 @@ fn a_lost_message_this_device_does_not_keep_shows_as_not_sent() {
     assert!(!message.may_run_twice() && message.offers_send_again());
 }
 
+/// A page's send is kept once written; before that, only the page can send it again.
+#[test]
+fn a_pages_send_goes_again_with_its_page_or_not_at_all() {
+    let mut chat = online();
+    chat.add_outgoing(
+        "a",
+        &json!({"topic": "t1", "ts": 1, "text": "done", "page": "Plan"}),
+    );
+    assert_eq!(of(&chat, "a").page.as_deref(), Some("Plan"));
+    chat.fail_local("a", "Offline. Not sent.");
+    assert!(!of(&chat, "a").offers_send_again());
+    assert!(!chat.again("a", "a", NOW) && held(&chat).is_empty());
+
+    chat.add_outgoing(
+        "b",
+        &json!({"topic": "t1", "ts": 2, "text": "done", "page": "Plan"}),
+    );
+    chat.keep_send(
+        "b",
+        &json!({"type": "send", "client_id": "b", "topic": "t1", "text": "done", "page": "p1"}),
+    );
+    chat.went_to("b", NOW);
+    chat.fail_local("b", "Not confirmed");
+    assert!(of(&chat, "b").offers_send_again());
+    assert!(chat.again("b", "b", NOW));
+    let kept: Value = serde_json::from_str(of(&chat, "b").unsent.as_deref().unwrap()).unwrap();
+    assert_eq!(kept["page"], "p1");
+}
+
 #[test]
 fn one_that_may_have_arrived_waits_for_the_owner_and_then_goes_as_new() {
     let mut chat = at(true);

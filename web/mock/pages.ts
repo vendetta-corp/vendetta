@@ -4,6 +4,9 @@ import { type J, sockets } from "./base";
 import { emit, later, out } from "./engine";
 import { messages, pageBlobId, pageNameOf, pageStates, pageTitleOf, topics } from "./world";
 
+/** Pages here that no chat's agent may show. */
+const NOT_SHOWN = new Set(["mine"]);
+
 export function handlePage(ws: any, frame: J) {
   const args = frame.args ?? {};
   const result = (fields: J) => later(() => out(ws, JSON.stringify({ type: "page_result", request: frame.request, ...fields })), 150);
@@ -33,10 +36,11 @@ export function handlePage(ws: any, frame: J) {
       // A page by name, as `?page=` links name it: its current blob, title, and the chat it was sent in.
       // `away~NAME`: page NAME of a worker out of reach, opened from a copy.
       const [name, copy] = typeof args.page === "string" && args.page.startsWith("away~") ? [args.page.slice(5), true] : [args.page, undefined];
+      if (args.topic && NOT_SHOWN.has(name)) return result({ ok: false, reason: "page_not_shown", message: "This chat's agent has no page of that name." });
       const blobId = typeof name === "string" ? pageBlobId(name) : undefined;
       if (!blobId) return result({ ok: false, message: "No page has that name" });
       const carrier = messages.findLast((m) => m.topic && topics[m.topic] && m.blobs?.some((b: J) => pageNameOf(b.id) === name));
-      return result({ ok: true, data: { blob: blobId, title: pageTitleOf(blobId), topic: carrier?.topic ?? null, copy } });
+      return result({ ok: true, data: { blob: blobId, title: pageTitleOf(blobId), topic: carrier?.topic ?? args.topic ?? null, copy } });
     }
     case "load": {
       const name = pageNameOf(args.blob);

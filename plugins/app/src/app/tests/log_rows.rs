@@ -489,3 +489,170 @@ fn a_sandboxes_reply_shows_its_own_page_and_none_of_its_computers() {
     let own = format!("[plan]({})", chat.file("mac~lab--plan"));
     assert_eq!(chat.deliver(&own, &home), ["mac~lab--plan"]);
 }
+
+impl Linking {
+    /// Opens `page` from the chat, sends what it says there, and pins it: each
+    /// succeeded, or why not.
+    fn uses(&self, page: &str) -> [Result<(), String>; 3] {
+        let chat = self.topic.as_deref();
+        let said = |done: anyhow::Result<()>| done.map_err(|error| error.to_string());
+        let opened = self.hub.lock().open_page(chat, page, false).map(|opened| {
+            assert_eq!(opened["topic"], json!(chat), "{page}");
+        });
+        // A device has the page's blob from another chat, or the root one.
+        let blob = crate::app::current_page_blob(&self.pages, page)
+            .or_else(|| crate::app::current_page_blob(&self.pages, &page["desk~".len()..]))
+            .unwrap();
+        let input = OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: format!("from-{page}"),
+            device: None,
+            topic: self.topic.clone(),
+            text: Some("Done".into()),
+            reply_to: None,
+            progress_item: None,
+            attachments: Vec::new(),
+            page: Some(blob.clone()),
+            marks: Vec::new(),
+        };
+        let waiting = self.hub.lock().incoming.len();
+        let sent = self.hub.submit(input).map(|_| ());
+        let took = self.hub.lock().incoming.len() - waiting;
+        assert_eq!(took, usize::from(sent.is_ok()), "{page}");
+        let pinned = self.hub.lock().pin_page(chat.unwrap(), &blob).map(|_| ());
+        [said(opened), said(sent), said(pinned)]
+    }
+}
+
+const NOT_SHOWN: &str = "page_not_shown: This chat's agent has no page of that name.";
+
+/// The page an app the chat `key` uses has: named for the chat, as its worker does.
+fn app_page_of(key: &str) -> String {
+    use sha2::Digest;
+    let chat = sha2::Sha256::digest(vendetta_protocol::on_its_worker(key).as_bytes());
+    let chat: String = chat[..6].iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("gym-{chat}")
+}
+
+#[test]
+fn a_chat_uses_the_pages_its_agent_may_show_and_no_other() {
+    let own = vendetta_protocol::conversation_key("", "claude", 0, "", "here");
+    let lab = vendetta_protocol::sandbox_key("lab", &own).unwrap();
+    let ana = vendetta_protocol::peer_key("ana", &lab).unwrap();
+    let (there, here) = (on_the_mac(Some("lab")), lab.as_str());
+    let app_there = format!("mac~{}", app_page_of(&there));
+    let app_here = app_page_of(here);
+    let every = [
+        "plan",
+        "mac~plan",
+        "lab--plan",
+        "mac~lab--plan",
+        "mac~other--plan",
+        "ana--lab--plan",
+        "ana--other--plan",
+        &app_there,
+        &app_here,
+    ];
+    let cases: [(&str, bool, &[&str]); 6] = [
+        // Outside a sandbox: any.
+        (&own, true, &every),
+        (&own, false, &every),
+        (&on_the_mac(None), true, &every),
+        // In one: its own, and its chat's apps.
+        (&there, true, &["mac~lab--plan", &app_there]),
+        (here, false, &["lab--plan", &app_here]),
+        // Another person's: theirs alone.
+        (&ana, true, &["ana--lab--plan"]),
+    ];
+    for (key, relayed, shown) in cases {
+        for page in every {
+            let chat = Linking::new(key, relayed, &every);
+            let want = match shown.contains(&page) {
+                true => Ok(()),
+                false => Err(NOT_SHOWN.to_owned()),
+            };
+            let used = chat.uses(page);
+            assert!(
+                used.iter().all(|used| *used == want),
+                "{key} {page} {used:?}"
+            );
+        }
+    }
+}
+
+/// A pin of a page its agent may not show is left out, and takes no room.
+#[test]
+fn a_chat_shows_the_pins_its_agent_may_show() {
+    let own = vendetta_protocol::conversation_key("", "claude", 0, "", "here");
+    let lab = vendetta_protocol::sandbox_key("lab", &own).unwrap();
+    let mut pages: Vec<String> = (0..9).map(|n| format!("plan-{n}")).collect();
+    pages.extend(["lab--plan".into(), "lab--log".into()]);
+    let every: Vec<&str> = pages.iter().map(String::as_str).collect();
+    let chat = Linking::new(&lab, false, &every);
+    let topic = chat.topic.clone().unwrap();
+    let mut state = chat.hub.lock();
+    state.set_pins(&topic, pages[..10].to_vec()).unwrap();
+    let pins = |state: &crate::app::State| -> Vec<String> {
+        let shown = state.pins(state.topic(&topic).unwrap());
+        shown.into_iter().map(|pin| pin.page).collect()
+    };
+    assert_eq!(pins(&state), ["lab--plan"]);
+    let log = crate::app::current_page_blob(&chat.pages, "lab--log").unwrap();
+    state.pin_page(&topic, &log).unwrap();
+    assert_eq!(pins(&state), ["lab--plan", "lab--log"]);
+}
+
+/// A worker's own pages by either name: its app's one file, the coordinator's app's two copies.
+#[test]
+fn a_chat_uses_its_workers_page_by_either_name() {
+    let own = vendetta_protocol::conversation_key("", "claude", 0, "", "session");
+    let lab = vendetta_protocol::sandbox_key("lab", &own).unwrap();
+    let app = app_page_of(&lab);
+    let plain = ["lab--plan", &app, "plan"];
+    let fleet = plain.map(|page| format!("desk~{page}"));
+    for relayed in [true, false] {
+        let mut kept = plain.to_vec();
+        if relayed {
+            kept.extend(fleet.iter().map(String::as_str));
+        }
+        let chat = Linking::new(&lab, relayed, &kept);
+        for page in plain.into_iter().chain(fleet.iter().map(String::as_str)) {
+            let want = match page.trim_start_matches("desk~") {
+                "plan" => Err(NOT_SHOWN.to_owned()),
+                _ => Ok(()),
+            };
+            let used = chat.uses(page);
+            assert!(
+                used.iter().all(|used| *used == want),
+                "{relayed} {page} {used:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_chat_uses_no_page_before_its_agent_is_known() {
+    let chat = Linking::new(&on_the_mac(Some("lab")), true, &["mac~lab--plan"]);
+    chat.hub.lock().conversation_keys.clear();
+    for used in chat.uses("mac~lab--plan") {
+        assert!(used.unwrap_err().contains("not known yet"));
+    }
+}
+
+/// What a page says goes to the chat it opens with, so never one whose agent may not show it.
+#[test]
+fn a_page_opens_without_the_remembered_chat_of_an_agent_that_may_not_show_it() {
+    let chat = Linking::new(
+        &on_the_mac(Some("lab")),
+        true,
+        &["mac~plan", "mac~lab--plan"],
+    );
+    let mut state = chat.hub.lock();
+    for (page, topic) in [("mac~plan", None), ("mac~lab--plan", chat.topic.as_deref())] {
+        state.page_seen(page, chat.topic.as_deref());
+        let opened = state.open_page(None, page, false).unwrap();
+        assert_eq!(opened["topic"], json!(topic), "{page}");
+    }
+}
