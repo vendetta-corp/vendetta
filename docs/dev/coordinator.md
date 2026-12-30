@@ -95,6 +95,9 @@ reading for the peer's write deadline is dropped and every call in flight turns 
   change (`base::link::lists`), whole only after a gap. A list more is a line in `LISTS`, with the
   events after which it may be another. The other workers read these copies, and hear
   of a change after.
+- Harnesses are the worker's own but for who asks `harnesses {fleet: true}` (the chat router): those
+  of a computer that is off, or while the coordinator is, stay as last told. A chat whose agent is
+  listed with a harness not known here never ends, and what is sent there waits (`unknown_harness`).
 - An action that decides by such a list waits for one on its way (`fleet.rs` `listed_to_act`,
   `Joined::wait`), and what it refuses after says whose list is missing. What only shows a list or
   a picture never waits, nor do the calls beside a waiting one on the app's connection (`app.rs` `cancel_later`).

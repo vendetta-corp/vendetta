@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use vendetta_agents::agents::teams::Teams;
 use vendetta_people::people::remote::{extend, text};
+use vendetta_protocol::rpc::harnesses::{HarnessList, UnfoundProgram};
+use vendetta_protocol::{HarnessInfo, Harnesses};
 use vendetta_protocol::{
     project_file::{FileStatus, Listing},
     rpc::coordinator::WorkerPlace,
@@ -444,6 +446,45 @@ pub fn missing_places(
             added.push(choice);
         }
         extend(project, "places", added);
+    }
+}
+
+/// `lists` as one: a harness as the first that has it declares it, one that any
+/// starts or runs launchable or running, and one that any finds, or has declared,
+/// neither `unfound` nor `undeclared`.
+pub fn harnesses(lists: impl Iterator<Item = HarnessList>) -> HarnessList {
+    let (mut joined, mut found) = (Vec::<HarnessInfo>::new(), HashSet::new());
+    let (mut unfound, mut undeclared) = (Vec::<UnfoundProgram>::new(), Vec::new());
+    for list in lists {
+        for harness in &list.harnesses {
+            if !list.unfound.iter().any(|lacks| lacks.id == harness.id) {
+                found.insert(harness.id.clone());
+            }
+            match joined.iter_mut().find(|known| known.id == harness.id) {
+                Some(known) => {
+                    known.launchable |= harness.launchable;
+                    known.running |= harness.running;
+                }
+                None => joined.push(harness.clone()),
+            }
+        }
+        for lacks in list.unfound {
+            if !unfound.iter().any(|known| known.id == lacks.id) {
+                unfound.push(lacks);
+            }
+        }
+        for id in list.undeclared {
+            if !undeclared.contains(&id) {
+                undeclared.push(id);
+            }
+        }
+    }
+    unfound.retain(|lacks| !found.contains(&lacks.id) && !undeclared.contains(&lacks.id));
+    undeclared.retain(|id| !joined.iter().any(|harness| harness.id == *id));
+    HarnessList {
+        harnesses: Harnesses::new(joined),
+        unfound,
+        undeclared,
     }
 }
 

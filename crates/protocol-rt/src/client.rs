@@ -379,7 +379,9 @@ impl Client {
 
     /// The worker's harnesses; read again on [`Event::Harnesses`].
     pub fn harnesses(&self) -> Result<Harnesses> {
-        Ok(self.request(&rpc::harnesses::ListHarnesses {})?.harnesses)
+        Ok(self
+            .request(&rpc::harnesses::ListHarnesses::default())?
+            .harnesses)
     }
 
     pub fn request_timeout<R: rpc::Request>(
