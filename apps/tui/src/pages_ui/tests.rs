@@ -1087,9 +1087,15 @@ fn a_settings_route_says_where_the_choosers_settings_are() {
     assert!(draw(&screen, 120, 30).contains("settings are in config.toml"));
 }
 
-/// What agents may do is confirmed once all of it was read, none of it cut.
+/// Settings are confirmed once all of them were read, none of it cut.
 #[test]
 fn what_agents_may_do_is_read_whole_before_it_is_confirmed() {
+    use vendetta_protocol::secrets::ConfirmSubject;
+    read_whole(ConfirmSubject::OwnerAgents);
+    read_whole(ConfirmSubject::Secrets);
+}
+
+fn read_whole(subject: vendetta_protocol::secrets::ConfirmSubject) {
     let (mut screen, sender, log) = with_secrets();
     let mut request = request_from("c:one");
     request.access = vendetta_protocol::secrets::Access::Confirm;
@@ -1100,7 +1106,7 @@ fn what_agents_may_do_is_read_whole_before_it_is_confirmed() {
         detail: format!("\"V{n}={} end{n}\"", "x".repeat(140)),
     });
     request.confirm = Some(vendetta_protocol::secrets::ConfirmTarget {
-        subject: vendetta_protocol::secrets::ConfirmSubject::OwnerAgents,
+        subject,
         title: "what agents may do".into(),
         hash: ";1f".into(),
         changes: changes.collect(),

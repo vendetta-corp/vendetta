@@ -282,37 +282,39 @@ fn both_allow(a: &AllowEntry, b: &AllowEntry) -> Option<AllowEntry> {
     Some(AllowEntry { item, projects })
 }
 
-/// `policy` with its vault lists sorted and every list without repeats:
-/// what comparing two policies needs, as order and repeats change nothing.
-pub(crate) fn normalized(policy: &Policy) -> Policy {
-    let vaults = |selectors: &[VaultSelector]| {
-        let mut selectors = selectors.to_vec();
-        selectors.sort();
-        selectors.dedup();
-        selectors
-    };
-    let mut allow: Vec<AllowEntry> = Vec::new();
-    for entry in &policy.allow {
-        let mut entry = entry.clone();
-        entry.projects.sort();
-        entry.projects.dedup();
-        if !allow.contains(&entry) {
-            allow.push(entry);
+/// What `current` allows past `in_force`, field by field and each once: what a
+/// confirmation adds. A platform whose approval cards come back is `true`.
+pub(crate) fn added(current: &Policy, in_force: &Policy) -> Policy {
+    fn past<T: Clone + PartialEq>(current: &[T], in_force: &[T]) -> Vec<T> {
+        let mut added = Vec::new();
+        for one in current {
+            if !in_force.contains(one) && !added.contains(one) {
+                added.push(one.clone());
+            }
         }
+        added
     }
-    allow.sort_by_key(|entry| (entry.item.to_string(), entry.projects.clone()));
-    Policy {
-        yolo: policy.yolo,
-        agent_vaults: vaults(&policy.agent_vaults),
-        save_vaults: vaults(&policy.save_vaults),
+    let Policy {
+        yolo,
+        agent_vaults,
+        save_vaults,
         allow,
-        approvals: policy.approvals.clone(),
-        fillers: {
-            let mut units = policy.fillers.clone();
-            units.sort();
-            units.dedup();
-            units
-        },
+        approvals: _,
+        fillers,
+    } = current;
+    Policy {
+        yolo: *yolo && !in_force.yolo,
+        agent_vaults: past(agent_vaults, &in_force.agent_vaults),
+        save_vaults: past(save_vaults, &in_force.save_vaults),
+        allow: past(allow, &in_force.allow),
+        // Not named is on.
+        approvals: in_force
+            .approvals
+            .iter()
+            .filter(|(platform, on)| !**on && approvals_on(current, platform))
+            .map(|(platform, _)| (platform.clone(), true))
+            .collect(),
+        fillers: past(fillers, &in_force.fillers),
     }
 }
 
@@ -348,8 +350,8 @@ pub(crate) fn pending(
             ..reference.clone()
         })
         .collect();
-    let loosens =
-        normalized(&tightened(&current.policy, &confirmed.policy)) != normalized(&current.policy);
+    let in_force = tightened(&current.policy, &confirmed.policy);
+    let loosens = added(&current.policy, &in_force) != Policy::default();
     if !loosens && providers.is_empty() && references.iter().all(|reference| !reference.new) {
         return None;
     }
@@ -577,7 +579,7 @@ token = { secret = "pass://Vendetta/Speech" }
     #[test]
     fn a_pending_configs_card_passes_on_another_worker() {
         use crate::asks::{
-            confirm_changes, secrets_confirm_hash, verify_secrets_confirm_hash, worded_secrets,
+            card_changes, secrets_confirm_hash, verify_secrets_confirm_hash, worded_secrets,
         };
         let text = CONFIG.replace(
             "[\"pass://Agents\"]",
@@ -594,10 +596,7 @@ token = { secret = "pass://Vendetta/Speech" }
                 }
             });
         let pending = super::pending(&found, &Confirmed::default(), &served).unwrap();
-        let changes: Vec<_> = confirm_changes(&Policy::default(), &pending)
-            .into_iter()
-            .map(|(title, detail)| vendetta_protocol::secrets::ConfigChange { title, detail })
-            .collect();
+        let changes = card_changes(&Policy::default(), &pending);
         assert_eq!(changes.len(), 12, "{changes:?}");
         assert!(worded_secrets(&changes), "{changes:?}");
         let card = secrets_confirm_hash(&changes, &pending.hash);
@@ -614,6 +613,169 @@ token = { secret = "pass://Vendetta/Speech" }
                 "{named}"
             );
         }
+    }
+
+    /// `current` as it waits past the `confirmed` policy, and its card's rows.
+    fn card(
+        current: Policy,
+        confirmed: Policy,
+    ) -> Option<Vec<vendetta_protocol::secrets::ConfigChange>> {
+        let in_force = tightened(&current, &confirmed);
+        let current = FromConfig {
+            policy: current,
+            ..FromConfig::default()
+        };
+        let confirmed = Confirmed {
+            policy: confirmed,
+            ..Confirmed::default()
+        };
+        super::pending(&current, &confirmed, &[])
+            .map(|pending| crate::asks::card_changes(&in_force, &pending))
+    }
+
+    /// A field added to [`Policy`] is added here, and then needs its row.
+    #[test]
+    fn each_field_of_the_policy_has_its_row_when_it_alone_loosens() {
+        let on = Policy {
+            yolo: true,
+            agent_vaults: vec![VaultSelector::parse("pass://Agents").unwrap()],
+            save_vaults: vec![VaultSelector::parse("pass://Saves").unwrap()],
+            allow: vec![AllowEntry {
+                item: SecretRef::parse("pass://Agents/npm").unwrap(),
+                projects: vec!["one, two".into(), "three".into()],
+            }],
+            approvals: [("telegram".to_owned(), true)].into(),
+            fillers: vec!["browser.service".into()],
+        };
+        let fields = serde_json::to_value(&on).unwrap();
+        let mut rows = Vec::new();
+        for field in fields.as_object().unwrap().keys() {
+            let mut off = fields.clone();
+            off.as_object_mut().unwrap().remove(field);
+            if field == "approvals" {
+                off[field] = serde_json::json!({"telegram": false});
+            }
+            let off: Policy = serde_json::from_value(off).unwrap();
+            let changes = card(on.clone(), off).unwrap_or_else(|| panic!("{field} waits"));
+            assert_eq!(changes.len(), 1, "{field}: {changes:?}");
+            assert_ne!(changes, [crate::asks::elsewhere()], "{field}");
+            rows.push(format!("{}: {}", changes[0].title, changes[0].detail));
+        }
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                "YOLO on: Agents get every secret they ask for in the vaults they see",
+                "browser.service: Types secrets agents may read into web pages",
+                "npm: pass://Agents/npm · every field · \"one, two\", three · read without asking",
+                "pass://Agents: Agents see this vault",
+                "pass://Saves: Agents save here without asking",
+                "telegram: Shows agents' secret requests and takes your answers",
+            ]
+        );
+        // Not named is on as well.
+        let off = policy("approvals = { telegram = false }");
+        assert_eq!(card(Policy::default(), off.clone()).unwrap().len(), 1);
+        assert_eq!(card(off.clone(), off), None);
+    }
+
+    #[test]
+    fn what_lets_agents_do_no_more_does_not_wait() {
+        let confirmed = policy(
+            "agent_vaults = [\"pass://*\", \"pass://Agents\"]\napprovals = { telegram = true }\n\
+             [[allow]]\nitem = \"pass://Agents/npm\"\n[[allow]]\nitem = \"pass://Agents/npm/token\"",
+        );
+        for current in [
+            "",
+            "agent_vaults = [\"pass://*\"]",
+            "[[allow]]\nitem = \"pass://Agents/npm\"",
+        ] {
+            assert_eq!(card(policy(current), confirmed.clone()), None, "{current}");
+        }
+    }
+
+    #[test]
+    fn a_long_command_is_on_the_card_whole() {
+        use crate::asks::{card_changes, confirm_changes, elsewhere, worded_secrets};
+        let waits = |command: Vec<String>| PendingConfig {
+            hash: String::new(),
+            policy: Policy::default(),
+            references: Vec::new(),
+            providers: vec![ProviderClaim {
+                scheme: "op".into(),
+                plugin: "op".into(),
+                command,
+            }],
+        };
+        let pending = waits(vec![
+            "sh".into(),
+            "-c".into(),
+            format!("{}\u{200b}\n  \"end\"", "a b ".repeat(150)),
+            String::new(),
+        ]);
+        let rows = card_changes(&Policy::default(), &pending);
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        assert!(worded_secrets(&rows));
+        for (at, row) in rows.iter().enumerate() {
+            let title = ["op serves op://", "op serves op:// (continued)"][at.min(1)];
+            assert_eq!(row.title, title);
+            assert!(row.detail.chars().count() <= 200 && row.detail.trim() == row.detail);
+        }
+        let (last, first) = rows.split_last().unwrap();
+        let first = first
+            .iter()
+            .map(|row| row.detail.strip_suffix('…').unwrap());
+        let whole: String = first.chain([last.detail.as_str()]).collect();
+        assert_eq!(
+            whole,
+            format!(
+                "Runs sh -c \"{}\\u{{200b}}\\u{{a}} \\u{{20}}\\\"end\\\"\" \"\"",
+                "a b ".repeat(150)
+            )
+        );
+        assert_eq!(
+            confirm_changes(&Policy::default(), &pending)[0].detail,
+            whole
+        );
+        // Rows of a split that is not the one made here pass nowhere.
+        assert!(!worded_secrets(&rows[1..]));
+        let mut other = rows.clone();
+        other[1].detail.pop();
+        assert!(!worded_secrets(&other));
+        other = rows.clone();
+        other[1].title = "op".into();
+        assert!(!worded_secrets(&other));
+        // More than a card has rows for: it says so, and passes.
+        let rows = card_changes(&Policy::default(), &waits(vec!["x".repeat(30_000)]));
+        assert_eq!(rows, [elsewhere()]);
+        assert!(worded_secrets(&rows));
+    }
+
+    /// Each row of a long detail repeats its title, so both have a limit
+    /// before any is made.
+    #[test]
+    fn a_long_title_is_not_repeated_over_a_long_detail() {
+        use crate::asks::{card_changes, elsewhere, split, worded_secrets};
+        let row = |title: usize, detail: usize| vendetta_protocol::secrets::ConfigChange {
+            title: format!("{} serves op://", "t".repeat(title)),
+            detail: format!("Runs {}", "x".repeat(detail)),
+        };
+        assert_eq!(split(&[row(100, 1_000)]).unwrap().len(), 6);
+        assert_eq!(split(&[row(100, 100_000)]), None);
+        assert_eq!(split(&[row(100_000, 1_000)]), None);
+        assert_eq!(split(&vec![row(1, 1); 129]), None);
+        assert!(!worded_secrets(&[row(100_000, 100_000)]));
+        let pending = PendingConfig {
+            hash: String::new(),
+            policy: Policy::default(),
+            references: Vec::new(),
+            providers: vec![ProviderClaim {
+                scheme: "op".into(),
+                plugin: "p".repeat(100_000),
+                command: vec!["x".repeat(100_000)],
+            }],
+        };
+        assert_eq!(card_changes(&Policy::default(), &pending), [elsewhere()]);
     }
 
     #[test]

@@ -2361,9 +2361,12 @@ projects = ["vendetta"]                       # every project when absent
 Config's `[secrets]` and its `{ secret }` references apply once the owner confirms them.
 Until then config's part in force is, field by field, what both the confirmed and the
 current config allow, so tightening applies at once and loosening (YOLO on, a vault, `*`, an
-allow entry for more projects or every field, a filler) waits in `config_pending` and alerts the
+allow entry for more projects or every field, a platform's `approvals` back on, a filler) waits in `config_pending` and alerts the
 owner, as does a new or changed reference or a changed `command` of a table holding one.
 Allow entries name items by name or by the provider's id, and never widen what agents see. The owner confirms in a terminal (`vendetta secret confirm`), or on the card an agent's `vendetta secret confirm` (`secret_confirm`) puts in its chat.
+Both list every change, none cut. On the card a detail over 200 characters goes on in rows titled
+`… (continued)`, and a character a reader would not see is its code (`\u{200b}`). Changes a card can't
+show whole (over 128 rows) are one row that says so: its yes is refused, and the terminal confirms.
 
 YOLO grants every read and save an agent asks for in a vault `agent_vaults` names, and
 saves only into those the provider's session writes; it widens no visibility and confirms
