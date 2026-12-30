@@ -167,6 +167,9 @@ export const writeEntryHere = (name: string, key: string, value: unknown) => {
 /** The IndexedDB store `name` of this page's server. */
 export const openStore = (name: (typeof STORES)[number], table: string): UseStore => createStore(`${name}.${here}`, table);
 
+/** Forgets, by their key, the stores of a server no page is on. */
+const deleteStores = (key: string) => STORES.forEach((store) => globalThis.indexedDB?.deleteDatabase(`${store}.${key}`));
+
 /** Forgets what is kept of servers this browser is no longer paired with, as when a tab closed while it unpaired. */
 function sweep() {
   // Read after the names it is held against, as another tab may just have paired.
@@ -183,13 +186,24 @@ function sweep() {
   const names = localNames("").filter((name) => name.includes("."));
   const keys = paired();
   if (!keys) return;
-  for (const name of names) if (!keys.has(name.slice(0, name.indexOf(".")))) dropLocal(name);
-  void globalThis.indexedDB?.databases?.().then((kept) => {
+  const over = new Set(names.map((name) => name.slice(0, name.indexOf("."))).filter((key) => !keys.has(key)));
+  for (const key of over) {
+    dropLocal(named(key, ""));
     // This page's own are open: one opened after its deletion is asked for would wait for the page's end.
+    if (key !== here) deleteStores(key);
+  }
+  // Those of which nothing else is left, where the browser lists them.
+  void globalThis.indexedDB?.databases?.().then((kept) => {
     const keys = paired()?.add(here);
     if (!keys) return;
-    for (const { name = "" } of kept) if (STORES.some((store) => name.startsWith(`${store}.`)) && !keys.has(name.slice(name.indexOf(".") + 1))) indexedDB.deleteDatabase(name);
+    const ours = kept.map(({ name = "" }) => name).filter((name) => STORES.some((store) => name.startsWith(`${store}.`)));
+    for (const key of new Set(ours.map((name) => name.slice(name.indexOf(".") + 1)))) if (!keys.has(key)) deleteStores(key);
   }).catch(() => {});
+}
+{
+  // A coordinator's computer this page is on without having been chosen is the owner's to go back to as well.
+  const place = placeHere();
+  if (place && !pairings().some((pairing) => pairing.used?.some(({ key }) => key === here))) remember(place);
 }
 sweep();
 
@@ -309,8 +323,9 @@ export const credentials = {
     const pairing = pairings().find((pairing) => pairing.key === pairedBy);
     if (!pairing) return;
     writeLocal("servers", pairings().filter((other) => other.key !== pairing.key));
-    // A computer another pairing reaches too stays, chosen under that one now; but this page forgets its own.
-    for (const place of places()) if (place.key !== here && pairing.used?.some(({ key }) => key === place.key)) remember(place);
+    // What another pairing reaches too stays the owner's to choose, under that one now.
+    const were = [pairing.key, ...(pairing.used ?? []).map(({ key }) => key)];
+    for (const place of places()) if (were.includes(place.key)) remember(place);
     sweep();
     tabs()?.removeItem(CHOSEN);
   },

@@ -282,7 +282,8 @@ describe("the servers a page at its own address keeps", () => {
     await page();
     localStorage.setItem("vendetta.servers", "[{");
     await page();
-    await new Promise((resolve) => setTimeout(resolve));
+    // Answered after the page's own look at them.
+    await stores();
     expect(names()).toEqual(["vendetta.one.held.m"]);
     expect(await stores()).toEqual(["vendetta-state.one"]);
   });
@@ -299,6 +300,37 @@ describe("the servers a page at its own address keeps", () => {
     const now = await page();
     expect(now.places().find((place) => place.key === "x")?.pairing.token).toBe("second-token");
     expect(names()).toEqual(["vendetta.x.held.m"]);
+  });
+
+  it("keeps the things of a computer the page came to without its being chosen", async () => {
+    const coordinator = (await hub("x")).placeHere()!.key;
+    // Paired by its own address as well, and unpaired from that: the coordinator still lists it.
+    const direct = await pair("wss://x.example/v1", "x-token");
+    expect(direct.here).toBe("x");
+    direct.credentials.clear();
+    const on = await page();
+    expect(on.placeHere()).toMatchObject({ key: "x", pairing: { key: coordinator } });
+    on.writeHere("held.m", "text");
+    localStorage.setItem(`vendetta.${coordinator}.endpoints`, JSON.stringify(coordinatorOf()));
+    expect((await page()).readHere("held.m", "")).toBe("text");
+  });
+
+  it("remembers a listed computer the page starts on", async () => {
+    const coordinator = (await hub("x")).placeHere()!.key;
+    sessionStorage.setItem("server", "x");
+    (await page()).writeHere("held.m", "text");
+    localStorage.setItem(`vendetta.${coordinator}.endpoints`, JSON.stringify(coordinatorOf()));
+    expect((await page()).readHere("held.m", "")).toBe("text");
+  });
+
+  it("forgets a server's stores in a browser that can't list them", async () => {
+    await hub();
+    localStorage.setItem("vendetta.over.held.m", '"text"');
+    for (const key of ["over", "one"]) await opened(`vendetta-state.${key}`);
+    Object.defineProperty(indexedDB, "databases", { configurable: true, value: undefined });
+    await page();
+    Reflect.deleteProperty(indexedDB, "databases");
+    await vi.waitFor(async () => expect(await stores()).toEqual(["vendetta-state.one"]));
   });
 
   it("unpairs in a browser whose storage is full", async () => {
