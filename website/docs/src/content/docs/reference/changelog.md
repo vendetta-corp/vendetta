@@ -9,6 +9,17 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- A link to an agent's page opens in the app again, on iPhone and web, and the message shows the page's card, in older messages too.
+- Confirm cards of your other computers no longer go missing after a restart or when a computer has just joined.
+- Antigravity chats move to another of your computers and go on there, also from the coordinator's copy when their computer is away.
+- A manager's chat names the team member that works or waits for you, and a tap opens it; a muted member's sign-in screen alerts you.
+- A headless Claude no longer asks before removals when `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` is set and no Claude mod is loaded. Running agents take this at their next restart.
+- A chat no longer says its agent ended in the middle of its turn when the turn was done or Vendetta stopped it for being idle.
+- After a short outage of the Master's computer, the app goes back to it by itself, without cutting off anything under way.
+- Chats show in the app, Telegram and Discord even when one computer has no harness.
+- Telegram and Discord on a worker show the agents of every harness your computers have, and no longer close the chat of one whose harness only another computer has.
+- A message to Antigravity no longer shows twice when its agent ends right after taking it, and the chat's next move no longer waits on it.
+- The chooser no longer stays garbled after its terminal is resized and back while it is busy.
 - Antigravity agents can run without a terminal, with questions, plans, permissions, live replies and messages during a turn in every app, and can switch to a terminal and back in the same conversation.
 - Antigravity agents show their background commands, timers and sub-agents, with what each does and its latest output.
 - Antigravity agents show replies as they grow in a terminal too, tell when they compact, and no longer report a message as failed when it arrived.
