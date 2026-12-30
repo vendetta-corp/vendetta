@@ -1127,6 +1127,16 @@ impl Keeper {
                 });
             }
         }
+        // A harness that logs a command as words: its keeper names the row, if a moment later.
+        waits |= told_later
+            && commands.iter().any(|open| {
+                let mut said = part.records.iter().filter(|record| !known(record));
+                !self.ended(key, open)
+                    && said.any(|record| {
+                        matches!(&record.said, LogSaid::Prompt { text, command: false, .. }
+                            if open.at_ms <= record.ts_ms && open.text.trim() == text.trim())
+                    })
+            });
         for row in &mut tied {
             if let Some(open) = messages.open.iter().find(|open| open.name == row.id) {
                 row.id.clone_from(&open.request);

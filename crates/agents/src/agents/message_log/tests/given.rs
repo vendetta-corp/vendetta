@@ -1214,6 +1214,27 @@ fn a_command_of_the_inbox_is_its_record_or_has_a_place_of_its_own() {
     assert_eq!(state("c2").0, State::Read);
 }
 
+/// As a harness logs one that writes it as any words, a moment before its keeper names the row.
+#[test]
+fn a_command_logged_as_words_waits_for_its_keepers_word() {
+    let desk = Desk::new("log-inbox-command-words");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let taken = inbox::accept(&session_key(&agent), "c1", "/compact", &kept(true)).unwrap();
+    let id = Sending::kept(taken, false).give(&agent, &start, "/compact");
+    let id = id.unwrap().unwrap();
+    desk.write(&[desk.prompt("row", "/compact", false)]);
+    desk.read(&mut keeper);
+    assert_eq!(state("c1").0, State::Given);
+    tell(&[(&id, "row", 0)], &[]);
+    keeper.take_given().unwrap();
+    keeper.follow_given().unwrap();
+    desk.read(&mut keeper);
+    assert_eq!(state("c1").0, State::Read);
+    assert_eq!(rows(&keeper).len(), 1);
+}
+
 #[test]
 fn a_message_of_the_inbox_whose_agent_ended_may_have_arrived() {
     let desk = Desk::new("log-inbox-ended");
