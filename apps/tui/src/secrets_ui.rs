@@ -52,7 +52,7 @@ pub(crate) enum Choice {
     Deny,
     /// An ask's: type the value, masked, then send it.
     Answer,
-    /// A confirmation of what agents may do: read whole, then confirmed.
+    /// A confirmation of settings: read whole, then confirmed.
     Read,
     /// A save's other vaults, to pick one before allowing.
     Vault,
@@ -60,10 +60,10 @@ pub(crate) enum Choice {
 
 /// A request's answers in the card's order, the keys as on an approval:
 /// 1 its default scope, 2 Deny, then its other scopes with Always last (it
-/// asks first), then, for a save with a choice, the vault. What agents may
-/// do is read whole before it is confirmed: a card's lines are cut.
+/// asks first), then, for a save with a choice, the vault. Settings are read
+/// whole before they are confirmed: a card's lines are cut.
 pub(crate) fn choices(request: &SecretRequest) -> Vec<Choice> {
-    if confirms_agents(request) {
+    if confirms_settings(request) {
         return vec![Choice::Read, Choice::Deny];
     }
     if request.access == Access::Ask {
@@ -125,11 +125,11 @@ fn is_command(request: &SecretRequest) -> bool {
         .is_some_and(|confirm| confirm.subject == ConfirmSubject::Command)
 }
 
-fn confirms_agents(request: &SecretRequest) -> bool {
+fn confirms_settings(request: &SecretRequest) -> bool {
     request
         .confirm
         .as_ref()
-        .is_some_and(|confirm| confirm.subject == ConfirmSubject::OwnerAgents)
+        .is_some_and(|confirm| confirm.subject != ConfirmSubject::Command)
 }
 
 /// All a confirmation applies, to read before the yes: its question, and each

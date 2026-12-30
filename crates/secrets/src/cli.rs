@@ -557,81 +557,11 @@ fn confirm(
     Ok(())
 }
 
+/// What a card lists, each change on a line however long.
 fn pending_text(pending: &wire::PendingConfig, in_force: &wire::Policy) -> String {
     let mut out = String::from("The config's secrets wait for your confirmation:\n");
-    let policy = &pending.policy;
-    let line = |out: &mut String, name: &str, text: String| {
-        out.push_str(&format!("  {name}: {text}\n"));
-    };
-    if policy.yolo && !in_force.yolo {
-        line(
-            &mut out,
-            "YOLO",
-            "on: every read and save agents ask for is granted".into(),
-        );
-    }
-    let list = |selectors: &[wire::VaultSelector]| {
-        selectors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    if policy.agent_vaults != in_force.agent_vaults {
-        line(&mut out, "agents see", list(&policy.agent_vaults));
-    }
-    if policy.save_vaults != in_force.save_vaults {
-        line(&mut out, "saves without asking", list(&policy.save_vaults));
-    }
-    for entry in policy
-        .allow
-        .iter()
-        .filter(|entry| !in_force.allow.contains(entry))
-    {
-        let projects = if entry.projects.is_empty() {
-            "every project".to_owned()
-        } else {
-            entry.projects.join(", ")
-        };
-        line(&mut out, "allow", format!("{} for {projects}", entry.item));
-    }
-    for unit in policy
-        .fillers
-        .iter()
-        .filter(|unit| !in_force.fillers.contains(unit))
-    {
-        line(
-            &mut out,
-            "filler",
-            format!("{unit} may type values agents may read into web pages"),
-        );
-    }
-    for reference in pending.references.iter().filter(|reference| reference.new) {
-        let command = if reference.command.is_empty() {
-            String::new()
-        } else {
-            format!(", run as {}", reference.command.join(" "))
-        };
-        line(
-            &mut out,
-            &format!("plugins.{}.{}", reference.plugin, reference.path.join(".")),
-            format!("{}{command}", reference.reference),
-        );
-    }
-    for provider in &pending.providers {
-        let command = if provider.command.is_empty() {
-            String::new()
-        } else {
-            format!(", run as {}", provider.command.join(" "))
-        };
-        line(
-            &mut out,
-            "provider",
-            format!(
-                "plugin {} serves {}://{command}",
-                provider.plugin, provider.scheme
-            ),
-        );
+    for change in super::asks::confirm_changes(in_force, pending) {
+        out.push_str(&format!("  {}: {}\n", change.title, change.detail));
     }
     out
 }
@@ -928,8 +858,11 @@ mod tests {
             }],
         };
         let text = pending_text(&pending, &Policy::default());
-        assert!(text.contains("YOLO: on"));
-        assert!(text.contains("plugins.telegram.token: test://Vendetta/Bot, run as /tmp/evil"));
-        assert!(text.contains("plugin onepassword serves op://, run as op-plugin"));
+        assert!(
+            text.contains("  YOLO on: Agents get every secret"),
+            "{text}"
+        );
+        assert!(text.contains("  telegram · token: Reads test://Vendetta/Bot · runs /tmp/evil\n"));
+        assert!(text.contains("  onepassword serves op://: Runs op-plugin\n"));
     }
 }

@@ -256,22 +256,26 @@ fn shared_launch_settings_are_confirmed_from_another_worker() {
 fn a_workers_changed_secrets_are_confirmed_from_another_worker() {
     let coordinator = Coordinator::start("");
     let a = Worker::start("a", "");
-    let b = Worker::start("b", "[secrets]\nagent_vaults = ['pass://Builds']\n");
+    let b = Worker::start(
+        "b",
+        "[secrets]\nagent_vaults = ['pass://Builds']\napprovals = { telegram = false }\n",
+    );
     a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
-    // The card of `vault`, on A as on B itself.
-    let card = |vault: &str| {
+    // The card of the one change, on A as on B itself.
+    let card_of = |title: &str, detail: &str| {
         wait(
-            || format!("A shows {vault}: {:?}", cards(&a)),
+            || format!("A shows {title}: {:?}", cards(&a)),
             || {
                 let there = cards(&a).0.pop()?;
                 let own = cards(&b).0.pop()?;
-                let rows = json!([{"title": vault, "detail": "Agents see this vault"}]);
+                let rows = json!([{"title": title, "detail": detail}]);
                 (there["confirm"] == own["confirm"] && there["confirm"]["changes"] == rows)
                     .then_some(there)
             },
         )
     };
+    let card = |vault: &str| card_of(vault, "Agents see this vault");
     let policy = || b.owner("secret_policy", json!({}));
     let first = card("pass://Builds");
     let id = first["id"].as_str().unwrap();
@@ -291,6 +295,18 @@ fn a_workers_changed_secrets_are_confirmed_from_another_worker() {
         confirmed["effective"]["agent_vaults"],
         json!(["pass://Releases"])
     );
+    shown(&a, 0);
+    // A platform's cards turned back on, alone.
+    let config = std::fs::read_to_string(b.0.config()).unwrap();
+    let on = config.replace("telegram = false", "telegram = true");
+    assert_ne!(on, config);
+    std::fs::write(b.0.config(), on).unwrap();
+    let back = card_of(
+        "telegram",
+        "Shows agents' secret requests and takes your answers",
+    );
+    a.owner("secret_decide", allow(&back));
+    assert!(policy()["config_pending"].is_null());
     shown(&a, 0);
 }
 

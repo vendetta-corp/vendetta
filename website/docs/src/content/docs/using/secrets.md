@@ -1,7 +1,7 @@
 ---
 title: "Secrets"
 description: "Agents and Vendetta's own plugins can use passwords and tokens from your password manager."
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-30
 lead: false
 ---
 
@@ -114,9 +114,10 @@ projects = ["vendetta"]                 # every project when left out
 An agent asking for an item in
 another vault is told it doesn't exist, and you see no card.
 
-Changes to `[secrets]` that let agents do more (a vault, an allow entry, YOLO) wait for
-`vendetta secret confirm`, as references do. Changes that let them do less apply at
-once.
+Changes to `[secrets]` that let agents do more (a vault, an allow entry, YOLO), or turn a
+platform's `approvals` back on, wait for `vendetta secret confirm`, as references do. The
+card lists every change whole; when there is more than a card can show it says so, and you
+confirm in a terminal. Changes that let agents do less apply at once.
 
 ## Approving
 

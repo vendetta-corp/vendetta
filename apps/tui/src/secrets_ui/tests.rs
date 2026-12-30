@@ -276,7 +276,7 @@ fn an_ask_is_typed_then_sent_and_a_confirmation_lists_its_changes() {
     let two = &asks["c:two"];
     assert_eq!(two.headline, "Asks you to confirm config's secrets");
     assert_eq!(two.details, ["pass://Builds: Agents see this vault"]);
-    assert_eq!(two.answers, ["Confirm", "Deny"]);
+    assert_eq!(two.answers, ["Read and confirm…", "Deny"]);
     let three = &asks["c:three"];
     assert_eq!(three.headline, "Asks you to confirm what agents may do");
     assert!(three.place.contains("in your place"), "{}", three.place);

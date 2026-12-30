@@ -12,7 +12,7 @@ use vendetta_protocol::secrets::{
     AskTarget, ConfirmSubject, ConfirmTarget, MAX_LABEL, MAX_VALUE, SecretRequestAnswer,
     UNTIL_DECIDED_MS, changes_hash, raised_request_id,
 };
-use vendetta_protocol::secrets::{PendingConfig, VaultSelector};
+use vendetta_protocol::secrets::{PendingConfig, ProviderClaim};
 
 /// What an ask asks: `secret_ask`, or `secret_fill` with a label.
 #[derive(Clone, Debug, Default)]
@@ -195,17 +195,11 @@ impl Secrets {
         &self,
         subject: ConfirmSubject,
     ) -> Result<Option<(String, Vec<ConfigChange>)>> {
-        let lines = |lines: Vec<(String, String)>| -> Vec<ConfigChange> {
-            lines
-                .into_iter()
-                .map(|(title, detail)| ConfigChange { title, detail })
-                .collect()
-        };
         Ok(match subject {
             ConfirmSubject::Secrets => {
                 let view = self.policy_view()?;
                 view.config_pending.map(|pending| {
-                    let changes = lines(confirm_changes(&view.config, &pending));
+                    let changes = card_changes(&view.config, &pending);
                     let hash = secrets_confirm_hash(&changes, &pending.hash);
                     (hash, changes)
                 })
@@ -437,6 +431,10 @@ impl Secrets {
                     .confirm
                     .as_ref()
                     .ok_or_else(|| anyhow::anyhow!("A confirmation names its config"))?;
+                ensure!(
+                    confirm.changes != [elsewhere()],
+                    "A card can't show all of it: read and confirm it with `vendetta secret confirm` in a terminal on that computer"
+                );
                 let hash = confirm.hash.clone();
                 let subject = confirm.subject;
                 // Nothing waiting any more holds as confirmed; another wait ends the card.
@@ -636,200 +634,259 @@ pub fn verify_secrets_confirm_hash<'a>(changes: &[ConfigChange], hash: &'a str) 
         .then_some(pending_hash)
 }
 
-/// Whether `lines` are all rows of a form [`confirm_changes`] writes for a
-/// `ConfirmSubject::Secrets` confirmation card.
+/// Whether `lines` are what [`card_changes`] makes of rows in a form
+/// [`confirm_changes`] writes: each of them whole, or [`elsewhere`] alone.
 pub fn worded_secrets(lines: &[ConfigChange]) -> bool {
-    let clean = |text: &str, max: usize| {
-        !text.is_empty()
-            && text.chars().count() <= max
-            && !text.chars().any(|c| {
-                c.is_control()
-                    || matches!(
-                        c as u32,
-                        0x200B..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFEFF
-                    )
-            })
-    };
-    !lines.is_empty()
-        && lines.len() <= 128
-        && lines.iter().all(|row| {
-            if !clean(&row.title, LINE * 2) || !clean(&row.detail, LINE * 4) {
-                return false;
+    if *lines == [elsewhere()] {
+        return true;
+    }
+    let long = |row: &ConfigChange| row.detail.chars().count() > LINE;
+    if lines.is_empty() || lines.len() > MAX_ROWS || lines.iter().any(long) {
+        return false;
+    }
+    // A row goes on in the ones after it only as it is split here.
+    let mut whole: Vec<ConfigChange> = Vec::new();
+    for row in lines {
+        match whole.last_mut() {
+            Some(last) if row.title.strip_suffix(CONTINUED) == Some(last.title.as_str()) => {
+                last.detail.pop();
+                last.detail.push_str(&row.detail);
             }
-            if row.title == "YOLO on"
-                && row.detail == "Agents get every secret they ask for in the vaults they see"
-            {
-                return true;
-            }
-            if matches!(
-                row.detail.as_str(),
-                "Agents see every vault"
-                    | "Agents see this vault"
-                    | "Agents save in every vault without asking"
-                    | "Agents save here without asking"
-            ) && row.title.contains("://")
-            {
-                return true;
-            }
-            if row.detail.ends_with(" · read without asking") {
-                return true;
-            }
-            if row.detail == "Types secrets agents may read into web pages" {
-                return true;
-            }
-            if row.title.contains(" · ") && row.detail.starts_with("Reads ") {
-                return true;
-            }
-            if row.title.contains(" serves ")
-                && row.title.ends_with("://")
-                && (row.detail == "Vendetta's own plugin" || row.detail.starts_with("Runs "))
-            {
-                return true;
-            }
-            false
-        })
+            _ => whole.push(row.clone()),
+        }
+    }
+    split(&whole).is_some_and(|rows| rows == lines) && whole.iter().all(worded)
 }
 
-/// Untrusted or provider text at most, in characters.
+/// Whether `row` has a form [`confirm_changes`] writes.
+fn worded(row: &ConfigChange) -> bool {
+    // As `words` writes it: nothing a reader can't see, or a client drops.
+    let clean = |text: &str| !text.chars().any(unseen) && text.split(' ').all(|w| !w.is_empty());
+    if !clean(&row.title) || !clean(&row.detail) {
+        return false;
+    }
+    match row.detail.as_str() {
+        YOLO => row.title == "YOLO on",
+        APPROVALS => {
+            row.title.len() <= 64
+                && (row.title.bytes()).all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+        }
+        "Agents see every vault"
+        | "Agents see this vault"
+        | "Agents save in every vault without asking"
+        | "Agents save here without asking" => row.title.contains("://"),
+        FILLER => true,
+        detail => {
+            detail.ends_with(" · read without asking")
+                || (row.title.contains(" · ") && detail.starts_with("Reads "))
+                || (row.title.contains(" serves ")
+                    && row.title.ends_with("://")
+                    && (detail == "Vendetta's own plugin" || detail.starts_with("Runs ")))
+        }
+    }
+}
+
+const YOLO: &str = "Agents get every secret they ask for in the vaults they see";
+const APPROVALS: &str = "Shows agents' secret requests and takes your answers";
+const FILLER: &str = "Types secrets agents may read into web pages";
+
+/// The most characters of a detail in one of a card's rows, which every client
+/// shows whole (`chat-router`'s `MAX_WORDS`); a longer one goes on in the next.
 const LINE: usize = 200;
 
-/// Each change config's confirmation applies, as a title and a detail: a
-/// confirmation card's lines.
-pub(crate) fn confirm_changes(
-    confirmed: &Policy,
-    pending: &PendingConfig,
-) -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String)> = Vec::new();
-    if pending.policy.yolo && !confirmed.yolo {
-        rows.push((
-            "YOLO on".into(),
-            "Agents get every secret they ask for in the vaults they see".into(),
-        ));
+/// Ends a detail that goes on in the next row.
+const MORE: char = '…';
+
+/// Ends the title of a row that goes on from the one before.
+const CONTINUED: &str = " (continued)";
+
+/// The most rows a card has.
+const MAX_ROWS: usize = 128;
+
+/// The only row of a card whose changes don't fit one: a yes to it is refused.
+pub(crate) fn elsewhere() -> ConfigChange {
+    ConfigChange {
+        title: "More than a card can show".into(),
+        detail: "Read and confirm it in a terminal on that computer: vendetta secret confirm"
+            .into(),
     }
-    let added = |pending: &[VaultSelector], confirmed: &[VaultSelector]| {
-        pending
-            .iter()
-            .filter(|vault| !confirmed.contains(vault))
-            .map(|vault| (vault.to_string(), vault.vault.is_none()))
-            .collect::<Vec<_>>()
-    };
-    for (vault, every) in added(&pending.policy.agent_vaults, &confirmed.agent_vaults) {
-        let detail = if every {
-            "Agents see every vault"
-        } else {
-            "Agents see this vault"
-        };
-        rows.push((vault, detail.into()));
-    }
-    for (vault, every) in added(&pending.policy.save_vaults, &confirmed.save_vaults) {
-        let detail = if every {
-            "Agents save in every vault without asking"
-        } else {
-            "Agents save here without asking"
-        };
-        rows.push((vault, detail.into()));
-    }
-    for entry in pending
-        .policy
-        .allow
-        .iter()
-        .filter(|entry| !confirmed.allow.contains(entry))
-    {
-        rows.push((
-            line(entry.item.item()),
-            format!("{} · read without asking", allow_detail(entry)),
-        ));
-    }
-    for unit in pending
-        .policy
-        .fillers
-        .iter()
-        .filter(|unit| !confirmed.fillers.contains(unit))
-    {
-        rows.push((
-            line(unit),
-            "Types secrets agents may read into web pages".into(),
-        ));
-    }
-    for reference in pending.references.iter().filter(|reference| reference.new) {
-        let mut detail = format!("Reads {}", reference.reference);
-        if !reference.command.is_empty() {
-            detail.push_str(&format!(" · runs {}", command(&reference.command)));
+}
+
+/// `rows` with each detail longer than [`LINE`] over several, all but the last
+/// ending in [`MORE`]. None starts with a space, which a client would trim.
+/// Nothing for a title too long to repeat, or more than [`MAX_ROWS`].
+pub(crate) fn split(rows: &[ConfigChange]) -> Option<Vec<ConfigChange>> {
+    let mut all = Vec::new();
+    for row in rows {
+        if row.title.chars().count() > LINE * 2 {
+            return None;
         }
-        rows.push((
-            format!(
-                "{} · {}",
-                line(&reference.plugin),
-                line(&reference.path.join("."))
-            ),
-            detail,
-        ));
+        let mut title = row.title.clone();
+        let detail: Vec<char> = row.detail.chars().collect();
+        let mut rest = &detail[..];
+        while rest.len() > LINE {
+            if all.len() == MAX_ROWS {
+                return None;
+            }
+            // `words` leaves no two spaces together.
+            let end = LINE - 1 - usize::from(rest[LINE - 1] == ' ');
+            let mut detail: String = rest[..end].iter().collect();
+            detail.push(MORE);
+            all.push(ConfigChange { title, detail });
+            rest = &rest[end..];
+            title = format!("{}{CONTINUED}", row.title);
+        }
+        all.push(ConfigChange {
+            title,
+            detail: rest.iter().collect(),
+        });
     }
-    for provider in &pending.providers {
-        let detail = if provider.command.is_empty() {
+    (all.len() <= MAX_ROWS).then_some(all)
+}
+
+/// The rows of a confirmation card: all of [`confirm_changes`], none cut, or
+/// [`elsewhere`] when a card can't show them.
+pub(crate) fn card_changes(in_force: &Policy, pending: &PendingConfig) -> Vec<ConfigChange> {
+    split(&confirm_changes(in_force, pending))
+        .filter(|rows| worded_secrets(rows))
+        .unwrap_or_else(|| vec![elsewhere()])
+}
+
+/// Each change config's confirmation applies to what is `in_force`, whole.
+/// Every field is named here, so a new one needs its row.
+pub(crate) fn confirm_changes(in_force: &Policy, pending: &PendingConfig) -> Vec<ConfigChange> {
+    let PendingConfig {
+        hash: _,
+        policy,
+        references,
+        providers,
+    } = pending;
+    let Policy {
+        yolo,
+        agent_vaults,
+        save_vaults,
+        allow,
+        approvals,
+        fillers,
+    } = policy::added(policy, in_force);
+    let mut rows = Vec::new();
+    let mut row = |title: String, detail: String| rows.push(ConfigChange { title, detail });
+    if yolo {
+        row("YOLO on".into(), YOLO.into());
+    }
+    for vault in agent_vaults {
+        let detail = match vault.vault {
+            None => "Agents see every vault",
+            Some(_) => "Agents see this vault",
+        };
+        row(words(&vault.to_string()), detail.into());
+    }
+    for vault in save_vaults {
+        let detail = match vault.vault {
+            None => "Agents save in every vault without asking",
+            Some(_) => "Agents save here without asking",
+        };
+        row(words(&vault.to_string()), detail.into());
+    }
+    for AllowEntry { item, projects } in allow {
+        let field = item.field().map_or_else(|| "every field".to_owned(), words);
+        let projects = match &projects[..] {
+            [] => "every project".to_owned(),
+            named => quoted(named, ", "),
+        };
+        row(
+            words(item.item()),
+            format!(
+                "{} · {field} · {projects} · read without asking",
+                words(&item.to_string())
+            ),
+        );
+    }
+    for platform in approvals.into_keys() {
+        row(words(&platform), APPROVALS.into());
+    }
+    for unit in fillers {
+        row(words(&unit), FILLER.into());
+    }
+    for reference in references {
+        let ConfigReference {
+            plugin,
+            path,
+            reference,
+            command,
+            new,
+        } = reference;
+        if !new {
+            continue;
+        }
+        let mut detail = format!("Reads {}", words(&reference.to_string()));
+        if !command.is_empty() {
+            detail.push_str(&format!(" · runs {}", quoted(command, " ")));
+        }
+        row(
+            format!("{} · {}", words(plugin), words(&path.join("."))),
+            detail,
+        );
+    }
+    for ProviderClaim {
+        scheme,
+        plugin,
+        command,
+    } in providers
+    {
+        let detail = if command.is_empty() {
             "Vendetta's own plugin".to_owned()
         } else {
-            format!("Runs {}", command(&provider.command))
+            format!("Runs {}", quoted(command, " "))
         };
-        rows.push((
-            format!(
-                "{} serves {}://",
-                line(&provider.plugin),
-                line(&provider.scheme)
-            ),
+        row(
+            format!("{} serves {}://", words(plugin), words(scheme)),
             detail,
-        ));
+        );
     }
     rows
 }
 
-/// A config table's command, as one line.
-fn command(argv: &[String]) -> String {
-    line(&argv.join(" "))
+/// `texts` as [`words`], in quotes where one would not read as one.
+fn quoted(texts: &[String], between: &str) -> String {
+    let one = |text: &String| {
+        let words = words(text);
+        if words.is_empty() || words.contains([' ', ',', '"', '\'']) {
+            format!("\"{}\"", words.replace('"', "\\\""))
+        } else {
+            words
+        }
+    };
+    texts.iter().map(one).collect::<Vec<_>>().join(between)
 }
 
-fn projects(projects: &[String]) -> String {
-    if projects.is_empty() {
-        "every project".into()
-    } else {
-        projects
-            .iter()
-            .map(|project| line(project))
-            .collect::<Vec<_>>()
-            .join(", ")
+/// Whether `c` is no plain space and doesn't show as itself: a control, one that
+/// hides or reorders text, a blank.
+fn unseen(c: char) -> bool {
+    let printed = matches!(c, ' ' | '"' | '\'' | '\\') || c.escape_debug().count() == 1;
+    !printed
+        || matches!(
+            c,
+            '\u{115F}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{FFA0}'
+        )
+}
+
+/// `text` whole and on one line: what a reader would not see, or a client would
+/// drop, as its code.
+fn words(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut letters = text.chars().peekable();
+    while let Some(c) = letters.next() {
+        let edge = c == ' ' && (out.is_empty() || out.ends_with(' ') || letters.peek().is_none());
+        if c == '\\' {
+            out.push_str("\\\\");
+        } else if edge || unseen(c) {
+            out.push_str(&c.escape_unicode().to_string());
+        } else {
+            out.push(c);
+        }
     }
-}
-
-/// An allow entry's reference, field, and projects: what it lets agents read.
-fn allow_detail(entry: &AllowEntry) -> String {
-    format!(
-        "{} · {} · {}",
-        entry.item,
-        entry
-            .item
-            .field()
-            .map_or_else(|| "every field".to_owned(), line),
-        projects(&entry.projects)
-    )
-}
-
-/// Characters that reorder or hide text: bidirectional controls and
-/// zero-width ones, so an agent's words can't pose as the page's.
-fn invisible(c: char) -> bool {
-    matches!(c,
-        '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
-}
-
-/// Untrusted or provider text as one line: control characters as spaces,
-/// invisible ones gone, at most [`LINE`] characters.
-fn line(text: &str) -> String {
-    let clean: String = text
-        .chars()
-        .filter(|c| !invisible(*c))
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    cut(clean.trim(), LINE)
+    out
 }
 
 /// At most `max` characters, the last an ellipsis when cut.

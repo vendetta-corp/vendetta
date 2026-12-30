@@ -309,25 +309,20 @@ impl Secrets {
         let actor = actor_of(who);
         let current = self.current()?;
         self.with_store(|store| {
-            let pending = policy::pending(&current, &store.confirmed, &self.claims(&current))
+            let claims = self.claims(&current);
+            let pending = policy::pending(&current, &store.confirmed, &claims)
                 .ok_or_else(|| anyhow::anyhow!("Nothing waits for confirmation"))?;
-            let config_view = policy::tightened(&current.policy, &store.confirmed.policy);
-            let changes: Vec<vendetta_protocol::secrets::ConfigChange> =
-                crate::asks::confirm_changes(&config_view, &pending)
-                    .into_iter()
-                    .map(|(title, detail)| vendetta_protocol::secrets::ConfigChange {
-                        title,
-                        detail,
-                    })
-                    .collect();
+            let in_force = policy::tightened(&current.policy, &store.confirmed.policy);
+            let changes = crate::asks::card_changes(&in_force, &pending);
             let card_hash = crate::asks::secrets_confirm_hash(&changes, &pending.hash);
             ensure!(
-                pending.hash == hash || card_hash == hash,
+                pending.hash == hash
+                    || (card_hash == hash && changes != [crate::asks::elsewhere()]),
                 "changed: the config differs from what you reviewed; review it again"
             );
             // Providers confirmed before stay so while restarting.
             let mut providers = store.confirmed.providers.clone();
-            for claim in self.claims(&current) {
+            for claim in claims {
                 if !providers.contains(&claim) {
                     providers.push(claim);
                 }

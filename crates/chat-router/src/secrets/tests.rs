@@ -187,7 +187,7 @@ fn an_ask_and_a_confirmation_say_what_the_owner_types_or_confirms() {
             .ends_with("\nConfirmed.")
     );
 
-    // A row as long as `worker::shared_confirmed` makes them, including a long
+    // A row as long as `vendetta-secrets` makes them, including a long
     // dotted key title (> MAX_NAME), reaches the app whole.
     let mut launch = confirm.clone();
     let long_title = format!(
@@ -195,7 +195,8 @@ fn an_ask_and_a_confirmation_say_what_the_owner_types_or_confirms() {
         "a".repeat(80)
     );
     assert!(long_title.len() > MAX_NAME);
-    let detail = format!("\"{}\"", "\\u{200b}".repeat(18));
+    let detail = "\\u{200b}".repeat(25);
+    assert_eq!(detail.len(), MAX_WORDS);
     let changes = vec![
         contract::ConfigChange {
             title: long_title.clone(),
