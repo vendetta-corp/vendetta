@@ -233,8 +233,7 @@ impl Control {
                 Err(error) => return Err(unread(id, agent.pid, &start, error)),
             }
         }
-        let has_mod =
-            vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+        let has_mod = vendetta_agents::agents::harness::of(&agent).has_mod;
         if has_mod
             && !inspection
                 .as_ref()
@@ -317,7 +316,7 @@ impl Control {
         let provider = agent.provider.as_str();
         let held = || vendetta_agents::agents::dialogs::held(agent, pane, &*self.terminals);
         !command
-            && vendetta_agents::agents::harness::capabilities(provider).terminal_holds
+            && vendetta_agents::agents::harness::of(agent).terminal_holds
             && !matches!(held(), Ok(None))
             && matches!(
                 discovery::still_shows(provider, agent.pid, &*self.terminals, &agent.session_id),
@@ -482,8 +481,7 @@ impl Control {
         {
             return Ok(Some(MoveWaiting::Turn));
         }
-        let has_mod =
-            vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+        let has_mod = vendetta_agents::agents::harness::of(&agent).has_mod;
         let mut found_background = false;
         let inspection =
             match vendetta_agents::agents::interactive::inspect(&agent, &identity.start) {
@@ -763,7 +761,7 @@ impl Control {
             );
         }
         ensure!(
-            vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).transcripts,
+            vendetta_agents::agents::harness::of(&agent).transcripts,
             "unsupported provider"
         );
         let identity = self
@@ -807,7 +805,7 @@ impl Control {
             "native question pending"
         );
         ensure!(
-            !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod
+            !vendetta_agents::agents::harness::of(&agent).has_mod
                 || stale
                 || inspection
                     .as_ref()
@@ -907,7 +905,7 @@ impl Control {
     /// A bridged agent's composer shows no unsent text, which is activity;
     /// with its bridge stale, nothing else vouches that it shows at all.
     pub(super) fn composer_empty(&self, agent: &Agent, pane: &Pane, stale: bool) -> Result<()> {
-        let its = vendetta_agents::agents::harness::capabilities(agent.provider.as_str());
+        let its = vendetta_agents::agents::harness::of(agent);
         if !its.has_mod && !its.restarts_unknown {
             return Ok(());
         }
@@ -1053,20 +1051,13 @@ impl Control {
             Ok(Some(inspection))
                 if inspection.question.is_some()
                     || inspection.goes_on
-                    || (vendetta_agents::agents::harness::capabilities(
-                        inspected.provider.as_str(),
-                    )
-                    .has_mod
+                    || (vendetta_agents::agents::harness::of(&inspected).has_mod
                         && !stale
                         && inspection.can_submit != Some(true)) =>
             {
                 return Ok(rejected());
             }
-            Ok(None)
-                if vendetta_agents::agents::harness::capabilities(inspected.provider.as_str())
-                    .has_mod
-                    && !stale =>
-            {
+            Ok(None) if vendetta_agents::agents::harness::of(&inspected).has_mod && !stale => {
                 return Ok(rejected());
             }
             Err(_) if !stale => return Ok(rejected()),
@@ -1177,7 +1168,7 @@ impl Control {
         };
         // Its agent's messages are saved, or this one was before: whatever the agent does, it waits.
         let saves = self.agents.get(id).is_some_and(|identity| {
-            !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
+            !identity.session_id.is_empty() && inbox::saves(identity.can())
         });
         if saves || request.is_some_and(|request| matches!(inbox::find(request), Ok(Some(_)))) {
             return self.send_photo_files(id, images, text, request);
@@ -1200,7 +1191,7 @@ impl Control {
         // as a messaging plugin on this machine writes them: whoever sent the
         // bytes (a sandbox's host, another worker, the coordinator's app) has
         // no path on this disk.
-        if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_images {
+        if !vendetta_agents::agents::harness::of(&agent).native_images {
             return self.send_photo_files(id, images, words, request);
         }
         let start = &self
@@ -1318,7 +1309,7 @@ pub(super) fn activity_len_cached(
 /// native bridge went stale: an unknown agent whose bridge stopped reporting
 /// is judged by the state it last knew.
 pub(super) fn idle_state(agent: &Agent, start: &str) -> (State, bool, bool) {
-    if vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod
+    if vendetta_agents::agents::harness::of(agent).has_mod
         && agent.state == State::Unknown
         && agent.bridge_stale_ms.is_some()
         && let Some(stale) =

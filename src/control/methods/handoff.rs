@@ -112,11 +112,15 @@ fn told_before(
         Some((_, inner)) => conversation_identity(inner).map(|(provider, _)| (provider, manager)),
         None => conversation_identity(manager),
     };
-    key.filter(|(provider, _)| inbox::saves(provider))
-        .and_then(|(provider, session)| {
-            inbox::untold(&(provider.to_owned(), session.to_owned()), text, about).ok()
-        })
-        .unwrap_or(vendetta_agents::agents::relay::Left::All)
+    key.filter(|(provider, session)| {
+        inbox::saves(vendetta_agents::agents::harness::of_conversation(
+            provider, session,
+        ))
+    })
+    .and_then(|(provider, session)| {
+        inbox::untold(&(provider.to_owned(), session.to_owned()), text, about).ok()
+    })
+    .unwrap_or(vendetta_agents::agents::relay::Left::All)
 }
 
 /// What a new manager's brief says was asked: photos alone are the request.
@@ -1098,9 +1102,11 @@ impl Control {
             images,
             request,
         } = *first;
-        let sent = if images.is_empty()
-            || vendetta_agents::agents::harness::capabilities(provider).native_images
-        {
+        let shows = || match self.agents.get(id) {
+            Some(agent) => agent.can().native_images,
+            None => vendetta_agents::agents::harness::capabilities(provider).native_images,
+        };
+        let sent = if images.is_empty() || shows() {
             if images.is_empty() {
                 self.call(
                     "send_message",
@@ -1296,7 +1302,10 @@ impl Control {
                             let sent = self.send_first(&id, provider, first);
                             // Saved by that: it goes from there.
                             if let (Ok(_), Some(request)) = (&sent, first.request)
-                                && inbox::saves(provider)
+                                && self
+                                    .agents
+                                    .get(&id)
+                                    .is_some_and(|agent| inbox::saves(agent.can()))
                                 && matches!(
                                     super::conversation::inbox::first(request),
                                     Stands::Waits

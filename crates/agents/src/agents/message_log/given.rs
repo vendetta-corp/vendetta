@@ -23,6 +23,7 @@ use std::{
     time::Duration,
 };
 use vendetta_harness::{
+    Capabilities,
     native::{DialogEnd, StoredRow},
     wire::{LogPart, LogRecord, LogSaid},
 };
@@ -898,12 +899,22 @@ impl Keeper {
         Ok(())
     }
 
+    /// What the agent can do that the conversation's messages were given to last.
+    fn its(&self, key: &Key) -> Capabilities {
+        let open = self.given.get(key).map(|messages| &messages.open);
+        let to = open.and_then(|open| open.iter().rev().find_map(|open| open.to.as_ref()));
+        match to {
+            Some((agent, _)) => crate::agents::harness::of(agent),
+            None => crate::agents::harness::of_conversation(&key.0, &key.1),
+        }
+    }
+
     /// Settles what a stopped turn had not read, where no bridge tells of it: the harness forgets
     /// that. One given just as the turn ended can still begin the next, and has a while to. One
     /// that is matched may be back in its harness's own prompt, and go from there: [`Self::matched`]
     /// settles it.
     fn drop_unread(&mut self, key: &Key) -> Result<(), Error> {
-        let harness = crate::agents::harness::capabilities(&key.0);
+        let harness = self.its(key);
         if harness.native_interaction || harness.matches_messages {
             return Ok(());
         }
@@ -1027,7 +1038,7 @@ impl Keeper {
         }
         // Whatever the part holds was given before it was read.
         self.take_given()?;
-        if crate::agents::harness::capabilities(&key.0).matches_messages {
+        if self.its(key).matches_messages {
             return self.matched(key, part).map(Some);
         }
         self.ask(key)?;

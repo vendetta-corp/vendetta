@@ -21,6 +21,15 @@ pub(super) struct Identity {
 }
 
 impl Identity {
+    /// What it can do, by how it runs.
+    pub(super) fn can(&self) -> vendetta_harness::Capabilities {
+        let its = vendetta_agents::agents::harness::capabilities(self.provider.as_str());
+        match self.server == vendetta_agents::terminals::headless::server() {
+            true => its.kept(),
+            false => its,
+        }
+    }
+
     /// The same process with no conversation.
     fn unnamed(&self) -> Self {
         Self {
@@ -505,11 +514,17 @@ impl Control {
             compacting_ms: agent.compacting_ms,
             headless: agent.headless,
             saves_messages: !agent.session_id.is_empty()
-                && vendetta_agents::agents::message_log::inbox::saves(agent.provider.as_str()),
+                && vendetta_agents::agents::message_log::inbox::saves(
+                    vendetta_agents::agents::harness::of(agent),
+                ),
             saves_voice: !agent.session_id.is_empty()
-                && vendetta_agents::agents::message_log::inbox::saves(agent.provider.as_str()),
+                && vendetta_agents::agents::message_log::inbox::saves(
+                    vendetta_agents::agents::harness::of(agent),
+                ),
             takes_given: !agent.session_id.is_empty()
-                && vendetta_agents::agents::message_log::inbox::host_saves(agent.provider.as_str()),
+                && vendetta_agents::agents::message_log::inbox::host_saves(
+                    vendetta_agents::agents::harness::of(agent),
+                ),
         };
         if let Some(pane) = pane {
             described.project = pane.project().to_owned();

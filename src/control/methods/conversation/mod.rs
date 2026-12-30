@@ -308,7 +308,10 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
     // Mod tells them and their calls, omp's extension its task jobs. Progress
     // never waits on them, nor on a fresh scan: the exchange checks the
     // process itself.
-    let capabilities = vendetta_agents::agents::harness::capabilities(&provider);
+    let capabilities = control.agents.get(&args.id).map_or_else(
+        || vendetta_agents::agents::harness::capabilities(&provider),
+        |identity| identity.can(),
+    );
     if (capabilities.has_mod || capabilities.native_reports)
         && let Ok((_, agent)) = control.resolve_recent(&args.id)
         && let Some(identity) = control.agents.get(&args.id)

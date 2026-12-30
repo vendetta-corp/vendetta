@@ -72,7 +72,7 @@ impl Control {
             .get(id)
             .context("Agent identity unavailable")?
             .clone();
-        let capabilities = vendetta_agents::agents::harness::capabilities(agent.provider.as_str());
+        let capabilities = vendetta_agents::agents::harness::of(&agent);
         if identity.executable.as_os_str().is_empty()
             || agent.session_id.is_empty()
             || !capabilities.transcripts
@@ -415,8 +415,7 @@ impl Control {
                     >= i64::try_from(quiet.as_millis()).unwrap_or(i64::MAX)
             })
             && pane.is_some_and(|pane| self.composer_empty(agent, pane, true).is_ok())
-            && vendetta_agents::agents::harness::capabilities(agent.provider.as_str())
-                .restarts_unknown
+            && vendetta_agents::agents::harness::of(agent).restarts_unknown
     }
 
     /// Resumes the conversation of `entry` once its `process`, told to end, and
@@ -502,14 +501,13 @@ impl Control {
     pub(crate) fn integration_replaced(&mut self, id: &str) -> bool {
         // Decided by its listed provider first: resolving scans /proc afresh,
         // which for every idle agent of a harness with a Mod is wasted.
-        let Some((provider, start)) = self
+        let Some((capabilities, start)) = self
             .agents
             .get(id)
-            .map(|identity| (identity.provider.clone(), identity.start.clone()))
+            .map(|identity| (identity.can(), identity.start.clone()))
         else {
             return false;
         };
-        let capabilities = vendetta_agents::agents::harness::capabilities(provider.as_str());
         if capabilities.has_mod || !capabilities.native_interaction {
             return false;
         }

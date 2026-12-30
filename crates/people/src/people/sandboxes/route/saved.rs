@@ -45,9 +45,14 @@ pub(in crate::people::sandboxes) fn saves(link: &Link, entry: &Value) -> bool {
         .filter_map(|key| sandbox_key(name, key))
         .collect();
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let its = vendetta_agents::agents::harness::capabilities(provider);
+    let its = match entry["headless"] == true {
+        true => its.kept(),
+        false => its,
+    };
     entry["takes_given"] == true
         && !link.sandbox.attached
-        && message_log::inbox::saves(provider)
+        && message_log::inbox::saves(its)
         && crate::people::peers::shares::current()
             .given(&keys)
             .is_empty()

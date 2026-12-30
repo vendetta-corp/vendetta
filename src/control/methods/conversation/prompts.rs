@@ -418,8 +418,7 @@ fn send_once(
         discovery::Runs::Shared { server, session_id } => {
             // A command or `!` line is no message.
             let is_message = !args.text.trim_start().starts_with(['/', '!']);
-            let names = vendetta_agents::agents::harness::capabilities(agent.provider.as_str())
-                .names_messages;
+            let names = vendetta_agents::agents::harness::of(&agent).names_messages;
             let name = (is_message && names)
                 .then(|| message.name(&agent, &args.text))
                 .flatten();
@@ -451,7 +450,7 @@ fn send_once(
     };
     if let Some(switches) = switches {
         // Noted first: its record may be read as soon as it is typed. A `!` line is no message.
-        if vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).matches_messages
+        if vendetta_agents::agents::harness::of(&agent).matches_messages
             && !args.text.trim_start().starts_with('!')
             && let Some(listed) = control.agents.get(&args.id)
         {
@@ -542,7 +541,7 @@ pub(in crate::control::methods) fn submit_guarded(
         screen_input::{self, TakenBack, Unsent},
         screen_prompts,
     };
-    let capabilities = vendetta_agents::agents::harness::capabilities(agent.provider.as_str());
+    let capabilities = vendetta_agents::agents::harness::of(agent);
     if capabilities.terminal_holds {
         let holds = |text: &str| screen_input::holds(agent, pane, host, text);
         // What an earlier one left there goes first.
@@ -842,7 +841,7 @@ pub(super) fn set_agent_choice(
         .context("Agent identity unavailable")?
         .start
         .clone();
-    let capabilities = vendetta_agents::agents::harness::capabilities(agent.provider.as_str());
+    let capabilities = vendetta_agents::agents::harness::of(&agent);
     if !capabilities.has_mod
         && capabilities.native_interaction
         && vendetta_agents::agents::interactive::inspect(&agent, &start)
@@ -877,7 +876,7 @@ pub(super) fn set_agent_choice(
         let first = index == 0;
         let target = match control.typing_preflight(
             &id,
-            vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod,
+            vendetta_agents::agents::harness::of(&agent).has_mod,
             true,
             &mut typing_lock,
         ) {
@@ -1154,7 +1153,7 @@ pub(super) fn interrupt_agent(
     // A native bridge ends the turn as Escape does, with or without
     // a terminal; a turn a shared server runs ends there; others take Ctrl+C
     // in their pinned pane.
-    if vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_interaction {
+    if vendetta_agents::agents::harness::of(&agent).native_interaction {
         let start = &control
             .agents
             .get(&args.id)
@@ -1176,10 +1175,7 @@ pub(super) fn interrupt_agent(
                 }
                 Some(Ok((target, held)))
                     if target.pid == agent.pid
-                        && vendetta_agents::agents::harness::capabilities(
-                            agent.provider.as_str(),
-                        )
-                        .has_mod =>
+                        && vendetta_agents::agents::harness::of(&agent).has_mod =>
                 {
                     command = Some(held);
                 }

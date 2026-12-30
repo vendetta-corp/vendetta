@@ -431,6 +431,13 @@ impl Kept {
             })
             .collect()
     }
+    /// What is noted of the process `pid` started at `start`.
+    pub fn of(pid: u32, start: &str) -> Option<Self> {
+        Self::all()
+            .into_iter()
+            .map(|(_, kept)| kept)
+            .find(|kept| kept.pid == pid && kept.start == start)
+    }
     pub fn runs(&self) -> bool {
         // One without a start says nothing of which process it was.
         !self.start.is_empty()

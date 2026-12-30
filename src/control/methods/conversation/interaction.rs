@@ -113,7 +113,7 @@ pub(super) fn read_agent_dialog(
         .start
         .clone();
     // A harness with no Mod tells of none: its screen alone shows one.
-    let bridged = vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+    let bridged = vendetta_agents::agents::harness::of(&agent).has_mod;
     // A permission prompt stays the terminal's, as it was. A harness whose
     // messages go natively (omp) is held only by what typed input meets.
     let typed = args.screen
@@ -190,7 +190,7 @@ pub(super) fn answer_agent_dialog(
     let Ok((pane, agent)) = control.controllable(&args.id) else {
         return refused("unavailable");
     };
-    let bridged = vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+    let bridged = vendetta_agents::agents::harness::of(&agent).has_mod;
     let start = control
         .agents
         .get(&args.id)

@@ -28,7 +28,7 @@ pub fn place(panes: &mut [Pane]) {
 fn agent(program: &ProgramStatus) -> Option<Agent> {
     agent_unless(program, |name, pid| {
         let command_line = vendetta_protocol_rt::process::command_line(pid).unwrap_or_default();
-        crate::agents::harness::detect::harness(name, &command_line).is_some()
+        crate::agents::harness::detect::agent(name, &command_line, pid).is_some()
     })
 }
 
