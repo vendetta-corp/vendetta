@@ -125,7 +125,7 @@ fn clear_key_of(provider: &str, screen: &str) -> Option<String> {
 /// Whether the agent's harness reads what has its terminal's keys off the
 /// screen's cells, and so says for certain when its prompt has them (Codex).
 fn reads_holds(agent: &Agent) -> bool {
-    crate::agents::harness::capabilities(agent.provider.as_str()).terminal_holds
+    crate::agents::harness::of(agent).terminal_holds
 }
 
 /// What the owner can answer of what holds the agent's pane now, read off its
@@ -262,7 +262,7 @@ pub fn clear_prompt(
     host: &dyn Terminal,
     typing_lock: Option<&mut Option<crate::agents::screen_input::TypingLock>>,
 ) -> std::result::Result<bool, crate::agents::screen_input::Busy> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).screen_prompts {
+    if !crate::agents::harness::of(agent).screen_prompts {
         return Ok(false);
     }
     let Some(pane) = live(pane) else {
@@ -324,13 +324,13 @@ const SETTLE: Duration = Duration::from_millis(250);
 /// Whether the agent's harness has a Mod that tells of its dialogs; one
 /// without is read off its screen alone (Codex).
 fn bridged(agent: &Agent) -> bool {
-    crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
+    crate::agents::harness::of(agent).has_mod
 }
 
 /// Whether the question the agent asks, if it asks one, is its bridge's to put
 /// to the owner; one of a harness with none is a dialog of its terminal's.
 pub fn asks_natively(agent: &Agent) -> bool {
-    let its = crate::agents::harness::capabilities(agent.provider.as_str());
+    let its = crate::agents::harness::of(agent);
     agent.question_pending && (its.has_mod || its.native_interaction)
 }
 

@@ -160,13 +160,17 @@ fn a_reply_without_tool_calls_is_final() {
         blob_root: None,
         text_end: 0,
     };
-    let reply = json!({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
-        "content": "done ![shot](/tmp/a.png)"});
+    let mut reply = json!({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+        "created_at": "2026-12-28T09:00:00Z", "content": "done ![shot](/tmp/a.png)"});
     let message = Agy.parse_final(&reply, &context).unwrap().unwrap();
     assert_eq!(
         (message.id.as_str(), message.text.as_str()),
-        ("agy-step-3", "done ![shot](/tmp/a.png)")
+        ("agy-2026-12-28T09:00:00Z-3", "done ![shot](/tmp/a.png)")
     );
+    // After a `/rewind` the numbers come again.
+    reply["created_at"] = "2026-12-28T09:05:00Z".into();
+    let again = Agy.parse_final(&reply, &context).unwrap().unwrap();
+    assert_eq!(again.id, "agy-2026-12-28T09:05:00Z-3");
     assert!(matches!(Agy.turn_event(&reply, 0), TurnEvent::Closed));
     let commentary = json!({"type": "PLANNER_RESPONSE", "status": "DONE", "content": "Let me look",
         "tool_calls": [{"name": "run_command", "args": {"CommandLine": "ls"}}]});
@@ -207,6 +211,20 @@ fn its_commands_are_typed_built_ins() {
             .any(|command| command.name == "config" || command.name == "clear")
     );
     assert!(Agy.commands(None, false, "/w").1.is_empty());
+}
+
+#[test]
+fn without_a_terminal_its_server_says_which_commands_it_takes() {
+    let goal = vendetta_harness::wire::Reported {
+        name: "goal".into(),
+        description: "Go on until it is done".into(),
+        source: "builtin".into(),
+    };
+    let (live, commands) = Agy.commands(Some(vec![goal]), false, "/w");
+    assert!(live);
+    let names: Vec<_> = commands.iter().map(|command| &*command.name).collect();
+    assert_eq!(names, ["effort", "model", "goal"]);
+    assert_eq!(commands[2].hint.as_deref(), Some("<goal>"));
 }
 
 #[test]

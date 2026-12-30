@@ -8,7 +8,7 @@ use super::{hearing, queue};
 use std::sync::{Condvar, Mutex};
 use vendetta_agents::agents::{
     annotations::worker_note,
-    bindings, homes,
+    bindings, harness, homes,
     launch::last_start,
     message_log::{
         Sending, Went, attached,
@@ -284,10 +284,10 @@ fn refused(id: &str, reason: InputBlockReason) -> Sent {
 pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Result<Option<Sent>> {
     let past = control.archives.get(&args.id).cloned();
     let saves = match (control.agents.get(&args.id), &past) {
-        (Some(identity), _) => {
-            !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
+        (Some(identity), _) => !identity.session_id.is_empty() && inbox::saves(identity.can()),
+        (None, Some(entry)) => {
+            !entry.session_id.is_empty() && inbox::saves(harness::of_entry(entry))
         }
-        (None, Some(entry)) => !entry.session_id.is_empty() && inbox::saves(&entry.provider),
         // It may be saved from before, under an ID its agent no longer has.
         (None, None) => args.request.is_some(),
     };
@@ -667,7 +667,10 @@ pub(in crate::control::methods) fn save_for(
         text: text.to_owned(),
         ..Default::default()
     };
-    let saves = (inbox::saves(&stopped.provider), false);
+    let saves = (
+        inbox::saves(harness::of_conversation(stopped.provider.as_str(), session)),
+        false,
+    );
     let saved = save(control, "send_message", &args, saves, None, |_, _| {
         Ok(Some(whom))
     })?;
@@ -713,7 +716,6 @@ pub(in crate::control::methods) fn refuse_used(
     provider: &str,
     chat: &str,
 ) -> Result<()> {
-    use vendetta_agents::agents::harness;
     if !harness::capabilities(provider).session_at_launch || control.goes_on_with_a_chat()? {
         return Ok(());
     }
@@ -741,9 +743,8 @@ pub(in crate::control::methods) fn save_first(
     (text, images, files): (&str, &[vendetta_media::Image], &[String]),
     waits: bool,
 ) -> Result<bool> {
-    if !vendetta_agents::agents::harness::capabilities(provider).session_at_launch
-        || !inbox::saves(provider)
-    {
+    let its = harness::capabilities(provider);
+    if !its.session_at_launch || !inbox::saves(its) {
         return Ok(false);
     }
     let failed = |error: Error| match error {
@@ -788,7 +789,7 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
     let (provider, session) = vendetta_protocol::conversation_identity(conversation)
         .context("It names no conversation")?;
     ensure!(
-        inbox::saves(provider),
+        inbox::saves(harness::of_conversation(provider, session)),
         "unsupported: no message to a {provider} agent is saved"
     );
     // One of a move given up may wait here still, where nothing was heard of that.

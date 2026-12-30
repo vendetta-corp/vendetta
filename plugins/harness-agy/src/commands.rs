@@ -1,9 +1,10 @@
 //! agy's built-ins that run from a message, as its `/` list names them
 //! (agy 1.5.26). Those that open a panel or a picker (`/config`, `/resume`,
-//! `/permissions`, `/mcp`) stay the terminal's. Commands are typed into its
-//! terminal.
+//! `/permissions`, `/mcp`) stay the terminal's. Without a terminal its server
+//! says what it takes ([`reported`]).
 
 use vendetta_harness::Command;
+use vendetta_harness::wire::Reported;
 
 const BUILTINS: &[(&str, &str, Option<&str>)] = &[
     (
@@ -64,4 +65,21 @@ pub(crate) fn list() -> Vec<Command> {
             source: "builtin".into(),
         })
         .collect()
+}
+
+/// What agy's server said it takes, with `/model` and `/effort`, which its keeper answers.
+pub(crate) fn reported(reported: Vec<Reported>) -> Vec<Command> {
+    let own = list().into_iter();
+    let own = own.filter(|command| matches!(command.name.as_str(), "effort" | "model"));
+    let hint = |name: &str| {
+        let known = BUILTINS.iter().find(|(known, ..)| *known == name);
+        known.and_then(|(_, _, hint)| hint.map(str::to_owned))
+    };
+    let said = reported.into_iter().map(|command| Command {
+        hint: hint(&command.name),
+        name: command.name,
+        description: command.description,
+        source: command.source,
+    });
+    own.chain(said).collect()
 }

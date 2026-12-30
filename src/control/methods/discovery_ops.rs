@@ -335,8 +335,7 @@ impl Control {
             .flat_map(|pane| pane.agents.iter().map(move |other| (Some(pane), other)))
             .chain(self.unplaced.iter().map(|found| (None, &found.agent)))
             .filter(|(_, other)| {
-                vendetta_agents::agents::harness::capabilities(other.provider.as_str()).has_mod
-                    && Some(other.pid) != except
+                vendetta_agents::agents::harness::of(other).has_mod && Some(other.pid) != except
             });
         for (pane, other) in others {
             let start = Self::identity(pane, other).start;

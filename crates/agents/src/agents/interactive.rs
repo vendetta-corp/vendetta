@@ -435,14 +435,14 @@ pub fn rejected(error: &anyhow::Error) -> bool {
 }
 
 pub fn inspect(agent: &Agent, start: &str) -> Result<Option<Inspection>> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).native_interaction {
+    if !crate::agents::harness::of(agent).native_interaction {
         return Ok(None);
     }
     Client::new(agent, start, directory()?)?.inspect()
 }
 
 pub fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<TodoSnapshot>)> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).native_reports {
+    if !crate::agents::harness::of(agent).native_reports {
         return Ok((false, None));
     }
     let client = Client::new(agent, start, directory()?)?;
@@ -475,7 +475,7 @@ pub fn read_live(
     after: Option<String>,
     wait: Duration,
 ) -> Result<AgentLive> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).native_interaction {
+    if !crate::agents::harness::of(agent).native_interaction {
         return Ok(AgentLive::default());
     }
     Client::new(agent, start, directory()?)?.live(after, wait)
@@ -493,7 +493,7 @@ pub struct UsageReading {
 
 /// A Mod bridge's reading of its session; none before the Mod read one.
 pub fn read_usage(agent: &Agent, start: &str) -> Result<Option<UsageReading>> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+    if !crate::agents::harness::of(agent).has_mod {
         return Ok(None);
     }
     let client = Client::new(agent, start, directory()?)?;
@@ -522,7 +522,7 @@ pub fn read_tools(
     agent: &Agent,
     start: &str,
 ) -> Result<(Vec<ToolCall>, Vec<vendetta_harness::native::Subagent>)> {
-    let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+    let capabilities = crate::agents::harness::of(agent);
     if !capabilities.has_mod && !capabilities.native_reports {
         return Ok(Default::default());
     }
@@ -562,7 +562,7 @@ pub fn read_tools(
 /// The slash commands the running agent reports, `None` when its bridge
 /// reports none. Read-only.
 pub fn read_commands(agent: &Agent, start: &str) -> Result<Option<Vec<Reported>>> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).native_reports {
+    if !crate::agents::harness::of(agent).native_reports {
         return Ok(None);
     }
     Client::new(agent, start, directory()?)?.commands()
@@ -605,7 +605,7 @@ pub fn send_text(
             .context("Native text target is unavailable")?;
         ensure!(
             inspection.question.is_none()
-                && if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+                && if crate::agents::harness::of(agent).has_mod {
                     inspection.can_submit == Some(true)
                 } else {
                     inspection.text_supported
@@ -621,7 +621,7 @@ pub fn send_text(
     let takes_ids = preflight().map_err(|_| rejection("Native text preflight was rejected"))?;
     // A Mod bridge enforces idleness itself; the others queue like Enter,
     // after the caller checked the observed state.
-    let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+    let capabilities = crate::agents::harness::of(agent);
     let request = match capabilities.names_messages && (capabilities.has_mod || takes_ids) {
         true => message
             .give(agent, process_start, text)
@@ -682,7 +682,7 @@ pub(super) fn type_text(
     message: &mut Sending,
 ) -> Result<String> {
     ensure!(
-        crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
+        crate::agents::harness::of(agent).has_mod,
         "Only a harness with a Mod is typed into through it"
     );
     let client = directory()
@@ -738,7 +738,7 @@ pub(super) struct Told {
 
 pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
     ensure!(
-        crate::agents::harness::capabilities(agent.provider.as_str()).names_messages,
+        crate::agents::harness::of(agent).names_messages,
         "Only a harness that names messages tells of them"
     );
     let client = Client::new(agent, start, directory()?)?;
@@ -765,7 +765,7 @@ pub fn send_image(
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native image target is unavailable"))?;
-    let names = crate::agents::harness::capabilities(agent.provider.as_str()).names_messages;
+    let names = crate::agents::harness::of(agent).names_messages;
     client
         .send_image(images, text, |bridge| match names && bridge.takes_ids {
             true => message.give(agent, start, text),
@@ -786,7 +786,7 @@ pub fn read_approvals(
     agent: &Agent,
     start: &str,
 ) -> Result<Vec<vendetta_harness::native::Approval>> {
-    let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+    let capabilities = crate::agents::harness::of(agent);
     if !capabilities.has_mod && !capabilities.native_interaction {
         return Ok(Vec::new());
     }
@@ -878,7 +878,7 @@ pub fn choose(agent: &Agent, start: &str, model: Option<&str>, effort: Option<&s
 /// longer held it, as once it reached the agent; any other error when what
 /// became of it is unknown. Never repeated.
 pub fn withdraw(agent: &Agent, start: &str, command: &str) -> Result<()> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).saves_messages {
+    if !crate::agents::harness::of(agent).saves_messages {
         return Err(rejection("Its bridge gives no held prompt back"));
     }
     let client = directory()
@@ -959,7 +959,8 @@ impl Client {
         directory: PathBuf,
     ) -> Result<Self> {
         ensure!(
-            crate::agents::harness::capabilities(provider).native_interaction,
+            crate::agents::harness::capabilities(provider).native_interaction
+                || vendetta_harness::native::is_kept(pid),
             "Provider does not support native interaction"
         );
         ensure!(
@@ -1495,7 +1496,8 @@ fn same_socket(directory: &Path, path: &Path, before: &fs::Metadata) -> Result<(
 
 fn verify_peer(stream: &UnixStream, identity: &Identity, owner: u32) -> Result<()> {
     let (pid, uid) = vendetta_protocol_rt::process::peer(stream)?;
-    let mod_helper = crate::agents::harness::capabilities(&identity.provider).has_mod;
+    let mod_helper = crate::agents::harness::capabilities(&identity.provider).has_mod
+        || vendetta_harness::native::is_kept(identity.pid);
     ensure!(
         (pid == identity.pid && !mod_helper
             || mod_helper

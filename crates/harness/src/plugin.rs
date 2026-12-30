@@ -25,7 +25,7 @@ pub struct Capabilities {
     pub native_images: bool,
     /// A native extension or Mod answers questions and delivers images.
     pub native_interaction: bool,
-    /// The Claude Mod runs inside it.
+    /// Vendetta's bridge runs in it, or keeps it: turns, questions and approvals go through that.
     pub has_mod: bool,
     /// The native bridge reports the agent's todos and slash commands.
     pub native_reports: bool,
@@ -149,6 +149,25 @@ impl Capabilities {
             plugin_transcripts: has(Capability::PluginTranscripts),
             restarts_unknown: has(Capability::RestartsUnknown),
             headless: has(Capability::Headless),
+        }
+    }
+    /// Of its agent that runs without a terminal: all goes through its keeper, whatever the harness
+    /// can do in a terminal, and there is no screen to read.
+    pub fn kept(self) -> Self {
+        Self {
+            has_mod: true,
+            native_interaction: true,
+            native_images: false,
+            native_reports: true,
+            changes_model_live: true,
+            names_messages: true,
+            saves_messages: true,
+            matches_messages: false,
+            screen_prompts: false,
+            terminal_holds: false,
+            transcript_status: false,
+            idle_until_recorded: false,
+            ..self
         }
     }
 }
@@ -1103,6 +1122,39 @@ pub fn owned(values: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The worker's flags and the clients' list say the same of an agent without a terminal.
+    #[test]
+    fn a_headless_agents_flags_are_what_its_clients_read() {
+        use Capability::*;
+        let all = [
+            NativeImages,
+            NativeInteraction,
+            ModBridge,
+            NativeReports,
+            ChangesModelLive,
+            NamesMessages,
+            SavesMessages,
+            TranscriptStatus,
+            ScreenPrompts,
+            IdleUntilRecorded,
+            TerminalHolds,
+            MatchesMessages,
+            QueuesPrompts,
+            QuestionNotes,
+            Headless,
+        ];
+        for declared in [&all[..], &[Headless]] {
+            let kept: Vec<Capability> = all
+                .into_iter()
+                .filter(|one| one.kept().unwrap_or(declared.contains(one)))
+                .collect();
+            assert_eq!(
+                Capabilities::declared(declared).kept(),
+                Capabilities::declared(&kept)
+            );
+        }
+    }
 
     struct Observed;
 

@@ -136,6 +136,10 @@ fn load_paths(
             hook.compacting_ms = None;
             hook.stale = true;
         }
+        // Its keeper speaks for it alone, whatever hooks run in it too.
+        if hook.headless {
+            records.retain(|record| record.shared);
+        }
         records.push(hook);
     }
     (hooks, observed)

@@ -590,7 +590,7 @@ fn agent_info_now(control: &mut Control, _name: &str, arguments: Value) -> Resul
         vendetta_agents::agents::harness::info::read(&provider, &session_id, hint.as_deref())?;
     // A bridged session's account limits are as current as its live sessions'
     // newest reading, however the conversation is named.
-    if vendetta_agents::agents::harness::capabilities(&provider).has_mod {
+    if vendetta_agents::agents::harness::of_conversation(&provider, &session_id).has_mod {
         match args
             .id
             .clone()
@@ -1042,13 +1042,17 @@ pub(super) fn live_created(agent: &Value) -> Option<i64> {
 /// ended: right after a restart history has one that no listing does.
 fn saves_messages(entry: &history::Entry) -> bool {
     !entry.session_id.is_empty()
-        && vendetta_agents::agents::message_log::inbox::saves(&entry.provider)
+        && vendetta_agents::agents::message_log::inbox::saves(
+            vendetta_agents::agents::harness::of_entry(entry),
+        )
 }
 
 /// Whether its sandbox's host may save them.
 fn takes_given(entry: &history::Entry) -> bool {
     !entry.session_id.is_empty()
-        && vendetta_agents::agents::message_log::inbox::host_saves(&entry.provider)
+        && vendetta_agents::agents::message_log::inbox::host_saves(
+            vendetta_agents::agents::harness::of_entry(entry),
+        )
 }
 
 /// Each row's `created_ms`, by its conversation: the time kept for it, else

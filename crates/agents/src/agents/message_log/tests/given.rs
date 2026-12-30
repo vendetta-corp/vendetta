@@ -441,7 +441,7 @@ fn a_log_that_never_opens_is_waited_for_only_so_long() {
     }
     assert!(started.elapsed() >= limit);
     // Nothing is saved there: words go as photos do.
-    assert!(inbox::never_opens() && !inbox::saves("claude"));
+    assert!(inbox::never_opens() && !inbox::saves(crate::agents::harness::capabilities("claude")));
     // It would wait a minute for a log that may still open.
     let mut send = Sending::of(Some("photo".into()));
     assert!(send.give(&agent.0, &agent.1, "words").unwrap().is_none());
@@ -1214,6 +1214,27 @@ fn a_command_of_the_inbox_is_its_record_or_has_a_place_of_its_own() {
     assert_eq!(state("c2").0, State::Read);
 }
 
+/// As a harness logs one that writes it as any words, a moment before its keeper names the row.
+#[test]
+fn a_command_logged_as_words_waits_for_its_keepers_word() {
+    let desk = Desk::new("log-inbox-command-words");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let taken = inbox::accept(&session_key(&agent), "c1", "/compact", &kept(true)).unwrap();
+    let id = Sending::kept(taken, false).give(&agent, &start, "/compact");
+    let id = id.unwrap().unwrap();
+    desk.write(&[desk.prompt("row", "/compact", false)]);
+    desk.read(&mut keeper);
+    assert_eq!(state("c1").0, State::Given);
+    tell(&[(&id, "row", 0)], &[]);
+    keeper.take_given().unwrap();
+    keeper.follow_given().unwrap();
+    desk.read(&mut keeper);
+    assert_eq!(state("c1").0, State::Read);
+    assert_eq!(rows(&keeper).len(), 1);
+}
+
 #[test]
 fn a_message_of_the_inbox_whose_agent_ended_may_have_arrived() {
     let desk = Desk::new("log-inbox-ended");
@@ -1285,7 +1306,7 @@ fn a_message_of_a_sandboxs_host_goes_under_its_id_and_never_to_a_bridge_that_wou
     assert!(!runs_once(&Sending::under(id.clone()), &older));
     assert!(runs_once(&Sending::under(id), &now));
     vendetta_layers_testing::serve();
-    let bridged = vendetta_layers_testing::BRIDGED;
+    let bridged = crate::agents::harness::capabilities(vendetta_layers_testing::BRIDGED);
     assert!(inbox::host_saves(bridged) && !inbox::saves(bridged));
 }
 
@@ -1970,7 +1991,7 @@ fn a_chat_whose_agent_ended_in_its_turn_is_told_of_a_message_it_was_not_given() 
         let notes = crate::agents::annotations::notes().notes;
         notes.last().unwrap().text.clone()
     };
-    let ended = "Claude ended in the middle of its turn.";
+    let ended = "claude ended in the middle of its turn.";
     assert_eq!(lost(11), ended);
     inbox::accept(&key, "device-1", "words", &kept(false)).unwrap();
     let waits = "What waited for it goes with your next message.";
@@ -2010,7 +2031,7 @@ fn said_of_lost() -> Vec<String> {
     notes.map(|note| note.text).collect()
 }
 
-const LOST: &str = "Claude ended in the middle of its turn. What waited for it goes with your next \
+const LOST: &str = "claude ended in the middle of its turn. What waited for it goes with your next \
                     message.";
 
 #[test]

@@ -48,6 +48,20 @@ test("Cancel on a prompt waiting mid-turn takes it back before the agent has it"
   expect(screen.queryByRole("menuitem", { name: "Resend" })).toBeNull();
 });
 
+test("Send now shows for an agent without a terminal, whatever its harness does in one", async () => {
+  const { user } = await openApp("#/topic/t5");
+  const photos = () => screen.getByRole("main", { name: "Product photos" });
+  const actions = () => all(".queued__actions button", photos()).map((el) => el.textContent);
+  await mock("/turn-hold");
+  await mock("/headless?topic=t5");
+  await user.type(composer(), "Start on the photos");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(photos().querySelector(".strip")).not.toBeNull());
+  await user.type(composer(), "The red one first");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(actions()).toContain("Send now"));
+});
+
 test("Cancel shows only while Vendetta can keep the prompt, waits for the answer, and a late press says it already went", async () => {
   const { user } = await openApp("#/topic/t4");
   await user.type(composer(), "A plain prompt");

@@ -58,8 +58,9 @@ pub struct Snapshot {
     pub limit: Option<Hit>,
     /// The main loop's last turn ended on the program's login refused, until another starts.
     pub auth_failed: bool,
-    /// The main loop's last turn ended on an unrecovered error, until another starts.
-    pub turn_error: bool,
+    /// The main loop's last turn ended on an unrecovered error, until another starts: its cause in
+    /// fixed words of the harness's own, never the provider's; empty where it says none.
+    pub turn_error: Option<String>,
     /// The permission mode, as the program's engine reports it.
     pub permission_mode: Option<String>,
     /// The main loop's current turn, which changes as each turn starts.

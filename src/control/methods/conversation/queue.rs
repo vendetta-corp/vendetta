@@ -108,7 +108,10 @@ pub(super) fn check(key: &(String, String), text: &str, kept: &Kept) -> Result<(
 pub(super) fn is_given(message: &Message) -> bool {
     match message.in_sandbox() {
         true => sandboxes::is_given(&message.session),
-        false => inbox::saves(&message.harness),
+        false => inbox::saves(vendetta_agents::agents::harness::of_conversation(
+            &message.harness,
+            &message.session,
+        )),
     }
 }
 

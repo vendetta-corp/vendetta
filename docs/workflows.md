@@ -109,7 +109,8 @@ Claude (in a terminal), omp, and OpenCode sessions read their workflows in their
 prompt, read again at most every 30 seconds, so a change or a new role applies to the next
 turn. A headless Claude gets them at start in its system prompt (or on its first prompt when started
 by a schedule); when they or its role change, they go once on its next prompt (and again after
-compaction). A Codex agent
+compaction). Antigravity gets them as its conversation starts, and once more on the next prompt after
+they change. A Codex agent
 Vendetta starts or resumes gets them as its developer instructions, which outlast
 compaction; past 8 KiB, or when its role changes, they go once ahead of its next prompt or
 brief. Other harnesses get them once, ahead of the first prompt Vendetta sends. A harness's

@@ -304,7 +304,7 @@ pub struct Router {
     /// when it starts and once when it settles. Only that chat waits; messaging
     /// stays available.
     unconfirmed: HashSet<(String, &'static str)>,
-    /// Whether what an earlier process left in delivery was looked at.
+    /// Whether what an earlier router left in delivery was looked at.
     earlier_settled: bool,
     questions: HashMap<String, Draft>,
     /// The dialog each conversation's terminal shows that the owner answers
@@ -942,6 +942,12 @@ impl Router {
     /// list has none.
     pub(crate) fn has(&mut self, provider: &str, capability: Capability) -> bool {
         self.harnesses().has(provider, capability)
+    }
+
+    /// The same of one agent, which may do more or less without a terminal.
+    pub(crate) fn can(&mut self, agent: &Agent, capability: Capability) -> bool {
+        self.harnesses()
+            .can(agent.provider.as_str(), agent.headless, capability)
     }
 
     /// The worker's harnesses, read again after it says they changed; the

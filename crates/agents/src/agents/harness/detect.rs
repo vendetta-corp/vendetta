@@ -17,6 +17,18 @@ fn named_in(harnesses: &[&'static Harness], name: &str) -> Option<&'static Harne
         .copied()
 }
 
+/// The harness that process `pid`, named `name`, is an agent of without a terminal, whatever its
+/// command line says: one its keeper holds.
+pub fn kept(name: &str, pid: u32) -> Option<&'static Harness> {
+    named(name)
+        .filter(|harness| harness.capabilities.headless && vendetta_harness::native::is_kept(pid))
+}
+
+/// The harness that process `pid`, named `name`, running `command_line`, is an agent of.
+pub fn agent(name: &str, command_line: &[u8], pid: u32) -> Option<&'static Harness> {
+    harness(name, command_line).or_else(|| kept(name, pid))
+}
+
 /// A process named `name` is identified by its command line: a runtime
 /// running a harness's script, a harness whose services or another program
 /// share its name, or

@@ -138,7 +138,7 @@ impl Router {
     pub(super) fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
         // A harness with no native questions: only a dialog its screen shows,
         // which asks, or held a message.
-        if !self.has(agent.provider.as_str(), Capability::NativeInteraction)
+        if !self.can(agent, Capability::NativeInteraction)
             && (agent.question_pending || self.screen_held.contains(&agent.conversation_key))
         {
             let (question, call, unread) = self.dialog_question(agent)?;
@@ -150,7 +150,7 @@ impl Router {
                 unread,
             });
         }
-        let native = self.has(agent.provider.as_str(), Capability::NativeInteraction);
+        let native = self.can(agent, Capability::NativeInteraction);
         if !native {
             // The question its terminal showed has ended, unseen.
             self.dialogs.remove(&agent.conversation_key);
@@ -197,8 +197,7 @@ impl Router {
         let key = &agent.conversation_key;
         let screen = self.screen_held.contains(key);
         // A question its bridge asks is the bridge's to show.
-        let native = agent.question_pending
-            && self.has(agent.provider.as_str(), Capability::NativeInteraction);
+        let native = agent.question_pending && self.can(agent, Capability::NativeInteraction);
         if (agent.state != AgentState::Input && !screen) || native {
             self.dialogs.remove(key);
             self.uncarded.remove(key);
@@ -386,7 +385,7 @@ impl Router {
     /// agent's terminal, as its chat takes it: every command, and all that
     /// goes to a harness with no bridge.
     pub(super) fn typed(&mut self, agent: &Agent, command: bool) -> bool {
-        command || !self.has(agent.provider.as_str(), Capability::NativeInteraction)
+        command || !self.can(agent, Capability::NativeInteraction)
     }
 
     /// Whether a dialog of the agent's terminal is open as last read, or not
@@ -953,8 +952,7 @@ impl Router {
     /// Whether the question `agent` asks may only not be drawn yet, as its
     /// terminal, which alone shows it, is not known to for a moment.
     fn not_drawn(&mut self, agent: &Agent) -> bool {
-        if agent.pane.is_empty() || self.has(agent.provider.as_str(), Capability::NativeInteraction)
-        {
+        if agent.pane.is_empty() || self.can(agent, Capability::NativeInteraction) {
             return false;
         }
         let now = std::time::Instant::now();

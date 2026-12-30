@@ -80,8 +80,12 @@ struct VendettaApp: App {
                 .environment(playback)
                 .preferredColorScheme(appearance.scheme)
                 .environment(\.rowSize, rowSize)
-                .onAppear { computers.model.start() }
+                .onAppear {
+                    computers.unlock()
+                    computers.model.start()
+                }
                 .onOpenURL { url in
+                    computers.unlock()
                     // A pairing link always pairs, as when the server refused this device's token.
                     if let link = PairingLink(url.absoluteString) {
                         computers.model.pair(link, deviceName: UIDevice.current.name)
@@ -89,6 +93,7 @@ struct VendettaApp: App {
                 }
         }
         .onChange(of: phase, initial: true) { _, phase in
+            computers.unlock()
             computers.model.sceneChanged(phase)
             if Self.isForeground(phase), !Self.testing, !Self.hostsUnitTests {
                 Task { await AppDelegate.requestNotificationsOnce() }
@@ -108,7 +113,12 @@ struct VendettaApp: App {
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor static var computers: Computers?
     /// The computer's the app shows.
-    @MainActor static var model: AppModel? { computers?.model }
+    @MainActor static var model: AppModel? {
+        computers?.unlock()
+        return computers?.model
+    }
+
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) { Self.computers?.unlock() }
 
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil

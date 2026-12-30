@@ -309,7 +309,7 @@ its input, then `read`, or `dropped` when it never will (Claude refused it after
 Escape in its terminal, or the agent exited first), or `cancelled` when the owner
 took it back first: clients mark a dropped one not delivered and offer to send
 its text again, as a new message, and mark a cancelled one cancelled. While one
-waits and its agent runs a turn, and the agent's harness has `delivers_now`,
+waits and its agent runs a turn, and the agent's harness has `delivers_now` or the agent is `headless`,
 clients offer Send now: `press` with `data: "n:now"` on that owner message stops
 the turn (an interrupt) and what waits for it goes at once as the next turn; a
 toast says how it went. One the turn took meanwhile stops nothing: the turn goes on

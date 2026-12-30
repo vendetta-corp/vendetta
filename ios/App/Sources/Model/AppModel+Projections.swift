@@ -399,9 +399,11 @@ extension AppModel {
         project(all, listing: true)
     }
 
-    /// Whether a chat's agent runs on a harness that takes Send now.
-    private func deliversNow(_ topic: String) -> Bool {
-        (chat.topics[topic]?.provider ?? providerByTopic[topic]).map { harnesses.has($0, "delivers_now") } ?? false
+    /// Whether a chat's agent takes Send now: its harness does, or it runs without a
+    /// terminal, where what keeps it sends what waits.
+    func deliversNow(_ topic: String) -> Bool {
+        if chat.topics[topic]?.headless == true { return true }
+        return (chat.topics[topic]?.provider ?? providerByTopic[topic]).map { harnesses.has($0, "delivers_now") } ?? false
     }
 
     /// Every chat's cards, as the harnesses or the agents' providers become known.
