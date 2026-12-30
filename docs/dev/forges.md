@@ -4,8 +4,7 @@ Issues and pull requests from GitHub, GitLab, and Forgejo as a [plugin page](plu
 with open pulls' CI and review. Config: [plugins](../plugins.md#forges),
 [keys](../configuration-keys.md).
 
-- `crates/forge`: what every forge shares; no HTTP. `plugins/forges`: one module per forge, made in
-  `main.rs`'s `make`.
+- `crates/forge`: what every forge shares; no HTTP.
 - `plugins/github` keeps the github.com login and serves `github.token`
   (`{token, host, account}`) to plugin `forges` only.
 
@@ -36,6 +35,3 @@ host are read; `repos` adds more with no project.
 
 [Forges: pages](forges-pages.md).
 
-## Tests
-
-`tests/forges.py`: the real plugin against a stand-in per forge.

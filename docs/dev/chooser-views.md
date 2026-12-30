@@ -17,6 +17,3 @@ Also: [chooser.md](chooser.md); Chats: [chooser-chats.md](chooser-chats.md).
 - A plugin page's letter is the `letter` the worker gives its contribution ([plugin-ui.md](plugin-ui.md)), the same on every client; `g` then the letter opens it in Chats, the preview's chat, and the Overview.
 - The list holds its order for `HOLD` after a key, so a digit opens the chat it showed; added or removed chats list at once. Ctrl+c in a box with text clears it (Ctrl+z undoes) before quitting.
 
-## Validation
-
-`cargo nextest run -p vendetta-tui profiles the_preview_shows an_agent_outside`; `tests/tmux_chats.py` (a `--profile` chooser: preview chat, Alt+v, `exit_on_jump = false`); `tests/tmux_chats_fleet.py` (another worker's agent's read-only screen and chat).

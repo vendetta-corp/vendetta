@@ -6,8 +6,6 @@ follows it, at iOS's sizes. The public per-client table is in
 
 ## iOS
 
-- Files: `PluginPageViews.swift`, `PluginUIModel.swift`; `nav` in `FloatingMenu`
-  and `DockStatus` (`Quiet.swift`).
 - isim gives a page's first control the page's identifier, so a row's words also carry
   `ui-row-open-KEY`.
 - A `table` sizes columns by the widest cell drawn and never narrows after, so an updating
@@ -23,12 +21,10 @@ follows it, at iOS's sizes. The public per-client table is in
   with a chat that no held page opens with `page_view`, and reads the `apps` nav page
   while shown (`readsAppsPage`). Shown pages follow their state, again after a reconnect
   (`rewatchPages`). `vendetta://view/PAGE[/TOPIC]` and `vendetta://preview/PAGE` open it.
-- Resources mock: `MUX_RESOURCES`; its fixture is written by `ios/scripts/resources-fixture.py`.
 
 ## The web
 
 - Nodes in `web/src/ui/plugin/page/`. Row `actions` also open on right-click.
-- Resources mock: `web/mock/resources.ts`.
 
 ## The chooser
 

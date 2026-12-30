@@ -39,7 +39,3 @@ and `plugins/{claude-proxy,git-proxy}/AGENTS.md` first.
 - Only bytes and the proxies' own files cross: a worker never holds a token or a shared server's
   definition; the coordinator's proxy adds them.
 
-## Where things live
-
-- `coordinator::proxies`: what `coordinator.toml` runs, its plugins' calls.
-- `src/worker/proxies.rs`: `proxy_call`, standby, the mirror, the sockets.

@@ -7,7 +7,7 @@
 - `apps/tui/src/server.rs`: the worker's control socket. The chooser uses only wire types (`vendetta-protocol`, `vendetta-schedule`, `vendetta-app-wire`) and shared crates, never the worker's modules: what it needs is a worker method.
 - Wording and order the apps also show (search folding, task order and labels, run labels, cron in words) live in `crates/kit`.
 - `[tui]` (`apps/tui/src/config.rs`) is the chooser's alone; the worker ignores it.
-- `apps/tui/src/plugin_page.rs`: the generic [plugin page](plugin-ui.md) renderer; nothing one plugin's goes there.
+- `apps/tui/src/plugin_page/` draws any [plugin page](plugin-ui.md); nothing one plugin's goes there.
 - The Master key where a chooser shows reaches it as `focus_master` (announced by `chooser_shown`, `src/chooser/choosers.rs`), so its own binding decides.
 
 ## Behavior to preserve
@@ -58,4 +58,4 @@
 
 Flows are tested in process against `server::fake::Worker` (the real wire); flows ending in a worker call go in `ui/flow_tests.rs`.
 
-tmux tests run an owned worker (`tests/owned_worker.py`). `tests/tmux_preview.py` and `tests/tmux_input.py` take `--socket` to use an owned session on the live server (input after installing its extended-key settings). `tests/tmux_live.py` (`--kitty` for graphics) checks the installed binary: its popup binding ignores `--binary`.
+tmux tests run an owned worker (`tests/owned_worker.py`). `tests/tmux_live.py` checks the installed binary: its popup binding ignores `--binary`.

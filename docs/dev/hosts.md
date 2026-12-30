@@ -9,7 +9,7 @@ VMs or runs a worker makes (`hosts`, docs/hosts.md). Read with `sandboxes.md` an
 - One VM is made at a time, runs side by side, each with a code of its own at the coordinator. A link timeout (`VENDETTA_TEST_HOST_LINK_MS`) leaves the VM up.
 - A method with `at` is `At` in the reach table: `worker::fleet::at_worker` checks the owner (`jobs` is its agents' too) and forwards it; handlers read no `at`.
 - A provisioned worker is contained: left out of `seal_keys`, skipped when choosing the Master or relaying coordinator plugins; `lease_acquire` answers it the holder, so its plugins read standby; it has no part in the app's devices (`coordinator-apps.md`, Devices).
-- A run (`hosts/runs.rs`) is a host of a kind an installed provisioner's `describe` marks with `run`: nothing outside a plugin names one. Its kind goes with the invite (`Record::run`): its maker's word, never its own worker's.
+- A run (`hosts/runs.rs`): nothing outside a plugin names its kind, which goes with the invite (`Record::run`): its maker's word, never its own worker's.
 - A listing never waits on a run's provisioner; a launch asks its `check` first.
 - A run is ended by `runs::remove` alone, its code first: no machine of it joins any more. `ending` marks one the sweep ends whatever its worker does; the sweep's own removal never sets it.
 - What a contained worker's link may ask is `coordinator::policy::CALLS`: it reaches no other worker, but for a team update to a manager of its agents, and changes nothing shared but its own agents' entries. A call is `For::Every` only when its answer to a contained worker is that worker's own; `serve::worker_call` passes `contained` on to narrow it. `policy::line` says it of each line on a link.

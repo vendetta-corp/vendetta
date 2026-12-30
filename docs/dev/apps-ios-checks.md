@@ -9,7 +9,7 @@ On Linux ([Apps](apps.md) holds the area's rules).
 ## Setup on this host
 
 - `~/.local/share/vendetta-ios/xcode/current` (or `XCODE_PIECES`): the iPhoneOS SDK, its XCTest, and Xcode's `usr/lib/swift` and `usr/lib/clang`. Never commit them.
-- The swift.org Linux toolchain matching Xcode's Swift (`IOS_SWIFT`), LLVM 23's `ld64.lld` (`IOS_LD`), rustup's `aarch64-apple-ios`.
+- The toolchains `linux-check.sh`'s header names.
 - For isim: isim and `~/.local/share/vendetta-ios/tools` (`isim_shim.py`, `isim_kit.sh`).
 - Pages (`WKWebView`) need isim's web engine, which isim releases don't ship. Build `isim/runtime/isim-webkit.c` at the installed release's tag against WebKitGTK 6.0 and `gtk4-broadwayd`:
   `cc -O2 -std=gnu11 $(pkg-config --cflags webkitgtk-6.0 gtk4) isim-webkit.c -o isim-webkit $(pkg-config --libs webkitgtk-6.0 gtk4)`
