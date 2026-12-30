@@ -429,6 +429,11 @@ impl At {
                 }
             }
             Own::Harnesses { harnesses } => coordinator.auto.told(id, self.session, harnesses),
+            Own::MasterStart(start) => {
+                if let Err(error) = coordinator.registry.master_start(id, self.session, start) {
+                    eprintln!("Coordinator: what {name}'s Master starts on: {error:#}");
+                }
+            }
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),
             Own::Reads { reads } => {
                 if let Err(error) = super::plugins::take_reads(&reads) {

@@ -75,3 +75,14 @@ pub(super) fn claude_file(dir: &Path) -> (std::path::PathBuf, std::fs::File) {
     .unwrap();
     (path, file)
 }
+
+/// The folder Claude keeps the outputs of the jobs of `transcript` in, `temporary` its temporary folder.
+pub(super) fn own_tasks(temporary: &Path, transcript: &Path) -> std::path::PathBuf {
+    let tasks = temporary
+        .join(format!("claude-{}", vendetta_protocol_rt::process::uid()))
+        .join(transcript.parent().unwrap().file_name().unwrap())
+        .join(CLAUDE_SESSION)
+        .join("tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    tasks
+}

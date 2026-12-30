@@ -1,6 +1,7 @@
 //! The Mod's side of the record and socket: what it posts, and its poll left open for a command.
 
 use super::http::{readable, respond_http};
+use super::jobs::Jobs;
 use super::pipe::{Event, answer};
 use super::side::{Host, Told};
 use super::wire::{
@@ -17,7 +18,7 @@ use std::{
 };
 use vendetta_harness::Reported;
 use vendetta_harness::native::{self, Delivery, StoredRow, Usage};
-use vendetta_harness::status::{Background, MAX_BACKGROUND};
+use vendetta_harness::status::{Background, BackgroundKind, MAX_BACKGROUND};
 use vendetta_harness::wire::row_source;
 use vendetta_keeper::host::asked;
 use vendetta_keeper::transport::respond_external;
@@ -56,8 +57,14 @@ impl Mod {
         hook: PathBuf,
         prior: &[(PathBuf, bool)],
     ) -> Result<Self> {
+        let mut host = Host::new(identity, hook, prior)?;
+        let watchers = (host.working.1.iter())
+            .filter(|work| work.kind == BackgroundKind::Monitor)
+            .map(|work| work.id.clone());
+        let since = vendetta_protocol_rt::process::started_ms(&host.identity.process_start);
+        host.own.jobs = Jobs::new(since.unwrap_or_default(), watchers);
         Ok(Self {
-            host: Host::new(identity, hook, prior)?,
+            host,
             seq: 0,
             reads_told: false,
             out: Vec::new(),
@@ -95,11 +102,6 @@ impl Mod {
             long: poll.long,
             turn: poll.turn,
         });
-    }
-    /// Whether no turn is at work.
-    fn rests(&self) -> bool {
-        (self.snapshot.as_ref())
-            .is_none_or(|s| matches!(s.state, State::Idle | State::Limited | State::Unknown))
     }
     /// How long `held` stays open: a session that no longer idles has its Mod asked sooner.
     pub(super) fn hold_for(&self, held: &Held) -> Duration {
@@ -255,6 +257,9 @@ impl Mod {
                 self.seq = sent.seq;
                 self.host.own.effort = sent.effort;
                 self.snapshot = Some(snapshot);
+                if let Some(left) = sent.left {
+                    self.host.own.jobs.turn_left(left);
+                }
                 self.note_header();
                 self.note_compacted();
                 self.healthy = Some(Instant::now());
@@ -290,7 +295,7 @@ impl Mod {
                 {
                     self.expire();
                 }
-                let command = self.pending.as_mut().and_then(|pending| {
+                let mut command = self.pending.as_mut().and_then(|pending| {
                     let mut command = pending.command.take()?;
                     pending.dispatched = true;
                     // How long until this helper gives up on it.
@@ -298,6 +303,12 @@ impl Mod {
                     command["left_ms"] = json!(left.as_millis() as u64);
                     Some(command)
                 });
+                // Its answer lists what the Mod knows only in part.
+                if let Some(command) = &mut command
+                    && command["text"].as_str().map(str::trim) == Some("/tasks")
+                {
+                    command["background"] = json!(self.background);
+                }
                 // One left open would not say it: asked again, it is.
                 let again = command.is_none() && self.untold();
                 let mut answer = self.poll_answer(command);

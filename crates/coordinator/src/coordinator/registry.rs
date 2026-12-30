@@ -17,8 +17,8 @@ use std::{
 use vendetta_protocol::{
     BuildInfo, Event,
     rpc::coordinator::{
-        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, RolloutLeftOut, WORKERS_PROTOCOL, Worker,
-        WorkerState, valid_worker_id,
+        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, MasterStart, RolloutLeftOut, WORKERS_PROTOCOL,
+        Worker, WorkerState, valid_worker_id,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -686,6 +686,20 @@ impl Registry {
         Ok(session)
     }
 
+    /// Worker `id` told on its link `session` what its Master starts on now.
+    pub fn master_start(&self, id: &str, session: u64, start: MasterStart) -> Result<()> {
+        let mut records = self.records.lock().unwrap();
+        let Some(record) = records.iter_mut().find(|record| record.id == id) else {
+            return Ok(());
+        };
+        if !self.holds(id, session) {
+            return Ok(());
+        }
+        record.master_harness = start.harness;
+        record.master_logins = start.logins;
+        self.save(&records)
+    }
+
     /// Whether `session` still holds worker `id`: it was neither removed nor replaced.
     pub fn holds(&self, id: &str, session: u64) -> bool {
         self.live.lock().unwrap().get(id) == Some(&session)
@@ -925,6 +939,26 @@ pub(super) mod tests {
             master_logins: None,
             plugins_state: None,
         }
+    }
+
+    #[test]
+    fn a_link_tells_what_its_master_starts_on_only_while_it_holds_the_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let id = "0000000000000001";
+        registry.enroll(record(id, "a"), id).unwrap();
+        let start = |harness: &str| MasterStart {
+            harness: Some(harness.into()),
+            logins: None,
+        };
+        let old = registry.link(&hello(id, id, "b1")).unwrap();
+        registry.master_start(id, old, start("claude")).unwrap();
+        let said = || registry.records()[0].master_harness.clone();
+        assert_eq!(said().as_deref(), Some("claude"));
+        let new = registry.link(&hello(id, id, "b1")).unwrap();
+        registry.master_start(id, new, start("codex")).unwrap();
+        registry.master_start(id, old, start("late")).unwrap();
+        assert_eq!(said().as_deref(), Some("codex"));
     }
 
     #[test]

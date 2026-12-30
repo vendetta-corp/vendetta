@@ -118,6 +118,9 @@ pub struct JobsRead {
     /// The one of `ids` to read in full.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<String>,
+    /// The process of the session's live agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
 }
 
 /// What a harness's own records say of background jobs.

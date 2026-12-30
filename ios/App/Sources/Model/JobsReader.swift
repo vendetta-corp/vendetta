@@ -58,7 +58,7 @@ final class JobsReader {
             if open != next { open = next }
         } else {
             let feed = model.feed(topic)
-            let harness = feed.topic?.provider.map(model.harnessName) ?? "Its harness"
+            let harness = feed.topic?.provider.map(model.harnessName)
             let next = jobsView(held: list, jobs: jobs, failed: failed, harness: harness, subagents: !feed.subagents.isEmpty)
             if list != next { list = next }
         }

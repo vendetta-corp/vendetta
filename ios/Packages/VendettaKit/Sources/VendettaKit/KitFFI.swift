@@ -11653,7 +11653,7 @@ public struct KitLoginEntry {
      */
     public var source: String
     /**
-     * "Claude on desk", "omp's own login".
+     * "Claude on desk", "omp's own login", "Codex on desk · signed out".
      */
     public var label: String
     /**
@@ -11680,7 +11680,7 @@ public struct KitLoginEntry {
          * `own` or `coordinator`.
          */source: String, 
         /**
-         * "Claude on desk", "omp's own login".
+         * "Claude on desk", "omp's own login", "Codex on desk · signed out".
          */label: String, 
         /**
          * Whether it may be picked on the place; a denied one shows grayed.
@@ -32551,13 +32551,13 @@ public func jobsLabel(count: UInt32) -> String  {
 /**
  * The list of an agent's background jobs, over the one `held`: `jobs` is the wire's JSON, or the read `failed`.
  */
-public func jobsView(held: KitJobs?, jobs: String?, failed: String?, harness: String, subagents: Bool) -> KitJobs  {
+public func jobsView(held: KitJobs?, jobs: String?, failed: String?, harness: String?, subagents: Bool) -> KitJobs  {
     return try!  FfiConverterTypeKitJobs_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_jobs_view(
         FfiConverterOptionTypeKitJobs.lower(held),
         FfiConverterOptionString.lower(jobs),
         FfiConverterOptionString.lower(failed),
-        FfiConverterString.lower(harness),
+        FfiConverterOptionString.lower(harness),
         FfiConverterBool.lower(subagents),$0
     )
 })
@@ -35287,7 +35287,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_jobs_label() != 14834) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_jobs_view() != 15194) {
+    if (uniffi_vendetta_kit_checksum_func_jobs_view() != 30624) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_kept_voice_expired() != 25749) {

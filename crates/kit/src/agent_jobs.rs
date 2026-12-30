@@ -55,6 +55,8 @@ pub struct KitJobRead {
 /// An answer to `agent_jobs`: the jobs, or why there are none.
 pub type Answer = Result<AgentJobs, String>;
 
+const ENDED: &str = "This job ended.";
+const UNKNOWN: &str = "Vendetta can't tell whether this job still runs.";
 const TOO_OLD: &str = "Vendetta on its computer is too old to say what they are.";
 
 /// The entry's words where nothing else tells of the jobs: "2 background jobs".
@@ -97,8 +99,13 @@ fn row(job: &AgentJob, told: bool) -> KitJob {
 }
 
 /// The list `answer` makes, over the one `held`, which stays when a read fails. `subagents`: the chat
-/// lists its subagents itself, so they are not here too. `harness` is its name.
-pub fn jobs_view(held: Option<KitJobs>, answer: Answer, harness: &str, subagents: bool) -> KitJobs {
+/// lists its subagents itself, so they are not here too. `harness` is its name, where it is known.
+pub fn jobs_view(
+    held: Option<KitJobs>,
+    answer: Answer,
+    harness: Option<&str>,
+    subagents: bool,
+) -> KitJobs {
     let answer = match answered(answer) {
         Ok(answer) => answer,
         Err(message) => {
@@ -114,7 +121,10 @@ pub fn jobs_view(held: Option<KitJobs>, answer: Answer, harness: &str, subagents
         .collect();
     let note = match (answer.untold, jobs.is_empty()) {
         (true, true) => Some(TOO_OLD.to_owned()),
-        (true, false) => Some(format!("{harness} doesn't say what they are.")),
+        (true, false) => Some(format!(
+            "{} doesn't say what they are.",
+            harness.unwrap_or("Its agent")
+        )),
         (false, true) => Some("Nothing runs in the background now.".to_owned()),
         (false, false) => None,
     };
@@ -151,22 +161,27 @@ pub fn job_read(mut held: KitJobRead, answer: Answer) -> KitJobRead {
         held.note = (!shown).then(|| TOO_OLD.to_owned());
         return held;
     }
-    let Some(job) = answer.jobs.iter().find(|job| job.id == held.job.id) else {
-        held.ended = true;
-        held.note = Some("This job ended.".to_owned());
+    let job = answer.jobs.iter().find(|job| job.id == held.job.id);
+    if let Some(job) = job {
+        held.job = row(job, true);
+    }
+    let open = answer.open.filter(|open| open.id == held.job.id);
+    held.ended = open.as_ref().is_some_and(|open| open.ended);
+    let state = match job {
+        _ if held.ended => Some(ENDED),
+        None => Some(UNKNOWN),
+        Some(_) => None,
+    };
+    let Some(open) = open else {
+        held.note = state.map(str::to_owned).or(held.note);
         return held;
     };
-    held.job = row(job, true);
-    held.ended = false;
-    let Some(open) = answer.open.filter(|open| open.id == job.id) else {
-        return held;
-    };
-    held.note = match &open.output {
+    held.note = state.map(str::to_owned).or_else(|| match &open.output {
         Some(output) if output.is_empty() => Some("No output yet.".to_owned()),
         Some(_) => None,
         None if held.output.is_some() => None,
         None => Some("Its output can't be read.".to_owned()),
-    };
+    });
     if open.command.is_some() {
         held.command = open.command;
         held.command_cut = open.command_truncated;
@@ -196,7 +211,7 @@ mod tests {
     }
 
     fn view(answer: Answer, subagents: bool) -> KitJobs {
-        jobs_view(None, answer, "Codex", subagents)
+        jobs_view(None, answer, Some("Codex"), subagents)
     }
 
     #[test]
@@ -240,6 +255,16 @@ mod tests {
             Some("Codex doesn't say what they are.")
         );
         assert!(!bare.jobs[0].opens);
+        let unnamed = jobs_view(
+            None,
+            told(json!({"untold": true, "jobs": [{"id": "a", "kind": "command"}]})),
+            None,
+            false,
+        );
+        assert_eq!(
+            unnamed.note.as_deref(),
+            Some("Its agent doesn't say what they are.")
+        );
         // An older worker, and an older app server.
         for answer in [
             told(json!({"untold": true, "jobs": []})),
@@ -259,13 +284,13 @@ mod tests {
             Some("The agent didn't answer")
         );
         assert_eq!(
-            jobs_view(Some(bare.clone()), failed(), "Codex", false),
+            jobs_view(Some(bare.clone()), failed(), Some("Codex"), false),
             bare
         );
     }
 
     #[test]
-    fn an_open_job_keeps_what_it_showed_once_it_ends() {
+    fn an_open_job_ended_only_once_it_was_seen_to_and_keeps_what_it_showed() {
         let list = view(
             told(json!({"jobs": [{"id": "a", "kind": "command"}]})),
             false,
@@ -290,10 +315,30 @@ mod tests {
         );
         assert_eq!(open.job.title, "Run the checks");
         assert_eq!(job_read(open.clone(), Err("Busy".into())), open);
-        let ended = job_read(open.clone(), told(json!({"jobs": []})));
-        assert!(ended.ended);
-        assert_eq!(ended.note.as_deref(), Some("This job ended."));
-        assert_eq!((ended.output, ended.command), (open.output, open.command));
+        // Not listed is not ended: with nothing said of it, and with what it printed since.
+        let unlisted = job_read(open.clone(), told(json!({"jobs": []})));
+        assert_eq!(
+            (unlisted.ended, unlisted.note.as_deref()),
+            (false, Some(UNKNOWN))
+        );
+        assert_eq!(
+            (&unlisted.output, &unlisted.command),
+            (&open.output, &open.command)
+        );
+        let printed = told(json!({"jobs": [], "open": {"id": "a", "output": "three"}}));
+        let printed = job_read(unlisted, printed);
+        assert_eq!(
+            (printed.ended, printed.note.as_deref()),
+            (false, Some(UNKNOWN))
+        );
+        assert_eq!(printed.output.as_deref(), Some("three"));
+        let back = job_read(printed.clone(), reply("four"));
+        assert_eq!((back.ended, back.note), (false, None));
+        let ended = told(json!({"jobs": [], "open": {"id": "a", "output": "five", "ended": true}}));
+        let ended = job_read(printed, ended);
+        assert_eq!((ended.ended, ended.note.as_deref()), (true, Some(ENDED)));
+        assert_eq!(ended.output.as_deref(), Some("five"));
+        assert_eq!(ended.command, open.command);
     }
 
     #[test]

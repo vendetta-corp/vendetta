@@ -216,6 +216,9 @@ pub struct JobDetail {
     /// `output` starts after the output's start.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub output_truncated: bool,
+    /// It was seen to end: its harness's records say so, or its process is gone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
 }
 
 /// The background jobs an agent has now, servers among them.
@@ -228,7 +231,8 @@ pub struct AgentJobs {
     /// `jobs` has at most their kinds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub untold: bool,
-    /// The job asked for; absent once it is not one of `jobs`.
+    /// The job asked for, also when it is not one of `jobs`: it ended if it says
+    /// so, else whether it still runs can't be told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<JobDetail>,
 }

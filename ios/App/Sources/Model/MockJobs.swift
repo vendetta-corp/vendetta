@@ -6,7 +6,7 @@ import VendettaKit
 /// The mock's background jobs: of the chat MUX_BACKGROUND or MUX_JOBS names, or those a test sets.
 /// `agent_jobs` answers from them, as docs/app-protocol.md says.
 enum MockJobs {
-    /// The wire's jobs with what opening each gives, by chat.
+    /// The wire's jobs with what opening each gives, by chat. One `ended` is not listed, and says so opened.
     nonisolated(unsafe) static var testing: [String: [JSON]] = [:]
     /// The harness has no words for them.
     nonisolated(unsafe) static var untold = false
@@ -26,7 +26,7 @@ enum MockJobs {
     /// Its count leaves out the subagents the chat lists.
     static func count(_ topic: String) -> Int {
         let listed = MockSocket.subagents[topic] != nil
-        return jobs(topic).filter { !(listed && $0["kind"] == "subagent") }.count
+        return jobs(topic).filter { $0["ended"] != true && !(listed && $0["kind"] == "subagent") }.count
     }
 
     static func asked(_ frame: JSON, _ push: (JSON) -> Void) {
@@ -35,7 +35,7 @@ enum MockJobs {
             return push(["type": "error", "code": "request", "request": "agent_jobs", "id": frame["request"], "message": "Unsupported request"])
         }
         let jobs = jobs(frame["topic"].string ?? "")
-        let rows = jobs.map { job in
+        let rows = jobs.filter { $0["ended"] != true }.map { job in
             JSON.object((job.object ?? [:]).filter { (untold ? ["id", "kind"] : ["id", "kind", "title", "started_ms"]).contains($0.key) })
         }
         var reply: [String: JSON] = ["jobs": .array(rows)]

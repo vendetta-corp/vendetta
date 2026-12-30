@@ -59,11 +59,19 @@ extension AppModelTests {
         XCTAssertTrue(read.outputCut)
         XCTAssertFalse(read.ended)
 
+        // No longer listed is not ended.
         MockJobs.testing["t-running"] = [Self.server]
+        await open.read(model)
+        XCTAssertEqual(open.open?.ended, false)
+        XCTAssertEqual(open.open?.note, "Vendetta can't tell whether this job still runs.")
+        XCTAssertEqual(open.open?.output, read.output)
+
+        MockJobs.testing["t-running"] = [["id": "b1", "output": "Done\n", "ended": true], Self.server]
         await open.read(model)
         XCTAssertEqual(open.open?.ended, true)
         XCTAssertEqual(open.open?.note, "This job ended.")
-        XCTAssertEqual(open.open?.output, read.output)
+        XCTAssertEqual(open.open?.output, "Done\n")
+        XCTAssertEqual(open.open?.command, read.command)
         // It asks no more.
         let asked = MockJobs.requests.count
         await open.follow(model)
@@ -72,6 +80,15 @@ extension AppModelTests {
         let quiet = JobsReader(topic: "t-running", job: jobs.jobs[1])
         await quiet.read(model)
         XCTAssertEqual(quiet.open?.note, "No output yet.")
+    }
+
+    /// The kit names a chat's agent whose harness isn't known, as in the other apps.
+    func testAnUnknownHarnessIsItsAgent() async throws {
+        let model = await jobsModel(["t-none": [Self.build]])
+        MockJobs.untold = true
+        let list = JobsReader(topic: "t-none")
+        await list.read(model)
+        XCTAssertEqual(list.list?.note, "Its agent doesn't say what they are.")
     }
 
     func testAHarnessOrAServerThatCantTellSaysSo() async throws {

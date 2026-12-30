@@ -15,7 +15,8 @@ the session takes input; a helper held stopped with the Mod's requests waiting
 while the binary is replaced, and the binary replaced and the Mod rewritten while
 the terminal shows the transcript view, each leave it reading idle on a new helper;
 after those (#407), with a background subagent's call in flight on the old Mod, the
-reloaded Mod's helper takes over, the session never left reading unknown (#189).
+reloaded Mod's helper takes over, the session never left reading unknown (#189). Last,
+its folder deleted, its helper replaced and the worker restarted, it still reads idle (#286).
 
 `python3 tests/claude_deploy.py [OLD_DIR]`: the sessions and the worker start on
 the release built in OLD_DIR (its `target/release/vendetta` and the Mod it
@@ -421,6 +422,21 @@ def main():
         wait(idle, f'Claude did not read idle once the subagent ended:\n{screen("idle")}', timeout=60)
         print(f'PASS a reloaded Mod reports {took:.1f}s after the turn it was rewritten in, while the old one holds a '
               'background call')
+
+        # Its folder deleted, as a removed worktree's is, a session still gets its next helper (#286).
+        shutil.rmtree(project)
+        before = own()
+        replace(harness)
+        wait(lambda: any(reported(path) for path in own() - before),
+             lambda: f'No new helper once the session\'s folder was deleted:\n{screen("idle")}', timeout=60)
+        listener.close()
+        rpc.close()
+        listener = rpc = None
+        tmux_control.stop_tmux_terminal(env)
+        rpc = tmux_control.Worker(socket, env)
+        agent = wait(idle, lambda: f'A session whose folder was deleted did not read idle: {states()}', timeout=30)
+        assert not Path(agent['cwd']).exists(), agent
+        print('PASS a session whose folder was deleted reads idle on its next helper and a restarted worker')
 
     finally:
         release.set()

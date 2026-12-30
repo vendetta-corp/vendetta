@@ -140,8 +140,8 @@ pub fn without_shells(background: &[Background]) -> Vec<Background> {
         .collect()
 }
 
-/// The session the root's newest earlier helper served, and the work its harness
-/// last named there.
+/// The session the root's newest earlier helper served, and the work other than
+/// shells it last named there.
 pub fn working(
     records: &[(PathBuf, bool)],
     provider: &str,

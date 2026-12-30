@@ -3,7 +3,7 @@ import type { J } from "./base";
 import { out, setRunningJobs } from "./engine";
 import { topics } from "./world";
 
-/** A chat's jobs as the wire lists them, each with what opening it gives (`command`, `output`, …). */
+/** A chat's jobs as the wire lists them, each with what opening it gives (`command`, `output`, …); one `ended` is not listed, and says so opened. */
 const jobs: Record<string, J[]> = {};
 /** How the next answers go: whole, as an agent whose harness has no words for them, or refused as a server that lacks the request. */
 let how = "told";
@@ -19,10 +19,10 @@ export function handleAgentJobs(ws: any, frame: J) {
 function answer(ws: any, frame: J) {
   if (how === "refused") return out(ws, JSON.stringify({ type: "error", code: "request", request: frame.type, id: frame.request ?? null, message: "Unsupported request" }));
   const list = jobs[String(frame.topic ?? "")] ?? [];
-  const rows = list.map(({ id, kind, title, started_ms }) => (how === "told" ? { id, kind, title, started_ms } : { id, kind }));
+  const rows = list.filter((job) => !job.ended).map(({ id, kind, title, started_ms }) => (how === "told" ? { id, kind, title, started_ms } : { id, kind }));
   const open = how === "told" && list.find((job) => job.id === frame.job);
-  const { id, command, command_truncated, output, output_truncated } = open || {};
-  const reply = { jobs: rows, ...(how === "untold" ? { untold: true } : {}), ...(open ? { open: { id, command, command_truncated, output, output_truncated } } : {}) };
+  const { id, command, command_truncated, output, output_truncated, ended } = open || {};
+  const reply = { jobs: rows, ...(how === "untold" ? { untold: true } : {}), ...(open ? { open: { id, command, command_truncated, output, output_truncated, ended } } : {}) };
   out(ws, JSON.stringify({ type: "agent_jobs_result", request: frame.request, topic: frame.topic, jobs: reply }));
 }
 
@@ -42,7 +42,7 @@ export function jobsRoute(url: URL): Response | undefined {
   const age: Record<string, number> = JSON.parse(url.searchParams.get("age") ?? "{}");
   jobs[topic] = (JSON.parse(url.searchParams.get("jobs") ?? "[]") as J[]).map((job) => (age[job.id] !== undefined ? { ...job, started_ms: Date.now() - age[job.id] } : job));
   // Its count leaves out the subagents the chat lists.
-  setRunningJobs(topic, jobs[topic].filter((job) => job.kind !== "subagent" || !topics[topic].subagents?.length).length);
+  setRunningJobs(topic, jobs[topic].filter((job) => !job.ended && (job.kind !== "subagent" || !topics[topic].subagents?.length)).length);
   return new Response("set");
 }
 

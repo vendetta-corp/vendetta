@@ -405,7 +405,16 @@ fn jobs_of_a_harness_without_words_are_listed_by_kind() {
         work("e", BackgroundKind::Task, false),
     ];
     let read = |background: &[Background], open| {
-        read_jobs("fixture", "session", "conversation", None, background, open).unwrap()
+        read_jobs(
+            "fixture",
+            "session",
+            "conversation",
+            None,
+            background,
+            None,
+            open,
+        )
+        .unwrap()
     };
     let told = read(&background, Some("a"));
     let kinds: Vec<_> = told.jobs.iter().map(|job| job.kind).collect();

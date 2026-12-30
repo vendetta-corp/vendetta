@@ -96,20 +96,25 @@ fn find_moved(kit: &Kit, roots: &[PathBuf], id: &str) -> Result<Option<(PathBuf,
     Ok(found)
 }
 
+/// The environment of process `pid`, `NAME=value` each, unless it can't be read whole.
+pub(super) fn environment(pid: u32) -> Option<Vec<String>> {
+    let environment = vendetta_protocol_rt::process::environment(pid).filter(|environment| {
+        !environment.is_empty()
+            && environment.len() < vendetta_protocol_rt::process::MAX_ENVIRONMENT
+    })?;
+    let entries = environment.split(|byte| *byte == 0);
+    Some(
+        entries
+            .filter_map(|entry| std::str::from_utf8(entry).ok())
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
 /// Whether nothing of conversation `id` is saved where `pid`, a live process
 /// that ran it, or this harness keeps sessions.
 pub(super) fn unsaved_by(kit: &Kit, id: &str, pid: u32) -> Result<bool> {
-    let environment = vendetta_protocol_rt::process::environment(pid)
-        .filter(|environment| {
-            !environment.is_empty()
-                && environment.len() < vendetta_protocol_rt::process::MAX_ENVIRONMENT
-        })
-        .context("The process's environment is unreadable")?;
-    let assignments: Vec<String> = environment
-        .split(|byte| *byte == 0)
-        .filter_map(|entry| std::str::from_utf8(entry).ok())
-        .map(str::to_owned)
-        .collect();
+    let assignments = environment(pid).context("The process's environment is unreadable")?;
     let own = kit
         .plugin
         .process_session_roots(&assignments)
