@@ -899,8 +899,9 @@ fn can_go_on(copy: &Whole) -> Result<()> {
     Ok(())
 }
 
-/// How long a computer may take to say how a chat of its stands, or whether it takes one.
-const STANDS: Duration = Duration::from_secs(10);
+/// How long a computer may take to say how a chat of its stands, or whether it takes one, for which
+/// it may have to end an agent first. A move asks both, and whoever asked for it waits 30 s.
+const STANDS: Duration = Duration::from_secs(14);
 
 /// How the chat stands at its computer now, by that one's own word: an agent that runs would go on
 /// writing there until it heard of the move, and what it says meanwhile is not in the copy. Nothing of
@@ -946,7 +947,8 @@ fn takes(
     Ok(())
 }
 
-/// Asks worker `id` something that changes nothing there: `what` it does not say when it is slow.
+/// Asks worker `id` something that begins no move there and may be asked again: `what` it does not
+/// say when it is slow. The most it does is to end an outdated agent of the chat.
 fn ask<R: Request>(coordinator: &Coordinator, id: &str, asked: &R, what: &str) -> Result<R::Reply> {
     let call = FleetCall {
         method: R::METHOD.to_owned(),
@@ -960,7 +962,7 @@ fn ask<R: Request>(coordinator: &Coordinator, id: &str, asked: &R, what: &str) -
     })
     .map_err(
         |error| match error.to_string().starts_with(WORKER_UNCERTAIN) {
-            // Nothing ran there that counts.
+            // Whatever it did there, asking again is right.
             true => anyhow::anyhow!("worker_unreachable: {name} does not say {what}"),
             false => error,
         },

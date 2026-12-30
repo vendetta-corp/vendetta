@@ -218,8 +218,9 @@ pub(crate) fn chat_stands_local(
 
 /// Has no agent of `conversation` run here before it comes to this computer: one that stayed while
 /// its chat went on elsewhere would write on beside what is put here. One that Vendetta started is
-/// ended when it rests. One that works, or that someone opened in a terminal, is its owner's to
-/// close, by the command, as the apps show the chat where it lives.
+/// ended when it rests and the chat is known to live elsewhere. One that works, or that someone
+/// opened in a terminal, is its owner's to close, by the command, as the apps show the chat where it
+/// lives.
 pub(crate) fn end_outdated(control: &mut Control, conversation: &str) -> Result<()> {
     // An agent missing from a list that is not whole yet would pass for one that ended.
     crate::control::server::ensure_listed()?;
@@ -227,8 +228,8 @@ pub(crate) fn end_outdated(control: &mut Control, conversation: &str) -> Result<
     let refuses = |entry: &Value, does: &str, first: &str| {
         let key = entry["process_key"].as_str().unwrap_or_default();
         anyhow::anyhow!(
-            "chat_runs: An agent of this chat {does} on {here}, from before the chat went on elsewhere. \
-             {first} there (`vendetta agent close {key}`), then try again"
+            "chat_runs: An agent of this chat {does} on {here}. {first} there \
+             (`vendetta agent close {key}`), then try again"
         )
     };
     let (waiting, running) = live_waiting(control, conversation)?;
@@ -244,8 +245,12 @@ pub(crate) fn end_outdated(control: &mut Control, conversation: &str) -> Result<
         }
     }
     if let Some(entry) = running.first() {
-        if waiting.is_some() || vendetta_agents::agents::homes::elsewhere(conversation).is_none() {
+        if waiting.is_some() {
             return Err(refuses(entry, "still works", "Let it finish, or stop it"));
+        }
+        // As far as this computer was told the chat lives here, so the agent may be no outdated one.
+        if vendetta_agents::agents::homes::elsewhere(conversation).is_none() {
+            return Err(refuses(entry, "is still open", "Close it"));
         }
         stop_running_for_move(control, conversation, &running, false)?;
     }
