@@ -436,6 +436,9 @@ pub struct Router {
     personal_master: Option<(String, String)>,
     /// The last listing was of a worker that just started, and may lack agents that run.
     partial_listing: bool,
+    /// The conversations the last listing had of harnesses not known here, as while their
+    /// computer has not told them: their agents run, but nothing can be asked of them.
+    unknown_harness: HashSet<String>,
     /// This endpoint's worker in its coordinator's fleet, as `coordinator_status`
     /// last said: links name its own agents by it. None in the coordinator's
     /// app, where every key says its computer.
@@ -670,6 +673,7 @@ impl Router {
             tasks_served: std::cell::Cell::new(None),
             personal_master: None,
             partial_listing: false,
+            unknown_harness: HashSet::new(),
             fleet_id: None,
             personal_finals: HashMap::new(),
             outbound_finals: HashMap::new(),
@@ -954,12 +958,13 @@ impl Router {
             .can(agent.provider.as_str(), agent.headless, capability)
     }
 
-    /// The worker's harnesses, read again after it says they changed; the
+    /// The harnesses of every computer whose agents are listed, read again after the worker
+    /// says they changed; the
     /// last list while a read fails. An id it does not know has no capability
     /// and shows as itself.
     pub(crate) fn harnesses(&mut self) -> &vendetta_protocol::Harnesses {
         if !self.harnesses_read
-            && let Ok(reply) = self.control.call("harnesses", json!({}))
+            && let Ok(reply) = self.control.call("harnesses", json!({"fleet": true}))
             && let Ok(harnesses) = serde_json::from_value(reply["harnesses"].clone())
         {
             if self.harnesses != harnesses {

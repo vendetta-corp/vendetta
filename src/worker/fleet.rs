@@ -33,6 +33,7 @@ use vendetta_protocol::rpc::coordinator::{
     FleetCall, HARNESSES_PROTOCOL, PickPlace, PickedPlace, WorkerState,
 };
 use vendetta_protocol::rpc::deletions::{DeletedConversation, DeletionAsked, DeletionTakenBack};
+use vendetta_protocol::rpc::harnesses::HarnessList;
 use vendetta_protocol::rpc::launch::{asks_the_next, none_starts};
 use vendetta_protocol::rpc::people::JobKind;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
@@ -203,6 +204,12 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             offer_auto(&mut listing, &runs());
             return Ok(Some(listing));
         }
+        if name == "harnesses"
+            && args["fleet"] == true
+            && vendetta_projects::projects::registry::coordinated()
+        {
+            return harnesses(control, None, args).map(Some);
+        }
         if name == "schedule_history" && vendetta_projects::projects::registry::coordinated() {
             return past_runs(control, None, args).map(Some);
         }
@@ -260,6 +267,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
         "launch_options" => options(control, &link, args).map(Some),
+        "harnesses" if args["fleet"] == true => harnesses(control, Some(&link), args).map(Some),
         "agent_instructions" if names_elsewhere(control, args) => {
             may_ask(control, name, Asker::Owner)?;
             let mut result = by_keys(control, &link, name, args, &["key"])?;
@@ -961,8 +969,8 @@ fn ask_fleet(link: &Arc<Link>, method: &str, args: &Value, most: Duration) -> Re
     let answer = ask(link, "fleet_list", asked, LISTING_TIME)
         .inspect_err(|error| eprintln!("Coordinator: {method} of the fleet: {error:#}"))?;
     let workers = answer["workers"].as_array().cloned().unwrap_or_default();
-    // Not asked of every worker, so nobody's answer to it is no word on the others.
-    if method != HARNESS_LIMITS {
+    // Not every worker has a part in these, so an empty answer is no word on the others.
+    if ![HARNESS_LIMITS, "harnesses"].contains(&method) {
         *ALONE.lock().unwrap() = workers.is_empty().then(std::time::Instant::now);
     }
     let (mut answered, mut failed) = (Vec::new(), Vec::new());
@@ -2291,6 +2299,27 @@ pub fn tell_manager(manager: &str, text: &str, id: &str) -> vendetta_agents::age
     }
 }
 
+vendetta_instance::instance_local! {
+    /// Each other computer's harnesses as last told, by its worker.
+    static HARNESSES: Mutex<std::collections::BTreeMap<String, HarnessList>> =
+        Mutex::new(std::collections::BTreeMap::new());
+}
+
+/// The harnesses of all the owner's computers, this one's first. Those last told stay while
+/// their computer, or the coordinator, can't be asked: chats of their agents are still there.
+fn harnesses(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> Result<Value> {
+    let own: HarnessList = serde_json::from_value(control.call_inner("harnesses", args.clone())?)?;
+    let told = link.map(|link| fleet(link, "harnesses", &json!({})));
+    let mut others = HARNESSES.lock().unwrap();
+    for (id, _, list) in told.into_iter().flatten() {
+        if let Ok(list) = serde_json::from_value(list) {
+            others.insert(id, list);
+        }
+    }
+    let lists = std::iter::once(own).chain(others.values().cloned());
+    Ok(serde_json::to_value(joins::harnesses(lists))?)
+}
+
 /// Another worker deleted one of its agents at this worker's call: the
 /// fleet's kept listings name it still, and that worker's event saying so
 /// may come after the answer, so they are asked again.
@@ -2773,6 +2802,7 @@ pub fn changed(hooks: &Hooks) {
         Event::ProjectFiles,
         Event::Notes,
         Event::Prompts,
+        Event::Harnesses,
         Event::Secrets {
             changed: vec![Changed::Requests],
         },

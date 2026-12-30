@@ -14,7 +14,7 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// Reads the worker's harnesses.
 pub(crate) fn read(server: &crate::server::Server) -> anyhow::Result<()> {
     let harnesses = server
-        .request(&vendetta_protocol::rpc::harnesses::ListHarnesses {})?
+        .request(&vendetta_protocol::rpc::harnesses::ListHarnesses::default())?
         .harnesses;
     set(harnesses);
     Ok(())

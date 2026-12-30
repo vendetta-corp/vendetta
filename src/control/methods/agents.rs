@@ -9,7 +9,7 @@ use vendetta_protocol::rpc::agents::{
     ReadAgent, RenameAgent, Renamed, Replaced, Screen, TmuxSessions, Unsaved, WaitForAgent, Waited,
 };
 use vendetta_protocol::rpc::control::{AdoptDeclared, Done, ProjectFiles, SetDeclared};
-use vendetta_protocol::rpc::harnesses::{HarnessList, HarnessLogo, UnfoundProgram};
+use vendetta_protocol::rpc::harnesses::{HarnessList, HarnessLogo, ListHarnesses, UnfoundProgram};
 use vendetta_protocol::{Harnesses, ProviderId};
 
 pub(super) const METHODS: &[Method] = &[
@@ -152,9 +152,10 @@ pub(super) fn placed(
     }
 }
 
-/// Every harness, as clients show it.
+/// Every harness, as clients show it: this worker's own, which the fleet's are joined to
+/// (`fleet::route`).
 fn harnesses(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
+    let _: ListHarnesses = serde_json::from_value(arguments)?;
     // A config that does not load now takes nothing from the list.
     let (enabled, runs) = vendetta_base::config::load_current()
         .map(|config| {
