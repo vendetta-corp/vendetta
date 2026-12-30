@@ -4,11 +4,11 @@
 use crate::{index, log, transcript};
 use serde_json::Value;
 use std::{
-    fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::PathBuf,
 };
 use vendetta_harness::{fallback_id, hash_bytes};
+use vendetta_safe_fs::open_regular;
 
 /// A line longer than this is no row of a conversation's.
 const MAX_LINE: u64 = 64 * 1024 * 1024;
@@ -83,6 +83,11 @@ impl Tail {
         Some(self.path.as_ref()?.ancestors().nth(3)?.to_owned())
     }
 
+    /// agy's own folder.
+    pub(crate) fn data(&self) -> Option<PathBuf> {
+        crate::jobs::data_of(self.path.as_ref()?)
+    }
+
     /// The rows written since the last call; half a one waits for its end.
     pub(crate) fn read(&mut self) -> Vec<Row> {
         self.rows().unwrap_or_default()
@@ -96,7 +101,7 @@ impl Tail {
         if path.metadata()?.len() <= self.at {
             return Ok(Vec::new());
         }
-        let mut file = BufReader::new(File::open(path)?);
+        let mut file = BufReader::new(open_regular(path)?);
         file.seek(SeekFrom::Start(self.at))?;
         let mut rows = Vec::new();
         loop {
@@ -136,7 +141,7 @@ mod tests {
         let path = folder.path().join("transcript_full.jsonl");
         let mut tail = Tail::file(path.clone());
         assert!(tail.read().is_empty());
-        let mut file = File::create(&path).unwrap();
+        let mut file = std::fs::File::create(&path).unwrap();
         let first = "{\"step_index\":0}\n";
         write!(file, "{first}{{\"step_").unwrap();
         let rows = tail.read();

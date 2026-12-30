@@ -541,6 +541,8 @@ list is renewed first (`listing::Keeper`).
 A harness whose sub-agents leave records of their own gives `subagents`: those its
 session runs now, read with each progress read (Codex reads its spawned agents' rollouts).
 An extension on the interactive bridge lists them live with its `subagents` option instead.
+A harness whose records tell what its background jobs are gives `tells_jobs`; `job_words` reads a job's
+description and command from the call that started it, by default the input's own `description` and `command`.
 A worker's `[harnesses.ID] command` names the program its agents run: the worker
 identifies those processes as the harness's, and `detect::own` gives a hook or helper
 inside the agent the same rules. Any other

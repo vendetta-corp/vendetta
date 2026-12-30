@@ -68,6 +68,7 @@ class Conversation:
         self.step = len(self.transcript.read_text().splitlines()) if self.transcript.exists() else 0
         (self.data / 'presence').mkdir(exist_ok=True)
         self.lock = open(self.data / 'presence' / f'{session}.lock', 'w')
+        self.taken_up = self.step > 0
 
     def row(self, kind, source, content='', status='DONE', **more):
         row = {'step_index': self.step, 'source': source, 'type': kind, 'status': status,
@@ -76,6 +77,33 @@ class Conversation:
             file.write(json.dumps(row) + '\n')
         self.step += 1
         return self.step - 1
+
+    def prompted(self, text):
+        self.row('USER_INPUT', 'USER_EXPLICIT', f'<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>')
+        if self.taken_up:
+            self.message('system', '[Notice] All your subagents and background tasks have been stopped due to server restart. Owned')
+        self.taken_up = False
+
+    def answer(self, text, status='DONE'):
+        """A step's own words, behind its times."""
+        now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        ended = f'Completed At: {now}\n' if status == 'DONE' else ''
+        return self.row('GENERIC', 'MODEL', f'Created At: {now}\n{ended}{text}', status)
+
+    def message(self, sender, words):
+        now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        self.row('SYSTEM_MESSAGE', 'SYSTEM', 'The following is a <SYSTEM_MESSAGE> not actually sent by the user. Owned\n\n<SYSTEM_MESSAGE>\n'
+                 f'[Message] timestamp={now} sender={sender} priority=MESSAGE_PRIORITY_HIGH content={words}\n</SYSTEM_MESSAGE>')
+
+    def task(self, what):
+        """A background task as the next step's: its id, and the file it prints to."""
+        name = f'task-{self.step}'
+        log = self.folder / '.system_generated/tasks' / f'{name}.log'
+        log.parent.mkdir(exist_ok=True)
+        log.touch()
+        self.answer(f'Tool is running as a background task with task id: {self.session}/{name}\nTask Description: {what}\n'
+                    f'Task logs are available at: {log.as_uri()}', 'RUNNING')
+        return f'{self.session}/{name}', log
 
     def titled(self, title):
         with sqlite3.connect(self.data / 'conversation_summaries.db') as index:
@@ -282,7 +310,7 @@ class Turn:
 
     def run(self, blocks):
         text = blocks[0]['text']
-        self.talk.row('USER_INPUT', 'USER_EXPLICIT', f'<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>')
+        self.talk.prompted(text)
         self.talk.hook('PreInvocation', invocationNum=0)
         if text == '/compact':
             self.go('COMPACT')
@@ -349,26 +377,53 @@ class Turn:
     def background(self, word, _):
         """agy leaves the prompt open until the command ends, though its reply is done. Of one that is
         killed it says nothing."""
-        command = f'until [ -e {self.server.home}/go/{word} ]; do sleep 0.1; done'
-        started = []
+        command = f'echo PRINTED {word}; until [ -e {self.server.home}/go/{word} ]; do sleep 0.1; done'
+        started, tasks = [], []
 
         def run():
-            started.append(subprocess.Popen(['sh', '-c', command], start_new_session=True, stdin=subprocess.DEVNULL))
-        call, _ = self.call('run_command', {'CommandLine': command, 'WaitMsBeforeAsync': 500, 'toolSummary': 'Owned'}, run)
-        task = f'{self.talk.session}/task-{self.talk.step}'
-        self.talk.row('GENERIC', 'MODEL', f'Tool is running as a background task with task id: {task} for now', 'RUNNING')
+            tasks.append(self.talk.task(command))
+            with open(tasks[0][1], 'w') as log:
+                started.append(subprocess.Popen(['sh', '-c', command], start_new_session=True, stdin=subprocess.DEVNULL, stdout=log))
+        call, _ = self.call('run_command', {'CommandLine': command, 'WaitMsBeforeAsync': 500, 'toolSummary': f'Owned {word}'}, run)
+        [(task, _)] = tasks
         self.say(f'SYNTHETIC REPLY {word}')
 
         def over():
             if started[0].wait():
                 threading.Event().wait()
             self.server.update('tool_call_update', status='completed', rawOutput={'output': '', 'exit_code': 0}, **call)
-            self.talk.row('SYSTEM_MESSAGE', 'SYSTEM', f'content=Task id "{task}" finished with result: 0')
+            self.talk.message(task, f'Task id "{task}" finished with result: 0')
         ended = threading.Thread(target=over, daemon=True)
         ended.start()
         self.until(lambda: not ended.is_alive() or self.server.prompts != [self.prompt])
         self.boundary()
         self.say(f'SYNTHETIC REPLY {word} woke')
+
+    def beside(self, word, _):
+        """A timer any message drops, and a sub-agent at a call of its own until `go/X`, then its report."""
+        self.call('schedule', {'DurationSeconds': 900, 'Prompt': f'Owned {word}', 'TimerCondition': 'any'},
+                  lambda: self.talk.task('Timer: 900s, Prompt: owned') and None)
+        child = self.helper(word)
+        self.say(f'SYNTHETIC REPLY {word}')
+        self.go(word)
+        self.talk.message(child.session, 'Owned report')
+        self.say(f'SYNTHETIC REPLY {word} woke')
+
+    def helper(self, word):
+        """A sub-agent, at a call of its own."""
+        child = Conversation(self.server.home, str(uuid.uuid4()))
+        self.call('invoke_subagent', {'Prompt': 'Owned', 'Role': f'Owned {word} helper', 'TypeName': 'self'}, lambda: self.talk.answer(
+            f'Created the following subagent:\n{{\n  "conversationId": "{child.session}"\n}}\nThe subagent will send you a message') and None)
+        child.row('PLANNER_RESPONSE', 'MODEL', model='gemini-4-hydrogen-low',
+                  tool_calls=[{'name': 'run_command', 'args': {'CommandLine': 'owned-look'}}])
+        return child
+
+    def cut(self, word, _):
+        """A sub-agent whose own step is cancelled at `go/X`: it reports nothing."""
+        child = self.helper(word)
+        self.say(f'SYNTHETIC REPLY {word}')
+        self.go(word)
+        child.answer('', 'CANCELED')
 
     def fails(self, word, _):
         said = {'FAULT': 'agent executor error: owned secret',
@@ -383,8 +438,24 @@ class Turn:
 
     WORDS = {'PICTURE': pictures, 'HOLD': holds, 'HELD': holds, 'STEPS': steps, 'APPROVE': runs, 'DECLINE': runs, 'ACROSS': runs,
              'KILLED': runs, 'FREE': runs, 'ASKED': questions, 'DISMISSED': questions, 'FORMED': questions, 'PLAN': plans,
-             'BACKGROUND': background, 'LOST': background, 'FAULT': fails,
+             'BACKGROUND': background, 'LOST': background, 'BESIDE': beside, 'CUT': cut, 'FAULT': fails,
              'PASSING': fails, 'LIMIT': fails, 'DIE': dies}
+
+
+def leaves_work(home, talk):
+    """A turn in a terminal that ends with a command running, until `go/TERMINAL-ends`."""
+    talk.prompted('WORD TERMINAL')
+    talk.row('PLANNER_RESPONSE', 'MODEL', tool_calls=[{'name': 'run_command', 'args': {
+        'CommandLine': 'owned-terminal-command', 'toolSummary': 'Owned TERMINAL'}}])
+    task, log = talk.task('owned-terminal-command')
+    log.write_text('PRINTED TERMINAL\n')
+    talk.row('PLANNER_RESPONSE', 'MODEL', 'SYNTHETIC REPLY TERMINAL')
+    talk.hook('Stop', terminationReason='NO_TOOL_CALL', fullyIdle=False, executionNum=0)
+    while not (home / 'go/TERMINAL-ends').exists():
+        time.sleep(LOOK)
+    talk.message(task, f'Task id "{task}" finished with result: 0')
+    talk.row('PLANNER_RESPONSE', 'MODEL', 'SYNTHETIC REPLY TERMINAL woke')
+    talk.hook('Stop', terminationReason='NO_TOOL_CALL', fullyIdle=True, executionNum=0)
 
 
 def main():
@@ -407,6 +478,8 @@ def main():
         named = [value for name, value in zip(arguments, arguments[1:]) if name == '--conversation']
         talk = Conversation(home, named[0] if named else str(uuid.uuid4()))
         talk.hook('SessionStart')
+        if (home / 'go/TERMINAL').exists():
+            threading.Thread(target=leaves_work, args=(home, talk), daemon=True).start()
         print('An owned conversation in a terminal', flush=True)
         while True:
             signal.pause()

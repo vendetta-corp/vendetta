@@ -7,17 +7,17 @@
 //! events are no status and get nothing. It never fails agy: any failure
 //! prints nothing, which agy reads as no answer.
 
-use crate::Agy;
 use crate::faults::{self, Fault};
+use crate::{Agy, jobs};
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom},
     path::Path,
     time::Duration,
 };
 use vendetta_harness::{
     HookStatus, Plugin,
-    status::{Background, BackgroundKind, MAX_BACKGROUND},
+    status::{Background, BackgroundKind},
 };
 use vendetta_protocol::{State, history::Activity};
 
@@ -89,7 +89,7 @@ fn record(value: &mut Value) -> anyhow::Result<()> {
         if ended_with_work(value) {
             record.background = value["transcriptPath"]
                 .as_str()
-                .map(|path| running_tasks(Path::new(path)))
+                .map(|path| jobs::running(Path::new(path)))
                 .unwrap_or_default();
             if record.background.is_empty() {
                 record.background.push(Background {
@@ -159,74 +159,6 @@ fn ended_with_work(value: &Value) -> bool {
     value["hookEventName"] == "Stop"
         && value["fullyIdle"] == false
         && status("Stop", value).is_some_and(|status| status.activity == Activity::Completed)
-}
-
-/// What agy writes as a background task starts, before its id.
-const TASK_STARTED: &str = "Tool is running as a background task with task id: ";
-/// What its message as a task ends (finished, canceled) says before the
-/// task's quoted id.
-const TASK_ENDED: &str = "content=Task id ";
-/// How far back a transcript is read for its running tasks.
-const TASKS_TAIL: u64 = 16 * 1024 * 1024;
-
-/// The background task a step's record says it started.
-pub fn task_started(record: &Value) -> Option<&str> {
-    let (_, rest) = record["content"].as_str()?.split_once(TASK_STARTED)?;
-    rest.split_whitespace().next()
-}
-
-/// The background tasks a system message says ended.
-pub fn tasks_ended(record: &Value) -> impl Iterator<Item = &str> {
-    let content = record["content"].as_str().unwrap_or_default();
-    let named = content.split(TASK_ENDED).skip(1);
-    named.filter_map(|rest| rest.strip_prefix('"')?.split('"').next())
-}
-
-/// The background tasks agy's transcript shows started and not yet ended,
-/// oldest first: each start's record names its id, and the system message
-/// agy wakes the agent with as it ends names it again.
-pub fn running_tasks(transcript: &Path) -> Vec<Background> {
-    let Ok(mut file) = std::fs::File::open(transcript) else {
-        return Vec::new();
-    };
-    let length = file.metadata().map(|meta| meta.len()).unwrap_or(0);
-    if file
-        .seek(SeekFrom::Start(length.saturating_sub(TASKS_TAIL)))
-        .is_err()
-    {
-        return Vec::new();
-    }
-    let mut running: Vec<String> = Vec::new();
-    for line in std::io::BufReader::new(file.take(TASKS_TAIL)).split(b'\n') {
-        let Ok(line) = line else { break };
-        let line = String::from_utf8_lossy(&line);
-        if !line.contains(TASK_STARTED) && !line.contains(TASK_ENDED) {
-            continue;
-        }
-        let Ok(record) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if record["type"] == "SYSTEM_MESSAGE" {
-            for id in tasks_ended(&record) {
-                running.retain(|task| task != id);
-            }
-        } else if let Some(id) = task_started(&record)
-            && !running.iter().any(|task| task == id)
-        {
-            running.push(id.to_owned());
-        }
-    }
-    let tasks: Vec<Background> = running
-        .into_iter()
-        .map(|id| Background {
-            id,
-            kind: BackgroundKind::Shell,
-            serving: false,
-            commands: Vec::new(),
-        })
-        .filter(Background::valid)
-        .collect();
-    tasks[tasks.len().saturating_sub(MAX_BACKGROUND)..].to_vec()
 }
 
 /// A tool's name as a status shows it: agy's own names, nothing else.
@@ -409,12 +341,12 @@ fn turn_of(value: &Value, state: State, payload: Option<String>) -> Option<Strin
 /// The id of the conversation's current turn: its last explicit prompt's
 /// step, as `Agy::turn_event` names it, read back from the transcript's end.
 /// None when a cancelled step comes after it, or when it is further back than
-/// `TASKS_TAIL`: no id, never an old one. A line longer than `PROMPT_LINE` is a
+/// `jobs::TAIL`: no id, never an old one. A line longer than `PROMPT_LINE` is a
 /// tool's output, no prompt or cancelled step, and is skipped.
 pub fn last_prompt(transcript: &Path) -> Option<String> {
     let mut file = std::fs::File::open(transcript).ok()?;
     let length = file.metadata().ok()?.len();
-    let floor = length.saturating_sub(TASKS_TAIL);
+    let floor = length.saturating_sub(jobs::TAIL);
     let mut end = length;
     // The text after the chunk read next: the rest of the line its first piece starts.
     let mut pending: Vec<u8> = Vec::new();
@@ -482,7 +414,7 @@ fn classify(line: &[u8]) -> Option<Option<String>> {
         return None;
     }
     let record: Value = serde_json::from_str(text).ok()?;
-    if record["status"] == "CANCELED" || crate::log::stopped(&record) {
+    if crate::log::cut_short(&record) {
         return Some(None);
     }
     Agy.is_user_input(&record)
@@ -638,7 +570,7 @@ mod tests {
             std::fs::write(&path, text).unwrap();
         };
         let ids = || -> Vec<String> {
-            running_tasks(&path)
+            jobs::running(&path)
                 .into_iter()
                 .map(|work| work.id)
                 .collect()
@@ -657,10 +589,10 @@ mod tests {
             ended(348, "finished"),
         ]);
         assert!(ids().is_empty());
-        assert!(running_tasks(&dir.path().join("missing.jsonl")).is_empty());
+        assert!(jobs::running(&dir.path().join("missing.jsonl")).is_empty());
         let work = &{
             write(&[started(348)]);
-            running_tasks(&path)
+            jobs::running(&path)
         }[0];
         assert_eq!((work.kind, work.serving), (BackgroundKind::Shell, false));
     }

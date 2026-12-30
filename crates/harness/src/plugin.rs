@@ -220,6 +220,14 @@ pub struct JobAt<'a> {
     pub environment: &'a [String],
 }
 
+/// What the call that started a background job says of it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct JobWords {
+    pub description: Option<String>,
+    /// The command it runs, whole.
+    pub command: Option<String>,
+}
+
 /// Where a background job prints to.
 #[derive(Debug, PartialEq, Eq)]
 pub struct JobOutput {
@@ -770,6 +778,18 @@ pub trait Plugin: Send + Sync {
     /// call [started](Self::background) it, and when it was [over](Self::work_over).
     fn tells_jobs(&self) -> bool {
         false
+    }
+
+    /// What the call of tool `name` with `input` says of the job it started.
+    fn job_words(&self, _name: &str, input: &Value) -> JobWords {
+        let text = |name: &str| {
+            let text = input[name].as_str().filter(|text| !text.trim().is_empty());
+            text.map(str::to_owned)
+        };
+        JobWords {
+            description: text("description"),
+            command: text("command"),
+        }
     }
 
     /// Whether a record of `transcript` names the output file of one of its session's own jobs.

@@ -195,8 +195,9 @@ runs. The same list is in the agent's details, and on **B** in the terminal app.
 whole command and its latest output, which stay fresh while you look; one that ends says so and
 keeps what it showed. Where Vendetta can't tell whether it still runs, it says that instead. A subagent shows what it is doing.
 
-Claude Code tells all of this, headless and in a terminal. Of other harnesses the list has the jobs
-they report, and says when they don't tell more.
+Claude Code and Antigravity tell all of this, headless and in a terminal; an Antigravity timer says how
+long it was set for and what it asks. Of other harnesses the list has the jobs they report, and says
+when they don't tell more.
 
 ## Sending
 

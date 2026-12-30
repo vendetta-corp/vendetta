@@ -356,8 +356,9 @@ impl Keeper {
         match kind {
             "agent_message_chunk" | "agent_thought_chunk" => return self.wrote(kind, update),
             "tool_call" if !child => {
-                self.works();
-                self.work.called(update);
+                if self.work.called(update) {
+                    self.works();
+                }
                 self.asks.wrote(update);
             }
             "tool_call_update" => {
@@ -652,7 +653,7 @@ impl Speaker for Keeper {
             return Ok(false);
         }
         let mut changed = self.follow();
-        changed |= self.work.tick(&self.desk, now);
+        changed |= self.work.tick(&self.desk, self.tail.data().as_deref(), now);
         self.live.tick(&mut self.desk, now);
         if let Some(end) = self.turns.tick(&mut self.desk, now, self.work.finished()) {
             self.ended(end);
