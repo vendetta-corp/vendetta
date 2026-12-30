@@ -35182,7 +35182,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_chat_move_decide() != 40160) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_chat_move_harness_moves() != 47160) {
+    if (uniffi_vendetta_kit_checksum_func_chat_move_harness_moves() != 25284) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_chat_move_host_options() != 19641) {
