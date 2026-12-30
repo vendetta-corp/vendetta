@@ -249,6 +249,29 @@ pub enum Capability {
     Other,
 }
 
+impl Capability {
+    /// Whether an agent without a terminal has it whatever its harness does in one: all goes
+    /// through its keeper, and there is no screen to read. `None`: as its harness says.
+    pub fn kept(self) -> Option<bool> {
+        match self {
+            Self::NativeImages
+            | Self::NativeInteraction
+            | Self::ModBridge
+            | Self::NativeReports
+            | Self::DeliversNow
+            | Self::ChangesModelLive
+            | Self::NamesMessages
+            | Self::SavesMessages => Some(true),
+            Self::TranscriptStatus
+            | Self::ScreenPrompts
+            | Self::IdleUntilRecorded
+            | Self::TerminalHolds
+            | Self::MatchesMessages => Some(false),
+            _ => None,
+        }
+    }
+}
+
 /// How a harness looks: the terminal form, and its logo for the apps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HarnessIcon {
@@ -665,6 +688,12 @@ impl Harnesses {
     /// `false` for an id it does not know.
     pub fn has(&self, id: &str, capability: Capability) -> bool {
         self.get(id).is_some_and(|harness| harness.has(capability))
+    }
+
+    /// The same of one agent, which may do more or less without a terminal.
+    pub fn can(&self, id: &str, headless: bool, capability: Capability) -> bool {
+        let kept = capability.kept().filter(|_| headless);
+        kept.unwrap_or_else(|| self.has(id, capability))
     }
 
     /// The declared name; else the id itself; "Agent" for none.

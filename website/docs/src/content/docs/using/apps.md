@@ -205,11 +205,11 @@ they report, and says when they don't tell more.
 
 ## Sending
 
-Once Vendetta accepts a message to a Claude, Codex, omp, or OpenCode agent, its mark under the
+Once Vendetta accepts a message to a Claude, Codex, omp, OpenCode, or headless Antigravity agent, its mark under the
 bubble says what the agent did with it:
 
 - **Queued**: the agent has not taken it yet, as while Claude holds it for its running
-  turn. While a Claude or omp agent works, **Send now** stops the turn and sends what waits
+  turn. While a Claude, omp, or headless Antigravity agent works, **Send now** stops the turn and sends what waits
   as its next turn; if the turn took the message meanwhile, it goes on with it, and if it took an earlier one, this one goes when the turn ends. A message sent while a question is open waits for the answer, and one sent while an approval is waits until the call it asks about is done. While
   it can still be kept from the agent, **Cancel** takes it back.
 - **Read**: it started a turn or joined the running one.
@@ -264,11 +264,11 @@ An answered question is one line, "You answered …", that opens to the answers.
 question numbers its options: **1–9** answers, **Ctrl+Enter** answers the recommended one and goes to
 the next chat that needs you.
 
-A Claude Code or omp agent's permission dialog shows as a card with the whole call: the
+A Claude Code, omp, or headless Antigravity agent's permission dialog shows as a card with the whole call: the
 command or edit, the file, every other argument, and why it asks, with **Allow once** and
-**Deny**. Allowed, the call runs once; denied, it is refused. Where a headless Claude dialog
-offers **Always allow**, choosing it shows the exact rule and file it will save before a
-second press confirms; where its **Deny** takes words, you can optionally tell the agent why.
+**Deny**. Allowed, the call runs once; denied, it is refused. Where a headless agent's dialog
+offers **Always allow**, choosing it shows what it will allow from then on, whole, with any
+warning its harness gives, before a second press confirms; where its **Deny** takes words, you can optionally tell the agent why.
 A call too long to show whole says so, and allowing it asks first. Outside the chat **Allow** stands only beside a request
 you can read whole; **Open** takes you to any other. A Claude subagent's card names the subagent,
 and each open dialog has its own card. One that only the terminal can answer says so and has

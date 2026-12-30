@@ -1095,6 +1095,39 @@ pub fn owned(values: &[&str]) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// The worker's flags and the clients' list say the same of an agent without a terminal.
+    #[test]
+    fn a_headless_agents_flags_are_what_its_clients_read() {
+        use Capability::*;
+        let all = [
+            NativeImages,
+            NativeInteraction,
+            ModBridge,
+            NativeReports,
+            ChangesModelLive,
+            NamesMessages,
+            SavesMessages,
+            TranscriptStatus,
+            ScreenPrompts,
+            IdleUntilRecorded,
+            TerminalHolds,
+            MatchesMessages,
+            QueuesPrompts,
+            QuestionNotes,
+            Headless,
+        ];
+        for declared in [&all[..], &[Headless]] {
+            let kept: Vec<Capability> = all
+                .into_iter()
+                .filter(|one| one.kept().unwrap_or(declared.contains(one)))
+                .collect();
+            assert_eq!(
+                Capabilities::declared(declared).kept(),
+                Capabilities::declared(&kept)
+            );
+        }
+    }
+
     struct Observed;
 
     impl Plugin for Observed {

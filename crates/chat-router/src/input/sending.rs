@@ -376,7 +376,7 @@ impl Router {
 
     fn send_wait(&mut self, agent: &Agent) -> Duration {
         #[cfg(not(any(test, feature = "testing")))]
-        if self.has(agent.provider.as_str(), Capability::ScreenPrompts) {
+        if self.can(agent, Capability::ScreenPrompts) {
             return Duration::ZERO;
         }
         let _ = agent;
@@ -448,7 +448,7 @@ impl Router {
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
         let own = own.then(|| update.request.clone()).flatten();
-        if own.is_none() && !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
+        if own.is_none() && !self.can(current, Capability::ScreenPrompts) {
             let receipt = self.call(
                 "send_message",
                 json!({"id": current.id, "text": words.text, "request": update.request}),
@@ -545,7 +545,7 @@ impl Router {
     /// it is `saved`.
     pub(super) fn name_row(&mut self, update: &Incoming, agent: &Agent, prompt: &str, saved: bool) {
         if let Some(request) = &update.request
-            && self.has(agent.provider.as_str(), Capability::NamesMessages)
+            && self.can(agent, Capability::NamesMessages)
             && (saved || !prompt.trim_start().starts_with('/'))
         {
             let source = if saved {
@@ -695,7 +695,7 @@ impl Router {
             // off this thread may have had a /stop since, which it must not outlive.
             if !deleted
                 && waiting::passing(given)
-                && !self.has(current.provider.as_str(), Capability::ScreenPrompts)
+                && !self.can(current, Capability::ScreenPrompts)
                 && let Some(index) = index
                 && self.hold_passing(index, update, current, waiting::Block::Reason(given))?
             {

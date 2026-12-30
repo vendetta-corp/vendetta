@@ -271,9 +271,9 @@ export function handleSend(ws: any, frame: J) {
   }
   // Sent while a question is open: it waits for the question, never refused.
   if (draft && kind !== "voice" && !frame.reply_to) return holdBehind(draft, owner);
-  // Mid-turn, Claude and omp hold a prompt for the turn's end: waiting until then, or until Send now.
+  // Mid-turn, Claude, omp and what keeps a headless agent hold a prompt for the turn's end: waiting until then, or until Send now.
   // Claude's harness holds it, so it can be cancelled; omp takes it into its own queue.
-  if (topic && kind === "text" && turning.has(topic) && topics[topic].state === "running" && ["claude", "omp"].includes(providers[topic] ?? "claude")) {
+  if (topic && kind === "text" && turning.has(topic) && topics[topic].state === "running" && (topics[topic].headless || ["claude", "omp"].includes(providers[topic] ?? "claude"))) {
     (midTurn[topic] ??= []).push(owner);
     // Only while it still waits: a turn that ended meanwhile took it, read.
     later(() => midTurn[topic]?.includes(owner) && receipt(owner, "waiting", (providers[topic] ?? "claude") === "claude"), 400);

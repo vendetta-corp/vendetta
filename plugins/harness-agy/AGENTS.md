@@ -67,7 +67,26 @@
   an error with agy's words, never `changed`. A model id naming its effort
   (`gemini-4-neon-medium`) takes no `--effort`.
 
+## Without a terminal
+
+`src/keep/`: `… keep` starts `agy acp` (1.6.3 or newer) and speaks ACP to it. Any keeper's rules:
+`crates/keeper/AGENTS.md`.
+
+- An `agy acp` we don't keep, an editor's, is no agent (`SERVICES`).
+- `session/load` and `session/resume` cancel a running turn: the next keeper sends `initialize` alone
+  and goes on from the notes and the transcript.
+- A prompt sent mid-turn steers and can't be taken back: it is held until the next step boundary. The
+  prompt before it then answers `end_turn` with no usage, which ends no turn.
+- A background command keeps its prompt open: a turn is over at its final row, its tasks beside.
+- A provider's fault comes as a reply's words, then `end_turn`: `faults.rs` says it in fixed sentences.
+  agy's own words go to no record or error.
+- **Always allow** stands only where its text quotes all it allows, agy's warning under it.
+- A plan is a file and the turn ends: approving or changing it sends the next prompt.
+- Model ids map both ways in `choices.rs` alone: `agy models` names the effort in the id, ACP apart.
+- The hooks run here too and give the note and workflows; the keeper alone speaks for the state.
+
 ## Validation
 
-`cargo nextest run -p vendetta-harness-agy`. Run `tests/agy_live.py` (real
+`cargo nextest run -p vendetta-harness-agy`; without a terminal `tests/agy_headless.py`, against the
+stand-in `tests/fixtures/agy.py`. Run `tests/agy_live.py` (real
 `agy`) by hand after a change.
