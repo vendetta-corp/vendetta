@@ -95,7 +95,6 @@ reading for the peer's write deadline is dropped and every call in flight turns 
   a picture never waits, nor do the calls beside a waiting one on the app's connection (`app.rs` `cancel_later`).
 - `src/worker/coordinator.rs` rereads the table and enrollment every `COORDINATOR_POLL`, so join
   and leave need no restart. It keeps the Master's worker in `master.json`.
-- `people::identity`: `identity.pk8` and `seal.key` are 0600.
 
 ## Validation
 

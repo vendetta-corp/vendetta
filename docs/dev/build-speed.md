@@ -33,6 +33,4 @@ plugin, one test binary, nightly-only flags.
 ## Scripts
 
 `scripts/build-speed/`: `scc.py DIR DEPTH` (module cycles), `items.py DEPTH` (items per edge),
-`timings.py HTML` (cargo `--timings` summary and critical path), `edits.sh WT PROFILE OUT FILE...`
-(one-line edit rebuild times). Expansion sizes: `RUSTC_BOOTSTRAP=1 cargo rustc -p CRATE --lib
--- -Zmacro-stats`; passes: `-Ztime-passes`.
+`timings.py HTML` (cargo `--timings`), `edits.sh WT PROFILE OUT FILE...` (one-line edit rebuild times).

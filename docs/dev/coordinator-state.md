@@ -45,8 +45,6 @@ Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agen
 
 ## Where things live
 
-- `coordinator::shared`: teams, mutes, the manual order and pins (each a file with its version); `agents::shared`: a joined worker's copy.
-- `coordinator::schedules`: schedules with targets; epochs kept past removal. Scheduler side:
-  `crates/scheduler` (`fires_here`, `Agents::claim`, `sync_claims` on relink).
-- Shared settings: `coordinator::settings`, `worker::shared_settings`, layers in
-  `vendetta_protocol::config`, shareable keys in `settings::shared`, one-key edits in `settings::edit`.
+- `coordinator::shared`: teams, mutes, the manual order and pins; `agents::shared`: a joined worker's copy.
+- `coordinator::schedules`; the scheduler's side: `crates/scheduler` (`fires_here`, `Agents::claim`).
+- Shared settings: `coordinator::settings`, `worker::shared_settings`.

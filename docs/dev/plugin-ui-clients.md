@@ -6,10 +6,8 @@ follows it, at iOS's sizes. The public per-client table is in
 
 ## iOS
 
-- Files: `PluginPageViews.swift`, `PluginUIModel.swift`; the kit's model in VendettaKit's
-  `PluginUI.swift`; figures `PluginFigureViews.swift` / `PluginFigures.swift`;
-  diffs `DiffViews.swift` / `DiffUI.swift`; `nav` in `FloatingMenu`
-  and `DockStatus` (`Quiet.swift`); page viewer `AppPageView.swift`, `PageViewModel.swift`.
+- Files: `PluginPageViews.swift`, `PluginUIModel.swift`; `nav` in `FloatingMenu`
+  and `DockStatus` (`Quiet.swift`).
 - isim gives a page's first control the page's identifier, so a row's words also carry
   `ui-row-open-KEY`.
 - A `table` sizes columns by the widest cell drawn and never narrows after, so an updating
@@ -25,28 +23,22 @@ follows it, at iOS's sizes. The public per-client table is in
   with a chat that no held page opens with `page_view`, and reads the `apps` nav page
   while shown (`readsAppsPage`). Shown pages follow their state, again after a reconnect
   (`rewatchPages`). `vendetta://view/PAGE[/TOPIC]` and `vendetta://preview/PAGE` open it.
-- Resources mock: `MUX_RESOURCES` (`MockResources.swift`), fixture Swift written by
-  `ios/scripts/resources-fixture.py` from `tests/fixtures/resources-*.json`.
+- Resources mock: `MUX_RESOURCES`; its fixture is written by `ios/scripts/resources-fixture.py`.
 
 ## The web
 
-- Nodes in `web/src/ui/plugin/page/`; figures in `Figures.tsx` beside it
-  (`web/src/kit/figures.ts`, `web/src/styles/figures.css`).
-- Row `actions`: a trailing ⋯ button, also on right-click.
-- Resources mock: `web/mock/resources.ts`, `MOCK_RESOURCES=1` (or `measuring`, `single`)
-  or `/resources?on=1&variant=…&move=0`.
+- Nodes in `web/src/ui/plugin/page/`. Row `actions` also open on right-click.
+- Resources mock: `web/mock/resources.ts`.
 
 ## The chooser
 
-- Files: `apps/tui/src/plugin_page.rs` (and `plugin_page/`), `pages_ui.rs`. It reads pages
-  from the worker (`ui_page`, patched on `ui` events) and acts with `ui_call`; its
-  `agent` cards are matched to its handles by process.
+- Files: `apps/tui/src/plugin_page/`, `pages_ui/`. Its `agent` cards are matched to its handles
+  by process.
 - Routes: `chat`/`terminal` open the agent bound to the topic (asking plugins serving
   `bound_topics`); `{chat: {}}` and `o` open the node's `chat_key` agent; `copy` is OSC 52,
   plain and wrapped for tmux passthrough; `forward` picks a live agent, then a Message
-  prompt with the draft; `page_view` opens the page's web link (`app_address`, else its
-  file) with the system opener when there is a display, else prints it; `url` and
-  `settings` say where to go.
+    prompt with the draft; `page_view` opens the page's link (`pages_ui/links.rs`) with the system
+  opener when there is a display, else prints it.
 - Row `actions`: `a`, Menu, Shift+F10, or right-click; the hint bar names the key. A
   `toggle` facet is a switch, `t` flips the page's first.
 - `team` trees open with Space; open trees are kept per page as `page_trees:PLUGIN/PAGE`.

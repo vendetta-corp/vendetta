@@ -4,10 +4,8 @@ Issues and pull requests from GitHub, GitLab, and Forgejo as a [plugin page](plu
 with open pulls' CI and review. Config: [plugins](../plugins.md#forges),
 [keys](../configuration-keys.md).
 
-- `crates/forge`: `Item`, `PullStatus`, the `Forge` trait, `parse_remote`, the refresh
-  policy (`poll`), `fake`. No HTTP.
-- `plugins/forges`: one module per forge (`github.rs`, `gitlab.rs`, `forgejo.rs`), made in
-  `main.rs`'s `make`; shared HTTP in `http.rs`; `projects.rs`, `cache.rs`, `page.rs`.
+- `crates/forge`: what every forge shares; no HTTP. `plugins/forges`: one module per forge, made in
+  `main.rs`'s `make`.
 - `plugins/github` keeps the github.com login and serves `github.token`
   (`{token, host, account}`) to plugin `forges` only.
 
@@ -40,6 +38,4 @@ host are read; `repos` adds more with no project.
 
 ## Tests
 
-`tests/forges.py` runs the real plugin against a loopback stand-in per forge (`FORGES`,
-one `StandIn` subclass each). Timers: `VENDETTA_TEST_FORGE_MIN_REFRESH_MS`,
-`VENDETTA_TEST_FORGE_SAVE_EVERY_MS`.
+`tests/forges.py`: the real plugin against a stand-in per forge.

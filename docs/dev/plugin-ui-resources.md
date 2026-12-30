@@ -17,8 +17,6 @@ The intervals are `main.rs`'s constants.
 - Every read is bounded. Sampling runs in the watched
   main loop with the service; worker calls run on a second connection in their own
   watched loop, so a slow answer never holds up the page.
-- Test timers: `VENDETTA_TEST_RESOURCES_SLOW_MS`, `…_RESOURCES_HOLD_MS`,
-  `…_DASHBOARD_RESOURCES_MS`.
 
 ## Page and nav
 
@@ -43,8 +41,7 @@ How `meter`, `sparkline`, and `table` draw on every client:
   never shifts its neighbours.
 - Colour only carries meaning: no tone is the usage colour, `ask` a warning, `alarm` past
   it, `muted` off or stopped.
-- `meter`: title, figure at the line's end, thin bar to `value`, `caption` beneath.
-  `compact` (a section's `trailing`) is a fixed width so a row of them lines up.
-- `sparkline`: no axes, oldest first, scaled to `max` (else the largest point), faint fill,
-  `null` a gap; `bars` one bar per point. `caption` sits beside the title.
-- `table`: `align: end` columns are figures; a `muted` row is dimmed.
+- `meter`: figure at the line's end, thin bar, `caption` beneath. `compact` (a section's
+  `trailing`) is a fixed width so a row of them lines up.
+- `sparkline`: no axes, faint fill; `caption` sits beside the title.
+- `table`: `align: end` columns are figures.

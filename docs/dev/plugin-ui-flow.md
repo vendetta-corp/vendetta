@@ -6,7 +6,6 @@ Filters (`{facets, query}`), focus, scroll, the open lane, open trees, and cards
 here stay on the device, per page, and never reach the plugin. The kit holds filtering
 (`ui::visible`) and patching (`ui::apply`) for every app:
 
-- `facets`, `search`: the public reference; search folds.
 - `only`: the facets it names are judged by `only` alone.
 - `put_away {snoozed: [keys], settled: [keys]}` (a `row`, from messaging): the kit words it by those
   that pass otherwise (`lines` in its layout), and hides it when none does.

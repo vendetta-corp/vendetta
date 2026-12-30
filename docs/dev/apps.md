@@ -17,7 +17,7 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 - After changing the kit's exported API, doc comments too, run `ios/scripts/kit.sh bindings` and commit what it writes (the gate's `kit.sh check`). `crates/kit/src/ffi_c.rs` is declared by hand in `VendettaKitC.h`: change both together.
 - Web takes plain `ws://` to loopback always; iOS only when a DEBUG build allows it.
 - Message row looks (`row_look.rs`, using each app's calendar day starts via `row_look::day_of`), work views (`transcript.rs`), and chat bars (`plan_bar.rs`, `queued.rs`, `question.rs`) are decided in the kit; apps draw them and never decide per row.
-- `fixtures/kit/*.json` are the kit's cases (`cargo test -p vendetta-kit`). Engine timing: `cargo run --release -p vendetta-kit --example chat_bench -- SNAPSHOT.json`, VendettaKit's `EngineBenchmarkTests`. Markdown timing: `--example markdown_bench`, `web/e2e/markdown-perf.spec.ts`, `MarkdownRowTests`.
+- `fixtures/kit/*.json` are the kit's cases. Timing: its examples `chat_bench` and `markdown_bench`, `EngineBenchmarkTests`, `web/e2e/markdown-perf.spec.ts`.
 
 ### Server
 

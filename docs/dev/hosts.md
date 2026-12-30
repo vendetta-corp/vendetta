@@ -20,8 +20,7 @@ VMs or runs a worker makes (`hosts`, docs/hosts.md). Read with `sandboxes.md` an
 - Over its allowance (`Stores::serve_made`), `shared::update` waits there and makes the change again. One that a listing makes again anyway takes `update_now`, which never waits.
 - The receiving worker checks again (`control::server::auth::refuse_linked`): of `secret_*` only approval cards pass the link; they and `host_*` need an owner's worker.
 - Destroy and update are refused while its worker's agents run (`host_busy`), by the host's own word: stop it first. A run already over goes.
-- Seeded config: `[plugins.terminal-tmux]`, `[claude] login = "coordinator"`, its tags, and `[sandboxes] runtime` `podman` on a `vm`, `none` on a `microvm`.
-- passt args: `vendetta_vm::net` only; `--no-map-gw`, and `--map-host-loopback` only with `host_loopback` (from `[coordinator] url`). Full VMs run their own passt unit (libvirt's can't drop the mapping).
+- passt's arguments come from `vendetta_vm::net` only. Full VMs run their own passt unit (libvirt's can't drop the gateway mapping).
 
 ## Tests
 

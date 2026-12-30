@@ -5,9 +5,7 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
 
 ## Where things live
 
-- `fleet.rs`: `vendetta plugin fleet`, through the worker's `plugin_install*` methods to the coordinator's `installs`.
 - `auto.rs`: installs where enabled. The coordinator's `installs` copy is kept in `installs.json` in the coordinator folder, so confirmed installs go on while it is down; leaving deletes it.
-- `first_party.rs`: Vendetta's own plugin groups, `integrations/plugins.txt` (install.sh reads the same file), and `install.toml` beside the config, written by install.sh.
 - A new plugin folder needs a `PLUGIN.md`: `website/AGENTS.md`.
 - Programs a group runs: its `runs` lines in `integrations/plugins.txt`, checked by `vendetta_protocol_rt::programs`. `vendetta plugin install` and `coordinator setup` refuse without them.
 
