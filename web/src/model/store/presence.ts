@@ -68,10 +68,12 @@ export class PresenceSlice {
   }
 
   markRead(this: AppStore, topic?: string) {
-    const [next, mark] = chat.markAllRead(this.state, topic);
-    if (!mark) return;
+    const before = this.state;
+    const [next, mark] = chat.markAllRead(before, topic);
+    // Without a mark too: the engine may report what the drawing of a chat changed.
+    if (next === before) return;
     this.state = next;
-    this.sendFrame({ type: "read", topic: topic ?? null, ...mark });
+    if (mark) this.sendFrame({ type: "read", topic: topic ?? null, ...mark });
     this.updateBadge();
     this.scheduleSave();
     this.changed();
@@ -117,7 +119,8 @@ export class PresenceSlice {
   markReadCovering(this: AppStore, topics: string[], includeRoot = false): number {
     const reads: ({ topic: string | null } & chat.ReadMark)[] = [];
     let markedRoot = false;
-    let state = this.state;
+    const before = this.state;
+    let state = before;
     for (const topic of topics) {
       const [next, mark] = chat.markAllRead(state, topic, true);
       state = next;
@@ -131,9 +134,9 @@ export class PresenceSlice {
         reads.push({ topic: null, ...mark });
       }
     }
-    if (reads.length > 0) {
+    if (state !== before) {
       this.state = state;
-      this.sendFrame({ type: "read", reads });
+      if (reads.length) this.sendFrame({ type: "read", reads });
       this.updateBadge();
       this.scheduleSave();
       this.changed();

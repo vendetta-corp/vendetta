@@ -2,7 +2,8 @@
 import { type Message, arr, obj, parseRefusal, str } from "../models";
 import { type TaskList, parseTaskList } from "../tasks";
 import type * as Wire from "../wire";
-import { type ChatState, call, engineOf, own } from "./engine";
+import type { Fault } from "../faults";
+import { type ChatState, type KitEffect, take } from "./engine";
 import { find } from "./messages";
 
 /** The reply to a schedule, task, agents, queue, narration, or page request. */
@@ -54,15 +55,15 @@ export function olderEffect(effect: { topic: string | null; id: string }): Effec
   return { type: "older", ...(effect.topic ? { topic: effect.topic } : {}), before: effect.id };
 }
 
-/** Applies a frame from the server, as parsed, with its text when there is one. */
-export function apply(state: ChatState, frame: unknown, text?: string): [ChatState, Effect[]] {
+/** Applies a frame from the server, as parsed, with its text when there is one. What of it failed is told apart: the state is the newest all the same, and every other effect is there. */
+export function apply(state: ChatState, frame: unknown, text?: string): [ChatState, Effect[], Fault[]] {
   const f = obj(frame);
-  const [next, report] = call(state, (e) => e.apply(text ?? JSON.stringify(f)));
-  const engine = engineOf(next);
+  const [next, report] = take(state, (e) => e.apply(text ?? JSON.stringify(f)));
+  const faults: Fault[] = report.lost ? [report.lost] : [];
   const events = str(f.type) === "events" ? arr(f.events).map(obj) : [];
   const effects: Effect[] = [];
   const message = (topic: string | null, id: string) => find(next, topic ?? undefined, id);
-  for (const effect of report.effects) {
+  const read = (effect: KitEffect) => {
     switch (effect.kind) {
       case "tasks":
         effects.push({ type: "tasks", list: parseTaskList(effect.index === null ? f : (events[effect.index] ?? {})) });
@@ -129,6 +130,13 @@ export function apply(state: ChatState, frame: unknown, text?: string): [ChatSta
         effects.push({ type: "projects" });
         break;
     }
+  };
+  for (const effect of report.effects) {
+    try {
+      read(effect);
+    } catch (error) {
+      faults.push({ step: `reading ${effect.kind}`, error });
+    }
   }
-  return [own(engine, next), effects];
+  return [next, effects, faults];
 }
