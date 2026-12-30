@@ -191,9 +191,8 @@ impl Router {
             Err(error) => {
                 // Once, not at each retry; the worker's words may name a secret.
                 if self.secrets.retry_at.is_none() {
-                    let kind = crate::router::control_described(&error);
-                    let kind = kind.unwrap_or_else(|| "no readable answer".into());
-                    eprintln!("Secret requests not read ({kind})");
+                    let kind = super::delivery_diagnostics::ControlFailure::new(&error);
+                    eprintln!("Secret requests not read ({})", kind.described());
                 }
                 Read::Failed
             }
