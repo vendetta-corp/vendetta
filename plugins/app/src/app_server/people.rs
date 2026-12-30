@@ -6,7 +6,7 @@ use super::{CALL_TIMEOUT, Lane, Shared, client, resubscribe, spawn_request};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, atomic::Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -101,10 +101,15 @@ fn page_people(shared: &Shared, people: &PeopleList) {
 }
 
 fn page_sandboxes(shared: &Shared, listed: SandboxList) {
-    let sandboxes = listed.sandboxes.into_iter();
-    let sandboxes = sandboxes.map(|it| (it.worker.map(|worker| worker.id), it.name));
-    let mut hub = shared.hub.lock();
-    hub.set_page_sandboxes(sandboxes.collect());
+    let others = listed.answered.into_iter().map(|worker| Some(worker.id));
+    let mut answered: HashMap<_, BTreeSet<_>> = (others.chain([None]))
+        .map(|worker| (worker, BTreeSet::new()))
+        .collect();
+    for sandbox in listed.sandboxes {
+        let worker = sandbox.worker.map(|worker| worker.id);
+        answered.entry(worker).or_default().insert(sandbox.name);
+    }
+    shared.hub.lock().set_page_sandboxes(answered);
 }
 
 /// Before `rows` are drawn: whose the messages of a shared chat are takes this person's name.

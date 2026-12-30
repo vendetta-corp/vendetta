@@ -106,11 +106,11 @@ impl PageNames {
     }
 }
 
-/// Whether `name` splits at `--` in one way only: whatever names there are,
-/// it is one sandbox's alone.
+/// Whether `name` splits at `--` in one way only, and at no `~`: whatever names
+/// there are, it is one sandbox's alone.
 pub fn splits_once(name: &str) -> bool {
     let bytes = name.as_bytes();
-    bytes.windows(2).filter(|pair| *pair == b"--").count() == 1
+    !name.contains('~') && bytes.windows(2).filter(|pair| *pair == b"--").count() == 1
 }
 
 /// Refuses a name for a new sandbox or person that could begin another's
@@ -261,7 +261,7 @@ mod tests {
         }
         assert!(check_new_page_name("--").is_err());
         assert!(splits_once("lab--plan"));
-        for name in ["plan", "lab---plan", "lab--x--plan"] {
+        for name in ["plan", "lab---plan", "lab--x--plan", "lab--far~plan"] {
             assert!(!splits_once(name), "{name}");
         }
     }

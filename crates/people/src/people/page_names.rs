@@ -3,12 +3,22 @@
 //! that begins another's pages.
 
 use anyhow::{Context, Result, bail, ensure};
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 use vendetta_protocol::{PageNames, PageOwner, check_new_page_name};
+
+static WORKERS: OnceLock<fn() -> BTreeSet<String>> = OnceLock::new();
+
+/// Sets how the other workers' names are read, whose pages may be kept here too.
+pub fn install_workers(read: fn() -> BTreeSet<String>) {
+    let _ = WORKERS.set(read);
+}
 
 /// The names pages here start with, as the worker's links know them now.
 pub(crate) fn known() -> PageNames {
-    let mut names = PageNames::default();
+    let mut names = PageNames {
+        workers: WORKERS.get().map(|read| read()).unwrap_or_default(),
+        ..PageNames::default()
+    };
     if let Some(links) = super::sandboxes::link::links() {
         names.sandboxes = links.names();
     }
@@ -43,7 +53,11 @@ pub(crate) fn check_own(mut names: PageNames, asked: PageOwner, inside: &str) ->
                  give this one a name without --"
             )
         }
-        None => bail!("No page {inside}"),
+        None if inside.is_empty() => bail!("No page {inside}"),
+        None => bail!(
+            "page_taken: {kept} is a page of another worker here; \
+             give this one a name without ~"
+        ),
     }
 }
 
@@ -100,6 +114,7 @@ mod tests {
         names.add(owner(None, "lab--x"));
         names.add(owner(None, "ana"));
         names.people.entry("ana".into()).or_default();
+        names.workers.insert("lab--far".into());
         let ask = |asked: PageOwner, page: &str| check_own(names.clone(), asked, page);
         ask(owner(None, "lab"), "plan--b").unwrap();
         ask(owner(None, "lab--x"), "plan").unwrap();
@@ -108,6 +123,7 @@ mod tests {
         for (asked, page, whose) in [
             (owner(None, "lab"), "x--plan", "sandbox lab--x"),
             (owner(None, "ana"), "s--plan", "ana's sandbox s"),
+            (owner(None, "lab"), "far~plan", "another worker"),
         ] {
             let refused = ask(asked, page).unwrap_err().to_string();
             assert!(refused.starts_with("page_taken: "), "{refused}");

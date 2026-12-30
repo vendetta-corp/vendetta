@@ -882,6 +882,9 @@ request!(ListSandboxes = "list_sandboxes" => SandboxList);
 pub struct SandboxList {
     /// This worker's, then each other linked worker's.
     pub sandboxes: Vec<SandboxEntry>,
+    /// The other workers that answered, with sandboxes or none: one missing
+    /// here may have some.
+    pub answered: Vec<SandboxWorker>,
     /// This worker itself, the place `host`.
     pub host: HostPlace,
 }

@@ -75,9 +75,13 @@ impl State {
         }
     }
 
-    /// The sandboxes of every worker, by its id (none for this app's), as just read.
-    pub(crate) fn set_page_sandboxes(&mut self, sandboxes: Vec<(Option<String>, String)>) {
-        self.page_sandboxes = Some(sandboxes);
+    /// The sandboxes of the workers that just answered, by id (none for this
+    /// app's). One that did not keeps those it last had.
+    pub(crate) fn set_page_sandboxes(
+        &mut self,
+        answered: impl IntoIterator<Item = (Option<String>, BTreeSet<String>)>,
+    ) {
+        self.page_sandboxes.extend(answered);
     }
 
     /// The other people, by name, as just read.
@@ -86,17 +90,23 @@ impl State {
     }
 
     /// The names the pages of the worker `id` start with: those listed, and
-    /// those the chats here name. None until they were read.
+    /// those the chats here name. None until that worker's were read.
     fn page_names(&self, id: Option<&str>) -> Option<PageNames> {
         let own = self.own_worker.as_ref().or(self.self_worker.as_ref());
         let own = self.own_id().or(own.map(|own| own.id.as_str()));
         let here = |at: Option<&str>| at.or(own) == id.or(own);
-        let mut names = PageNames::default();
-        let listed = self.page_sandboxes.as_ref()?.iter();
-        names.sandboxes = listed
-            .filter(|(at, _)| here(at.as_deref()))
-            .map(|(_, name)| name.clone())
-            .collect();
+        let at = id.filter(|id| Some(*id) != own).map(str::to_owned);
+        let mut names = PageNames {
+            sandboxes: self.page_sandboxes.get(&at)?.clone(),
+            ..PageNames::default()
+        };
+        // The pages of other workers are kept beside this one's.
+        if at.is_none() {
+            let own = self.worker_ids.iter().position(|id| Some(&**id) == own);
+            let others = self.worker_names.iter().enumerate();
+            let others = others.filter(|(index, _)| Some(*index) != own);
+            names.workers = others.map(|(_, name)| name.clone()).collect();
+        }
         for person in self.page_people.as_ref()? {
             names.people.entry(person.clone()).or_default();
         }

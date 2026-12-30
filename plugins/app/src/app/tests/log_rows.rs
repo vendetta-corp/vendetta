@@ -334,7 +334,7 @@ impl Linking {
         state.set_worker_names(ids, vec!["desk".into(), "mac".into()]);
         let chat = topic.clone().unwrap();
         state.conversation_keys.insert(chat, key.into());
-        state.set_page_sandboxes(Vec::new());
+        state.set_page_sandboxes([None, Some(MAC.into())].map(|at| (at, BTreeSet::new())));
         state.set_page_people(Vec::new());
         drop(state);
         Self {
@@ -650,8 +650,8 @@ fn a_page_two_names_begin_is_used_in_the_chats_of_one() {
     ];
     let listed = |chat: &Linking| {
         let mut state = chat.hub.lock();
-        let sandboxes = [(None, "lab--x"), (Some(MAC.to_owned()), "lab--x")];
-        state.set_page_sandboxes(sandboxes.map(|(at, name)| (at, name.to_owned())).into());
+        let lab_x = BTreeSet::from(["lab--x".to_owned()]);
+        state.set_page_sandboxes([None, Some(MAC.into())].map(|at| (at, lab_x.clone())));
         state.set_page_people(vec!["ana".into()]);
     };
     let chats = |chat: &Linking| {
@@ -730,13 +730,42 @@ fn a_page_two_names_begin_is_used_in_the_chats_of_one() {
 fn a_page_that_may_be_anothers_waits_for_the_names() {
     let lab = on_the_mac(Some("lab"));
     let chat = Linking::new(&lab, true, &["mac~lab--plan", "mac~lab--x--plan"]);
-    chat.hub.lock().page_sandboxes = None;
+    chat.hub.lock().page_sandboxes.clear();
     assert!(chat.uses("mac~lab--plan").iter().all(Result::is_ok));
     for used in chat.uses("mac~lab--x--plan") {
         assert!(used.unwrap_err().contains("not known yet"));
     }
-    chat.hub.lock().set_page_sandboxes(Vec::new());
+    // The mac is away: what this app's worker says is not of it.
+    let read = |at: Option<&str>, names: &[&str]| {
+        let names = names.iter().map(|name| (*name).to_owned()).collect();
+        (chat.hub.lock()).set_page_sandboxes([(at.map(str::to_owned), names)]);
+    };
+    read(None, &[]);
+    for used in chat.uses("mac~lab--x--plan") {
+        assert!(used.unwrap_err().contains("not known yet"));
+    }
+    read(Some(MAC), &["lab", "lab--x"]);
+    // Away again, its names are those it last had.
+    read(None, &[]);
+    for used in chat.uses("mac~lab--x--plan") {
+        assert_eq!(used, Err(NOT_SHOWN.to_owned()));
+    }
+    read(Some(MAC), &["lab"]);
     assert!(chat.uses("mac~lab--x--plan").iter().all(Result::is_ok));
+}
+
+/// A page of the sandbox `lab` may be named as one of the worker `lab--far` is here.
+#[test]
+fn a_page_named_as_another_workers_is_not_a_sandboxs() {
+    let own = vendetta_protocol::conversation_key("", "claude", 0, "", "here");
+    let lab = vendetta_protocol::sandbox_key("lab", &own).unwrap();
+    let chat = Linking::new(&lab, false, &["lab--far~plan"]);
+    assert!(chat.uses("lab--far~plan").iter().all(Result::is_ok));
+    let ids = vec![DESK.into(), MAC.into()];
+    (chat.hub.lock()).set_worker_names(ids, vec!["desk".into(), "lab--far".into()]);
+    for used in chat.uses("lab--far~plan") {
+        assert_eq!(used, Err(NOT_SHOWN.to_owned()));
+    }
 }
 
 #[test]

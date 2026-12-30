@@ -561,7 +561,7 @@ fn a_page_its_worker_says_is_anothers_does_not_open_from_a_chat() {
     {
         let mut state = fixture.hub.lock();
         state.pages = directory.path().to_owned();
-        state.set_page_sandboxes(vec![(None, "lab".into())]);
+        state.set_page_sandboxes([(None, ["lab".to_owned()].into())]);
         state.set_page_people(Vec::new());
         state.set_chats(vec![crate::app::BoundChat {
             topic: "t1".into(),

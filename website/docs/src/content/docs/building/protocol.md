@@ -1405,7 +1405,7 @@ absent for the host's own:
 
 | Method | Notes |
 |---|---|
-| `list_sandboxes` | `{sandboxes: [{name, state, project, repo, image, image_current, memory, agents, error?, outdated, os, tags, host, attached}], host: {os, tags}}`, every configured sandbox (`host` the host it runs on, `null` for this host; `attached` true for a sandbox of a host's own Vendetta, whose image reads current): `state` as above, `absent` (configured, not created), or `starting` (not read yet, right after the worker starts); `image_current` whether it runs the image `vendetta sandbox image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`; `os` (`linux` for every sandbox) and `tags`, which [project files](#project-files) select places by. `host` is this worker's own `{os, tags}`, the place `host`. Any client. |
+| `list_sandboxes` | `{sandboxes: [{name, state, project, repo, image, image_current, memory, agents, error?, outdated, os, tags, host, attached}], answered: [{id, name}], host: {os, tags}}`, every configured sandbox (`host` the host it runs on, `null` for this host; `attached` true for a sandbox of a host's own Vendetta, whose image reads current): `state` as above, `absent` (configured, not created), or `starting` (not read yet, right after the worker starts); `image_current` whether it runs the image `vendetta sandbox image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`; `os` (`linux` for every sandbox) and `tags`, which [project files](#project-files) select places by. `answered` names the other workers whose sandboxes these are, one with none too: a worker missing there did not answer. `host` is this worker's own `{os, tags}`, the place `host`. Any client. |
 
 ### Methods
 
@@ -1480,7 +1480,7 @@ sentence for people. Nothing was sent to the sandbox, so it is never uncertain:
 | `sandbox_unreachable` | Any call to a sandbox whose link is down. Nothing is queued. |
 | `sandbox_unavailable` | The container runtime cannot be used; nothing starts it. |
 | `sandbox_updating` | The sandbox is being made again on a new image; nothing starts it until it runs. |
-| `page_taken` | A page of a sandbox whose name on the host is another sandbox's or a shared one's (`read_agent_page`). |
+| `page_taken` | A page of a sandbox whose name on the host is another sandbox's, a shared one's, or another worker's (`read_agent_page`). |
 | `sandbox_unsupported` | What sandboxes do not do: `placement: "terminal"` or `"headless"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the sandbox's image lacks; a reusing or
 exact-session schedule; a sandbox manager with host or other sandboxes' members (a host manager's team, which may hold sandbox agents, is the host's: `create_agent`, `assign_agents`, `release_agents`, `set_managers`, `mute_agents`, and `delete_agent` about it are answered there); an agent changing a sandbox's own teams or mutes; a key of one sandbox in a call about another; interactive preview input. |
 
