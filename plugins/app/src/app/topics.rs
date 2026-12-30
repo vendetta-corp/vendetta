@@ -475,14 +475,19 @@ impl State {
     }
 
     /// The chat this app still holds for `agent`'s conversation that the router
-    /// binds to none: one it bound before its state was reset.
+    /// binds to none: one it bound before its state was reset, or had made and
+    /// was killed before it bound it.
     pub(crate) fn held_for(&self, agent: &crate::router::Agent) -> Option<&TopicMeta> {
-        let key = self.place_hash(&agent.conversation_key)?;
+        let key = self.place_hash(&agent.conversation_key);
+        let made = |meta: &TopicMeta| {
+            let key = meta.made_for.as_deref();
+            key.is_some_and(|key| agent.was_listed_as(key))
+        };
         self.persisted.topics.values().find(|meta| {
             !meta.deleted
                 && meta.start.is_none()
                 && meta.launch.is_none()
-                && meta.fleet_key.as_deref() == Some(key.as_str())
+                && (made(meta) || key.is_some() && meta.fleet_key == key)
                 && !self.conversation_keys.contains_key(&meta.id)
         })
     }

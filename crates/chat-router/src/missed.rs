@@ -150,10 +150,11 @@ impl Router {
         self.store.write(&seen_path(&self.store), &raw, false)
     }
 
-    /// Whether the conversation `key` has a chat, or had one that was deleted.
-    fn has_topic(&self, key: &str) -> bool {
+    /// Whether the conversation `key` has a chat, or had one that was deleted:
+    /// not one whose chat is still to be made good.
+    pub(super) fn has_topic(&self, key: &str) -> bool {
         let mut topics = self.state.topics.iter();
-        topics.any(|topic| topic.conversation_key == key)
+        topics.any(|topic| topic.conversation_key == key && !self.remakes(topic))
     }
 
     /// From its `entry` alone: its computer may hang by now, and is asked nothing for it.

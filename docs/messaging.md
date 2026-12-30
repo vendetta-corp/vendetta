@@ -347,6 +347,7 @@ it**:
   your messages once the plugin is back. What was not posted of it is not sent later; the
   app's history has it whole.
 - An uncertain deletion counts as done.
+- The app looks whether it already has a new agent's chat, and makes the missing one.
 - An unconfirmed tool image is skipped at once, so the final answer still arrives.
 - A send the platform refuses is not uncertain: a rate-limited reply waits and is
   sent later; any other refused part is skipped. The worker's log names the reason.
