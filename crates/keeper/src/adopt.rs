@@ -52,6 +52,7 @@ impl Held {
             session: identity.session_id.clone(),
             running: speaker.desk().running,
             unread: speaker.unread(),
+            rows: speaker.desk().host.rows.iter().cloned().collect(),
             half: self.half,
             parts: speaker.noted(),
         })?;
