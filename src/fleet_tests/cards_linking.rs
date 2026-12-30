@@ -90,7 +90,7 @@ fn a_request_read_before_its_computer_is_listed_is_shown_once_it_is() {
     let mut chat = Chat::open(&a);
     chat.comes_to(&[&id]);
     a.0.run(|| {
-        let kept = crate::worker::coordinator::directory().join("workers.json");
+        let kept = vendetta_base::enrollment::directory().join("workers.json");
         std::fs::write(kept, r#"{"workers": []}"#).unwrap();
     });
     chat.read();
