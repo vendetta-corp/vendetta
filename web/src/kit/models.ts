@@ -228,6 +228,7 @@ const REFUSALS: Wire.Refusal[] = [
   "host_needs_coordinator",
   "worker_unreachable",
   "coordinator_unreachable",
+  "page_not_shown",
 ];
 
 /** A refusal's reason, when a failure carries one this client knows. */

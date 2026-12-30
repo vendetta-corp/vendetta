@@ -13,11 +13,10 @@ struct AppPageScreen: View {
     /// The chat sheet opens tall enough for the last few messages and the composer.
     @State private var detent: PresentationDetent = .large
 
-    /// The page's chat: `open`'s, else the one messaging named on the route; none in a preview.
+    /// The page's chat, as `open` answers it; none in a preview.
     private var chat: String? {
         guard !view.preview, case .success(let page)? = opened else { return nil }
-        let topic = page.topic ?? view.topic
-        return topic.flatMap { model.listing.topics[$0] == nil ? nil : $0 }
+        return page.topic.flatMap { model.listing.topics[$0] == nil ? nil : $0 }
     }
 
     var body: some View {
@@ -43,7 +42,7 @@ struct AppPageScreen: View {
         // Opened again whenever the link comes back before it opened.
         .task(id: model.link == .online) {
             guard model.link == .online, (try? opened?.get()) == nil else { return }
-            opened = await model.openPage(named: view.page)
+            opened = await model.openViewed(view)
         }
         .onAppear { model.pagesOpen += 1 }
         .onDisappear {

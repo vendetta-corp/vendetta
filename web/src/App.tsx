@@ -151,7 +151,7 @@ export function App() {
       screen = <Settings key={route.section ?? ""} section={route.section} />;
       break;
     case "page_view":
-      screen = <PageScreen key={`${route.preview ? "preview" : "view"}/${route.page}`} name={route.page} preview={route.preview} chatHint={route.topic} narrow={narrow} />;
+      screen = <PageScreen key={`${route.preview ? "preview" : "view"}/${route.page}/${route.topic ?? ""}`} name={route.page} preview={route.preview} chatHint={route.topic} narrow={narrow} />;
       break;
     case "plugin":
       screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} section={route.section} narrow={narrow} label={pageLabel ?? "Page"} />;

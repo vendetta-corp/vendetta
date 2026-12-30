@@ -213,6 +213,7 @@ final class PageTests: XCTestCase {
 
     func testPageRequestsOpenWatchAndUnwatchByNameOrBlob() {
         XCTAssertEqual(PageAction.open(page: "log").fields, ["type": "page", "action": "open", "args": ["page": "log"]])
+        XCTAssertEqual(PageAction.open(page: "log", topic: "t1").fields, ["type": "page", "action": "open", "args": ["page": "log", "topic": "t1"]])
         XCTAssertEqual(PageAction.watch(blob: "b1").fields, ["type": "page", "action": "watch", "args": ["blob": "b1"]])
         XCTAssertEqual(PageAction.unwatch(page: "log").fields, ["type": "page", "action": "unwatch", "args": ["page": "log"]])
         XCTAssertEqual(PageView.Opened(["blob": "b2", "title": "Gym log", "topic": .null], name: "log"),

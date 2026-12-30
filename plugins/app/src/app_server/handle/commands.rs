@@ -423,7 +423,7 @@ fn agents_answer(request: String, action: &str, value: Value) -> Value {
 }
 
 /// One page action: `pin {topic, blob}` and `unpin {topic, page}` change a
-/// chat's pins, and every device gets its `topic` event; `open {page}`
+/// chat's pins, and every device gets its `topic` event; `open {page, topic?}`
 /// answers with the page's current blob, title, and chat, and whether it is a copy; `load {blob}` and
 /// `save {blob, data}` read and replace the page's saved JSON, `load`
 /// answering with the saved value or `null`; `watch {blob}` and `unwatch
@@ -456,7 +456,10 @@ pub(in super::super) fn page_request(
             shared.hub.changed.notify_all();
             Ok(None)
         }
-        Some("open") => shared.hub.lock().open_page(text("page")?, false).map(Some),
+        Some("open") => {
+            let opened = (shared.hub.lock()).open_page(args.topic.as_deref(), text("page")?, false);
+            opened.map(Some)
+        }
         Some("load") => {
             let pages = shared.hub.lock().pages.clone();
             let page = crate::app::page_name(text("blob")?).context("That is not a page")?;

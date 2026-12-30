@@ -4022,6 +4022,8 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case chatMoved = "chat_moved"
 	/// The chat's project file declares where it runs.
 	case declared
+	/// The chat's agent may not show this page.
+	case pageNotShown = "page_not_shown"
 	/// This chat or harness does not support the action.
 	case actionUnsupported = "unsupported"
 }
