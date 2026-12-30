@@ -3,7 +3,7 @@
 //! a row, Tab or Enter takes it, Shift+Tab and Shift+← → choose a project.
 
 use super::{Composer, ComposerAction, Mention};
-use crate::chat::markdown::{clip, dim};
+use crate::chat::markdown::dim;
 use crate::dialog::{BLUE, FG, MUTED, SURFACE};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
@@ -13,6 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 use vendetta_kit::mention_menu::{self, MentionProject};
+use vendetta_ui_common::team::head;
 
 /// The most rows it shows at once.
 const ROWS: usize = 10;
@@ -198,19 +199,15 @@ impl Composer {
                 "" => "No chats or tasks to mention",
                 _ => "No chat matches.",
             };
-            lines.push(Line::styled(clip(words, width), dim()));
+            lines.push(Line::styled(head(words, width), dim()));
         }
         let shown = menu.rows.iter().enumerate().skip(first).take(shows);
-        let names = shown.clone().filter_map(|(_, row)| match row {
-            MentionRow::Named { mention, .. } => Some(mention.name.width()),
-            _ => None,
-        });
-        let column = names.max().unwrap_or(0).min(width / 2);
+        let column = name_column(shown.clone().map(|(_, row)| row), width);
         lines.extend(shown.map(|(at, row)| row_line(row, term, at == active, column, width)));
         if more {
             let last = (first + shows).min(count);
             let words = format!("{}–{last} of {count} · ↑↓ for more", first + 1);
-            lines.push(Line::styled(clip(&words, width), dim()));
+            lines.push(Line::styled(head(&words, width), dim()));
         }
         let height = lines.len() as u16;
         let rect = Rect::new(area.x, area.y - height, area.width, height);
@@ -224,7 +221,7 @@ fn projects(menu: &MentionMenu, width: usize) -> Line<'static> {
     let chips: Vec<String> = menu
         .projects
         .iter()
-        .map(|project| format!(" {} ", clip(&project.title, width.saturating_sub(4))))
+        .map(|project| format!(" {} ", head(&project.title, width.saturating_sub(4))))
         .collect();
     let chosen = menu.projects.iter().position(|p| p.id == menu.chosen);
     let chosen = chosen.unwrap_or(0);
@@ -260,8 +257,22 @@ fn projects(menu: &MentionMenu, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// A row: its state, name, details and age, the name giving way to a line too
-/// narrow for all so two alike can still be told apart.
+/// How wide `rows` draw their names: the longest, giving way in a line too
+/// narrow for all so the details still tell two alike apart.
+fn name_column<'a>(rows: impl Iterator<Item = &'a MentionRow>, width: usize) -> usize {
+    let (mut names, mut details, mut ages) = (0, 0, 0);
+    for row in rows {
+        if let MentionRow::Named { mention, age, .. } = row {
+            names = names.max(mention.name.width());
+            details = details.max(mention.details.join(" · ").width());
+            ages = ages.max(age.width());
+        }
+    }
+    let room = width.saturating_sub(2 + ages + 2);
+    names.min((room * 3 / 5).max(room.saturating_sub(details + 2)))
+}
+
+/// A row: its state, name, details and age.
 fn row_line(row: &MentionRow, term: &str, on: bool, column: usize, width: usize) -> Line<'static> {
     let base = match on {
         true => Style::default().bg(SURFACE).fg(FG),
@@ -272,11 +283,11 @@ fn row_line(row: &MentionRow, term: &str, on: bool, column: usize, width: usize)
     match row {
         MentionRow::Older(count) => {
             let words = format!("› {count} older and ended");
-            spans.push(Span::styled(clip(&words, width), quiet));
+            spans.push(Span::styled(head(&words, width), quiet));
         }
         MentionRow::Elsewhere(count) => {
             let words = format!("› {count} more in All");
-            spans.push(Span::styled(clip(&words, width), quiet));
+            spans.push(Span::styled(head(&words, width), quiet));
         }
         MentionRow::Named {
             mention,
@@ -292,17 +303,14 @@ fn row_line(row: &MentionRow, term: &str, on: bool, column: usize, width: usize)
             let end = if age.is_empty() { 0 } else { age.width() + 2 };
             let room = width.saturating_sub(glyph.width() + pad + end);
             let details = mention.details.join(" · ");
-            let most = match details.width() {
-                0 => room,
-                wants => (room * 3 / 5).max(room.saturating_sub(wants + 2)),
-            };
-            let name = clip(&mention.name, most);
+            let most = if details.is_empty() { room } else { column };
+            let name = head(&mention.name, most);
             let gap = column.saturating_sub(name.width()) + 2;
             let left = room.saturating_sub(name.width() + gap);
             spans.extend(marked(&name, term, base));
             if left > 4 && !details.is_empty() {
                 spans.push(Span::styled(" ".repeat(gap), base));
-                spans.extend(marked(&clip(&details, left), term, quiet));
+                spans.extend(marked(&head(&details, left), term, quiet));
             }
             let used: usize = spans.iter().map(|s| s.content.width()).sum();
             let pad = width.saturating_sub(used + age.width());
