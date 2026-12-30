@@ -59,6 +59,7 @@ struct JobSheet: View {
     let topic: String
     let job: KitJob
     @Environment(\.dismiss) private var dismiss
+    @State private var detent = PresentationDetent.large
 
     var body: some View {
         NavigationStack {
@@ -66,7 +67,7 @@ struct JobSheet: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .tint(Quiet.ink)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
     }
 }
 

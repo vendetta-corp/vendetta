@@ -210,6 +210,7 @@ struct WorkSheet: View {
     @State private var editing: QueuedCard?
     @State private var jobs: JobsReader
     @State private var path = NavigationPath()
+    @State private var detent = PresentationDetent.medium
 
     init(topic: String) {
         self.topic = topic
@@ -279,7 +280,10 @@ struct WorkSheet: View {
             .navigationTitle("Current work")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { SubagentDetail(feed: feed, id: $0) }
-            .navigationDestination(for: KitJob.self) { JobDetail(topic: topic, job: $0) }
+            .navigationDestination(for: KitJob.self) { job in
+                // At half height its newest output is below the edge.
+                JobDetail(topic: topic, job: job).onAppear { detent = .large }
+            }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .modifier(EditsQueued(topic: topic, editing: $editing))
         }
@@ -292,7 +296,7 @@ struct WorkSheet: View {
         }
         #endif
         .tint(Quiet.ink)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
     }
 
     private func header(_ title: String, _ count: String) -> some View {
