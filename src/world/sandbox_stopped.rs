@@ -88,7 +88,13 @@ fn a_stopped_sandboxs_conversations_read_exited_and_resume_inside() {
         "{answer}"
     );
 
+    // What a message that waits is held by, until something starts the sandbox.
+    let stopped_ms =
+        || (host.worker).run(|| vendetta_people::people::sandboxes::cli::stopped_ms(NAME));
+    assert_eq!(stopped_ms(), None);
+    let before = vendetta_protocol::now_ms_i64();
     stop(&host);
+    assert!(stopped_ms().is_some_and(|stopped| stopped >= before));
     assert!(host.agents(NAME).is_empty(), "{:?}", host.agents(NAME));
     let stats = host.worker.call("sandbox_stats", json!({})).unwrap();
     let stopped = &stats["sandboxes"][0];
@@ -134,6 +140,7 @@ fn a_stopped_sandboxs_conversations_read_exited_and_resume_inside() {
         resumed["sandbox"]["name"] == NAME && resumed["process_key"].is_string(),
         "{resumed}"
     );
+    assert_eq!(stopped_ms(), None);
     wait("the resumed agent idle", || {
         host.agents(NAME).iter().any(|listed| {
             listed["process_key"] == resumed["process_key"]

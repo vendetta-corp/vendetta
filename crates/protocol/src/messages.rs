@@ -381,6 +381,9 @@ pub enum InputBlockReason {
     DiskFull,
     /// The agent isn't running; what waits for it goes once it runs again.
     Ended,
+    /// The owner stopped the agent's sandbox after the message was sent; what waits goes once the
+    /// agent runs again, which another message starts.
+    SandboxStopped,
     /// A file the message names is no longer there.
     FilesGone,
     /// The agent the message was to start did not start, or ended before it took it.
@@ -459,6 +462,9 @@ impl InputBlockReason {
                 "The disk of the agent's computer is full, so the message could not be saved there. Free some room, then send it again."
             }
             Self::Ended => "The agent isn't running; the message goes once it runs again.",
+            Self::SandboxStopped => {
+                "The agent's sandbox was stopped; the message goes once the agent runs again. Another message starts it."
+            }
             Self::FilesGone => {
                 "A file of the message is no longer on the agent's computer, so nothing was sent. Send the message again."
             }

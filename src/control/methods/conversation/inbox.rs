@@ -187,7 +187,14 @@ fn stands(control: &mut Control, id: &str, message: &Message) -> Sent {
         delivery,
         reason: (message.state == State::Waiting)
             .then(|| {
-                let known = message.reason().or_else(|| holds_up(message));
+                // One just taken starts the sandbox those before it wait for.
+                let holds = || {
+                    holds_up(message).filter(|why| {
+                        *why != InputBlockReason::SandboxStopped
+                            || stays_stopped(&message.conversation_key())
+                    })
+                };
+                let known = message.reason().or_else(holds);
                 let known = known.or_else(|| asks(control, id, message));
                 // Just taken for an agent that is to be started.
                 known.or_else(|| {
@@ -1681,7 +1688,13 @@ fn later(
             let ends = !again && nothing_starts(&message);
             let done = match ends {
                 true => drop_first(request),
-                false => again || message.wait(InputBlockReason::Ended).is_ok(),
+                false => {
+                    let why = match stays_stopped(&claim.0) {
+                        true => InputBlockReason::SandboxStopped,
+                        false => InputBlockReason::Ended,
+                    };
+                    again || message.wait(why).is_ok()
+                }
             };
             if !again
                 && done
@@ -1945,17 +1958,29 @@ fn next(starts: &Starts, sent_ms: i64, entry: Option<&Value>, now: i64) -> Next 
     })
 }
 
-/// Starts the agent of `conversation`, which does not run, for the last message sent to it after it
-/// ended. After [`TRIES`] the messages that would start it are refused.
-fn start_again(control: &mut Control, conversation: &str) {
-    let Ok(mut messages) = inbox::unsettled() else {
-        return;
-    };
+/// What waits for `conversation` and starts its agent.
+fn starting(conversation: &str) -> Vec<Message> {
+    let mut messages = inbox::unsettled().unwrap_or_default();
     messages.retain(|message| {
         message.state == inbox::State::Waiting
             && message.kept.starts.is_some()
             && message.conversation_key() == conversation
     });
+    messages
+}
+
+/// Whether the owner stopped the sandbox of `conversation` and sent it nothing since that would
+/// start it.
+fn stays_stopped(conversation: &str) -> bool {
+    let last = starting(conversation).last().map(|message| message.at_ms);
+    sandboxes::stopped_since(conversation, last.unwrap_or(i64::MIN))
+}
+
+/// Starts the agent of `conversation`, which does not run, for the last message sent to it after it
+/// ended, unless the owner stopped its sandbox after that. After [`TRIES`] the messages that would
+/// start it are refused.
+fn start_again(control: &mut Control, conversation: &str) {
+    let messages = starting(conversation);
     let Some((last, starts)) = messages
         .last()
         .and_then(|message| Some((message, message.kept.starts.as_ref()?)))
@@ -1969,6 +1994,9 @@ fn start_again(control: &mut Control, conversation: &str) {
     };
     let entries = listed["entries"].as_array().into_iter().flatten();
     let entry = { entries }.find(|entry| entry["conversation_key"] == conversation);
+    if stays_stopped(conversation) {
+        return;
+    }
     let started = match next(starts, last.at_ms, entry, vendetta_protocol::now_ms_i64()) {
         Next::Waits => return,
         Next::Starts(started) => started,
@@ -2997,6 +3025,64 @@ pub(super) mod tests {
             stands("m"),
             (State::Refused, Some(InputBlockReason::NotStarted))
         );
+    }
+
+    /// What waited as its owner stopped the sandbox starts nothing and keeps its tries; a message
+    /// sent after that does.
+    #[test]
+    fn a_sandbox_its_owner_stopped_is_started_by_a_later_message_alone() {
+        let desk = Desk::new("sandbox-stopped");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        owner.saved_owners = Some(true);
+        let inner = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let conversation = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
+        let inner = vendetta_protocol::process_key("boot", BRIDGED, 7, "11");
+        let process = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
+        let send = |owner: &mut Control, request: &str| {
+            let chat = sandboxes::Chat {
+                saves: true,
+                provider: BRIDGED.into(),
+                conversation: conversation.clone(),
+                process: process.clone(),
+                ended: true,
+                unsure: false,
+            };
+            let args = json!({"id": "agent-1", "text": "words", "request": request});
+            let args: SendMessage = serde_json::from_value(args).unwrap();
+            let sent = take_for_sandbox(owner, Some(chat), &args).unwrap();
+            sent.unwrap().reason
+        };
+        let row = |request: &str| inbox::find(request).unwrap().unwrap();
+        let times = |request: &str| row(request).kept.starts.unwrap().times;
+        let ended = Some(SendRefusal::Blocked(InputBlockReason::Ended));
+        let folder = vendetta_protocol_rt::state_directory().join("sandboxes/demo");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mark = folder.join(".stopped");
+
+        send(&mut owner, "before");
+        std::fs::write(&mark, row("before").at_ms.to_string()).unwrap();
+        assert!(stays_stopped(&conversation));
+        start_again(&mut owner, &conversation);
+        assert_eq!(times("before"), 0);
+        assert_eq!(stands("before").0, State::Waiting);
+
+        std::fs::write(&mark, (row("before").at_ms - 1).to_string()).unwrap();
+        row("before")
+            .wait(InputBlockReason::SandboxStopped)
+            .unwrap();
+        assert_eq!(send(&mut owner, "after"), ended, "it starts the sandbox");
+        start_again(&mut owner, &conversation);
+        assert_eq!((times("before"), times("after")), (0, 1));
+
+        // Stopped again meanwhile, then started by its owner.
+        std::fs::write(&mark, i64::MAX.to_string()).unwrap();
+        desk.instance.set_var("VENDETTA_TEST_INBOX_STARTED_MS", "0");
+        start_again(&mut owner, &conversation);
+        assert_eq!(times("after"), 1);
+        std::fs::remove_file(&mark).unwrap();
+        start_again(&mut owner, &conversation);
+        assert_eq!(times("after"), 2);
     }
 
     /// The listing its owner wrote from was a moment old.

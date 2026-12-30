@@ -221,6 +221,14 @@ pub fn runs(key: &str) -> Runs {
     }
 }
 
+/// Whether the owner stopped the sandbox of the conversation `key` after `sent_ms`, and nothing
+/// started it since.
+pub fn stopped_since(key: &str, sent_ms: i64) -> bool {
+    sandbox_identity(key)
+        .and_then(|(name, _)| crate::people::sandboxes::cli::stopped_ms(name))
+        .is_some_and(|stopped| sent_ms <= stopped)
+}
+
 /// Whether messages to the agent of the conversation `key` are saved here and given under their ids.
 pub fn is_given(key: &str) -> bool {
     let (Some((name, inner)), Some(links)) = (sandbox_identity(key), links()) else {

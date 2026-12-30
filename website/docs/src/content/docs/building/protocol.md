@@ -342,13 +342,15 @@ entry with `saves_messages: true`, or that is being stopped or ended since it wa
 may call `resume_agent`, a person the chat is shared with aside. It waits as `ended`, and the
 worker resumes the conversation for it, three times at most, across its own restarts too; then it is
 refused `not_started`. One that waited already when the agent ended starts nothing, nor does one
-sent before a close or a deletion that came after it: it goes once the agent runs again. If its
+sent before a close or a deletion that came after it: it goes once the agent runs again. Nor does one
+sent before its sandbox was stopped by `vendetta sandbox stop`, until something starts the sandbox,
+such as a message sent later: it waits as `sandbox_stopped`. If its
 conversation is deleted while the agent starts, that agent ends again; one started for a message
 taken back meanwhile stays, idle.
 One sent without `request` is saved the same way under an id of the worker's, the receipt's `prompt`:
 sent twice, it is two messages. `require_idle: true` saves nothing: the message goes now or is refused.
 While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that
-passes, or `ended` while the agent isn't running; behind another that waits, the receipt says that
+passes, or `ended` or `sandbox_stopped` while the agent isn't running; behind another that waits, the receipt says that
 one's, and behind one not read yet `approval` while the agent waits for one. One that may have
 reached the agent, when nothing can say whether it did, is never given again, and `prompts` no
 longer knows it. A full disk refuses it `disk_full`, nothing saved. What the agent could never take is refused as without `request`.
