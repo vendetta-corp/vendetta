@@ -1452,6 +1452,14 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_jobs.py"
+tier = "nightly"
+paths = ["plugins/harness-claude/src/bridge/jobs.rs", "plugins/harness-claude/src/bridge/host.rs", "plugins/harness-claude/src/bridge/keep/work.rs", "crates/harness/src/served/jobs.rs", "crates/agents/src/agents/transcripts.rs", "tests/claude_jobs.py", "tests/fixtures/anthropic_model.py"]
+before = ["itest"]
+needs = "claude"
+note = "What a real Claude still runs in the background, in a terminal and without one, against a synthetic model: commands and watchers through a new helper, a reloaded Mod, a watcher's end in the turn and an aborted turn, with a temporary folder of its own."
+
+[[test]]
 run = "python3 tests/claude_usage.py"
 tier = "nightly"
 paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs"]
