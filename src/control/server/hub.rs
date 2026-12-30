@@ -15,7 +15,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{SyncSender, TrySendError},
+        mpsc::{Sender, SyncSender, TrySendError},
     },
     thread,
     time::{Duration, Instant},
@@ -50,7 +50,7 @@ pub(super) enum Sink {
 pub(super) struct Hub {
     pub(super) next: u64,
     pub(super) subscribers: HashMap<u64, Subscriber>,
-    pub(super) watchers: Vec<SyncSender<Listing>>,
+    pub(super) watchers: Vec<Sender<Listing>>,
     /// The latest dictation, the connection that reported it, and when.
     pub(super) dictation: Option<(u64, Dictation, Instant)>,
     /// The newest notifications, newest first, kept in memory only while they
@@ -297,7 +297,8 @@ impl Hub {
         })
     }
 
-    /// A full watcher misses that listing; the next change carries current state.
+    /// A watcher gets every listing, however far behind it is: a turn that began and ended
+    /// in ones it missed would never be told.
     pub(super) fn deliver(&mut self, listing: &Listing) {
         self.lifecycle(listing);
         if self
@@ -306,12 +307,8 @@ impl Hub {
         {
             self.publish(&Event::Live);
         }
-        self.watchers.retain(|watcher| {
-            !matches!(
-                watcher.try_send(listing.clone()),
-                Err(TrySendError::Disconnected(_))
-            )
-        });
+        self.watchers
+            .retain(|watcher| watcher.send(listing.clone()).is_ok());
     }
 }
 

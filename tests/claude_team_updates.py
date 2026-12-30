@@ -131,9 +131,16 @@ def main():
         def screens():
             return '\n'.join(tmux('capture-pane', '-p', '-t', name) for name in ('lead', *MEMBERS))
 
+        def declared(name):
+            """What the worker says of the agents a project file declares there."""
+            try:
+                return [file['agents'] for file in call('project_files')['files'] if file['folder'] == str(folders[name])]
+            except (OSError, ValueError, AssertionError) as error:
+                return error
+
         def is_(name, *states):
-            return wait(lambda: agent(name, *states), lambda: f'{name} is not {states}: {agent(name)}\n{screens()}',
-                        timeout=90)
+            return wait(lambda: agent(name, *states), lambda: f'{name} is not {states}: {agent(name)}\n{updates()}\n'
+                        f'{declared(name)}\n{screens()}', timeout=90)
 
         def send(name, text):
             sent = call('send_message', {'id': is_(name)['id'], 'text': text})

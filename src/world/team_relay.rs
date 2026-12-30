@@ -1063,10 +1063,12 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
     assert_eq!(listed["state"], "running", "{listed}");
     assert_eq!(listed["background"]["jobs"], 2, "{listed}");
     // Its work ends; a later turn's update comes after any that would tell it again.
+    // Its record keeps the turn's end, as every harness's does.
     let told_at = team.typed("manager").len();
     team.set(
         "finisher",
-        json!({"state": "idle", "detail": "Done", "background": []}),
+        json!({"state": "idle", "detail": "Done", "background": [],
+               "updated_ms": listed["updated_ms"]}),
     );
     wait("the background work ends", || {
         team.state("finisher") == "idle"

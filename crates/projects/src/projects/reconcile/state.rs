@@ -188,19 +188,31 @@ pub(super) fn fail_keys(
     })
 }
 
-/// A start recorded by a worker that ended before it settled: never repeated.
-pub(super) fn settle_uncertain_starts() -> Result<()> {
+/// Settles the starts a worker recorded and ended before it knew their outcome.
+pub(super) fn settle_starts() -> Result<()> {
     bindings::update(|store| {
-        for agent in &mut store.agents {
-            if agent.starting.take().is_some() && agent.failed.is_none() {
-                agent.failed = Some(bindings::Failure::new(
-                    "start_uncertain",
-                    Some("the worker stopped while starting it; check, then start it again".into()),
-                ));
-            }
-        }
+        settle_in(store, |key| {
+            vendetta_protocol::process_identity(key).is_some() && !process_alive(Some(key))
+        });
         Ok(())
     })
+}
+
+/// A fresh start is never repeated. One that resumed a conversation, its last
+/// run here `over`, is made again: the resume journal refuses it while what
+/// the first one started runs.
+pub(super) fn settle_in(store: &mut bindings::Store, over: impl Fn(&str) -> bool) {
+    for agent in &mut store.agents {
+        if agent.starting.take().is_none() || agent.failed.is_some() {
+            continue;
+        }
+        if agent.session_id.is_none() || !agent.process_key.as_deref().is_some_and(&over) {
+            agent.failed = Some(bindings::Failure::new(
+                "start_uncertain",
+                Some("the worker stopped while starting it; check, then start it again".into()),
+            ));
+        }
+    }
 }
 
 /// Whether the process a key names still runs, this boot.

@@ -266,7 +266,7 @@ pub(crate) fn run(
     let mut scanner = Scanner::new(state.started_ms);
     let kept = Kept::load(&paths.dir);
     if let Some(kept) = &kept {
-        vendetta_agents::agents::relay::resume_told(&kept.relayed);
+        vendetta_agents::agents::relay::resume_told(&kept.heard);
     }
     let owed = kept.as_ref().map(|kept| kept.owed.clone());
     let mut transitions = Transitions::resumed(kept, chrono::Utc::now().timestamp_millis());

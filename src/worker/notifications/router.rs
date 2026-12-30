@@ -703,7 +703,7 @@ impl Router<'_> {
                 let hold = early && relay::hold_ms() > 0;
                 let told = kind != relay::Kind::Finished
                     || hold
-                    || relay::first_telling(&happened.key, &anchor, &text);
+                    || relay::first_telling(&happened.key, happened.updated_ms, &anchor, &text);
                 if told {
                     relayed.clone_from(&managers);
                     let event = relay::Event {

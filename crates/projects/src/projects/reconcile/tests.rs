@@ -4,7 +4,7 @@ use super::agents::{listed, listed_run};
 use super::files::fetch_change;
 use super::fleet::{shared_binding, taken_binding};
 use super::launch::{Failed, await_listed, brief_note, closed_since, never_showed};
-use super::state::{bind, claim_of, claim_start, cwd_in, record_seen, stopped_in};
+use super::state::{bind, claim_of, claim_start, cwd_in, record_seen, settle_in, stopped_in};
 use super::*;
 use vendetta_protocol::prompt_lines::Own;
 
@@ -196,6 +196,29 @@ fn a_resume_that_never_showed_is_retried_but_a_fresh_start_never_is() {
         never_showed(false, anyhow::anyhow!("late")),
         Failed::Uncertain(_)
     ));
+}
+
+#[test]
+fn a_resume_its_worker_ended_during_goes_again_but_a_fresh_start_never_does() {
+    let settled = |session: Option<&str>, process: Option<&str>| {
+        let mut agent = bound("/r/shop", session);
+        agent.process_key = process.map(str::to_owned);
+        agent.starting = Some(7);
+        let mut store = bindings::Store {
+            agents: vec![agent],
+        };
+        settle_in(&mut store, |key| key == "over");
+        let agent = store.agents.remove(0);
+        assert_eq!(agent.starting, None);
+        agent.failed.map(|failed| failed.reason)
+    };
+    let uncertain = Some("start_uncertain".to_owned());
+    assert_eq!(settled(Some("s1"), Some("over")), None);
+    // A fresh start names its process, then its conversation, before its brief is sent.
+    assert_eq!(settled(Some("s1"), Some("runs")), uncertain);
+    assert_eq!(settled(Some("s1"), None), uncertain);
+    assert_eq!(settled(None, Some("over")), uncertain);
+    assert_eq!(settled(None, None), uncertain);
 }
 
 #[test]

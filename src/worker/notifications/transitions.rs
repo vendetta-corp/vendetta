@@ -11,11 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_agents::agents::history::Activity;
+use vendetta_agents::agents::relay;
+
 /// The state transitions give an agent running only for the background work its
 /// ended turn left.
 const BACKGROUND: &str = "background";
-/// How far apart a hook and a listing may date one event that is no failure.
-const SAME_EVENT: Duration = Duration::from_secs(2);
 
 /// What a worker that restarts, as a deploy does, goes on from ([`Kept`]).
 pub(super) const RUNNING_FILE: &str = "running.json";
@@ -47,9 +47,9 @@ pub(super) struct Kept {
     /// The failed turns told last.
     pub(super) failures: Vec<Failure>,
     /// What the managers' relay still held.
-    pub(super) owed: BTreeMap<String, vendetta_agents::agents::relay::Owed>,
+    pub(super) owed: BTreeMap<String, relay::Owed>,
     /// The last turn the managers of each waiting member heard of.
-    pub(super) relayed: BTreeMap<String, u64>,
+    pub(super) heard: BTreeMap<String, relay::Heard>,
 }
 
 impl Kept {
@@ -313,7 +313,7 @@ impl Transitions {
                 state == BACKGROUND && untold.binary_search(process).is_err()
             });
         let mut waiting = Vec::new();
-        let mut relayed = BTreeMap::new();
+        let mut heard = BTreeMap::new();
         for (process, _) in ended {
             let end = self.waiting.get(process);
             if end.is_some_and(|(_, at_ms)| self.already_told(process, *at_ms, Activity::Completed))
@@ -322,9 +322,9 @@ impl Transitions {
             }
             waiting.push(process.clone());
             if let Some((member, _)) = end
-                && let Some(turn) = vendetta_agents::agents::relay::last_told(member)
+                && let Some(turn) = relay::last_told(member)
             {
-                relayed.insert(member.clone(), turn);
+                heard.insert(member.clone(), turn);
             }
         }
         waiting.sort();
@@ -355,7 +355,7 @@ impl Transitions {
                 .collect(),
             untold,
             waiting,
-            relayed,
+            heard,
         }
     }
 
@@ -672,7 +672,7 @@ impl Transitions {
             let chat = held_by(&observed.key);
             let failed = activity == Activity::Error;
             // The last worker told it, by its hook's time.
-            let same = SAME_EVENT.as_millis() as u64;
+            let same = relay::SAME_EVENT.as_millis() as u64;
             let heard = self.alerted.get(&chat).filter(|_| !failed);
             if observed.background == 0 && heard.is_some_and(|told| told.abs_diff(at_ms) < same) {
                 self.ended(&observed.process, activity, at_ms);
