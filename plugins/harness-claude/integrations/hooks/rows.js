@@ -14,7 +14,7 @@ const isSteered = block => {
 // Before text that starts with a slash and is no command.
 export const PLAIN = '\u2060';
 const said = text => text.trim().replace(PLAIN, '');
-const same = (a, b) => typeof a === 'string' && said(a) === said(b);
+export const same = (a, b) => typeof a === 'string' && said(a) === said(b);
 
 const MAX_GIVEN = 64;
 

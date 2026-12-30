@@ -252,7 +252,7 @@ impl Mod {
                     self.host.own.switching = None;
                     self.host.own.compacted = None;
                     self.reads.clear();
-                    self.identity.session_id = sent.session_id;
+                    self.host.enter(sent.session_id);
                 }
                 self.seq = sent.seq;
                 self.host.own.effort = sent.effort;

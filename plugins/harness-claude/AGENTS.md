@@ -88,6 +88,10 @@ The owner's rules: change only when asked; add new ones here.
   before they start.
 - Each prompt is reported read once it joins or enters input, dropped when refused; never sent
   again. `withdraw` only while held, through the same versioned write a join races with.
+- A held prompt or command belongs to its conversation: after `/clear` or `/resume` it is dropped,
+  never run in the next. Claude's queue may hold it already behind the `/clear`, so its own hook
+  refuses it as it comes out (`outlived`). After `/clear` the helper still tells the worker the
+  fates of the session its program left.
 - The Mod keeps the ids it took (`taken`): one that comes again is told how it stands, never run.
   It says so (`keeps_ids`): a saved message goes to no Mod that doesn't, and waits for its reload.
 - Reject remote `/new` and `/clear` before input or durable reset intent; never forward them

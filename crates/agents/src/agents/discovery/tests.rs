@@ -905,7 +905,11 @@ fn another_workers_agent_is_never_watched_so_no_record_of_it_lands_here() {
 }
 
 /// A stand-in, `name`, of a harness whose clients share a server, or the server.
-fn shared_agent(dir: &std::path::Path, name: &str, server: bool) -> std::process::Child {
+pub(in crate::agents) fn shared_agent(
+    dir: &std::path::Path,
+    name: &str,
+    server: bool,
+) -> std::process::Child {
     let program = dir.join(if server { "server" } else { "client" });
     fs::create_dir_all(&program).unwrap();
     let copy = program.join(name);
