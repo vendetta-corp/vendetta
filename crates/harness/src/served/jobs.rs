@@ -308,8 +308,7 @@ fn gone(pid: u32, started_ms: Option<i64>, output: Option<&JobOutput>) -> bool {
     use vendetta_protocol_rt::process::{descriptor, process_start, started_ms as since};
     let agent = process_start(pid);
     if let (Some(job), Some(agent)) = (started_ms, since(&agent))
-        // A harness may stamp whole seconds.
-        && job / 1000 < agent / 1000
+        && before(job, agent)
     {
         return true;
     }
@@ -321,6 +320,12 @@ fn gone(pid: u32, started_ms: Option<i64>, output: Option<&JobOutput>) -> bool {
         .any(|printed| printed.ends_with(&output.own));
     // An agent that went meanwhile has no children to go by.
     !runs && !agent.is_empty() && process_start(pid) == agent
+}
+
+/// Whether a job stamped `job` started before its agent did, in milliseconds. A harness may stamp
+/// whole seconds.
+fn before(job: i64, agent: i64) -> bool {
+    job / 1000 < agent / 1000
 }
 
 fn parted(text: Option<(String, bool)>) -> (Option<String>, bool) {
@@ -526,6 +531,14 @@ mod tests {
             .unwrap();
         assert_eq!((index.known("b"), index.missing.len()), (true, 0));
         assert!(index.end > first);
+    }
+
+    #[test]
+    fn a_job_of_the_agents_first_second_is_its_own() {
+        // Stamped 5 s, by an agent that began at 5.9 s.
+        assert!(!before(5_000, 5_900));
+        assert!(!before(6_000, 5_900));
+        assert!(before(4_999, 5_000));
     }
 
     #[test]
