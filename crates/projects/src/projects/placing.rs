@@ -11,6 +11,7 @@ use super::identity;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
+    cmp::Reverse,
     ffi::OsString,
     path::{Path, PathBuf},
     time::Duration,
@@ -18,7 +19,7 @@ use std::{
 use vendetta_people::hosts::runs;
 use vendetta_protocol::rpc::{
     hosts::RunKind,
-    projects::{AUTO, CheckoutState, HOST, PlaceChoice, ProjectRecord, refusals},
+    projects::{AUTO, Checkout, CheckoutState, HOST, PlaceChoice, ProjectRecord, refusals},
 };
 
 /// How long a remote has to answer `ls-remote` before a clone.
@@ -194,8 +195,12 @@ fn own_container(record: &ProjectRecord) -> Option<String> {
     vendetta_protocol::sandbox_name(&record.name).filter(|name| name != AUTO)
 }
 
-fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
-    record
+/// The checkouts of `record` there are on `place`, the one a start takes
+/// first: the main checkouts in the order they were filed, so a second clone
+/// never takes over from the first, then the linked worktrees, the one seen
+/// last first.
+fn present_all<'a>(record: &'a ProjectRecord, place: &str) -> Vec<&'a Checkout> {
+    let mut there: Vec<&Checkout> = record
         .checkouts
         .iter()
         // This worker's own: another's checkout names its worker, though a
@@ -205,9 +210,14 @@ fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
                 && checkout.place == place
                 && checkout.state == CheckoutState::Present
         })
-        // The main checkout over a linked worktree an agent worked in later.
-        .max_by_key(|checkout| (!checkout.worktree, checkout.seen_ms))
-        .map(|checkout| checkout.path.as_str())
+        .collect();
+    there.sort_by_key(|checkout| checkout.worktree.then_some(Reverse(checkout.seen_ms)));
+    there
+}
+
+fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
+    let first = present_all(record, place).into_iter().next()?;
+    Some(&first.path)
 }
 
 /// The URL a clone of the project comes from: a host checkout's origin as it
@@ -688,18 +698,11 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
         Decision::Run { place, label, path } => {
             // Of several checkouts here, one that has the folder asked for.
             let path = match &sub {
-                Some(sub) if place == HOST => {
-                    let mut here: Vec<_> = record
-                        .checkouts
-                        .iter()
-                        .filter(|c| c.own_host() && c.state == CheckoutState::Present)
-                        .collect();
-                    here.sort_by_key(|c| std::cmp::Reverse((!c.worktree, c.seen_ms)));
-                    here.into_iter()
-                        .map(|c| c.path.clone())
-                        .find(|path| Path::new(path).join(sub).is_dir())
-                        .unwrap_or(path)
-                }
+                Some(sub) if place == HOST => present_all(&record, HOST)
+                    .into_iter()
+                    .map(|c| c.path.clone())
+                    .find(|path| Path::new(path).join(sub).is_dir())
+                    .unwrap_or(path),
                 _ => path,
             };
             let cwd = match &sub {
@@ -844,7 +847,6 @@ fn clone_on_host(record: &ProjectRecord, url: &str, into: &Path) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vendetta_protocol::rpc::projects::Checkout;
 
     fn record(id: &str, checkouts: &[(&str, &str)]) -> ProjectRecord {
         ProjectRecord {
@@ -1001,6 +1003,20 @@ mod tests {
             // With no main checkout there, the worktree seen last.
             api.checkouts[0].state = CheckoutState::Gone;
             assert_eq!(present(&api, place), Some("/h/api-wt"));
+        }
+    }
+
+    #[test]
+    fn a_second_clone_never_takes_over_from_the_first() {
+        for place in [HOST, "lab"] {
+            let mut api = record("git:h.dev/o/api", &[(place, "/h/api"), (place, "/h/two")]);
+            api.checkouts[1].seen_ms = 2;
+            assert_eq!(present(&api, place), Some("/h/api"));
+            // While the first is gone, the second; back again, the first.
+            api.checkouts[0].state = CheckoutState::Gone;
+            assert_eq!(present(&api, place), Some("/h/two"));
+            api.checkouts[0].state = CheckoutState::Present;
+            assert_eq!(present(&api, place), Some("/h/api"));
         }
     }
 

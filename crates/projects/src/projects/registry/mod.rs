@@ -311,6 +311,7 @@ fn file(
             checkout.seen_ms = now;
         }
         None => {
+            leave_room(&mut record.checkouts);
             record.checkouts.push(Checkout {
                 worker: String::new(),
                 place: HOST.into(),
@@ -319,16 +320,31 @@ fn file(
                 state: CheckoutState::Present,
                 worktree,
             });
-            if record.checkouts.len() > MAX_CHECKOUTS {
-                record
-                    .checkouts
-                    .sort_by_key(|c| std::cmp::Reverse(c.seen_ms));
-                record.checkouts.truncate(MAX_CHECKOUTS);
-            }
             changed = true;
         }
     }
     (changed || stale, changed)
+}
+
+/// Drops one of this host's checkouts where it has the most kept: a gone one,
+/// else a linked worktree, else another clone, of each the one seen longest
+/// ago. The rest keep the order they were filed in, and the first clone there
+/// stays: starts take it.
+fn leave_room(checkouts: &mut Vec<Checkout>) {
+    let here = || checkouts.iter().enumerate().filter(|(_, c)| c.own_host());
+    if here().count() < MAX_CHECKOUTS {
+        return;
+    }
+    let there = |c: &Checkout| c.state == CheckoutState::Present;
+    let first = here().find(|(_, c)| there(c) && !c.worktree);
+    let first = first.map(|(index, _)| index);
+    let dropped = here()
+        .filter(|(index, _)| Some(*index) != first)
+        .min_by_key(|(_, c)| (there(c), !c.worktree, c.seen_ms))
+        .map(|(index, _)| index);
+    if let Some(index) = dropped {
+        checkouts.remove(index);
+    }
 }
 
 /// The name of the record `cwd` is in, which its repository's worktrees
