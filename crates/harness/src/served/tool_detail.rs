@@ -164,6 +164,7 @@ impl Found {
 /// said stop, or the time is up. A call's result comes after it: the chunk
 /// holding the call is read whole. A line longer than the chunk is read by
 /// growing the chunk, up to `max_line`; a longer one is not read at all.
+/// False when the time was up first: what comes before is not read.
 pub(super) fn scan_back(
     file: &mut File,
     len: u64,
@@ -172,7 +173,7 @@ pub(super) fn scan_back(
     base: u64,
     max_line: u64,
     mut each: impl FnMut(u64, &[u8]) -> bool,
-) -> Result<()> {
+) -> Result<bool> {
     let mut end = len;
     let mut chunk = base;
     // `end` is inside a line over the limit, which is passed over.
@@ -189,7 +190,7 @@ pub(super) fn scan_back(
                     bytes.truncate(at + 1);
                     skipping = false;
                 }
-                None if start == 0 || start == floor => return Ok(()),
+                None if start == 0 || start == floor => return Ok(true),
                 None => {
                     end = start;
                     continue;
@@ -204,7 +205,7 @@ pub(super) fn scan_back(
             let before = &bytes[..bytes.len() - 1];
             match before.iter().position(|byte| *byte == b'\n') {
                 Some(at) => at + 1,
-                None if start == floor => return Ok(()),
+                None if start == floor => return Ok(true),
                 // One line longer than the chunk: read it whole, if it may be.
                 None if chunk < max_line => {
                     chunk = (chunk * 2).min(max_line);
@@ -228,12 +229,12 @@ pub(super) fn scan_back(
             at += line.len() as u64;
         }
         if stop || start == 0 || start == floor {
-            return Ok(());
+            return Ok(true);
         }
         chunk = base;
         end = start + from as u64;
     }
-    Ok(())
+    Ok(end <= floor)
 }
 
 fn tail(text: &str) -> (String, bool) {
@@ -304,6 +305,23 @@ mod tests {
         let mut want = lines.clone();
         want.sort();
         assert_eq!(seen, want);
+    }
+
+    #[test]
+    fn a_scan_its_time_cut_says_so() {
+        use std::io::Write;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"{}\n{}\n").unwrap();
+        let mut whole = |deadline| {
+            let mut lines = 0;
+            let whole = scan_back(&mut file, 6, 0, deadline, 4096, 1 << 20, |_, _| {
+                lines += 1;
+                false
+            });
+            (whole.unwrap(), lines)
+        };
+        assert_eq!(whole(Instant::now()), (false, 0));
+        assert_eq!(whole(Instant::now() + Duration::from_secs(5)), (true, 2));
     }
 
     #[test]

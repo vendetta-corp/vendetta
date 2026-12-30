@@ -164,7 +164,7 @@ pub fn job_read(mut held: KitJobRead, answer: Answer) -> KitJobRead {
     held.note = match &open.output {
         Some(output) if output.is_empty() => Some("No output yet.".to_owned()),
         Some(_) => None,
-        None if shown => None,
+        None if held.output.is_some() => None,
         None => Some("Its output can't be read.".to_owned()),
     };
     if open.command.is_some() {
@@ -294,6 +294,27 @@ mod tests {
         assert!(ended.ended);
         assert_eq!(ended.note.as_deref(), Some("This job ended."));
         assert_eq!((ended.output, ended.command), (open.output, open.command));
+    }
+
+    #[test]
+    fn output_that_cant_be_read_says_so_at_every_read_until_some_was_shown() {
+        let list = view(
+            told(json!({"jobs": [{"id": "a", "kind": "command"}]})),
+            false,
+        );
+        let reply = |output: Option<&str>| {
+            told(json!({"jobs": [{"id": "a", "kind": "command"}],
+                "open": {"id": "a", "command": "make check", "output": output}}))
+        };
+        let mut read = job_opened(list.jobs[0].clone());
+        for _ in 0..2 {
+            read = job_read(read, reply(None));
+            assert_eq!(read.command.as_deref(), Some("make check"));
+            assert_eq!(read.note.as_deref(), Some("Its output can't be read."));
+        }
+        let shown = job_read(read, reply(Some("one")));
+        assert_eq!(job_read(shown.clone(), reply(None)), shown);
+        assert_eq!((shown.output.as_deref(), shown.note), (Some("one"), None));
     }
 
     #[test]

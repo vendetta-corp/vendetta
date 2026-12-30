@@ -70,7 +70,14 @@ struct Start {
 impl Index {
     /// Reads what the transcript says of `ids` that is not known yet: what was
     /// written since the last read, and for an unknown job back from the end once.
-    fn update(&mut self, kit: &Kit, file: &mut File, ids: &[String]) -> Result<()> {
+    /// What `deadline` cut off is read the next time.
+    fn update(
+        &mut self,
+        kit: &Kit,
+        file: &mut File,
+        ids: &[String],
+        deadline: Instant,
+    ) -> Result<()> {
         let metadata = file.metadata()?;
         let len = metadata.len();
         if metadata.ino() != self.inode || len < self.end || len - self.end > SCAN_BYTES {
@@ -79,10 +86,12 @@ impl Index {
                 ..Self::default()
             };
         }
-        let deadline = Instant::now() + SCAN_TIME;
         if self.end > 0 && len > self.end {
             // From the newline before it, so its first line is read whole.
-            self.scan(kit, file, len, self.end - 1, deadline, &[])?;
+            let (end, whole) = self.scan(kit, file, len, self.end - 1, deadline, &[])?;
+            if whole {
+                self.end = end;
+            }
         }
         let unknown: Vec<String> = ids
             .iter()
@@ -91,8 +100,13 @@ impl Index {
             .collect();
         if !unknown.is_empty() {
             let floor = len.saturating_sub(SCAN_BYTES);
-            self.scan(kit, file, len, floor, deadline, &unknown)?;
-            self.missing.extend(unknown);
+            let (end, whole) = self.scan(kit, file, len, floor, deadline, &unknown)?;
+            self.end = end;
+            if whole {
+                let missing = unknown.into_iter().filter(|id| !self.known(id));
+                let missing: Vec<_> = missing.collect();
+                self.missing.extend(missing);
+            }
         }
         self.missing.retain(|id| ids.contains(id));
         if self.started.len() > JOBS {
@@ -110,7 +124,8 @@ impl Index {
             .is_some_and(|start| start.call.is_some() || start.call_id.is_none())
     }
 
-    /// Reads back from `len` to `floor`, or until all of `wanted` are known.
+    /// Reads back from `len` to `floor`, or until all of `wanted` are known:
+    /// where the last line read ends, and whether `deadline` cut nothing off.
     fn scan(
         &mut self,
         kit: &Kit,
@@ -119,11 +134,11 @@ impl Index {
         floor: u64,
         deadline: Instant,
         wanted: &[String],
-    ) -> Result<()> {
+    ) -> Result<(u64, bool)> {
         // Every call met, as the record of a job it started comes after it.
         let mut calls: HashMap<String, Line> = HashMap::new();
         let mut end = self.end;
-        scan_back(
+        let whole = scan_back(
             file,
             len,
             floor,
@@ -138,8 +153,7 @@ impl Index {
                 !wanted.is_empty() && wanted.iter().all(|id| self.known(id))
             },
         )?;
-        self.end = end;
-        Ok(())
+        Ok((end, whole))
     }
 
     fn take(&mut self, kit: &Kit, value: &Value, line: Line, calls: &mut HashMap<String, Line>) {
@@ -199,7 +213,7 @@ pub(super) fn read(kit: &Kit, indexes: &Mutex<Indexes>, read: &JobsRead) -> Resu
         .get(&path)
         .map(|(index, _)| index.clone())
         .unwrap_or_default();
-    index.update(kit, &mut file, ids)?;
+    index.update(kit, &mut file, ids, Instant::now() + SCAN_TIME)?;
     let mut told = JobsTold::default();
     for id in ids {
         let start = index.started.get(id);
@@ -395,6 +409,63 @@ fn plain(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use std::{io::Write, time::Duration};
+
+    /// A harness whose jobs start with `{"started": id}`.
+    struct Starts;
+
+    impl crate::Plugin for Starts {
+        fn id(&self) -> &'static str {
+            "starts"
+        }
+        fn declaration(&self) -> vendetta_protocol::Declaration {
+            serde_json::from_value(json!({
+                "id": "starts", "name": "Starts",
+                "icon": {"glyph": "S", "fallback": "Starts", "color": "#000000"},
+                "capabilities": ["transcripts"], "detect": {"names": ["starts"]},
+            }))
+            .unwrap()
+        }
+        fn background<'v>(&self, value: &'v Value) -> Vec<Background<'v>> {
+            (value["started"].as_str().map(Background::Started))
+                .into_iter()
+                .collect()
+        }
+    }
+
+    #[test]
+    fn what_the_time_limit_cut_off_is_read_the_next_time() {
+        let kit = crate::served::Served::new(&Starts).kit;
+        let mut file = tempfile::tempfile().unwrap();
+        let mut index = Index::default();
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let later = || Instant::now() + Duration::from_secs(5);
+        writeln!(file, "{}", json!({"started": "a"})).unwrap();
+        let first = file.metadata().unwrap().len();
+        // Looked for back from the end: not missing while the look was cut.
+        index
+            .update(&kit, &mut file, &ids(&["a"]), Instant::now())
+            .unwrap();
+        assert!(index.missing.is_empty() && !index.known("a"));
+        index
+            .update(&kit, &mut file, &ids(&["a", "b"]), later())
+            .unwrap();
+        assert!(index.known("a") && index.missing.contains("b"));
+        assert_eq!(index.end, first);
+        // Written since the last read: the same.
+        file.seek(SeekFrom::End(0)).unwrap();
+        writeln!(file, "{}", json!({"started": "b"})).unwrap();
+        index
+            .update(&kit, &mut file, &ids(&["a", "b"]), Instant::now())
+            .unwrap();
+        assert_eq!((index.end, index.known("b")), (first, false));
+        index
+            .update(&kit, &mut file, &ids(&["a", "b"]), later())
+            .unwrap();
+        assert_eq!((index.known("b"), index.missing.len()), (true, 0));
+        assert!(index.end > first);
+    }
 
     #[test]
     fn output_reads_without_escapes_controls_and_lines_written_over() {
