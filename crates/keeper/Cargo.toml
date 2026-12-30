@@ -1,0 +1,19 @@
+[package]
+name = "vendetta-keeper"
+version = "0.3.0"
+edition = "2024"
+description = "Keeps a harness's program that runs without a terminal, and the native record and private socket of any session"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vendetta-harness = { path = "../harness" }
+vendetta-protocol = { path = "../protocol" }
+vendetta-protocol-rt = { path = "../protocol-rt" }
+
+[dev-dependencies]
+tempfile.workspace = true

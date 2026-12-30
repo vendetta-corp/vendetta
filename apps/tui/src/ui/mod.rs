@@ -195,6 +195,23 @@ enum Mode {
     Approve(Box<states::Approving>),
 }
 
+/// What a launch or resume started, until the list shows it.
+#[derive(Clone)]
+struct AwaitedStart {
+    target: crate::launch_ui::LaunchedTarget,
+    /// Started from the Chats view: its chat opens too.
+    opens_chat: bool,
+}
+
+impl AwaitedStart {
+    fn resumed(process: String) -> Self {
+        Self {
+            target: crate::launch_ui::LaunchedTarget::Process(process),
+            opens_chat: false,
+        }
+    }
+}
+
 struct App {
     panes: Vec<Pane>,
     /// Agents that no tmux pane holds.
@@ -262,8 +279,6 @@ struct App {
     pub(crate) chat_panel_key: Option<String>,
     /// Where New agent from the Chats view starts: its project and folder.
     chat_place: Option<(String, String)>,
-    /// A New agent from the Chats view: its chat opens once it is listed.
-    chats_launch: bool,
     launch_dialog: Option<crate::launch_ui::Dialog>,
     /// Enter asked for the launch dialog: on a sandbox project with
     /// nothing here to open.
@@ -273,7 +288,7 @@ struct App {
     session_dialog: Option<crate::session_ui::Dialog>,
     /// The selected project's editor: its name, colour, and default place.
     project_dialog: Option<crate::project_ui::Dialog>,
-    launched_target: Option<crate::launch_ui::LaunchedTarget>,
+    launched: Option<AwaitedStart>,
     // The project the chooser was opened from keeps its header even without agents.
     origin_project: Option<String>,
     server: String,
@@ -343,6 +358,8 @@ struct App {
     preview_error: String,
     preview_scroll: Scroll,
     preview_area: Rect,
+    /// The screen as last drawn: whether the preview fits on it.
+    screen: Size,
     /// The pane and size the preview last asked its host to fit, and when.
     preview_fit: Option<(TerminalRef, u16, u16, Instant)>,
     /// The chooser's own viewport, which may show a window the preview sizes.
@@ -411,13 +428,12 @@ impl App {
             chat_typing: false,
             chat_panel_key: None,
             chat_place: None,
-            chats_launch: false,
             launch_dialog: None,
             new_agent_wanted: false,
             team_dialog: None,
             session_dialog: None,
             project_dialog: None,
-            launched_target: None,
+            launched: None,
             origin_project: None,
             server: String::new(),
             history: vec![],
@@ -470,6 +486,7 @@ impl App {
             preview_error: String::new(),
             preview_scroll: Scroll::default(),
             preview_area: Rect::default(),
+            screen: Size::default(),
             preview_fit: None,
             viewport: None,
             held_fit: Default::default(),

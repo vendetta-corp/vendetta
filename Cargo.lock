@@ -5182,6 +5182,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "vendetta-harness",
+ "vendetta-keeper",
  "vendetta-protocol",
  "vendetta-protocol-rt",
  "vendetta-socket-proxy",
@@ -5314,6 +5315,21 @@ dependencies = [
 [[package]]
 name = "vendetta-instance"
 version = "0.3.0"
+
+[[package]]
+name = "vendetta-keeper"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-harness",
+ "vendetta-protocol",
+ "vendetta-protocol-rt",
+]
 
 [[package]]
 name = "vendetta-kit"

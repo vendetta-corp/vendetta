@@ -449,7 +449,7 @@ describe("desktop", () => {
 
     // Restart offers confirmation for a running agent (Web client parity), or acts directly for idle ones.
     await user.click(within(await openMenu("Web client parity")).getByRole("menuitem", { name: /^Restart/ }));
-    await screen.findByRole("dialog", { name: "Restart this agent?" });
+    await screen.findByRole("dialog", { name: "Restart Web client parity?" });
     await user.keyboard("{Escape}");
 
     // Ended card Delete conversation confirmation.

@@ -715,16 +715,6 @@ impl Model {
         self.let_go_arrived();
         self.tell_unlisted();
         self.send_waiting();
-        if let Some((names, since)) = self.wanted.clone() {
-            if let Some(topic) = self.topic_of(&names) {
-                self.wanted = None;
-                self.open_chat(&topic);
-                changed.list = true;
-                changed.open = true;
-            } else if since.elapsed() > std::time::Duration::from_secs(30) {
-                self.wanted = None;
-            }
-        }
         self.ask_newest();
         self.keep_resume();
         changed
@@ -1517,10 +1507,11 @@ impl Model {
                 {
                     subject.detail = "dismissed".into();
                 }
-                if action == "restart"
-                    && let Some(why) = value["continues"].as_str()
-                {
-                    subject.detail = why.to_owned();
+                if action == "restart" {
+                    subject.headless = headless;
+                    if let Some(why) = value["continues"].as_str() {
+                        subject.detail = why.to_owned();
+                    }
                 }
                 (Outcome::Done, "")
             }
@@ -1957,6 +1948,16 @@ impl Model {
     /// Opens an agent's chat once the app lists it.
     pub(crate) fn want(&mut self, names: super::KeyNames) {
         self.wanted = Some((names, std::time::Instant::now()));
+    }
+
+    /// The chat waited for, once the app lists it; it is waited for 30 seconds.
+    pub(super) fn take_wanted(&mut self) -> Option<String> {
+        let (names, since) = self.wanted.as_ref()?;
+        let topic = self.topic_of(names);
+        if topic.is_some() || since.elapsed() > std::time::Duration::from_secs(30) {
+            self.wanted = None;
+        }
+        topic
     }
 
     /// The chat of the agent `names` are of, when the app lists it.

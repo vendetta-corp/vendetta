@@ -343,20 +343,22 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
                 texts.append(.init(
                     text: language, frame: CGRect(x: placed.frame.minX + 12, y: placed.frame.minY + 8, width: header.width - 64, height: header.height - 8),
                     lines: 1))
-                if copyCount == copies.count {
-                    let button = UIButton(type: .system)
-                    button.accessibilityLabel = "Copy code"
-                    button.addTarget(self, action: #selector(copyCode(_:)), for: .touchUpInside)
-                    body.addSubview(button)
-                    copies.append(button)
+                if let raw {
+                    if copyCount == copies.count {
+                        let button = UIButton(type: .system)
+                        button.accessibilityLabel = "Copy code"
+                        button.addTarget(self, action: #selector(copyCode(_:)), for: .touchUpInside)
+                        body.addSubview(button)
+                        copies.append(button)
+                    }
+                    let button = copies[copyCount]
+                    button.isHidden = false
+                    button.tintColor = Quiet.ink2UI
+                    button.setImage(ChatBubble.copyIcon(false), for: .normal)
+                    button.accessibilityValue = raw
+                    button.frame = CGRect(x: placed.frame.maxX - 44, y: placed.frame.minY, width: 44, height: header.height + 6)
+                    copyCount += 1
                 }
-                let button = copies[copyCount]
-                button.isHidden = false
-                button.tintColor = Quiet.ink2UI
-                button.setImage(ChatBubble.copyIcon(false), for: .normal)
-                button.accessibilityValue = raw
-                button.frame = CGRect(x: placed.frame.maxX - 44, y: placed.frame.minY, width: 44, height: header.height + 6)
-                copyCount += 1
                 _ = scroll(placed.frame, inner: placed.inner, top: header.height, texts: [
                     .init(text: code, frame: CGRect(x: 12, y: 6, width: placed.inner.width - 24, height: placed.inner.height - 18), width: 100_000),
                 ])

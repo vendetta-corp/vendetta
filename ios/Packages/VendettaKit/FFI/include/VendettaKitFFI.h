@@ -2501,6 +2501,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_request_words(RustCallStatus *_Nonnull ou
 int8_t uniffi_vendetta_kit_fn_func_restart_offers_force(RustBuffer message, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RESTART_QUESTION
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RESTART_QUESTION
+RustBuffer uniffi_vendetta_kit_fn_func_restart_question(RustBuffer name, RustBuffer headless, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RICH_INLINE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RICH_INLINE
 RustBuffer uniffi_vendetta_kit_fn_func_rich_inline(RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -4508,6 +4513,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_request_words(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RESTART_OFFERS_FORCE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RESTART_OFFERS_FORCE
 uint16_t uniffi_vendetta_kit_checksum_func_restart_offers_force(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RESTART_QUESTION
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RESTART_QUESTION
+uint16_t uniffi_vendetta_kit_checksum_func_restart_question(void
     
 );
 #endif

@@ -1,20 +1,10 @@
 //! Starting a headless Claude: its arguments and environment, and what is said when it can't run.
 
-use super::super::{nonce, valid_session};
-use super::pipes::Pipes;
 use super::turns::dashed;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use std::{
-    fs::File,
-    io::{Read, Seek, SeekFrom},
-    os::{
-        fd::AsRawFd,
-        unix::{fs::OpenOptionsExt, process::CommandExt},
-    },
-    process::{Child, Command},
-};
-use vendetta_harness::native;
+use std::process::Command;
+use vendetta_keeper::{keep, nonce, valid_session};
 
 /// The oldest Claude tried without a terminal.
 const OLDEST: [u32; 3] = [2, 1, 358];
@@ -38,18 +28,14 @@ const TALK: &[&str] = &[
     r#"{"enabledPlugins":{"vendetta@skills-dir":false}}"#,
 ];
 
-/// Of the session or terminal that started the worker, never this one's.
+/// Of the session that started the worker, never this one's.
 const NOT_ITS_OWN: &[&str] = &[
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
     "CLAUDE_CODE_SESSION_ID",
-    "TMUX",
-    "TMUX_PANE",
-    "KITTY_PID",
-    "KITTY_WINDOW_ID",
 ];
 
-pub(super) struct Launch {
+pub(in crate::bridge) struct Launch {
     program: String,
     arguments: Vec<String>,
     pub(super) session: String,
@@ -59,24 +45,8 @@ pub(super) struct Launch {
     pub(super) name: Option<String>,
 }
 
-impl Launch {
-    /// Of `[--] [env [--] NAME=VALUE…]… PROGRAM ARGUMENT…`, as the worker launches an agent. The
-    /// environment becomes this process's: the keeper reads Claude's folder by it too.
-    pub(super) fn read(arguments: &[String]) -> Result<Self> {
-        let mut rest = arguments;
-        while let [first, after @ ..] = rest {
-            match first.split_once('=') {
-                Some((name, value)) => {
-                    ensure!(!name.is_empty(), "Invalid environment");
-                    // SAFETY: nothing else runs in this process yet.
-                    unsafe { std::env::set_var(name, value) };
-                }
-                None if first == "env" || first == "--" => {}
-                None => break,
-            }
-            rest = after;
-        }
-        let (program, own) = rest.split_first().context("keep takes Claude's command")?;
+impl keep::Launch for Launch {
+    fn read(program: &str, own: &[String]) -> Result<Self> {
         ensure!(
             !own.iter()
                 .any(|a| a == "--settings" || a.starts_with("--settings=")),
@@ -116,7 +86,7 @@ impl Launch {
         };
         ensure!(valid_session(&session), "Invalid conversation");
         Ok(Self {
-            program: program.clone(),
+            program: program.to_owned(),
             arguments,
             session,
             resumed,
@@ -124,8 +94,7 @@ impl Launch {
         })
     }
 
-    /// Refuses, before anything is stopped for it, what [`Self::start`] would not run.
-    pub(super) fn check(&self) -> Result<()> {
+    fn check(&self) -> Result<()> {
         let said = Command::new(&self.program)
             .arg("--version")
             .stdin(std::process::Stdio::null())
@@ -136,18 +105,15 @@ impl Launch {
         new_enough(version).map_err(anyhow::Error::msg)
     }
 
-    /// Claude, on `pipes`, and what it writes to stderr: a file no folder names, so its words end
-    /// with it.
-    pub(super) fn start(&self, pipes: &Pipes) -> Result<(Child, File)> {
-        let path = native::keep_directory().join(format!("{}.err", nonce()?));
-        let errors = File::options()
-            .read(true)
-            .append(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
-        std::fs::remove_file(&path)?;
-        let (input, output) = pipes.ends()?;
+    fn session(&self) -> &str {
+        &self.session
+    }
+
+    fn resumed(&self) -> bool {
+        self.resumed
+    }
+
+    fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command
             .args(&self.arguments)
@@ -156,18 +122,11 @@ impl Launch {
                 "CLAUDE_AGENT_SDK_CLIENT_APP",
                 concat!("vendetta/", env!("CARGO_PKG_VERSION")),
             )
-            .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
-            .stdin(input)
-            .stdout(output)
-            .stderr(errors.try_clone()?)
-            .process_group(0);
+            .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
         for name in NOT_ITS_OWN {
             command.env_remove(name);
         }
-        let child = command
-            .spawn()
-            .with_context(|| format!("Start {}", self.program))?;
-        Ok((child, errors))
+        command
     }
 }
 
@@ -199,34 +158,4 @@ fn uuid(mut random: String) -> String {
     };
     random.replace_range(16..17, variant);
     dashed(&random)
-}
-
-/// The last line of what an ended Claude wrote to `errors`.
-pub(super) fn why_it_ended(mut errors: File) -> Option<String> {
-    let end = errors.seek(SeekFrom::End(0)).ok()?;
-    errors
-        .seek(SeekFrom::Start(end.saturating_sub(4096)))
-        .ok()?;
-    let mut said = Vec::new();
-    errors.read_to_end(&mut said).ok()?;
-    let said = String::from_utf8_lossy(&said);
-    let line = said.lines().rev().find(|line| !line.trim().is_empty())?;
-    let line: String = line.trim().chars().filter(|c| !c.is_control()).collect();
-    Some(format!(
-        "Claude ended as it started: {}",
-        line.chars().take(300).collect::<String>()
-    ))
-}
-
-/// Lets go of the output and errors of whoever started this keeper, who waits for their end.
-pub(super) fn let_go() -> Result<()> {
-    let nothing = File::options().write(true).open("/dev/null")?;
-    for fd in [1, 2] {
-        // SAFETY: both are open descriptors of this process.
-        ensure!(
-            unsafe { libc::dup2(nothing.as_raw_fd(), fd) } == fd,
-            "The keeper holds on to its starter's output"
-        );
-    }
-    Ok(())
 }

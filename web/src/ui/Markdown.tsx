@@ -21,14 +21,16 @@ function highlight(code: string, language?: string): ReactNode[] {
 
 export type LinkHandler = (href: string, event: React.MouseEvent) => boolean;
 
-/** Runs as the kit styled them; a link's, in as many styles as its text has, are one link. */
-export function drawRuns(runs: readonly Run[], onLink?: LinkHandler): ReactNode[] {
+/** Runs as the kit styled them; a link's, in as many styles as its text has, are one link. `unfinished` ones are still
+ *  being written: their links, whose addresses may be half there, lead nowhere yet. */
+export function drawRuns(runs: readonly Run[], onLink?: LinkHandler, unfinished?: boolean): ReactNode[] {
   const out: ReactNode[] = [];
   for (let at = 0; at < runs.length; ) {
     const { link } = runs[at];
     let end = at + 1;
     while (link !== undefined && runs[end]?.link === link) end++;
     if (link === undefined) out.push(styled(runs[at], at));
+    else if (unfinished) out.push(<a key={at}>{runs.slice(at, end).map(styled)}</a>);
     else
       out.push(
         <Anchor key={at} href={link} onLink={onLink}>
@@ -149,24 +151,26 @@ function Anchor({ href, children, onLink }: { href: string; children: ReactNode;
   );
 }
 
-function CodeBlock({ language, code }: { language?: string; code: string }) {
+function CodeBlock({ language, code, unfinished }: { language?: string; code: string; unfinished?: boolean }) {
   const [copied, setCopied] = useState(false);
   const highlighted = useMemo(() => highlight(code, language), [code, language]);
   return (
     <figure className="code" aria-label={language ? `Code, ${language}` : "Code"}>
-      <button
-        type="button"
-        className="code__copy"
-        aria-label="Copy code"
-        title={copied ? "Copied" : "Copy code"}
-        onClick={() => {
-          navigator.clipboard?.writeText(code);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
-      >
-        {copied ? <Check size={14} /> : <Copy size={14} />}
-      </button>
+      {!unfinished && (
+        <button
+          type="button"
+          className="code__copy"
+          aria-label="Copy code"
+          title={copied ? "Copied" : "Copy code"}
+          onClick={() => {
+            navigator.clipboard?.writeText(code);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          }}
+        >
+          {copied ? <Check size={14} /> : <Copy size={14} />}
+        </button>
+      )}
       <pre>
         <code>{highlighted}</code>
       </pre>
@@ -220,7 +224,7 @@ function agentAlone(runs: readonly Run[]): string | undefined {
 }
 
 /** In the command screen, a paragraph that is one agent's link is that agent's live row. */
-function AgentParagraph({ hash, runs, onLink }: { hash: string; runs: Run[]; onLink?: LinkHandler }) {
+function AgentParagraph({ hash, runs, onLink, unfinished }: { hash: string; runs: Run[]; onLink?: LinkHandler; unfinished?: boolean }) {
   const { link } = runs[0];
   const topic = useAgentRow(hash);
   const inCommand = useInCommand();
@@ -230,13 +234,13 @@ function AgentParagraph({ hash, runs, onLink }: { hash: string; runs: Run[]; onL
     const label = runs.map((run) => run.text).join("").trim();
     return <UnknownAgentRow label={label === link ? undefined : label} />;
   }
-  return <p>{drawRuns(runs, onLink)}</p>;
+  return <p>{drawRuns(runs, onLink, unfinished)}</p>;
 }
 
 const CALLOUTS: Record<Callout, string> = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" };
 
-function drawBlocks(blocks: readonly MarkdownBlock[], dimQuotes?: boolean, onLink?: LinkHandler): ReactNode[] {
-  return blocks.map((block, index) => drawBlock(block, index, dimQuotes, onLink));
+function drawBlocks(blocks: readonly MarkdownBlock[], dimQuotes?: boolean, onLink?: LinkHandler, unfinished?: boolean): ReactNode[] {
+  return blocks.map((block, index) => drawBlock(block, index, dimQuotes, onLink, unfinished));
 }
 
 /** A tool call, unless this device hides them and shows only what the agent says. */
@@ -244,24 +248,25 @@ function ToolCall({ name, detail }: { name: string; detail?: string }) {
   return useApp((s) => s.toolCallsShown) ? <ToolLine name={name} detail={detail} /> : null;
 }
 
-function drawBlock(block: MarkdownBlock, key: number, dimQuotes?: boolean, onLink?: LinkHandler): ReactNode {
+/** `unfinished`: it is still being written, so its links and Copy wait for the rest of it. */
+function drawBlock(block: MarkdownBlock, key: number, dimQuotes?: boolean, onLink?: LinkHandler, unfinished?: boolean): ReactNode {
   switch (block.type) {
     case "heading": {
       const Tag = (block.level <= 2 ? "h4" : "h5") as "h4";
-      return <Tag key={key} className={cx("md-heading", `md-h${Math.min(block.level, 3)}`)}>{drawRuns(block.runs, onLink)}</Tag>;
+      return <Tag key={key} className={cx("md-heading", `md-h${Math.min(block.level, 3)}`)}>{drawRuns(block.runs, onLink, unfinished)}</Tag>;
     }
     case "paragraph": {
       const hash = agentAlone(block.runs);
-      if (hash) return <AgentParagraph key={key} hash={hash} runs={block.runs} onLink={onLink} />;
-      return <p key={key}>{drawRuns(block.runs, onLink)}</p>;
+      if (hash) return <AgentParagraph key={key} hash={hash} runs={block.runs} onLink={onLink} unfinished={unfinished} />;
+      return <p key={key}>{drawRuns(block.runs, onLink, unfinished)}</p>;
     }
     case "code":
-      return <CodeBlock key={key} language={block.language} code={block.text} />;
+      return <CodeBlock key={key} language={block.language} code={block.text} unfinished={unfinished} />;
     case "quote":
       return (
         <blockquote key={key} className={cx(dimQuotes && "is-dim", block.callout && `md-callout md-callout--${block.callout}`)}>
           {block.callout && <p className="md-callout__name">{CALLOUTS[block.callout]}</p>}
-          {drawBlocks(block.blocks, dimQuotes, onLink)}
+          {drawBlocks(block.blocks, dimQuotes, onLink, unfinished)}
         </blockquote>
       );
     case "list":
@@ -276,7 +281,7 @@ function drawBlock(block: MarkdownBlock, key: number, dimQuotes?: boolean, onLin
               ) : (
                 <span className="md-marker">{item.marker}</span>
               )}
-              <div className="md-item">{drawBlocks(item.blocks, dimQuotes, onLink)}</div>
+              <div className="md-item">{drawBlocks(item.blocks, dimQuotes, onLink, unfinished)}</div>
             </li>
           ))}
         </ul>
@@ -288,7 +293,7 @@ function drawBlock(block: MarkdownBlock, key: number, dimQuotes?: boolean, onLin
             <thead>
               <tr>
                 {block.header.map((cell, i) => (
-                  <th key={i}>{drawRuns(cell, onLink)}</th>
+                  <th key={i}>{drawRuns(cell, onLink, unfinished)}</th>
                 ))}
               </tr>
             </thead>
@@ -296,7 +301,7 @@ function drawBlock(block: MarkdownBlock, key: number, dimQuotes?: boolean, onLin
               {block.rows.map((row, r) => (
                 <tr key={r}>
                   {row.map((cell, c) => (
-                    <td key={c}>{drawRuns(cell, onLink)}</td>
+                    <td key={c}>{drawRuns(cell, onLink, unfinished)}</td>
                   ))}
                 </tr>
               ))}
@@ -348,7 +353,8 @@ export const Markdown = memo(function Markdown({
   collapsed?: boolean;
   onToggle?: () => void;
   onLink?: LinkHandler;
-  /** Streaming prefixes change every frame: skip the shared parse cache so earlier messages aren't evicted. */
+  /** Still being written: its last block waits, and its prefixes, which change every frame, skip the shared parse cache
+   *  so earlier messages aren't evicted. */
   streaming?: boolean;
 }) {
   const { blocks: all, ...cuts } = streaming ? rendered(text) : parsed(text);
@@ -363,7 +369,7 @@ export const Markdown = memo(function Markdown({
           Earlier updates
         </MoreButton>
       )}
-      {drawBlocks(shown, dimQuotes, onLink)}
+      {shown.map((block, index) => drawBlock(block, index, dimQuotes, onLink, streaming && block === all.at(-1)))}
       {collapsible && !(collapsed && tail) && (
         <MoreButton expand={!!collapsed} onClick={onToggle!}>
           {collapsed ? "Show more" : "Show less"}

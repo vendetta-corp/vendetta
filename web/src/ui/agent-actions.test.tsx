@@ -127,7 +127,7 @@ test("an agent on an older build says so and restarts; a busy one restarts after
   await more(again.user, "Endpoint examples");
   await pick(again.user, "Restart");
   const dialog = await screen.findByRole("dialog");
-  await waitFor(() => expect(within(dialog).getByRole("heading")).toHaveTextContent(/^Restart this agent\?$/));
+  await waitFor(() => expect(within(dialog).getByRole("heading")).toHaveTextContent(/^Restart Endpoint examples\?$/));
   expect(dialog).toHaveTextContent("It is working or waiting on a question. Restart it anyway? Its current turn stops.");
   expect(document.querySelector(".toast--error")).toBeNull();
   await again.user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Restart" }));

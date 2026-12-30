@@ -79,3 +79,14 @@ test("plain text links its bare addresses", () => {
   expect([...container.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://a.io/x_(y)_z", "mailto:me@a.io"]);
   expect(container.textContent).toBe("**see** https://a.io/x_(y)_z, or me@a.io.");
 });
+
+test("the block still being written has no working link or Copy, the ones before it do", () => {
+  const code = "```sh\nmake\n```";
+  const md = (text: string, streaming: boolean) => render(<Markdown text={text} streaming={streaming} />).container;
+  const hrefs = (el: HTMLElement) => [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+  const links = "[one](https://a.io)\n\n- [two](https://b.io/half)";
+  expect(hrefs(md(links, true))).toEqual(["https://a.io", null]);
+  expect(hrefs(md(links, false))).toEqual(["https://a.io", "https://b.io/half"]);
+  expect(md(`${code}\n\n${code}`, true).querySelectorAll(".code__copy")).toHaveLength(1);
+  expect(md(`${code}\n\n${code}`, false).querySelectorAll(".code__copy")).toHaveLength(2);
+});

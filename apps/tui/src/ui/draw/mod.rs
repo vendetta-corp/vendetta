@@ -23,6 +23,7 @@ impl App {
 
     fn draw_frame(&mut self, frame: &mut Frame) {
         let area = frame.area();
+        self.screen = area.as_size();
         if let Some(chats) = self.chats.as_mut() {
             chats.off_screen();
         }
