@@ -202,7 +202,7 @@ impl Team {
     }
 
     /// Waits until `name`'s next event is past the repeat window of its last:
-    /// within it, it would be that one again, told to nobody.
+    /// within it, no question, approval or limit is told, nor the owner of a turn.
     pub(super) fn past_repeat(&self, name: &str) {
         let last = self.stopped.lock().unwrap().get(name).copied();
         if let Some(last) = last {
@@ -426,6 +426,56 @@ fn muted_members_reach_their_manager_in_one_notice_and_the_owner_only_their_appr
             .all(|prompt| prompt["text_hash"].as_str().unwrap().len() == 64)
     );
     assert!(!json!(prompts).to_string().contains("RELAY_REPLY_ONE"));
+}
+
+#[test]
+fn turns_soon_after_another_each_reach_the_manager_once_with_their_own_reply() {
+    let windows = [
+        ("VENDETTA_TEST_ALERT_HOLD_MS", "1500"),
+        ("VENDETTA_TEST_ALERT_REPEAT_MS", "60000"),
+    ];
+    let team = Team::placed_with(
+        "",
+        &["manager", "finisher"],
+        |worker, _| (worker.dir.join("work"), None),
+        &windows,
+    );
+    team.assign("manager", &["finisher"]);
+    let finisher = team.agent("finisher");
+    let before = team.typed("manager").len();
+    let runs = || {
+        team.set("finisher", json!({"state": "running", "detail": "Working"}));
+        team.worker.seen_running(finisher);
+    };
+    let ends = |text: &str| {
+        team.worker.reply(finisher, text);
+        team.set("finisher", json!({"state": "idle", "detail": "Done"}));
+        team.worker.seen_ended(finisher);
+    };
+    // The next turn runs, and has written, before the first is told.
+    runs();
+    ends("RELAY_FIRST");
+    runs();
+    team.worker.reply(finisher, "RELAY_SECOND_SO_FAR");
+    let first = team.typed_after("manager", before, "the first turn", |text| {
+        text.contains(ENDS)
+    });
+    assert!(first.contains("> RELAY_FIRST"), "{first}");
+    assert!(!first.contains("RELAY_SECOND"), "{first}");
+    // Two more end within the repeat window of each other.
+    ends("RELAY_SECOND");
+    team.typed_after("manager", before, "the second turn", |text| {
+        text.contains("> RELAY_SECOND")
+    });
+    runs();
+    ends("RELAY_THIRD");
+    let all = team.typed_after("manager", before, "the third turn", |text| {
+        text.contains("> RELAY_THIRD")
+    });
+    for text in ["> RELAY_FIRST", "> RELAY_SECOND", "> RELAY_THIRD"] {
+        assert_eq!(all.matches(text).count(), 1, "{text}\n{all}");
+    }
+    assert!(team.alerted("finisher").is_empty());
 }
 
 #[test]
