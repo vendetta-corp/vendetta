@@ -7,6 +7,7 @@ pub mod admin;
 pub mod connections;
 pub mod handle;
 pub mod members;
+pub mod page_names;
 pub mod peers;
 pub mod person;
 pub mod remote;

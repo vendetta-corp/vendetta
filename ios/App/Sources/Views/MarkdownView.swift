@@ -216,7 +216,8 @@ final class RenderedMarkdown: @unchecked Sendable {
         case list([Item], joined: Bool)
         case table(header: [AttributedString], rows: [[AttributedString]])
         case rule
-        case tool(name: String, detail: String?)
+        /// `described`: `detail` is the call's own description, in words.
+        case tool(name: String, detail: String?, described: Bool)
     }
 
     struct Item {
@@ -265,7 +266,7 @@ final class RenderedMarkdown: @unchecked Sendable {
                     .list(items.map { Item(marker: $0.marker, checked: $0.checked, blocks: styled($0.blocks)) }, joined: joined)
                 case .table(let header, let rows): .table(header: header.map { styled($0) }, rows: rows.map { $0.map { styled($0) } })
                 case .rule: .rule
-                case .tool(let name, let detail): .tool(name: name, detail: detail)
+                case .tool(let name, let detail, let described): .tool(name: name, detail: detail, described: described)
                 }
             return Block(id: index, kind: kind)
         }
@@ -542,8 +543,8 @@ struct ToolCallRun: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ToolCallLine.gap) {
             ForEach(calls) { block in
-                if case .tool(let name, let detail) = block.kind {
-                    ToolCallLine(name: name, detail: detail)
+                if case .tool(let name, let detail, let described) = block.kind {
+                    ToolCallLine(name: name, detail: detail, described: described)
                 }
             }
         }
@@ -563,13 +564,17 @@ struct ToolCallLine: View {
     static let gap: CGFloat = 6
     let name: String
     let detail: String?
+    /// `detail` is the call's own description, in words.
+    var described = false
 
     var body: some View {
-        // What the tool does as its icon, its name in ink, what it was given in the code font.
+        // What the tool does as its icon, its name in ink, what it was given in the code font,
+        // or its description in the text font.
         HStack(alignment: .center, spacing: 8) {
             ToolIcon(name: name)
             (Text(name).foregroundColor(Quiet.ink)
-                + Text(detail.map { "  \($0)" } ?? "").font(.system(.footnote, design: .monospaced))
+                + Text(detail.map { "  \($0)" } ?? "")
+                .font(described ? nil : .system(.footnote, design: .monospaced))
                 .foregroundColor(Quiet.ink2))
                 .secondFont()
                 .lineLimit(1)

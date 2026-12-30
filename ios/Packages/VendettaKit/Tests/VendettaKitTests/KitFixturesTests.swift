@@ -105,6 +105,7 @@ final class KitFixturesTests: XCTestCase {
             let parsed = ToolCalls.parse(item["line"].string ?? "")
             XCTAssertEqual(parsed?.name, item["name"].string)
             XCTAssertEqual(parsed?.detail, item["detail"].string)
+            XCTAssertEqual(parsed?.described ?? false, item["described"].bool ?? false)
         }
     }
 
@@ -133,7 +134,7 @@ final class KitFixturesTests: XCTestCase {
                         BlockItem(marker: $0["marker"].string ?? "", checked: $0["checked"].bool, blocks: blocks($0["blocks"]))
                     }, joined: false)
                 case "table": .table(header: cells(block["header"]), rows: (block["rows"].array ?? []).map(cells))
-                case "tool": .tool(name: block["name"].string ?? "", detail: block["detail"].string)
+                case "tool": .tool(name: block["name"].string ?? "", detail: block["detail"].string, described: block["described"].bool ?? false)
                 default: .rule
                 }
             }
@@ -201,45 +202,60 @@ final class KitFixturesTests: XCTestCase {
     func testMentions() throws {
         let cases = try fixture("mentions")
         for item in cases["typing"].array ?? [] {
-            XCTAssertEqual(Mention.typing(in: item["text"].string ?? ""), item["term"].string)
+            let finished = (item["finished"].array ?? []).compactMap(\.string)
+            XCTAssertEqual(Mention.typing(in: item["text"].string ?? "", finished: finished), item["term"].string)
         }
         for item in cases["inserted"].array ?? [] {
-            let mention = Mention(kind: .agent, id: "x", name: item["name"].string ?? "", detail: "")
+            let mention = Mention(kind: .agent, id: "x", name: item["name"].string ?? "")
             XCTAssertEqual(mention.inserted(into: item["text"].string ?? ""), item["result"].string)
-        }
-        for item in cases["matches"].array ?? [] {
-            let fields = (item["fields"].array ?? []).compactMap(\.string)
-            let mention = Mention(kind: .agent, id: "x", name: fields[0], detail: fields[1])
-            XCTAssertEqual(mention.matches(item["term"].string ?? ""), item["matches"].bool)
         }
         for item in cases["references"].array ?? [] {
             let mentions = (item["mentions"].array ?? []).map {
                 Mention(kind: Mention.Kind(rawValue: $0["kind"].string ?? "")!, id: $0["id"].string ?? "",
-                    name: $0["name"].string ?? "", detail: "")
+                    name: $0["name"].string ?? "")
             }
             XCTAssertEqual(Mention.references(item["text"].string ?? "", mentions: mentions), item["named"])
         }
     }
 
-    /// @ lists the open chat's project first, in its page's order.
-    func testMentionedAgents() throws {
-        for shared in try fixture("mentions")["agents"].array ?? [] {
-            let list = KitChatList(
-                master: shared["list"]["master"].string,
-                sections: (shared["list"]["sections"].array ?? []).map { section in
-                    KitListSection(
-                        id: section["id"].string ?? "", title: section["title"].string ?? "",
-                        rows: (section["rows"].array ?? []).map {
-                            KitListRow(
-                                topic: $0["topic"].string ?? "", depth: UInt32($0["depth"].number ?? 0), band: .live,
-                                managedBy: $0["managed_by"].string, elsewhere: $0["elsewhere"].bool ?? false)
-                        })
-                })
-            for item in shared["cases"].array ?? [] {
-                XCTAssertEqual(
-                    mentionAgents(list: list, topic: item["topic"].string, group: item["group"].string),
-                    (item["agents"].array ?? []).compactMap(\.string), item["name"].string ?? "")
+    /// The menu @ opens, its rows named by what they stand for.
+    func testTheMentionMenu() throws {
+        let menu = try fixture("mentions")["menu"]
+        func strings(_ json: JSON) -> [String] { (json.array ?? []).compactMap(\.string) }
+        for item in menu["cases"].array ?? [] {
+            guard case .object(let input) = menu["input"], case .object(let change) = item["change"] else { return XCTFail("no input") }
+            let from = input.merging(change) { $1 }
+            let chats = (from["chats"]?.array ?? []).map {
+                MentionChat(
+                    topic: $0["topic"].string ?? "", title: $0["title"].string ?? "", project: $0["project"].string,
+                    projectTitle: $0["projectTitle"].string ?? "", computer: $0["computer"].string ?? "",
+                    manager: $0["manager"].string ?? "", harness: $0["harness"].string ?? "", state: $0["state"].string ?? "",
+                    activeMs: Int64($0["activeMs"].number ?? 0))
             }
+            let tasks = (from["tasks"]?.array ?? []).map { MentionTask(title: $0["title"].string ?? "", project: $0["project"].string ?? "") }
+            let first = strings(from["first"] ?? [])
+            let got = mentionMenu(input: MentionMenuInput(
+                sections: strings(from["sections"] ?? []), chats: chats, tasks: tasks, first: first, open: from["open"]?.string,
+                chosen: from["chosen"]?.string, term: from["term"]?.string ?? "", older: from["older"]?.bool ?? false,
+                nowMs: Int64(from["nowMs"]?.number ?? 0)))
+            let rows = got.rows.map { row in
+                switch row {
+                case .first(let index): "first \(first[Int(index)])"
+                case .chat(let index): "chat \(chats[Int(index)].topic)"
+                case .task(let index): "task \(tasks[Int(index)].title)"
+                case .older(let count): "older \(count)"
+                case .elsewhere(let count): "elsewhere \(count)"
+                }
+            }
+            let name = item["name"].string ?? ""
+            XCTAssertEqual(rows, strings(item["rows"]), name)
+            XCTAssertEqual(got.chosen, item["chosen"].string, name)
+            XCTAssertEqual(got.over, item["over"].bool, name)
+            if item["projects"].array != nil { XCTAssertEqual(got.projects.map(\.id), strings(item["projects"]), name) }
+        }
+        for item in try fixture("mentions")["marks"].array ?? [] {
+            let marks = Mention.marks(in: item["text"].string ?? "", term: item["term"].string ?? "")
+            XCTAssertEqual(marks.flatMap { [$0.location, $0.upperBound] }, (item["marks"].array ?? []).compactMap { $0.number.map { Int($0) } })
         }
     }
 

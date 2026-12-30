@@ -153,6 +153,13 @@ test("shows an input as labelled fields, its prompt as Markdown", async () => {
   await mock("/tool-parts?topic=t1&extra=1");
   const agent = () => document.querySelector<HTMLElement>('.tool-call[data-tool-key="kagent1"]');
   await openRuns(user, agent);
+  // A call that describes itself shows its description, as words; one that does not, its input as code.
+  const words = agent()!.querySelector(".tool-line__detail")!;
+  expect(words.textContent).toBe("Fix the retry test");
+  expect(words).not.toHaveClass("mono");
+  const command = document.querySelector('.tool-call[data-tool-key="krun1"] .tool-line__detail')!;
+  expect(command.textContent).toBe("cargo test --workspace");
+  expect(command).toHaveClass("mono");
   await user.click(within(agent()!).getByRole("button"));
   await waitFor(() => expect(agent()!).toHaveAttribute("data-status", "ok"));
   const input = agent()!.querySelector<HTMLElement>('[data-section="input"]')!;

@@ -1,258 +1,4 @@
 {
-  "agents" : [
-    {
-      "cases" : [
-        {
-          "agents" : [
-            "pinned",
-            "lead",
-            "near",
-            "far",
-            "moved-up",
-            "moved-down",
-            "ended",
-            "m",
-            "trip",
-            "gym",
-            "cart",
-            "loose"
-          ],
-          "group" : "g1",
-          "name" : "a project's chat: its rows as its page lists them, then the rest",
-          "topic" : "near"
-        },
-        {
-          "agents" : [
-            "cart",
-            "far",
-            "m",
-            "trip",
-            "gym",
-            "pinned",
-            "lead",
-            "near",
-            "moved-up",
-            "moved-down",
-            "ended",
-            "loose"
-          ],
-          "group" : "g2",
-          "name" : "a member listed under another project's manager too, once",
-          "topic" : "cart"
-        },
-        {
-          "agents" : [
-            "trip",
-            "gym",
-            "m",
-            "pinned",
-            "lead",
-            "near",
-            "far",
-            "moved-up",
-            "moved-down",
-            "ended",
-            "cart",
-            "loose"
-          ],
-          "group" : "chats",
-          "name" : "a chat of Chats",
-          "topic" : "gym"
-        },
-        {
-          "agents" : [
-            "m",
-            "trip",
-            "gym",
-            "pinned",
-            "lead",
-            "near",
-            "far",
-            "moved-up",
-            "moved-down",
-            "ended",
-            "cart",
-            "loose"
-          ],
-          "group" : null,
-          "name" : "a chat in no project",
-          "topic" : "loose"
-        },
-        {
-          "agents" : [
-            "m",
-            "trip",
-            "gym",
-            "pinned",
-            "lead",
-            "near",
-            "far",
-            "moved-up",
-            "moved-down",
-            "ended",
-            "cart",
-            "loose"
-          ],
-          "group" : "g1",
-          "name" : "the Master's chat, whatever its group",
-          "topic" : "m"
-        },
-        {
-          "agents" : [
-            "m",
-            "trip",
-            "gym",
-            "pinned",
-            "lead",
-            "near",
-            "far",
-            "moved-up",
-            "moved-down",
-            "ended",
-            "cart",
-            "loose"
-          ],
-          "group" : null,
-          "name" : "no chat open",
-          "topic" : null
-        },
-        {
-          "agents" : [
-            "m",
-            "trip",
-            "gym",
-            "pinned",
-            "lead",
-            "near",
-            "far",
-            "moved-up",
-            "moved-down",
-            "ended",
-            "cart",
-            "loose"
-          ],
-          "group" : "empty",
-          "name" : "a project with no rows",
-          "topic" : "new"
-        },
-        {
-          "agents" : [
-            "m",
-            "trip",
-            "gym",
-            "pinned",
-            "lead",
-            "near",
-            "far",
-            "moved-up",
-            "moved-down",
-            "ended",
-            "cart",
-            "loose"
-          ],
-          "group" : "g9",
-          "name" : "a project not listed yet",
-          "topic" : "new"
-        }
-      ],
-      "list" : {
-        "master" : "m",
-        "sections" : [
-          {
-            "id" : "chats",
-            "rows" : [
-              {
-                "band" : "live",
-                "depth" : 0,
-                "topic" : "trip"
-              },
-              {
-                "band" : "live",
-                "depth" : 0,
-                "topic" : "gym"
-              }
-            ],
-            "title" : "Chats"
-          },
-          {
-            "id" : "g1",
-            "rows" : [
-              {
-                "band" : "pinned",
-                "depth" : 0,
-                "topic" : "pinned"
-              },
-              {
-                "band" : "live",
-                "depth" : 0,
-                "topic" : "lead"
-              },
-              {
-                "band" : "live",
-                "depth" : 1,
-                "topic" : "near"
-              },
-              {
-                "band" : "live",
-                "depth" : 1,
-                "elsewhere" : true,
-                "topic" : "far"
-              },
-              {
-                "band" : "live",
-                "depth" : 0,
-                "topic" : "moved-up"
-              },
-              {
-                "band" : "live",
-                "depth" : 0,
-                "topic" : "moved-down"
-              },
-              {
-                "band" : "exited",
-                "depth" : 0,
-                "topic" : "ended"
-              }
-            ],
-            "title" : "vendetta"
-          },
-          {
-            "id" : "g2",
-            "rows" : [
-              {
-                "band" : "live",
-                "depth" : 0,
-                "topic" : "cart"
-              },
-              {
-                "band" : "live",
-                "depth" : 0,
-                "managed_by" : "lead",
-                "topic" : "far"
-              }
-            ],
-            "title" : "shop"
-          },
-          {
-            "id" : "empty",
-            "rows" : [],
-            "title" : "notes"
-          },
-          {
-            "id" : "ungrouped",
-            "rows" : [
-              {
-                "band" : "live",
-                "depth" : 0,
-                "topic" : "loose"
-              }
-            ],
-            "title" : "Other"
-          }
-        ]
-      }
-    }
-  ],
   "edited" : [
     {
       "edited" : "ask @plugins-h about @Ship v2 first",
@@ -305,58 +51,527 @@
       "name" : "Name",
       "result" : "@Name ",
       "text" : ""
+    },
+    {
+      "name" : "Fix login",
+      "result" : "ask @Fix login ",
+      "text" : "ask @fix lo"
     }
   ],
-  "matches" : [
+  "marks" : [
     {
-      "fields" : [
-        "Refactor",
-        "xdealer · Claude"
+      "marks" : [
+        0,
+        5,
+        9,
+        11
       ],
-      "matches" : true,
-      "term" : "REF"
+      "term" : "check re",
+      "text" : "Checkout redesign"
     },
     {
-      "fields" : [
-        "Check leads",
-        "xdealer"
-      ],
-      "matches" : true,
-      "term" : "xdealer"
+      "marks" : [],
+      "term" : "zzz",
+      "text" : "Checkout redesign"
     },
     {
-      "fields" : [
-        "Name",
-        "Detail"
+      "marks" : [],
+      "term" : "",
+      "text" : "Checkout"
+    },
+    {
+      "marks" : [
+        1,
+        5
       ],
-      "matches" : true,
+      "term" : "ana nan",
+      "text" : "banana"
+    },
+    {
+      "marks" : [
+        3,
+        7,
+        8,
+        14
+      ],
+      "term" : "CAFE strasse",
+      "text" : "🚀 Café Straße"
+    }
+  ],
+  "menu" : {
+    "cases" : [
+      {
+        "change" : {},
+        "chosen" : "web",
+        "name" : "a chat starts on its project: at work first, then used lately, the rest counted",
+        "over" : false,
+        "projects" : [
+          "",
+          "web",
+          "api",
+          "far",
+          "ungrouped",
+          "fresh",
+          "tasks"
+        ],
+        "rows" : [
+          "first Ana",
+          "first Photo 1",
+          "chat run",
+          "chat lead",
+          "chat ask",
+          "chat recent",
+          "older 2"
+        ]
+      },
+      {
+        "change" : {
+          "older" : true
+        },
+        "chosen" : "web",
+        "name" : "older and ended ones open in place, ended last",
+        "over" : false,
+        "rows" : [
+          "first Ana",
+          "first Photo 1",
+          "chat run",
+          "chat lead",
+          "chat ask",
+          "chat recent",
+          "chat old",
+          "chat ended"
+        ]
+      },
+      {
+        "change" : {
+          "chosen" : ""
+        },
+        "chosen" : "",
+        "name" : "All mixes every project, then the tasks",
+        "over" : false,
+        "rows" : [
+          "first Ana",
+          "first Photo 1",
+          "chat new",
+          "chat run",
+          "chat api-run",
+          "chat lead",
+          "chat ask",
+          "chat m",
+          "chat recent",
+          "chat api-limit",
+          "older 3",
+          "task Renew the domain",
+          "task Book flights"
+        ]
+      },
+      {
+        "change" : {
+          "chosen" : "api"
+        },
+        "chosen" : "api",
+        "name" : "another project shows only its chats",
+        "over" : false,
+        "rows" : [
+          "first Ana",
+          "first Photo 1",
+          "chat api-run",
+          "chat api-limit"
+        ]
+      },
+      {
+        "change" : {
+          "chosen" : "far"
+        },
+        "chosen" : "far",
+        "name" : "a project with only ended chats is reached",
+        "over" : false,
+        "rows" : [
+          "first Ana",
+          "first Photo 1",
+          "older 1"
+        ]
+      },
+      {
+        "change" : {
+          "chosen" : "fresh"
+        },
+        "chosen" : "fresh",
+        "name" : "a project the list does not have yet is reached",
+        "over" : false,
+        "rows" : [
+          "first Ana",
+          "first Photo 1",
+          "chat new"
+        ]
+      },
+      {
+        "change" : {
+          "chosen" : "tasks"
+        },
+        "chosen" : "tasks",
+        "name" : "the tasks alone",
+        "over" : false,
+        "rows" : [
+          "first Ana",
+          "first Photo 1",
+          "task Renew the domain",
+          "task Book flights"
+        ]
+      },
+      {
+        "change" : {
+          "chosen" : "gone"
+        },
+        "chosen" : "web",
+        "name" : "a chosen project that is gone falls back to the chat's own",
+        "over" : false,
+        "rows" : [
+          "first Ana",
+          "first Photo 1",
+          "chat run",
+          "chat lead",
+          "chat ask",
+          "chat recent",
+          "older 2"
+        ]
+      },
+      {
+        "change" : {
+          "term" : "checkout"
+        },
+        "chosen" : "web",
+        "name" : "typing narrows the chosen project, ended ones included, and counts the rest",
+        "over" : false,
+        "rows" : [
+          "chat run",
+          "chat ended",
+          "elsewhere 1"
+        ]
+      },
+      {
+        "change" : {
+          "chosen" : "",
+          "term" : "codex check"
+        },
+        "chosen" : "",
+        "name" : "every word is somewhere in the row, in any order",
+        "over" : false,
+        "rows" : [
+          "chat api-run"
+        ]
+      },
+      {
+        "change" : {
+          "chosen" : "",
+          "term" : "payments"
+        },
+        "chosen" : "",
+        "name" : "a project's name narrows",
+        "over" : false,
+        "rows" : [
+          "chat api-run",
+          "chat api-limit"
+        ]
+      },
+      {
+        "change" : {
+          "chosen" : "",
+          "term" : "LAB cellar"
+        },
+        "chosen" : "",
+        "name" : "a computer and its sandbox narrow",
+        "over" : false,
+        "rows" : [
+          "chat far"
+        ]
+      },
+      {
+        "change" : {
+          "term" : "release"
+        },
+        "chosen" : "web",
+        "name" : "a manager's name narrows",
+        "over" : false,
+        "rows" : [
+          "chat run",
+          "chat lead"
+        ]
+      },
+      {
+        "change" : {
+          "chosen" : "",
+          "term" : "cafe"
+        },
+        "chosen" : "",
+        "name" : "accents don't matter",
+        "over" : false,
+        "rows" : [
+          "chat new"
+        ]
+      },
+      {
+        "change" : {
+          "term" : "photo"
+        },
+        "chosen" : "web",
+        "name" : "people and photos narrow too",
+        "over" : false,
+        "rows" : [
+          "first Photo 1"
+        ]
+      },
+      {
+        "change" : {
+          "term" : "zzz"
+        },
+        "chosen" : "web",
+        "name" : "a word nothing has",
+        "over" : false,
+        "rows" : []
+      },
+      {
+        "change" : {
+          "term" : "zzz and so on"
+        },
+        "chosen" : "web",
+        "name" : "a sentence that names nothing ends the menu",
+        "over" : true,
+        "rows" : []
+      },
+      {
+        "change" : {
+          "first" : [],
+          "open" : "m",
+          "tasks" : []
+        },
+        "chosen" : "",
+        "name" : "the Master's chat starts on All",
+        "over" : false,
+        "projects" : [
+          "",
+          "web",
+          "api",
+          "far",
+          "fresh"
+        ],
+        "rows" : [
+          "chat new",
+          "chat run",
+          "chat api-run",
+          "chat lead",
+          "chat ask",
+          "chat here",
+          "chat recent",
+          "chat api-limit",
+          "older 3"
+        ]
+      },
+      {
+        "change" : {
+          "first" : [],
+          "open" : null,
+          "tasks" : [],
+          "term" : "master"
+        },
+        "chosen" : "",
+        "name" : "no chat open starts on All",
+        "over" : false,
+        "projects" : [
+          "",
+          "web",
+          "api",
+          "far",
+          "ungrouped",
+          "fresh"
+        ],
+        "rows" : [
+          "chat m"
+        ]
+      },
+      {
+        "change" : {
+          "first" : [],
+          "open" : "new",
+          "tasks" : [],
+          "term" : "master"
+        },
+        "chosen" : "",
+        "name" : "a project whose only chat is the open one starts on All",
+        "over" : false,
+        "projects" : [
+          "",
+          "web",
+          "api",
+          "far",
+          "ungrouped"
+        ],
+        "rows" : [
+          "chat m"
+        ]
+      }
+    ],
+    "input" : {
+      "chats" : [
+        {
+          "activeMs" : 1799999700000,
+          "computer" : "",
+          "harness" : "Claude",
+          "manager" : "",
+          "projectTitle" : "Other",
+          "state" : "idle",
+          "title" : "Master",
+          "topic" : "m"
+        },
+        {
+          "activeMs" : 1799999880000,
+          "computer" : "studio",
+          "harness" : "Claude",
+          "manager" : "",
+          "project" : "web",
+          "projectTitle" : "Web shop",
+          "state" : "idle",
+          "title" : "Sign-in page copy",
+          "topic" : "here"
+        },
+        {
+          "activeMs" : 1799568000000,
+          "computer" : "studio",
+          "harness" : "Claude",
+          "manager" : "",
+          "project" : "web",
+          "projectTitle" : "Web shop",
+          "state" : "idle",
+          "title" : "Accessibility pass",
+          "topic" : "old"
+        },
+        {
+          "activeMs" : 1799998200000,
+          "computer" : "studio",
+          "harness" : "Claude",
+          "manager" : "",
+          "project" : "web",
+          "projectTitle" : "Web shop",
+          "state" : "exited",
+          "title" : "Review: checkout redesign",
+          "topic" : "ended"
+        },
+        {
+          "activeMs" : 1799989200000,
+          "computer" : "rack",
+          "harness" : "Codex",
+          "manager" : "",
+          "project" : "web",
+          "projectTitle" : "Web shop",
+          "state" : "idle",
+          "title" : "Bundle size budget",
+          "topic" : "recent"
+        },
+        {
+          "activeMs" : 1799999400000,
+          "computer" : "studio",
+          "harness" : "Claude",
+          "manager" : "",
+          "project" : "web",
+          "projectTitle" : "Web shop",
+          "state" : "team_working",
+          "title" : "Release 4.2",
+          "topic" : "lead"
+        },
+        {
+          "activeMs" : 1799999940000,
+          "computer" : "studio",
+          "harness" : "Claude",
+          "manager" : "Release 4.2",
+          "project" : "web",
+          "projectTitle" : "Web shop",
+          "state" : "running",
+          "title" : "Checkout redesign",
+          "topic" : "run"
+        },
+        {
+          "activeMs" : 1799999280000,
+          "computer" : "studio",
+          "harness" : "Claude",
+          "manager" : "",
+          "project" : "web",
+          "projectTitle" : "Web shop",
+          "state" : "question",
+          "title" : "Pick the empty states",
+          "topic" : "ask"
+        },
+        {
+          "activeMs" : 1799999960000,
+          "computer" : "rack",
+          "harness" : "Codex",
+          "manager" : "",
+          "project" : "api",
+          "projectTitle" : "Payments API",
+          "state" : "running",
+          "title" : "Fix flaky checkout tests",
+          "topic" : "api-run"
+        },
+        {
+          "activeMs" : 1799985600000,
+          "computer" : "rack",
+          "harness" : "Claude",
+          "manager" : "",
+          "project" : "api",
+          "projectTitle" : "Payments API",
+          "state" : "limited",
+          "title" : "Rate limits",
+          "topic" : "api-limit"
+        },
+        {
+          "activeMs" : 1799222400000,
+          "computer" : "cellar · sandbox lab",
+          "harness" : "Claude",
+          "manager" : "",
+          "project" : "far",
+          "projectTitle" : "Infra",
+          "state" : "exited",
+          "title" : "Postgres upgrade",
+          "topic" : "far"
+        },
+        {
+          "activeMs" : 1800000000000,
+          "computer" : "studio",
+          "harness" : "Claude",
+          "manager" : "",
+          "project" : "fresh",
+          "projectTitle" : "Not listed yet",
+          "state" : "starting",
+          "title" : "Café menu",
+          "topic" : "new"
+        }
+      ],
+      "first" : [
+        "Ana",
+        "Photo 1"
+      ],
+      "nowMs" : 1800000000000,
+      "older" : false,
+      "open" : "here",
+      "sections" : [
+        "chats",
+        "web",
+        "api",
+        "far",
+        "ungrouped"
+      ],
+      "tasks" : [
+        {
+          "project" : "web",
+          "title" : "Renew the domain"
+        },
+        {
+          "project" : "Personal",
+          "title" : "Book flights"
+        }
+      ],
       "term" : ""
-    },
-    {
-      "fields" : [
-        "Name",
-        "Detail"
-      ],
-      "matches" : false,
-      "term" : "zzz"
-    },
-    {
-      "fields" : [
-        "Café",
-        "x"
-      ],
-      "matches" : true,
-      "term" : "CAFÉ"
-    },
-    {
-      "fields" : [
-        "Name",
-        "Detail"
-      ],
-      "matches" : false,
-      "term" : "e d"
     }
-  ],
+  },
   "references" : [
     {
       "mentions" : [
@@ -396,9 +611,7 @@
           "name" : "Refactor"
         }
       ],
-      "named" : [
-
-      ],
+      "named" : [],
       "text" : "ask nobody"
     },
     {
@@ -555,7 +768,7 @@
       "text" : "mail me@host"
     },
     {
-      "term" : null,
+      "term" : "ref now",
       "text" : "ask @ref now"
     },
     {
@@ -581,6 +794,64 @@
     {
       "term" : "",
       "text" : "ask @"
+    },
+    {
+      "term" : null,
+      "text" : "@ hello"
+    },
+    {
+      "term" : null,
+      "text" : "ask @ref\nnow"
+    },
+    {
+      "finished" : [
+        "Fix login"
+      ],
+      "term" : "Fix login",
+      "text" : "ask @Fix login"
+    },
+    {
+      "finished" : [
+        "Fix login"
+      ],
+      "term" : null,
+      "text" : "ask @Fix login "
+    },
+    {
+      "finished" : [
+        "Other",
+        "Fix login"
+      ],
+      "term" : null,
+      "text" : "ask @Fix login, then"
+    },
+    {
+      "finished" : [
+        "Fix login"
+      ],
+      "term" : "Fix logins",
+      "text" : "ask @Fix logins"
+    },
+    {
+      "finished" : [
+        "Fix login"
+      ],
+      "term" : "che",
+      "text" : "@Fix login about @che"
+    },
+    {
+      "finished" : [
+        "Fix @claude chip"
+      ],
+      "term" : null,
+      "text" : "ask @Fix @claude chip "
+    },
+    {
+      "finished" : [
+        "Fix @claude chip"
+      ],
+      "term" : "che",
+      "text" : "@Fix @claude chip about @che"
     }
   ]
 }

@@ -2,6 +2,7 @@
 //! and the pages pinned to each chat.
 use super::*;
 use vendetta_chat_router::router::Home;
+use vendetta_protocol::{PageNames, PageOwner};
 pub(super) use vendetta_protocol_rt::page_state::{page_file, valid_page_name};
 
 /// Pages whose chat is remembered; the oldest go first.
@@ -53,17 +54,92 @@ impl State {
     pub(crate) fn page_elsewhere(&self, name: &str) -> bool {
         match self.page_home(name) {
             PageHome::On { .. } => true,
-            PageHome::Here(page) => self.sandboxes.iter().any(|(topic, sandbox)| {
+            PageHome::Here(page) => {
                 // The coordinator's app reads a page it can't place on this worker.
                 let own = self.own_worker.as_ref().map(|worker| worker.id.as_str());
                 let own = self.own_id().or(own);
-                let on = self.topic_workers.get(topic);
-                (self.locals.contains(topic) || on.is_some_and(|at| own == Some(at.id.as_str())))
-                    && page
-                        .strip_prefix(sandbox.name.as_str())
-                        .is_some_and(|rest| rest.starts_with("--"))
-            }),
+                let owner = (self.page_names(own)).map(|names| names.owner(&page));
+                self.sandboxes.iter().any(|(topic, sandbox)| {
+                    let on = self.topic_workers.get(topic);
+                    (self.locals.contains(topic) || on.is_some_and(|at| own == Some(&*at.id)))
+                        && match &owner {
+                            Some(owner) => owner.as_ref().is_some_and(|owner| {
+                                owner.person.is_none() && owner.sandbox == sandbox.name
+                            }),
+                            None => page
+                                .strip_prefix(sandbox.name.as_str())
+                                .is_some_and(|rest| rest.starts_with("--")),
+                        }
+                })
+            }
         }
+    }
+
+    /// The sandboxes of the workers that just answered, by id (none for this
+    /// app's). One that did not keeps those it last had.
+    pub(crate) fn set_page_sandboxes(
+        &mut self,
+        answered: impl IntoIterator<Item = (Option<String>, BTreeSet<String>)>,
+    ) {
+        self.page_sandboxes.extend(answered);
+    }
+
+    /// The other people, by name, as just read.
+    pub(crate) fn set_page_people(&mut self, people: Vec<String>) {
+        self.page_people = Some(people);
+    }
+
+    /// The names the pages of the worker `id` start with: those listed, and
+    /// those the chats here name. None until that worker's were read.
+    fn page_names(&self, id: Option<&str>) -> Option<PageNames> {
+        let own = self.own_worker.as_ref().or(self.self_worker.as_ref());
+        let own = self.own_id().or(own.map(|own| own.id.as_str()));
+        let here = |at: Option<&str>| at.or(own) == id.or(own);
+        let at = id.filter(|id| Some(*id) != own).map(str::to_owned);
+        let mut names = PageNames {
+            sandboxes: self.page_sandboxes.get(&at)?.clone(),
+            ..PageNames::default()
+        };
+        // The pages of other workers are kept beside this one's.
+        if at.is_none() {
+            let own = self.worker_ids.iter().position(|id| Some(&**id) == own);
+            let others = self.worker_names.iter().enumerate();
+            let others = others.filter(|(index, _)| Some(*index) != own);
+            names.workers = others.map(|(_, name)| name.clone()).collect();
+        }
+        for person in self.page_people.as_ref()? {
+            names.people.entry(person.clone()).or_default();
+        }
+        for key in self.conversation_keys.values() {
+            let (at, inner) = match vendetta_protocol::worker_identity(key) {
+                Some((at, inner)) => (Some(at), inner),
+                None => (None, key.as_str()),
+            };
+            let (person, inner) = match vendetta_protocol::peer_identity(inner) {
+                Some((person, inner)) => (Some(person), inner),
+                None => (None, inner),
+            };
+            if person.is_none() && !here(at) {
+                continue;
+            }
+            if let Some((sandbox, _)) = vendetta_protocol::sandbox_identity(inner) {
+                names.add(PageOwner {
+                    person: person.map(str::to_owned),
+                    sandbox: sandbox.to_owned(),
+                });
+            }
+        }
+        Some(names)
+    }
+
+    /// [`Home::shows`], by the names known here.
+    pub(super) fn home_shows(&self, home: &Home, page: &str) -> Option<bool> {
+        // Every chat outside a sandbox comes here too.
+        if home.sandbox.is_none() {
+            return home.shows(page, None);
+        }
+        let id = vendetta_protocol::worker_identity(&home.key).map(|(id, _)| id);
+        home.shows(page, self.page_names(id).as_ref())
     }
 
     /// A chat's pinned pages as their files now are; a page whose file is
@@ -177,9 +253,23 @@ impl State {
         };
         // The coordinator's app has its worker's pages by their own names too.
         let own = (self.own_worker.as_ref())
-            .filter(|_| !page.contains('~'))
-            .is_some_and(|own| home.shows(&vendetta_protocol::fleet_page(&own.name, &page)));
-        Some(own || home.shows(&page))
+            .filter(|_| !page.contains('~') && home.person.is_none())
+            .map(|own| vendetta_protocol::fleet_page(&own.name, &page));
+        match own.map(|page| self.home_shows(&home, &page)) {
+            Some(Some(false)) | None => self.home_shows(&home, &page),
+            Some(shown) => shown,
+        }
+    }
+
+    /// Refuses the page `reply` holds, as a worker answered for the chat
+    /// `topic`, when it says that the page is another sandbox's.
+    pub(crate) fn check_takes(&self, topic: Option<&str>, reply: &Value) -> Result<()> {
+        let home = topic.and_then(|topic| self.pages_home(topic));
+        ensure!(
+            home.is_none_or(|home| home.takes(reply)),
+            "page_not_shown: This chat's agent has no page of that name."
+        );
+        Ok(())
     }
 
     /// Refuses a page that the agent of the chat `topic` may not show, however a
@@ -219,7 +309,8 @@ impl State {
         let linked = page_links(&text, &self.pages, web, |page| self.page_elsewhere(page));
         let pages = linked.files.iter().filter_map(|path| {
             let name = Path::new(path).file_stem()?.to_str()?;
-            let info = home.shows(name).then(|| self.page_info(name))??;
+            let shown = self.home_shows(&home, name) == Some(true);
+            let info = shown.then(|| self.page_info(name))??;
             Some(wire::BlobRef {
                 id: info.blob,
                 mime: "text/html".into(),

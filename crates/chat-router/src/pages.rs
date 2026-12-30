@@ -16,7 +16,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
-use vendetta_protocol::{fleet_page, page_of, web_base};
+use vendetta_protocol::{
+    PageNames, PageOwner, fleet_page, page_of, sandbox_page, shared_page, splits_once, web_base,
+};
 use vendetta_protocol_rt::deadline;
 
 /// The largest page copied, as the app's own pages.
@@ -152,17 +154,6 @@ fn page_links(text: &str) -> Vec<PageLink> {
     found
 }
 
-/// The file name a sandbox's page takes in this host's pages folder.
-pub(super) fn host_page(sandbox: &str, page: &str) -> String {
-    format!("{sandbox}--{page}")
-}
-
-/// The file name a page of another person's shared sandbox agent takes here:
-/// each person's copy is their own, its state too.
-pub(super) fn shared_page(person: &str, sandbox: &str, page: &str) -> String {
-    format!("{person}--{sandbox}--{page}")
-}
-
 /// Whether `page` is that of an app the chat `key` uses: it ends in the chat's
 /// hash, by the key its worker has for it.
 fn app_page(key: &str, page: &str) -> bool {
@@ -265,7 +256,7 @@ impl Home {
         let sandboxed = self.sandbox.as_ref().map(|sandbox| Page::Sandboxed {
             name: match &self.person {
                 Some(person) => shared_page(person, sandbox, &named.page),
-                None => host_page(sandbox, &named.page),
+                None => sandbox_page(sandbox, &named.page),
             },
             inside: named.page.clone(),
         });
@@ -282,24 +273,52 @@ impl Home {
         }
     }
 
+    /// Whose the pages of the agent's sandbox are; none outside one.
+    fn owner(&self) -> Option<PageOwner> {
+        Some(PageOwner {
+            person: self.person.clone(),
+            sandbox: self.sandbox.clone()?,
+        })
+    }
+
     /// Whether the agent's replies may show the page kept here as `name`: any, but for one in a
     /// sandbox, which has its sandbox's and, unless someone shares it, those of its chat's apps.
-    pub fn shows(&self, name: &str) -> bool {
-        let Some(sandbox) = &self.sandbox else {
-            return self.person.is_none();
+    /// `names` are those the pages of its worker start with. None while they are not known and
+    /// the page may be another's.
+    pub fn shows(&self, name: &str, names: Option<&PageNames>) -> Option<bool> {
+        let Some(own) = self.owner() else {
+            return Some(self.person.is_none());
         };
-        if let Some(person) = &self.person {
-            return name.starts_with(&shared_page(person, sandbox, ""));
+        let there = match (self.away && self.person.is_none(), &self.worker) {
+            (true, Some(worker)) => page_of(worker, name),
+            (true, None) => None,
+            (false, _) => Some(name),
+        };
+        let Some(there) = there else {
+            return Some(false);
+        };
+        if self.person.is_none() && app_page(&self.key, there) {
+            return Some(true);
         }
-        let there = match self.away {
-            true => self
-                .worker
-                .as_ref()
-                .and_then(|worker| page_of(worker, name)),
-            false => Some(name),
+        if !there.starts_with(&own.prefix()) {
+            return Some(false);
+        }
+        let Some(names) = names else {
+            return splits_once(there).then_some(true);
         };
-        there.is_some_and(|there| {
-            there.starts_with(&host_page(sandbox, "")) || app_page(&self.key, there)
+        let mut names = names.clone();
+        names.add(own.clone());
+        Some(names.owner(there) == Some(own))
+    }
+
+    /// Whether the agent may have the page a worker answered with (`read_page`), by whose it
+    /// says it is. One of a sandbox that is gone is nobody's.
+    pub fn takes(&self, reply: &serde_json::Value) -> bool {
+        let Some(sandbox) = reply["sandbox"].as_str() else {
+            return true;
+        };
+        self.owner().is_none_or(|own| {
+            own.sandbox == sandbox && own.person.as_deref() == reply["person"].as_str()
         })
     }
 
@@ -556,6 +575,7 @@ impl Router {
                 && (args["id"].is_null() || reply["id"] == agent.id.as_str()),
             "Invalid page response"
         );
+        ensure!(home.takes(&reply), "The page is another sandbox's");
         keep_page(&self.pages, &name, &reply)
     }
 }
@@ -636,7 +656,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = write_page(
             directory.path(),
-            &host_page("groceries", "plan"),
+            &sandbox_page("groceries", "plan"),
             b"<html></html>",
         )
         .unwrap();

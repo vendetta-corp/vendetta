@@ -44,10 +44,10 @@ public enum ToolCalls {
         return cache
     }()
 
-    /// One tool-call line as its tool and what it was given; nil for any other line.
-    public static func parse(_ line: String) -> (name: String, detail: String?)? {
-        guard line.contains("\u{23FA}"), let parts = toolCallLine(line: line) else { return nil }
-        return (parts.name, parts.detail)
+    /// One tool-call line as its parts; nil for any other line.
+    public static func parse(_ line: String) -> ToolCallParts? {
+        guard line.contains("\u{23FA}") else { return nil }
+        return toolCallLine(line: line)
     }
 
     /// What a tool does, by its name, for its icon.

@@ -217,19 +217,23 @@ extension AppModel {
         if referenceTarget?.id == id { referenceTarget = nil }
     }
 
-    /// Agents and open tasks the message box can @mention in a chat, its
-    /// project's agents first. History supplies each chat's provider.
-    func mentions(in chat: String?) -> [Mention] {
-        let entries = Dictionary(history.compactMap { entry in entry.topic.map { ($0, entry) } }, uniquingKeysWith: { first, _ in first })
-        var found: [Mention] = listing.mentionOrder(in: chat).compactMap { id in
-            guard let topic = listing.topics[id] else { return nil }
-            let master = id == listing.list.master
-            return .agent(
-                topic: id, name: master ? "Master" : topic.title, project: master ? nil : listing.projectName(topic),
-                provider: entries[id]?.provider)
+    /// What the message box can @mention: every chat, and the open tasks. History supplies the harness a chat lacks.
+    func mentionable() -> Mentionable {
+        let listing = listing
+        let chats = listing.topics.values.compactMap { topic -> MentionChat? in
+            let master = topic.id == listing.list.master
+            // One Master, as the list has it.
+            guard master || !topic.master else { return nil }
+            let manager = topic.managers.lazy.compactMap { $0 == topic.id ? nil : listing.topics[$0] }.first { !$0.master }
+            return MentionChat(
+                topic: topic.id, title: master ? "Master" : topic.title, project: topic.group.flatMap { listing.groups[$0] == nil ? nil : $0 },
+                projectTitle: listing.projectName(topic), computer: place(of: topic)?.full ?? "", manager: manager?.title ?? "",
+                harness: (topic.provider ?? historyProvider(for: topic.id)).map(harnessName) ?? "",
+                state: (topic.start == nil ? topic.state : .starting).rawValue, activeMs: listing.lastActive(topic))
         }
-        found += (tasks?.tasks ?? []).filter { $0.status != .done && $0.status != .canceled }.map(Mention.task)
-        return found
+        return Mentionable(
+            sections: listing.list.sections.map(\.id), chats: chats,
+            tasks: (tasks?.tasks ?? []).filter { $0.status != .done && $0.status != .canceled })
     }
 
     /// The projects a new agent can start in, and what it can run with.
@@ -1315,4 +1319,11 @@ extension ToastSubject {
     ) -> ToastSubject {
         ToastSubject(name: name, count: count, on: on, detail: detail, unnotified: unnotified, headless: headless, login: login)
     }
+}
+
+/// The chats and tasks @ can name, as the kit's menu is made from them.
+struct Mentionable {
+    var sections: [String]
+    var chats: [MentionChat]
+    var tasks: [PersonalTask]
 }

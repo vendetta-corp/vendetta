@@ -576,7 +576,7 @@ listen = "{relay_socket}"
             assert client.call('read_agent_page', {'id': handle, 'page': '../x'}, error=True)
             # By name, as another worker's app asks for it.
             named = client.call('read_page', {'page': f'{name}--plan'})
-            assert named == {'page': f'{name}--plan', 'data': page['data']}, named
+            assert named == {'page': f'{name}--plan', 'sandbox': name, 'data': page['data']}, named
             assert client.call('read_page', {'page': f'{name}--none'}, error=True)
             # What it saved is beside it in the sandbox, where its agent reads and writes it.
             saved = client.call('save_page_state', {'page': f'{name}--plan', 'state': {'done': 1}})

@@ -17,7 +17,7 @@ pub fn length(block: &Block) -> usize {
         Block::List { items, .. } => items.iter().map(item_length).sum(),
         Block::Table { header, rows } => header.iter().chain(rows.iter().flatten()).map(runs).sum(),
         Block::Rule => 1,
-        Block::Tool { name, detail } => count(name) + detail.as_deref().map_or(0, count),
+        Block::Tool { name, detail, .. } => count(name) + detail.as_deref().map_or(0, count),
     }
 }
 

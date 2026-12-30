@@ -199,113 +199,297 @@ private struct Aside: ViewModifier {
     }
 }
 
-/// Agents and tasks matching the @ word being typed, the chat's project's agents first.
+/// What the @ menu shows: its bar of projects, and its rows in order.
+struct MentionList {
+    /// A row: what picking it names, or the chats it opens.
+    struct Row: Identifiable {
+        enum Kind {
+            case named(Mention, detail: String?)
+            case chat(MentionChat)
+            case older(UInt32), elsewhere(UInt32)
+        }
+
+        var id: String
+        var kind: Kind
+    }
+
+    /// The bar's chip for every project.
+    static let all = ""
+
+    var menu: MentionMenu
+    var rows: [Row]
+
+    init(_ all: Mentionable, first: [Mention] = [], open: String?, chosen: String? = nil, term: String = "", older: Bool = false) {
+        menu = mentionMenu(input: MentionMenuInput(
+            sections: all.sections, chats: all.chats, tasks: all.tasks.map { MentionTask(title: $0.title, project: $0.project ?? "Personal") },
+            first: first.map(\.name), open: open, chosen: chosen, term: term, older: older,
+            nowMs: Int64(Date().timeIntervalSince1970 * 1000)))
+        rows = menu.rows.map { row in
+            switch row {
+            case .first(let index):
+                let mention = first[Int(index)]
+                return Row(id: mention.kindAndId, kind: .named(mention, detail: mention.kind == .person ? "Person" : nil))
+            case .chat(let index):
+                let chat = all.chats[Int(index)]
+                return Row(id: "agent-\(chat.topic)", kind: .chat(chat))
+            case .task(let index):
+                let task = all.tasks[Int(index)]
+                return Row(id: Mention.task(task).kindAndId, kind: .named(.task(task), detail: task.project ?? "Personal"))
+            case .older(let count): return Row(id: "older", kind: .older(count))
+            case .elsewhere(let count): return Row(id: "elsewhere", kind: .elsewhere(count))
+            }
+        }
+    }
+}
+
+/// The menu @ opens: a shared chat's people and the message's photos, then chats and tasks over a bar of projects,
+/// which starts on the chat's own. The kit orders and narrows it (`mentionMenu`).
 struct MentionPicker: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.pickerSpace) private var space
     /// The chat it is typed in: a shared one lists its people first.
     var topic: String? = nil
     var term: String
     /// The message's photos, listed first.
     var photos: [(number: Int, preview: UIImage?)] = []
     var pick: (Mention) -> Void
-    @State private var worked = WorkedOut<Asked, [Mention]>()
+    /// The project chosen in the bar; nil is where it starts.
+    @State private var chosen: String?
+    /// Its older and ended chats are shown.
+    @State private var older = false
+    @State private var facts = WorkedOut<Facts, Mentionable>()
+    @State private var worked = WorkedOut<Asked, MentionList>()
+    /// Every row's height, two lines of words.
+    @ScaledMetric(relativeTo: .footnote) private var line: CGFloat = 50
 
-    /// What the matches come from.
+    /// The menu's most, its bar included: half a row at its edge says there are more.
+    static let most: CGFloat = 322
+    /// The bar: chips 28 pt tall, 44 to tap.
+    private static let bar: CGFloat = 46
+
+    /// What the chats and tasks to name come from.
+    private struct Facts: Equatable {
+        var chats: Listing.Shown, history: [HistoryEntry], tasks: TaskList?, workers: [String: String], harnesses: [WireHarness]
+    }
+
+    /// What the rows come from.
     private struct Asked: Equatable {
-        var chats: Listing.Shown, history: [HistoryEntry], tasks: TaskList?, people: [WireNotePerson]
-        var topic: String?, term: String
+        var facts: Facts, people: [WireNotePerson], photos: [Int], topic: String?, term: String, chosen: String?, older: Bool
     }
 
     var body: some View {
-        let pictures = photos.filter { Mention.photo($0.number).matches(term) }
         let asked = Asked(
-            chats: model.listing.shown, history: model.history, tasks: model.tasks, people: model.people(of: topic),
-            topic: topic, term: term)
-        let matches = worked(asked) { model.mentionChoices(topic: $0.topic, term: $0.term) }
-        let none = matches.isEmpty && pictures.isEmpty
+            facts: Facts(
+                chats: model.listing.shown, history: model.history, tasks: model.tasks, workers: model.knownWorkerNames,
+                harnesses: model.harnesses),
+            people: model.people(of: topic), photos: photos.map(\.number), topic: topic, term: term, chosen: chosen, older: older)
+        let found = worked(asked, list)
         VStack(spacing: 0) {
-            if none {
-                Text(term.isEmpty ? "No one to mention" : "Nothing matches “\(term)”")
-                    .font(.footnote).foregroundStyle(Quiet.ink2)
-                    .frame(maxWidth: .infinity, minHeight: PickerSpace.row)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(pictures, id: \.number) { photo in
-                            let mention = Mention.photo(photo.number)
-                            Button { pick(mention) } label: {
-                                HStack(spacing: 10) {
-                                    Group {
-                                        if let preview = photo.preview {
-                                            Image(uiImage: preview).resizable().scaledToFill()
-                                        } else {
-                                            Image(systemName: "photo").foregroundStyle(Quiet.ink2)
-                                        }
-                                    }
-                                    .frame(width: 28, height: 28)
-                                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                                    Text(mention.name).secondFont(.medium).lineLimit(1)
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(mention.name)
-                            .accessibilityHint("Names this attached photo for the agent")
-                            .accessibilityIdentifier("mention-photo-\(photo.number)")
-                        }
-                        ForEach(matches, id: \.kindAndId) { mention in
-                            Button { pick(mention) } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: mention.symbol)
-                                        .foregroundStyle(mention.kind == .person ? AnyShapeStyle(Quiet.ink2) : AnyShapeStyle(Quiet.mine))
-                                        .frame(width: 24)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(mention.name).secondFont(.medium).lineLimit(1)
-                                        if !mention.detail.isEmpty {
-                                            Text(mention.detail).font(.caption).foregroundStyle(Quiet.ink2).lineLimit(1)
-                                        }
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint(mention.hint)
-                            .accessibilityIdentifier("mention-\(mention.kind.rawValue)-\(mention.id)")
-                        }
-                    }
-                }
-                // Another word's list opens at its first match, wherever this one was scrolled.
-                .id(term)
-            }
+            // A sentence after an @ that names nothing: no menu.
+            if !found.menu.over { menu(found) }
         }
-        .modifier(PickerRoom(most: none ? nil : 220))
-        .overlay(alignment: .bottom) { Hairline() }
         .task {
             // Chats' conversation keys come from history; tasks from the hub.
             if model.history.isEmpty { await model.refreshHistory() }
             if model.tasks == nil && model.state.personalHub { model.refreshTasks() }
         }
+    }
+
+    private func list(_ asked: Asked) -> MentionList {
+        MentionList(
+            facts(asked.facts) { _ in model.mentionable() }, first: asked.people.map(Mention.person) + asked.photos.map(Mention.photo),
+            open: asked.topic, chosen: asked.chosen, term: asked.term, older: asked.older)
+    }
+
+    private func choose(_ project: String) {
+        chosen = project
+        older = false
+    }
+
+    @ViewBuilder private func menu(_ found: MentionList) -> some View {
+        let none = found.rows.isEmpty
+        // The bar shows once there is more than one project to choose: beneath the rows, or beside them with no
+        // room for both, as on a phone's side.
+        let bar = found.menu.projects.count > 2
+        let beside = bar && !none && (space?.height(most: Self.most) ?? Self.most) < Self.bar + line * 1.5
+        let own = CGFloat(found.rows.count) * line + (bar && !beside ? Self.bar : 0)
+        let layout = beside ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        layout {
+            if none {
+                Text(term.isEmpty ? "No chats or tasks to mention" : "No chat matches.")
+                    .font(.footnote).foregroundStyle(Quiet.ink2)
+                    .frame(maxWidth: .infinity, minHeight: PickerSpace.row)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(found.rows) { row in
+                            self.row(row, everywhere: found.menu.chosen == MentionList.all).frame(height: line)
+                        }
+                    }
+                }
+                // Another word or project lists from its first row, wherever this one was scrolled.
+                .id("\(found.menu.chosen)\n\(term)")
+            }
+            if bar { projects(found.menu, beside: beside) }
+        }
+        .modifier(PickerRoom(most: none ? nil : min(Self.most, own)))
+        .overlay(alignment: .bottom) { Hairline() }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mention-picker")
+    }
+
+    /// The bar, with a line between it and the rows, over it or `beside` it.
+    private func projects(_ menu: MentionMenu, beside: Bool) -> some View {
+        ScrollViewReader { bar in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(menu.projects, id: \.id) { project in
+                        FilterChip(label: project.title, on: project.id == menu.chosen) { choose(project.id) }
+                            .frame(height: Self.bar)
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+            .onChange(of: menu.chosen) { _, chosen in bar.scrollTo(chosen) }
+        }
+        .frame(height: Self.bar)
+        .overlay(alignment: beside ? .leading : .top) {
+            if beside {
+                Rectangle().fill(Quiet.rule).frame(width: Quiet.Metrics.hairline).accessibilityHidden(true)
+            } else {
+                Hairline()
+            }
+        }
+        .accessibilityIdentifier("mention-projects")
+    }
+
+    @ViewBuilder private func row(_ row: MentionList.Row, everywhere: Bool) -> some View {
+        switch row.kind {
+        case .chat(let chat):
+            choice(.agent(topic: chat.topic, name: chat.title)) { MentionChatRow(chat: chat, term: term, named: everywhere) }
+        case .named(let mention, let detail):
+            choice(mention) {
+                HStack(spacing: Quiet.Metrics.iconGap) {
+                    if mention.kind == .photo {
+                        Group {
+                            if let preview = photos.first(where: { String($0.number) == mention.id })?.preview {
+                                Image(uiImage: preview).resizable().scaledToFill()
+                            } else {
+                                Image(systemName: "photo").foregroundStyle(Quiet.ink2)
+                            }
+                        }
+                        .frame(width: 28, height: 28)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                    } else {
+                        ColumnIcon(mention.kind == .person ? "person" : "checklist").foregroundStyle(Quiet.ink2)
+                    }
+                    VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                        Text(mention.name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+                        if let detail { Text(detail).font(Quiet.Fonts.meta).foregroundStyle(Quiet.ink2) }
+                    }
+                }
+            }
+        case .older(let count):
+            opens("\(count) older and ended") { older = true }.accessibilityIdentifier("mention-older")
+        case .elsewhere(let count):
+            opens("\(count) more in All") { choose(MentionList.all) }.accessibilityIdentifier("mention-elsewhere")
+        }
+    }
+
+    private func choice(_ mention: Mention, @ViewBuilder label: () -> some View) -> some View {
+        Button { pick(mention) } label: { rowLabel(label) }
+            .buttonStyle(.plain)
+            .accessibilityHint(mention.hint)
+            .accessibilityIdentifier("mention-\(mention.kindAndId)")
+    }
+
+    private func opens(_ words: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.select()
+            action()
+        } label: {
+            rowLabel {
+                HStack(spacing: Quiet.Metrics.iconGap) {
+                    ColumnIcon("chevron.right", size: 12, weight: .semibold)
+                    Text(words).font(Quiet.Fonts.meta)
+                }
+                .foregroundStyle(Quiet.ink2)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func rowLabel(@ViewBuilder _ label: () -> some View) -> some View {
+        label()
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+    }
+}
+
+/// A chat @ can name: its state, title and age; beneath, its harness, computer, project and manager.
+private struct MentionChatRow: View {
+    @Environment(AppModel.self) private var model
+    var chat: MentionChat
+    var term: String
+    /// Its project is said: the bar shows more than one's.
+    var named: Bool
+    /// Its words with what is typed marked.
+    @State private var worked = WorkedOut<Asked, (title: Text, harness: Text?, place: Text)>()
+
+    private struct Asked: Equatable {
+        var chat: MentionChat, term: String, named: Bool
+    }
+
+    var body: some View {
+        let feed = model.feed(chat.topic)
+        let words = worked(Asked(chat: chat, term: term, named: named), Self.words)
+        let ended = chat.state == AgentState.exited.rawValue
+        HStack(spacing: Quiet.Metrics.iconGap) {
+            if feed.topic?.master == true {
+                ColumnIcon("crown", size: 15, weight: .medium)
+            } else {
+                StateGlyph(state: feed.look.state, size: Quiet.Metrics.icon)
+            }
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                HStack(spacing: 8) {
+                    words.title.font(Quiet.Fonts.rowTitle).foregroundStyle(ended ? Quiet.ink2 : Quiet.ink)
+                    Spacer(minLength: 0)
+                    if let age = feed.right.waited {
+                        Text(ended ? "ended \(age)" : age).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).fixedSize()
+                    }
+                }
+                HStack(spacing: 5) {
+                    if let provider = feed.topic?.provider ?? model.historyProvider(for: chat.topic) { ProviderIcon(provider: provider, size: 13) }
+                    // Its logo stands for its name, which shows when the name is what was typed.
+                    if let harness = words.harness { harness.fixedSize() }
+                    words.place
+                }
+                .font(Quiet.Fonts.meta)
+                .foregroundStyle(Quiet.ink2)
+            }
+        }
+    }
+
+    private static func words(_ asked: Asked) -> (title: Text, harness: Text?, place: Text) {
+        let (chat, term) = (asked.chat, asked.term)
+        func marked(_ text: String) -> AttributedString {
+            let value = NSMutableAttributedString(string: text)
+            for range in Mention.marks(in: text, term: term) { value.addAttribute(.backgroundColor, value: UIColor(Quiet.ask.opacity(0.32)), range: range) }
+            return (try? AttributedString(value, including: \.uiKit)) ?? AttributedString(text)
+        }
+        var place = marked([chat.computer, asked.named ? chat.projectTitle : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+        if !chat.manager.isEmpty {
+            place += AttributedString(place.characters.isEmpty ? "under " : " · under ") + marked(chat.manager)
+        }
+        let harness = Mention.marks(in: chat.harness, term: term).isEmpty ? nil : Text(marked(chat.harness))
+        return (Text(marked(chat.title)), harness, Text(place))
     }
 }
 
 extension Mention {
-    var kindAndId: String { "\(kind.rawValue):\(id)" }
-
-    var symbol: String {
-        switch kind {
-        case .person: "person.fill"
-        case .agent: "person.crop.circle"
-        case .task: "checklist"
-        case .photo: "photo"
-        }
-    }
+    var kindAndId: String { "\(kind.rawValue)-\(id)" }
 
     var hint: String {
         switch kind {

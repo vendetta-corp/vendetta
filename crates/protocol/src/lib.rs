@@ -74,7 +74,10 @@ pub use messages::{
     trim_progress,
 };
 pub use page_check::{MAX_PAGE_BYTES, page_problems};
-pub use pages::{fleet_page, page_of, percent_decode, web_base};
+pub use pages::{
+    PageNames, PageOwner, check_new_page_name, fleet_page, page_of, percent_decode, sandbox_page,
+    shared_page, splits_once, web_base,
+};
 pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,

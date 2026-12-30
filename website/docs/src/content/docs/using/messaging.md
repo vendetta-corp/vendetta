@@ -153,7 +153,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   [plugins.telegram.progress]   # or [plugins.discord.progress]
   commentary = true
   reasoning = true    # may contain sensitive context
-  tool_calls = false  # one shortened `⏺ Tool(summary)` line each
+  tool_calls = false  # one line each: `⏺ Tool “description”`, else `⏺ Tool(input)`
   ```
 
   The app always receives readable reasoning, marked as thinking, and the tool

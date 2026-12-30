@@ -147,8 +147,13 @@ fn block_lines(block: &Block, width: usize) -> Vec<Line<'static>> {
             .collect(),
         Block::Table { header, rows } => table(header, rows, width),
         Block::Rule => vec![Line::styled("─".repeat(width), dim())],
-        Block::Tool { name, detail } => {
-            let text = format!("⏺ {}", markdown::tool_text(name, detail.as_deref()));
+        Block::Tool {
+            name,
+            detail,
+            described,
+        } => {
+            let call = markdown::tool_text(name, detail.as_deref(), *described);
+            let text = format!("⏺ {call}");
             wrap(
                 &[Span::styled(text, dim())],
                 width,

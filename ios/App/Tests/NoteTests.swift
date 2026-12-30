@@ -28,21 +28,23 @@ extension AppModelTests {
         XCTAssertTrue(model.isSharedChat("t-grocery"), "this person shares groceries with Ana")
         XCTAssertTrue(model.isSharedChat("ts1"), "Ana shares recipes")
         XCTAssertFalse(model.isSharedChat("t-running"))
-        XCTAssertTrue(model.mentionChoices(topic: "t-grocery", term: "").allSatisfy { $0.kind != .person }, "none until asked")
+        func listed(_ topic: String, _ term: String = "") -> [String] {
+            MentionList(
+                model.mentionable(), first: model.people(of: topic).map(Mention.person), open: topic, chosen: MentionList.all, term: term
+            ).rows.map(\.id)
+        }
+        XCTAssertFalse(listed("t-grocery").contains { $0.hasPrefix("person-") }, "none until asked")
         await model.refreshChatPeople("t-grocery")
-        let choices = model.mentionChoices(topic: "t-grocery", term: "")
-        XCTAssertEqual(choices.first?.kind, .person)
-        XCTAssertEqual(choices.first?.name, "Ana")
-        XCTAssertEqual(choices.first?.id, "ana")
-        XCTAssertEqual(choices.dropFirst().first?.kind, .agent, "then what @ lists elsewhere")
-        XCTAssertEqual(choices.filter { $0.kind == .person }.count, 1)
+        let rows = listed("t-grocery")
+        XCTAssertEqual(rows.first, "person-ana")
+        XCTAssertTrue(rows[1].hasPrefix("agent-"), "then what @ lists elsewhere")
         await model.refreshChatPeople("ts1")
-        XCTAssertEqual(model.mentionChoices(topic: "ts1", term: "").prefix(2).map(\.name), ["Ana", "Mira"])
-        XCTAssertEqual(model.mentionChoices(topic: "ts1", term: "mi").first?.name, "Mira")
+        XCTAssertEqual(listed("ts1").prefix(2), ["person-ana", "person-mira"])
+        XCTAssertEqual(listed("ts1", "mi").first, "person-mira")
         // A chat no one else sees asks nothing and lists no one.
         await model.refreshChatPeople("t-running")
         XCTAssertNil(model.chatPeople["t-running"])
-        XCTAssertTrue(model.mentionChoices(topic: "t-running", term: "").allSatisfy { $0.kind != .person })
+        XCTAssertFalse(listed("t-running").contains { $0.hasPrefix("person-") })
     }
 
     func testADraftNamingAPersonIsANoteAndSaysOnlyPeopleSeeIt() async throws {
@@ -165,7 +167,7 @@ extension AppModelTests {
     }
 }
 
-/// What @ lists: the open chat's project first, as its page lists it, in a list held below the header.
+/// What @ lists: the open chat's project, every other in the bar, in a list held below the header.
 extension AppModelTests {
     /// vendetta with a pinned agent, the owner's own order, and a team whose member runs in shop.
     private func mentioningModel() async -> AppModel {
@@ -190,24 +192,36 @@ extension AppModelTests {
         return model
     }
 
-    func testAtListsTheChatsProjectFirstInItsPagesOrder() async throws {
+    func testAtStartsOnTheChatsProjectAndReachesEveryOther() async throws {
         let model = await mentioningModel()
-        func listed(_ topic: String?, _ term: String = "") -> [String] {
-            model.mentionChoices(topic: topic, term: term).filter { $0.kind == .agent }.map(\.id)
+        func listed(_ topic: String?, _ chosen: String? = nil, _ term: String = "", older: Bool = false) -> MentionList {
+            MentionList(model.mentionable(), open: topic, chosen: chosen, term: term, older: older)
         }
-        let page = try XCTUnwrap(model.listing.tree(project: "vendetta").sections.first).topics.map(\.id)
-        XCTAssertEqual(page, ["t-notes", "t-running", "t-lead", "t-tax", "t-audit", "t-checklist", "t-docs"])
-        // Each once, the open chat in its place; then the rest as the list has it.
-        XCTAssertEqual(listed("t-audit"), page + ["t-master", "t-coach", "t-media"])
-        XCTAssertEqual(listed("t-media"), ["t-media", "t-tax", "t-master", "t-coach"] + page.filter { $0 != "t-tax" })
-        // A word typed keeps the project's matches first.
-        XCTAssertEqual(listed("t-audit", "t-nothing"), [])
-        XCTAssertEqual(listed("t-audit", "re"), ["t-notes", "t-lead", "t-checklist"])
-        XCTAssertEqual(listed("t-audit", "i").last, "t-media", "shop's Site intro after vendetta's")
-        // The Master's chat, and none, put no project first.
-        let list = ["t-master", "t-coach", "t-media", "t-tax"] + page.filter { $0 != "t-tax" }
-        XCTAssertEqual(listed("t-master"), list)
-        XCTAssertEqual(listed(nil), list)
+        func agents(_ list: MentionList) -> Set<String> {
+            Set(list.rows.compactMap { if case .chat(let chat) = $0.kind { chat.topic } else { nil } })
+        }
+        let start = listed("t-audit")
+        XCTAssertEqual(start.menu.projects.first?.id, MentionList.all)
+        XCTAssertEqual(start.menu.projects.dropFirst().first?.title, "vendetta", "its own project next to All")
+        XCTAssertEqual(start.menu.chosen, start.menu.projects[1].id)
+        XCTAssertFalse(agents(start).contains("t-audit"), "the chat written in")
+        XCTAssertFalse(agents(start).contains("t-docs"), "ended")
+        XCTAssertTrue(start.rows.contains { if case .older = $0.kind { true } else { false } })
+        XCTAssertTrue(agents(listed("t-audit", older: true)).contains("t-docs"))
+        // Every chat but the open one is under a chip of its project, and under All.
+        let every = Set(model.listing.topics.values.filter { !$0.master || $0.id == "t-master" }.map(\.id)).subtracting(["t-audit"])
+        XCTAssertEqual(agents(listed("t-audit", MentionList.all, older: true)), every)
+        let reached = start.menu.projects.dropFirst().map { agents(listed("t-audit", $0.id, older: true)) }
+        XCTAssertEqual(reached.reduce(into: Set()) { $0.formUnion($1) }, every)
+        XCTAssertEqual(reached.map(\.count).reduce(0, +), every.count, "each once")
+        // What is typed says how many match elsewhere.
+        let typed = listed("t-audit", nil, "site intro")
+        XCTAssertEqual(agents(typed), [])
+        XCTAssertEqual(typed.rows.map(\.id), ["elsewhere"])
+        XCTAssertEqual(agents(listed("t-audit", MentionList.all, "intro site")), ["t-media"])
+        let master = try XCTUnwrap(model.mentionable().chats.first { $0.topic == "t-master" })
+        XCTAssertEqual(master.title, "Master")
+        XCTAssertEqual(model.mentionable().chats.first { $0.topic == "t-tax" }?.manager, "Checkout lead")
     }
 
     /// What stands between the title and a list keeps its place while a row fits; then the chat's bars give way, the
@@ -461,7 +475,8 @@ extension AppModelTests {
         XCTAssertEqual(sent, 160)
     }
 
-    /// "Nothing matches" stands at its own height, a row at least, and takes no more than the room left.
+    /// "No chat matches." stands at its own height, a row over the bar, and takes no more than the room left; a
+    /// sentence that names nothing shows no menu.
     func testTheMessageInPlaceOfAListTakesItsOwnHeight() async {
         let model = await mentioningModel()
         func height(_ term: String, room: CGFloat) async -> CGFloat {
@@ -484,14 +499,12 @@ extension AppModelTests {
             }
             return shown
         }
-        let long = String(repeating: "wider", count: 60)
         let line = await height("zzz", room: 300)
-        XCTAssertEqual(line, PickerSpace.row)
-        let wrapped = await height(long, room: 300)
-        XCTAssertGreaterThan(wrapped, 70)
-        XCTAssertLessThan(wrapped, 220)
-        let held = await height(long, room: 50)
+        XCTAssertEqual(line, PickerSpace.row + 46, accuracy: 1)
+        let held = await height("zzz", room: 50)
         XCTAssertEqual(held, 50)
+        let sentence = await height("zzz yyy", room: 300)
+        XCTAssertEqual(sentence, 0)
         let none = await height("zzz", room: 0)
         XCTAssertEqual(none, 0)
     }
@@ -547,7 +560,7 @@ extension AppModelTests {
         }
         var list: UIScrollView? {
             views(window).lazy.compactMap { $0 as? UIScrollView }
-                .first { !($0 is UITextView) && !($0 is UICollectionView) && $0.contentSize.height >= 6 * 44 }
+                .first { !($0 is UITextView) && !($0 is UICollectionView) && $0.contentSize.height >= 3 * 44 }
         }
         /// Where the list shows, in the window.
         var frame: CGRect { list.map { $0.convert($0.bounds, to: window) } ?? .null }
@@ -738,14 +751,14 @@ extension AppModelTests {
         let chat = try await roomyChat(width: 375, room: 290)
         let every = try XCTUnwrap(chat.list)
         let tall = every.contentSize.height
-        every.contentOffset.y = 60
+        every.contentOffset.y = 40
         chat.settle()
-        XCTAssertEqual(try XCTUnwrap(chat.list).contentOffset.y, 60, accuracy: 0.5)
-        try XCTUnwrap(chat.field).insertText("ve")
+        XCTAssertEqual(try XCTUnwrap(chat.list).contentOffset.y, 40, accuracy: 0.5)
+        try XCTUnwrap(chat.field).insertText("rele")
         let narrowed = await wait { chat.settle(); return chat.list.map { $0.contentSize.height < tall } ?? false }
         XCTAssertTrue(narrowed)
         let list = try XCTUnwrap(chat.list)
-        XCTAssertGreaterThan(list.contentSize.height - list.bounds.height, 60, "it could still be scrolled as far")
+        XCTAssertGreaterThan(list.contentSize.height - list.bounds.height, 40, "it could still be scrolled as far")
         XCTAssertEqual(list.contentOffset.y, -list.adjustedContentInset.top, accuracy: 0.5)
     }
 }

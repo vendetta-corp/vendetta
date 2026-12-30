@@ -78,8 +78,8 @@ struct ToolPartRun: View {
             ForEach(Array(parts.enumerated()), id: \.offset) { at, part in
                 if part.kind == .thinking {
                     ThoughtLine(text: part.text)
-                } else if let key = part.key, case .tool(let name, let detail)? = RenderedMarkdown.of(part.text).blocks.first?.kind {
-                    ToolPartLine(topic: topic, key: key, name: name, detail: detail, first: at == 0, last: at == parts.count - 1)
+                } else if let key = part.key, case .tool(let name, let detail, let described)? = RenderedMarkdown.of(part.text).blocks.first?.kind {
+                    ToolPartLine(topic: topic, key: key, name: name, detail: detail, described: described, first: at == 0, last: at == parts.count - 1)
                 } else {
                     MarkdownView(text: part.text)
                 }
@@ -113,6 +113,7 @@ struct ToolPartLine: View {
     let key: String
     let name: String
     let detail: String?
+    let described: Bool
     /// No other line takes taps above or below it.
     var first = false
     var last = false
@@ -134,7 +135,7 @@ struct ToolPartLine: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { toggle(open: open) } label: {
                 HStack(spacing: 6) {
-                    ToolCallLine(name: name, detail: detail)
+                    ToolCallLine(name: name, detail: detail, described: described)
                     Image(systemName: "chevron.down")
                         .symbolSize(10, .semibold)
                         .foregroundStyle(Quiet.faint)

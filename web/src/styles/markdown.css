@@ -235,7 +235,7 @@
   color: var(--tok-comment);
   font-style: italic;
 }
-/* A tool call on one line: its icon in the colour of what it does, its name, and what it was given in the code font. */
+/* A tool call on one line: its icon in the colour of what it does, its name, and what it was given in the code font or its description in the text font. */
 .tool-line {
   display: flex;
   align-items: center;
@@ -259,6 +259,9 @@
   font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tool-line__detail.is-words {
+  font-size: inherit;
 }
 .md > .tool-line {
   min-height: 26px;

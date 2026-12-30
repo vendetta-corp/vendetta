@@ -49,6 +49,7 @@ pub mod mark_draft;
 pub mod markdown;
 pub mod marks;
 pub mod media;
+pub mod mention_menu;
 pub mod mentions;
 pub mod models;
 pub mod names;

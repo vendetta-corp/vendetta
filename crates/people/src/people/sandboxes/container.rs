@@ -274,7 +274,8 @@ pub fn resolve(
         !name.eq_ignore_ascii_case(vendetta_protocol::CHATS) || config_loaded.person.is_some(),
         "{became} is Vendetta's own Chats project, which cannot be a sandbox project"
     );
-    let mut projects = projects::read(&vendetta_protocol_rt::state_directory())?;
+    let state = vendetta_protocol_rt::state_directory();
+    let mut projects = projects::read(&state)?;
     let recorded = projects.remove(&name);
     let taken = || {
         if typed == name {
@@ -298,6 +299,15 @@ pub fn resolve(
         }
         Some(_) => bail!(taken()),
         None => {
+            crate::people::page_names::check_new_sandbox(&state, &name).with_context(|| {
+                match origin {
+                    Origin::Existing => format!(
+                        "{became} is no name for a new sandbox: rename the folder {}",
+                        repo.display()
+                    ),
+                    _ => format!("{became} is no name for a new sandbox"),
+                }
+            })?;
             if origin != Origin::Existing {
                 ensure!(
                     !repo.exists(),
@@ -1162,6 +1172,41 @@ mod tests {
             format!("{error:#}").contains("stands for any computer"),
             "{error:#}"
         );
+    }
+
+    #[test]
+    fn a_new_sandbox_begins_no_others_pages_and_one_there_goes_on() {
+        let directory = tempfile::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("new sandbox names");
+        instance.set_var("XDG_STATE_HOME", directory.path());
+        instance.run(|| {
+            let state = vendetta_protocol_rt::state_directory();
+            std::fs::create_dir_all(&state).unwrap();
+            let folder = directory.path().join("shop--new");
+            init(&folder).unwrap();
+            let refused = |source| {
+                let made = resolve(None, source, false, false, Placement::default());
+                format!("{:#}", made.map(|_| ()).unwrap_err())
+            };
+            let named = refused(Source::New("My--Shop".into()));
+            assert!(
+                named.contains("becomes") && named.contains("pick a name"),
+                "{named}"
+            );
+            let existing = refused(Source::Existing(folder.clone()));
+            assert!(existing.contains("rename the folder"), "{existing}");
+            assert!(existing.ends_with("for example shop-new"), "{existing}");
+            // One recorded before is past this.
+            projects::update(&state, |projects| {
+                *projects = serde_json::from_value(serde_json::json!({
+                    "shop--new": {"repo": "/srv/x", "origin": "existing", "created_ms": 0}
+                }))?;
+                Ok(())
+            })
+            .unwrap();
+            let there = refused(Source::Existing(folder));
+            assert!(there.ends_with("already a sandbox project"), "{there}");
+        });
     }
 
     #[test]

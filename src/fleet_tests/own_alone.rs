@@ -274,4 +274,7 @@ fn the_places_a_launch_names_ask_no_worker() {
     let places = a.call("launch_options", json!({}))["places"].clone();
     assert!(places.as_array().unwrap().contains(&json!("b")), "{places}");
     assert_eq!(asked.load(Ordering::SeqCst), 0);
+    // The sandboxes name each worker that answered, one with none too.
+    let listed = a.call("list_sandboxes", json!({}));
+    assert_eq!(listed["answered"], json!([{"id": b.id, "name": "b"}]));
 }

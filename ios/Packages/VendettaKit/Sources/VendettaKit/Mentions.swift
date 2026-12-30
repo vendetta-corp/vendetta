@@ -11,29 +11,25 @@ public struct Mention: Equatable, Sendable, Identifiable {
     /// The chat topic, task ID, photo's number among the attachments, or person's name.
     public var id: String
     public var name: String
-    /// A short qualifier for the picker: project and provider, or due date.
-    public var detail: String
 
-    public init(kind: Kind, id: String, name: String, detail: String) {
+    public init(kind: Kind, id: String, name: String) {
         self.kind = kind
         self.id = id
         self.name = name
-        self.detail = detail
     }
 
-    public static func agent(topic: String, name: String, project: String?, provider: String?) -> Mention {
-        let detail = [project, provider.flatMap { $0.isEmpty ? nil : KnownHarnesses.name($0) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        return Mention(kind: .agent, id: topic, name: name, detail: detail)
+    public static func agent(topic: String, name: String) -> Mention {
+        Mention(kind: .agent, id: topic, name: name)
     }
 
     public static func task(_ task: PersonalTask) -> Mention {
-        Mention(kind: .task, id: task.id, name: task.title, detail: task.project ?? "Personal")
+        Mention(kind: .task, id: task.id, name: task.title)
     }
 
     /// The message's Nth attachment (from 1), a photo: `@Photo N`, as the
     /// agent is told it, album member N.
     public static func photo(_ number: Int) -> Mention {
-        Mention(kind: .photo, id: String(number), name: photoName(number: UInt32(number)), detail: "Attached")
+        Mention(kind: .photo, id: String(number), name: photoName(number: UInt32(number)))
     }
 
     /// The photos a message about to go names, for the server's references
@@ -68,13 +64,7 @@ public struct Mention: Equatable, Sendable, Identifiable {
 
     /// A person of a shared chat, named by their display name.
     public static func person(_ person: WireNotePerson) -> Mention {
-        Mention(kind: .person, id: person.name, name: person.display_name, detail: "Sees this chat")
-    }
-
-    /// What @ lists: the chat's people first, then `others`, the agents and
-    /// tasks in the order given, each matching the word typed, at most `limit` in all.
-    public static func listed(people: [WireNotePerson], others: [Mention], term: String, limit: Int = 30) -> [Mention] {
-        Array((people.map(person) + others.filter { $0.kind != .person }).lazy.filter { $0.matches(term) }.prefix(limit))
+        Mention(kind: .person, id: person.name, name: person.display_name)
     }
 
     /// What the composer says while a message names a person: it is a note.
@@ -89,14 +79,17 @@ public struct Mention: Equatable, Sendable, Identifiable {
         }
     }
 
-    public func matches(_ term: String) -> Bool {
-        mentionMatches(fields: [name, detail], term: term)
+    /// What is being typed after the last @ of the text, spaces and all: nil
+    /// without one, and once it is one of the names already `finished`.
+    public static func typing(in text: String, finished: [String] = []) -> String? {
+        text.contains("@") ? mentionTyping(text: text, finished: finished) : nil
     }
 
-    /// The @ word being typed at the end of the text: after a space or at the
-    /// start, up to the end, with no space in it yet.
-    public static func typing(in text: String) -> String? {
-        mentionTyping(text: text)
+    /// `text` where the words of `term` stand in it.
+    public static func marks(in text: String, term: String) -> [NSRange] {
+        guard !term.isEmpty, !text.isEmpty else { return [] }
+        let ends = mentionMarks(text: text, term: term).map(Int.init)
+        return stride(from: 0, to: ends.count - 1, by: 2).map { NSRange(location: ends[$0], length: ends[$0 + 1] - ends[$0]) }
     }
 
     /// Replaces the @ word being typed with this mention.

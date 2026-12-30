@@ -1555,18 +1555,17 @@ fn sandboxes(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Va
         let Ok(theirs) = serde_json::from_value::<wire::SandboxList>(result) else {
             continue;
         };
+        let worker = wire::SandboxWorker { id, name };
         listing.sandboxes.extend(
             theirs
                 .sandboxes
                 .into_iter()
                 .map(|sandbox| wire::SandboxEntry {
-                    worker: Some(wire::SandboxWorker {
-                        id: id.clone(),
-                        name: name.clone(),
-                    }),
+                    worker: Some(worker.clone()),
                     ..sandbox
                 }),
         );
+        listing.answered.push(worker);
     }
     Ok(serde_json::to_value(listing)?)
 }

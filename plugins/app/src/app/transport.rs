@@ -881,11 +881,13 @@ impl Transport for App {
                 .last_mut()
                 .and_then(|part| part.payload.get_mut(pages));
             if let Some(pages) = pages.and_then(Value::as_array_mut) {
+                let state = self.hub.lock();
                 pages.retain(|page| {
                     let page = page.as_str().unwrap_or_default();
                     let file = Path::new(page).is_absolute();
                     let name = page.rsplit('/').next().unwrap_or_default();
-                    home.shows(name.strip_suffix(".html").filter(|_| file).unwrap_or(page))
+                    let name = name.strip_suffix(".html").filter(|_| file).unwrap_or(page);
+                    state.home_shows(home, name) == Some(true)
                 });
             }
         }

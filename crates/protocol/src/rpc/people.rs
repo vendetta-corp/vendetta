@@ -882,6 +882,9 @@ request!(ListSandboxes = "list_sandboxes" => SandboxList);
 pub struct SandboxList {
     /// This worker's, then each other linked worker's.
     pub sandboxes: Vec<SandboxEntry>,
+    /// The other workers that answered, with sandboxes or none: one missing
+    /// here may have some.
+    pub answered: Vec<SandboxWorker>,
     /// This worker itself, the place `host`.
     pub host: HostPlace,
 }
@@ -1189,6 +1192,12 @@ pub struct PageFile {
     /// What was kept here earlier: its sandbox could not be asked.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub copy: bool,
+    /// The person who shared the page's sandbox; none for the worker's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// The project sandbox that has the page; none for the worker's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

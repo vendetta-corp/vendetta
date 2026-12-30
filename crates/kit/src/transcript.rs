@@ -84,10 +84,10 @@ pub fn label(calls: u32, seconds: Option<u32>, working: bool) -> String {
 
 /// What a tool call counts as on a run's line.
 fn work_kind(line: &str) -> WorkKind {
-    let Some((name, _)) = tool_call(line) else {
+    let Some(call) = tool_call(line) else {
         return WorkKind::Other;
     };
-    match tool_kind(&name) {
+    match tool_kind(&call.name) {
         ToolKind::Read | ToolKind::Search => WorkKind::Read,
         ToolKind::Edit => WorkKind::Edit,
         ToolKind::Terminal => WorkKind::Run,

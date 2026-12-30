@@ -197,9 +197,11 @@ export function ToolIcon({ name, className, size = 14 }: { name: string; classNa
   return <Icon className={cx("kind", className)} size={size} aria-hidden data-kind={kindOf(name)} />;
 }
 
-export function ToolLine({ name, detail, done, title, className }: { name: string; detail?: string; done?: boolean; title?: string; className?: string }) {
+/** `described`: `detail` is the call's own description, drawn as words rather than code. */
+export function ToolLine({ name, detail, described, done, title, className }: { name: string; detail?: string; described?: boolean; done?: boolean; title?: string; className?: string }) {
+  const whole = detail && (described ? `${name}: ${detail}` : `${name}(${detail})`);
   return (
-    <span className={cx("tool-line", done && "is-done", className)} title={title ?? (detail ? `${name}(${detail})` : name)}>
+    <span className={cx("tool-line", done && "is-done", className)} title={title ?? (whole || name)}>
       <ToolIcon name={name} className="tool-line__icon" />
       <span className="tool-line__name">
         {name}
@@ -208,7 +210,7 @@ export function ToolLine({ name, detail, done, title, className }: { name: strin
       </span>
       {/* A call with no summary shows its name alone, not empty brackets. */}
       {!!detail && (
-        <span className="tool-line__detail mono">
+        <span className={cx("tool-line__detail", described ? "is-words" : "mono")}>
           {detail}
           {done && <span className="visually-hidden">, done</span>}
         </span>
@@ -244,8 +246,8 @@ function drawBlocks(blocks: readonly MarkdownBlock[], dimQuotes?: boolean, onLin
 }
 
 /** A tool call, unless this device hides them and shows only what the agent says. */
-function ToolCall({ name, detail }: { name: string; detail?: string }) {
-  return useApp((s) => s.toolCallsShown) ? <ToolLine name={name} detail={detail} /> : null;
+function ToolCall({ name, detail, described }: { name: string; detail?: string; described?: boolean }) {
+  return useApp((s) => s.toolCallsShown) ? <ToolLine name={name} detail={detail} described={described} /> : null;
 }
 
 /** `unfinished`: it is still being written, so its links and Copy wait for the rest of it. */
@@ -312,7 +314,7 @@ function drawBlock(block: MarkdownBlock, key: number, dimQuotes?: boolean, onLin
     case "rule":
       return <hr key={key} />;
     case "tool":
-      return <ToolCall key={key} name={block.name} detail={block.detail} />;
+      return <ToolCall key={key} name={block.name} detail={block.detail} described={block.described} />;
   }
 }
 

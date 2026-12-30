@@ -1085,7 +1085,7 @@ vendetta_harness::both_ways! {
         .unwrap();
         assert_eq!(
             omp.text,
-            "\n\nChecking\n\n⏺ Bash(cargo test)\n\n⏺ Read(Reading the router)"
+            "\n\nChecking\n\n⏺ Bash(cargo test)\n\n⏺ Read “Reading the router”"
         );
         let hidden = read_progress(
             "omp",

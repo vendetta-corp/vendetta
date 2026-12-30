@@ -46,10 +46,13 @@ pub(super) fn read_page(control: &mut Control, name: &str, arguments: Value) -> 
     }
     let args: wire::ReadPage = serde_json::from_value(arguments)?;
     let data = vendetta_people::people::sandboxes::inside::page(&args.page)?;
+    let (person, sandbox) = vendetta_people::people::page_names::whose(&args.page);
     Ok(serde_json::to_value(wire::PageFile {
         page: args.page,
         data,
         copy: false,
+        person,
+        sandbox,
     })?)
 }
 

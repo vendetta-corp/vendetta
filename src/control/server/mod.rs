@@ -322,6 +322,10 @@ impl Server {
         // The worker's own service calls announce themselves here.
         vendetta_plugins::services::install(server.publisher());
         crate::worker::fleet::install_shared_services();
+        vendetta_people::people::page_names::install_workers(|| {
+            let workers = crate::worker::fleet::enrolled().into_iter();
+            workers.map(|(_, name)| name).collect()
+        });
         vendetta_people::secrets::worker().install(server.publisher(), stopping);
         vendetta_agents::agents::harness_plugins::install(&server.path, server.publisher());
         vendetta_projects::projects::registry::install(server.publisher());

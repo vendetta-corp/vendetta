@@ -21066,6 +21066,576 @@ public func FfiConverterTypeLogLine_lower(_ value: LogLine) -> RustBuffer {
 
 
 /**
+ * A chat @ can name.
+ */
+public struct MentionChat {
+    public var topic: String
+    public var title: String
+    /**
+     * Its project's group; none for a chat in no project.
+     */
+    public var project: String?
+    public var projectTitle: String
+    /**
+     * Where it runs (`place::full`), empty when unnamed.
+     */
+    public var computer: String
+    /**
+     * Its manager's name, empty without one.
+     */
+    public var manager: String
+    /**
+     * Its harness as it is called.
+     */
+    public var harness: String
+    /**
+     * The state's wire name.
+     */
+    public var state: String
+    /**
+     * When it was last active.
+     */
+    public var activeMs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(topic: String, title: String, 
+        /**
+         * Its project's group; none for a chat in no project.
+         */project: String?, projectTitle: String, 
+        /**
+         * Where it runs (`place::full`), empty when unnamed.
+         */computer: String, 
+        /**
+         * Its manager's name, empty without one.
+         */manager: String, 
+        /**
+         * Its harness as it is called.
+         */harness: String, 
+        /**
+         * The state's wire name.
+         */state: String, 
+        /**
+         * When it was last active.
+         */activeMs: Int64) {
+        self.topic = topic
+        self.title = title
+        self.project = project
+        self.projectTitle = projectTitle
+        self.computer = computer
+        self.manager = manager
+        self.harness = harness
+        self.state = state
+        self.activeMs = activeMs
+    }
+}
+
+#if compiler(>=6)
+extension MentionChat: Sendable {}
+#endif
+
+
+extension MentionChat: Equatable, Hashable {
+    public static func ==(lhs: MentionChat, rhs: MentionChat) -> Bool {
+        if lhs.topic != rhs.topic {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.project != rhs.project {
+            return false
+        }
+        if lhs.projectTitle != rhs.projectTitle {
+            return false
+        }
+        if lhs.computer != rhs.computer {
+            return false
+        }
+        if lhs.manager != rhs.manager {
+            return false
+        }
+        if lhs.harness != rhs.harness {
+            return false
+        }
+        if lhs.state != rhs.state {
+            return false
+        }
+        if lhs.activeMs != rhs.activeMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(topic)
+        hasher.combine(title)
+        hasher.combine(project)
+        hasher.combine(projectTitle)
+        hasher.combine(computer)
+        hasher.combine(manager)
+        hasher.combine(harness)
+        hasher.combine(state)
+        hasher.combine(activeMs)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMentionChat: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MentionChat {
+        return
+            try MentionChat(
+                topic: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                project: FfiConverterOptionString.read(from: &buf), 
+                projectTitle: FfiConverterString.read(from: &buf), 
+                computer: FfiConverterString.read(from: &buf), 
+                manager: FfiConverterString.read(from: &buf), 
+                harness: FfiConverterString.read(from: &buf), 
+                state: FfiConverterString.read(from: &buf), 
+                activeMs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MentionChat, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.topic, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.project, into: &buf)
+        FfiConverterString.write(value.projectTitle, into: &buf)
+        FfiConverterString.write(value.computer, into: &buf)
+        FfiConverterString.write(value.manager, into: &buf)
+        FfiConverterString.write(value.harness, into: &buf)
+        FfiConverterString.write(value.state, into: &buf)
+        FfiConverterInt64.write(value.activeMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionChat_lift(_ buf: RustBuffer) throws -> MentionChat {
+    return try FfiConverterTypeMentionChat.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionChat_lower(_ value: MentionChat) -> RustBuffer {
+    return FfiConverterTypeMentionChat.lower(value)
+}
+
+
+public struct MentionMenu {
+    /**
+     * The bar: All, the open chat's project, then the rest in the list's order.
+     */
+    public var projects: [MentionProject]
+    public var chosen: String
+    public var rows: [MentionRow]
+    /**
+     * The @ is followed by a sentence that names nothing: no menu shows.
+     */
+    public var over: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The bar: All, the open chat's project, then the rest in the list's order.
+         */projects: [MentionProject], chosen: String, rows: [MentionRow], 
+        /**
+         * The @ is followed by a sentence that names nothing: no menu shows.
+         */over: Bool) {
+        self.projects = projects
+        self.chosen = chosen
+        self.rows = rows
+        self.over = over
+    }
+}
+
+#if compiler(>=6)
+extension MentionMenu: Sendable {}
+#endif
+
+
+extension MentionMenu: Equatable, Hashable {
+    public static func ==(lhs: MentionMenu, rhs: MentionMenu) -> Bool {
+        if lhs.projects != rhs.projects {
+            return false
+        }
+        if lhs.chosen != rhs.chosen {
+            return false
+        }
+        if lhs.rows != rhs.rows {
+            return false
+        }
+        if lhs.over != rhs.over {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(projects)
+        hasher.combine(chosen)
+        hasher.combine(rows)
+        hasher.combine(over)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMentionMenu: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MentionMenu {
+        return
+            try MentionMenu(
+                projects: FfiConverterSequenceTypeMentionProject.read(from: &buf), 
+                chosen: FfiConverterString.read(from: &buf), 
+                rows: FfiConverterSequenceTypeMentionRow.read(from: &buf), 
+                over: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MentionMenu, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeMentionProject.write(value.projects, into: &buf)
+        FfiConverterString.write(value.chosen, into: &buf)
+        FfiConverterSequenceTypeMentionRow.write(value.rows, into: &buf)
+        FfiConverterBool.write(value.over, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionMenu_lift(_ buf: RustBuffer) throws -> MentionMenu {
+    return try FfiConverterTypeMentionMenu.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionMenu_lower(_ value: MentionMenu) -> RustBuffer {
+    return FfiConverterTypeMentionMenu.lower(value)
+}
+
+
+/**
+ * What the menu is made from.
+ */
+public struct MentionMenuInput {
+    /**
+     * The chat list's section IDs: the bar's order after the open chat's project.
+     */
+    public var sections: [String]
+    public var chats: [MentionChat]
+    public var tasks: [MentionTask]
+    /**
+     * What stands first whatever is chosen, by name: a shared chat's people,
+     * then the message's photos.
+     */
+    public var first: [String]
+    /**
+     * The chat written in, which is not listed.
+     */
+    public var `open`: String?
+    /**
+     * The chip the owner chose; none is where the menu starts.
+     */
+    public var chosen: String?
+    public var term: String
+    /**
+     * The older and ended chats are shown.
+     */
+    public var older: Bool
+    public var nowMs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The chat list's section IDs: the bar's order after the open chat's project.
+         */sections: [String], chats: [MentionChat], tasks: [MentionTask], 
+        /**
+         * What stands first whatever is chosen, by name: a shared chat's people,
+         * then the message's photos.
+         */first: [String], 
+        /**
+         * The chat written in, which is not listed.
+         */`open`: String?, 
+        /**
+         * The chip the owner chose; none is where the menu starts.
+         */chosen: String?, term: String, 
+        /**
+         * The older and ended chats are shown.
+         */older: Bool, nowMs: Int64) {
+        self.sections = sections
+        self.chats = chats
+        self.tasks = tasks
+        self.first = first
+        self.`open` = `open`
+        self.chosen = chosen
+        self.term = term
+        self.older = older
+        self.nowMs = nowMs
+    }
+}
+
+#if compiler(>=6)
+extension MentionMenuInput: Sendable {}
+#endif
+
+
+extension MentionMenuInput: Equatable, Hashable {
+    public static func ==(lhs: MentionMenuInput, rhs: MentionMenuInput) -> Bool {
+        if lhs.sections != rhs.sections {
+            return false
+        }
+        if lhs.chats != rhs.chats {
+            return false
+        }
+        if lhs.tasks != rhs.tasks {
+            return false
+        }
+        if lhs.first != rhs.first {
+            return false
+        }
+        if lhs.`open` != rhs.`open` {
+            return false
+        }
+        if lhs.chosen != rhs.chosen {
+            return false
+        }
+        if lhs.term != rhs.term {
+            return false
+        }
+        if lhs.older != rhs.older {
+            return false
+        }
+        if lhs.nowMs != rhs.nowMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sections)
+        hasher.combine(chats)
+        hasher.combine(tasks)
+        hasher.combine(first)
+        hasher.combine(`open`)
+        hasher.combine(chosen)
+        hasher.combine(term)
+        hasher.combine(older)
+        hasher.combine(nowMs)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMentionMenuInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MentionMenuInput {
+        return
+            try MentionMenuInput(
+                sections: FfiConverterSequenceString.read(from: &buf), 
+                chats: FfiConverterSequenceTypeMentionChat.read(from: &buf), 
+                tasks: FfiConverterSequenceTypeMentionTask.read(from: &buf), 
+                first: FfiConverterSequenceString.read(from: &buf), 
+                open: FfiConverterOptionString.read(from: &buf), 
+                chosen: FfiConverterOptionString.read(from: &buf), 
+                term: FfiConverterString.read(from: &buf), 
+                older: FfiConverterBool.read(from: &buf), 
+                nowMs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MentionMenuInput, into buf: inout [UInt8]) {
+        FfiConverterSequenceString.write(value.sections, into: &buf)
+        FfiConverterSequenceTypeMentionChat.write(value.chats, into: &buf)
+        FfiConverterSequenceTypeMentionTask.write(value.tasks, into: &buf)
+        FfiConverterSequenceString.write(value.first, into: &buf)
+        FfiConverterOptionString.write(value.`open`, into: &buf)
+        FfiConverterOptionString.write(value.chosen, into: &buf)
+        FfiConverterString.write(value.term, into: &buf)
+        FfiConverterBool.write(value.older, into: &buf)
+        FfiConverterInt64.write(value.nowMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionMenuInput_lift(_ buf: RustBuffer) throws -> MentionMenuInput {
+    return try FfiConverterTypeMentionMenuInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionMenuInput_lower(_ value: MentionMenuInput) -> RustBuffer {
+    return FfiConverterTypeMentionMenuInput.lower(value)
+}
+
+
+/**
+ * A chip of the bar.
+ */
+public struct MentionProject {
+    public var id: String
+    public var title: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
+}
+
+#if compiler(>=6)
+extension MentionProject: Sendable {}
+#endif
+
+
+extension MentionProject: Equatable, Hashable {
+    public static func ==(lhs: MentionProject, rhs: MentionProject) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(title)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMentionProject: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MentionProject {
+        return
+            try MentionProject(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MentionProject, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionProject_lift(_ buf: RustBuffer) throws -> MentionProject {
+    return try FfiConverterTypeMentionProject.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionProject_lower(_ value: MentionProject) -> RustBuffer {
+    return FfiConverterTypeMentionProject.lower(value)
+}
+
+
+/**
+ * An open task @ can name.
+ */
+public struct MentionTask {
+    public var title: String
+    public var project: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, project: String) {
+        self.title = title
+        self.project = project
+    }
+}
+
+#if compiler(>=6)
+extension MentionTask: Sendable {}
+#endif
+
+
+extension MentionTask: Equatable, Hashable {
+    public static func ==(lhs: MentionTask, rhs: MentionTask) -> Bool {
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.project != rhs.project {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(project)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMentionTask: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MentionTask {
+        return
+            try MentionTask(
+                title: FfiConverterString.read(from: &buf), 
+                project: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MentionTask, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.project, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionTask_lift(_ buf: RustBuffer) throws -> MentionTask {
+    return try FfiConverterTypeMentionTask.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionTask_lower(_ value: MentionTask) -> RustBuffer {
+    return FfiConverterTypeMentionTask.lower(value)
+}
+
+
+/**
  * One shown message's row.
  */
 public struct MessageLook {
@@ -23958,17 +24528,25 @@ public func FfiConverterTypeToastSubject_lower(_ value: ToastSubject) -> RustBuf
 
 
 /**
- * One tool-call line's tool and what it was given.
+ * One tool call's line as its tool's name and what it says of the call.
  */
 public struct ToolCallParts {
     public var name: String
     public var detail: String?
+    /**
+     * `detail` is the call's own description, in words, not what it was given.
+     */
+    public var described: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(name: String, detail: String?) {
+    public init(name: String, detail: String?, 
+        /**
+         * `detail` is the call's own description, in words, not what it was given.
+         */described: Bool) {
         self.name = name
         self.detail = detail
+        self.described = described
     }
 }
 
@@ -23985,12 +24563,16 @@ extension ToolCallParts: Equatable, Hashable {
         if lhs.detail != rhs.detail {
             return false
         }
+        if lhs.described != rhs.described {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(name)
         hasher.combine(detail)
+        hasher.combine(described)
     }
 }
 
@@ -24004,13 +24586,15 @@ public struct FfiConverterTypeToolCallParts: FfiConverterRustBuffer {
         return
             try ToolCallParts(
                 name: FfiConverterString.read(from: &buf), 
-                detail: FfiConverterOptionString.read(from: &buf)
+                detail: FfiConverterOptionString.read(from: &buf), 
+                described: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: ToolCallParts, into buf: inout [UInt8]) {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterOptionString.write(value.detail, into: &buf)
+        FfiConverterBool.write(value.described, into: &buf)
     }
 }
 
@@ -24792,9 +25376,12 @@ public enum Block {
     )
     case rule
     /**
-     * A tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`.
+     * A tool call, as a terminal agent shows it.
      */
-    case tool(name: String, detail: String?
+    case tool(name: String, detail: String?, 
+        /**
+         * `detail` is the call's own description, in words, not what it was given.
+         */described: Bool
     )
 }
 
@@ -24833,7 +25420,7 @@ public struct FfiConverterTypeBlock: FfiConverterRustBuffer {
         
         case 7: return .rule
         
-        case 8: return .tool(name: try FfiConverterString.read(from: &buf), detail: try FfiConverterOptionString.read(from: &buf)
+        case 8: return .tool(name: try FfiConverterString.read(from: &buf), detail: try FfiConverterOptionString.read(from: &buf), described: try FfiConverterBool.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -24883,10 +25470,11 @@ public struct FfiConverterTypeBlock: FfiConverterRustBuffer {
             writeInt(&buf, Int32(7))
         
         
-        case let .tool(name,detail):
+        case let .tool(name,detail,described):
             writeInt(&buf, Int32(8))
             FfiConverterString.write(name, into: &buf)
             FfiConverterOptionString.write(detail, into: &buf)
+            FfiConverterBool.write(described, into: &buf)
             
         }
     }
@@ -26039,6 +26627,121 @@ public func FfiConverterTypeLogLineKind_lower(_ value: LogLineKind) -> RustBuffe
 
 
 extension LogLineKind: Equatable, Hashable {}
+
+
+
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * A row of the menu, by its place in what the menu was made from.
+ */
+
+public enum MentionRow {
+    
+    case first(index: UInt32
+    )
+    case chat(index: UInt32
+    )
+    case task(index: UInt32
+    )
+    /**
+     * So many older and ended chats: opens them in place.
+     */
+    case older(count: UInt32
+    )
+    /**
+     * So many matches outside the chosen project: chooses All.
+     */
+    case elsewhere(count: UInt32
+    )
+}
+
+
+#if compiler(>=6)
+extension MentionRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMentionRow: FfiConverterRustBuffer {
+    typealias SwiftType = MentionRow
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MentionRow {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .first(index: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 2: return .chat(index: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 3: return .task(index: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 4: return .older(count: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 5: return .elsewhere(count: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MentionRow, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .first(index):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt32.write(index, into: &buf)
+            
+        
+        case let .chat(index):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(index, into: &buf)
+            
+        
+        case let .task(index):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt32.write(index, into: &buf)
+            
+        
+        case let .older(count):
+            writeInt(&buf, Int32(4))
+            FfiConverterUInt32.write(count, into: &buf)
+            
+        
+        case let .elsewhere(count):
+            writeInt(&buf, Int32(5))
+            FfiConverterUInt32.write(count, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionRow_lift(_ buf: RustBuffer) throws -> MentionRow {
+    return try FfiConverterTypeMentionRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMentionRow_lower(_ value: MentionRow) -> RustBuffer {
+    return FfiConverterTypeMentionRow.lower(value)
+}
+
+
+extension MentionRow: Equatable, Hashable {}
 
 
 
@@ -31445,6 +32148,81 @@ fileprivate struct FfiConverterSequenceTypeLogLine: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMentionChat: FfiConverterRustBuffer {
+    typealias SwiftType = [MentionChat]
+
+    public static func write(_ value: [MentionChat], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMentionChat.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MentionChat] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MentionChat]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMentionChat.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMentionProject: FfiConverterRustBuffer {
+    typealias SwiftType = [MentionProject]
+
+    public static func write(_ value: [MentionProject], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMentionProject.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MentionProject] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MentionProject]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMentionProject.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMentionTask: FfiConverterRustBuffer {
+    typealias SwiftType = [MentionTask]
+
+    public static func write(_ value: [MentionTask], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMentionTask.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MentionTask] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MentionTask]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMentionTask.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMessageLook: FfiConverterRustBuffer {
     typealias SwiftType = [MessageLook]
 
@@ -31812,6 +32590,31 @@ fileprivate struct FfiConverterSequenceTypeCommandAction: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeCommandAction.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMentionRow: FfiConverterRustBuffer {
+    typealias SwiftType = [MentionRow]
+
+    public static func write(_ value: [MentionRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMentionRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MentionRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MentionRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMentionRow.read(from: &buf))
         }
         return seq
     }
@@ -33196,19 +33999,6 @@ public func mediaWhole(bytes: Int64, size: Int64) -> Bool  {
 })
 }
 /**
- * The agents @ lists in a chat, by topic (`mentions::agents`): the rows of
- * the chat's project, `group`, first.
- */
-public func mentionAgents(list: KitChatList, topic: String?, group: String?) -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_mention_agents(
-        FfiConverterTypeKitChatList_lower(list),
-        FfiConverterOptionString.lower(topic),
-        FfiConverterOptionString.lower(group),$0
-    )
-})
-}
-/**
  * What the composer says while a message in a shared chat names a person.
  * A queued owner message with its shown text edited: the edit with the
  * references block's lines for the names it still has.
@@ -33222,7 +34012,7 @@ public func mentionEdited(queued: String, edited: String) -> String  {
 })
 }
 /**
- * The text with the @ word being typed replaced by this name.
+ * The text with what is typed after the @ replaced by this name.
  */
 public func mentionInserted(name: String, text: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -33232,11 +34022,25 @@ public func mentionInserted(name: String, text: String) -> String  {
     )
 })
 }
-public func mentionMatches(fields: [String], term: String) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_mention_matches(
-        FfiConverterSequenceString.lower(fields),
+/**
+ * Where a row's text has the typed words, as UTF-16 starts and ends in turn.
+ */
+public func mentionMarks(text: String, term: String) -> [UInt32]  {
+    return try!  FfiConverterSequenceUInt32.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_mention_marks(
+        FfiConverterString.lower(text),
         FfiConverterString.lower(term),$0
+    )
+})
+}
+/**
+ * The menu as it shows now. No row is ever left out unsaid: what does not
+ * show is counted by a row that opens it.
+ */
+public func mentionMenu(input: MentionMenuInput) -> MentionMenu  {
+    return try!  FfiConverterTypeMentionMenu_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_mention_menu(
+        FfiConverterTypeMentionMenuInput_lower(input),$0
     )
 })
 }
@@ -33262,10 +34066,11 @@ public func mentionShown(text: String) -> String?  {
     )
 })
 }
-public func mentionTyping(text: String) -> String?  {
+public func mentionTyping(text: String, finished: [String]) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mention_typing(
-        FfiConverterString.lower(text),$0
+        FfiConverterString.lower(text),
+        FfiConverterSequenceString.lower(finished),$0
     )
 })
 }
@@ -35552,16 +36357,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_media_whole() != 16278) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mention_agents() != 63801) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_vendetta_kit_checksum_func_mention_edited() != 61362) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mention_inserted() != 58949) {
+    if (uniffi_vendetta_kit_checksum_func_mention_inserted() != 28874) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mention_matches() != 11142) {
+    if (uniffi_vendetta_kit_checksum_func_mention_marks() != 17548) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_mention_menu() != 39271) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_mention_references() != 63162) {
@@ -35570,7 +36375,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_mention_shown() != 18628) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mention_typing() != 5140) {
+    if (uniffi_vendetta_kit_checksum_func_mention_typing() != 49989) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_message_link_opens() != 20317) {

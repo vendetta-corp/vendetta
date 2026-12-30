@@ -23,10 +23,10 @@ test("a shared chat's @ lists its people first; naming one sends a note, which s
   await user.keyboard("@");
   // The chat's people come first, read as people, then what @ lists elsewhere.
   // Until the people are read, an agent of Ana's is first.
-  await waitFor(() => expect(options()[0].querySelector(".mention__detail")).toHaveTextContent(/^Person$/));
+  await waitFor(() => expect(options()[0].querySelector(".mention__place")).toHaveTextContent(/^Person$/));
   expect(options()[0]).toHaveTextContent("Ana");
   expect(options()[1]).toHaveTextContent("Cara");
-  expect(options()[2].querySelector(".mention__detail")?.textContent).not.toBe("Person");
+  expect(options()[2].querySelector(".mention__place")?.textContent).not.toBe("Person");
   await user.keyboard("ca");
   await waitFor(() => expect(options()[0]).toHaveTextContent("Cara"));
   await user.keyboard("{Enter}");
@@ -69,7 +69,7 @@ test("a chat no one else sees lists no people and shows no warning", async () =>
   await user.click(field());
   await user.keyboard("@");
   await waitFor(() => expect(options().length).toBeGreaterThan(0));
-  expect(all(".mention__detail").filter((el) => el.textContent === "Person")).toHaveLength(0);
+  expect(all(".mention__place").filter((el) => el.textContent === "Person")).toHaveLength(0);
   await user.keyboard("{Escape}");
   await user.keyboard("Ana hi");
   await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());

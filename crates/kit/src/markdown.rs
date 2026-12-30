@@ -52,12 +52,27 @@ pub enum Block {
         rows: Vec<Vec<Vec<TextRun>>>,
     },
     Rule,
-    /// A tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`.
+    /// A tool call, as a terminal agent shows it.
     Tool {
         name: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
+        /// `detail` is the call's own description, in words, not what it was given.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        described: bool,
     },
+}
+
+/// One tool call's line as its tool's name and what it says of the call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ToolCallParts {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// `detail` is the call's own description, in words, not what it was given.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub described: bool,
 }
 
 /// What a quote that starts with `[!NOTE]` and the like is.
@@ -142,22 +157,31 @@ pub fn tool_kind(name: &str) -> ToolKind {
     }
 }
 
-/// One tool-call line, `⏺ Bash(cargo test)`, as its tool's name and what it was given.
-pub fn tool_call(line: &str) -> Option<(String, Option<String>)> {
+/// One tool-call line, `⏺ Bash(cargo test)` or `⏺ Bash “Run the tests”`, as its parts.
+pub fn tool_call(line: &str) -> Option<ToolCallParts> {
     match tool(trim_spaces(line))? {
-        Block::Tool { name, detail } => Some((name, detail)),
+        Block::Tool {
+            name,
+            detail,
+            described,
+        } => Some(ToolCallParts {
+            name,
+            detail,
+            described,
+        }),
         _ => None,
     }
 }
 
 /// The newest tool call in a text, for a line that has nothing else to say.
-pub fn last_tool_call(text: &str) -> Option<(String, Option<String>)> {
+pub fn last_tool_call(text: &str) -> Option<ToolCallParts> {
     text.lines().rev().find_map(tool_call)
 }
 
-/// A tool call as words, without the line's mark: `Bash(cargo test)`.
-pub fn tool_text(name: &str, detail: Option<&str>) -> String {
+/// A tool call as words, without the line's mark: `Bash(cargo test)` or `Bash “Run the tests”`.
+pub fn tool_text(name: &str, detail: Option<&str>, described: bool) -> String {
     match detail {
+        Some(detail) if described => format!("{name} “{detail}”"),
         Some(detail) => format!("{name}({detail})"),
         None => name.to_owned(),
     }
@@ -165,10 +189,21 @@ pub fn tool_text(name: &str, detail: Option<&str>) -> String {
 
 fn tool(line: &str) -> Option<Block> {
     let rest = line.strip_prefix("⏺ ")?;
+    if let Some((name, words)) = rest.split_once(" “")
+        && let Some(words) = words.strip_suffix('”')
+        && !(name.is_empty() || name.contains([' ', '(']))
+    {
+        return Some(Block::Tool {
+            name: name.to_owned(),
+            detail: Some(words.to_owned()),
+            described: true,
+        });
+    }
     let Some(open) = rest.find('(').filter(|_| rest.ends_with(')')) else {
         return (!rest.is_empty() && !rest.contains(' ')).then(|| Block::Tool {
             name: rest.to_owned(),
             detail: None,
+            described: false,
         });
     };
     let name = &rest[..open];
@@ -178,6 +213,7 @@ fn tool(line: &str) -> Option<Block> {
     Some(Block::Tool {
         name: name.to_owned(),
         detail: Some(rest[open + 1..rest.len() - 1].to_owned()),
+        described: false,
     })
 }
 

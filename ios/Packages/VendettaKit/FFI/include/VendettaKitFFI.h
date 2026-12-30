@@ -2181,11 +2181,6 @@ RustBuffer uniffi_vendetta_kit_fn_func_media_stream_failure(RustBuffer status, i
 int8_t uniffi_vendetta_kit_fn_func_media_whole(int64_t bytes, int64_t size, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_AGENTS
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_AGENTS
-RustBuffer uniffi_vendetta_kit_fn_func_mention_agents(RustBuffer list, RustBuffer topic, RustBuffer group, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_EDITED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_EDITED
 RustBuffer uniffi_vendetta_kit_fn_func_mention_edited(RustBuffer queued, RustBuffer edited, RustCallStatus *_Nonnull out_status
@@ -2196,9 +2191,14 @@ RustBuffer uniffi_vendetta_kit_fn_func_mention_edited(RustBuffer queued, RustBuf
 RustBuffer uniffi_vendetta_kit_fn_func_mention_inserted(RustBuffer name, RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_MATCHES
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_MATCHES
-int8_t uniffi_vendetta_kit_fn_func_mention_matches(RustBuffer fields, RustBuffer term, RustCallStatus *_Nonnull out_status
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_MARKS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_MARKS
+RustBuffer uniffi_vendetta_kit_fn_func_mention_marks(RustBuffer text, RustBuffer term, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_MENU
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_MENU
+RustBuffer uniffi_vendetta_kit_fn_func_mention_menu(RustBuffer input, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_REFERENCES
@@ -2213,7 +2213,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_mention_shown(RustBuffer text, RustCallSt
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_TYPING
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MENTION_TYPING
-RustBuffer uniffi_vendetta_kit_fn_func_mention_typing(RustBuffer text, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_mention_typing(RustBuffer text, RustBuffer finished, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MESSAGE_LINK_OPENS
@@ -4154,12 +4154,6 @@ uint16_t uniffi_vendetta_kit_checksum_func_media_whole(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MENTION_AGENTS
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MENTION_AGENTS
-uint16_t uniffi_vendetta_kit_checksum_func_mention_agents(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MENTION_EDITED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MENTION_EDITED
 uint16_t uniffi_vendetta_kit_checksum_func_mention_edited(void
@@ -4172,9 +4166,15 @@ uint16_t uniffi_vendetta_kit_checksum_func_mention_inserted(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MENTION_MATCHES
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MENTION_MATCHES
-uint16_t uniffi_vendetta_kit_checksum_func_mention_matches(void
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MENTION_MARKS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MENTION_MARKS
+uint16_t uniffi_vendetta_kit_checksum_func_mention_marks(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MENTION_MENU
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MENTION_MENU
+uint16_t uniffi_vendetta_kit_checksum_func_mention_menu(void
     
 );
 #endif

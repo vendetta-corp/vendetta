@@ -12,30 +12,8 @@ impl Composer {
         let plain = !event
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT);
-        let picks = self.shown_mentions.borrow().clone();
-        if self.mention_query().is_some() {
-            let count = picks.len();
-            match event.code {
-                KeyCode::Esc => {
-                    self.dismissed = Some(self.text.clone());
-                    return ComposerAction::None;
-                }
-                KeyCode::Up | KeyCode::Down if plain && count > 0 => {
-                    let down = event.code == KeyCode::Down;
-                    let step = if down { 1 } else { count - 1 };
-                    self.mention_active
-                        .set((self.mention_active.get() + step) % count);
-                    let word = self.mention_query().map(str::to_owned);
-                    self.mention_moved.replace(word);
-                    return ComposerAction::None;
-                }
-                // Tab or Enter names the highlighted one, as the apps' picker.
-                KeyCode::Tab | KeyCode::Enter if plain && count > 0 => {
-                    let at = self.mention_active.get().min(count - 1);
-                    return self.pick_mention(picks[at].clone());
-                }
-                _ => {}
-            }
+        if let Some(action) = self.mention_key(event) {
+            return action;
         }
         if let Some(action) = self.chip_key(event) {
             return action;
@@ -235,6 +213,7 @@ impl Composer {
         self.checkpoint(single.then_some(Grouping::Deleting));
         self.cursor = range.start;
         self.text.replace_range(range, "");
+        self.keep_dismissed();
         self.active = None;
     }
 

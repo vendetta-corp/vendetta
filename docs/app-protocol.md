@@ -513,9 +513,14 @@ Clients derive their views from the list, each keeping its order:
   folded teams open.
 - **A project's page**: its section's rows, its teams beneath their managers wherever they
   run.
-- **Mentions**: `@` in a chat lists the rows of that chat's project first, as its page has
-  them, then the Master, then the other sections' rows, each chat once. A chat in no project
-  and the Master's put none ahead: the Master, then the list. What is typed only filters.
+- **Mentions**: `@` in a chat offers a bar of projects over the chats of the one chosen: All,
+  that chat's project, where it starts, then the others in the list's order, and the open
+  tasks. A chat in no project starts on All. The chats that work or wait for the owner come
+  first, then the idle ones, each by last activity, without the chat itself; those idle for
+  three days and the ended ones stand behind one row that counts and opens them. What is typed
+  matches every word against title, project, computer, manager, and harness, in the chosen
+  project, older and ended ones included; one more row counts the matches elsewhere and
+  chooses All. No limit hides a chat.
 - **Resuming**: a chat this device resumes shows Starting in its row; the server's next
   `list` moves it once its agent runs.
 - **Mark as read** covers the list's nesting, over the whole list whatever a view hides: on
@@ -747,6 +752,9 @@ come in the order of their tool lines, the lines themselves removed.
 `fixtures/kit/live_edits.json` holds its cases.
 
 ## Tool details
+
+A tool line is `⏺ Name(input)`, the call's most telling input, or `⏺ Name “description”` for a call
+that describes itself, as Claude's `Bash` does; an app draws a description as words, not as code.
 
 Every tool line of a running turn (`⏺ Bash(cargo test)`) whose harness keys its calls
 ends with U+FDD1, a key, U+FDD1, as a [live edit](#live-edits)'s line does: the key
@@ -2279,7 +2287,8 @@ folder as `NAME--<page>.html`, `NAME` the sandbox's; a page it links that the
 sandbox cannot give shows as the link's text alone. A page of another worker's
 agent comes from that worker, and is kept as `WORKER~<page>.html`, `WORKER` its
 name (`WORKER~NAME--<page>.html` from a sandbox there). One not handed over in
-time stays a link, to the page's web link below. A page's
+time stays a link, to the page's web link below. A name that several sandboxes'
+or people's names begin is a page of the longest of them. A page's
 blob ID pins its file's content, so `fetch` still finds it after the server
 restarts or drops it from memory, until the file changes.
 
