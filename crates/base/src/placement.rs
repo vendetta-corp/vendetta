@@ -299,7 +299,7 @@ pub fn harness_refusal(harness: &str, place: &Place, why: &str) -> Refusal {
     Refusal::Harness(format!("{harness} may not run on {}: {why}", place.name))
 }
 
-/// `start`, its login named, checked: never swapped for another, a denied
+/// `start`, its login named with its source, checked: never swapped for another, a denied
 /// one is refused.
 pub fn check(
     rules: Rules<'_>,
@@ -347,6 +347,33 @@ pub fn default_start(
         return Err(harness_refusal(harness, place, why));
     }
     Ok(verdict.start.unwrap_or_else(|| choices.defaults.clone()))
+}
+
+/// The start a create naming only the login's `provider` takes there: that
+/// provider's configured source, or where rules deny it the first allowed one,
+/// never another provider's. Refused as the configured one is when none may run.
+pub fn provider_start(
+    rules: Rules<'_>,
+    place: &Place,
+    harness: &str,
+    choices: &Choices,
+    provider: LoginProvider,
+) -> Result<Start, Refusal> {
+    let configured = Start {
+        pick: Some(provider),
+        ..choices.defaults.clone()
+    };
+    let refused = match check(rules, place, harness, choices, &configured) {
+        Ok(()) => return Ok(configured),
+        Err(refused) => refused,
+    };
+    choices
+        .offered
+        .iter()
+        .filter(|(offered, _)| *offered == provider)
+        .map(|(_, source)| choices.start(provider, *source))
+        .find(|start| denying(rules, place, harness, start).is_none())
+        .ok_or(refused)
 }
 
 /// The rules this worker applies, and whose: a joined worker's come from
@@ -698,6 +725,30 @@ mod tests {
             offered: vec![(Codex, Login::Own)],
         };
         assert!(!verdict(own(&rules), &place, "codex", &codex).restricts());
+    }
+
+    /// #487: a pick naming no source moves to its provider's other one, only.
+    #[test]
+    fn a_denied_pick_naming_only_its_provider_takes_that_providers_other_source() {
+        use Login::{Coordinator, Own};
+        let deny = |logins: &[(LoginProvider, Login)]| Rule {
+            login: logins.iter().copied().collect(),
+            ..rule(true, &["*"], None)
+        };
+        let pick = |rules: &[Rule]| provider_start(own(rules), &mac(), "omp", &omp(), Codex);
+        let configured = pick(&[deny(&[(Codex, Coordinator)])]).unwrap();
+        assert_eq!(configured, omp().start(Codex, Own));
+        let moved = pick(&[deny(&[(Codex, Own)])]).unwrap();
+        assert_eq!(moved, omp().start(Codex, Coordinator));
+        // A start on Claude's is allowed, and not taken instead.
+        let rules = [
+            deny(&[(Codex, Coordinator)]),
+            deny(&[(Codex, Own), (Claude, Own)]),
+        ];
+        let unnamed = default_start(own(&rules), &mac(), "omp", &omp()).unwrap();
+        assert_eq!(unnamed.picked(), Some((Claude, Coordinator)));
+        let refused = pick(&rules).unwrap_err();
+        assert!(matches!(refused, Refusal::Login(_)), "{refused}");
     }
 
     #[test]
