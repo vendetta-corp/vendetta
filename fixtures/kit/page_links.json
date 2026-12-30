@@ -3,6 +3,7 @@
  {"read": "link", "why": "with no path too, and .html dropped (iOS)", "in": "https://arch.ts.net:8743?x=1&page=log.html", "out": "log"},
  {"read": "link", "why": "other paths are ordinary links (iOS)", "in": "https://example.com/docs?page=2", "out": null},
  {"read": "link", "why": "the web app at its own address, the server after the hash", "in": "https://web.ts.net/#/at/arch.ts.net:8743/view/mini~my%20plan", "out": "mini~my plan"},
+ {"read": "link", "why": "a server with no port, and another computer's page", "in": "https://web.ts.net/#/at/hub.ts.net/view/mac~2026-10-31-log", "out": "mac~2026-10-31-log"},
  {"read": "link", "why": "another screen there", "in": "https://web.ts.net/#/at/arch.ts.net:8743/topic/view", "out": null},
  {"read": "link", "why": "no server named", "in": "https://web.ts.net/#/at//view/plan", "out": null},
  {"read": "link", "why": "a page file", "in": "file:///home/me/.local/state/vendetta/pages/2026-10-31-log.html", "out": "2026-10-31-log"},

@@ -3017,6 +3017,9 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// the coordinator does not hear that worker. Absent on the coordinator's app and on a
 	/// worker with no coordinator.
 	public let self_worker: String?
+	/// This server's own address, `https://HOST/`, which its links name: a client
+	/// may reach it at another.
+	public let web_base: String?
 	/// The web app's address at that worker's coordinator, where the other
 	/// workers' chats are; absent where the coordinator names none.
 	public let coordinator_web: String?
@@ -3025,7 +3028,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// The owner's pins (`pinned` event).
 	public let pinned: WirePinned?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, lines: [WireChatLine]?, older: [String]?, waiting: [WireMessageReceipt]?, workers: [WireWorkerAddress]?, self_worker: String?, coordinator_web: String?, list: WireChatList?, pinned: WirePinned?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, lines: [WireChatLine]?, older: [String]?, waiting: [WireMessageReceipt]?, workers: [WireWorkerAddress]?, self_worker: String?, web_base: String?, coordinator_web: String?, list: WireChatList?, pinned: WirePinned?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -3042,6 +3045,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.waiting = waiting
 		self.workers = workers
 		self.self_worker = self_worker
+		self.web_base = web_base
 		self.coordinator_web = coordinator_web
 		self.list = list
 		self.pinned = pinned
@@ -3100,11 +3104,13 @@ public struct WireWelcome: Codable, Equatable, Sendable {
 	/// As the snapshot's.
 	public let self_worker: String?
 	/// As the snapshot's.
+	public let web_base: String?
+	/// As the snapshot's.
 	public let coordinator_web: String?
 	/// The chat list now, as the snapshot's; the missed events follow it.
 	public let list: WireChatList?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, workers: [WireWorkerAddress]?, self_worker: String?, coordinator_web: String?, list: WireChatList?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, workers: [WireWorkerAddress]?, self_worker: String?, web_base: String?, coordinator_web: String?, list: WireChatList?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -3112,6 +3118,7 @@ public struct WireWelcome: Codable, Equatable, Sendable {
 		self.harnesses = harnesses
 		self.workers = workers
 		self.self_worker = self_worker
+		self.web_base = web_base
 		self.coordinator_web = coordinator_web
 		self.list = list
 	}

@@ -302,7 +302,7 @@ pub(crate) struct State {
     progress: HashMap<String, wire::Progress>,
     /// Where agents write pages.
     pub pages: PathBuf,
-    /// Pinned pages as their files last read, by page name.
+    /// Pages as their files were last read, by name.
     page_cache: RefCell<HashMap<String, PageInfo>>,
     /// Connections that sent a still-running command again, by device and ID.
     command_waiters: HashMap<(String, String), Vec<u64>>,
@@ -484,6 +484,10 @@ pub(crate) struct State {
     elsewhere: HashSet<String>,
     /// The web app's address at the coordinator, as this worker last heard it.
     pub(crate) coordinator_web: Option<String>,
+    /// The coordinator's own app, `wss://…/v1`, as this worker last heard it.
+    pub(crate) coordinator_app: Option<String>,
+    /// Where this server's web links open.
+    pub(crate) web: Option<vendetta_protocol::WebClient>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -544,7 +548,7 @@ pub(crate) struct Placement {
     pub team_updates: Option<bool>,
 }
 
-/// A pinned page as its file was when last read.
+/// A page as its file was when last read.
 #[derive(Clone)]
 struct PageInfo {
     stamp: (u64, i64, i64, u64),
@@ -723,6 +727,8 @@ impl Hub {
                 own_alone: false,
                 elsewhere: HashSet::new(),
                 coordinator_web: None,
+                coordinator_app: None,
+                web: None,
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),

@@ -340,7 +340,10 @@ final class AppModel {
     /// the endpoints, the pairing or the coordinator's links change.
     @ObservationIgnored var reach: [String: Bool] = [:]
 
-    var server: URL?
+    var server: URL? { didSet { webBase = nil } }
+    /// `web_base`: the paired server's own address, which its links name; this device may
+    /// reach it at another.
+    @ObservationIgnored var webBase: URL?
     var hasCredentials = false
     /// The phone's navigation stack.
     var path: [Route] = []

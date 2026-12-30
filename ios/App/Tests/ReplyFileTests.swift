@@ -56,4 +56,26 @@ final class ReplyFileTests: XCTestCase {
         XCTAssertEqual(again, opened)
         XCTAssertEqual(server.asked(blob.id), 1)
     }
+
+    /// Paired at one address, a link at the one the server says is its own is its link too; a
+    /// stranger's never is, nor is either before the server has said so.
+    func testALinkAtTheServersOwnAddressIsItsOwn() async throws {
+        func url(_ text: String) throws -> URL { try XCTUnwrap(URL(string: text)) }
+        let said = [
+            try url("https://web.example/#/at/desk.tail1234.ts.net:8743/view/mac~plan"),
+            try url("https://desk.tail1234.ts.net:8743/?page=plan"),
+        ]
+        let strangers = [
+            try url("https://web.example/#/at/other.example/view/mac~plan"),
+            try url("https://desk.tail1234.ts.net:8743/#/at/other.example/view/plan"),
+            try url("https://desk.tail1234.ts.net/?page=plan"),
+        ]
+        let model = await online()
+        XCTAssertTrue(model.isOwn(try url("https://web.example/#/at/mock.invalid/view/plan")))
+        for link in said { XCTAssertTrue(model.isOwn(link), link.absoluteString) }
+        for link in strangers { XCTAssertFalse(model.isOwn(link), link.absoluteString) }
+        // Another pairing starts with nothing said.
+        model.server = try url("wss://second.example/v1")
+        for link in said + strangers { XCTAssertFalse(model.isOwn(link), link.absoluteString) }
+    }
 }

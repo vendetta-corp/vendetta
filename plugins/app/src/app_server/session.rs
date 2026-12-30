@@ -46,6 +46,7 @@ pub(super) fn session(
                     harnesses: state.harnesses.clone(),
                     workers: state.workers.clone(),
                     self_worker: state.worker_id.clone(),
+                    web_base: state.web_base().map(str::to_owned),
                     coordinator_web: state.coordinator_web.clone(),
                     list: state.chat_list().clone(),
                 };

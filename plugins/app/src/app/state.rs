@@ -397,10 +397,16 @@ impl State {
             waiting: self.snapshot_waiting(),
             workers: self.workers.clone(),
             self_worker: self.worker_id.clone(),
+            web_base: self.web_base().map(str::to_owned),
             coordinator_web: self.coordinator_web.clone(),
             list: self.list.clone(),
             pinned: self.topic_pins(),
         }
+    }
+
+    /// This server's own address, as its links name it.
+    pub(crate) fn web_base(&self) -> Option<&str> {
+        self.web.as_ref().map(vendetta_protocol::WebClient::own)
     }
 
     /// [`Self::snapshot`] as its frame's JSON text, written from the
@@ -433,6 +439,8 @@ impl State {
             #[serde(skip_serializing_if = "Option::is_none")]
             self_worker: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
+            web_base: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             coordinator_web: Option<&'a str>,
             #[serde(skip_serializing_if = "wire::ChatList::is_empty")]
             list: wire::ChatList,
@@ -463,6 +471,7 @@ impl State {
             waiting: self.snapshot_waiting(),
             workers: &self.workers,
             self_worker: self.worker_id.as_deref(),
+            web_base: self.web_base(),
             coordinator_web: self.coordinator_web.as_deref(),
             list: self.list.clone(),
             pinned: self.topic_pins(),

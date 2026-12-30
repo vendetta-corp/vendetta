@@ -1,6 +1,7 @@
 //! Pages: the links a reply carries, their files and titles,
 //! and the pages pinned to each chat.
 use super::*;
+use vendetta_chat_router::router::Home;
 pub(super) use vendetta_protocol_rt::page_state::{page_file, valid_page_name};
 
 /// Pages whose chat is remembered; the oldest go first.
@@ -106,18 +107,98 @@ impl State {
             blob: page_blob_id(&read),
             title: page_title(&read.bytes, page),
         };
-        // Only pinned pages stay cached, so the cache stays bounded.
-        if self
-            .persisted
-            .topics
-            .values()
-            .any(|topic| !topic.deleted && topic.pins.iter().any(|pinned| pinned == page))
-        {
-            self.page_cache
-                .borrow_mut()
-                .insert(page.to_owned(), info.clone());
+        let mut cache = self.page_cache.borrow_mut();
+        if cache.len() >= MAX_PAGE_CHATS {
+            cache.clear();
         }
+        cache.insert(page.to_owned(), info.clone());
         Some(info)
+    }
+
+    /// Whose pages the replies in a chat link, by its conversation's key: that
+    /// names its worker, person and sandbox once its agent is gone too. None
+    /// while the chat, or its worker's name, is not known.
+    fn pages_home(&self, topic: &str) -> Option<Home> {
+        let key = self.conversation_keys.get(topic)?;
+        let (id, inner) = match vendetta_protocol::worker_identity(key) {
+            Some((id, inner)) => (Some(id), inner),
+            None => (None, key.as_str()),
+        };
+        let own = self.own_worker.as_ref().or(self.self_worker.as_ref());
+        let other = id.filter(|id| {
+            self.own_id() != Some(*id) && own.is_none_or(|own| own.id.as_str() != *id)
+        });
+        let (person, inner) = match vendetta_protocol::peer_identity(inner) {
+            Some((person, inner)) => (Some(person.to_owned()), inner),
+            None => (None, inner),
+        };
+        // The coordinator's app runs away from every worker, the one it is relayed through too.
+        let relayed = self.own_worker.is_some();
+        let server = self.web.as_ref().map(|web| web.own().to_owned());
+        let at = other.or(own.map(|own| own.id.as_str()));
+        let address = || {
+            let worker = self.workers.iter().find(|worker| Some(&*worker.id) == at)?;
+            vendetta_protocol::web_base(worker.url.as_deref()?)
+        };
+        Some(Home {
+            away: other.is_some() || relayed,
+            worker: match other {
+                Some(id) => Some(self.worker_name(id)?.to_owned()),
+                None => own.map(|own| own.name.clone()),
+            },
+            client: match other.is_some() || relayed {
+                true => address(),
+                false => server.clone(),
+            },
+            fleet: match relayed {
+                true => server,
+                false => (self.coordinator_app.as_deref()).and_then(vendetta_protocol::web_base),
+            },
+            sandbox: vendetta_protocol::sandbox_identity(inner).map(|(name, _)| name.to_owned()),
+            person,
+            key: key.clone(),
+        })
+    }
+
+    /// A final reply as its agent wrote it, with its page links pointed at the
+    /// pages kept here, and those pages; none where it links none.
+    pub(super) fn linked_pages(
+        &self,
+        topic: Option<&str>,
+        text: &str,
+    ) -> Option<(String, Vec<wire::BlobRef>)> {
+        // Every row drawn comes here: most name no page.
+        let names = [".html", "?page=", "/view/"];
+        if !names.iter().any(|name| text.contains(name)) {
+            return None;
+        }
+        let home = self.pages_home(topic?)?;
+        let web = self.web.as_ref();
+        let ours = |server: &str| {
+            let known = [&home.client, &home.fleet];
+            known.iter().any(|known| known.as_deref() == Some(server))
+                || web.is_some_and(|web| web.own() == server)
+        };
+        let text = home.point_at_kept(text, &self.pages, ours, |page| Some(web?.page(page)));
+        let linked = page_links(&text, &self.pages, web, |page| self.page_elsewhere(page));
+        let pages = linked.files.iter().filter_map(|path| {
+            let name = Path::new(path).file_stem()?.to_str()?;
+            let info = self.page_info(name)?;
+            Some(wire::BlobRef {
+                id: info.blob,
+                mime: "text/html".into(),
+                size: u32::try_from(info.stamp.0).ok()?,
+                width: None,
+                height: None,
+                file_name: Some(name.to_owned()),
+                duration: None,
+                subtitles: Vec::new(),
+                duration_ms: None,
+                frame_rate: None,
+            })
+        });
+        let pages = pages.collect();
+        Some((text, pages))
     }
 
     /// Remembers the chat a page was delivered or pinned in, for `open`.
@@ -250,16 +331,6 @@ impl State {
             self.persisted.topics.get_mut(topic).expect("checked").pins = previous;
             return Err(error);
         }
-        let pinned: HashSet<&String> = self
-            .persisted
-            .topics
-            .values()
-            .filter(|topic| !topic.deleted)
-            .flat_map(|topic| &topic.pins)
-            .collect();
-        self.page_cache
-            .borrow_mut()
-            .retain(|page, _| pinned.contains(page));
         Ok(())
     }
 

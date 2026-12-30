@@ -20,7 +20,7 @@ import { mediaResult, resetMedia, serveMedia } from "./media";
 import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
 import { lostRequest, repeated, resetLedger, tellLost } from "./ledger";
 import { RUN, VM, WORKER, coordinatorDown, demoHosts, fleetFields, fleetRequest, handleWorkers, renumbered, resetFleet, runNamed, workerOf } from "./fleet";
-import { type J, newId, sockets } from "./base";
+import { type J, WEB_BASE, newId, sockets } from "./base";
 import { emit, epoch, followed, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
 import { autoPlaces, fleetChats, fleetWorkers, offerRuns, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
@@ -918,7 +918,7 @@ const served = Bun.serve<J>({
           ws.data.liveDiffs = frame.live_diffs !== false;
           const cursor = Number(frame.cursor ?? 0);
           if (frame.epoch === epoch && log.length && cursor >= log[0].seq - 1) {
-            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: custom.device ?? "mock-web", features, harnesses: HARNESSES, ...listField(), ...fleetFields(ws) }));
+            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: custom.device ?? "mock-web", features, harnesses: HARNESSES, web_base: WEB_BASE, ...listField(), ...fleetFields(ws) }));
             // Missed events come as one batch, like the server's.
             const missed = log.filter((entry) => entry.seq > cursor).map((entry) => entry.frame);
             if (missed.length === 1) out(ws, missed[0]);

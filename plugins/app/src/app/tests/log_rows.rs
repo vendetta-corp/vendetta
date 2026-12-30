@@ -267,3 +267,183 @@ fn spoken_notes_of_marks_have_their_recordings() {
     assert_eq!(spoken.transcript.as_deref(), Some("Shorter"));
     assert_eq!(spoken.blob.as_ref().map(|blob| &*blob.id), Some(&*id));
 }
+
+/// A server at `hub.example` that `desk` runs, with a chat of the conversation `key`, and what a
+/// final reply there draws: its text and its pages' names.
+struct Linking {
+    _directory: tempfile::TempDir,
+    hub: Arc<Hub>,
+    topic: Option<String>,
+    pages: PathBuf,
+}
+
+const LINKS_AT: &str = "https://web.example/#/at/hub.example/view/";
+
+impl Linking {
+    /// `relayed`: this is the coordinator's own app, else that of the worker `desk`.
+    fn new(key: &str, relayed: bool, pages: &[&str]) -> Self {
+        let (directory, hub, app) = hub();
+        let folder = directory.path().join("vendetta/pages");
+        fs::create_dir_all(&folder).unwrap();
+        for page in pages {
+            fs::write(folder.join(format!("{page}.html")), page).unwrap();
+        }
+        let address = match relayed {
+            true => "wss://hub.example/v1",
+            false => "wss://desk.example:8743/v1",
+        };
+        let mut app = app
+            .with_web(address, Some("https://web.example"))
+            .with_pages(folder.clone());
+        let topic = topic(&mut app).thread;
+        let mut state = hub.lock();
+        let desk = wire::TopicWorker {
+            id: DESK.into(),
+            name: "desk".into(),
+        };
+        if relayed {
+            state.set_own_worker(Some(desk));
+            state.workers = [(DESK, "desk"), (MAC, "mac")]
+                .map(|(id, name)| wire::WorkerAddress {
+                    id: id.into(),
+                    name: name.into(),
+                    os: String::new(),
+                    icon: None,
+                    run: None,
+                    url: Some(format!("wss://{name}.example:8743/v1")),
+                    state: wire::WorkerState::Linked,
+                    needs_update: false,
+                    no_agents: false,
+                })
+                .into();
+        } else {
+            state.set_self_worker(Some(desk));
+            state.set_worker_id(Some(DESK.into()));
+            state.coordinator_app = Some("wss://hub.example/v1".into());
+        }
+        let ids = vec![DESK.into(), MAC.into()];
+        state.set_worker_names(ids, vec!["desk".into(), "mac".into()]);
+        let chat = topic.clone().unwrap();
+        state.conversation_keys.insert(chat, key.into());
+        drop(state);
+        Self {
+            _directory: directory,
+            hub,
+            topic,
+            pages: folder,
+        }
+    }
+
+    fn draw(&self, text: &str) -> (String, Vec<String>) {
+        let row = row("reply", text, json!({}));
+        let shown = self.hub.log_message(&self.hub.lock(), &self.topic, &row);
+        let shown = shown.unwrap();
+        // Links name a reply by the words its agent wrote.
+        let anchor = vendetta_protocol::reference::reply_anchor(text);
+        assert_eq!(shown.anchor, Some(anchor));
+        let pages = shown.blobs.iter().map(|blob| {
+            let kept = crate::app::stored_page(&blob.id, &self.pages).unwrap();
+            assert_eq!(
+                (&*blob.mime, blob.size as usize),
+                ("text/html", kept.bytes.len())
+            );
+            blob.file_name.clone().unwrap()
+        });
+        (shown.text, pages.collect())
+    }
+
+    fn file(&self, page: &str) -> String {
+        format!("file://{}/{page}.html", self.pages.display())
+    }
+}
+
+const DESK: &str = "57d7de7dc0f986f4";
+const MAC: &str = "67d7de7dc0f986f5";
+
+fn on_the_mac(sandbox: Option<&str>) -> String {
+    let own = vendetta_protocol::conversation_key("", "claude", 0, "", "session");
+    let own = match sandbox {
+        Some(name) => vendetta_protocol::sandbox_key(name, &own).unwrap(),
+        None => own,
+    };
+    vendetta_protocol::worker_key(MAC, &own).unwrap()
+}
+
+/// The log has a reply as its agent wrote it: a page of another computer's agent is here by the name
+/// the fleet has for it, however that agent linked it.
+#[test]
+fn a_reply_from_another_computer_shows_the_page_it_links() {
+    let chat = Linking::new(&on_the_mac(None), true, &["mac~plan", "plan"]);
+    let kept = chat.file("mac~plan");
+    for link in [
+        "file:///home/a/.local/state/vendetta/pages/plan.html",
+        "https://mac.example:8743/?page=plan",
+        &format!("{LINKS_AT}mac~plan"),
+    ] {
+        let (text, pages) = chat.draw(&format!("Done: [the plan]({link})."));
+        assert_eq!(text, format!("Done: [the plan]({kept})."), "{link}");
+        assert_eq!(pages, ["mac~plan"], "{link}");
+    }
+    let bare = chat.draw(&format!("Done: {LINKS_AT}mac~plan"));
+    assert_eq!(
+        bare,
+        (
+            format!("Done: [mac\\~plan]({kept})"),
+            vec!["mac~plan".into()]
+        )
+    );
+    // One not copied yet opens by its name.
+    let later = chat.draw("[new](file:///home/a/.local/state/vendetta/pages/new.html)");
+    assert_eq!(later, (format!("[new]({LINKS_AT}mac~new)"), vec![]));
+}
+
+/// Paired with a worker, whose agents link their pages at its coordinator.
+#[test]
+fn a_workers_own_app_shows_the_page_a_reply_links_at_the_coordinator() {
+    let own = vendetta_protocol::conversation_key("", "claude", 0, "", "session");
+    let chat = Linking::new(&own, false, &["plan"]);
+    let (text, pages) = chat.draw(&format!("[plan]({LINKS_AT}desk~plan)"));
+    assert_eq!(text, format!("[plan]({})", chat.file("plan")));
+    assert_eq!(pages, ["plan"]);
+}
+
+#[test]
+fn a_link_to_a_strangers_server_shows_no_page_and_stays_as_it_is() {
+    for key in [on_the_mac(None), on_the_mac(Some("lab"))] {
+        let kept = ["mac~plan", "plan", "mac~lab--plan"];
+        let chat = Linking::new(&key, true, &kept);
+        for link in [
+            "https://stranger.example/?page=plan",
+            "https://stranger.example/?page=mac~plan",
+            "https://hub.example:8743/?page=mac~plan",
+            "https://web.example/#/at/stranger.example/view/mac~plan",
+            "https://hub.example/#/at/stranger.example/view/mac~plan",
+        ] {
+            let text = format!("[plan]({link}) {link}");
+            assert_eq!(chat.draw(&text), (text, vec![]), "{key} {link}");
+        }
+    }
+}
+
+/// Also once its agent is gone, when only the chat's key says it ran in one.
+#[test]
+fn a_sandboxes_reply_shows_its_own_page_and_none_of_its_computers() {
+    let kept = ["mac~plan", "plan", "mac~lab--plan", "mac~secret", "secret"];
+    let chat = Linking::new(&on_the_mac(Some("lab")), true, &kept);
+    let own = chat.draw("[plan](file:///agent/.local/state/vendetta/pages/plan.html)");
+    let shown = format!("[plan]({})", chat.file("mac~lab--plan"));
+    assert_eq!(own, (shown, vec!["mac~lab--plan".into()]));
+    let mine = chat.file("secret");
+    for link in [
+        &*mine,
+        &format!("{LINKS_AT}mac~secret"),
+        &format!("{LINKS_AT}secret"),
+    ] {
+        let (text, pages) = chat.draw(&format!("[it]({link})"));
+        assert!(pages.is_empty(), "{link}: {pages:?}");
+        assert!(
+            !text.contains("/view/mac~secret") && !text.contains(&mine),
+            "{link}: {text}"
+        );
+    }
+}

@@ -48,6 +48,10 @@ pub struct Snapshot {
     /// worker with no coordinator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_worker: Option<String>,
+    /// This server's own address, `https://HOST/`, which its links name: a client
+    /// may reach it at another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_base: Option<String>,
     /// The web app's address at that worker's coordinator, where the other
     /// workers' chats are; absent where the coordinator names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -259,6 +263,9 @@ pub struct Welcome {
     /// As the snapshot's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_worker: Option<String>,
+    /// As the snapshot's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_base: Option<String>,
     /// As the snapshot's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_web: Option<String>,

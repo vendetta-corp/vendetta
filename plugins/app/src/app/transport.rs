@@ -17,6 +17,7 @@ impl App {
                     names::repair(&options.directory, &options.control)?;
                 }
                 let hub = Arc::new(Hub::open(options.directory.clone())?);
+                hub.lock().web = settings.web_client();
                 crate::app_server::start(settings, options, hub.clone(), stop.clone())?;
                 // Conversions a restart cut off go on.
                 convert::resume(&hub);
@@ -53,6 +54,7 @@ impl App {
     #[cfg(test)]
     pub(crate) fn with_web(mut self, url: &str, web_address: Option<&str>) -> Self {
         self.web = vendetta_protocol::WebClient::new(url, web_address);
+        self.hub.lock().web = self.web.clone();
         self
     }
 
@@ -252,7 +254,16 @@ impl App {
             body.sources = vec![source.clone()];
             body.said = vec![record.ts_ms];
         }
+        // The log's row may have been drawn before a page was copied here. A long reply's pages come
+        // with its last part, its anchor with its first.
+        let paged = body.blobs.iter().any(|blob| blob.mime == "text/html");
         state.push_message(body);
+        if paged && let Some(chat) = &topic {
+            let mut sent = state.messages[&topic].iter().rev();
+            if let Some(anchor) = sent.find_map(|message| message.anchor.as_deref()) {
+                self.hub.media().note_reply(chat, anchor);
+            }
+        }
         drop(state);
         self.hub.changed.notify_all();
         Ok(id)

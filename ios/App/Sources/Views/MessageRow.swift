@@ -690,7 +690,7 @@ struct MessageContent: View {
                 return true
             }
             // The server's own link to a page the message does not carry: asked for by name.
-            guard let app, let server = app.server, PageLink.isTo(server, url), let page = PageLink.name(url) else { return false }
+            guard let app, app.isOwn(url), let page = PageLink.name(url) else { return false }
             app.openPageView(PageView(page: page, topic: topic))
             return true
         }

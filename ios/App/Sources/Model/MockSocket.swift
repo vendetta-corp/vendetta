@@ -351,6 +351,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         ("blog", "/home/me/projects/blog"), ("hypr", "/home/me/.config/hypr"), ("notes", "/home/me/notes"),
         ("aquarium", "/home/me/projects/aquarium"),
     ]
+    /// The server's own address, as its links name it: no client connects by it.
+    static let webBase: JSON = "https://desk.tail1234.ts.net:8743/"
     /// The harnesses, as each snapshot and welcome lists them.
     static let harnesses: JSON = [
         ["id": "codex", "name": "Codex", "logo": logo("codex", dark: true), "capabilities": ["launch", "transcripts", "usage_limits"],
