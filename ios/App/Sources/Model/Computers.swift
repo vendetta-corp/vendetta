@@ -31,6 +31,11 @@ struct ComputerStores {
         return .at(support.appendingPathComponent("computers"), computer, caches: caches.appendingPathComponent("computers"))
     }
 
+    /// Empty, for while what the device keeps can't be read: nothing of that is read, written or removed.
+    static func standIn() -> Self {
+        .at(FileManager.default.temporaryDirectory.appendingPathComponent("locked"), Computer(id: "locked", name: ""))
+    }
+
     /// Under `base`; the paired server's defaults and drafts stay the app's own.
     static func at(_ base: URL, _ computer: Computer, caches: URL? = nil) -> Self {
         let name = computer.id.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
@@ -64,6 +69,9 @@ final class Computers {
     private(set) var workers: [Computer]
     @ObservationIgnored private var models: [String: AppModel] = [:]
     @ObservationIgnored private let make: (Computer, Computer?) -> AppModel
+    @ObservationIgnored private let keychain: CredentialStore
+    /// Started before the first unlock: `model` is an empty stand-in, until `unlock`.
+    @ObservationIgnored private var locked: Bool
     @ObservationIgnored private let stores: (Computer) -> ComputerStores
     /// The paired server's address, for while another computer is shown.
     @ObservationIgnored private var server: URL?
@@ -88,24 +96,58 @@ final class Computers {
         paths: @escaping () -> PathSource? = { SystemPathSource() },
         stores: @escaping (Computer) -> ComputerStores = ComputerStores.standard
     ) {
-        func read<T: Decodable>(_ key: String) -> T? {
-            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
-        }
-        (self.defaults, self.stores) = (defaults, stores)
-        server = keychain.load()?.server
+        (self.defaults, self.stores, self.keychain) = (defaults, stores, keychain)
         make = { computer, chosen in
             let stores = stores(computer)
             return AppModel(
                 factory: factory, keychain: keychain, persistence: stores.persistence, blobs: stores.blobs, paths: paths(),
                 defaults: stores.defaults, drafts: stores.drafts, chosen: chosen)
         }
-        workers = read(Self.workersKey) ?? []
-        let chosen: Computer? = server == nil ? nil : read(Self.chosenKey)
-        let shown = chosen ?? Computer(id: Computer.paired, name: "")
-        model = make(shown, chosen)
-        models[shown.id] = model
+        locked = keychain.locked
+        if locked {
+            let none = ComputerStores.standIn()
+            workers = []
+            model = AppModel(
+                factory: factory, keychain: MemoryCredentialStore(), persistence: none.persistence, blobs: none.blobs, paths: nil,
+                defaults: none.defaults, drafts: none.drafts)
+            models[Computer.paired] = model
+        } else {
+            let kept = Self.kept(keychain, defaults)
+            (server, workers) = (kept.server, kept.workers)
+            model = make(kept.shown, kept.chosen)
+            models[kept.shown.id] = model
+        }
         model.computers = self
         model.liveActivities = live
+    }
+
+    /// What this device keeps: the paired server, its workers, the owner's choice and the computer to show.
+    private static func kept(
+        _ keychain: CredentialStore, _ defaults: UserDefaults
+    ) -> (server: URL?, workers: [Computer], chosen: Computer?, shown: Computer) {
+        func read<T: Decodable>(_ key: String) -> T? {
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+        }
+        let server = keychain.load()?.server
+        let chosen: Computer? = server == nil ? nil : read(chosenKey)
+        return (server, read(workersKey) ?? [], chosen, chosen ?? Computer(id: Computer.paired, name: ""))
+    }
+
+    /// Once the iPhone was unlocked, a model of what it keeps takes the stand-in's place. Asked whenever something
+    /// reaches the app from outside, as it may sleep through the unlock.
+    func unlock() {
+        guard locked, !keychain.locked else { return }
+        locked = false
+        let standIn = model
+        let kept = Self.kept(keychain, defaults)
+        (server, workers, models) = (kept.server, kept.workers, [:])
+        let next = make(kept.shown, kept.chosen)
+        next.computers = self
+        next.liveActivities = live
+        next.pushToken = standIn.pushToken
+        models[kept.shown.id] = next
+        model = next
+        if standIn.foreground { next.start() } else { next.launchedInBackground() }
     }
 
     /// The server this device is paired with: the coordinator, once it named its workers.
@@ -299,6 +341,7 @@ final class Computers {
     }
 
     func answer(topic: String, message: String, data: String) async -> String? {
+        unlock()
         let paired = held(home)
         if paired !== model { paired.foreground = false }
         // The last of several leaves: one done first would cut off the rest.
