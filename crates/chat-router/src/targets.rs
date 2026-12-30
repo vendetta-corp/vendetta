@@ -137,7 +137,7 @@ impl Router {
     /// Called only for a freshly claimed, validated root prompt. The update claim
     /// is already durable; neither the prompt nor startup is replayed on restart.
     pub(super) fn start_root_master(&mut self) -> Result<Agent> {
-        ensure!(self.master_start, "Master startup is not configured");
+        ensure!(self.starts_master(), "Master startup is not configured");
         // The worker launches what its own `[master.start]` says.
         let last = self.last_master_ran();
         let receipt = self.asked("start_master", |router| router.control.start_master(last))?;

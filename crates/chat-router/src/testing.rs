@@ -47,7 +47,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
-use vendetta_protocol::{Event, Harnesses, ProviderId};
+use vendetta_protocol::{Event, Harnesses};
 
 pub trait RouterTesting: Sized {
     fn open(
@@ -71,13 +71,10 @@ pub trait RouterTesting: Sized {
     fn status_callback(&mut self, update: &Incoming) -> Result<()>;
     fn expire_pending_deliveries(&mut self, now_ms: i64) -> Result<()>;
     fn set_inbox(&mut self, inbox: Arc<Inbox>);
-    fn configure_master_start(&mut self, startable: bool);
-    fn configure_default_provider(&mut self, provider: Option<ProviderId>);
     fn configure_harnesses(&mut self, harnesses: Harnesses);
     fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent);
     fn configure_idle_timeout(&mut self, settings: IdleTimeoutSettings);
     fn configure_sessions(&mut self, settings: vendetta_protocol::SessionSettings);
-    fn configure_launch_providers(&mut self, providers: Vec<ProviderId>);
     fn offer_worker_transcription(
         &mut self,
         transcriber: Option<Box<dyn vendetta_transcription::Transcriber>>,
@@ -134,12 +131,6 @@ impl RouterTesting for Router {
     fn set_inbox(&mut self, inbox: Arc<Inbox>) {
         Router::set_inbox(self, inbox)
     }
-    fn configure_master_start(&mut self, startable: bool) {
-        Router::configure_master_start(self, startable)
-    }
-    fn configure_default_provider(&mut self, provider: Option<ProviderId>) {
-        Router::configure_default_provider(self, provider)
-    }
     fn configure_harnesses(&mut self, harnesses: Harnesses) {
         Router::configure_harnesses(self, harnesses)
     }
@@ -151,9 +142,6 @@ impl RouterTesting for Router {
     }
     fn configure_sessions(&mut self, settings: vendetta_protocol::SessionSettings) {
         Router::configure_sessions(self, settings)
-    }
-    fn configure_launch_providers(&mut self, providers: Vec<ProviderId>) {
-        Router::configure_launch_providers(self, providers)
     }
     fn offer_worker_transcription(
         &mut self,
@@ -249,14 +237,6 @@ pub fn topic_name(agent: &Agent, master: bool) -> String {
 
 pub fn stable_topic_name(agent: &Agent, master: bool) -> String {
     crate::router::stable_topic_name(agent, master)
-}
-
-pub fn default_provider(options: &Value) -> Option<ProviderId> {
-    crate::run::default_provider(options)
-}
-
-pub fn launch_providers(options: &Value) -> Vec<ProviderId> {
-    crate::run::launch_providers(options)
 }
 
 pub fn diagnostic(error: &anyhow::Error) -> String {

@@ -86,13 +86,7 @@ fn owned_router(has_master: bool) -> (PathBuf, Router) {
     )
     .unwrap();
     router.configure_sessions(loaded.master.sessions.clone());
-    let options = worker
-        .call("launch_options", serde_json::json!({}))
-        .unwrap();
     router.configure_harnesses(worker.harnesses().unwrap());
-    router.configure_default_provider(vendetta_chat_router::testing::default_provider(&options));
-    router.configure_master_start(options["master_start"] == true);
-    router.configure_launch_providers(vendetta_chat_router::testing::launch_providers(&options));
     (owned, router)
 }
 
