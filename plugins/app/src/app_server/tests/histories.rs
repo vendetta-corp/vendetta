@@ -168,6 +168,8 @@ struct Fleet {
     /// The question which logs there are is answered with an error; and `WORKER`'s can't be read.
     unlisted: bool,
     unreadable: bool,
+    /// The worker asked what it launches has no harness.
+    harnessless: bool,
 }
 
 impl Fleet {
@@ -185,6 +187,7 @@ impl Fleet {
             gone: HashSet::new(),
             unlisted: false,
             unreadable: false,
+            harnessless: false,
         };
         fleet.log();
         Arc::new(Mutex::new(fleet))
@@ -376,6 +379,9 @@ impl Fleet {
             "deletions_list" => ok(json!({"requests": []})),
             "teams" => ok(json!({"managers": []})),
             "harnesses" => ok(json!({"harnesses": harnesses()})),
+            "launch_options" if held.harnessless => {
+                Reply::Err("harness_unavailable: no harness plugin has declared a harness".into())
+            }
             "launch_options" => ok(json!({"default_provider": "claude",
                 "ephemeral_after_ms": 1_800_000, "master_start": false,
                 "providers": [{"provider": "claude"}]})),
@@ -1143,6 +1149,28 @@ fn a_chat_the_log_lacks_says_whether_its_messages_may_still_come() {
     for chat in [0, 2, 4] {
         says(chat, Value::Null);
     }
+}
+
+/// A worker that can launch nothing keeps no chat away: one that begins has its chat.
+#[test]
+fn chats_come_though_the_worker_asked_has_no_harness() {
+    quick();
+    let fleet = Fleet::new(chats(0, 2, 2));
+    fleet.lock().unwrap().harnessless = true;
+    let app = restarted(&fleet, &[], active(&[]));
+    let new = chats(0, 3, 2).pop().unwrap();
+    let mut held = fleet.lock().unwrap();
+    held.chats.push(new.clone());
+    held.log();
+    drop(held);
+    app.worker.emit("agents");
+    wait_for("the new conversation has its chat", || {
+        let snapshot = app.plugin.fixture.hub.lock().snapshot_json();
+        let mut topics = snapshot["topics"].as_array()?.iter();
+        topics
+            .any(|topic| topic["fleet_key"] == new.fleet_key().as_str())
+            .then_some(())
+    });
 }
 
 /// The conversation of `chat` has its chat, over, which is drawn from its log.

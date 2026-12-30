@@ -85,8 +85,7 @@ impl Router {
             let agents = self.input_preflight(update, agents)?;
             if let Some(master) = self.master(&agents) {
                 let master = master.clone();
-                if self.master_start
-                    && !slash
+                if !slash
                     && update.callback.is_none()
                     && update.reply_to.is_none()
                     && (!self.has(master.provider.as_str(), Capability::Transcripts)
@@ -96,6 +95,7 @@ impl Router {
                         master.state,
                         AgentState::Idle | AgentState::Input | AgentState::Running
                     )
+                    && self.starts_master()
                 {
                     let confirmation = self.confirm_root_master(&master);
                     // One its worker saves waits there until the Master takes it.
@@ -107,8 +107,7 @@ impl Router {
                     }
                 }
                 master.conversation_key.clone()
-            } else if self.master_start
-                && self.has_master
+            } else if self.has_master
                 && !agents.iter().any(|agent| self.is_master(agent))
                 && !slash
                 && update.authorized
@@ -127,6 +126,10 @@ impl Router {
                     .chars()
                     .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
                 && (update.voice.is_none() || self.transcriber.is_some())
+                && {
+                    let launch = self.launch().map(|launch| launch.master_start);
+                    self.input_preflight(update, launch)?
+                }
             {
                 // The Master's own restart brings it back: starting another competes. What its
                 // worker saves goes to it at once.

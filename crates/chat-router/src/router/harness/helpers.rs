@@ -494,6 +494,25 @@ pub fn session_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
     (directory, harness, router)
 }
 
+/// The worker has no harness, so it refuses to say what it launches until the answer is set.
+pub fn without_harness(router: &mut Router) -> Arc<Mutex<Option<Value>>> {
+    let options = Arc::new(Mutex::new(None::<Value>));
+    let answer = options.clone();
+    let backend = std::mem::replace(
+        &mut router.control,
+        Backend::script(|_, _| bail!("backend replaced")),
+    );
+    router.launch = None;
+    router.control = Backend::script(move |name, args| match name {
+        "launch_options" => answer
+            .lock()
+            .clone()
+            .context("harness_unavailable: no harness plugin has declared a harness"),
+        _ => backend.call(name, args),
+    });
+    options
+}
+
 pub fn wizard_click(
     harness: &Arc<Mutex<Harness>>,
     destination: Destination,

@@ -388,7 +388,7 @@ impl Router {
                 && !starts
                 && self.state.topics[index].cursor.is_none()
             {
-                if root && self.master_start {
+                if root && self.starts_master() {
                     let baseline =
                         self.call("prepare_agent_messages", json!({"id": current.id}))?;
                     ensure!(

@@ -94,6 +94,9 @@ impl Runtime {
                     format!("{name} messaging"),
                     ROUTER_WATCH,
                 ));
+                // Why it can't connect, as last said, and whether the owner heard of it.
+                let mut refused = Said::default();
+                let mut told = false;
                 while !shutdown.load(Ordering::Acquire) {
                     heartbeat.beat();
                     // Whether the saved state is what failed: the owner hears of that.
@@ -119,11 +122,7 @@ impl Runtime {
                             .inspect_err(|_| unreadable = true)?;
                         let harnesses = vendetta_protocol::rpc::harnesses::ListHarnesses { fleet: true };
                         router.configure_harnesses(client.request(&harnesses)?.harnesses);
-                        let options = client.call("launch_options", serde_json::json!({}))?;
-                        router.configure_default_provider(default_provider(&options));
                         router.configure_heartbeat(heartbeat.clone());
-                        router.configure_master_start(options["master_start"] == true);
-                        router.configure_launch_providers(launch_providers(&options));
                         router.configure_progress(progress);
                         router.configure_secret_approvals(secret_approvals);
                         router.configure_service(crate::service::name(name));
@@ -138,6 +137,7 @@ impl Runtime {
                     });
                     match connected {
                         Ok((mut router, backend, client)) => {
+                            (refused, told) = (Said::default(), false);
                             let inbox = Arc::new(Inbox::default());
                             // Without its pump the router would never see a change.
                             let Ok(pump) = spawn_pump(client.clone(), inbox.clone(), shutdown.clone()) else {
@@ -148,7 +148,7 @@ impl Runtime {
                             router.set_inbox(inbox.clone());
                             // When ticks began failing, to say how long once they pass.
                             let mut blocked: Option<Instant> = None;
-                            let mut said: Option<String> = None;
+                            let mut said = Said::default();
                             // The worker's transcription is asked again now and then: a
                             // person's comes with their link to the admin, and goes.
                             let mut voice_checked = Instant::now();
@@ -180,14 +180,11 @@ impl Runtime {
                                 let previous = status.set(next);
                                 // Said when it starts and whenever its reason changes, never each tick.
                                 let reason = ticked.as_ref().err().map(diagnostic);
-                                if let Some(reason) = reason.filter(|reason| said.as_ref() != Some(reason)) {
+                                if let Some(reason) = said.news(reason) {
                                     if previous != next {
                                         blocked = Some(Instant::now());
                                     }
                                     eprintln!("{name} messaging unavailable or blocked ({reason}); preserving delivery checkpoints");
-                                    said = Some(reason);
-                                } else if ticked.is_ok() {
-                                    said = None;
                                 }
                                 if previous == 2
                                     && next == 1
@@ -213,11 +210,14 @@ impl Runtime {
                             rest(&shutdown);
                         }
                         Err(error) => {
-                            if status.set(2) != 2 {
-                                eprintln!("{name} messaging connection or state unavailable ({}); check credentials and private messaging state", diagnostic(&error));
-                                if unreadable {
-                                    tell_owner_unreadable(&control, name, &diagnostic(&error));
-                                }
+                            status.set(2);
+                            let reason = diagnostic(&error);
+                            if unreadable && !std::mem::replace(&mut told, true) {
+                                tell_owner_unreadable(&control, name, &reason);
+                            }
+                            // The first may pass, and another last.
+                            if let Some(reason) = refused.news(Some(reason)) {
+                                eprintln!("{name} messaging connection or state unavailable ({reason}); check credentials and private messaging state");
                             }
                             rest(&shutdown);
                         }
@@ -310,28 +310,23 @@ const TICK: Duration = Duration::from_millis(500);
 /// How long the worker has to say whether it transcribes.
 const OFFER: Duration = Duration::from_secs(10);
 
+/// The reason last logged for what doesn't work.
+#[derive(Default)]
+struct Said(Option<String>);
+
+impl Said {
+    /// `reason` when it isn't the last one; none is no fault, after which any is news.
+    fn news(&mut self, reason: Option<String>) -> Option<String> {
+        if self.0 == reason {
+            return None;
+        }
+        self.0.clone_from(&reason);
+        reason
+    }
+}
+
 /// Move core events into the router's inbox until the connection or the
 /// runtime ends. A closed connection still wakes the router to notice it.
-/// The harness new sessions start with, as the worker's `launch_options` says.
-pub(crate) fn default_provider(
-    options: &serde_json::Value,
-) -> Option<vendetta_protocol::ProviderId> {
-    options["default_provider"]
-        .as_str()
-        .and_then(|id| vendetta_protocol::ProviderId::new(id).ok())
-}
-
-/// The harnesses the worker launches, as its `launch_options` lists them.
-pub(crate) fn launch_providers(options: &serde_json::Value) -> Vec<vendetta_protocol::ProviderId> {
-    options["providers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry["provider"].as_str())
-        .filter_map(|id| vendetta_protocol::ProviderId::new(id).ok())
-        .collect()
-}
-
 fn spawn_pump(
     client: Arc<vendetta_protocol_rt::Client>,
     inbox: Arc<Inbox>,
@@ -377,6 +372,17 @@ fn topics(secret_approvals: bool) -> Vec<Topic> {
 mod tests {
     use super::*;
     use vendetta_protocol::{Event, secrets::Changed};
+
+    #[test]
+    fn a_reason_is_said_once_until_it_changes_or_passes() {
+        let mut said = Said::default();
+        let mut news = |reason: Option<&str>| said.news(reason.map(str::to_owned)).is_some();
+        assert!(news(Some("closed")));
+        assert!(!news(Some("closed")));
+        assert!(news(Some("refused")));
+        assert!(!news(None));
+        assert!(news(Some("refused")));
+    }
 
     #[test]
     fn a_router_that_shows_secret_cards_hears_what_changes_them() {

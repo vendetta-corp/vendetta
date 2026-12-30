@@ -263,7 +263,7 @@ fn root_master_failed_start_consumes_prompt_across_restart_but_allows_new_live_i
         let _ = router.tick();
         assert!(mutations(&harness).is_empty(), "{blocked}");
         assert_eq!(master_launch_count(&harness), 1);
-        let config = router.master_start;
+        let config = router.starts_master();
         drop(router);
         {
             let mut h = harness.lock();
@@ -301,7 +301,7 @@ fn root_master_failed_start_consumes_prompt_across_restart_but_allows_new_live_i
 #[test]
 fn root_master_interrupted_wait_never_replays_claim_on_restart() {
     let (directory, harness, mut router) = master_fixture();
-    let config = router.master_start;
+    let config = router.starts_master();
     harness.lock().stop_on_read = Some(router.stop.clone());
     update(
         &mut router,
@@ -355,4 +355,39 @@ fn the_master_that_ran_last_is_known_after_it_ended() {
     let last = router.last_master_ran().unwrap();
     assert_eq!(master["process_key"], last.process.as_str());
     assert_eq!(master["conversation_key"], last.conversation.as_str());
+}
+
+#[test]
+fn a_worker_without_a_harness_only_keeps_a_stopped_master_from_its_message() {
+    let (_directory, harness, mut router) = master_fixture();
+    let options = without_harness(&mut router);
+    // The fixture's check is of a start by the first update.
+    harness.lock().master_start_state = None;
+    update(&mut router, &harness, 1, "sent to nobody", true);
+    router.tick().unwrap();
+    assert_eq!(master_launch_count(&harness), 0);
+    assert!(mutations(&harness).is_empty());
+    assert!(router.state.update.is_none());
+
+    *options.lock() = Some(json!({"master_start": true, "providers": []}));
+    update(&mut router, &harness, 2, "starts the master", true);
+    router.tick().unwrap();
+    assert_eq!(master_launch_count(&harness), 1);
+    let sent = |text: &str| {
+        (
+            "send_message".to_owned(),
+            json!({"id":"live-a","text":text}),
+        )
+    };
+    assert_eq!(mutations(&harness), [sent("starts the master")]);
+
+    // One that runs has its messages whatever the worker says.
+    *options.lock() = None;
+    router.launch = None;
+    update(&mut router, &harness, 3, "to the running master", true);
+    router.tick().unwrap();
+    assert_eq!(
+        mutations(&harness),
+        [sent("starts the master"), sent("to the running master")]
+    );
 }

@@ -1267,3 +1267,29 @@ fn checkpoint_reopens_with_a_completed_launch_whose_profile_names_no_harness() {
     );
     assert!(reopened.is_err());
 }
+
+#[test]
+fn a_new_session_waits_for_a_worker_with_a_harness_and_says_so() {
+    let (directory, harness, mut router) = session_fixture();
+    harness.lock().history = vec![json!({"project":"history-project","cwd":directory.path()})];
+    let options = without_harness(&mut router);
+    let destination = destination(Some("fresh-topic"));
+    let mut first = rich_update(1, destination.clone());
+    first.text = Some("first prompt".into());
+    router.handle(&first).unwrap();
+    wizard_begin(&mut router, destination.clone());
+    {
+        let h = harness.lock();
+        let said = |message: &&Value| message.to_string().contains("no harness to start");
+        assert_eq!(h.sent.iter().filter(said).count(), 2);
+    }
+    assert!(router.session_wizard.is_none() && router.initial_sessions.is_empty());
+
+    *options.lock() = Some(json!({"default_provider": "codex", "master_start": false,
+        "providers": [{"provider": "claude"}, {"provider": "codex"}]}));
+    wizard_begin(&mut router, destination.clone());
+    router
+        .handle(&wizard_click(&harness, destination, "history-project"))
+        .unwrap();
+    assert_eq!(menu_labels(&harness)[..2], ["Codex", "Claude"]);
+}

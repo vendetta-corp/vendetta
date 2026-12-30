@@ -79,6 +79,8 @@ pub(crate) fn control_described(error: &anyhow::Error) -> Option<String> {
         .find_map(|cause| cause.downcast_ref::<delivery_diagnostics::ControlFailure>())
         .map(delivery_diagnostics::ControlFailure::described)
 }
+#[path = "../launch.rs"]
+mod launch;
 #[path = "../notes.rs"]
 mod notes;
 #[path = "../notices.rs"]
@@ -244,7 +246,6 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) has_master: bool,
     /// The worker can start the Master (`[master.start]` is set).
-    master_start: bool,
     master_start_timeout: Duration,
     #[cfg(feature = "testing")]
     pub stop: Arc<AtomicBool>,
@@ -415,10 +416,8 @@ pub struct Router {
     /// (`service::name`): only deletions of chats that service named are its.
     service: String,
     sessions: vendetta_protocol::SessionSettings,
-    /// The harness new sessions start with, when the worker names one.
-    default_provider: Option<ProviderId>,
-    /// What the session wizard offers; the worker's `launch_options` says.
-    launch_providers: Vec<ProviderId>,
+    /// None until the worker said it (`launch.rs`).
+    launch: Option<launch::Launch>,
     /// The router thread's watch, beaten before each bounded operation.
     heartbeat: Option<Arc<vendetta_protocol_rt::Heartbeat>>,
     #[cfg(feature = "testing")]
@@ -591,7 +590,6 @@ impl Router {
             spoken_flush_budget: Duration::from_secs(2),
             voice_max_seconds: crate::VoiceSettings::default().max_seconds,
             has_master,
-            master_start: false,
             master_start_timeout: Duration::from_secs(30),
             stop,
             handles: HashMap::new(),
@@ -663,8 +661,7 @@ impl Router {
             deletions_cache: std::sync::Mutex::new(None),
             service,
             sessions: vendetta_protocol::SessionSettings::default(),
-            default_provider: None,
-            launch_providers: Vec::new(),
+            launch: None,
             heartbeat: None,
             session_wizard: None,
             initial_sessions: Vec::new(),
@@ -733,14 +730,6 @@ impl Router {
             "report_shown",
             json!({"conversation_key": agent.conversation_key, "updated_ms": agent.updated_ms}),
         );
-    }
-
-    pub(crate) fn configure_master_start(&mut self, startable: bool) {
-        self.master_start = startable;
-    }
-
-    pub(crate) fn configure_default_provider(&mut self, provider: Option<ProviderId>) {
-        self.default_provider = provider;
     }
 
     pub(crate) fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent) {
@@ -1269,6 +1258,7 @@ pub(crate) fn is_observation(method: &str) -> bool {
                 | "coordinator_status"
                 | "harnesses"
                 | "idle_agent_status"
+                | "launch_options"
                 | "live"
                 | "overview"
                 | "people"

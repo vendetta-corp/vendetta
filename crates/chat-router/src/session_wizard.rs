@@ -155,31 +155,29 @@ impl Router {
         self.sessions = settings;
     }
 
-    /// The providers the worker launches, from its `launch_options`.
-    pub(crate) fn configure_launch_providers(&mut self, providers: Vec<ProviderId>) {
-        self.launch_providers = providers;
-    }
-
-    fn open_session_wizard(&mut self, destination: &Destination) -> Result<()> {
+    /// Whether it opened; its chat is told why not.
+    fn open_session_wizard(&mut self, destination: &Destination) -> Result<bool> {
         if self
             .state
             .session_launches
             .iter()
             .any(|launch| launch.destination == *destination && launch.completed.is_none())
         {
-            return self.notice(destination, "A session launch is still unconfirmed. It will not be retried. Inspect its terminal; discovery will finish only from its exact launch receipt.");
+            self.notice(destination, "A session launch is still unconfirmed. It will not be retried. Inspect its terminal; discovery will finish only from its exact launch receipt.")?;
+            return Ok(false);
         }
-        let mut providers = self.launch_providers.clone();
+        let launch = self.launch().cloned().unwrap_or_default();
+        let mut providers = launch.providers;
+        if providers.is_empty() {
+            self.notice(destination, "Vendetta has no harness to start a new agent with right now. Nothing was sent or started. Try again once one is available.")?;
+            return Ok(false);
+        }
         if let Some(index) = providers
             .iter()
-            .position(|p| Some(p) == self.default_provider.as_ref())
+            .position(|p| Some(p) == launch.default_provider.as_ref())
         {
             providers[..=index].rotate_right(1);
         }
-        ensure!(
-            !providers.is_empty(),
-            "The worker offers no provider to launch"
-        );
         // The running terminals' project sessions, beside the history's
         // projects; with no host running, the history's alone.
         let sessions = self
@@ -262,7 +260,8 @@ impl Router {
             auto_bind: false,
             unseen: None,
         });
-        self.show_session_wizard()
+        self.show_session_wizard()?;
+        Ok(true)
     }
 
     /// Shows the menu again where its last send may not have arrived, and leaves
@@ -520,7 +519,9 @@ impl Router {
                 }),
                 "First message is too large"
             );
-            self.open_session_wizard(&update.destination)?;
+            if !self.open_session_wizard(&update.destination)? {
+                return Ok(true);
+            }
             self.session_wizard.as_mut().unwrap().auto_bind = true;
             self.initial_sessions.push(Initial {
                 update: update.clone(),
