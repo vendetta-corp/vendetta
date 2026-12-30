@@ -575,6 +575,7 @@ struct ResumeGuard {
     mark: String,
     /// Whether this launch may have started something.
     claimed: std::cell::Cell<bool>,
+    known: Known,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -593,9 +594,18 @@ struct Claim {
     mark: String,
 }
 
+/// What runs and is known not to be the start in question.
+#[derive(Default)]
+struct Known {
+    /// The terminals' servers: one a launch brought up keeps that launch's arguments.
+    servers: Vec<u32>,
+    /// The agents of another conversation.
+    others: Vec<u32>,
+}
+
 impl Claim {
     /// Refuses while a process of this launch of `provider` runs, or may still come up.
-    fn over(&self, provider: &str) -> Result<()> {
+    fn over(&self, provider: &str, known: &Known) -> Result<()> {
         use vendetta_protocol_rt::process;
         let boot = process::boot_id();
         if !boot.is_empty() && !self.boot.is_empty() && boot != self.boot {
@@ -611,40 +621,75 @@ impl Claim {
             processes.contains_key(&std::process::id()),
             "Whether this conversation still runs can't be read; try again"
         );
-        let mark = format!("{START}={}", self.mark);
-        let marked = |text: &[u8]| {
-            text.split(|byte| *byte == 0)
-                .any(|it| it == mark.as_bytes())
-        };
-        let runs = processes.iter().find(|(pid, (_, name))| {
-            let pid = **pid;
-            if pid == std::process::id() || process::zombie(pid) {
-                return false;
-            }
-            let environment = crate::agents::discovery::reported_environment(pid, &processes);
-            // A command that is still to start it has the mark among its arguments.
-            marked(&environment)
-                || process::command_line(pid).is_some_and(|line| marked(&line))
-                || environment.is_empty() && self.may_be(provider, pid, name)
+        let runs = processes.iter().find(|(pid, (parent, name))| {
+            **pid != std::process::id()
+                && !known.servers.contains(pid)
+                && !process::zombie(**pid)
+                && self.may_run(provider, **pid, name, || {
+                    // What an agent of this harness started itself is judged by that agent.
+                    known.others.contains(pid)
+                        || processes
+                            .get(parent)
+                            .is_some_and(|(_, name)| is_agent(provider, *parent, name))
+                })
+                && !shared(**pid, &processes)
         });
         if let Some((pid, (_, name))) = runs {
             bail!(
-                "Process {pid} ({name}) may still run this conversation from an earlier start; end it, then resume again"
+                "Process {pid} ({name}), from an earlier start of this conversation, may still run it; end it, then resume again"
             );
         }
         Ok(())
     }
 
-    /// Whether `pid`, which hides what it carries, is an agent of `provider` begun since.
-    fn may_be(&self, provider: &str, pid: u32, name: &str) -> bool {
+    /// Whether process `pid` carries this launch's mark, or hides what it carries and may be the
+    /// agent of `provider` it started: one begun since, and not `another`'s.
+    fn may_run(
+        &self,
+        provider: &str,
+        pid: u32,
+        name: &str,
+        another: impl FnOnce() -> bool,
+    ) -> bool {
         use vendetta_protocol_rt::process;
-        crate::agents::harness::detect::named(name)
-            .is_some_and(|harness| harness.id().as_str() == provider)
+        let line = process::command_line(pid).unwrap_or_default();
+        // A command still to start the agent has the mark among its arguments, or within one.
+        let mark = format!("{START}={}", self.mark);
+        let marked = |text: &[u8]| text.windows(mark.len()).any(|at| at == mark.as_bytes());
+        if marked(&line) {
+            return true;
+        }
+        if let Some(environment) = process::environment(pid) {
+            return marked(&environment);
+        }
+        is_agent(provider, pid, name)
             // One that hides itself reads as root's.
             && process::owner(pid).is_none_or(|owner| owner == 0 || owner == process::uid())
             && process::started_ms(&process::process_start(pid))
                 .is_none_or(|started| started + 1_000 >= self.at_ms)
+            && !another()
     }
+}
+
+/// Whether `pid` is the server a harness's agents share, or runs under it. That one outlives the
+/// agent that started it, and a resume is its client; the like that a keeper holds is an agent.
+fn shared(pid: u32, processes: &std::collections::HashMap<u32, (u32, String)>) -> bool {
+    use crate::agents::harness::detect;
+    std::iter::successors(Some(pid), |at| processes.get(at).map(|(parent, _)| *parent))
+        .take_while(|at| *at > 1)
+        .take(32)
+        .any(|at| {
+            let line = vendetta_protocol_rt::process::command_line(at).unwrap_or_default();
+            processes.get(&at).is_some_and(|(_, name)| {
+                detect::shared_server(name, &line).is_some() && detect::kept(name, at).is_none()
+            })
+        })
+}
+
+fn is_agent(provider: &str, pid: u32, name: &str) -> bool {
+    let line = vendetta_protocol_rt::process::command_line(pid).unwrap_or_default();
+    crate::agents::harness::detect::agent(name, &line, pid)
+        .is_some_and(|harness| harness.id().as_str() == provider)
 }
 
 impl ResumeGuard {
@@ -664,16 +709,26 @@ impl ResumeGuard {
         guard.session = session.into();
         let mut panes = host.panes()?;
         let unplaced = crate::agents::discovery::Monitor::default().refresh(&mut panes);
+        let agents = || {
+            let placed = panes.iter().flat_map(|pane| &pane.agents);
+            placed.chain(unplaced.iter().map(|found| &found.agent))
+        };
         ensure!(
-            !panes
-                .iter()
-                .flat_map(|pane| &pane.agents)
-                .chain(unplaced.iter().map(|found| &found.agent))
-                .any(|agent| agent.provider == provider
-                    && (agent.session_id == session
-                        || agent.session_id.is_empty() && carries(agent.pid, session))),
+            !agents().any(|agent| agent.provider == provider
+                && (agent.session_id == session
+                    || agent.session_id.is_empty() && carries(agent.pid, session))),
             "Conversation is already running"
         );
+        let servers = panes
+            .iter()
+            .filter_map(|pane| crate::agents::history::server_parts(&pane.server));
+        guard.known = Known {
+            servers: servers.map(|(_, pid, ..)| pid).collect(),
+            others: agents()
+                .filter(|agent| !agent.session_id.is_empty())
+                .map(|agent| agent.pid)
+                .collect(),
+        };
         // One without a terminal is listed with no conversation while it has no keeper.
         ensure!(
             !vendetta_harness::native::Kept::all()
@@ -693,7 +748,7 @@ impl ResumeGuard {
         };
         match (&intent.receipt, &intent.claim) {
             (Some(receipt), _) if receipt.exited() => Ok(()),
-            (None, Some(claim)) => claim.over(provider),
+            (None, Some(claim)) => claim.over(provider, &self.known),
             _ => bail!("Conversation launch is live or uncertain; refusing duplicate resume"),
         }
     }
@@ -721,6 +776,7 @@ impl ResumeGuard {
             session: String::new(),
             mark: vendetta_protocol_rt::process::uuid()?,
             claimed: false.into(),
+            known: Known::default(),
         })
     }
 

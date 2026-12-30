@@ -209,6 +209,90 @@ fn an_unknown_launch_holds_a_resume_back_only_while_its_process_may_run() {
     reacquire(dir.path(), "thread");
 }
 
+/// What a cut-short start of `shared` left, for [`Claim::over`]; tests end what they start.
+fn cut_short() -> Claim {
+    Claim {
+        boot: vendetta_protocol_rt::process::boot_id().to_owned(),
+        at_ms: vendetta_protocol::now_ms_i64(),
+        mark: vendetta_protocol_rt::process::uuid().unwrap(),
+    }
+}
+
+#[test]
+fn servers_that_outlive_the_agent_hold_no_resume_back() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("outliving-servers");
+    let _entered = instance.enter();
+    instance.set_var("VENDETTA_TEST_RESUME_SETTLES_MS", "0");
+    let claim = cut_short();
+    instance.set_var(START, &claim.mark);
+    let shared_agent = crate::agents::discovery::tests::shared_agent;
+    let mut server = shared_agent(dir.path(), "shared-agent", true);
+    let carried = vendetta_protocol_rt::process::environment(server.id()).unwrap();
+    let nobody = claim.over("shared", &Known::default());
+    let mut agent = shared_agent(dir.path(), "shared-agent", false);
+    let runs = claim.over("shared", &Known::default());
+    // A terminal's server, by the arguments it was brought up with.
+    let known = Known {
+        servers: vec![agent.id()],
+        ..Known::default()
+    };
+    let terminal = claim.over("shared", &known);
+    for child in [&mut server, &mut agent] {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    assert!(String::from_utf8_lossy(&carried).contains(&claim.mark));
+    nobody.unwrap();
+    let runs = format!("{:#}", runs.unwrap_err());
+    assert!(
+        runs.contains(&format!("Process {} (", agent.id())),
+        "{runs}"
+    );
+    terminal.unwrap();
+}
+
+/// As Codex's release builds do.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_that_hides_its_environment_holds_a_resume_back() {
+    use std::io::{BufRead, BufReader};
+    vendetta_layers_testing::serve();
+    let instance = vendetta_instance::Instance::new("hidden-agent");
+    let _entered = instance.enter();
+    instance.set_var("VENDETTA_TEST_RESUME_SETTLES_MS", "0");
+    let claim = cut_short();
+    // PR_SET_NAME, then PR_SET_DUMPABLE.
+    let hides = "import ctypes, sys; libc = ctypes.CDLL(None); \
+        libc.prctl(15, b'shared-agent', 0, 0, 0); libc.prctl(4, 0, 0, 0, 0); \
+        print(flush=True); sys.stdin.read()";
+    let mut child = vendetta_instance::command("python3")
+        .args(["-c", hides])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut said)
+        .unwrap();
+    let pid = child.id();
+    let hidden = vendetta_protocol_rt::process::environment(pid).is_none();
+    let runs = claim.over("shared", &Known::default());
+    let known = Known {
+        others: vec![pid],
+        ..Known::default()
+    };
+    let another = claim.over("shared", &known);
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    assert!(hidden);
+    let runs = format!("{:#}", runs.unwrap_err());
+    assert!(runs.contains(&format!("Process {pid} (")), "{runs}");
+    another.unwrap();
+}
+
 #[test]
 fn what_a_fenced_launch_starts_carries_the_mark_its_claim_keeps() {
     crate::agents::above::stand_in();
