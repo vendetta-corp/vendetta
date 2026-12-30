@@ -281,6 +281,9 @@ pub enum Refusal {
     /// The chat's project file declares where it runs.
     #[serde(rename = "declared")]
     Declared,
+    /// The chat's agent may not show this page.
+    #[serde(rename = "page_not_shown")]
+    PageNotShown,
     /// This chat or harness does not support the action.
     #[serde(rename = "unsupported")]
     ActionUnsupported,
@@ -323,6 +326,7 @@ impl Refusal {
             "project_no_checkout" => Self::ProjectNoCheckout,
             "chat_moved" => Self::ChatMoved,
             "declared" => Self::Declared,
+            "page_not_shown" => Self::PageNotShown,
             "unsupported" => Self::ActionUnsupported,
             _ => return None,
         };
@@ -377,6 +381,7 @@ impl Refusal {
             Self::ProjectNoCheckout => "This project has no checkout there and cannot be cloned.",
             Self::ChatMoved => "This chat has moved to another computer.",
             Self::Declared => "Its project's vendetta.toml says where it runs.",
+            Self::PageNotShown => "This chat's agent has no page of that name.",
             Self::ActionUnsupported => "This chat can't do that.",
         }
     }

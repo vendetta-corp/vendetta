@@ -77,8 +77,11 @@ pub(super) fn call(
             let Some(name) = request.args.page.clone() else {
                 return Ok(None);
             };
+            let from = request.args.topic.clone();
             let (at, page, name) = {
                 let state = shared.hub.lock();
+                // Before its home is asked.
+                state.check_shown(from.as_deref(), &name)?;
                 match state.page_home(&name) {
                     PageHome::On { worker, page } => (Some(worker), page, name),
                     PageHome::Here(page) if state.page_elsewhere(&page) => {
@@ -94,7 +97,7 @@ pub(super) fn call(
                     Err(error) if vendetta_protocol_rt::unanswered(&error) => (true, Some(error)),
                     Err(answer) => return Err(answer),
                 };
-                let opened = shared.hub.lock().open_page(&name, copy);
+                let opened = shared.hub.lock().open_page(from.as_deref(), &name, copy);
                 opened
                     .map_err(|missing| silent.unwrap_or(missing))
                     .map(Some)
