@@ -33,7 +33,7 @@ The owner's rules: change only when asked; add new ones here.
   one. While none is open, each heartbeat tells the state.
   Posted to an older helper in a session no one sits at (`claude -p`), it is open only while a turn is
   at work: Claude ends only once no request of a Mod's is. A pipe left open holds up no end.
-- The reply's text (`live.js`, `src/bridge/reads.rs`) goes out only while someone reads along, which a poll's answer
+- The reply's text (`live.js`, `crates/keeper/src/reads.rs`) goes out only while someone reads along, which a poll's answer
   says. `turn.step` reads a response's pieces only if someone did as it began: reading costs, and one let by
   cannot be taken up. Its hook awaits nothing: Escape fails what a hook waits on, shown in the terminal.
   A block ends as its row or as nothing (`live.js`, `piece`); never compare texts.
@@ -140,14 +140,11 @@ plan or other dialog, or close a panel.
 
 ## Without a terminal
 
-`src/bridge/keep/`: `… keep` starts `claude -p`, without the Mod.
+`src/bridge/keep/`: `… keep` starts `claude -p`, without the Mod. Any keeper's rules: `crates/keeper/AGENTS.md`.
 
-- Claude holds its pipes and outlives its keeper. Half a line written ends it.
-- Refuse what it can't do in a sentence; decline what nobody can answer.
 - The next keeper can't read a form again and shows it to be declined: note ids and the name a `/model` or `/effort` sets, never words. A card with Accept shows all that is asked.
 - Always allow sends only the rules its text tells whole.
 - Never set `CLAUDE_CODE_ENTRYPOINT`: it decides what an account may do.
-- Never start a Claude on a conversation another one has.
 - Claude's `later` is for order behind a command only.
 - Hook checks (`Stop`, `PostToolUse`, `UserPromptSubmit`) run off-thread under a 3 s deadline so
   nothing blocks the keeper loop; deploy handover waits while one is open and

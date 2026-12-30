@@ -1,16 +1,12 @@
-//! Who reads the reply as it is written, and what of it the Mod sent for them, in memory alone.
+//! Who reads the reply as it is written, and what of it came for them, in memory alone.
 
 use super::transport::respond_external;
-use super::wire::ReplyText;
 use serde_json::{Value, json};
 use std::{
     os::unix::net::UnixStream,
     time::{Duration, Instant},
 };
-use vendetta_harness::{
-    live::{Answer, LINGER, Live, MAX_LIVE_WAIT_MS},
-    wire::row_source,
-};
+use vendetta_harness::live::{Answer, LINGER, Live, MAX_LIVE_WAIT_MS};
 
 /// Reads waiting at once: one more has the oldest answered as it stands.
 const WAITING: usize = 8;
@@ -23,7 +19,7 @@ struct Read {
     deadline: Instant,
 }
 
-pub(super) struct Reads {
+pub struct Reads {
     live: Live,
     waiting: Vec<Read>,
     /// Until when someone counts as reading along.
@@ -31,7 +27,7 @@ pub(super) struct Reads {
 }
 
 impl Reads {
-    pub(super) fn new(keeper: String) -> Self {
+    pub fn new(keeper: String) -> Self {
         Self {
             live: Live::new(keeper),
             waiting: Vec::new(),
@@ -39,22 +35,22 @@ impl Reads {
         }
     }
     /// Whether anyone counts as reading along right now.
-    pub(super) fn reading(&self) -> bool {
+    pub fn reading(&self) -> bool {
         self.until.is_some()
     }
     /// More of block `number`, or with `whole` all of it so far.
-    pub(super) fn write(&mut self, number: u64, text: &str, whole: bool) {
+    pub fn write(&mut self, number: u64, text: &str, whole: bool) {
         self.live.write(number, text, whole);
     }
     /// Block `number` is whole, and the transcript's record `source`.
-    pub(super) fn stored(&mut self, number: u64, source: &str) {
+    pub fn stored(&mut self, number: u64, source: &str) {
         self.live.stored(number, source);
     }
     /// Block `number` is no part of the reply, stored or not.
-    pub(super) fn take_back(&mut self, number: u64) {
+    pub fn take_back(&mut self, number: u64) {
         self.live.take_back(number);
     }
-    pub(super) fn wait(
+    pub fn wait(
         &mut self,
         stream: UnixStream,
         response: Value,
@@ -75,20 +71,8 @@ impl Reads {
             deadline,
         });
     }
-    pub(super) fn heard(&mut self, reply: ReplyText) {
-        for piece in reply.pieces {
-            if !piece.gone {
-                self.live.write(piece.block, &piece.text, piece.whole);
-            } else {
-                self.live.take_back(piece.block);
-            }
-            if let Some(source) = piece.source {
-                self.live.stored(piece.block, &row_source(&source, 0));
-            }
-        }
-    }
     /// Answers whoever has something new to hear, or waited their time. Whether anyone reads along.
-    pub(super) fn answer(&mut self, now: Instant) -> bool {
+    pub fn answer(&mut self, now: Instant) -> bool {
         for read in std::mem::take(&mut self.waiting) {
             let answer = self.live.read(read.after.as_deref());
             if answer.news() || now >= read.deadline {
@@ -105,7 +89,7 @@ impl Reads {
     }
     /// Another conversation: nothing of the one before is told on, and whoever waits for that one
     /// hears nothing of this.
-    pub(super) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.live.clear();
         for mut read in self.waiting.drain(..) {
             stale(&mut read.response);
@@ -113,13 +97,13 @@ impl Reads {
         }
     }
     /// When [`Self::answer`] is next due, though nothing comes.
-    pub(super) fn due(&self) -> Option<Instant> {
+    pub fn due(&self) -> Option<Instant> {
         (self.waiting.iter().map(|read| read.deadline).min()).or(self.until)
     }
 }
 
 /// Has `response` refuse a read of a conversation that is not this one.
-pub(super) fn stale(response: &mut Value) {
+pub fn stale(response: &mut Value) {
     response["ok"] = json!(false);
     response["error"] = json!("stale_identity");
     response["rejected"] = json!(true);

@@ -13,6 +13,15 @@ pub fn update_label(provider: &str, running: Option<&str>) -> String {
 pub const FORCE_RESTART_PROMPT: &str =
     "It is working or waiting on a question. Restart it anyway? Its current turn stops.";
 
+/// The title of that confirmation, by where a switch takes the agent.
+pub fn question(name: &str, headless: Option<bool>) -> String {
+    match headless {
+        Some(true) => format!("Let {name} go on headless?"),
+        Some(false) => format!("Let {name} go on in a terminal?"),
+        None => format!("Restart {name}?"),
+    }
+}
+
 /// What a forced switch to headless or a terminal asks when the agent is busy.
 pub fn force_switch_prompt(headless: bool) -> &'static str {
     if headless {

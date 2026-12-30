@@ -3561,6 +3561,7 @@ final class AppModelTests: XCTestCase {
         let headlessAsks = await model.restart(topic: "t-checklist", headless: true)
         XCTAssertFalse(headlessAsks)
         XCTAssertEqual(MockSocket.restartedHeadless["t-checklist"], true)
+        XCTAssertEqual(model.toast?.text.hasSuffix(" goes on headless"), true)
         // Without a terminal there is none to look at.
         let closed = await wait { model.inspection == nil }
         XCTAssertTrue(closed)

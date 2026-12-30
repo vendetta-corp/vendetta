@@ -64,6 +64,33 @@
   },
   {
    "action": "restart",
+   "outcome": "done",
+   "message": "",
+   "subject": {
+    "name": "Release",
+    "headless": true
+   },
+   "toast": [
+    "Release goes on headless",
+    "done"
+   ]
+  },
+  {
+   "action": "restart",
+   "outcome": "done",
+   "message": "",
+   "subject": {
+    "name": "Release",
+    "headless": false,
+    "detail": "Its background server did not end its turn, which may go on in the background."
+   },
+   "toast": [
+    "Release goes on in a terminal. Its background server did not end its turn, which may go on in the background.",
+    "warning"
+   ]
+  },
+  {
+   "action": "restart",
    "outcome": "failed",
    "message": "busy: It is in a turn",
    "subject": {},

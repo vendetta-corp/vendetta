@@ -1,9 +1,9 @@
-//! Private Unix sockets, bounded framing, and HTTP control helpers for the Claude Mod bridge.
+//! Private Unix sockets and bounded framing.
 
-use super::{BODY_LIMIT, COMMANDS_LIMIT, EXTERNAL_LIMIT, IO_TIME, parent, private_dir, uid};
+use super::{COMMANDS_LIMIT, EXTERNAL_LIMIT, IO_TIME, parent, private_dir, uid};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     fs,
     io::{Read, Write},
@@ -20,17 +20,17 @@ use std::{
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct SocketOwner {
-    pub(super) root: u32,
-    pub(super) root_start: String,
-    pub(super) helper: u32,
-    pub(super) helper_start: String,
-    pub(super) uid: u32,
-    pub(super) dev: u64,
-    pub(super) ino: u64,
+pub struct SocketOwner {
+    pub root: u32,
+    pub root_start: String,
+    pub helper: u32,
+    pub helper_start: String,
+    pub uid: u32,
+    pub dev: u64,
+    pub ino: u64,
 }
 
-pub(super) fn same_private_socket(meta: &fs::Metadata, owner: &SocketOwner) -> bool {
+pub fn same_private_socket(meta: &fs::Metadata, owner: &SocketOwner) -> bool {
     meta.file_type().is_socket()
         && meta.uid() == owner.uid
         && meta.mode() & 0o777 == 0o600
@@ -38,7 +38,7 @@ pub(super) fn same_private_socket(meta: &fs::Metadata, owner: &SocketOwner) -> b
         && meta.ino() == owner.ino
 }
 
-pub(super) fn lifetime_gone(pid: u32, start: &str) -> Result<bool> {
+pub fn lifetime_gone(pid: u32, start: &str) -> Result<bool> {
     ensure!(
         pid > 1 && !start.is_empty() && start.bytes().all(|byte| byte.is_ascii_digit()),
         "Invalid helper lifetime"
@@ -55,11 +55,11 @@ pub(super) fn lifetime_gone(pid: u32, start: &str) -> Result<bool> {
 }
 
 /// How long a helper waits for the one it replaces to exit.
-pub(super) const RETIRE_TIME: Duration = Duration::from_secs(2);
+pub const RETIRE_TIME: Duration = Duration::from_secs(2);
 
 /// Ends helper `pid`, started at `start`, another direct child of this root:
 /// pinned first, so the signal reaches that exact process or none.
-pub(super) fn retire(pid: u32, start: &str, root: u32) -> Result<()> {
+pub fn retire(pid: u32, start: &str, root: u32) -> Result<()> {
     ensure!(pid != std::process::id(), "Socket owned by this helper");
     let pinned = vendetta_protocol_rt::process::Pinned::pin(pid)?;
     ensure!(
@@ -114,11 +114,11 @@ fn reclaim_unfinished(path: &Path, socket: Option<&fs::Metadata>) -> Result<()> 
     Ok(())
 }
 
-pub(super) fn reclaim_socket(path: &Path, root: u32, root_start: &str) -> Result<()> {
+pub fn reclaim_socket(path: &Path, root: u32, root_start: &str) -> Result<()> {
     reclaim_owned_socket(path, root, root_start, None)
 }
 
-pub(super) fn reclaim_owned_socket(
+pub fn reclaim_owned_socket(
     path: &Path,
     root: u32,
     root_start: &str,
@@ -173,9 +173,9 @@ pub(super) fn reclaim_owned_socket(
         helper.is_none_or(|(pid, start)| owner.helper == pid && owner.helper_start == start),
         "Companion socket helper mismatch"
     );
-    // Only the Mod Claude runs now starts a helper: a live one before it is a
+    // Only what the program runs now starts a helper: a live one before it is a
     // reloaded Mod's, whose reports have stopped. It goes, so the session's
-    // state keeps coming without waiting for Claude to drop the old Mod.
+    // state keeps coming without waiting for the program to drop the old Mod.
     // A helper retired here is proven gone by its pinned exit: asked again
     // at once, macOS knows nothing of a process between its exit and its
     // zombie, yet still finds its pid.
@@ -208,16 +208,17 @@ pub(super) fn reclaim_owned_socket(
     }
     // Recover the dead helper's control endpoint before discarding the external
     // endpoint's provenance, which is our only authoritative link to that helper.
-    if helper.is_none()
-        && path
-            .file_name()
-            .is_some_and(|name| name == format!("claude-{root}-{root_start}.sock").as_str())
-    {
+    let provider = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(&format!("-{root}-{root_start}.sock")))
+        .filter(|_| helper.is_none());
+    if let Some(provider) = provider {
         let control = path
             .parent()
             .context("Missing socket directory")?
             .join(format!(
-                "claude-control-{}-{}.sock",
+                "{provider}-control-{}-{}.sock",
                 owner.helper, owner.helper_start
             ));
         reclaim_owned_socket(
@@ -247,20 +248,15 @@ pub(super) fn reclaim_owned_socket(
     Ok(())
 }
 
-pub(super) struct Socket {
-    pub(super) listener: UnixListener,
-    pub(super) path: PathBuf,
-    pub(super) dev: u64,
-    pub(super) ino: u64,
-    pub(super) owner_inode: Option<(u64, u64)>,
+pub struct Socket {
+    pub listener: UnixListener,
+    pub path: PathBuf,
+    pub dev: u64,
+    pub ino: u64,
+    pub owner_inode: Option<(u64, u64)>,
 }
 impl Socket {
-    pub(super) fn bind(
-        path: PathBuf,
-        root: u32,
-        root_start: &str,
-        helper_start: &str,
-    ) -> Result<Self> {
+    pub fn bind(path: PathBuf, root: u32, root_start: &str, helper_start: &str) -> Result<Self> {
         reclaim_socket(&path, root, root_start)?;
         let listener = UnixListener::bind(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
@@ -319,7 +315,7 @@ impl Drop for Socket {
         }
     }
 }
-pub(super) fn read_line(reader: &mut impl Read, limit: usize) -> Result<Vec<u8>> {
+pub fn read_line(reader: &mut impl Read, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut byte = [0];
     while bytes.len() < limit {
@@ -332,9 +328,9 @@ pub(super) fn read_line(reader: &mut impl Read, limit: usize) -> Result<Vec<u8>>
     bail!("Frame exceeds limit")
 }
 // A fixed wall-clock deadline applies across every read, including trickled bytes.
-pub(super) struct DeadlineReader<'a, R> {
-    pub(super) reader: &'a mut R,
-    pub(super) deadline: Instant,
+pub struct DeadlineReader<'a, R> {
+    pub reader: &'a mut R,
+    pub deadline: Instant,
 }
 impl<R: Read + AsRawFd> Read for DeadlineReader<'_, R> {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
@@ -371,9 +367,9 @@ impl<R: Read + AsRawFd> Read for DeadlineReader<'_, R> {
         self.reader.read(bytes)
     }
 }
-pub(super) struct DeadlineWriter<'a> {
-    pub(super) stream: &'a mut UnixStream,
-    pub(super) deadline: Instant,
+pub struct DeadlineWriter<'a> {
+    pub stream: &'a mut UnixStream,
+    pub deadline: Instant,
 }
 impl Write for DeadlineWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -389,98 +385,7 @@ impl Write for DeadlineWriter<'_> {
         Ok(())
     }
 }
-pub(super) fn http(stream: &mut UnixStream) -> Result<(String, Vec<u8>)> {
-    let deadline = Instant::now() + IO_TIME;
-    let mut header = Vec::new();
-    while !header.ends_with(b"\r\n\r\n") {
-        ensure!(
-            header.len() < 8192 && Instant::now() < deadline,
-            "HTTP header exceeds limit"
-        );
-        stream.set_read_timeout(Some(
-            deadline
-                .saturating_duration_since(Instant::now())
-                .max(Duration::from_millis(1)),
-        ))?;
-        let mut byte = [0];
-        stream.read_exact(&mut byte)?;
-        header.push(byte[0]);
-    }
-    let header = std::str::from_utf8(&header)?;
-    let mut lines = header.split("\r\n");
-    let request = lines.next().context("Missing HTTP request")?;
-    let fields: Vec<_> = request.split(' ').collect();
-    ensure!(
-        fields.len() == 3
-            && fields[0] == "POST"
-            && fields[2] == "HTTP/1.1"
-            && matches!(
-                fields[1],
-                "/state" | "/poll" | "/settle" | "/commands" | "/delivery" | "/row" | "/decision"
-            ),
-        "Invalid HTTP request"
-    );
-    let mut length = None;
-    for line in lines.filter(|line| !line.is_empty()) {
-        let (name, value) = line.split_once(':').context("Invalid HTTP header")?;
-        ensure!(
-            !name.eq_ignore_ascii_case("transfer-encoding"),
-            "Chunked framing prohibited"
-        );
-        if name.eq_ignore_ascii_case("content-length") {
-            ensure!(
-                length.is_none()
-                    && !value.trim().is_empty()
-                    && value.trim().bytes().all(|b| b.is_ascii_digit()),
-                "Invalid content length"
-            );
-            length = Some(value.trim().parse::<usize>()?);
-        }
-    }
-    let length = length.context("Content length required")?;
-    ensure!(length <= BODY_LIMIT, "HTTP body exceeds limit");
-    let mut body = vec![0; length];
-    stream.set_read_timeout(Some(
-        deadline
-            .saturating_duration_since(Instant::now())
-            .max(Duration::from_millis(1)),
-    ))?;
-    DeadlineReader {
-        reader: stream,
-        deadline,
-    }
-    .read_exact(&mut body)?;
-    Ok((fields[1].to_owned(), body))
-}
-/// Whether something waits to be read on `stream`: from a peer that has sent all
-/// it had to, that it closed.
-pub(super) fn readable(stream: &UnixStream) -> bool {
-    let mut byte = [0];
-    // SAFETY: the kernel writes at most one byte into `byte`.
-    let read = unsafe {
-        libc::recv(
-            stream.as_raw_fd(),
-            byte.as_mut_ptr().cast(),
-            1,
-            libc::MSG_PEEK | libc::MSG_DONTWAIT,
-        )
-    };
-    read >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock
-}
-pub(super) fn respond_http(stream: &mut UnixStream, result: Result<Value>) {
-    let (status, value) = match result {
-        Ok(value) => ("200 OK", value),
-        Err(_) => ("400 Bad Request", json!({"v":1,"ok":false})),
-    };
-    if let Ok(body) = serde_json::to_vec(&value) {
-        let mut writer = DeadlineWriter {
-            stream,
-            deadline: Instant::now() + IO_TIME,
-        };
-        let _ = write!(writer, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).and_then(|_| writer.write_all(&body));
-    }
-}
-pub(super) fn respond_external(stream: &mut UnixStream, value: &Value) {
+pub fn respond_external(stream: &mut UnixStream, value: &Value) {
     // A block's text may be escaped to several times its length.
     let long = value.get("commands").is_some() || value.get("blocks").is_some();
     let limit = if long { COMMANDS_LIMIT } else { EXTERNAL_LIMIT };
