@@ -21,10 +21,10 @@ use std::{
 use super::{
     Kit,
     tool_detail::{CHUNK, SCAN_BYTES, SCAN_TIME, end_of, open_exact, scan_back},
-    transcripts::MAX_LINE_BYTES,
+    transcripts::{MAX_LINE_BYTES, log::records_before},
 };
 use crate::{
-    plugin::{Background, JobAt, JobOutput},
+    plugin::{Background, JobAt, JobOutput, JobWords},
     status::MAX_BACKGROUND,
     wire::{JobTold, JobsRead, JobsTold},
 };
@@ -143,6 +143,7 @@ impl Index {
         // Every call met, as the record of a job it started comes after it.
         let mut calls: HashMap<String, Line> = HashMap::new();
         let mut end = self.end;
+        let earlier = file.try_clone()?;
         let whole = scan_back(
             file,
             len,
@@ -152,7 +153,12 @@ impl Index {
             MAX_LINE_BYTES as u64,
             |at, line| {
                 end = end.max(at + line.len() as u64);
-                if let Ok(value) = serde_json::from_slice::<Value>(line) {
+                if let Ok(mut value) = serde_json::from_slice::<Value>(line) {
+                    let starts = |work: &Background| matches!(work, Background::Started(_));
+                    if kit.plugin.background(&value).iter().any(starts) {
+                        let mut before = records_before(&earlier, at);
+                        value = kit.plugin.placed(value, &mut before);
+                    }
                     let line = (at, line.len());
                     if kit.plugin.names_job_output(&value, path) {
                         self.named = self.named.max(Some(line));
@@ -228,13 +234,11 @@ pub(super) fn read(kit: &Kit, indexes: &Mutex<Indexes>, read: &JobsRead) -> Resu
     for id in ids {
         let start = index.started.get(id);
         let record = start.and_then(|start| line_at(&mut file, start.told));
-        let input = start.and_then(|start| call_input(kit, &mut file, start));
-        let text = |name: &str| {
-            input
-                .as_ref()
-                .and_then(|input| input[name].as_str())
-                .filter(|text| !text.trim().is_empty())
-        };
+        let words = start.and_then(|start| words(kit, &mut file, start));
+        let JobWords {
+            description,
+            command,
+        } = words.unwrap_or_default();
         let started_ms = record
             .as_ref()
             .and_then(super::transcripts::stamp)
@@ -247,7 +251,7 @@ pub(super) fn read(kit: &Kit, indexes: &Mutex<Indexes>, read: &JobsRead) -> Resu
                 .is_some_and(|ended| *ended > start.told.0)
         });
         if read.open.as_ref() == Some(id) {
-            let command = text("command").map(|text| start_of(&plain(text)));
+            let command = command.as_deref().map(|text| start_of(&plain(text)));
             let named = index.named.and_then(|line| line_at(&mut file, line));
             let environment = read.pid.and_then(super::sessions::environment);
             let output = record.as_ref().and_then(|started| {
@@ -279,7 +283,7 @@ pub(super) fn read(kit: &Kit, indexes: &Mutex<Indexes>, read: &JobsRead) -> Resu
         }
         told.jobs.push(JobTold {
             id: id.clone(),
-            title: text("description").or_else(|| text("command")).map(title),
+            title: description.as_deref().or(command.as_deref()).map(title),
             started_ms,
             ended,
         });
@@ -304,7 +308,8 @@ fn gone(pid: u32, started_ms: Option<i64>, output: Option<&JobOutput>) -> bool {
     use vendetta_protocol_rt::process::{descriptor, process_start, started_ms as since};
     let agent = process_start(pid);
     if let (Some(job), Some(agent)) = (started_ms, since(&agent))
-        && job < agent
+        // A harness may stamp whole seconds.
+        && job / 1000 < agent / 1000
     {
         return true;
     }
@@ -332,13 +337,13 @@ fn line_at(file: &mut File, (at, length): Line) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// What the call that started a job was given.
-fn call_input(kit: &Kit, file: &mut File, start: &Start) -> Option<Value> {
+/// What the call that started a job says of it.
+fn words(kit: &Kit, file: &mut File, start: &Start) -> Option<JobWords> {
     let record = line_at(file, start.call?)?;
     let ids = kit.plugin.call_ids(&record);
     let at = ids.iter().position(|id| *id == start.call_id)?;
-    let (_, _, input) = kit.plugin.full_calls(&record).into_iter().nth(at)?;
-    Some(kit.plugin.call_input(input).into_owned())
+    let (_, name, input) = kit.plugin.full_calls(&record).into_iter().nth(at)?;
+    Some(kit.plugin.job_words(name, &kit.plugin.call_input(input)))
 }
 
 /// `text` on one line, at most [`TITLE_CHARS`] long.
