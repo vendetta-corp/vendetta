@@ -5,7 +5,7 @@ import { store, useApp } from "../../model/store";
 
 /** An attachment's object URL, downloaded once and cached in this browser. */
 export function useBlobUrl(id: string | undefined): { url?: string; done: boolean } {
-  const online = useOnline();
+  const online = useApp((s) => s.isOnline);
   // Given up, it fetches again when the store offers it: a picture that failed while a worker restarted shows without a reload.
   const round = useApp((s) => (id ? (s.fetchRounds.get(id) ?? 0) : 0));
   const [result, setResult] = useState<{ id?: string; url?: string; done: boolean }>(() => ({ id, url: id ? store.blobs.url(id) : undefined, done: !!(id && store.blobs.url(id)) }));
@@ -38,10 +38,4 @@ export function useBlobUrl(id: string | undefined): { url?: string; done: boolea
     };
   }, [id, online, round]);
   return result.id === id ? result : { done: false };
-}
-
-function useOnline(): boolean {
-  const [online, setOnline] = useState(store.isOnline);
-  useEffect(() => store.subscribe(() => setOnline(store.isOnline)), []);
-  return online;
 }
