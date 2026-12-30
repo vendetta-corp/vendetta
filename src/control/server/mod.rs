@@ -585,7 +585,7 @@ impl Server {
     pub(crate) fn agent_watcher(&self) -> vendetta_projects::projects::reconcile::Watcher {
         let hub = self.hub.clone();
         Arc::new(move || {
-            let (sender, receiver) = mpsc::sync_channel(8);
+            let (sender, receiver) = mpsc::channel();
             hub.lock().unwrap().watchers.push(sender);
             list_order::stir();
             receiver
@@ -600,7 +600,7 @@ impl Server {
     }
 
     pub(crate) fn watch_agents(&self) -> Receiver<Listing> {
-        let (sender, receiver) = mpsc::sync_channel(8);
+        let (sender, receiver) = mpsc::channel();
         self.hub.lock().unwrap().watchers.push(sender);
         list_order::stir();
         receiver

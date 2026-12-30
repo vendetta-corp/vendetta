@@ -2413,6 +2413,7 @@ test("a model or effort changed between turns is told as omp writes it to its se
     await f.emit("agent_start");
     await f.emit("agent_end", { messages: [] });
     expect(told()).toBeUndefined();
+    const ended = JSON.parse(readFileSync(f.stateFile, "utf8")).updated_ms;
     f.ctx.model = { provider: "fixture", id: "another-model" };
     appendFileSync(file, "{}\n");
     await until(() => told() !== undefined);
@@ -2425,6 +2426,8 @@ test("a model or effort changed between turns is told as omp writes it to its se
     appendFileSync(file, "{}\n");
     await delay(100); // sleep-ok: nothing may be told of it
     expect(told()).toBe(last);
+    // Nor is any of it news of the turn.
+    expect(JSON.parse(readFileSync(f.stateFile, "utf8")).updated_ms).toBe(ended);
   } finally { await f.close(); global[ownerKey] = owner; }
 });
 

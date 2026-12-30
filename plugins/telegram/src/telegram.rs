@@ -583,12 +583,12 @@ impl Transport for Telegram {
             .as_object()
             .ok_or_else(|| anyhow!("Invalid rendered Telegram progress"))?;
         ensure!(
-            fields
-                .keys()
-                .all(|key| matches!(key.as_str(), "text" | "entities" | "link_preview_options"))
-                && message.payload["entities"].is_array()
+            fields.keys().all(|key| matches!(
+                key.as_str(),
+                "text" | "entities" | "link_preview_options" | "reply_markup"
+            )) && message.payload["entities"].is_array()
                 && message.payload["link_preview_options"] == json!({"is_disabled": true}),
-            "Telegram progress must use rendered entities without buttons or previews"
+            "A Telegram edit must use rendered entities without previews"
         );
         let text = message.payload["text"]
             .as_str()
@@ -601,13 +601,16 @@ impl Transport for Telegram {
         );
         // Telegram edits use chat/message IDs, not a topic field. Verify the
         // returned topic against the same destination used for the tracked send.
-        let payload = json!({
+        let mut payload = json!({
             "chat_id": self.owner_id,
             "message_id": id,
             "text": text,
             "entities": message.payload["entities"],
             "link_preview_options": {"is_disabled": true},
         });
+        if let Some(markup) = message.payload.get("reply_markup") {
+            payload["reply_markup"] = inline_keyboard(markup)?;
+        }
         let result = match self.request("editMessageText", &payload) {
             Ok(result) => result,
             Err(error) if error.is::<MessageNotModified>() => return Ok(()),

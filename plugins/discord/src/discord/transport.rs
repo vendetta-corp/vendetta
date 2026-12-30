@@ -426,7 +426,7 @@ impl Transport for Discord {
         message: &Rendered,
     ) -> Result<()> {
         ensure!(snowflake(message_id), "Invalid Discord message ID");
-        let mut payload = self.payload(message, false)?;
+        let mut payload = self.payload(message, true)?;
         let channel = self.pin(destination, false)?;
         let current = self.pin_message(&channel, message_id)?;
         prepare_edit(&mut payload, &current);

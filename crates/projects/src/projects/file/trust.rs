@@ -618,6 +618,7 @@ pub fn adopt(
             superseded: false,
             untrusted: !trusted,
             starting: None,
+            resuming: false,
             place: None,
             spec: spec.spec(&checked.project),
         });

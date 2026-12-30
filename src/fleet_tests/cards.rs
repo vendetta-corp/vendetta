@@ -333,7 +333,7 @@ fn one_yes_confirms_the_same_change_on_every_worker() {
     let hash = vendetta_protocol::secrets::changes_hash(&rows);
     confirm["hash"] = json!(hash);
     other["id"] = json!(vendetta_protocol::secrets::raised_request_id(&hash));
-    let _link = c.link(&coordinator, asking(json!([other]), |_| Ok(json!({}))));
+    let link = c.link(&coordinator, asking(json!([other]), |_| Ok(json!({}))));
     wait(
         || format!("c asks anew: {:?}", cards(a)),
         || {
@@ -342,6 +342,21 @@ fn one_yes_confirms_the_same_change_on_every_worker() {
             (names == [vec!["c"]] && cards[0].to_string().contains("--two")).then_some(())
         },
     );
+    // Its link ends: A's chats hear of it, and find it not linked.
+    let router = a.0.subscribed(&[Topic::Workers]);
+    drop(link);
+    wait(
+        || format!("A hears that c left: {:?}", cards(a)),
+        || {
+            let event = router.next_event(Duration::from_millis(200)).unwrap();
+            (event == Some(Event::Workers)).then_some(())
+        },
+    );
+    let (listed, unanswered) = cards(a);
+    assert!(listed.is_empty(), "{listed:?}");
+    assert_eq!(unanswered.len(), 1);
+    let answer = a.owner("secret_requests", json!({}));
+    assert_ne!(answer["unanswered"][0]["asked"], true, "{answer}");
 }
 
 /// Shown and decided on another worker, a card keeps the rules of the one whose

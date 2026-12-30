@@ -99,6 +99,7 @@ def main():
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
                    VENDETTA_TEST_RELAY_WINDOW_MS='300', VENDETTA_TEST_AGENT_SCAN_MS='250',
                    VENDETTA_TEST_ALERT_HOLD_MS='250', VENDETTA_TEST_ALERT_REPEAT_MS='100', VENDETTA_TEST_FAST_RESTARTS='1',
+                   VENDETTA_TEST_RESUME_SETTLES_MS='1000',
                    VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1')
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env,
                        capture_output=True)
@@ -131,9 +132,16 @@ def main():
         def screens():
             return '\n'.join(tmux('capture-pane', '-p', '-t', name) for name in ('lead', *MEMBERS))
 
+        def declared(name):
+            """What the worker says of the agents a project file declares there."""
+            try:
+                return [file['agents'] for file in call('project_files')['files'] if file['folder'] == str(folders[name])]
+            except (OSError, ValueError, AssertionError) as error:
+                return error
+
         def is_(name, *states):
-            return wait(lambda: agent(name, *states), lambda: f'{name} is not {states}: {agent(name)}\n{screens()}',
-                        timeout=90)
+            return wait(lambda: agent(name, *states), lambda: f'{name} is not {states}: {agent(name)}\n{updates()}\n'
+                        f'{declared(name)}\n{screens()}', timeout=90)
 
         def send(name, text):
             sent = call('send_message', {'id': is_(name)['id'], 'text': text})

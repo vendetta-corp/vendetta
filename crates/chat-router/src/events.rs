@@ -166,6 +166,7 @@ impl Router {
                 Event::Harnesses => self.harnesses_read = false,
                 Event::Alerts => self.alerts.due = true,
                 Event::Secrets { changed } => self.secrets.changed(&changed),
+                Event::Workers => self.secret_workers_changed(),
                 Event::Live => self.live.due = true,
                 Event::Notes => self.notes.due = true,
                 Event::Prompts => self.receipts.due = true,
@@ -198,7 +199,6 @@ impl Router {
                 | Event::Notifications
                 | Event::Activity { .. }
                 | Event::Coordinator
-                | Event::Workers
                 | Event::ChatLog { .. }
                 | Event::Canvas
                 | Event::Projects

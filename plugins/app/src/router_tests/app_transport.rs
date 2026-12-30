@@ -5049,6 +5049,13 @@ fn own_card(others: &[(&str, &str)]) -> Value {
             "changes": [{"title": "harnesses.fixture.args (new)", "detail": "\"[\\\"--one\\\"]\""}]}})
 }
 
+/// Whether a press was answered with words that start so.
+fn told(hub: &crate::app::Hub, words: &str) -> bool {
+    let state = hub.lock();
+    let mut toasts = state.direct.iter().map(|direct| &direct.payload["text"]);
+    toasts.any(|text| text.as_str().is_some_and(|text| text.starts_with(words)))
+}
+
 /// The events the devices were told after `cursor`.
 fn events_since(hub: &crate::app::Hub, cursor: u64) -> Vec<Value> {
     let state = hub.lock();
@@ -5060,7 +5067,7 @@ fn events_since(hub: &crate::app::Hub, cursor: u64) -> Vec<Value> {
 }
 
 #[test]
-fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
+fn an_app_secret_card_of_a_slow_worker_is_hidden_once_a_press_finds_it_out_of_reach() {
     const WORKER: &str = "00112233aabbccdd";
     let (_directory, harness, hub, mut router) = app_fixture("running");
     router.configure_secret_approvals(true);
@@ -5092,11 +5099,20 @@ fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
     let cards = reread(&mut router);
     assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
     assert_eq!(cards[1]["secret"]["decision"], json!({"state": "closed"}));
-    // A press decides nothing, and leaves the card as it is. It asks for that one
+    // A press decides nothing, and hides the card. It asks for that one
     // request, so a card of this worker's own waits for no other's.
+    let before = cards[0].clone();
+    let unread = hub.lock().unread();
     harness.lock().secret_reads.clear();
     assert!(app_press(&hub, &topic, "Once"));
     let cards = reread(&mut router);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(hub.lock().unread(), unread - 1);
+    assert_eq!(cards[0]["secret"]["decision"], json!({"state": "closed"}));
+    assert!(told(
+        &hub,
+        "studio can't be reached now. Nothing was decided;"
+    ));
     assert!(
         harness
             .lock()
@@ -5104,15 +5120,22 @@ fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
             .contains(&json!({"request": id}))
     );
     assert!(harness.lock().secret_decisions.is_empty());
-    assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
 
-    // It answers, and goes before the decision leaves.
+    // It answers: the same message holds its card again, with new buttons. It goes
+    // before the decision leaves, and is back at the next look.
     harness.lock().secret_requests = vec![request];
     harness.lock().secrets_unanswered.clear();
+    let cards = reread(&mut router);
+    assert_eq!(cards[0]["id"], before["id"]);
+    assert_eq!(cards[0]["text"], before["text"]);
+    assert_ne!(cards[0]["buttons"], before["buttons"]);
+    assert_eq!(hub.lock().unread(), unread);
     harness.lock().refuse_secret_decide =
         Some("worker_unreachable: studio is not linked to the coordinator now".into());
     assert!(app_press(&hub, &topic, "Once"));
-    let cards = reread(&mut router);
+    assert_eq!(reread(&mut router).len(), 1);
+    router.tick().unwrap();
+    let cards = secret_cards(&hub);
     assert!(cards[0].get("buttons").is_some(), "{}", cards[0]);
 
     // The link ends with the decision on its way: whether it was made is unknown.
@@ -5156,6 +5179,134 @@ fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
         json!({"state": "allowed", "scope": "once"})
     );
     assert_eq!(cards.len(), 3);
+}
+
+/// A card whose computer leaves is nowhere until that is back: not in the chat, in no
+/// count, and its old buttons decide nothing.
+#[test]
+fn a_card_is_hidden_while_its_computer_is_not_linked() {
+    const WORKER: &str = "00112233aabbccdd";
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let (sender, pushes) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let mut phone = vendetta_kit::chat::Chat::new();
+    phone.apply(&hub.lock().snapshot_json());
+    let mut cursor = hub.lock().seq;
+    let mut waiting = |hub: &crate::app::Hub| -> Vec<(String, Vec<String>)> {
+        for event in events_since(hub, cursor) {
+            phone.apply(&event);
+        }
+        cursor = hub.lock().seq;
+        // One that connects now sees the same.
+        let mut fresh = vendetta_kit::chat::Chat::new();
+        fresh.apply(&hub.lock().snapshot_json());
+        let [live, fresh] = [&phone, &fresh].map(|phone| {
+            let root = phone.state.messages.get("").map_or(&[][..], Vec::as_slice);
+            let cards = vendetta_kit::secret_card::waiting(root).into_iter();
+            cards
+                .map(|card| {
+                    let requester = card.secret.as_ref().unwrap().requester.clone();
+                    (card.id.clone(), requester.computers.unwrap())
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(live, fresh);
+        live
+    };
+    let mut own = own_card(&[]);
+    own["id"] = json!(vendetta_protocol::worker_prompt(WORKER, "r-own"));
+    harness.lock().secret_requests = vec![own.clone()];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    let shown = waiting(&hub);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].1, ["mac"]);
+    let first = secret_cards(&hub).remove(0);
+
+    // It leaves the network: only its link says so.
+    harness.lock().secret_requests.clear();
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    harness.lock().secrets_unlinked = true;
+    inbox.push(vendetta_protocol::Event::Workers);
+    router.tick().unwrap();
+    assert!(waiting(&hub).is_empty());
+    assert!(secret_cards(&hub).is_empty());
+    // Hidden, it is looked for no more until something changes.
+    harness.lock().secret_reads.clear();
+    inbox.push(vendetta_protocol::Event::Workers);
+    router.tick().unwrap();
+    assert!(harness.lock().secret_reads.is_empty());
+
+    // Linked again, it still waits: the same card, told to no one a second time.
+    harness.lock().secret_requests = vec![own];
+    harness.lock().secrets_unanswered.clear();
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(waiting(&hub), shown);
+    // After the card's own push, only the one that took its notice off the phone.
+    let pushed: Vec<String> = pushes.try_iter().map(|notice| notice.body).collect();
+    assert_eq!(
+        pushed,
+        ["mac asks you to confirm settings from the coordinator", ""]
+    );
+    // A tap on the card of before decides nothing.
+    let id = first["id"].as_str().unwrap();
+    let old = first["buttons"][0][0]["data"].as_str().unwrap();
+    assert!(hub.press(7, None, id, old, None, None).is_err());
+    router.tick().unwrap();
+    assert!(harness.lock().secret_decisions.is_empty());
+
+    // Decided there while it is away, it is closed once that is known.
+    harness.lock().secret_requests.clear();
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    inbox.push(vendetta_protocol::Event::Workers);
+    router.tick().unwrap();
+    assert!(waiting(&hub).is_empty());
+    harness.lock().secrets_unanswered.clear();
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert!(waiting(&hub).is_empty());
+    let cards = secret_cards(&hub);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["secret"]["decision"], json!({"state": "closed"}));
+}
+
+/// One card for two computers names the one that is left, and both once they are back.
+#[test]
+fn a_card_of_two_computers_stays_for_the_one_that_is_linked() {
+    const WORKER: &str = "00112233aabbccdd";
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let studio = vendetta_protocol::worker_prompt(WORKER, "r-studio");
+    let both = own_card(&[("studio", &studio)]);
+    let mut show = |request: &Value, away: bool, event| {
+        harness.lock().secret_requests = vec![request.clone()];
+        harness.lock().secrets_unlinked = true;
+        harness.lock().secrets_unanswered = away.then(|| WORKER.into()).into_iter().collect();
+        inbox.push(event);
+        router.tick().unwrap();
+        let mut cards = secret_cards(&hub);
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0].get("buttons").is_some());
+        let card = cards.remove(0);
+        (
+            card["id"].clone(),
+            card["secret"]["requester"]["computers"].clone(),
+        )
+    };
+    let (id, names) = show(&both, false, secrets_changed());
+    assert_eq!(names, json!(["mac", "studio"]));
+    let left = show(&own_card(&[]), true, vendetta_protocol::Event::Workers);
+    assert_eq!(left, (id.clone(), json!(["mac"])));
+    let back = show(&both, false, secrets_changed());
+    assert_eq!(back, (id, json!(["mac", "studio"])));
 }
 
 #[test]
