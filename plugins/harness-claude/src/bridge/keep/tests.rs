@@ -4351,6 +4351,9 @@ fn a_turn_claude_ended_after_its_result_is_over_and_any_other_is_not() {
     };
     assert!(ends(&|_| {}), "in the middle of it");
     assert!(!ends(&|keeper| hears(keeper, result)));
+    // Claude may say this of a turn it can't go on with, and exit.
+    let failed = r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#;
+    assert!(ends(&|keeper| hears(keeper, failed)));
     // The next one began at once, with no rest between.
     assert!(ends(&|keeper| {
         hears(keeper, result);
