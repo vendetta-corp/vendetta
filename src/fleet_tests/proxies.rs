@@ -626,8 +626,10 @@ fn a_harness_is_judged_anew_when_the_coordinator_says_which_logins_it_has() {
         wait(
             || what.to_owned(),
             || {
-                let known = worker.0.run(crate::worker::harnesses::known)?;
+                let known =
+                    (worker.0).run(|| crate::worker::harnesses::known(worker.0.config()))?;
                 let routed = known
+                    .harnesses
                     .iter()
                     .find(|one| one.harness == vendetta_layers_testing::ROUTED)?;
                 is(routed.refused.as_deref()).then_some(())
@@ -653,6 +655,9 @@ fn a_harness_is_judged_anew_when_the_coordinator_says_which_logins_it_has() {
 #[test]
 fn a_login_the_coordinator_says_it_lacks_is_this_workers_own() {
     let (_coordinator, worker) = routing(ROUTED);
+    let home = worker.state().join("fixture-home");
+    std::fs::create_dir_all(&home).unwrap();
+    worker.0.instance.set_var("FIXTURE_AGENT_DIR", &home);
     let all = [
         "codex/own",
         "codex/coordinator",
@@ -688,6 +693,37 @@ fn a_login_the_coordinator_says_it_lacks_is_this_workers_own() {
         refused.contains("login_unavailable: the coordinator has no Codex login"),
         "{refused}"
     );
+
+    // Nor has this worker one: a start still takes its own, which can sign in.
+    let marked = || {
+        let options = worker.call("launch_options", json!({}));
+        let providers = options["providers"].as_array().unwrap();
+        let entry = providers
+            .iter()
+            .find(|entry| entry["provider"] == vendetta_layers_testing::ROUTED)
+            .unwrap();
+        let logins = entry["logins"].as_array().unwrap().iter();
+        logins
+            .filter(|login| login["signed_out"] == true)
+            .map(|login| format!("{}/{}", login["provider"], login["source"]).replace('"', ""))
+            .collect::<Vec<_>>()
+    };
+    assert!(marked().is_empty());
+    let signed_out = home.join("signed-out");
+    std::fs::write(&signed_out, "").unwrap();
+    assert_eq!(marked(), ["codex/own"]);
+    assert_eq!(menu(&worker), (default, offered));
+    std::fs::remove_file(&signed_out).unwrap();
+    assert!(marked().is_empty());
+
+    // What it said holds over a restart, before it says any again.
+    let worker = worker.restart();
+    assert_eq!(menu(&worker).0, "codex/own");
+    wait(
+        || format!("its logins are not served: {}", worker.status()),
+        || (worker.status()["state"] == "linked").then_some(()),
+    );
+    assert_eq!(menu(&worker).0, "codex/own");
 
     // None it is, until it is seen there.
     says(&worker, codex(json!({"present": false})));

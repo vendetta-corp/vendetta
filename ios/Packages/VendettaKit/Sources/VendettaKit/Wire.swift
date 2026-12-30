@@ -1480,11 +1480,15 @@ public struct WireLaunchLogin: Codable, Equatable, Sendable {
 	/// What the Login row calls a harness's own login ("omp's own login");
 	/// it words the others by the place's computer ("Claude on desk").
 	public let label: String
+	/// The coordinator has none, so it falls to this computer's own, which
+	/// has none either: the row says "signed out" beside it.
+	public let signed_out: Bool?
 
-	public init(provider: WireLoginProvider, source: WireLoginSource, label: String) {
+	public init(provider: WireLoginProvider, source: WireLoginSource, label: String, signed_out: Bool?) {
 		self.provider = provider
 		self.source = source
 		self.label = label
+		self.signed_out = signed_out
 	}
 }
 

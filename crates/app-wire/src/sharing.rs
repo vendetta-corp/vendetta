@@ -163,6 +163,10 @@ pub struct LaunchLogin {
     /// What the Login row calls a harness's own login ("omp's own login");
     /// it words the others by the place's computer ("Claude on desk").
     pub label: String,
+    /// The coordinator has none, so it falls to this computer's own, which
+    /// has none either: the row says "signed out" beside it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed_out: bool,
 }
 
 /// What placement rules deny one harness on one place (`options.placement`).

@@ -1916,13 +1916,14 @@ its mark from that worker's `run` in `workers`, as the kit's `PlaceView.run` is 
 (`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
 `places`, or `auto`, which ends `pinned`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label}], default_login?:{provider, source}}], project_teams?, placement?, headless?}`:
+`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label, signed_out?}], default_login?:{provider, source}}], project_teams?, placement?, headless?}`:
 what `create` may take, `project_teams` (`{PROJECT: {PROVIDER: {model?, effort?}}}`) a
 project's team settings where its workflows set others than `team`; its efforts are the [harness](#harnesses)'s, and a running agent of one
 with `changes_model_live` takes `set_choice`. `logins` is every login a new agent of the
 provider can start on here (`provider` `claude`, `codex`, `google`, or `native`, the
 harness's own; `source` `own` or `coordinator`, coordinator ones only while joined and
-served; `label` what the Login row calls a `native` one, the others worded by their computer), `default_login` the one a create naming none takes;
+served; `label` what the Login row calls a `native` one, the others worded by their computer; `signed_out`: the
+coordinator has no such login and neither has this worker, whose own a start takes), `default_login` the one a create naming none takes;
 a model's `login` is the login it runs on (absent: every one), `source` set when only that
 source has it, so the model list shows the picked login's. `placement`
 (`{PLACE: {PROVIDER: {reason?, logins?:[{provider, source, reason}], default_login?}}}`, only

@@ -32,7 +32,15 @@
         ],
         "default_login": {"provider": "claude", "source": "own"}
       },
-      {"provider": "opencode", "models": [], "team": {}}
+      {"provider": "opencode", "models": [], "team": {}},
+      {
+        "provider": "codex", "models": [], "team": {},
+        "logins": [
+          {"provider": "codex", "source": "own", "label": "Codex · This worker", "signed_out": true},
+          {"provider": "codex", "source": "coordinator", "label": "Codex · Coordinator"}
+        ],
+        "default_login": {"provider": "codex", "source": "own"}
+      }
     ],
     "placement": {
       "mac": {
@@ -78,6 +86,20 @@
       "denied": false, "reason": null,
       "selected": "codex/own",
       "denials": {"claude/own": "shared box", "claude/coordinator": "shared box"}
+    },
+    {
+      "place": "host", "provider": "codex", "host": "desk",
+      "labels": ["Codex on desk · signed out", "Codex on the coordinator"],
+      "denied": false, "reason": null,
+      "selected": "codex/own",
+      "denials": {}
+    },
+    {
+      "place": "mac", "provider": "codex", "host": "mac",
+      "labels": ["Codex on mac", "Codex on the coordinator"],
+      "denied": false, "reason": null,
+      "selected": "codex/own",
+      "denials": {}
     },
     {
       "place": "host", "provider": "opencode",

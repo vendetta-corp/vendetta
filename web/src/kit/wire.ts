@@ -936,6 +936,11 @@ export interface LaunchLogin {
 	 * it words the others by the place's computer ("Claude on desk").
 	 */
 	label: string;
+	/**
+	 * The coordinator has none, so it falls to this computer's own, which
+	 * has none either: the row says "signed out" beside it.
+	 */
+	signed_out?: boolean;
 }
 
 /** A login a placement rule denies, and why. */
