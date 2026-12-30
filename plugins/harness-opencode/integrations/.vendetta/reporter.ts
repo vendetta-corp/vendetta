@@ -11,7 +11,7 @@ export type Status = {
   activity: "started" | "working" | "input" | "approval" | "completed" | "error" | "stopped";
   detail: string;
   question_pending?: boolean;
-  /** The prompt its last reply answers. */
+  /** The prompt its last reply answers, or a failed turn's end. */
   turn?: string;
   /** Its last turn ended on its provider refusing the login. */
   auth_failed?: { login_renewed: boolean };

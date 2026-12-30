@@ -38,7 +38,7 @@ use std::{
     sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
-use transitions::{Awaiting, Kept, RUNNING_REFRESH, Transitions};
+use transitions::{Awaiting, Failure, Kept, RUNNING_REFRESH, Transitions};
 use vendetta_agents::agents::history::{self, Activity};
 use vendetta_agents::agents::relay::{Relay, Returned};
 use vendetta_base::worker_state::{Paths, WorkerState};
@@ -448,7 +448,7 @@ pub(crate) fn run(
                         &entry.process_start,
                     );
                     let title = shown_title(&entry.title, &key, transitions.listed.get(&process));
-                    let happened = Happened {
+                    let mut happened = Happened {
                         process,
                         key: key.clone(),
                         provider: &entry.provider,
@@ -472,15 +472,31 @@ pub(crate) fn run(
                         // A host agent: the host's mutes say.
                         muted: false,
                         quiet: false,
+                        noted: false,
                     };
                     // A turn told its managers while background work runs holds back
                     // nothing: the owner hears of it once that work ends.
                     let early = happened.early();
                     let at_ms = happened.updated_ms;
                     let process = happened.process.clone();
+                    if activity == Activity::Error {
+                        let failure = Failure {
+                            chat: held_by(&key),
+                            process: process.clone(),
+                            turn: entry.turn.clone(),
+                            at_ms,
+                            owed: false,
+                        };
+                        let Some(noted) = transitions.failure(failure, turn_started_ms) else {
+                            // Another terminal that shows its session told it.
+                            transitions.ended(&process, activity, at_ms);
+                            return;
+                        };
+                        happened.noted = noted;
+                    }
                     if router.route(happened, &mut awaiting) && !early {
                         transitions.ended(&process, activity, at_ms);
-                        transitions.alerted(Some(held_by(&key)), Instant::now(), at_ms, activity);
+                        transitions.alerted(held_by(&key), Instant::now(), at_ms);
                     }
                 },
             )?;
@@ -513,14 +529,11 @@ pub(crate) fn run(
                 background: 0,
                 muted,
                 quiet: entry.route.quiet,
+                noted: false,
             };
             if router.route(happened, &mut awaiting) {
-                transitions.alerted(
-                    Some(held_by(&entry.conversation_key)),
-                    Instant::now(),
-                    entry.at_ms,
-                    sandbox_activity(entry.kind),
-                );
+                let chat = held_by(&entry.conversation_key);
+                transitions.alerted(chat, Instant::now(), entry.at_ms);
             }
         }
         for (process, chat, at_ms) in awaiting.quiet_ended.drain(..) {
@@ -551,6 +564,7 @@ pub(crate) fn run(
                     background: alert.background,
                     muted: alert.muted,
                     quiet: false,
+                    noted: alert.noted,
                 },
                 &mut awaiting,
             );

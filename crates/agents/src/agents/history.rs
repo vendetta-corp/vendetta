@@ -481,6 +481,7 @@ fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
         title: String::new(),
         tab: String::new(),
         background: Vec::new(),
+        turn: signal.turn.clone(),
     };
     // A delayed hook may belong to a previous process or conversation in its
     // pane. Take the pane's project, tab, and ownership, never its OSC title.
@@ -1926,6 +1927,7 @@ pub fn live_entry(
             .map(|pane| format!("{}: {}", pane.window_index, pane.window_name))
             .unwrap_or_default(),
         background: Vec::new(),
+        turn: None,
     })
 }
 
