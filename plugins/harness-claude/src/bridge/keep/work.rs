@@ -889,7 +889,7 @@ impl Work {
 
     fn set_turn_error(&mut self, desk: &mut Desk) {
         self.turn_error = true;
-        desk.snapshot().turn_error = true;
+        desk.snapshot().turn_error = Some(String::new());
     }
 
     fn clear_turn_errors(&mut self, desk: &mut Desk) {
@@ -900,7 +900,7 @@ impl Work {
         let snapshot = desk.snapshot();
         snapshot.limit = None;
         snapshot.auth_failed = false;
-        snapshot.turn_error = false;
+        snapshot.turn_error = None;
     }
 }
 

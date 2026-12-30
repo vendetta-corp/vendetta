@@ -47,7 +47,7 @@ fn host() -> Mod {
             background: Vec::new(),
             limit: None,
             auth_failed: false,
-            turn_error: false,
+            turn_error: None,
             permission_mode: None,
             turn: None,
             compacting: false,

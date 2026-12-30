@@ -444,13 +444,12 @@ impl<H: Harness> Host<H> {
                 login_renewed: H::login_renewed(&self.identity.process_start),
             });
         let waiting = state == State::Unknown && self.own.policy_waits();
-        let turn_error = self.snapshot.as_ref().is_some_and(|s| {
-            s.turn_error && self.fresh() && !question && matches!(state, State::Idle | State::Input)
-        });
-        let detail = if turn_error {
-            "Agent error".to_owned()
-        } else {
-            native::detail(
+        let rests = !question && matches!(state, State::Idle | State::Input);
+        let snapshot = self.snapshot.as_ref().filter(|_| rests && self.fresh());
+        let detail = match snapshot.and_then(|s| s.turn_error.as_deref()) {
+            Some("") => "Agent error".to_owned(),
+            Some(cause) => format!("Agent error · {cause}"),
+            None => native::detail(
                 &self.identity.provider,
                 match state {
                     State::Running => "running",
@@ -460,7 +459,7 @@ impl<H: Harness> Host<H> {
                     State::Limited => "limited",
                     State::Unknown => "unknown",
                 },
-            )
+            ),
         };
         let now = chrono::Utc::now().timestamp_millis();
         // Heartbeats prove liveness only; activity time moves on observed changes,

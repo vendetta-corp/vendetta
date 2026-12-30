@@ -389,7 +389,7 @@ impl Sent {
             background: part(wire.background).unwrap_or_default(),
             limit: part::<Hit>(wire.limit).filter(Hit::valid),
             auth_failed: part::<bool>(wire.auth_failed).unwrap_or(false),
-            turn_error: false,
+            turn_error: None,
             permission_mode: token(wire.permission_mode),
             turn: token(wire.turn),
             compacting: part::<bool>(wire.compacting).unwrap_or(false),
