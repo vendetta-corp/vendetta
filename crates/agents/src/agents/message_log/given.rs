@@ -555,7 +555,11 @@ impl Keeper {
                     at_ms: row.at_ms,
                     text: row.text,
                     to: to.and_then(|(pid, start)| {
-                        Some((session_agent(&key.0, pid, &key.1)?, start))
+                        let mut agent = session_agent(&key.0, pid, &key.1)?;
+                        // Its keeper says which row each is, and what it can't say stays unsure.
+                        agent.headless =
+                            crate::terminals::headless::is_noted(key, Some((pid, &start)));
+                        Some((agent, start))
                     }),
                     send: Weak::new(),
                     waits: false,

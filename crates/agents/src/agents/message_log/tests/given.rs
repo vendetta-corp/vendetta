@@ -661,7 +661,7 @@ fn a_message_given_twice_in_one_send_counts_as_its_last_try() {
     assert_eq!(messages(&keeper), [(None, Some(first), State::Given)]);
 }
 
-fn kept(command: bool) -> inbox::Kept {
+pub(super) fn kept(command: bool) -> inbox::Kept {
     inbox::Kept {
         origin: crate::agents::prompts::Origin::owner(),
         owners: true,
@@ -2000,7 +2000,7 @@ fn a_chat_whose_agent_ended_in_its_turn_is_told_of_a_message_it_was_not_given() 
 }
 
 /// What the keeper of `agent`, which ended in its turn, noted of its messages: the file of that.
-fn noted(agent: &(Agent, String), unread: Vec<String>, rows: Vec<StoredRow>) -> PathBuf {
+pub(super) fn noted(agent: &(Agent, String), unread: Vec<String>, rows: Vec<StoredRow>) -> PathBuf {
     let folder = vendetta_harness::native::keep_directory();
     fs::create_dir_all(&folder).unwrap();
     let noted = folder.join("one.json");

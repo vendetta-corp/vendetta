@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::agents::message_log::{Sending, given, inbox};
+use vendetta_harness::native::StoredRow;
+use vendetta_harness::{fallback_id, hash_bytes};
 use vendetta_harness_agy::Agy;
 use vendetta_layers_testing::MATCHED;
 use vendetta_message_log::State;
@@ -79,6 +81,14 @@ impl Typing {
         record["created_at"] = json!(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         let mut file = fs::File::options().append(true).open(&self.path).unwrap();
         writeln!(file, "{record}").unwrap();
+    }
+
+    /// What agy's keeper calls the record of that `line`.
+    fn row(&self, line: usize) -> String {
+        let all = fs::read(&self.path).unwrap();
+        let lines: Vec<&[u8]> = all.split_inclusive(|byte| *byte == b'\n').collect();
+        let at: usize = lines[..line].iter().map(|line| line.len()).sum();
+        fallback_id("agy", at as u64, hash_bytes(lines[line]))
     }
 
     fn read(&self, keeper: &mut Keeper) -> Vec<Seen> {
@@ -273,4 +283,43 @@ fn one_pasted_right_behind_those_esc_put_back_leaves_each_its_row() {
     assert_eq!(chat.read(&mut keeper)[1..], sent.map(read));
     chat.agrees(&keeper);
     assert!(keeper.given.is_empty());
+}
+
+/// Its words alone would tie the first and leave the second as one that may have arrived.
+#[test]
+fn after_a_restart_each_is_the_row_its_ended_agents_keeper_noted() {
+    let mut chat = Typing::new("log-matched-noted");
+    let run = chat.desk.folder.path().join("run");
+    chat.desk.instance.set_var("XDG_RUNTIME_DIR", run);
+    let _entered = chat.desk.instance.enter();
+    chat.agent.0 = crate::agents::prompts::session_agent(MATCHED, u32::MAX, SESSION).unwrap();
+    chat.agent.0.headless = true;
+    chat.agent.1 = "99".into();
+    let mut keeper = chat.keeper();
+    chat.prompt(0, -60, "go");
+    chat.read(&mut keeper);
+    let ids = ["first", "second"].map(|text| {
+        let taken = inbox::accept(&key(), text, text, &super::given::kept(false)).unwrap();
+        let (agent, start) = &chat.agent;
+        let id = Sending::kept(taken, false).give(agent, start, "").unwrap();
+        keeper.take_given().unwrap();
+        id.unwrap()
+    });
+    // Both were held for longer than a typed one is waited for.
+    chat.prompt(2, 30, "first");
+    chat.prompt(4, 31, "second");
+    let rows = [(&ids[0], 1), (&ids[1], 2)].map(|(id, line)| StoredRow {
+        id: id.clone(),
+        row: chat.row(line),
+        part: 0,
+    });
+    let noted = super::given::noted(&chat.agent, Vec::new(), rows.into());
+    drop(keeper);
+    given::open(false);
+    inbox::expected();
+    let mut keeper = chat.keeper();
+    keeper.targets.get_mut(&key()).unwrap().live = false;
+    crate::terminals::headless::tend();
+    assert!(!noted.exists());
+    assert_eq!(chat.read(&mut keeper)[1..], ["first", "second"].map(read));
 }
