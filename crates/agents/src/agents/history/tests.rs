@@ -1084,6 +1084,36 @@ fn a_conversation_its_process_left_is_deleted_alone() {
     assert_eq!(listed, [next]);
 }
 
+/// Its chat names the process, which ended in the conversation it went on to. A journal
+/// that never saw that one tells no more of the process than the other.
+#[test]
+fn a_conversation_an_ended_process_left_is_deleted_alone_by_that_process() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let mut left = entry();
+    left.exited = true;
+    let mut next = left.clone();
+    next.session_id = "next".into();
+    next.updated_ms += 1;
+    assert!(append(dir.path(), "observed", &left).unwrap());
+    assert!(append(dir.path(), "hook", &left).unwrap());
+    assert!(append(dir.path(), "hook", &next).unwrap());
+    let mut bound = left.clone();
+    // As `lifecycle::exited_entry` has it.
+    bound.updated_ms = 0;
+    bound.session_file.clear();
+    // Carried out twice, as by the deletion and by what recovers it.
+    for _ in 0..2 {
+        delete_from(dir.path(), &bound).unwrap();
+        let kept = load_newest(dir.path(), next.updated_ms, usize::MAX, Window::Any);
+        let kept: Vec<_> = kept.iter().map(Entry::conversation).collect();
+        assert_eq!(kept, [next.conversation()]);
+    }
+    let deleted = |entry: &Entry| {
+        conversation_deleted_in(dir.path(), &entry.provider, &entry.session_id).unwrap()
+    };
+    assert!(deleted(&left) && !deleted(&next));
+}
+
 #[test]
 fn a_process_is_a_conversation_only_until_it_names_one() {
     let dir = vendetta_layers_testing::tempdir().unwrap();

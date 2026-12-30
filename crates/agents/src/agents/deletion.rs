@@ -161,6 +161,12 @@ pub fn holds_kept(plan: &Deletion) -> Result<bool> {
     }))
 }
 
+/// The process that goes with `entry`: none when it went on to another conversation, whose it is.
+fn own_process(entry: &crate::agents::history::Entry) -> Option<String> {
+    let another = entry.exited && crate::agents::history::went_on(entry);
+    (!another).then(|| crate::agents::lifecycle::process(entry))
+}
+
 /// What only the worker does with a plan: check it against the live state
 /// and carry it out.
 trait Carry {
@@ -253,10 +259,11 @@ impl Carry for Deletion {
             .iter()
             .flat_map(|(entry, _)| {
                 [
-                    crate::agents::lifecycle::conversation(entry),
-                    crate::agents::lifecycle::process(entry),
+                    Some(crate::agents::lifecycle::conversation(entry)),
+                    own_process(entry),
                 ]
             })
+            .flatten()
             .collect();
         // Unreadable declared agents never block the owner's deletion: then
         // nothing restarts one either.
@@ -567,11 +574,13 @@ pub fn carry_out_told(
         .iter()
         .map(|(entry, _)| crate::agents::lifecycle::conversation(entry))
         .collect();
-    let processes: Vec<String> = fresh
+    // Before the history of it goes.
+    let own: Vec<Option<String>> = fresh
         .entries
         .iter()
-        .map(|(entry, _)| crate::agents::lifecycle::process(entry))
+        .map(|(entry, _)| own_process(entry))
         .collect();
+    let processes: Vec<String> = own.iter().flatten().cloned().collect();
     unmarked(unless_kept, &gone, &processes, || {
         fresh.execute(terminals, chooser)
     })
@@ -583,10 +592,10 @@ pub fn carry_out_told(
     forget(&gone, &processes);
     let gone = gone
         .into_iter()
-        .zip(processes)
+        .zip(own)
         .map(|(conversation, process)| DeletedConversation {
             conversation,
-            processes: vec![process],
+            processes: process.into_iter().collect(),
         })
         .collect();
     Ok((continues, gone))
