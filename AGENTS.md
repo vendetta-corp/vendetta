@@ -8,7 +8,7 @@ terminals stay local for panes and navigation.
 
 - `src/`: the `vendetta` binary (worker, scheduler, CLI); layer crates in `crates/{base,agents,people,projects,coordinator}`. Each file starts with a `//!` line saying what it holds.
 - `apps/tui`: the chooser (`vendetta tui`). `web/`, `ios/`: the apps, clients of `plugins/app`. `website/`: vendetta.sh and docs.
-- `crates/`: shared libraries; `protocol` is the wire contract (`docs/protocol.md` changes with any method or event); `harness` is the plugin contract (its `AGENTS.md`).
+- `crates/`: shared libraries; `protocol` is the wire contract (`docs/protocol.md` changes with any method or event); `harness` is the plugin contract and `keeper` keeps a harness's session (their `AGENTS.md`).
 - `plugins/`: one binary each, supervised by the worker (`docs/plugins.md`). `integrations/`: the `vendetta` skills, Master launchers, units.
 - `docs/`: user docs; `docs/dev/`: area rules. `tests/`: integration tests and `map.toml`.
 

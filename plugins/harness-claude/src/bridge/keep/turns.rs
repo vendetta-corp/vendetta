@@ -1,14 +1,16 @@
 //! Turns and messages: what is given to a headless Claude, under which id, and what became of it.
 
-use super::super::MAX_FATES;
-use super::super::wire::{Settlement, transcript};
-use super::{Desk, answer};
+use super::super::side::Told;
+use super::super::wire::transcript;
+use super::{Desk, Talk, answer};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 use vendetta_harness::native::{Delivery, ModelSwitch, StoredRow};
 use vendetta_harness::wire::{MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name};
 use vendetta_harness_claude::{Switch, only_in_terminal, switch_said};
+use vendetta_keeper::MAX_FATES;
+use vendetta_keeper::wire::Settlement;
 use vendetta_protocol::prompt_lines::plan_command;
 
 /// The most ids of messages kept to know one that comes again.

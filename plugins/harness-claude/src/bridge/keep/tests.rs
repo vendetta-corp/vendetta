@@ -1,10 +1,12 @@
 //! The keeper told the lines a real Claude wrote (2.1.358), and what it says back.
 
-use super::super::wire::Pending;
 use super::*;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use vendetta_harness::native::Delivery;
+use std::time::Duration;
+use vendetta_harness::native::{self, Delivery};
+use vendetta_keeper::keep::launch as read_launch;
+use vendetta_keeper::wire::{Identity, Pending, Snapshot};
 
 const MESSAGE: &str = "2b6cf5a6c0e447d4982e1d7e64ad2116";
 const UUID: &str = "2b6cf5a6-c0e4-47d4-982e-1d7e64ad2116";
@@ -762,7 +764,7 @@ fn one_claude_has_a_conversation() {
 #[test]
 fn a_launch_names_its_conversation() {
     let launch = |words: &[&str]| {
-        start::Launch::read(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>())
+        read_launch::<Keeper>(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>())
     };
     let new = launch(&["--", "env", "--", "claude", "--model", "opus"]).unwrap();
     assert!(!new.resumed && new.session.len() == 36);
@@ -814,89 +816,12 @@ fn open_prompts_never_outgrow_an_answer() {
     // Each is shown and answered in its turn.
     while let Some(first) = shown(&keeper).first().cloned() {
         let bytes = serde_json::to_vec(&shown(&keeper)).unwrap().len();
-        assert!(bytes <= super::super::MAX_APPROVALS_BYTES + 2, "{bytes}");
+        assert!(bytes <= vendetta_keeper::MAX_APPROVALS_BYTES + 2, "{bytes}");
         let approve = json!({"op": "approve", "approval_id": first.id, "allow": true});
         ask(&mut keeper, approve);
         left -= 1;
     }
     assert_eq!(left, 0);
-}
-
-/// A process with pipes of its own, held as a started Claude is.
-fn held(folder: &std::path::Path, seconds: &str) -> Held {
-    use std::os::unix::process::CommandExt;
-    let claude = std::process::Command::new("sleep")
-        .arg(seconds)
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    let pipes = Pipes::make(folder, &nonce().unwrap()).unwrap();
-    Held::started(claude, pipes)
-}
-
-#[test]
-fn a_claude_nobody_was_told_of_ends_and_a_known_one_goes_on() {
-    let folder = tempfile::tempdir().unwrap();
-    let folder = std::fs::canonicalize(folder.path()).unwrap().join("keep");
-    let pipes = || std::fs::read_dir(&folder).unwrap().count();
-    // SAFETY: signal 0 only asks.
-    let runs = |pid: u32| unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
-    let untold = held(&folder, "60");
-    let pid = untold.pid;
-    assert_eq!(pipes(), 3);
-    drop(untold);
-    assert!(!runs(pid) && pipes() == 0);
-
-    let mut known = held(&folder, "60");
-    let pid = known.pid;
-    known.told = true;
-    drop(known);
-    assert!(runs(pid) && pipes() == 3);
-    // SAFETY: the process this test started, which nothing else reaps.
-    unsafe {
-        libc::kill(pid as libc::pid_t, libc::SIGKILL);
-        libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), 0);
-    }
-
-    let mut ended = held(&folder, "0");
-    ended.told = true;
-    ended.child.as_mut().unwrap().wait().unwrap();
-    drop(ended);
-    assert_eq!(
-        pipes(),
-        6,
-        "the worker reads what is noted of both, and clears them away"
-    );
-}
-
-#[test]
-fn a_flood_is_read_in_parts_and_a_line_too_long_is_passed_over() {
-    let folder = tempfile::tempdir().unwrap();
-    let folder = std::fs::canonicalize(folder.path()).unwrap().join("keep");
-    let mut pipes = Pipes::make(&folder, "flood").unwrap();
-    let (_input, mut output) = pipes.ends().unwrap();
-    let writes = std::thread::spawn(move || {
-        let line = format!("{}\n", json!({"text": "x".repeat(1000)}));
-        for _ in 0..4000 {
-            output.write_all(line.as_bytes()).unwrap();
-        }
-        let long = vec![b'x'; 1024 * 1024];
-        for _ in 0..65 {
-            output.write_all(&long).unwrap();
-        }
-        output.write_all(b"\n{\"last\":true}\n").unwrap();
-        output
-    });
-    let (mut lines, mut last) = (0, false);
-    while !last {
-        let read = pipes.read().unwrap();
-        assert!(read.len() <= 1100, "{} lines at once", read.len());
-        last = read.last().is_some_and(|line| line["last"] == true);
-        lines += read.len();
-        std::thread::yield_now();
-    }
-    assert_eq!(lines, 4001);
-    writes.join().unwrap();
 }
 
 #[test]
@@ -1312,7 +1237,7 @@ fn the_next_keeper_hears_the_answer_of_a_command_under_way() {
     lifecycle(&mut keeper, "completed");
     assert!(answered(worker).unwrap().contains(said));
     assert_eq!(switch(&keeper), (false, Some("opus".into())));
-    let runs_on = snapshot(&keeper).effort.as_ref().unwrap().running(None);
+    let runs_on = keeper.desk.host.own.effort.as_ref().unwrap().running(None);
     assert_eq!(runs_on.model, "Opus 5.6");
     // It ended while no keeper listened: nothing is under way.
     let (keeper, _folder) = next(&was, Default::default(), "idle", json!([]));
@@ -1403,7 +1328,7 @@ fn context_cost_model_and_effort_refresh_on_change_not_timer() {
     assert_eq!(usage.limits[1].used_percent, 12.0);
     let ctx = usage.context.as_ref().unwrap();
     assert_eq!((ctx.used, ctx.window), (17994, Some(400000)));
-    let running = snap.effort.as_ref().unwrap().running(None);
+    let running = keeper.desk.host.own.effort.as_ref().unwrap().running(None);
     assert_eq!(running.model, "Sonnet 5.6");
     assert_eq!(running.effort.as_deref(), Some("medium"));
     assert!(keeper.desk.host.choice_ms.is_none());
@@ -1433,7 +1358,7 @@ fn context_cost_model_and_effort_refresh_on_change_not_timer() {
     // A turn's init with a different model updates header, notes switching, and asks get_settings.
     keeper.heard(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}));
     let next_settings = find_req(&keeper.desk.out, "get_settings").unwrap();
-    assert!(keeper.desk.host.switching.is_some());
+    assert!(keeper.desk.host.own.switching.is_some());
     keeper.heard(&json!({
         "type": "control_response",
         "response": {
@@ -1442,16 +1367,7 @@ fn context_cost_model_and_effort_refresh_on_change_not_timer() {
             "response": {"applied": {"model": "claude-opus-5-6", "effort": "high"}}
         }
     }));
-    let running = keeper
-        .desk
-        .host
-        .snapshot
-        .as_ref()
-        .unwrap()
-        .effort
-        .as_ref()
-        .unwrap()
-        .running(None);
+    let running = keeper.desk.host.own.effort.as_ref().unwrap().running(None);
     assert_eq!(running.model, "Opus 5.6");
     assert_eq!(running.effort.as_deref(), Some("high"));
 }
@@ -1471,16 +1387,7 @@ fn model_and_effort_switches_show_at_once_and_ignore_stale_settings() {
     let list = json!({"type": "system", "subtype": "commands_changed", "commands": [
         {"name": "model", "builtin": true}, {"name": "effort", "builtin": true}]});
     let runs_on = |keeper: &Keeper| {
-        let now = keeper
-            .desk
-            .host
-            .snapshot
-            .as_ref()
-            .unwrap()
-            .effort
-            .as_ref()
-            .unwrap()
-            .running(None);
+        let now = keeper.desk.host.own.effort.as_ref().unwrap().running(None);
         (now.model, now.effort)
     };
     let find_settings = |out: &[Value]| {
@@ -1543,7 +1450,7 @@ fn model_and_effort_switches_show_at_once_and_ignore_stale_settings() {
         "Set model to `Opus 5.6` for this session only",
     );
     assert_eq!(runs_on(&keeper), ("Opus 5.6".into(), None));
-    assert!(keeper.desk.host.switching.is_some());
+    assert!(keeper.desk.host.own.switching.is_some());
     let after_model = find_settings(&keeper.desk.out).unwrap();
     assert_ne!(after_model, stale_before_model);
     keeper.desk.out.clear();
@@ -2756,7 +2663,7 @@ fn partial_or_cancelled_workflow_batch_never_commits_and_panics_reply_empty() {
 fn initial_name_renames_new_session_and_sets_record_title_until_changed() {
     // Launch::read captures --name for a new conversation, not a resumed one.
     let launch = |words: &[&str]| {
-        start::Launch::read(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>()).unwrap()
+        read_launch::<Keeper>(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>()).unwrap()
     };
     let fresh = launch(&["claude", "--name", "HeadlessSub"]);
     assert!(!fresh.resumed);
@@ -3333,17 +3240,14 @@ fn two_text_blocks_in_one_message_become_their_own_rows() {
 fn a_hundred_pieces_with_no_reader_keep_nothing_and_write_no_file() {
     use std::os::unix::fs::MetadataExt;
 
-    let (mut keeper, folder) = keeper();
-    let pipes_dir = std::fs::canonicalize(folder.path()).unwrap().join("keep");
-    let mut held = held(&pipes_dir, "60");
+    let (mut keeper, _folder) = keeper();
     keeper.desk.host.persist().unwrap();
-    held.note(&keeper).unwrap();
     let inode = |path: &std::path::Path| {
         let meta = std::fs::metadata(path).unwrap();
         (meta.dev(), meta.ino())
     };
     let record_before = inode(&keeper.desk.host.hook);
-    let note_before = inode(&held.pipes.notes());
+    let noted_before = keeper.noted();
 
     assert!(!keeper.heard(&stream_message_start("msg_unread", Value::Null)));
     assert!(!keeper.heard(&stream_block_start("msg_unread", 0, "text", Value::Null)));
@@ -3359,11 +3263,10 @@ fn a_hundred_pieces_with_no_reader_keep_nothing_and_write_no_file() {
         );
     }
     assert!(!keeper.heard(&stream_block_stop("msg_unread", 0, Value::Null)));
-    // Even if persist/note were called, neither writes a new file.
+    // Even if persist were called, it writes no new file, and nothing else is noted.
     keeper.desk.host.persist().unwrap();
-    held.note(&keeper).unwrap();
     assert_eq!(inode(&keeper.desk.host.hook), record_before);
-    assert_eq!(inode(&held.pipes.notes()), note_before);
+    assert_eq!(keeper.noted(), noted_before);
 
     // A reader arriving afterwards sees nothing of the unread reply.
     let read = reads_live(&mut keeper, None, 0);
@@ -3371,7 +3274,6 @@ fn a_hundred_pieces_with_no_reader_keep_nothing_and_write_no_file() {
     let answer = told_live(read);
     assert_eq!(answer["supported"], true);
     assert_eq!(answer["blocks"], json!([]));
-    drop(held);
 }
 
 /// The keeper before this one ended before it heard that Claude has the message.
@@ -3553,8 +3455,7 @@ fn a_command_tells_its_answer_and_a_switch_the_model_and_effort() {
         {"name": "bad name"},
         {"name": "fresh", "description": "fresh one (user)", "descriptionEnding": " (user)", "source": "user"}]});
     let runs_on = |keeper: &Keeper| {
-        let snapshot = keeper.desk.host.snapshot.as_ref().unwrap();
-        let now = snapshot.effort.as_ref().unwrap().running(None);
+        let now = keeper.desk.host.own.effort.as_ref().unwrap().running(None);
         (now.model, now.effort)
     };
     for (text, said, shows) in [
@@ -3726,30 +3627,6 @@ fn a_conversation_is_named_once_from_what_its_owner_asked() {
     // One that has a name keeps it.
     let (mut keeper, _folder) = self::keeper();
     assert!(give(&mut keeper, "1", Value::Null).is_none());
-}
-
-#[test]
-fn a_line_longer_than_the_pipe_arrives_whole_and_in_order() {
-    let folder = tempfile::tempdir().unwrap();
-    let folder = folder.path().canonicalize().unwrap();
-    let mut pipes = Pipes::make(&folder.join("keep"), "long").unwrap();
-    let (mut input, _output) = pipes.ends().unwrap();
-    let long = json!({"text": "x".repeat(300_000)});
-    pipes.say(&long).unwrap();
-    pipes.say(&json!({"text": "after"})).unwrap();
-    let mut read = Vec::new();
-    let mut chunk = [0; 32 * 1024];
-    while read.iter().filter(|byte| **byte == b'\n').count() < 2 {
-        pipes.flush().unwrap();
-        let more = input.read(&mut chunk).unwrap();
-        read.extend_from_slice(&chunk[..more]);
-    }
-    let lines: Vec<Value> = read
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_slice(line).unwrap())
-        .collect();
-    assert_eq!(lines, [long, json!({"text": "after"})]);
 }
 
 #[test]
@@ -4046,9 +3923,9 @@ fn naming_still_runs_after_a_leading_slash_command_and_parses_short_name_flags()
     );
 
     // `-n` and `--name=` are recognized at launch.
-    let short = start::Launch::read(&["claude".into(), "-n".into(), "Short".into()]).unwrap();
+    let short = read_launch::<Keeper>(&["claude".into(), "-n".into(), "Short".into()]).unwrap();
     assert_eq!(short.name.as_deref(), Some("Short"));
-    let eq = start::Launch::read(&["claude".into(), "--name=Equals".into()]).unwrap();
+    let eq = read_launch::<Keeper>(&["claude".into(), "--name=Equals".into()]).unwrap();
     assert_eq!(eq.name.as_deref(), Some("Equals"));
 }
 

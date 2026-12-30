@@ -20,6 +20,7 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 vendetta-harness = { path = "../../crates/harness" }
+vendetta-keeper = { path = "../../crates/keeper" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-protocol-rt = { path = "../../crates/protocol-rt" }
 vendetta-socket-proxy = { path = "../../crates/socket-proxy" }

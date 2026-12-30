@@ -1127,14 +1127,14 @@ needs = "claude"
 [[test]]
 run = "python3 tests/claude_live.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/live.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge/reads.rs", "crates/harness/src/live.rs", "tests/claude_live.py"]
+paths = ["plugins/harness-claude/integrations/hooks/live.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/bridge.js", "crates/keeper/src/reads.rs", "crates/harness/src/live.rs", "tests/claude_live.py"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_live_text.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/live.js", "plugins/harness-claude/src/bridge/reads.rs", "crates/harness/src/live.rs", "plugins/app/src/app_server/live_text.rs", "crates/kit/src/chat/written.rs", "tests/claude_live_text.py"]
+paths = ["plugins/harness-claude/integrations/hooks/live.js", "crates/keeper/src/reads.rs", "crates/harness/src/live.rs", "plugins/app/src/app_server/live_text.rs", "crates/kit/src/chat/written.rs", "tests/claude_live_text.py"]
 before = ["itest"]
 needs = "claude"
 note = "A real Claude Code reply streams over the app plugin's live_text / reply_text frames as it is written, becomes its message-log row under the same source, and stops once the client leaves the chat."
@@ -1323,7 +1323,7 @@ note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: w
 [[test]]
 run = "python3 tests/claude_slash.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge/**", "tests/claude_slash.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge/**", "crates/keeper/**", "tests/claude_slash.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -1345,7 +1345,7 @@ needs = "claude"
 [[test]]
 run = "python3 tests/claude_headless.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/src/bridge/keep/*.rs", "crates/agents/src/terminals/headless.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "crates/agents/src/agents/launch.rs", "crates/instance/src/lib.rs", "src/control/methods/restart.rs", "tests/claude_headless.py", "tests/fixtures/anthropic_model.py"]
+paths = ["plugins/harness-claude/src/bridge/keep/*.rs", "crates/keeper/**", "crates/agents/src/terminals/headless.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "crates/agents/src/agents/launch.rs", "crates/instance/src/lib.rs", "src/control/methods/restart.rs", "tests/claude_headless.py", "tests/fixtures/anthropic_model.py"]
 before = ["itest"]
 needs = "claude"
 note = "A real Claude Code without a terminal, on a synthetic model: a message and its reply, a permission prompt declined and approved by the owner, both over the end of the worker's service; its keeper killed in a turn, with a prompt open and with a message waiting, and replaced by a deploy; Claude killed; a change to a terminal and back; an interrupt, a restart, a stop, an idle end and a resume. Fails when Claude's lines, its `--permission-prompt-tool stdio` or its session files change."
@@ -1353,7 +1353,7 @@ note = "A real Claude Code without a terminal, on a synthetic model: a message a
 [[test]]
 run = "python3 tests/claude_headless_work.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/src/bridge/keep/work.rs", "plugins/harness-claude/src/bridge/keep/mod.rs", "plugins/harness-claude/src/bridge/wire.rs", "crates/harness/src/native.rs", "src/control/methods/discovery_ops.rs", "tests/claude_headless_work.py", "tests/fixtures/anthropic_model.py"]
+paths = ["plugins/harness-claude/src/bridge/keep/work.rs", "plugins/harness-claude/src/bridge/keep/mod.rs", "crates/keeper/src/keep.rs", "plugins/harness-claude/src/bridge/wire.rs", "crates/keeper/src/wire.rs", "crates/harness/src/native.rs", "src/control/methods/discovery_ops.rs", "tests/claude_headless_work.py", "tests/fixtures/anthropic_model.py"]
 before = ["itest"]
 needs = "claude"
 note = "What goes on around a headless Claude's turns against a synthetic model: background shells, listening servers, sub-agents, wake-ups, context use/cost/model/effort, 401 auth failure, and `vendetta agent plan`."
@@ -1361,7 +1361,7 @@ note = "What goes on around a headless Claude's turns against a synthetic model:
 [[test]]
 run = "python3 tests/claude_headless_hooks.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/src/bridge/keep/hooks.rs", "plugins/harness-claude/src/bridge/keep/mod.rs", "plugins/harness-claude/src/lib.rs", "crates/harness/src/native.rs", "crates/agents/src/terminals/headless.rs", "crates/projects/src/workflows/launch.rs", "src/control/methods/launch.rs", "src/control/methods/agent_ops.rs", "crates/chat-router/src/idle_timeout.rs", "tests/claude_headless_hooks.py", "tests/fixtures/anthropic_model.py"]
+paths = ["plugins/harness-claude/src/bridge/keep/hooks.rs", "plugins/harness-claude/src/bridge/keep/mod.rs", "crates/keeper/src/keep.rs", "plugins/harness-claude/src/lib.rs", "crates/harness/src/native.rs", "crates/agents/src/terminals/headless.rs", "crates/projects/src/workflows/launch.rs", "src/control/methods/launch.rs", "src/control/methods/agent_ops.rs", "crates/chat-router/src/idle_timeout.rs", "tests/claude_headless_hooks.py", "tests/fixtures/anthropic_model.py"]
 before = ["itest"]
 needs = "claude"
 note = "A real headless Claude Code on a synthetic model: appendSystemPrompt (owner note and workflows), PostToolUse vendetta.toml check, Stop broken vendetta:// link check, and a headless manager creating regular and headless members, running vendetta agent tools and staying protected from idle stop while its team works."
@@ -1369,7 +1369,7 @@ note = "A real headless Claude Code on a synthetic model: appendSystemPrompt (ow
 [[test]]
 run = "python3 tests/claude_headless_live.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/src/bridge/keep/live.rs", "plugins/harness-claude/src/bridge/keep/mod.rs", "plugins/harness-claude/src/bridge/reads.rs", "plugins/harness-claude/src/bridge/host.rs", "crates/harness/src/live.rs", "tests/claude_headless_live.py", "tests/fixtures/claude_live.py", "tests/fixtures/anthropic_model.py"]
+paths = ["plugins/harness-claude/src/bridge/keep/live.rs", "plugins/harness-claude/src/bridge/keep/mod.rs", "crates/keeper/src/keep.rs", "crates/keeper/src/reads.rs", "plugins/harness-claude/src/bridge/host.rs", "crates/keeper/src/host.rs", "crates/harness/src/live.rs", "tests/claude_headless_live.py", "tests/fixtures/claude_live.py", "tests/fixtures/anthropic_model.py"]
 before = ["itest"]
 needs = "claude"
 note = "The reply of a real headless Claude Code read while it is written (`read_agent_live`): grows in steps, becomes its message-log row (`uuid/0`), retry takes back cut-off text, interrupt leaves no unstored text, sub-agent text stays out, keeper killed in mid-block resumes on the next turn, and no text is written to Vendetta's files."
@@ -1377,7 +1377,7 @@ note = "The reply of a real headless Claude Code read while it is written (`read
 [[test]]
 run = "python3 tests/claude_headless_turns.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/src/bridge/keep/*.rs", "plugins/harness-claude/src/usage.rs", "crates/agents/src/terminals/headless.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation/prompts.rs", "src/control/methods/conversation/queue.rs", "crates/chat-router/src/input/submit.rs", "tests/claude_headless_turns.py", "tests/app_transport.py", "tests/fixtures/anthropic_model.py"]
+paths = ["plugins/harness-claude/src/bridge/keep/*.rs", "crates/keeper/**", "plugins/harness-claude/src/usage.rs", "crates/agents/src/terminals/headless.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation/prompts.rs", "src/control/methods/conversation/queue.rs", "crates/chat-router/src/input/submit.rs", "tests/claude_headless_turns.py", "tests/app_transport.py", "tests/fixtures/anthropic_model.py"]
 before = ["itest"]
 needs = "claude"
 note = "A real Claude Code without a terminal, on a synthetic model: a message that joins a turn, one withdrawn, one after the turn, Send now, a picture and a text file from a paired device, commands, a model and effort switch, the title and a forced restart. Fails when Claude's `command_lifecycle`, `cancel_async_message`, `generate_session_title` or its rows change."
@@ -1385,7 +1385,7 @@ note = "A real Claude Code without a terminal, on a synthetic model: a message t
 [[test]]
 run = "python3 tests/claude_headless_asks.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/src/bridge/keep/*.rs", "src/control/methods/conversation/interaction.rs", "tests/claude_headless_asks.py", "tests/fixtures/elicit_mcp.py", "tests/fixtures/anthropic_model.py"]
+paths = ["plugins/harness-claude/src/bridge/keep/*.rs", "crates/keeper/**", "src/control/methods/conversation/interaction.rs", "tests/claude_headless_asks.py", "tests/fixtures/elicit_mcp.py", "tests/fixtures/anthropic_model.py"]
 before = ["itest"]
 needs = "claude"
 note = "What a real Claude Code without a terminal asks its owner, on a synthetic model: questions over a restart of the worker, a plan rejected with words and approved, a rule allowed for good, an MCP server's form, a sub-agent's prompt. Fails when Claude's `can_use_tool`, `elicitation` or `set_permission_mode` lines change."
@@ -1409,7 +1409,7 @@ note = "A real Claude Code conversation goes on at another worker from the coord
 [[test]]
 run = "python3 tests/claude_plan.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/plans.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge/**", "tests/claude_plan.py"]
+paths = ["plugins/harness-claude/integrations/hooks/plans.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge/**", "crates/keeper/**", "tests/claude_plan.py"]
 before = ["itest"]
 needs = "claude"
 note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: a plan held past a hook's time, rejected with words, changed under an old answer, approved into the mode before planning, answered in the terminal, and refused to another real agent."
@@ -1461,7 +1461,7 @@ needs = "claude"
 [[test]]
 run = "python3 tests/claude_print.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge/**", "tests/claude_print.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge/**", "crates/keeper/**", "tests/claude_print.py"]
 before = ["itest"]
 needs = "claude"
 note = "Real `claude -p` with the Mod and a synthetic model ends with its answer, not once the helper's poll does."
@@ -1531,7 +1531,7 @@ needs = "claude"
 [[test]]
 run = "python3 tests/claude_managed_switch.py"
 tier = "nightly"
-paths = ["src/control/methods/conversation/prompts.rs", "src/control/methods/scan.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/screen_prompts.rs", "crates/agents/src/agents/interactive.rs", "plugins/harness-claude/src/blocker.rs", "plugins/harness-claude/src/bridge/**", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "tests/claude_managed_switch.py"]
+paths = ["src/control/methods/conversation/prompts.rs", "src/control/methods/scan.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/screen_prompts.rs", "crates/agents/src/agents/interactive.rs", "plugins/harness-claude/src/blocker.rs", "plugins/harness-claude/src/bridge/**", "crates/keeper/**", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "tests/claude_managed_switch.py"]
 before = ["itest"]
 needs = "claude"
 note = "Real Claudes under an organization's PreModelSwitch hook, its settings bound over /etc/claude-code in a mount namespace of their own: a switch asks only while the screen shows its question, is never said to be done before it is, and outside tmux nothing is told."
@@ -1539,7 +1539,7 @@ note = "Real Claudes under an organization's PreModelSwitch hook, its settings b
 [[test]]
 run = "python3 tests/claude_interrupt.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge/**", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "tests/claude_interrupt.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge/**", "crates/keeper/**", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "tests/claude_interrupt.py"]
 before = ["itest"]
 needs = "claude"
 
