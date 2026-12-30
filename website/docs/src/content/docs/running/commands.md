@@ -2331,7 +2331,7 @@ Options:
 
 ```text
 Prints the `launch_options` answer as JSON:
-{default_provider, ephemeral_after_ms, headless, master_start, placement: {NAME: {NAME: {default_login: {…}, logins: [{…}], reason}}}, places, project_teams: {NAME: {NAME: {effort, model}}}, providers: [{default_login: {provider, source}, logins: [{label, provider, source}], models: [{id, login, name, source}], provider, team: {effort, model}}], terminal, window}
+{default_provider, ephemeral_after_ms, headless, master_start, placement: {NAME: {NAME: {default_login: {…}, logins: [{…}], reason}}}, places, project_teams: {NAME: {NAME: {effort, model}}}, providers: [{default_login: {provider, source}, logins: [{label, provider, signed_out, source}], models: [{id, login, name, source}], provider, team: {effort, model}}], terminal, window}
 ```
 
 ### `vendetta agent commands`

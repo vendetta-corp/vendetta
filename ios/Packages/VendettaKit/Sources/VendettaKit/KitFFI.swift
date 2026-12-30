@@ -11653,7 +11653,7 @@ public struct KitLoginEntry {
      */
     public var source: String
     /**
-     * "Claude on desk", "omp's own login".
+     * "Claude on desk", "omp's own login", "Codex on desk · signed out".
      */
     public var label: String
     /**
@@ -11680,7 +11680,7 @@ public struct KitLoginEntry {
          * `own` or `coordinator`.
          */source: String, 
         /**
-         * "Claude on desk", "omp's own login".
+         * "Claude on desk", "omp's own login", "Codex on desk · signed out".
          */label: String, 
         /**
          * Whether it may be picked on the place; a denied one shows grayed.
