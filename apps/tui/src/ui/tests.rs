@@ -3116,6 +3116,7 @@ pub(super) fn activity(pane: &Pane, state: State, time: i64) -> vendetta_protoco
         session_file: String::new(),
         exited: false,
         background: Vec::new(),
+        turn: None,
     }
 }
 
@@ -6864,6 +6865,7 @@ fn headless_launch_is_revealed_by_process_key_and_shows_headless_details() {
         title: "Quiet worker".into(),
         tab: String::new(),
         background: Vec::new(),
+        turn: None,
     };
     assert!(live_unplaced(&entry));
 }

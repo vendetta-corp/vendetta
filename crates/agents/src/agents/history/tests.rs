@@ -546,6 +546,7 @@ fn entry() -> Entry {
         project: "project".into(),
         tab: "1: agent".into(),
         background: Vec::new(),
+        turn: None,
     }
 }
 
@@ -1759,7 +1760,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
         choice_ms: None,
         compacting_ms: None,
         headless: false,
-        turn: None,
+        turn: Some("t1".into()),
         unseen: None,
         question_call: None,
         model_moved: None,
@@ -1772,6 +1773,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
     assert_eq!(entries[0].cwd, project.to_string_lossy());
     assert_eq!(entries[0].project, "journal-project");
     assert_eq!(entries[0].activity(), Activity::Completed);
+    assert_eq!(entries[0].turn.as_deref(), Some("t1"));
 }
 
 #[test]

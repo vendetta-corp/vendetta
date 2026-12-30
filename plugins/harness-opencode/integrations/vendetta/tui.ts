@@ -14,6 +14,8 @@ import { callID, createTranscripts } from "../.vendetta/transcript.ts";
 import type { Listed } from "../.vendetta/transcript.ts";
 
 const READY = "Ready for a prompt";
+/** An id a record may name a turn by. */
+const NAME = /^[\w.:-]{1,64}$/;
 /** How long a message's request is answered within: the worker waits 10 s. */
 const ANSWERED = Number(process.env.VENDETTA_TEST_OPENCODE_ANSWER_MS) || 8500;
 
@@ -189,13 +191,14 @@ function setup(context: Plugin.Context) {
     let tool = false, retry = false, answered = false, last = true;
     // How the turn ended is a message of its own, there with its end; the session's `outcome` comes later.
     // A server that shut down leaves none, and one still loading has none yet.
-    let outcome: string | undefined, error: string | undefined;
+    let outcome: string | undefined, error: string | undefined, end: string | undefined;
     const messages = data.session.message.list(session);
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index];
       if (message.type === "idle" && last) {
         outcome = message.outcome;
         error = message.error?.type;
+        end = message.id;
         last = false;
       } else if (message.type === "assistant") {
         if (last) {
@@ -211,7 +214,7 @@ function setup(context: Plugin.Context) {
         if (active) ran.set(session, message.id);
         if (last) outcome = "interrupted";
         // The prompt the last reply answers names the turn; one with no reply yet names none.
-        if (answered && /^[\w.:-]{1,64}$/.test(message.id)) turn = message.id;
+        if (answered && NAME.test(message.id)) turn = message.id;
         break;
       }
     }
@@ -225,7 +228,9 @@ function setup(context: Plugin.Context) {
       const cause = error !== undefined && Object.hasOwn(CAUSES, error) ? CAUSES[error] : undefined;
       return { state: "input", activity: "error", detail: `Agent error · ${cause ?? "needs attention"}`,
         // Its login is read again for each request: signing in again needs no new process.
-        ...(error === "provider.auth" ? { auth_failed: { login_renewed: false } } : {}), ...more };
+        ...(error === "provider.auth" ? { auth_failed: { login_renewed: false } } : {}), ...more,
+        // Its end names it, the same in each terminal: the prompt may have had no reply, or an earlier turn fail on it.
+        ...(end !== undefined && NAME.test(end) ? { turn: end } : {}) };
     }
     if (ended && outcome === "succeeded") return { state: "input", activity: "completed", detail: "Turn complete · ready for you", ...more };
     return { state: "idle", activity: "started", detail: ended && outcome === "interrupted" ? "Interrupted" : READY, ...more };

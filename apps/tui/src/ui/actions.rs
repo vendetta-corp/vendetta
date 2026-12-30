@@ -175,6 +175,7 @@ impl App {
                         title: String::new(),
                         tab: String::new(),
                         background: Vec::new(),
+                        turn: None,
                     })
                 })
             else {

@@ -413,6 +413,8 @@ pub(super) struct Happened<'a> {
     /// Its reply is a quiet one where it runs (a sandbox's manager answering
     /// a team update that sandbox sent): the host alerts nobody for it.
     pub(super) quiet: bool,
+    /// A failure whose note is in its chat already.
+    pub(super) noted: bool,
 }
 
 impl Happened<'_> {
@@ -517,6 +519,7 @@ impl Router<'_> {
         // A failed turn leaves no reply: its chat says so, or the prompt would
         // read as ignored. A sandbox's own worker writes its agents' notes.
         if happened.activity == Activity::Error
+            && !happened.noted
             && vendetta_protocol::sandbox_identity(&happened.process).is_none()
         {
             vendetta_agents::agents::annotations::worker_note(

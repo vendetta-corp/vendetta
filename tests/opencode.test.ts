@@ -222,6 +222,22 @@ test("a failed turn says why, in words of its own, and one its login failed is m
   expect(JSON.stringify(records(dir))).not.toContain("SECRET");
 });
 
+test("two terminals name a failure alike, and the next one of the same prompt otherwise", async () => {
+  const dir = folder("alike");
+  const a = await terminal(dir, showing("ses_a", { ses_a: {} })), b = await terminal(dir, showing("ses_a", { ses_a: {} }));
+  const show = async (session: Session) => {
+    for (const each of [a, b]) await each.show(showing("ses_a", { ses_a: session }));
+    return [a.signal().turn, b.signal().turn];
+  };
+  // Refused at its first request, it leaves no reply; then woken with no prompt, it fails again.
+  const failed = [user("msg_1"), idle("failed", 1)], again = [...failed, idle("failed", 2)];
+  for (const messages of [failed, again]) {
+    await show({ running: true, messages: messages.slice(0, -1) });
+    const { id } = messages.at(-1)!;
+    expect(await show({ messages })).toEqual([id, id]);
+  }
+});
+
 test("a prompt whose turn has not begun leaves how the last one ended", async () => {
   const at = await terminal(folder("waiting"), showing("ses_a", { ses_a: {} }));
   const show = async (session: Session) => { await at.show(showing("ses_a", { ses_a: session })); return at.signal(); };
@@ -229,7 +245,7 @@ test("a prompt whose turn has not begun leaves how the last one ended", async ()
     const turn = [user("msg_1"), reply()];
     await show({ running: true, messages: turn });
     const ended = await show({ messages: [...turn, idle(outcome)] });
-    expect(ended).toMatchObject({ detail, turn: "msg_1" });
+    expect(ended).toMatchObject({ detail, turn: outcome === "failed" ? idle(outcome).id : "msg_1" });
     const next = [...turn, idle(outcome), user("msg_2")];
     // The very record: the turn it names and when it ended too.
     expect(await show({ messages: next })).toEqual(ended);
