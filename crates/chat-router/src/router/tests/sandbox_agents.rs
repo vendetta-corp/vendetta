@@ -399,7 +399,10 @@ fn an_incomplete_history_that_lacks_an_agent_ends_neither_its_card_nor_its_chat(
 
     entry["exited"] = json!(true);
     harness.lock().history = vec![entry];
-    router.unheard.clear();
+    // Its minute is over.
+    for asked in router.unheard.values_mut() {
+        *asked = asked.checked_sub(chats::UNHEARD_RECHECK).unwrap();
+    }
     router.tick().unwrap();
     assert!(router.state.topics[0].closed);
     assert_eq!(harness.lock().unanswerable.len(), 1);
