@@ -519,7 +519,7 @@ pub fn clear_unnoted() {
 }
 
 /// Whether anything has the pipe `path` open to read it. In doubt, yes.
-fn is_read(path: &Path) -> bool {
+pub fn is_read(path: &Path) -> bool {
     let opened = fs::OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NONBLOCK)

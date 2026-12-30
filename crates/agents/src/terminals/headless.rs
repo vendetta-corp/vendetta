@@ -240,6 +240,37 @@ pub(crate) fn is_noted(key: &(String, String), to: Option<(u32, &str)>) -> bool 
     })
 }
 
+/// Whether a keeper noted an agent of `conversation` that has not ended, which may be in no listing
+/// and no history yet. In doubt, yes.
+pub fn may_run(conversation: &str) -> bool {
+    let missing = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    let mut files = match std::fs::read_dir(native::keep_directory()) {
+        Ok(files) => files,
+        Err(error) => return !missing(&error),
+    };
+    files.any(|file| {
+        let Ok(path) = file.map(|file| file.path()) else {
+            return true;
+        };
+        if path.extension().is_none_or(|kind| kind != "json") {
+            return false;
+        }
+        let noted = match std::fs::read(&path) {
+            Err(error) if missing(&error) => return false,
+            noted => noted.ok(),
+        };
+        match noted.and_then(|noted| serde_json::from_slice::<Kept>(&noted).ok()) {
+            Some(kept) => {
+                vendetta_protocol::conversation_identity(conversation)
+                    == Some((&*kept.provider, &*kept.session))
+                    && !crate::agents::history::process_exited(kept.pid, &kept.start)
+            }
+            // Of whom it is can't be told, only whether its agent still reads its pipe.
+            None => native::is_read(&path.with_extension("in")),
+        }
+    })
+}
+
 /// Whether a message for the chat of `kept` was taken and not given to it yet.
 fn waits_here(kept: &Kept) -> bool {
     let waiting = message_log::inbox::unsettled().unwrap_or_default();
@@ -377,5 +408,55 @@ mod tests {
             said(kept(16, true, false, &[])).is_empty(),
             "stopped by the worker before this one"
         );
+    }
+
+    #[test]
+    fn a_noted_agent_may_run_until_it_is_known_to_have_ended() {
+        let folder = tempfile::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("keeper-may-run");
+        instance.set_var("XDG_STATE_HOME", folder.path().join("state"));
+        instance.set_var("XDG_RUNTIME_DIR", folder.path().join("run"));
+        let _entered = instance.enter();
+        let keep = native::keep_directory();
+        let chat = |session| vendetta_protocol::conversation_key("", "claude", 0, "", session);
+        assert!(!may_run(&chat("one")), "nothing was ever kept");
+        std::fs::create_dir_all(&keep).unwrap();
+        let pid = std::process::id();
+        let note = |start: &str| {
+            let kept = Kept {
+                provider: "claude".into(),
+                pid,
+                start: start.into(),
+                session: "one".into(),
+                running: false,
+                unread: Vec::new(),
+                half: false,
+                parts: Default::default(),
+            };
+            std::fs::write(keep.join("a.json"), serde_json::to_vec(&kept).unwrap()).unwrap();
+        };
+        note(&vendetta_protocol_rt::process::process_start(pid));
+        assert!(may_run(&chat("one")));
+        assert!(!may_run(&chat("two")), "another chat's");
+        note("");
+        assert!(may_run(&chat("one")), "its start could not be read");
+        note("1");
+        assert!(!may_run(&chat("one")), "its pid is another's by now");
+
+        // A note that can't be read counts while an agent reads the pipe beside it.
+        std::fs::write(keep.join("a.json"), "{").unwrap();
+        assert!(!may_run(&chat("one")));
+        let input = keep.join("a.in");
+        let name = std::ffi::CString::new(input.to_str().unwrap()).unwrap();
+        // SAFETY: a path that ends in a zero.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(!may_run(&chat("one")), "nobody reads it");
+        let both = std::fs::File::options().read(true).write(true).open(&input);
+        assert!(may_run(&chat("one")));
+        drop(both);
+
+        std::fs::remove_dir_all(&keep).unwrap();
+        std::fs::write(&keep, "").unwrap();
+        assert!(may_run(&chat("one")), "what is kept can't be listed");
     }
 }

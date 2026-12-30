@@ -442,14 +442,17 @@ impl Control {
         }
     }
 
-    /// Whether an agent of `conversation` runs now, listed or not: by a scan of this moment.
+    /// Whether an agent of `conversation` runs now, listed or not: by a scan of this moment,
+    /// the history, and what keepers noted, as of one just resumed that no scan has seen.
     pub(super) fn runs_now(&mut self, conversation: &str) -> Result<bool> {
         let (_, panes) = self.snapshot()?;
         let live = history::live_entries(&panes, &self.unplaced);
         let its = |entry: &history::Entry| {
             vendetta_agents::agents::lifecycle::conversation(entry) == conversation
         };
-        Ok(live.iter().any(its) || !history::running(conversation).is_empty())
+        Ok(live.iter().any(its)
+            || !history::running(conversation).is_empty()
+            || vendetta_agents::terminals::headless::may_run(conversation))
     }
 
     /// Whether a process last recorded with `conversation` runs, though no listing has it, as
