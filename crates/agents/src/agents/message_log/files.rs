@@ -4,7 +4,8 @@
 //!
 //! What the copy has is asked once a link for each chat. A file that grew after what was sent is
 //! read on from there; any other change has its pieces compared, and those from the first that
-//! differs are sent. Each piece is read together with the end of what is before it, so that a change
+//! differs are sent. So has every change of the file its harness goes on from, as a database, which
+//! is written in the middle while its old end stays. Each piece is read together with the end of what is before it, so that a change
 //! there is seen, also while the file is being sent; of one shorter than a piece that is all of it.
 //! At the end of a look the copy hears how many files there are, and how many it has not. A file its harness removed, or left empty,
 //! stays in the copy.
@@ -422,7 +423,8 @@ impl Files {
             if same || file.size == 0 {
                 continue;
             }
-            left_out += u64::from(!self.file(way, owner, file)?);
+            let in_place = (files.state.as_ref()).is_some_and(|state| state.name == file.name);
+            left_out += u64::from(!self.file(way, owner, file, in_place)?);
         }
         if owner.folder.is_some() && files.left_out + left_out == 0 {
             self.keep(way, owner, files)?;
@@ -456,12 +458,14 @@ impl Files {
     }
 
     /// Sends what is new of a file; whether it could be read. One that is cut or goes meanwhile is
-    /// seen to be so at the next look.
+    /// seen to be so at the next look. That the end of what was sent is still there says nothing of
+    /// one that is written `in_place`.
     fn file<W: Way>(
         &mut self,
         way: &mut W,
         owner: Owner,
         file: &SessionFile,
+        in_place: bool,
     ) -> Result<bool, W::Stop> {
         let place = place(owner);
         let why = &mut self.why;
@@ -484,7 +488,7 @@ impl Files {
         let mut from = size.min(file.size);
         // Of what is before `from`, as it was sent; none when its pieces are to be compared.
         let mut end = known
-            .filter(|_| size < file.size)
+            .filter(|_| size < file.size && !in_place)
             .and_then(|sent| sent.tail.clone());
         let mut compared = false;
         loop {
@@ -884,6 +888,52 @@ mod tests {
                 "{lines} lines, between {between}, taken back {taken_back}"
             );
         }
+    }
+
+    /// A database is written in the middle, and its old last page often stays as it was.
+    #[test]
+    fn a_database_that_grew_is_never_put_together_from_two_versions() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut way = Direct::new(folder.path());
+        let path = folder.path().join("one.jsonl");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE step (words BLOB); CREATE TABLE other (words BLOB);")
+            .unwrap();
+        let add = |table: &str, count: usize| {
+            let sql = format!("INSERT INTO {table} VALUES (randomblob(1000))");
+            db.execute_batch(&format!(
+                "BEGIN; {} COMMIT;",
+                format!("{sql};").repeat(count)
+            ))
+            .unwrap();
+        };
+        add("step", 400);
+        add("other", 400);
+        let mut own = Files::default();
+        let mut send = || {
+            let listed = SessionFiles {
+                state: Some(ChatState {
+                    name: "one.jsonl".into(),
+                    ..Default::default()
+                }),
+                ..files(&[&path])
+            };
+            own.send(&mut way, Owner::from("a"), &listed).unwrap();
+            assert!(way.copy.session_files("a").unwrap()[0].modified.is_some());
+            assert!(
+                way.copied() == fs::read(&path).unwrap(),
+                "the copy is the file"
+            );
+        };
+        send();
+        let old = fs::read(&path).unwrap();
+        add("step", 400);
+        let new = fs::read(&path).unwrap();
+        assert!(old.len() > 2 * PIECE && new.len() > old.len());
+        assert!(old[..TAIL] != new[..TAIL]);
+        let last = old.len() - TAIL..old.len();
+        assert!(old[last.clone()] == new[last], "its old last page stays");
+        send();
     }
 
     /// As when the computer sleeps: the next link goes on where the last one ended.
