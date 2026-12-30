@@ -312,6 +312,9 @@ fn at_names_an_agent_or_task_and_the_message_references_it() {
     typed(&mut composer, &keys, " and so on");
     let shown = drawn(&composer, 50, 8);
     assert_eq!(shown[5], "", "{shown:?}");
+    // Another @ opens it again.
+    typed(&mut composer, &keys, " @");
+    assert!(composer.mention_open());
     // An e-mail address is no mention.
     composer.set_text("me@home");
     assert!(!composer.mention_open());

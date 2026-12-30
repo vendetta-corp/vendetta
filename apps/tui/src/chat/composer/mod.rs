@@ -213,7 +213,12 @@ impl Composer {
 
     /// What is typed after an @ before the cursor, while the menu may show.
     pub(crate) fn mention_query(&self) -> Option<&str> {
-        if self.query().is_some() || self.dismissed.as_deref() == Some(&self.text) {
+        // Closed with Esc, it stays so while this @'s words go on.
+        let gone = self
+            .dismissed
+            .as_deref()
+            .and_then(|d| self.text.strip_prefix(d));
+        if self.query().is_some() || gone.is_some_and(|rest| !rest.contains('@')) {
             return None;
         }
         let picked: Vec<&str> = self.mentioned.iter().map(|m| m.name.as_str()).collect();

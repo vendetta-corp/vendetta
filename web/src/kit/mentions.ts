@@ -1,56 +1,80 @@
-// An agent or task the owner can name with @ in a message. The message keeps
+// An agent or task the owner can name with @ in a message, and the menu that lists them. The message keeps
 // the readable `@Name`; the server adds a references block telling the agent
 // how to find each one the text still names.
 import * as kit from "./rust";
+import type { AgentState } from "./models";
 import type { PersonalTask } from "./tasks";
-import { providerName } from "./usage";
-import type { ChatList, Note, NotePerson } from "./wire";
+import type { Note, NotePerson } from "./wire";
 
 export interface Mention {
   kind: "agent" | "task" | "photo" | "person";
   /** The chat topic, the task ID, a photo's place among the message's attachments, from 1, or a person's name. */
   id: string;
   name: string;
-  /** Short qualifiers for the picker: project and provider, or the project. */
-  details: string[];
 }
 
 /** What a sent message names, for the server's references block. */
 export type MentionRef = Pick<Mention, "kind" | "id">;
 
-export function agentMention(topic: string, name: string, project?: string, provider?: string): Mention {
-  return { kind: "agent", id: topic, name, details: [project, provider ? providerName(provider) : undefined].filter((d): d is string => !!d) };
+/** A chat the menu can list. */
+export interface MentionChat {
+  topic: string;
+  title: string;
+  /** Its project's group; none for a chat in no project. */
+  project?: string;
+  projectTitle: string;
+  /** Where it runs, empty when unnamed. */
+  computer: string;
+  /** Its manager's name, empty without one. */
+  manager: string;
+  /** Its harness as it is called. */
+  harness: string;
+  state: AgentState;
+  activeMs: number;
 }
 
-/** Each list's agents as @ lists them, by the chat's project: asked of the kit once while the list is the same. */
-const agentOrders = new WeakMap<ChatList, Map<string, string[]>>();
-
-/** The agents @ lists in a chat, by topic, each once: its project's first, as that project's page lists them, then the Master and the rest in the list's order. */
-export function mentionedAgents(list: ChatList, chat?: { id: string; group?: string }): string[] {
-  let orders = agentOrders.get(list);
-  if (!orders) agentOrders.set(list, (orders = new Map()));
-  // Only the Master's chat reads its own place too.
-  const master = !!chat && chat.id === list.master;
-  const key = master ? "" : (chat?.group ?? "");
-  let order = orders.get(key);
-  if (!order) orders.set(key, (order = kit.mentionAgents(JSON.stringify(list), chat?.id, chat?.group)));
-  return order;
+/** What the menu lists: every chat, and the owner's open tasks. */
+export interface Mentionable {
+  /** The chat list's section IDs, for the bar's order. */
+  sections: string[];
+  chats: MentionChat[];
+  tasks: { id: string; title: string; project: string }[];
 }
 
-export function taskMention(task: PersonalTask): Mention {
-  return { kind: "task", id: task.id, name: task.title, details: [task.projectIds[0] ?? "Personal"] };
+/** The bar's chip for every project. */
+export const ALL_PROJECTS = "";
+
+/** A row by its place in what the menu was made from, or a count of what it opens. */
+export type MentionRow = { kind: "first" | "chat" | "task"; index: number } | { kind: "older" | "elsewhere"; count: number };
+
+export interface MentionMenu {
+  /** The bar of projects: All, the open chat's, then the rest. */
+  projects: { id: string; title: string }[];
+  chosen: string;
+  rows: MentionRow[];
+  /** A sentence that names nothing follows the @: no menu shows. */
+  over: boolean;
 }
 
-export function mentionMatches(mention: Mention, term: string): boolean {
-  return kit.mentionMatches([mention.name, ...mention.details], term);
+/** The menu as the kit orders and narrows it (crates/kit/src/mention_menu.rs). */
+export function mentionMenu(input: Partial<Mentionable> & { first: string[]; open?: string; chosen?: string; term: string; older: boolean; nowMs: number }): MentionMenu {
+  return JSON.parse(kit.mentionMenu(JSON.stringify(input))) as MentionMenu;
 }
 
-/** The @ word being typed at the end of the text: after a space or at the start, with no space in it yet. */
-export function typingMention(text: string): string | undefined {
-  return kit.mentionTyping(text);
+export function agentMention(topic: string, name: string): Mention {
+  return { kind: "agent", id: topic, name };
 }
 
-/** Replaces the @ word being typed with this mention. */
+export function taskMention(task: Pick<PersonalTask, "id" | "title">): Mention {
+  return { kind: "task", id: task.id, name: task.title };
+}
+
+/** What is typed after an @ at the end of the text, itself at the start or after a space; none past a name in `finished`. */
+export function typingMention(text: string, finished: string[] = []): string | undefined {
+  return kit.mentionTyping(text, finished);
+}
+
+/** Replaces what is typed after the @ with this mention. */
 export function insertMention(mention: Mention, text: string): string {
   return kit.mentionInserted(mention.name, text);
 }
@@ -86,7 +110,7 @@ export function photoNumbers(attachments: readonly { kind: string }[]): number[]
 
 /** A photo of the message about to go, for the @ picker. */
 export function photoMention(number: number): Mention {
-  return { kind: "photo", id: String(number), name: photoName(number), details: [] };
+  return { kind: "photo", id: String(number), name: photoName(number) };
 }
 
 /** The message's own photos its text names with `@Photo N`, for the server's references block. */
@@ -117,7 +141,7 @@ export function photoLink(href: string): number | undefined {
 
 /** Another person of a shared chat, for the @ picker: named by their display name. */
 export function personMention(person: NotePerson): Mention {
-  return { kind: "person", id: person.name, name: person.display_name, details: [] };
+  return { kind: "person", id: person.name, name: person.display_name };
 }
 
 /** What the composer says while the message names a person of the chat. */

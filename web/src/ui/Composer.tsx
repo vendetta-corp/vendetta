@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { pasteReaches, readPaste } from "../kit/clipboard";
 import { type SlashCommand, matchCommands, slashQuery } from "../kit/commands";
 import { displayName, key as chatKey, quote } from "../kit/chatState";
-import { type Mention, insertMention, mentionRefs, noteWarning, peopleNamed, photoRefs, photoRemoved, typingMention } from "../kit/mentions";
+import { type Mention, insertMention, mentionRefs, noteWarning, peopleNamed, photoName, photoNumbers, photoRefs, photoRemoved, typingMention } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import type { NotePerson } from "../kit/wire";
 import { contextFigure, contextLabel, permissionModeLabel } from "../kit/rust";
@@ -22,7 +22,7 @@ import { useAgentFacts } from "./agentFacts";
 import { contextLine, fill, percentOf } from "../kit/usage";
 import { HintChip, focusComposerSoon, useHint, useHintsAllowed, useHintsShown, useShortcut } from "./shortcuts";
 import { AttachmentTray, MAX_ATTACHMENTS, attachAll, prepareFiles } from "./composer/attachments";
-import { MentionPicker, currentMentions, useHighlight, useMentionMatches } from "./composer/mentions";
+import { MentionPicker, hasBar, nextProject, useMentions } from "./composer/mentions";
 import { QuickVoiceNote, RecordingBar, VoiceButton, VoiceModeButton } from "./composer/voice";
 
 export { AttachmentTray, QuickVoiceNote, RecordingBar, VoiceButton, attachAll, prepareFiles };
@@ -116,9 +116,11 @@ export function Composer({
   const [dismissed, setDismissed] = useState<string | null>(null);
   /** A shared chat's other people, for @ mentions. */
   const [people, setPeople] = useState<NotePerson[]>([]);
-  const term = before !== null && !recording && dismissed !== text ? typingMention(before) : undefined;
-  const mentionList = useMentionMatches(topic, term, attachments, people);
-  const [activeMention, setActiveMention] = useHighlight(mentionList, term);
+  // Closed with Escape, the @ menu stays so while that @'s words go on.
+  const closed = dismissed !== null && text.startsWith(dismissed) && !text.includes("@", dismissed.length);
+  // A name ends what an @ types: one picked, a photo's, or a person's.
+  const finished = () => [...mentioned.map((m) => m.name), ...photoNumbers(attachments).map(photoName), ...people.map((p) => p.display_name)];
+  const term = before?.includes("@") && !recording && !closed ? typingMention(before, finished()) : undefined;
   const pickMention = (mention: Mention) => {
     if (before === null) return;
     // What changes is the @ word typed: it becomes the name, as typing it would.
@@ -131,6 +133,7 @@ export function Composer({
     if (mention.kind === "photo") field.current?.redraw();
     else if (mention.kind !== "person") setMentioned((m) => [...m, mention]);
   };
+  const mentions = useMentions(topic, term, attachments, people, pickMention);
 
   // The agent's slash commands while a command name is typed; not in replies, which refuse them.
   const typingCommand = !!topic && !replyTo && !progressReply && !recording && slashQuery(text) !== undefined;
@@ -329,7 +332,7 @@ export function Composer({
     if (topic && store.queueing.has(topic)) return;
     if (noting) return void writeNote();
     if (!canSend) return;
-    store.send(text, topic, reply, attachments, [...mentionRefs(text, currentMentions(mentioned)), ...photoRefs(text, attachments)]);
+    store.send(text, topic, reply, attachments, [...mentionRefs(text, mentioned), ...photoRefs(text, attachments)]);
     setText("");
     setExpanded(false);
     setMentioned([]);
@@ -337,7 +340,7 @@ export function Composer({
     clearReply();
   };
   const enqueue = () => {
-    if (topic) void store.queueDraft(topic, mentionRefs(text.trim(), currentMentions(mentioned)));
+    if (topic) void store.queueDraft(topic, mentionRefs(text.trim(), mentioned));
   };
 
   const label = replyTo?.replyPrompt || replyTo?.question ? "Your answer" : topic ? "Message" : "Message Vendetta";
@@ -361,7 +364,7 @@ export function Composer({
           <Button variant="ghost" size="sm" label="Cancel reply" icon={<X size={15} />} onClick={clearReply} />
         </div>
       )}
-      {term !== undefined && <MentionPicker term={term} matches={mentionList} attachments={attachments} active={activeMention} setActive={setActiveMention} pick={pickMention} />}
+      {mentions && <MentionPicker menu={mentions} attachments={attachments} />}
       {showsCommands && <CommandPicker matches={commandMatches} loading={!chatCommands || chatCommands.loading} active={highlighted} pick={pickCommand} />}
       {attachments.length > 0 && (
         <AttachmentTray
@@ -413,8 +416,8 @@ export function Composer({
               placeholder={placeholder}
               label={label}
               aria-autocomplete={showsCommands ? "list" : undefined}
-              aria-controls={showsCommands ? (commandMatches.length ? COMMAND_LIST : undefined) : term !== undefined ? "mention-list" : undefined}
-              aria-activedescendant={showsCommands ? (highlighted >= 0 ? commandOption(highlighted) : undefined) : term !== undefined ? `mention-${activeMention}` : undefined}
+              aria-controls={showsCommands ? (commandMatches.length ? COMMAND_LIST : undefined) : mentions?.rows.length ? "mention-list" : undefined}
+              aria-activedescendant={showsCommands ? (highlighted >= 0 ? commandOption(highlighted) : undefined) : mentions?.rows.length ? `mention-${mentions.active}` : undefined}
               onCaret={onCaret}
               onFocus={() => {
                 // Conversation keys for @ mentions come from history; have them before a pick.
@@ -447,8 +450,10 @@ export function Composer({
                     return;
                   }
                 }
-                if (term !== undefined) {
-                  const count = mentionList.length;
+                if (mentions) {
+                  const { rows, active } = mentions;
+                  const count = rows.length;
+                  const tab = event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
                   if (event.key === "Escape") {
                     event.preventDefault();
                     setDismissed(text);
@@ -456,12 +461,17 @@ export function Composer({
                   }
                   if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
                     event.preventDefault();
-                    setActiveMention((activeMention + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
+                    mentions.highlight((active + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
                     return;
                   }
-                  if (count && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing))) {
+                  if (tab && hasBar(mentions)) {
                     event.preventDefault();
-                    pickMention(mentionList[activeMention]);
+                    mentions.choose(nextProject(mentions));
+                    return;
+                  }
+                  if (count && (tab || (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing))) {
+                    event.preventDefault();
+                    mentions.take(active);
                     return;
                   }
                 }
