@@ -2,18 +2,15 @@
 
 use super::*;
 
-/// How long a reply that may have been shown holds its chat. `VENDETTA_TEST_REPLY_HELD_MS` in a test.
-const REPLY_HELD: Duration = Duration::from_secs(15 * 60);
+/// How long a reply that may have been shown holds its chat.
+const REPLY_HELD_MS: i64 = 15 * 60 * 1000;
 
 impl Router {
-    /// What an earlier process was showing when it ended, where the chats live
-    /// in memory (`Capabilities::shows_from_memory`): nothing of it is left to
-    /// repeat, and a reply is in the message log. It settles at the first look, so the
+    /// A reply an earlier router was posting when it ended: nothing will confirm
+    /// it any more, so it is given up at the first look, never sent again, and the
     /// chat isn't held until the timeout.
     pub(crate) fn settle_earlier_deliveries(&mut self) -> Result<()> {
-        if std::mem::replace(&mut self.earlier_settled, true)
-            || !self.transport.capabilities().shows_from_memory
-        {
+        if std::mem::replace(&mut self.earlier_settled, true) {
             return Ok(());
         }
         self.active()?;
@@ -41,7 +38,6 @@ impl Router {
 
     pub(crate) fn expire_pending_deliveries(&mut self, now_ms: i64) -> Result<()> {
         self.active()?;
-        let held = vendetta_protocol::deadline("REPLY_HELD", REPLY_HELD).as_millis() as i64;
         let mut changed = false;
         for topic in &mut self.state.topics {
             let Some(Pending::Reply {
@@ -57,7 +53,7 @@ impl Router {
                 changed = true;
                 continue;
             };
-            if now_ms.saturating_sub(started) < held {
+            if now_ms.saturating_sub(started) < REPLY_HELD_MS {
                 continue;
             }
             let progress = topic

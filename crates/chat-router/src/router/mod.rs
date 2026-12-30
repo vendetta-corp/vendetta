@@ -304,7 +304,7 @@ pub struct Router {
     /// when it starts and once when it settles. Only that chat waits; messaging
     /// stays available.
     unconfirmed: HashSet<(String, &'static str)>,
-    /// Whether what an earlier process left in delivery was looked at.
+    /// Whether what an earlier router left in delivery was looked at.
     earlier_settled: bool,
     questions: HashMap<String, Draft>,
     /// The dialog each conversation's terminal shows that the owner answers

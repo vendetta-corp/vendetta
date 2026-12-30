@@ -1,9 +1,16 @@
 //! Uncertain deliveries that time out without replay.
 
+use super::question_menus::sent_prompts;
 use super::*;
 
 fn uncertain_delivery_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
     let (directory, harness, mut router) = fixture("idle");
+    uncertain_delivery(&harness, &mut router);
+    (directory, harness, router)
+}
+
+/// Leaves the second of a reply's three parts unconfirmed.
+fn uncertain_delivery(harness: &Arc<Mutex<Harness>>, router: &mut Router) {
     router.tick().unwrap();
     {
         let mut h = harness.lock();
@@ -27,7 +34,6 @@ fn uncertain_delivery_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
         Some(Pending::Reply { chunk: 1, .. })
     ));
     harness.lock().fail_send_at = None;
-    (directory, harness, router)
 }
 
 pub(super) fn age_pending_delivery(router: &mut Router) {
@@ -51,42 +57,52 @@ fn pending_delivery_timeout_skips_uncertain_remainder_and_delivers_next_reply() 
     assert_eq!(router.state.topics[0].cursor.as_deref(), Some("finished"));
 }
 
+/// The router that posted a reply ended before it was confirmed: the next one gives the
+/// reply up at its first look, never sends it again, and takes the owner's message at once.
 #[test]
-fn pending_delivery_timeout_survives_restart_without_replaying_partial_reply() {
-    let (directory, harness, mut router) = uncertain_delivery_fixture();
-    age_pending_delivery(&mut router);
-    drop(router);
-    let mut resumed = reopen(&directory, &harness);
-    resumed.tick().unwrap();
-    assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
-    drop(resumed);
-    let mut resumed = reopen(&directory, &harness);
-    resumed.tick().unwrap();
-    assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
-}
-
-/// A transport that shows from memory starts empty: a reply or notice its
-/// earlier process was cut off in holds no chat, and is not told again: the
-/// chat's history is in the message log.
-#[test]
-fn a_restart_settles_an_earlier_delivery_where_chats_live_in_memory() {
-    let (directory, harness, mut router) = uncertain_delivery_fixture();
-    harness.lock().shows_from_memory = true;
-    // Its own process still waits: what it shows may have arrived.
-    router.tick().unwrap();
-    assert!(router.state.topics[0].pending.is_some());
-    router.persist().unwrap();
-    drop(router);
-    let mut resumed = reopen(&directory, &harness);
-    resumed.tick().unwrap();
-    assert!(resumed.state.topics[0].pending.is_none());
-    assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
-    assert_eq!(resumed.state.topics[0].cursor.as_deref(), Some("finished"));
+fn a_reply_cut_off_by_a_restart_never_holds_its_chat() {
+    for (platform, from_memory) in [("telegram", false), ("discord", false), ("app", true)] {
+        let (directory, harness, router) = platform_fixture("idle", platform == "telegram");
+        drop(router);
+        {
+            let mut h = harness.lock();
+            h.discord = platform == "discord";
+            h.shows_from_memory = from_memory;
+        }
+        let mut router = reopen(&directory, &harness);
+        uncertain_delivery(&harness, &mut router);
+        // Its own router still waits: what it sent may have arrived.
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_some());
+        let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
+        incoming.message_id = Some("1".into());
+        incoming.text = Some("go on".into());
+        drop(router);
+        harness.lock().rich_updates.push(incoming);
+        for _ in 0..2 {
+            let mut resumed = reopen(&directory, &harness);
+            resumed.tick().unwrap();
+            assert!(resumed.state.topics[0].pending.is_none(), "{platform}");
+            assert_eq!(sent_prompts(&harness), ["go on"], "{platform}");
+            let sent = sent_text(&harness);
+            assert!(!sent.iter().any(|text| text.contains("Nothing was sent")));
+            for (text, times) in [
+                ("first", 1),
+                ("uncertain", 0),
+                ("remainder", 0),
+                ("NEXT REPLY", 1),
+            ] {
+                let told = sent.iter().filter(|sent| *sent == text).count();
+                assert_eq!(told, times, "{platform} {text}");
+            }
+            assert_eq!(resumed.state.topics[0].cursor.as_deref(), Some("finished"));
+        }
+    }
 }
 
 #[test]
 fn pending_delivery_timeout_initializes_undated_receipt_once() {
-    let (directory, harness, mut router) = uncertain_delivery_fixture();
+    let (_directory, harness, mut router) = uncertain_delivery_fixture();
     let Some(Pending::Reply { started_ms, .. }) = &mut router.state.topics[0].pending else {
         unreachable!()
     };
@@ -101,11 +117,9 @@ fn pending_delivery_timeout_initializes_undated_receipt_once() {
     else {
         panic!("undated delivery must receive a durable start time");
     };
-    drop(router);
-    let mut resumed = reopen(&directory, &harness);
-    resumed.tick().unwrap();
+    router.tick().unwrap();
     assert!(
-        matches!(resumed.state.topics[0].pending, Some(Pending::Reply { started_ms: Some(saved), .. }) if saved == start)
+        matches!(router.state.topics[0].pending, Some(Pending::Reply { started_ms: Some(saved), .. }) if saved == start)
     );
     assert_eq!(harness.lock().send_attempts, attempts);
 }
@@ -431,20 +445,17 @@ fn an_exited_agents_answer_told_before_its_cursor_was_saved_is_told_once() {
     }
 }
 
-/// The router stops while an exited agent's answer is being told: the cursor
-/// stays before it and the chat open until the delivery is given up. The rest
-/// of that answer is dropped then, and the answers after it are told.
+/// An exited agent's answer is cut off: the cursor stays before it and the chat
+/// open until the delivery is given up, by a restart here. The rest of that
+/// answer is dropped then, and the answers after it are told.
 #[test]
-fn an_exited_agents_answer_cut_off_by_a_restart_keeps_its_cursor_and_chat() {
+fn an_exited_agents_answer_cut_off_keeps_its_cursor_and_chat_until_given_up() {
     let (directory, harness, mut router) = uncertain_delivery_fixture();
     exit_agent(&harness);
-    drop(router);
-    router = reopen(&directory, &harness);
     router.tick().unwrap();
     assert_eq!(replies(&harness), ["first"]);
     assert_eq!(router.state.topics[0].cursor.as_deref(), Some("baseline"));
     assert!(!router.state.topics[0].closed);
-    age_pending_delivery(&mut router);
     for _ in 0..2 {
         drop(router);
         router = reopen(&directory, &harness);
