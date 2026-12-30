@@ -3,7 +3,7 @@
 
 `vendetta agent create --provider claude --headless` starts it under a keeper
 (`vendetta-harness-claude keep`), with an isolated CLAUDE_CONFIG_DIR, the Mod installed there and
-a synthetic loopback model. The worker runs as a service of its own (systemd's user manager on
+a synthetic loopback model, through a wrapper script as its configured command. The worker runs as a service of its own (systemd's user manager on
 Linux, a process group elsewhere) that ends with everything in it, as an update or a crash ends it:
 
 - A message is answered, and is one row of the conversation.
@@ -139,7 +139,12 @@ def main():
                 'projects': {str(project): {'hasTrustDialogAccepted': True}},
                 'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
             worker_config = root / 'config.toml'
-            worker_config.write_text(owned_worker.tmux_table(socket) + '\n[plugins.harness-claude]\n')
+            # Its program is a script of the owner's, under a name no harness has.
+            wrapper = root / 'owned-wrapper'
+            wrapper.write_text(f'#!/bin/sh\nexec {shutil.which("claude")} "$@"\n')
+            wrapper.chmod(0o755)
+            worker_config.write_text(owned_worker.tmux_table(socket) + '\n[plugins.harness-claude]\n'
+                                     f'[harnesses.claude]\ncommand = ["{wrapper}"]\n')
             service = root / 'service'
             service.write_text(SERVICE.format(python=sys.executable, real=str(BINARY), unit=unit))
             service.chmod(0o755)
