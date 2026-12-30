@@ -1086,6 +1086,15 @@ export interface TopicWorker {
 /** What an agent is doing, from the router's leading status symbol. */
 export type TopicState = "approval" | "question" | "running" | "limited" | "idle" | "starting" | "team_working" | "unknown" | "exited";
 
+/** The member an idle manager's team waits for or works through, and what it needs. */
+export interface TopicMember {
+	/** Its chat, which clients open on a tap; absent where none is listed. */
+	topic?: string;
+	state: TopicState;
+	/** Who and what in words, as clients show it: "Spawn check codex needs a sign-in". */
+	text: string;
+}
+
 /** A chat's picture: exactly one of an emoji or an image. */
 export interface Avatar {
 	emoji?: string;
@@ -1300,6 +1309,11 @@ export interface Topic {
 	team_updates?: boolean;
 	/** The chats of the managers whose teams this agent is in, oldest first. */
 	managers?: string[];
+	/**
+	 * On an idle or team-working manager's chat: the member its team waits for or works
+	 * through, at any depth; live state, never history.
+	 */
+	team_member?: TopicMember;
 	/** The newest message read on any device. */
 	read: string;
 	created_ms: number;

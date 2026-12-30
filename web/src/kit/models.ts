@@ -128,6 +128,8 @@ export interface Topic {
   backgroundJobs?: number;
   /** While running only for background work: when its turn ended, by the worker. */
   backgroundSinceMs?: number;
+  /** Whom its team waits for or works through, while it is an idle manager. */
+  teamMember?: Wire.TopicMember;
   /** How many jobs its agent has in the background, whatever its state, servers among them; its subagents aside. */
   runningJobs: number;
   /** While running a turn: when it began, by the worker, for its elapsed time. */

@@ -16,10 +16,8 @@ merging takes at most about a minute and stays light; Deploy runs a smoke, night
 
 ## On GitHub
 
-`ci.yml` runs the gate on PRs (`rust` splits up to 3 jobs when `vendetta` is included) and after merges
-(`after-merge.yml`); `gate` is their result. `references.yml` checks `commands.md` alone; `website.yml`
-builds `site` and `docs` in parallel (schemas, `config_keys`, `config_docs.py`, `references.py`,
-`large_files.mjs` run in `ci.yml`). `plan` names what is left. Only main saves caches.
+`ci.yml` runs the gate on pull requests and after merges (`after-merge.yml`); `gate` is their result, and
+`plan` names what is left. `references.yml` checks `commands.md` alone, `website.yml` builds both sites.
 
 ## Budgets
 

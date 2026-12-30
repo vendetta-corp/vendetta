@@ -8,8 +8,12 @@
 use crate::agents::kept::Store;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
-use vendetta_protocol::prompt_lines::TEAM_CHANGE;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+    time::SystemTime,
+};
+use vendetta_protocol::{State, agent::TeamMember, history, prompt_lines::TEAM_CHANGE};
 
 /// The most agents, managers and members together, the store keeps.
 pub(super) const LIMIT: usize = 4096;
@@ -146,36 +150,41 @@ impl Teams {
         }
     }
 
-    /// Whether an agent beneath `manager`, at any depth, is in `working`.
-    /// Each key is visited once, so a cycle ends.
-    pub fn tree_works(&self, manager: &str, working: &std::collections::HashSet<String>) -> bool {
+    /// Every agent beneath `manager`, at any depth, the nearest first and
+    /// those as near in the order they joined. Each key is visited once, so a
+    /// cycle ends.
+    fn beneath(&self, manager: &str) -> Vec<&str> {
         let mut seen = std::collections::HashSet::from([manager]);
-        let mut pending: Vec<&str> = self.members(manager).iter().map(String::as_str).collect();
-        while let Some(key) = pending.pop() {
-            if !seen.insert(key) {
-                continue;
+        let mut out: Vec<&str> = Vec::new();
+        let mut next = 0;
+        let mut above = manager;
+        loop {
+            for key in self.members(above) {
+                if seen.insert(key) {
+                    out.push(key);
+                }
             }
-            if working.contains(key) {
-                return true;
-            }
-            pending.extend(self.members(key).iter().map(String::as_str));
+            let Some(key) = out.get(next) else {
+                return out;
+            };
+            above = key;
+            next += 1;
         }
-        false
     }
 
-    /// Every agent beneath `manager`, at any depth. Each key is visited once.
+    /// Every agent beneath `manager`, at any depth.
     pub fn descendants(&self, manager: &str) -> std::collections::HashSet<String> {
-        let mut seen = std::collections::HashSet::from([manager]);
-        let mut out = std::collections::HashSet::new();
-        let mut pending: Vec<&str> = self.members(manager).iter().map(String::as_str).collect();
-        while let Some(key) = pending.pop() {
-            if !seen.insert(key) {
-                continue;
-            }
-            out.insert(key.to_owned());
-            pending.extend(self.members(key).iter().map(String::as_str));
-        }
-        out
+        self.beneath(manager)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Whether an agent beneath `manager`, at any depth, is in `working`.
+    pub fn tree_works(&self, manager: &str, working: &std::collections::HashSet<String>) -> bool {
+        self.beneath(manager)
+            .iter()
+            .any(|key| working.contains(*key))
     }
 
     fn size(&self) -> usize {
@@ -703,39 +712,169 @@ pub fn notice(joined: &[Listed], left: &[Listed]) -> Result<String> {
     Ok(format!("{TEAM_CHANGE} {}", parts.join("\n\n")))
 }
 
-/// Whether a listed agent or live history entry works for its managers'
-/// `team_working`: live and running, asking, needing approval, or starting.
-/// A turn it ended in `input` asks nothing ([`vendetta_protocol::history::asks`]).
-pub fn works(value: &serde_json::Value) -> bool {
-    let asks = || {
-        vendetta_protocol::history::asks(
-            value["question_pending"] == true,
-            value["detail"].as_str().unwrap_or_default(),
-        )
-    };
-    value["exited"] != true
-        && (matches!(value["state"].as_str(), Some("running" | "approval"))
-            || (value["state"] == "input" && asks())
-            || value["question_pending"] == true
-            || value["starting"] == true)
+/// The most characters of a member's name in its manager's `team_member`:
+/// what it needs stays in view after it.
+const MEMBER_CHARS: usize = 48;
+
+/// What an agent waits on a person for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Need {
+    Approval,
+    SignIn,
+    Setup,
+    Question,
+    Error,
 }
 
-/// Marks `team_working` on each of `values`: an idle, live manager with an
-/// agent beneath it, at any depth, in `working` (conversation keys of the
-/// agents that [`works`]).
+/// An agent with something going on: at work, or waiting on a person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Busy {
+    name: String,
+    /// `None` while it works by itself.
+    need: Option<Need>,
+}
+
+impl Busy {
+    /// `None` for an agent with nothing going on. A turn it ended in `input`
+    /// asks nothing ([`vendetta_protocol::history::asks`]).
+    pub fn of(
+        (title, provider): (&str, &str),
+        state: State,
+        question_pending: bool,
+        detail: &str,
+        starting: bool,
+    ) -> Option<Self> {
+        let need = if state == State::Approval {
+            Some(Need::Approval)
+        } else if question_pending || state == State::Input && history::asks(false, detail) {
+            Some(match detail {
+                history::SIGN_IN => Need::SignIn,
+                history::SETUP => Need::Setup,
+                _ if history::Activity::of(state, detail) == history::Activity::Error => {
+                    Need::Error
+                }
+                _ => Need::Question,
+            })
+        } else if state == State::Running || starting {
+            None
+        } else {
+            return None;
+        };
+        let title = super::relay::line(title, MEMBER_CHARS);
+        let name = if title.is_empty() {
+            format!(
+                "Untitled {} agent",
+                super::relay::line(provider, WORD_CHARS)
+            )
+        } else {
+            title
+        };
+        Some(Self { name, need })
+    }
+
+    /// A listed agent's or live history entry's.
+    pub fn listed(value: &serde_json::Value) -> Option<Self> {
+        let text = |field: &str| value[field].as_str().unwrap_or_default();
+        if value["exited"] == true {
+            return None;
+        }
+        Self::of(
+            (text("title"), text("provider")),
+            State::deserialize(&value["state"]).unwrap_or_default(),
+            value["question_pending"] == true,
+            text("detail"),
+            value["starting"] == true,
+        )
+    }
+}
+
+/// Whether a listed agent or live history entry has something going on
+/// ([`Busy`]): running, asking, needing approval, or starting.
+pub fn works(value: &serde_json::Value) -> bool {
+    Busy::listed(value).is_some()
+}
+
+/// Those of `values` with something going on, by conversation.
+pub fn busy<'a>(values: impl IntoIterator<Item = &'a serde_json::Value>) -> HashMap<String, Busy> {
+    values
+        .into_iter()
+        .filter_map(|value| {
+            let key = value["conversation_key"].as_str()?;
+            Some((key.to_owned(), Busy::listed(value)?))
+        })
+        .collect()
+}
+
+/// The agent beneath `manager` a client names for its team, and whether any
+/// there works by itself: one waiting on a person, what only the owner can
+/// give first, else one at work.
+fn member(
+    teams: &Teams,
+    manager: &str,
+    busy: &HashMap<String, Busy>,
+) -> Option<(TeamMember, bool)> {
+    let beneath: Vec<(&str, &Busy)> = teams
+        .beneath(manager)
+        .into_iter()
+        .filter_map(|key| Some((key, busy.get(key)?)))
+        .collect();
+    let working = beneath
+        .iter()
+        .filter(|(_, busy)| busy.need.is_none())
+        .count();
+    let rank = |need: Option<Need>| match need {
+        Some(Need::Approval | Need::SignIn | Need::Setup) => 0,
+        Some(Need::Question | Need::Error) => 1,
+        None => 2,
+    };
+    // The first of the least rank: the nearest.
+    let (key, busy) = beneath.iter().min_by_key(|(_, busy)| rank(busy.need))?;
+    let name = &busy.name;
+    let (state, text) = match busy.need {
+        Some(Need::Approval) => (State::Approval, format!("{name} needs your approval")),
+        Some(Need::SignIn) => (State::Input, format!("{name} needs a sign-in")),
+        Some(Need::Setup) => (State::Input, format!("{name} needs setup")),
+        Some(Need::Question) => (State::Input, format!("{name} has a question")),
+        Some(Need::Error) => (State::Input, format!("{name} stopped on an error")),
+        None if working > 1 => (
+            State::Running,
+            format!("{name} and {} more are working", working - 1),
+        ),
+        None => (State::Running, format!("{name} is working")),
+    };
+    let member = TeamMember {
+        conversation_key: Some((*key).to_owned()),
+        state,
+        text,
+    };
+    Some((member, working > 0))
+}
+
+/// Marks each of `values` that is an idle, live manager with an agent beneath
+/// it, at any depth, in `busy`: `team_member` names one, and `team_working`
+/// says whether any works by itself. One waiting on a person is not at work.
 pub fn mark_team_working(
     teams: &Teams,
     values: &mut [serde_json::Value],
-    working: &std::collections::HashSet<String>,
+    busy: &HashMap<String, Busy>,
 ) {
     for value in values {
         let key = value["conversation_key"].as_str().unwrap_or_default();
-        let marked = value["exited"] != true
+        let marked = (value["exited"] != true
             && !works(value)
             && matches!(value["state"].as_str(), Some("idle" | "input"))
-            && teams.is_manager(key)
-            && teams.tree_works(key, working);
-        value["team_working"] = serde_json::json!(marked);
+            && teams.is_manager(key))
+        .then(|| member(teams, key, busy))
+        .flatten();
+        value["team_working"] = serde_json::json!(marked.as_ref().is_some_and(|(_, works)| *works));
+        match marked {
+            Some((member, _)) => value["team_member"] = serde_json::json!(member),
+            None => {
+                if let Some(value) = value.as_object_mut() {
+                    value.remove("team_member");
+                }
+            }
+        }
     }
 }
 
@@ -750,13 +889,25 @@ mod tests {
 
     /// `lead` manages `sub` and `docs`; `sub` manages `worker`.
     fn nested(states: &[(&str, serde_json::Value)]) -> Vec<(String, bool)> {
+        listed(states)
+            .iter()
+            .map(|value| {
+                let key = value["conversation_key"].as_str().unwrap().to_owned();
+                (key, value["team_working"] == true)
+            })
+            .collect()
+    }
+
+    /// [`nested`]'s agents as listed, each titled by its key.
+    fn listed(states: &[(&str, serde_json::Value)]) -> Vec<serde_json::Value> {
         let mut teams = Teams::default();
         teams.assign("lead", &keys(&["sub", "docs"])).unwrap();
         teams.assign("sub", &keys(&["worker"])).unwrap();
         let mut values: Vec<serde_json::Value> = ["lead", "sub", "docs", "worker"]
             .iter()
             .map(|key| {
-                let mut value = serde_json::json!({"conversation_key": key, "state": "idle"});
+                let mut value = serde_json::json!({"conversation_key": key, "title": key,
+                    "provider": "codex", "state": "idle"});
                 if let Some((_, extra)) = states.iter().find(|(name, _)| name == key) {
                     for (field, v) in extra.as_object().unwrap() {
                         value[field] = v.clone();
@@ -765,19 +916,9 @@ mod tests {
                 value
             })
             .collect();
-        let working = values
-            .iter()
-            .filter(|value| works(value))
-            .map(|value| value["conversation_key"].as_str().unwrap().to_owned())
-            .collect();
+        let working = busy(&values);
         mark_team_working(&teams, &mut values, &working);
         values
-            .iter()
-            .map(|value| {
-                let key = value["conversation_key"].as_str().unwrap().to_owned();
-                (key, value["team_working"] == true)
-            })
-            .collect()
     }
 
     fn marked(rows: &[(String, bool)]) -> Vec<&str> {
@@ -792,10 +933,14 @@ mod tests {
         use serde_json::json;
         let running = nested(&[("worker", json!({"state": "running"}))]);
         assert_eq!(marked(&running), ["lead", "sub"]);
-        let asking = nested(&[("docs", json!({"state": "input"}))]);
-        assert_eq!(marked(&asking), ["lead"]);
-        let question = nested(&[("worker", json!({"question_pending": true}))]);
-        assert_eq!(marked(&question), ["lead", "sub"]);
+        for waiting in [
+            json!({"state": "input"}),
+            json!({"state": "approval"}),
+            json!({"question_pending": true}),
+        ] {
+            let rows = nested(&[("docs", waiting.clone())]);
+            assert!(marked(&rows).is_empty(), "waits on a person: {waiting}");
+        }
         // A turn omp ended in `input` asks nothing; such a manager is idle.
         let done = json!({"state": "input", "detail": "Turn complete · ready for you"});
         assert!(marked(&nested(&[("docs", done.clone())])).is_empty());
@@ -817,6 +962,61 @@ mod tests {
         assert!(
             marked(&ended).is_empty(),
             "an exited member works for nobody"
+        );
+    }
+
+    #[test]
+    fn an_idle_manager_names_the_member_its_team_waits_for() {
+        use serde_json::json;
+        let lead = |states: &[(&str, serde_json::Value)]| {
+            let lead = listed(states).remove(0);
+            (lead["team_working"] == true, lead["team_member"].clone())
+        };
+        let running = || json!({"state": "running"});
+        let named = |key: &str, state: &str, text: &str| json!({"conversation_key": key, "state": state, "text": text});
+        let sign_in =
+            json!({"state": "input", "question_pending": true, "detail": history::SIGN_IN});
+        assert_eq!(
+            lead(&[("worker", sign_in.clone()), ("docs", running())]),
+            (true, named("worker", "input", "worker needs a sign-in")),
+            "the one waiting before the one at work"
+        );
+        let question = json!({"state": "input", "question_pending": true});
+        assert_eq!(
+            lead(&[("docs", question.clone())]),
+            (false, named("docs", "input", "docs has a question"))
+        );
+        assert_eq!(
+            lead(&[("docs", question), ("worker", json!({"state": "approval"}))]),
+            (
+                false,
+                named("worker", "approval", "worker needs your approval")
+            ),
+            "what only the owner can give, before a nearer question"
+        );
+        assert_eq!(
+            lead(&[("worker", running())]),
+            (true, named("worker", "running", "worker is working"))
+        );
+        assert_eq!(
+            lead(&[("worker", running()), ("docs", running())]),
+            (
+                true,
+                named("docs", "running", "docs and 1 more are working")
+            ),
+            "the nearest"
+        );
+        let untitled = json!({"title": "", "state": "input", "detail": history::SETUP});
+        assert_eq!(
+            lead(&[("docs", untitled)]).1["text"],
+            "Untitled codex agent needs setup"
+        );
+        assert_eq!(lead(&[]), (false, serde_json::Value::Null));
+        assert!(
+            lead(&[("lead", running()), ("worker", sign_in)])
+                .1
+                .is_null(),
+            "a manager at work says its own state"
         );
     }
 

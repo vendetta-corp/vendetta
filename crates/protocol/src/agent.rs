@@ -190,6 +190,18 @@ pub struct Placement {
 /// How long after a Stop an agent that has not exited is offered Force stop.
 pub const FORCE_STOP_AFTER_MS: i64 = 10_000;
 
+/// The agent beneath an idle manager that says what its team does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TeamMember {
+    /// Its conversation; absent when the reader cannot reach it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+    /// `running` at work, `approval` or `input` waiting on a person.
+    pub state: State,
+    /// Its name with what it does or needs, ready to show: `Docs needs a sign-in`.
+    pub text: String,
+}
+
 /// A `list_agents` entry, as every client reads it. Other fields are ignored;
 /// fields added later default when an older core omits them, and an optional
 /// part a client cannot read, from a worker of another build, is left out.
@@ -268,15 +280,28 @@ pub struct AgentInfo {
     /// of two: links by it don't open this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub process_key_spent: bool,
+    /// It waits at its harness's own sign-in or first setup, which only the
+    /// owner can complete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_only: bool,
     /// It manages a team.
     #[serde(default)]
     pub manager: bool,
     /// Its managers' conversations, oldest first; empty in no team.
     #[serde(default)]
     pub managers: Vec<String>,
-    /// An idle manager with an agent beneath it, at any depth, still at work.
+    /// An idle manager with an agent beneath it, at any depth, still at work;
+    /// one waiting on a person is not.
     #[serde(default)]
     pub team_working: bool,
+    /// On an idle manager: the agent beneath it to name for its team, one
+    /// waiting on a person before one at work.
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub team_member: Option<TeamMember>,
     /// On a manager: its replies to team updates alert the owner as any
     /// reply does (the effective setting, its own else the global one).
     #[serde(default, skip_serializing_if = "Option::is_none")]

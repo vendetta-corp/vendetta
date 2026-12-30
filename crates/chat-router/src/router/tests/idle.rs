@@ -37,11 +37,13 @@ fn idle_close_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
 fn idle_timeout_skips_manager_while_team_works() {
     let (_directory, harness, mut router) = idle_fixture();
     age_idle(&mut router);
-    harness.lock().agents[0]["team_working"] = json!(true);
+    // One that only waits for the owner keeps its manager too.
+    harness.lock().agents[0]["team_member"] =
+        json!({"state": "approval", "text": "Worker needs a sign-in"});
     router.check_idle_timeouts().unwrap();
     assert!(idle_close_calls(&harness).is_empty());
     assert!(router.state.idle_observations.is_empty());
-    harness.lock().agents[0]["team_working"] = json!(false);
+    harness.lock().agents[0]["team_member"] = json!(null);
     router.check_idle_timeouts().unwrap();
     age_idle(&mut router);
     router.check_idle_timeouts().unwrap();

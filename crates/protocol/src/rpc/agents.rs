@@ -703,6 +703,10 @@ pub struct Described {
     /// Where its status came from.
     pub source: String,
     pub question_pending: bool,
+    /// It waits at its harness's own sign-in or first setup, which only the
+    /// owner can complete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_only: bool,
     pub pane_index: u32,
     pub window_index: u32,
     pub window_name: String,
@@ -860,6 +864,8 @@ pub struct HistoryListing {
     pub muted: bool,
     pub kept: bool,
     pub team_working: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_member: Option<crate::agent::TeamMember>,
     pub ephemeral: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<i64>,
@@ -938,7 +944,9 @@ mod tests {
             "exited": true, "starting": false, "resumed": false, "named": true,
             "conversation_key": "c", "process_key": "k", "master": true,
             "manager": false, "managers": ["m"], "muted": true, "kept": false,
-            "team_working": false, "ephemeral": false, "deletes_ms": 7,
+            "team_working": false,
+            "team_member": {"conversation_key": "c2", "state": "input", "text": "t needs setup"},
+            "ephemeral": false, "deletes_ms": 7,
             "declared": {"folder": "/p", "id": "a", "paused": false, "idle_stopped": false},
             "annotations": {"forges": {"pr": 3}}
         }"#,

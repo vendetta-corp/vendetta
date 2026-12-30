@@ -341,6 +341,7 @@ fn topic(t: &Topic) -> Value {
     if !t.managers.is_empty() {
         set("managers", json!(t.managers));
     }
+    set("teamMember", json!(t.team_member));
     set("deletesMs", json!(t.deletes_ms));
     set("staleMs", json!(t.stale_ms));
     set("limitResetsMs", json!(t.limit_resets_ms));

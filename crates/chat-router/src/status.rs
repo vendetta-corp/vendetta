@@ -433,6 +433,7 @@ impl Router {
                     StatusKind::Unknown => Some(
                         "The agent state could not be verified. Refresh checks status without sending input.",
                     ),
+                    StatusKind::TeamWorking | StatusKind::Ready => observed.and_then(team_says),
                     _ => None,
                 }
             };

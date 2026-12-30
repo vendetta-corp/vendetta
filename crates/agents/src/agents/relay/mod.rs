@@ -238,12 +238,19 @@ impl<T: Send + 'static> Relay<T> {
     }
 
     /// Whether the last worker told the owner of the approval `process` asked
-    /// for at `at_ms`, its managers not yet.
+    /// for at `at_ms`, its managers not yet. One that never reported dates
+    /// nothing (0): what it is owed for is what it still waits on. Said once.
     pub fn owner_heard(&self, process: &str, at_ms: i64) -> bool {
-        let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        open.left
-            .get(process)
-            .is_some_and(|owed| owed.approval_ms.abs_diff(at_ms) < SAME_EVENT_MS)
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(owed) = open.left.get_mut(process) else {
+            return false;
+        };
+        let heard = owed.approval_ms > 0
+            && (at_ms == 0 || owed.approval_ms.abs_diff(at_ms) < SAME_EVENT_MS);
+        if heard {
+            owed.approval_ms = 0;
+        }
+        heard
     }
 
     /// Says whether an alert of the owner's goes anywhere now. What a restart
@@ -890,7 +897,7 @@ fn idle(control: &mut dyn crate::agents::handle::Handle) -> HashSet<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|agent| agent["state"] == "idle" && agent["team_working"] != true)
+        .filter(|agent| agent["state"] == "idle" && agent["team_member"].is_null())
         .filter_map(|agent| agent["conversation_key"].as_str().map(str::to_owned))
         .collect()
 }

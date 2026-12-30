@@ -96,7 +96,8 @@ Discord layout and behavior:
   Master and your chats, is kept as the top category, the Master's channel first in it.
 - Each channel has a pinned status card with **Open**, **Latest reply**,
   **Refresh**, and **Stop** (interrupt only). A manager whose team still works
-  shows **Team working**, listed with the running ones. A team member whose
+  shows **Team working**, listed with the running ones, and an idle one names the member
+  that works or waits for you. A team member whose
   managers all work in other projects is marked **Managed by** its oldest such
   manager, linked to that manager's channel, on its card and in the dashboard.
 - `#control` has a pinned dashboard with filtered, paged views of all

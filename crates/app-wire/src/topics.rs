@@ -37,6 +37,10 @@ pub struct Topic {
     /// The chats of the managers whose teams this agent is in, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub managers: Vec<String>,
+    /// On an idle or team-working manager's chat: the member its team waits for or works
+    /// through, at any depth; live state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_member: Option<TopicMember>,
     /// The newest message read on any device.
     pub read: String,
     pub created_ms: Millis,
@@ -258,6 +262,18 @@ pub enum SettledWhy {
 pub struct Settled {
     pub at_ms: Millis,
     pub why: SettledWhy,
+}
+
+/// The member an idle manager's team waits for or works through, and what it needs.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TopicMember {
+    /// Its chat, which clients open on a tap; absent where none is listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub state: TopicState,
+    /// Who and what in words, as clients show it: "Spawn check codex needs a sign-in".
+    pub text: String,
 }
 
 /// Background work that keeps a chat's ended turn running.

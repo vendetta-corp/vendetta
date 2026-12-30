@@ -117,7 +117,8 @@ impl Runtime {
                         let mut router = router::Router::open(path, backend.clone(), transport,
                             master.on(), shutdown.clone(), transcriber)
                             .inspect_err(|_| unreadable = true)?;
-                        router.configure_harnesses(client.harnesses()?);
+                        let harnesses = vendetta_protocol::rpc::harnesses::ListHarnesses { fleet: true };
+                        router.configure_harnesses(client.request(&harnesses)?.harnesses);
                         let options = client.call("launch_options", serde_json::json!({}))?;
                         router.configure_default_provider(default_provider(&options));
                         router.configure_heartbeat(heartbeat.clone());

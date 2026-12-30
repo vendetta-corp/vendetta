@@ -840,7 +840,9 @@ impl Router {
         };
         // Which worker to ask of its process is not known, or that one just started and may list it
         // yet: nothing goes to it before, and a try would use up the one that restores it.
-        if listed.is_none() && (self.unnamed(index) || self.partial_listing) {
+        if listed.is_none()
+            && (self.unnamed(index) || self.partial_listing || self.unknown_harness.contains(key))
+        {
             return Ok(false);
         }
         match self.lost(key, listed, alone) {

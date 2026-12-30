@@ -562,6 +562,14 @@ pub(crate) fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Opti
                 .is_some_and(|manager| shares.covering(person, &[manager]).is_some())
         });
     }
+    // Its text names the member.
+    if !map
+        .get("team_member")
+        .and_then(|member| member["conversation_key"].as_str())
+        .is_some_and(|member| shares.covering(person, &[member]).is_some())
+    {
+        map.remove("team_member");
+    }
     if let Some(sandbox) = map.get_mut("sandbox").and_then(Value::as_object_mut) {
         sandbox.insert("host_pane".into(), Value::Null);
     }
@@ -1564,6 +1572,7 @@ mod tests {
             .unwrap();
         let entry = json!({"id": "x", "conversation_key": a, "process_key": "",
             "managers": [host], "cwd": "/secret", "shares": [{"person": "bob"}],
+            "team_member": {"conversation_key": host, "state": "input", "text": "m has a question"},
             "sandbox": {"name": "groceries", "host_pane": "%4"},
             "declared": {"folder": "/secret/clone", "worker": "lab", "id": "lead", "paused": true}});
         let seen = shared_entry(&shares, "ana", &entry).unwrap();
@@ -1575,6 +1584,10 @@ mod tests {
         );
         assert!(seen.get("shares").is_none());
         assert!(seen.get("cwd").is_none());
+        assert!(
+            seen.get("team_member").is_none(),
+            "its member is not shared, so neither is its name"
+        );
         assert_eq!(seen["managers"], json!([]), "its manager is not shared");
         assert!(seen["sandbox"]["host_pane"].is_null());
         assert!(shared_entry(&shares, "bob", &entry).is_none());

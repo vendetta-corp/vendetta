@@ -46,14 +46,36 @@
   border-bottom: 0;
   border-radius: calc(var(--radius-float) - 1px);
 }
-button.strip {
+/* It names a member: its words open that chat, what stands at their right the details. */
+.strip--member {
+  gap: 0;
+  padding: 0;
+}
+.strip__part {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: inherit;
+  padding: 0 14px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+}
+.strip__open {
+  flex: 1;
+  min-width: 0;
+}
+:is(button.strip, .strip__part) {
   cursor: pointer;
   transition: background-color var(--dur-micro) var(--ease-out);
 }
-button.strip:hover {
+:is(button.strip, .strip__part):hover {
   background: var(--hover);
 }
-button.strip:focus-visible {
+:is(button.strip, .strip__part):focus-visible {
   outline-offset: -2px;
 }
 .strip__icon {

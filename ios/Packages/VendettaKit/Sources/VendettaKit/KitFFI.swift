@@ -19328,6 +19328,10 @@ public struct KitTopic {
      * The working subagents, as their wire JSON array; none when empty.
      */
     public var subagents: String?
+    /**
+     * The wire `TopicMember`, as JSON: whom its team waits for or works through.
+     */
+    public var teamMember: String?
     public var pins: [KitPin]
     public var muted: Bool
     public var kept: Bool
@@ -19417,7 +19421,10 @@ public struct KitTopic {
          */generated: Bool, tools: [KitTool], 
         /**
          * The working subagents, as their wire JSON array; none when empty.
-         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, ephemeral: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, runningJobs: UInt32, turnStartedMs: Int64?, permissionMode: String?, headless: Bool, choiceMs: Int64?, compactingMs: Int64?, stoppingMs: Int64?, 
+         */subagents: String?, 
+        /**
+         * The wire `TopicMember`, as JSON: whom its team waits for or works through.
+         */teamMember: String?, pins: [KitPin], muted: Bool, kept: Bool, ephemeral: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, runningJobs: UInt32, turnStartedMs: Int64?, permissionMode: String?, headless: Bool, choiceMs: Int64?, compactingMs: Int64?, stoppingMs: Int64?, 
         /**
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
          */staleBuild: String?, 
@@ -19473,6 +19480,7 @@ public struct KitTopic {
         self.generated = generated
         self.tools = tools
         self.subagents = subagents
+        self.teamMember = teamMember
         self.pins = pins
         self.muted = muted
         self.kept = kept
@@ -19563,6 +19571,9 @@ extension KitTopic: Equatable, Hashable {
             return false
         }
         if lhs.subagents != rhs.subagents {
+            return false
+        }
+        if lhs.teamMember != rhs.teamMember {
             return false
         }
         if lhs.pins != rhs.pins {
@@ -19695,6 +19706,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(generated)
         hasher.combine(tools)
         hasher.combine(subagents)
+        hasher.combine(teamMember)
         hasher.combine(pins)
         hasher.combine(muted)
         hasher.combine(kept)
@@ -19759,6 +19771,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 generated: FfiConverterBool.read(from: &buf), 
                 tools: FfiConverterSequenceTypeKitTool.read(from: &buf), 
                 subagents: FfiConverterOptionString.read(from: &buf), 
+                teamMember: FfiConverterOptionString.read(from: &buf), 
                 pins: FfiConverterSequenceTypeKitPin.read(from: &buf), 
                 muted: FfiConverterBool.read(from: &buf), 
                 kept: FfiConverterBool.read(from: &buf), 
@@ -19815,6 +19828,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterBool.write(value.generated, into: &buf)
         FfiConverterSequenceTypeKitTool.write(value.tools, into: &buf)
         FfiConverterOptionString.write(value.subagents, into: &buf)
+        FfiConverterOptionString.write(value.teamMember, into: &buf)
         FfiConverterSequenceTypeKitPin.write(value.pins, into: &buf)
         FfiConverterBool.write(value.muted, into: &buf)
         FfiConverterBool.write(value.kept, into: &buf)

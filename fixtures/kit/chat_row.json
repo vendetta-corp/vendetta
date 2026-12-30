@@ -242,7 +242,10 @@
     {"name": "one between two turns", "facts": {"state": "idle", "compactingMs": 7}, "strip": {"state": "running", "text": "Compacting…", "sinceMs": 7}},
     {"name": "what waits for the owner is said before a compaction", "facts": {"state": "approval", "compactingMs": 7, "sinceMs": 5}, "strip": {"state": "approval", "text": "Waiting for your approval", "sinceMs": 5}},
     {"name": "an ended one compacts nothing", "facts": {"state": "exited", "over": true, "compactingMs": 7}, "strip": {"state": "exited", "text": "Ended"}},
-    {"name": "a manager whose team works", "facts": {"state": "team_working", "team": ["running", "idle", "running"]}, "strip": {"state": "team_working", "text": "Its team is working, 2 of 3"}},
+    {"name": "a manager whose team works", "facts": {"state": "team_working", "member": {"topic": "t2", "state": "running", "text": "Docs sweep and 1 more are working"}}, "strip": {"state": "running", "text": "Docs sweep and 1 more are working", "opens": "t2"}},
+    {"name": "a manager whose member waits for the owner", "facts": {"state": "idle", "member": {"topic": "t2", "state": "approval", "text": "Spawn check codex needs a sign-in"}}, "strip": {"state": "approval", "text": "Spawn check codex needs a sign-in", "opens": "t2"}},
+    {"name": "a member without a chat opens nothing", "facts": {"state": "idle", "member": {"state": "question", "text": "Docs sweep has a question"}}, "strip": {"state": "question", "text": "Docs sweep has a question"}},
+    {"name": "a working team the server names no one of", "facts": {"state": "team_working"}, "strip": {"state": "team_working", "text": "Its team is working"}},
     {"name": "a host out of reach comes before its last state", "facts": {"state": "running", "away": "arch", "sinceMs": 5}, "strip": {"state": "unknown", "text": "arch is unreachable"}},
     {"name": "a sandbox that is down", "facts": {"state": "idle", "sandbox": "home", "sandboxDown": "stopped"}, "strip": {"state": "unknown", "text": "home is stopped"}},
     {"name": "an ended one runs nowhere, its sandbox down or not", "facts": {"state": "exited", "sandbox": "home", "sandboxDown": "stopped"}, "strip": {"state": "exited", "text": "Ended, a message starts it again"}}

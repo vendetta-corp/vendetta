@@ -8,7 +8,7 @@ All team calls go through `project_reconcile::place_in_team`, the worker's own `
 
 ## State
 
-- `project-trust.json` and `project-agents.json`: 0600, locked, atomic, bounded. Trust is by [project id](projects.md#what-makes-one-project); with a coordinator it is the coordinator's copy.
+- Trust is by [project id](projects.md#what-makes-one-project); with a coordinator it is the coordinator's copy.
 - A valid file that drops an id drops its approval.
 - A superseded binding (provider or cwd changed, or id left the file) stays until its conversation is deleted, so an id back with the same provider and folder takes back that conversation.
 - `spec` keeps the last checked file's, so an invalid file or a restart resumes as before. No prompt or brief text is stored.
@@ -25,9 +25,8 @@ All team calls go through `project_reconcile::place_in_team`, the worker's own `
 
 A watched worker thread, active while any trusted file declares something.
 
-- Files: inotify on trusted folders plus a reread every 30 s. A file must be a regular file owned by the user.
 - Exits: it uses the worker's agent listings, never its own scan. An agent has exited only when no listed agent has its key and its recorded process is confirmed gone (boot or start time differs), so a host restart never reads as an exit.
-- Pacing: restarts back off after each quick exit or certain launch failure, until `crash_loop` marks the agent `failed` and alerts the owner. At most one start in flight across all files. Counters are in memory.
+- Pacing: restarts back off after each quick exit or certain launch failure, until `crash_loop` marks the agent `failed` and alerts the owner. At most one start in flight across all files.
 
 ### Stopping while idle
 
@@ -43,5 +42,4 @@ A watched worker thread, active while any trusted file declares something.
 ## File schedules
 
 - Synced under the scheduler's `state.lock`: new ones added enabled; a change replaces configuration only (claims, pause, recovery, history, and a reusing schedule's conversation stay); ones no longer in a trusted, valid file are removed.
-- `add` refuses the `file-` prefix; `update` and `remove` refuse file schedules; `enable`, `disable`, and `run_schedule` accept them.
 - A run with `source.agent` only prompts that declared agent while live (`declared_not_running` otherwise); it never launches.

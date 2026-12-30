@@ -45,7 +45,7 @@ pub(super) fn watch_harnesses(shared: Arc<Shared>) -> Result<()> {
                 }
                 checked = Some(Instant::now());
                 let Ok(listed) = client.request_timeout(
-                    &vendetta_protocol::rpc::harnesses::ListHarnesses {},
+                    &vendetta_protocol::rpc::harnesses::ListHarnesses::default(),
                     CALL_TIMEOUT,
                 ) else {
                     events = None;

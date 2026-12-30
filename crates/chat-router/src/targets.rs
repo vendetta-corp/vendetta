@@ -7,6 +7,8 @@ use vendetta_protocol::{ResumedReadiness, resumed_agent_readiness};
 /// How often a prompt to a chat history lists as running looks for its
 /// agent again, and how long it waits between looks, before refusing.
 pub(super) const STARTING: &str = "its agent is starting";
+const UNKNOWN_HARNESS: &str =
+    "This chat's agent runs, but its computer has not said yet what it can do. Try again shortly";
 const UNCHECKED_WORKER: &str =
     "Which worker this chat's agent runs on can't be checked now. Send it again shortly";
 
@@ -60,13 +62,16 @@ impl Router {
             .as_array()
             .context("Invalid agent discovery response")?;
         let mut agents = Vec::new();
+        self.unknown_harness.clear();
         for value in values {
-            // Agents of harnesses the worker does not list cannot affect
-            // routing, even if their schema differs.
+            // Agents of harnesses not listed cannot affect routing, even if
+            // their schema differs, but their chats have not ended.
             if !value["provider"]
                 .as_str()
                 .is_some_and(|provider| harnesses.get(provider).is_some())
             {
+                let key = value["conversation_key"].as_str();
+                self.unknown_harness.extend(key.map(str::to_owned));
                 continue;
             }
             if let Some(agent) = listed_agent(value)? {
@@ -299,6 +304,9 @@ impl Router {
             if self.partial_listing {
                 return Err(anyhow::anyhow!("The worker just started").context(unlisted::Unlisted));
             }
+            if self.unknown_harness.contains(key) {
+                return Err(sandboxes::SandboxRefused::new(UNKNOWN_HARNESS).into());
+            }
             if let Some((why, once)) = self.worker_away(key) {
                 let sentence = format!("{why}. Try again once {once}");
                 return Err(sandboxes::SandboxRefused::new(&sentence).into());
@@ -463,7 +471,12 @@ impl Router {
         let ended = match agents.iter().find(|agent| agent.conversation_key == key) {
             Some(agent) => (unique(&agents, agent) && (exiting || waiting::stopping(agent)))
                 .then(|| agent.clone()),
-            None if self.partial_listing || self.unnamed(index) => None,
+            None if self.partial_listing
+                || self.unnamed(index)
+                || self.unknown_harness.contains(&key) =>
+            {
+                None
+            }
             // Also where it is not known to have ended: its worker finds out.
             None => match self.history_entry(&key, |entry| entry["saves_messages"] == true)? {
                 Some(entry) => listed_agent(&entry)?,
@@ -515,6 +528,9 @@ impl Router {
         }
         if !live && self.partial_listing {
             return Err(anyhow::anyhow!("The worker just started").context(unlisted::Unlisted));
+        }
+        if !live && self.unknown_harness.contains(&key) {
+            return Err(waiting::NotYet::because(UNKNOWN_HARNESS));
         }
         // History has it running, but this discovery did not name it: a scan
         // that briefly lost the agent's session. The running agent gets the

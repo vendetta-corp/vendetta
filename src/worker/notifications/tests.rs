@@ -2433,3 +2433,127 @@ fn a_state_folder_too_long_for_bridges_is_said_to_the_admin_and_never_to_a_perso
         "[person]\nname = 'ana'\nadmin = 'admin'\nroot = '/r'\nlinks = '/l'\n"
     ));
 }
+
+/// A muted member's sign-in alerts the owner as its approval does; its question is its manager's.
+/// One that never reported is told as of now, never of 1970.
+#[test]
+fn a_muted_members_sign_in_alerts_the_owner_and_its_question_does_not() {
+    vendetta_layers_testing::serve();
+    vendetta_agents::agents::teams::update(|teams| {
+        teams.assign("sign-in-lead", &["sign-in-member".to_owned()])
+    })
+    .unwrap();
+    let relay = Relay::start(std::path::PathBuf::from("/nonexistent")).unwrap();
+    let settings = Settings::default();
+    let router = Router {
+        settings: &settings,
+        master: None,
+        control: None,
+        relay: Some(&relay),
+        feed: None,
+    };
+    let route = |process: &str, detail: &str| {
+        let mut awaiting = Awaiting::default();
+        let happened = Happened {
+            process: process.into(),
+            key: "sign-in-member".into(),
+            provider: "fixture",
+            activity: Activity::Input,
+            title: "Spawn check",
+            project: "demo",
+            master: false,
+            pane: "",
+            session: "",
+            session_file: None,
+            detail,
+            updated_ms: 0,
+            expiry: EXPIRY,
+            turn_started_ms: None,
+            background: 0,
+            muted: true,
+            quiet: false,
+            noted: false,
+            managers_only: false,
+            next_started_ms: None,
+        };
+        let told = chrono::Utc::now().timestamp_millis() - happened.at_ms();
+        assert!((0..60_000).contains(&told), "{told}");
+        assert!(router.route(happened, &mut awaiting));
+        awaiting.held.len()
+    };
+    use vendetta_protocol::history::{SETUP, SIGN_IN};
+    assert_eq!(route("a", SIGN_IN), 1);
+    assert_eq!(route("b", SETUP), 1);
+    assert_eq!(route("c", "Which branch?"), 0);
+}
+
+/// A sign-in alerts whatever its agent showed before: another question, nothing for a reading, or
+/// no listing at all. One seen before is told once, over a restart too.
+#[test]
+fn a_sign_in_alerts_after_another_question_or_first_listed_and_once() {
+    use vendetta_protocol::history::{SETUP, SIGN_IN};
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let shows = |state: &str, detail: &str| {
+        let mut agents = listing(&[("a", state, state == "input", detail)]);
+        agents[0]["updated_ms"] = 0.into();
+        agents
+    };
+    let mut transitions = Transitions::default();
+    transitions.observe(&[], start);
+    let mut at = start;
+    let mut told = |transitions: &mut Transitions, state: &str, detail: &str| {
+        at += HOLD;
+        transitions.observe(&shows(state, detail), at);
+        let due = transitions.due(at + HOLD);
+        due.into_iter()
+            .map(|alert| alert.detail)
+            .collect::<Vec<_>>()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), [SIGN_IN]);
+    assert_eq!(told(&mut transitions, "input", SETUP), none);
+    assert_eq!(told(&mut transitions, "unknown", ""), none);
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), none);
+
+    let mut transitions = Transitions::default();
+    transitions.observe(&shows("idle", ""), start);
+    assert_eq!(told(&mut transitions, "input", "Which?"), ["Which?"]);
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), [SIGN_IN]);
+
+    let mut transitions = Transitions::default();
+    transitions.observe(&shows("idle", ""), start);
+    assert_eq!(told(&mut transitions, "input", "Which?"), ["Which?"]);
+    assert_eq!(told(&mut transitions, "idle", ""), none);
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), [SIGN_IN]);
+
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let kept = transitions.kept(&HashSet::new(), now_ms);
+    for first in ["input", "idle", "unknown"] {
+        let mut next = Transitions::resumed(Some(kept.clone()), now_ms);
+        let detail = if first == "input" { SIGN_IN } else { "" };
+        assert_eq!(told(&mut next, first, detail), none);
+        assert_eq!(told(&mut next, "input", SIGN_IN), none, "after {first}");
+    }
+    let untold = transitions.kept(&HashSet::from(["a".to_owned()]), now_ms);
+    let mut next = Transitions::resumed(Some(untold), now_ms);
+    assert_eq!(
+        told(&mut next, "input", SIGN_IN),
+        [SIGN_IN],
+        "its managers wait"
+    );
+    let mut next = Transitions::resumed(
+        Some(Kept {
+            saved_ms: now_ms,
+            ..Kept::default()
+        }),
+        now_ms,
+    );
+    assert_eq!(
+        told(&mut next, "input", SIGN_IN),
+        [SIGN_IN],
+        "it came up during the restart"
+    );
+    let mut first = Transitions::default();
+    assert_eq!(told(&mut first, "input", SIGN_IN), none, "a baseline");
+}

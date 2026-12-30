@@ -140,6 +140,7 @@ Each topic is one agent's chat:
 | `id` | What requests name the chat by |
 | `title` | The agent's name |
 | `state` | `running`, `idle`, `question`, `approval`, `starting`, `team_working` (an idle manager whose team still works), `limited` (its usage limit ran out), `unknown`, or `exited` |
+| `team_member` | On an idle manager: the agent in its team that waits on a person or works, `{topic, state, text}`, to show as it is |
 | `group` | Its project |
 | `master`, `manager` | Whether it is the Master, or leads a team |
 | `muted`, `kept`, `ephemeral` | What the owner set on it |

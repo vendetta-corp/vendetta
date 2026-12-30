@@ -9,7 +9,7 @@ use vendetta_protocol::rpc::agents::{
     ReadAgent, RenameAgent, Renamed, Replaced, Screen, TmuxSessions, Unsaved, WaitForAgent, Waited,
 };
 use vendetta_protocol::rpc::control::{AdoptDeclared, Done, ProjectFiles, SetDeclared};
-use vendetta_protocol::rpc::harnesses::{HarnessList, HarnessLogo, UnfoundProgram};
+use vendetta_protocol::rpc::harnesses::{HarnessList, HarnessLogo, ListHarnesses, UnfoundProgram};
 use vendetta_protocol::{Harnesses, ProviderId};
 
 pub(super) const METHODS: &[Method] = &[
@@ -152,9 +152,10 @@ pub(super) fn placed(
     }
 }
 
-/// Every harness, as clients show it.
+/// Every harness, as clients show it: this worker's own, which the fleet's are joined to
+/// (`fleet::route`).
 fn harnesses(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
+    let _: ListHarnesses = serde_json::from_value(arguments)?;
     // A config that does not load now takes nothing from the list.
     let (enabled, runs) = vendetta_base::config::load_current()
         .map(|config| {
@@ -439,15 +440,11 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     });
     history::sight(sighted, &panes, &unplaced);
     mark_created(&mut agents, live_created);
-    let working: std::collections::HashSet<String> = agents
-        .iter()
-        .filter(|agent| vendetta_agents::agents::teams::works(agent))
-        .filter_map(|agent| agent["conversation_key"].as_str().map(str::to_owned))
-        .collect();
+    let busy = vendetta_agents::agents::teams::busy(&agents);
     vendetta_agents::agents::teams::mark_team_working(
         &vendetta_agents::agents::teams::current(),
         &mut agents,
-        &working,
+        &busy,
     );
     vendetta_agents::agents::auto_delete::mark(&mut agents, control.master_project());
     vendetta_agents::agents::bindings::mark(&mut agents);
@@ -1078,13 +1075,13 @@ pub(super) fn mark_created(rows: &mut [Value], first: impl Fn(&Value) -> Option<
     }
 }
 
-/// The conversations of live agents that work for their managers'
-/// `team_working`, as `list_agents` would mark them.
-fn live_working(
+/// The live agents with something going on, by conversation, as
+/// `list_agents` would mark their managers.
+fn live_busy(
     panes: &[Pane],
     unplaced: &[Discovered],
     pid_info: Option<&HashMap<u32, (String, PathBuf)>>,
-) -> std::collections::HashSet<String> {
+) -> HashMap<String, vendetta_agents::agents::teams::Busy> {
     let boot = vendetta_ui_common::process::boot_id();
     panes
         .iter()
@@ -1092,29 +1089,35 @@ fn live_working(
         .flat_map(|pane| &pane.agents)
         .chain(unplaced.iter().map(|found| &found.agent))
         .filter_map(|agent| {
-            let active = matches!(agent.state, State::Running | State::Approval)
-                || (agent.state == State::Input
-                    && vendetta_protocol::history::asks(agent.question_pending, &agent.detail))
-                || agent.question_pending;
-            if !active && agent.updated_ms != 0 {
-                return None;
-            }
+            // Whether it only starts is told once its start is read.
+            let busy = vendetta_agents::agents::teams::Busy::of(
+                (&agent.title, agent.provider.as_str()),
+                agent.state,
+                agent.question_pending,
+                &agent.detail,
+                agent.updated_ms == 0,
+            )?;
             let start = pid_info
                 .and_then(|map| map.get(&agent.pid).map(|(start, _)| start.clone()))
                 .unwrap_or_else(|| discovery::process_start(agent.pid));
             if start.is_empty() {
                 return None;
             }
+            let active = agent.question_pending
+                || matches!(agent.state, State::Running | State::Approval)
+                || agent.state == State::Input
+                    && vendetta_protocol::history::asks(false, &agent.detail);
             if !active && !discovery::starting(agent.updated_ms, &start) {
                 return None;
             }
-            Some(conversation_key(
+            let key = conversation_key(
                 boot,
                 agent.provider.as_str(),
                 agent.pid,
                 &start,
                 &agent.session_id,
-            ))
+            );
+            Some((key, busy))
         })
         .collect()
 }
@@ -1289,6 +1292,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 muted: false,
                 kept: false,
                 team_working: false,
+                team_member: None,
                 ephemeral: false,
                 deletes_ms: None,
                 deletion: None,
@@ -1333,7 +1337,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         vendetta_agents::agents::teams::mark_team_working(
             &teams,
             &mut entries,
-            &live_working(&panes, &control.unplaced, pid_info.as_deref()),
+            &live_busy(&panes, &control.unplaced, pid_info.as_deref()),
         );
         vendetta_agents::agents::auto_delete::mark(&mut entries, master);
         vendetta_agents::agents::bindings::mark(&mut entries);
@@ -1459,6 +1463,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             muted: false,
             kept: false,
             team_working: false,
+            team_member: None,
             ephemeral: false,
             deletes_ms: None,
             deletion: None,
@@ -1500,7 +1505,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     vendetta_agents::agents::teams::mark_team_working(
         &teams,
         &mut entries,
-        &live_working(&panes, &control.unplaced, pid_info.as_deref()),
+        &live_busy(&panes, &control.unplaced, pid_info.as_deref()),
     );
     vendetta_agents::agents::auto_delete::mark(&mut entries, master);
     vendetta_agents::agents::bindings::mark(&mut entries);

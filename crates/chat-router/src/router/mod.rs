@@ -436,6 +436,9 @@ pub struct Router {
     personal_master: Option<(String, String)>,
     /// The last listing was of a worker that just started, and may lack agents that run.
     partial_listing: bool,
+    /// The conversations the last listing had of harnesses not known here, as while their
+    /// computer has not told them: their agents run, but nothing can be asked of them.
+    unknown_harness: HashSet<String>,
     /// This endpoint's worker in its coordinator's fleet, as `coordinator_status`
     /// last said: links name its own agents by it. None in the coordinator's
     /// app, where every key says its computer.
@@ -670,6 +673,7 @@ impl Router {
             tasks_served: std::cell::Cell::new(None),
             personal_master: None,
             partial_listing: false,
+            unknown_harness: HashSet::new(),
             fleet_id: None,
             personal_finals: HashMap::new(),
             outbound_finals: HashMap::new(),
@@ -954,12 +958,13 @@ impl Router {
             .can(agent.provider.as_str(), agent.headless, capability)
     }
 
-    /// The worker's harnesses, read again after it says they changed; the
+    /// The harnesses of every computer whose agents are listed, read again after the worker
+    /// says they changed; the
     /// last list while a read fails. An id it does not know has no capability
     /// and shows as itself.
     pub(crate) fn harnesses(&mut self) -> &vendetta_protocol::Harnesses {
         if !self.harnesses_read
-            && let Ok(reply) = self.control.call("harnesses", json!({}))
+            && let Ok(reply) = self.control.call("harnesses", json!({"fleet": true}))
             && let Ok(harnesses) = serde_json::from_value(reply["harnesses"].clone())
         {
             if self.harnesses != harnesses {
@@ -1016,6 +1021,20 @@ impl Router {
         debug_assert!(is_observation(name));
         self.active()?;
         self.heard(name, args, timeout)
+    }
+
+    /// `send` of what `agent` asks: its harness's sign-in or setup, which only
+    /// the owner completes, sounds as an approval does.
+    fn question_send<T>(
+        &mut self,
+        agent: &Agent,
+        send: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if agent.owner_only {
+            self.approval_send(agent, send)
+        } else {
+            send(self)
+        }
     }
 
     /// `send` of `agent`'s approval, which only the owner answers: a team
@@ -1166,23 +1185,23 @@ pub(crate) fn is_status_symbol(word: &str) -> bool {
     matches!(word, "▶" | "▷" | "✓" | "?" | "⚠" | "◌" | "○" | "■")
 }
 
-/// An agent's state as `/agents` lists it: a manager whose team still works
-/// says so, though its own state stays idle.
-fn agent_state_label(agent: &Agent) -> &'static str {
-    if agent.team_working && matches!(agent.state, AgentState::Idle | AgentState::Input) {
-        "team working"
-    } else {
-        state_label(agent.state)
-    }
+/// Whom an idle manager's team waits for or works through, in the worker's words.
+pub(crate) fn team_says(agent: &Agent) -> Option<&str> {
+    let member = agent.team_member.as_ref()?;
+    matches!(agent.state, AgentState::Idle | AgentState::Input).then_some(member.text.as_str())
 }
 
-/// An agent's status text: a manager whose team still works says so, though
+/// An agent's state as `/agents` lists it, an idle manager's by its team.
+fn agent_state_label(agent: &Agent) -> &str {
+    team_says(agent).unwrap_or_else(|| state_label(agent.state))
+}
+
+/// An agent's status text: a manager whose team waits or works says so, though
 /// it takes messages as an idle one does.
-pub fn agent_status(agent: &Agent) -> &'static str {
-    if agent.team_working && matches!(agent.state, AgentState::Idle | AgentState::Input) {
-        "Team working: its team is still at work. Reply in its topic to send a message."
-    } else {
-        status(agent.state)
+pub fn agent_status(agent: &Agent) -> String {
+    match team_says(agent) {
+        Some(says) => format!("{says}. Reply in its topic to send a message."),
+        None => status(agent.state).to_owned(),
     }
 }
 

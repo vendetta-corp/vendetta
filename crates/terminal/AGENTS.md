@@ -7,10 +7,8 @@ protocol, which changes with `rpc.rs`: `docs/terminal-protocol.md`.
 
 ## Where things live
 
-- OSC 7501 (Program Status Protocol): `crates/terminal/src/program.rs`; tmux's reader is
-  `plugins/terminal-tmux/src/programs.rs`; programs become agents in `agents::programs`.
-- Kitty's in-terminal side (global keys, the chooser panel, guarded input):
-  `plugins/terminal-kitty/kitten.py`.
+- OSC 7501's programs become agents in `agents::programs`.
+- Kitty's in-terminal side: `plugins/terminal-kitty/src/kitten.py`.
 - Desktop keys on macOS: the app's `Shortcuts.swift`, protocol `ShortcutsProtocol.swift`.
 - `plugins/shortcuts` also serves the `desktop` service (`focus_window`, `focused_window`):
   no other process moves desktop focus.

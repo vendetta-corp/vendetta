@@ -51,11 +51,11 @@ fn after_ms() -> i64 {
 }
 
 /// Whether a listed agent is a member with nothing to do: idle, no team of
-/// its own at work, nothing asked, not kept by the owner.
+/// its own at work or waiting, nothing asked, not kept by the owner.
 fn idle_member(agent: &Value) -> bool {
     agent["managers"].as_array().is_some_and(|m| !m.is_empty())
         && agent["state"] == "idle"
-        && agent["team_working"] != true
+        && agent["team_member"].is_null()
         && agent["question_pending"] != true
         && agent["kept"] != true
         && agent["master"] != true
@@ -200,6 +200,9 @@ mod tests {
             member("b", "idle"),
             member("busy", "running"),
             json!({"conversation_key": "free", "state": "idle", "managers": []}),
+            json!({"conversation_key": "waits", "state": "idle", "managers": ["m"],
+                "team_working": false,
+                "team_member": {"state": "approval", "text": "a needs your approval"}}),
         ];
         observe(&mut agents, 0);
         assert!(due(30_000).is_empty(), "not idle long enough");
@@ -207,6 +210,10 @@ mod tests {
         assert_eq!(agents[0]["idle_member_ms"], 0);
         assert!(agents[2].get("idle_member_ms").is_none());
         assert!(agents[3].get("idle_member_ms").is_none());
+        assert!(
+            agents[4].get("idle_member_ms").is_none(),
+            "its team waits on a person"
+        );
         acted(Some("m"), &["b".to_owned()]);
         let told = due(61_000);
         assert_eq!(told.len(), 1);

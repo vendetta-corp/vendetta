@@ -30,9 +30,9 @@ use std::{
 };
 use vendetta_people::people::remote::{SECTIONS, sort_history, sort_overview, text};
 use vendetta_protocol::{
-    Event, HarnessInfo, Harnesses, peer_identity,
+    Event, peer_identity,
     rpc::coordinator::{HARNESSES_PROTOCOL, OFFERS_PROTOCOL},
-    rpc::harnesses::{HarnessList, HarnessLogo, UnfoundProgram},
+    rpc::harnesses::{HarnessList, HarnessLogo},
     rpc::overview::Dashboard,
     rpc::plugins::{PluginOffer, PluginOffersReply},
     worker_identity, worker_key,
@@ -60,6 +60,7 @@ const OF_OTHERS: &[&str] = &[
     "live",
     "agent_notes",
     "plugin_offers",
+    "harnesses",
 ];
 /// How many conversations `list_history` answers when not told.
 const HISTORY: usize = 256;
@@ -574,7 +575,12 @@ impl Joined {
     pub(super) fn tells(event: &Event) -> bool {
         matches!(
             event,
-            Event::History | Event::ProjectFiles | Event::Alerts | Event::Live | Event::Notes
+            Event::History
+                | Event::ProjectFiles
+                | Event::Alerts
+                | Event::Live
+                | Event::Notes
+                | Event::Harnesses
         )
     }
 
@@ -615,10 +621,28 @@ impl Joined {
                 .collect();
             return json!({"workers": workers});
         }
+        if method == "harnesses" {
+            return self.others_harnesses(coordinator, caller);
+        }
         let mut records = coordinator.registry.records();
         records.retain(|record| record.id != caller && away(coordinator, &record.id).is_none());
         records.sort_by(|a, b| a.name.cmp(&b.name));
         let workers = records.iter().map(|record| self.of(record, method, params));
+        json!({"workers": workers.collect::<Vec<_>>()})
+    }
+
+    /// [`Self::others`] of the owner's workers' harnesses: also of one that is off, or whose list
+    /// is on its way again, as it last told them.
+    fn others_harnesses(&self, coordinator: &Coordinator, caller: &str) -> Value {
+        let mut copies = self.copies(coordinator, "harnesses");
+        copies.retain(|copy| copy.id != caller && coordinator.registry.is_owner_worker(&copy.id));
+        let workers = copies.into_iter().filter_map(|copy| match copy.answer {
+            Some(answer) => Some(json!({"id": copy.id, "name": copy.name, "result": &*answer})),
+            // One that is off and told none has no part.
+            None => away(coordinator, &copy.id)
+                .is_none()
+                .then(|| json!({"id": copy.id, "name": copy.name, "error": copy.why})),
+        });
         json!({"workers": workers.collect::<Vec<_>>()})
     }
 
@@ -752,7 +776,7 @@ impl Joined {
             !told.is_empty(),
             "coordinator_unreachable: no worker has told its harnesses yet; try again"
         );
-        Ok(join_harnesses(told.into_iter().map(|(_, _, list)| list)))
+        Ok(joins::harnesses(told.into_iter().map(|(_, _, list)| list)))
     }
 
     /// A linked worker that has the logo `asked` for.
@@ -896,45 +920,6 @@ impl Joined {
             }
             _ => json!({}),
         }
-    }
-}
-
-/// `lists` as one: a harness as the first that has it declares it, one that any
-/// starts or runs launchable or running, and one that any finds, or has declared,
-/// neither `unfound` nor `undeclared`.
-fn join_harnesses(lists: impl Iterator<Item = HarnessList>) -> HarnessList {
-    let (mut joined, mut found) = (Vec::<HarnessInfo>::new(), HashSet::new());
-    let (mut unfound, mut undeclared) = (Vec::<UnfoundProgram>::new(), Vec::new());
-    for list in lists {
-        for harness in &list.harnesses {
-            if !list.unfound.iter().any(|lacks| lacks.id == harness.id) {
-                found.insert(harness.id.clone());
-            }
-            match joined.iter_mut().find(|known| known.id == harness.id) {
-                Some(known) => {
-                    known.launchable |= harness.launchable;
-                    known.running |= harness.running;
-                }
-                None => joined.push(harness.clone()),
-            }
-        }
-        for lacks in list.unfound {
-            if !unfound.iter().any(|known| known.id == lacks.id) {
-                unfound.push(lacks);
-            }
-        }
-        for id in list.undeclared {
-            if !undeclared.contains(&id) {
-                undeclared.push(id);
-            }
-        }
-    }
-    unfound.retain(|lacks| !found.contains(&lacks.id) && !undeclared.contains(&lacks.id));
-    undeclared.retain(|id| !joined.iter().any(|harness| harness.id == *id));
-    HarnessList {
-        harnesses: Harnesses::new(joined),
-        unfound,
-        undeclared,
     }
 }
 
