@@ -382,9 +382,41 @@ impl ChatView {
                 self.leave_saved();
                 self.model.want(self.names(key));
                 self.sought = Some(key.to_owned());
+                self.write_sought = false;
                 false
             }
         }
+    }
+
+    /// Opens a conversation's chat as `open_conversation` does, its message
+    /// box taking the keys: until it is listed no other chat has them.
+    pub(crate) fn write_conversation(&mut self, key: &str) -> bool {
+        let found = self.open_conversation(key);
+        if found {
+            // One asked for before does not take the keys from it.
+            self.model.wanted = None;
+            self.write();
+        } else {
+            self.close_open();
+            self.write_sought = true;
+        }
+        found
+    }
+
+    /// Opens the chat waited for once it is listed; true when it did. The keys
+    /// stay where they are, unless its message box was asked for.
+    pub(super) fn open_sought(&mut self) -> bool {
+        let Some(topic) = self.model.take_wanted() else {
+            return false;
+        };
+        let focus = self.focus;
+        self.open_chat(&topic);
+        self.focus = if std::mem::take(&mut self.write_sought) {
+            Focus::Composer
+        } else {
+            focus
+        };
+        true
     }
 
     /// Why the chat last asked for won't be listed: its agent runs on another

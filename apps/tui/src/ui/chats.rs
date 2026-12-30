@@ -127,15 +127,21 @@ impl App {
         KeyNames::of(&self.agent_key(agent), self.chats_own_worker()).is(chat)
     }
 
-    /// `o` on an agent: its chat in the Chats view.
-    pub(super) fn open_agent_chat(&mut self) {
+    /// The selected agent's chat in the Chats view: `o`, or Enter, which
+    /// writes in it (`write`).
+    pub(super) fn open_agent_chat(&mut self, write: bool) {
         let Some(key) = self.selected_conversation().filter(|key| !key.is_empty()) else {
             self.error = "Select an agent to open its chat.".into();
             return;
         };
         self.show_chats();
         let chats = self.chats.as_mut().expect("shown");
-        if !chats.open_conversation(&key) {
+        let opened = if write {
+            chats.write_conversation(&key)
+        } else {
+            chats.open_conversation(&key)
+        };
+        if !opened {
             let listed_soon = || "Its chat opens as soon as the app lists it.".into();
             self.notice = chats.sought_elsewhere().unwrap_or_else(listed_soon);
         }
@@ -502,7 +508,7 @@ impl App {
                 match self.teams.shared_project(&title) {
                     Some(shared) => {
                         keys::new_shared_agent(self, shared, None);
-                        self.chats_launch = true;
+                        self.launch_opens_chat();
                     }
                     None => self.error = self.teams.unlisted(&project, Some(&by)),
                 }
@@ -512,7 +518,7 @@ impl App {
                 let started = keys::new_agent(self, launch_terminal, None);
                 self.chat_place = None;
                 started?;
-                self.chats_launch = self.launch_dialog.is_some();
+                self.launch_opens_chat();
             }
             Outcome::Hide { chat } => {
                 self.chats_shown = false;
@@ -559,12 +565,16 @@ impl App {
         }
     }
 
+    /// The chat of what the open launch dialog starts opens once it is listed.
+    fn launch_opens_chat(&mut self) {
+        if let Some(dialog) = &mut self.launch_dialog {
+            dialog.opens_chat = true;
+        }
+    }
+
     /// A launch from the Chats view reached its pane: its chat opens once
     /// the app lists it.
     pub(super) fn launched_chat(&mut self, pane: usize) {
-        if !std::mem::take(&mut self.chats_launch) {
-            return;
-        }
         let Some(key) = self.panes[pane]
             .agents
             .first()
@@ -580,9 +590,6 @@ impl App {
     /// A headless launch from the Chats view reached its agent: its chat opens
     /// once the app lists it.
     pub(super) fn launched_unplaced_chat(&mut self, index: usize) {
-        if !std::mem::take(&mut self.chats_launch) {
-            return;
-        }
         let Some(agent) = self.unplaced.get(index) else {
             return;
         };

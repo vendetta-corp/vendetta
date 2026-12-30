@@ -162,7 +162,7 @@ final class WritingPacerTests: XCTestCase {
         case .text(let s, _): return "text:\(s.string)"
         case .lines(let s, let n): return "lines(\(n)):\(s.string)"
         case .tools(let list): return "tools:\(list.map(\.string))"
-        case .code(let lang, _, let raw): return "code(\(lang.string)):\(raw)"
+        case .code(let lang, let code, _): return "code(\(lang.string)):\(code.string)"
         case .table(let rows): return "table:\(rows.map { $0.map(\.string) })"
         case .changes(let c): return "changes:\(c.map { $0.text.string })"
         case .plan(let p): return "plan:\(p.count)"
@@ -177,7 +177,7 @@ final class WritingPacerTests: XCTestCase {
         // Rich text with a >1 KB intro so splitStreaming activates, followed by a loose list with
         // multi-paragraph items and nested items, a multi-paragraph quote, a fenced code block,
         // a table, and a reference link definition at the end.
-        let intro = String(repeating: "Intro paragraph with **bold** and `code` to exceed the split threshold. ", count: 16)
+        let intro = String(repeating: "Intro paragraph with **bold** and `code` to exceed the split threshold. ", count: 24)
         let rich = """
         \(intro)
 
@@ -222,17 +222,39 @@ final class WritingPacerTests: XCTestCase {
             let slice = String(decoding: bytes[..<end], as: UTF8.self)
             if ChatBubble.splitStreaming(slice) != nil { splitCount += 1 }
             let row = try bubbleRow(id: "written~eq", text: slice, writing: true, settled: 0)
-            let whole = ChatBubble.content(row, caching: true).parts.filter {
-                if case .more = $0 { return false }
-                return true
-            }.map(describePart)
-            let streamed = ChatBubble.content(row, caching: false).parts.filter {
-                if case .more = $0 { return false }
-                return true
-            }.map(describePart)
+            // Show less among them, which would else come in under the reply as it ends.
+            let whole = ChatBubble.content(row, caching: true).parts.map(describePart)
+            let streamed = ChatBubble.content(row, caching: false).parts.map(describePart)
             XCTAssertEqual(streamed, whole, "splitStreaming diverged from whole Markdown at byte \(end)")
         }
         XCTAssertGreaterThan(splitCount, 10, "expected splitStreaming to exercise the incremental split path")
+    }
+
+    func testOnlyTheBlockStillBeingWrittenKeepsItsLinksAndCopyBack() throws {
+        /// Whether each text has a link and each code its Copy, top to bottom.
+        func acts(_ text: String, streaming: Bool) throws -> [Bool] {
+            let row = try bubbleRow(id: "written~act", text: text, writing: streaming, settled: 0)
+            return ChatBubble.content(row, caching: !streaming).parts.compactMap { part in
+                switch part {
+                case .code(_, _, let raw): return raw != nil
+                case .text(let words, _), .nested(.text(let words, _), _):
+                    var linked = false
+                    words.enumerateAttribute(.link, in: NSRange(location: 0, length: words.length)) { value, _, _ in
+                        linked = linked || value != nil
+                    }
+                    return linked
+                default: return nil
+                }
+            }
+        }
+        let code = "```sh\nmake\n```"
+        let link = "- [notes](https://example.com/no)"
+        XCTAssertEqual(try acts("\(link)\n\n\(code)", streaming: true), [true, false])
+        XCTAssertEqual(try acts("\(code)\n\n\(link)", streaming: true), [true, false])
+        XCTAssertEqual(try acts("\(code)\n\n\(link)", streaming: false), [true, true])
+        // Long enough to be drawn in two parts.
+        let intro = String(repeating: "A [linked](https://example.com) paragraph of the finished start. ", count: 40)
+        XCTAssertEqual(try acts("\(intro)\n\n\(code)", streaming: true), [true, false])
     }
 
     func testWaitingForTextStopsDisplayLinkFlushesOnTimerAndWakesOnNewText() throws {

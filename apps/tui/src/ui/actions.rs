@@ -1,7 +1,7 @@
 //! Opening targets, overview integration, schedule/task launchers, and sandbox/history actions.
 use super::{
-    App, ENDED_ROW, Focus, Mark, Mode, PAST_SCHEDULES, Row, clean, live_unplaced, open_project,
-    planned, restore, resume_shared, sandbox_deletion,
+    App, AwaitedStart, ENDED_ROW, Focus, Mark, Mode, PAST_SCHEDULES, Row, clean, live_unplaced,
+    open_project, planned, restore, resume_shared, sandbox_deletion,
 };
 use crate::keys::Action;
 use crate::project_file_ui::FileShown as _;
@@ -28,7 +28,7 @@ impl App {
                 .get(self.selected)
                 .is_some_and(|row| row.key.starts_with(ENDED_ROW))
         {
-            self.open_agent_chat();
+            self.open_agent_chat(false);
             return None;
         }
         // A sandbox project has no session here to open until an agent
@@ -192,7 +192,7 @@ impl App {
         match result {
             Ok(crate::launch_ui::LaunchedTarget::Pane(target)) => Some(target),
             Ok(crate::launch_ui::LaunchedTarget::Process(key)) => {
-                self.launched_target = Some(crate::launch_ui::LaunchedTarget::Process(key));
+                self.launched = Some(AwaitedStart::resumed(key));
                 self.changed();
                 self.reveal_launched();
                 None

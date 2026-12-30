@@ -123,7 +123,7 @@ sharing are managed with `vendetta people` and `vendetta share`.
 | ←/→, h/l | Fold/unfold, move to parent/child; from the projects into a project's agents, and back |
 | PageUp/PageDown, Home, End/G | A page, or the first or last row |
 | Tab / Shift+Tab | Next / previous project |
-| Enter | On a live agent, open its chat in the preview, ready to write; as a picker, go to its pane (`enter`, `picker_enter`). Restore an exited conversation; on a project, go into its agents |
+| Enter | On a live agent, open its chat in the preview, or in Chats while the preview is hidden, ready to write; as a picker, go to its pane (`enter`, `picker_enter`). Restore an exited conversation; on a project, go into its agents |
 | 0–9, aa, ab… | Select a row by its hint (Enter opens) |
 | f | Hint mode |
 | Ctrl+k | Jump to any agent, live or exited, or project by a few letters. Empty, the last ones you went to come first, so Ctrl+k Enter goes back |

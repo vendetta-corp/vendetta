@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::workers::mark_agents;
+use crate::launch_ui::LaunchedTarget;
 
 impl App {
     /// Asks to stop the tagged rows' agents, or else the selection's.
@@ -611,15 +612,20 @@ impl App {
 
     /// Selects the agent just launched once its pane or headless process is listed.
     pub(in crate::ui) fn reveal_launched(&mut self) {
-        match self.launched_target.clone() {
-            Some(crate::launch_ui::LaunchedTarget::Pane(target)) => {
+        let Some(AwaitedStart { target, opens_chat }) = self.launched.clone() else {
+            return;
+        };
+        match target {
+            LaunchedTarget::Pane(target) => {
                 if let Some(index) = self.panes.iter().position(|pane| pane.location() == target) {
                     self.reveal(index);
-                    self.launched_chat(index);
-                    self.launched_target = None;
+                    if opens_chat {
+                        self.launched_chat(index);
+                    }
+                    self.launched = None;
                 }
             }
-            Some(crate::launch_ui::LaunchedTarget::Process(key)) => {
+            LaunchedTarget::Process(key) => {
                 if let Some((provider, pid)) = self.teams.processes.get(&key).cloned()
                     && let Some(index) = self
                         .unplaced
@@ -627,11 +633,12 @@ impl App {
                         .position(|agent| agent.provider.as_str() == provider && agent.pid == pid)
                 {
                     self.reveal_unplaced(index);
-                    self.launched_unplaced_chat(index);
-                    self.launched_target = None;
+                    if opens_chat {
+                        self.launched_unplaced_chat(index);
+                    }
+                    self.launched = None;
                 }
             }
-            None => {}
         }
     }
 
