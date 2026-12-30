@@ -659,7 +659,8 @@ impl Claim {
         if marked(&line) {
             return true;
         }
-        if let Some(environment) = process::environment(pid) {
+        // A Mac gives an empty one for a program it protects.
+        if let Some(environment) = process::environment(pid).filter(|it| !it.is_empty()) {
             return marked(&environment);
         }
         is_agent(provider, pid, name)
