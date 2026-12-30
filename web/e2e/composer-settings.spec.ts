@@ -24,7 +24,8 @@ test("the @ list opens at its first row, on the chat's project, and again for an
   await expect(page.getByRole("group", { name: "Projects" }).getByRole("button", { pressed: true })).toHaveText("docs-site");
   await expect(first).toBeInViewport({ ratio: 1 });
   expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
-  // Scrolled away, then another letter: its first match shows.
+  // Every project's, scrolled away, then another letter: its first match shows.
+  await page.getByRole("group", { name: "Projects" }).getByRole("button", { name: "All" }).click();
   await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
   expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await page.keyboard.type("e");
