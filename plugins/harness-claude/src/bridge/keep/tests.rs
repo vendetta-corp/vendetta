@@ -1238,6 +1238,34 @@ fn wakeups_come_from_stop_hook_session_crons_and_rejoin() {
 }
 
 #[test]
+fn a_failed_turn_has_the_wakeups_counted_again() {
+    let (mut keeper, _folder) = keeper();
+    keeper.heard(
+        &json!({"type": "control_request", "request_id": "hook", "request": {
+        "subtype": "hook_callback", "callback_id": "stop",
+        "input": {"hook_event_name": "Stop", "session_crons": [{"id": "one"}, {"id": "two"}]}}}),
+    );
+    for left in [1, 0] {
+        keeper.desk.out.clear();
+        runs(&mut keeper, "running");
+        hears(
+            &mut keeper,
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#,
+        );
+        runs(&mut keeper, "idle");
+        assert!(snapshot(&keeper).goes_on);
+        let mut out = keeper.desk.out.iter();
+        let asked = out.find(|line| line["request"]["subtype"] == "initialize");
+        let id = asked.unwrap()["request_id"].clone();
+        keeper.heard(
+            &json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": id, "response": {"work_in_flight": {"session_crons": left}}}}),
+        );
+        assert_eq!(snapshot(&keeper).goes_on, left > 0);
+    }
+}
+
+#[test]
 fn context_cost_model_and_effort_refresh_on_change_not_timer() {
     let folder = tempfile::tempdir().unwrap();
     let identity = Identity {

@@ -43,6 +43,8 @@ pub(super) struct Work {
     waiting_approvals: BTreeMap<String, String>,
     /// Scheduled session wake-ups (`session_crons.len()` from `Stop` hook or `initialize`).
     wakeups: u64,
+    /// Asks how many are left, after a turn whose end no `Stop` hook told.
+    wakeups_req: Option<String>,
     /// In-flight control requests to Claude (never stacked, never on a timer).
     context_req: Option<String>,
     usage_req: Option<String>,
@@ -200,12 +202,16 @@ impl Work {
                 self.rejoined_tasks = false;
             }
         }
-        if let Some(crons) = work["session_crons"].as_u64() {
-            self.wakeups = crons;
-        }
+        self.count_wakeups(claude);
         self.ask_settings(desk);
         self.ask_usage(desk);
         self.ask_context(desk);
+    }
+
+    fn count_wakeups(&mut self, claude: &Value) {
+        if let Some(crons) = claude["work_in_flight"]["session_crons"].as_u64() {
+            self.wakeups = crons;
+        }
     }
 
     /// Updates what the snapshot derives from the current state (`subagents`, `shown`).
@@ -415,6 +421,12 @@ impl Work {
                     .usage
                     .get_or_insert_with(Usage::default)
                     .context = Some(ContextUse { used, window });
+            }
+        }
+        if let Some(answered) = answer(line, self.wakeups_req.as_deref()) {
+            self.wakeups_req = None;
+            if let Ok(claude) = answered {
+                self.count_wakeups(claude);
             }
         }
         if let Some(answered) = answer(line, self.usage_req.as_deref()) {
@@ -753,6 +765,11 @@ impl Work {
         let transient = std::mem::take(&mut self.transient_error);
         let failed_request = std::mem::take(&mut self.api_error);
         if line["is_error"] == true {
+            // The wake-up that began it may have been the last. Only the first request's answer
+            // counts them, and Claude takes that one again as from the next keeper.
+            if self.wakeups > 0 {
+                self.wakeups_req = desk.ask(super::hooks::initialize(None)).ok();
+            }
             let status = line["api_error_status"].as_u64();
             let text = line["result"].as_str().unwrap_or_default();
             if status == Some(401) || is_auth_failure_text(text) {
