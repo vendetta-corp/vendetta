@@ -769,14 +769,27 @@ impl Joined {
     }
 
     /// The harnesses of all the owner's workers. Those of one that is off stay as
-    /// it last told them: its chats show them still.
+    /// it last told them: its chats show them still. `partial` while one that is
+    /// linked, or about to, never told its own.
     pub(super) fn harnesses(&self, coordinator: &Coordinator) -> anyhow::Result<HarnessList> {
         let told = self.told_harnesses(coordinator);
         anyhow::ensure!(
             !told.is_empty(),
             "coordinator_unreachable: no worker has told its harnesses yet; try again"
         );
-        Ok(joins::harnesses(told.into_iter().map(|(_, _, list)| list)))
+        Ok(HarnessList {
+            partial: self.harnesses_untold(coordinator),
+            ..joins::harnesses(told.into_iter().map(|(_, _, list)| list))
+        })
+    }
+
+    /// Whether one of the owner's workers, linked or about to, has not told its harnesses yet.
+    fn harnesses_untold(&self, coordinator: &Coordinator) -> bool {
+        self.copies(coordinator, "harnesses").iter().any(|copy| {
+            copy.answer.is_none()
+                && coordinator.registry.is_owner_worker(&copy.id)
+                && left_out(coordinator, copy)
+        })
     }
 
     /// A linked worker that has the logo `asked` for.
@@ -835,18 +848,14 @@ impl Joined {
     /// one that is off or tells nothing are left out, but its projects, each a
     /// place that can't be reached, and its `notifications`. While those of one
     /// that is linked, or about to link after a restart, are left out, the
-    /// agents are `partial` and the history is `incomplete`.
+    /// agents are `partial` and the history is `incomplete`; the agents are too
+    /// while one has not told its harnesses, as theirs may be unknown.
     pub(super) fn answer(&self, coordinator: &Coordinator, method: &str) -> Value {
         let mut copies = match method {
             "list_agents" => agents(coordinator),
             _ => self.copies(coordinator, method),
         };
-        let left_out = |copy: &Copy| match copy.why {
-            None | Some(OLD) => false,
-            Some(NOT_LINKED) => coordinator.registry.comes(&copy.id),
-            Some(_) => true,
-        };
-        let left_out = copies.iter().any(left_out);
+        let left_out = copies.iter().any(|copy| left_out(coordinator, copy));
         let board = match method {
             "overview" => board(coordinator, &copies),
             _ => Value::Null,
@@ -857,7 +866,7 @@ impl Joined {
         match method {
             "list_agents" => {
                 let mut listing = entries(coordinator, &copies, &["agents"]);
-                if left_out {
+                if left_out || self.harnesses_untold(coordinator) {
                     listing["partial"] = json!(true);
                 }
                 listing
@@ -920,6 +929,16 @@ impl Joined {
             }
             _ => json!({}),
         }
+    }
+}
+
+/// Whether what `copy` lacks is still to come: its worker is linked, or about to
+/// link after a restart.
+fn left_out(coordinator: &Coordinator, copy: &Copy) -> bool {
+    match copy.why {
+        None | Some(OLD) => false,
+        Some(NOT_LINKED) => coordinator.registry.comes(&copy.id),
+        Some(_) => true,
     }
 }
 

@@ -26,6 +26,10 @@ pub struct HarnessList {
     /// here, has not declared them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub undeclared: Vec<ProviderId>,
+    /// A coordinator's: one of the owner's linked workers has not told its harnesses yet, so
+    /// one missing here may be known there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 /// A harness whose program the worker does not find.

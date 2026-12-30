@@ -419,8 +419,9 @@ fn chats_of_agents_deleted_while_the_coordinators_app_is_away_go_once_it_is_back
 
 #[test]
 fn chats_go_through_the_worker_the_app_is_on_though_the_masters_links_later() {
-    // The app starts without the Master's worker's devices: it links later.
-    timers(&[("ADOPT_DEVICES", "0")]);
+    // The app starts without the Master's worker's devices: it links later, and takes the
+    // app back no sooner than this test ends.
+    timers(&[("ADOPT_DEVICES", "0"), ("RELAY_BACK", "600000")]);
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (bridge, socket) = (
         scratch.path().join("bridge.py"),
@@ -433,7 +434,7 @@ fn chats_go_through_the_worker_the_app_is_on_though_the_masters_links_later() {
         socket.to_str().unwrap()
     ));
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
-    // B links first, so the app is relayed to it, and stays there as the
+    // B links first, so the app is relayed to it, and is there still when the
     // Master's worker, which it would go to if it started now, links.
     b.join(&coordinator, "b");
     let app = connect(&socket);

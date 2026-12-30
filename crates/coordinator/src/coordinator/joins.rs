@@ -485,6 +485,7 @@ pub fn harnesses(lists: impl Iterator<Item = HarnessList>) -> HarnessList {
         harnesses: Harnesses::new(joined),
         unfound,
         undeclared,
+        partial: false,
     }
 }
 

@@ -597,6 +597,7 @@ fn serve_with(join_own: Option<super::own_worker::JoinOwn>) -> Result<()> {
                 .publish(&vendetta_protocol::Event::Agents);
         }
         super::app::marks_changed(&coordinator);
+        super::plugins::go_back(&coordinator);
         // The Master or a lease moved, or a worker left: schedules follow.
         if let Err(error) = coordinator
             .schedules

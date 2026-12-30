@@ -615,11 +615,12 @@ Each declares its name, look, and capabilities; clients name none themselves, an
 id no harness has as the id itself with their generic agent icon.
 
 `harnesses {}` answers `{harnesses: [harness], unfound?: [{id, program}],
-undeclared?: [id]}`, in the worker's order (`unfound`: the enabled harnesses, declared or not, whose
+undeclared?: [id], partial?}`, in the worker's order (`unfound`: the enabled harnesses, declared or not, whose
 program the worker does not find; `undeclared`: those it finds whose plugin is installed and has not declared them).
 A coordinator's app gets those of all the owner's workers as one, the linked ones' first and the Master's
 before the others', with what one that is off last told. `harnesses {fleet: true}` gives them on a worker
-too, its own first, as its messaging reads them: `list_agents` has the agents of every computer. A harness:
+too, its own first, as its messaging reads them: `list_agents` has the agents of every computer. Both are
+`partial: true` while a linked worker has not told its own yet. A harness:
 
 ```json
 {"id": "claude", "name": "Claude",
@@ -3069,7 +3070,7 @@ The coordinator answers its app's control connections itself. `list_agents`, `li
 `overview`, `alerts`, `live`, `notifications`, `list_projects`, `project_files` and `agent_notes` come
 from what each worker told: every row names its `worker`, a worker that is off has none but its projects'
 places, and while the rows of a linked worker, or of one `awaited`, are missing `list_agents` is `partial` and
-`list_history` `incomplete`. A call about an agent, a conversation, a prompt, an alert (by its number in
+`list_history` `incomplete`; `list_agents` is `partial` also while one's harnesses are missing. A call about an agent, a conversation, a prompt, an alert (by its number in
 `alerts` or its worker's own) or a picture, and one with `at`, is one `fleet_call` to that worker on a channel whose
 hello is `{plugin: "relay:NAME", whole: true}`: the worker runs it with the rights of its shipped
 plugin NAME, for its own agents alone. `list_workers` and `worker_set_icon` are the coordinator's, the latter for
@@ -3082,8 +3083,9 @@ prompt that worker names as its own, and off it again on the way in. The worker 
 its own process as the supervised plugin `coordinator-NAME` with the shipped plugin's manifest, so its
 calls carry that plugin's rights and see the fleet; the channels the coordinator opens for routing stay
 owner calls that see only that worker's own. When that worker's link ends, so do the app's connections
-that used it, and it connects again, to the next linked worker, which it keeps while a connection is
-open. With none linked these calls fail `coordinator_unreachable`, but `subscribe`, `set_services`,
+that used it, and it connects again, to the next linked worker. Once the first is linked again they end
+together too, at a moment with no request, taken service call or voice call under way, and it takes the
+app back; a request that comes as they end is not run and fails `coordinator_unreachable`. With none linked these calls fail `coordinator_unreachable`, but `subscribe`, `set_services`,
 `report_health` and `hold_alerts` are taken, and the connection ends once a worker links.
 
 A relay hello may carry `references`, as the app's does and one told the Master's worker as it links: every `{ secret = REF }` in

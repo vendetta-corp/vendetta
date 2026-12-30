@@ -44,6 +44,7 @@ three ways:
 - **Lists** come from the copies each worker tells (`coordinator::joined`), and no worker is asked. A
   worker that is off has no rows, but its projects, harnesses and last-known plugin offers; a linked one whose rows are missing, or one
   `awaited`, makes the list `partial` or `incomplete`, so no chat is taken for gone and what is sent waits.
+  Harnesses one has not told make `harnesses` and `list_agents` `partial`.
 - **What a worker has** (an agent by its handle or key, a prompt, an alert, a picture, a harness's logo, notes between
   people, what `at` names, and any plugin's pages, buttons, and services) is one whole call on the
   computer that runs it. `vendetta_base::link::offers` holds the order for `once` and `every` plugins;
@@ -77,8 +78,10 @@ Rules:
 - No app shows or changes `config.toml` or the shared layer: `[[shared]]` is edited in
   `coordinator.toml`, and a fleet install is confirmed from a terminal (`plugin-install.md`).
 - Failover: a link that drops, flaps or hangs never ends the app (`Kept`). Its connections that use
-  the rest move together to the next linked worker, and stay there while one is open. With none linked
-  only the rest fails; the app connects anew once one links.
+  the rest move together to the next linked worker, and back to the Master's once it is linked again and
+  no request, taken service call or voice call is under way (`plugins::UnderWay`): nothing is cut off or
+  sent twice. It answers a hello first, and each try soon after another waits longer (`plugins::Tried`), so
+  the app never goes back and forth. With none linked only the rest fails; the app connects anew once one links.
 - Badge: one read state. A linked worker's app writes read markers by `fleet_key` (a deleted
   chat's at its last message) and sends them whole on its link (`reads`); the coordinator merges
   them and its app reads its chats up to them.
