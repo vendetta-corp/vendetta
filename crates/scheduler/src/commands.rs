@@ -310,7 +310,7 @@ pub(crate) fn request_at(
                 trigger: None,
                 now: Utc::now().timestamp(),
                 expected: None,
-                evaluate_cron: true,
+                passes: None,
             },
         )?)?),
         Command::RunNow { id } => Ok(serde_json::to_value(execute(
@@ -322,7 +322,7 @@ pub(crate) fn request_at(
                 trigger: None,
                 now: Utc::now().timestamp(),
                 expected,
-                evaluate_cron: true,
+                passes: None,
             },
         )?)?),
         Command::Status => {

@@ -1,11 +1,13 @@
 //! Unit tests for cron/one-off schedule evaluation, locking, and recovery.
 
 use super::*;
+use crate::dispatch::Passes;
 use chrono::TimeZone;
 use std::sync::{
     Arc, Barrier,
     atomic::{AtomicUsize, Ordering},
 };
+use std::time::Instant;
 use vendetta_schedule::zone_of_link;
 
 /// The worker's test harnesses as the scheduler sees them: `fixture` and
@@ -242,7 +244,7 @@ fn execute_with(
             trigger: None,
             now,
             expected,
-            evaluate_cron: true,
+            passes: None,
         },
         dispatch,
     )
@@ -1105,7 +1107,7 @@ fn webhook_runs_need_an_enabled_schedule_and_pass_the_body_as_data() {
             trigger: Some(&hook(Some("{\"ref\":\"main\"}"))),
             now: 101 * 60,
             expected: None,
-            evaluate_cron: true,
+            passes: None,
         },
         |schedule| {
             prompts.push(schedule.prompt.clone());
@@ -1137,7 +1139,7 @@ fn webhook_runs_need_an_enabled_schedule_and_pass_the_body_as_data() {
             trigger: Some(&hook(None)),
             now: 102 * 60,
             expected: None,
-            evaluate_cron: true,
+            passes: None,
         },
         |schedule| {
             prompts.push(schedule.prompt.clone());
@@ -1159,7 +1161,7 @@ fn webhook_runs_need_an_enabled_schedule_and_pass_the_body_as_data() {
             trigger: Some(&hook(None)),
             now: 103 * 60,
             expected: None,
-            evaluate_cron: true,
+            passes: None,
         },
         |_| panic!("a paused schedule ran"),
     )
@@ -1175,7 +1177,7 @@ fn webhook_runs_need_an_enabled_schedule_and_pass_the_body_as_data() {
                 trigger: Some(&hook(None)),
                 now: 0,
                 expected: None,
-                evaluate_cron: true,
+                passes: None,
             },
             |_| { panic!("a webhook ran every schedule") }
         )
@@ -1432,6 +1434,14 @@ fn one_off(at: &str) -> (tempfile::TempDir, Paths, i64) {
 fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
     let (_root, paths) = setup();
     let due = 101 * 60 + 30;
+    let start = Instant::now();
+    let mut passes = Passes::default();
+    let begin = |passes: &mut Passes, now, at| {
+        passes.begin(paths.open("state.lock", true).unwrap(), now, at)
+    };
+    // Minute 101 was looked at before.
+    assert!(begin(&mut passes, 101 * 60, start));
+    assert!(!begin(&mut passes, due - 1, start));
     let before = fs::metadata(paths.dir.join("state.json")).unwrap().ino();
     assert!(
         super::execute_with(
@@ -1442,7 +1452,7 @@ fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
                 trigger: None,
                 now: due - 1,
                 expected: None,
-                evaluate_cron: false,
+                passes: Some(&mut passes),
             },
             |_| { panic!("cron must wait for minute evaluation") }
         )
@@ -1465,6 +1475,7 @@ fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
     one_off.created_minute = due.div_euclid(60);
     state.records.push(one_off);
     paths.save("state.json", &state).unwrap();
+    assert!(!begin(&mut passes, due, start));
     let output = super::execute_with(
         &Fake,
         &paths,
@@ -1473,7 +1484,7 @@ fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
             trigger: None,
             now: due,
             expected: None,
-            evaluate_cron: false,
+            passes: Some(&mut passes),
         },
         |schedule| {
             assert_eq!(schedule.id, "added-mid-minute");
@@ -1483,6 +1494,7 @@ fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
     .unwrap();
     assert_eq!(output[0]["id"], "added-mid-minute");
     assert_eq!(output[0]["status"], "succeeded");
+    assert!(begin(&mut passes, 102 * 60, start));
     let output = super::execute_with(
         &Fake,
         &paths,
@@ -1491,7 +1503,7 @@ fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
             trigger: None,
             now: 102 * 60,
             expected: None,
-            evaluate_cron: true,
+            passes: Some(&mut passes),
         },
         |schedule| {
             assert_eq!(schedule.id, "test");
@@ -1987,6 +1999,175 @@ fn creation_minute_skipped_and_no_missed_minute_catchup_or_restart_replay() {
     );
     execute_with(&reopened, Some("test"), 110 * 60, None, dispatch).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+/// The scheduler's passes on a clock of the test's own: `now` in seconds, and
+/// how long the computer was awake.
+struct Clock {
+    now: std::cell::Cell<i64>,
+    awake: std::cell::Cell<Duration>,
+    start: Instant,
+}
+
+impl Clock {
+    fn at(now: i64) -> Self {
+        Self {
+            now: now.into(),
+            awake: Duration::ZERO.into(),
+            start: Instant::now(),
+        }
+    }
+    fn run(&self, seconds: u32) {
+        self.sleep(i64::from(seconds));
+        let ran = Duration::from_secs(seconds.into());
+        self.awake.set(self.awake.get() + ran);
+    }
+    fn sleep(&self, seconds: i64) {
+        self.now.set(self.now.get() + seconds);
+    }
+    /// One pass, whose every run takes `takes` seconds: each run's schedule and minute.
+    fn pass(&self, paths: &Paths, passes: &mut Passes, takes: u32) -> Vec<(String, i64)> {
+        passes.begin(
+            paths.lock("state.lock").unwrap(),
+            self.now.get(),
+            self.start + self.awake.get(),
+        );
+        let before = paths.state().unwrap().history.len();
+        super::execute_with(
+            &Fake,
+            paths,
+            crate::dispatch::DispatchOptions {
+                explicit: None,
+                trigger: None,
+                now: self.now.get(),
+                expected: None,
+                passes: Some(passes),
+            },
+            |_| {
+                self.run(takes);
+                Ok(serde_json::json!({}))
+            },
+        )
+        .unwrap();
+        let history = paths.state().unwrap().history;
+        history[before..]
+            .iter()
+            .map(|run| (run.id.clone(), run.scheduled_minute.unwrap()))
+            .collect()
+    }
+}
+
+/// `setup` with `test` due at minute 101 (01:41 UTC), and `other` at `cron`.
+fn beside(cron: &str) -> (tempfile::TempDir, Paths) {
+    let (root, paths) = setup();
+    let mut state = paths.state().unwrap();
+    state.records[0].schedule.cron = Some("41 1 * * *".into());
+    let mut other = state.records[0].clone();
+    other.schedule.id = "other".into();
+    other.schedule.cron = Some(cron.into());
+    other.schedule.session_id = Some("other-id".into());
+    state.records.push(other);
+    paths.save("state.json", &state).unwrap();
+    (root, paths)
+}
+
+fn ran(id: &str, minute: i64) -> Vec<(String, i64)> {
+    vec![(id.to_owned(), minute)]
+}
+
+#[test]
+fn a_cron_minute_that_passes_during_a_long_run_still_runs_once() {
+    // 01:41 is minute 101; `other` is due at 01:43, inside a run of five minutes.
+    let (_root, paths) = beside("43 1 * * *");
+    let clock = Clock::at(101 * 60 + 59);
+    let mut passes = Passes::default();
+    assert_eq!(clock.pass(&paths, &mut passes, 300), ran("test", 101));
+    clock.run(1);
+    assert_eq!(clock.pass(&paths, &mut passes, 1), ran("other", 103));
+    let record = &paths.state().unwrap().records[1];
+    assert_eq!(record.last_claimed_minute, Some(103));
+    // Neither the next passes nor a scheduler started again repeat it.
+    for passes in [&mut passes, &mut Passes::default()] {
+        for _ in 0..3 {
+            clock.run(1);
+            assert_eq!(clock.pass(&paths, passes, 1), []);
+        }
+    }
+}
+
+#[test]
+fn several_minutes_missed_during_a_long_run_are_one_run_of_the_newest() {
+    let (_root, paths) = beside("*/2 * * * *");
+    let clock = Clock::at(101 * 60);
+    let mut passes = Passes::default();
+    assert_eq!(clock.pass(&paths, &mut passes, 600), ran("test", 101));
+    // Minutes 102 to 110 passed, five of them due.
+    clock.run(1);
+    assert_eq!(clock.pass(&paths, &mut passes, 1), ran("other", 110));
+    clock.run(60);
+    assert_eq!(clock.pass(&paths, &mut passes, 1), ran("other", 112));
+}
+
+#[test]
+fn minutes_missed_while_down_or_asleep_stay_skipped() {
+    // Down: a new scheduler knows no pass before its own.
+    let (_root, paths) = beside("43 1 * * *");
+    let clock = Clock::at(101 * 60);
+    let mut passes = Passes::default();
+    assert_eq!(clock.pass(&paths, &mut passes, 300), ran("test", 101));
+    clock.run(1);
+    let mut restarted = Passes::default();
+    assert_eq!(clock.pass(&paths, &mut restarted, 1), []);
+
+    // Asleep between two passes: only the minute it wakes in counts.
+    let (_root, paths) = beside("43,50 1 * * *");
+    let clock = Clock::at(102 * 60);
+    let mut passes = Passes::default();
+    assert_eq!(clock.pass(&paths, &mut passes, 1), []);
+    clock.sleep(5 * 60);
+    clock.run(1);
+    assert_eq!(clock.pass(&paths, &mut passes, 1), []);
+    clock.sleep(3 * 60);
+    assert_eq!(clock.pass(&paths, &mut passes, 1), ran("other", 110));
+}
+
+#[test]
+fn a_clock_set_back_does_not_hold_later_minutes() {
+    let (_root, paths) = beside("43 1 * * *");
+    let clock = Clock::at(110 * 60);
+    let mut passes = Passes::default();
+    assert_eq!(clock.pass(&paths, &mut passes, 1), []);
+    clock.sleep(-7 * 60);
+    assert_eq!(clock.pass(&paths, &mut passes, 1), ran("other", 103));
+}
+
+#[test]
+fn a_schedule_changed_during_a_long_run_does_not_run_for_the_past() {
+    type Edit = fn(&mut Record);
+    let edits: [(&str, Edit); 3] = [
+        ("retimed", |r| r.schedule.cron = Some("43 1 * * *".into())),
+        ("another zone", |r| r.schedule.timezone = None),
+        ("turned on", |r| r.schedule.enabled = true),
+    ];
+    for (name, edit) in edits {
+        let (_root, paths) = beside("43 1 * * *");
+        let mut state = paths.state().unwrap();
+        let other = &mut state.records[1].schedule;
+        match name {
+            "retimed" => other.cron = Some("0 9 * * *".into()),
+            "another zone" => other.timezone = Some("Asia/Tokyo".into()),
+            _ => other.enabled = false,
+        }
+        paths.save("state.json", &state).unwrap();
+        let clock = Clock::at(101 * 60);
+        let mut passes = Passes::default();
+        assert_eq!(clock.pass(&paths, &mut passes, 300), ran("test", 101));
+        let mut state = paths.state().unwrap();
+        edit(&mut state.records[1]);
+        paths.save("state.json", &state).unwrap();
+        clock.run(1);
+        assert_eq!(clock.pass(&paths, &mut passes, 1), [], "{name}");
+    }
 }
 
 #[test]
