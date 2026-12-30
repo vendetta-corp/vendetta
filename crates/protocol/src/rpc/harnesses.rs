@@ -7,7 +7,11 @@ use serde::{Deserialize, Serialize};
 /// Every harness, in the worker's order.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ListHarnesses {}
+pub struct ListHarnesses {
+    /// Those of the owner's other computers too, whose agents `list_agents` has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fleet: bool,
+}
 
 request!(ListHarnesses = "harnesses" => HarnessList);
 
