@@ -24,7 +24,7 @@ use super::{
     transcripts::MAX_LINE_BYTES,
 };
 use crate::{
-    plugin::Background,
+    plugin::{Background, JobAt, JobOutput},
     status::MAX_BACKGROUND,
     wire::{JobTold, JobsRead, JobsTold},
 };
@@ -54,6 +54,8 @@ struct Index {
     started: HashMap<String, Start>,
     /// Where each job's end is told.
     ended: HashMap<String, u64>,
+    /// The last record that names an output file.
+    named: Option<Line>,
     /// Looked for in the whole part of the transcript that is read, and not found.
     missing: HashSet<String>,
 }
@@ -75,6 +77,7 @@ impl Index {
         &mut self,
         kit: &Kit,
         file: &mut File,
+        path: &Path,
         ids: &[String],
         deadline: Instant,
     ) -> Result<()> {
@@ -88,7 +91,7 @@ impl Index {
         }
         if self.end > 0 && len > self.end {
             // From the newline before it, so its first line is read whole.
-            let (end, whole) = self.scan(kit, file, len, self.end - 1, deadline, &[])?;
+            let (end, whole) = self.scan(kit, file, path, len, self.end - 1, deadline, &[])?;
             if whole {
                 self.end = end;
             }
@@ -100,7 +103,7 @@ impl Index {
             .collect();
         if !unknown.is_empty() {
             let floor = len.saturating_sub(SCAN_BYTES);
-            let (end, whole) = self.scan(kit, file, len, floor, deadline, &unknown)?;
+            let (end, whole) = self.scan(kit, file, path, len, floor, deadline, &unknown)?;
             self.end = end;
             if whole {
                 let missing = unknown.into_iter().filter(|id| !self.known(id));
@@ -126,10 +129,12 @@ impl Index {
 
     /// Reads back from `len` to `floor`, or until all of `wanted` are known:
     /// where the last line read ends, and whether `deadline` cut nothing off.
+    #[allow(clippy::too_many_arguments)]
     fn scan(
         &mut self,
         kit: &Kit,
         file: &mut File,
+        path: &Path,
         len: u64,
         floor: u64,
         deadline: Instant,
@@ -148,7 +153,11 @@ impl Index {
             |at, line| {
                 end = end.max(at + line.len() as u64);
                 if let Ok(value) = serde_json::from_slice::<Value>(line) {
-                    self.take(kit, &value, (at, line.len()), &mut calls);
+                    let line = (at, line.len());
+                    if kit.plugin.names_job_output(&value, path) {
+                        self.named = self.named.max(Some(line));
+                    }
+                    self.take(kit, &value, line, &mut calls);
                 }
                 !wanted.is_empty() && wanted.iter().all(|id| self.known(id))
             },
@@ -200,7 +209,8 @@ impl Index {
 /// What the transcript says of the jobs `read` names, and the open one in full.
 pub(super) fn read(kit: &Kit, indexes: &Mutex<Indexes>, read: &JobsRead) -> Result<JobsTold> {
     let session = &read.session.session_id;
-    let ids = &read.ids[..read.ids.len().min(MAX_BACKGROUND)];
+    // One more than a status names: the open one may not be among them.
+    let ids = &read.ids[..read.ids.len().min(MAX_BACKGROUND + 1)];
     let (mut file, _, path) = open_exact(kit, session, read.session.hint.as_deref())?;
     let lock = || {
         indexes
@@ -213,7 +223,7 @@ pub(super) fn read(kit: &Kit, indexes: &Mutex<Indexes>, read: &JobsRead) -> Resu
         .get(&path)
         .map(|(index, _)| index.clone())
         .unwrap_or_default();
-    index.update(kit, &mut file, ids, Instant::now() + SCAN_TIME)?;
+    index.update(kit, &mut file, &path, ids, Instant::now() + SCAN_TIME)?;
     let mut told = JobsTold::default();
     for id in ids {
         let start = index.started.get(id);
@@ -230,23 +240,32 @@ pub(super) fn read(kit: &Kit, indexes: &Mutex<Indexes>, read: &JobsRead) -> Resu
             .and_then(super::transcripts::stamp)
             .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
             .map(|stamp| stamp.timestamp_millis());
-        told.jobs.push(JobTold {
-            id: id.clone(),
-            title: text("description").or_else(|| text("command")).map(title),
-            started_ms,
-            ended: start.is_some_and(|start| {
-                index
-                    .ended
-                    .get(id)
-                    .is_some_and(|ended| *ended > start.told.0)
-            }),
+        let mut ended = start.is_some_and(|start| {
+            index
+                .ended
+                .get(id)
+                .is_some_and(|ended| *ended > start.told.0)
         });
         if read.open.as_ref() == Some(id) {
             let command = text("command").map(|text| start_of(&plain(text)));
-            let output = record
-                .as_ref()
-                .and_then(|record| kit.plugin.job_output(record, id, session, &path))
-                .and_then(|output| tail_of(&output, id));
+            let named = index.named.and_then(|line| line_at(&mut file, line));
+            let environment = read.pid.and_then(super::sessions::environment);
+            let output = record.as_ref().and_then(|started| {
+                kit.plugin.job_output(&JobAt {
+                    id,
+                    started,
+                    transcript: &path,
+                    named: named.as_ref(),
+                    environment: &environment.unwrap_or_default(),
+                })
+            });
+            // Looked at before its output, so what it printed last is read too.
+            ended |= read
+                .pid
+                .is_some_and(|pid| gone(pid, started_ms, output.as_ref()));
+            let output = output.and_then(|output| {
+                (output.files.iter()).find_map(|file| tail_of(file, &output.own))
+            });
             let (command, command_truncated) = parted(command);
             let (output, output_truncated) = parted(output);
             told.open = Some(JobDetail {
@@ -255,8 +274,15 @@ pub(super) fn read(kit: &Kit, indexes: &Mutex<Indexes>, read: &JobsRead) -> Resu
                 command_truncated,
                 output,
                 output_truncated,
+                ended,
             });
         }
+        told.jobs.push(JobTold {
+            id: id.clone(),
+            title: text("description").or_else(|| text("command")).map(title),
+            started_ms,
+            ended,
+        });
     }
     let mut kept = lock();
     kept.0.insert(path, (index, Some(Instant::now())));
@@ -270,6 +296,26 @@ pub(super) fn read(kit: &Kit, indexes: &Mutex<Indexes>, read: &JobsRead) -> Resu
         kept.0.remove(&oldest);
     }
     Ok(told)
+}
+
+/// Whether a job that started at `started_ms` runs no more under the agent `pid`, by its processes:
+/// an earlier process of the agent started it, or its own is gone.
+fn gone(pid: u32, started_ms: Option<i64>, output: Option<&JobOutput>) -> bool {
+    use vendetta_protocol_rt::process::{descriptor, process_start, started_ms as since};
+    let agent = process_start(pid);
+    if let (Some(job), Some(agent)) = (started_ms, since(&agent))
+        && job < agent
+    {
+        return true;
+    }
+    let Some(output) = output.filter(|output| output.printed) else {
+        return false;
+    };
+    let runs = (crate::serving::children(pid).into_iter())
+        .filter_map(|child| descriptor(child, 1))
+        .any(|printed| printed.ends_with(&output.own));
+    // An agent that went meanwhile has no children to go by.
+    !runs && !agent.is_empty() && process_start(pid) == agent
 }
 
 fn parted(text: Option<(String, bool)>) -> (Option<String>, bool) {
@@ -313,10 +359,10 @@ fn start_of(text: &str) -> (String, bool) {
     (text[..end].to_owned(), end < text.len())
 }
 
-/// The end of what job `id` printed to `path`, and whether more came before it.
+/// The end of what a job printed to `path`, and whether more came before it.
 /// Only from the file itself, not through a link, and a regular one of the same
-/// user's named for the job: the file opened is what is looked at.
-fn tail_of(path: &Path, id: &str) -> Option<(String, bool)> {
+/// user's whose real path ends with `own`: the file opened is what is looked at.
+fn tail_of(path: &Path, own: &Path) -> Option<(String, bool)> {
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -325,12 +371,10 @@ fn tail_of(path: &Path, id: &str) -> Option<(String, bool)> {
     let metadata = file.metadata().ok()?;
     let opened =
         vendetta_protocol_rt::process::descriptor(std::process::id(), file.as_raw_fd() as u32)?;
-    let named = opened.file_name()?.to_str()? == format!("{id}.output")
-        && opened.parent()?.file_name()? == "tasks";
     if !metadata.is_file()
         || metadata.uid() != vendetta_protocol_rt::process::uid()
         || metadata.nlink() != 1
-        || !named
+        || !opened.ends_with(own)
     {
         return None;
     }
@@ -445,11 +489,17 @@ mod tests {
         let first = file.metadata().unwrap().len();
         // Looked for back from the end: not missing while the look was cut.
         index
-            .update(&kit, &mut file, &ids(&["a"]), Instant::now())
+            .update(
+                &kit,
+                &mut file,
+                Path::new("t"),
+                &ids(&["a"]),
+                Instant::now(),
+            )
             .unwrap();
         assert!(index.missing.is_empty() && !index.known("a"));
         index
-            .update(&kit, &mut file, &ids(&["a", "b"]), later())
+            .update(&kit, &mut file, Path::new("t"), &ids(&["a", "b"]), later())
             .unwrap();
         assert!(index.known("a") && index.missing.contains("b"));
         assert_eq!(index.end, first);
@@ -457,11 +507,17 @@ mod tests {
         file.seek(SeekFrom::End(0)).unwrap();
         writeln!(file, "{}", json!({"started": "b"})).unwrap();
         index
-            .update(&kit, &mut file, &ids(&["a", "b"]), Instant::now())
+            .update(
+                &kit,
+                &mut file,
+                Path::new("t"),
+                &ids(&["a", "b"]),
+                Instant::now(),
+            )
             .unwrap();
         assert_eq!((index.end, index.known("b")), (first, false));
         index
-            .update(&kit, &mut file, &ids(&["a", "b"]), later())
+            .update(&kit, &mut file, Path::new("t"), &ids(&["a", "b"]), later())
             .unwrap();
         assert_eq!((index.known("b"), index.missing.len()), (true, 0));
         assert!(index.end > first);
@@ -490,28 +546,40 @@ mod tests {
         std::fs::create_dir(&tasks).unwrap();
         let path = tasks.join("b1.output");
         std::fs::write(&path, "one\ntwo\n").unwrap();
-        assert_eq!(tail_of(&path, "b1"), Some(("one\ntwo".into(), false)));
+        assert_eq!(
+            tail_of(&path, Path::new("tasks/b1.output")),
+            Some(("one\ntwo".into(), false))
+        );
         std::fs::write(&path, "").unwrap();
-        assert_eq!(tail_of(&path, "b1"), Some((String::new(), false)));
+        assert_eq!(
+            tail_of(&path, Path::new("tasks/b1.output")),
+            Some((String::new(), false))
+        );
         // Another job's file, one elsewhere, and what is no file at all.
-        assert_eq!(tail_of(&path, "b2"), None);
+        assert_eq!(tail_of(&path, Path::new("tasks/b2.output")), None);
         let elsewhere = dir.path().join("b1.output");
         std::fs::write(&elsewhere, "private").unwrap();
-        assert_eq!(tail_of(&elsewhere, "b1"), None);
-        assert_eq!(tail_of(&tasks, "b1"), None);
+        assert_eq!(tail_of(&elsewhere, Path::new("tasks/b1.output")), None);
+        assert_eq!(tail_of(&tasks, Path::new("tasks/b1.output")), None);
         // A link to a file, by either kind, and a folder that is a link to one
         // of another name.
         let link = tasks.join("b3.output");
         std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
-        assert_eq!(tail_of(&link, "b3"), None);
+        assert_eq!(tail_of(&link, Path::new("tasks/b3.output")), None);
         let hard = tasks.join("b4.output");
         std::fs::hard_link(&elsewhere, &hard).unwrap();
-        assert_eq!(tail_of(&hard, "b4"), None);
+        assert_eq!(tail_of(&hard, Path::new("tasks/b4.output")), None);
         std::fs::create_dir(dir.path().join("run")).unwrap();
         std::fs::create_dir(dir.path().join("other")).unwrap();
         std::fs::write(dir.path().join("other/b5.output"), "private").unwrap();
         std::os::unix::fs::symlink("../other", dir.path().join("run/tasks")).unwrap();
-        assert_eq!(tail_of(&dir.path().join("run/tasks/b5.output"), "b5"), None);
+        assert_eq!(
+            tail_of(
+                &dir.path().join("run/tasks/b5.output"),
+                Path::new("tasks/b5.output")
+            ),
+            None
+        );
         // A pipe, which would block a reader.
         let pipe = tasks.join("b6.output");
         assert!(
@@ -521,15 +589,15 @@ mod tests {
                 .unwrap()
                 .success()
         );
-        assert_eq!(tail_of(&pipe, "b6"), None);
+        assert_eq!(tail_of(&pipe, Path::new("tasks/b6.output")), None);
 
         let long: String = (0..50_000).map(|n| format!("ред {n}\n")).collect();
         std::fs::write(&path, &long).unwrap();
-        let (text, cut) = tail_of(&path, "b1").unwrap();
+        let (text, cut) = tail_of(&path, Path::new("tasks/b1.output")).unwrap();
         assert!(cut && text.ends_with("ред 49999") && text.starts_with("ред 49800"));
         // One endless line is cut between characters.
         std::fs::write(&path, "д".repeat(100_000)).unwrap();
-        let (text, cut) = tail_of(&path, "b1").unwrap();
+        let (text, cut) = tail_of(&path, Path::new("tasks/b1.output")).unwrap();
         assert!(cut && text.len() <= JOB_TEXT_BYTES && text.chars().all(|c| c == 'д'));
     }
 }

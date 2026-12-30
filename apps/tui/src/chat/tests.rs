@@ -4934,7 +4934,11 @@ fn background_jobs_are_listed_and_one_opened_until_it_ends() {
     };
     dialog.now_due();
     let again = jobs_asked(&mut view).remove(0);
-    jobs_told(&mut view, &again, json!({"jobs": []}));
+    jobs_told(
+        &mut view,
+        &again,
+        json!({"jobs": [], "open": {"id": "a", "ended": true}}),
+    );
     let screen = drawn(&mut view, 120, 30).join("\n");
     assert!(
         screen.contains("This job ended.") && screen.contains("make check"),

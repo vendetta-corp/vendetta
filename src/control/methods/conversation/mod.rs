@@ -234,7 +234,7 @@ fn read_agent_tool(control: &mut Control, name: &str, arguments: Value) -> Resul
 }
 
 /// What a live agent runs in the background, and one job of it in full. The caller names a job, never
-/// a file: only one its harness lists now is read, and the harness finds its output. Its text is the
+/// a file: the harness finds the output of one its own records say it started. Its text is the
 /// owner's, as a tool call's; it goes into this answer and nowhere else.
 fn read_agent_jobs(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_linked_owner(name)?;
@@ -249,17 +249,21 @@ fn read_agent_jobs(control: &mut Control, name: &str, arguments: Value) -> Resul
         }),
         "Invalid job"
     );
-    let (provider, background) = control.background(&args.conversation_key)?;
-    if background.is_empty() {
+    let (pid, background) = control.background(&args.conversation_key)?;
+    if background.is_empty() && args.job.is_none() {
         return Ok(serde_json::to_value(AgentJobs::default())?);
     }
-    let (_, session_id, hint) = control.conversation(&args.conversation_key)?;
+    // A job may be open while its agent goes.
+    let Ok((provider, session_id, hint)) = control.conversation(&args.conversation_key) else {
+        return Ok(serde_json::to_value(AgentJobs::default())?);
+    };
     Ok(serde_json::to_value(transcripts::read_jobs(
         &provider,
         &session_id,
         &args.conversation_key,
         hint.as_deref(),
         &background,
+        pid,
         args.job.as_deref(),
     )?)?)
 }

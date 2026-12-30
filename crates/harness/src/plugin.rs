@@ -189,6 +189,30 @@ pub enum Background<'v> {
     Nothing,
 }
 
+/// A background job, as [`Plugin::job_output`] finds its output.
+pub struct JobAt<'a> {
+    pub id: &'a str,
+    /// The record that says it started, in `transcript`.
+    pub started: &'a Value,
+    pub transcript: &'a Path,
+    /// The last record that [names](Plugin::names_job_output) an output file.
+    pub named: Option<&'a Value>,
+    /// The live agent's environment, `NAME=value` each; empty when there is none to read.
+    pub environment: &'a [String],
+}
+
+/// Where a background job prints to.
+#[derive(Debug, PartialEq, Eq)]
+pub struct JobOutput {
+    /// The files it may be, the likeliest first.
+    pub files: Vec<PathBuf>,
+    /// What the path of the file opened must end with, whole names: the session's own folder and
+    /// the job's file in it.
+    pub own: PathBuf,
+    /// The job is a child process of the agent's that prints there as long as it runs.
+    pub printed: bool,
+}
+
 /// What a record says in a form of its own. The log takes all of it, history the prompts shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OtherForm {
@@ -715,15 +739,13 @@ pub trait Plugin: Send + Sync {
         false
     }
 
-    /// The file named `tasks/<id>.output` that background work `id` prints to:
-    /// `started` is the record that says it began, in `transcript`.
-    fn job_output(
-        &self,
-        _started: &Value,
-        _id: &str,
-        _session: &str,
-        _transcript: &Path,
-    ) -> Option<PathBuf> {
+    /// Whether a record of `transcript` names the output file of one of its session's own jobs.
+    fn names_job_output(&self, _value: &Value, _transcript: &Path) -> bool {
+        false
+    }
+
+    /// Where a background job prints to.
+    fn job_output(&self, _job: &JobAt) -> Option<JobOutput> {
         None
     }
 

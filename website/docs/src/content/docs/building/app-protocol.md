@@ -799,7 +799,8 @@ another instead of `text` and then cards. `fixtures/kit/tool_parts.json` holds i
 `agent_jobs {request, topic?, job?}` asks what the chat's agent runs in the background now, answered with
 `agent_jobs_result {request, topic?, jobs}` to that connection alone, without `seq`. `jobs` is the worker's
 [`read_agent_jobs`](/building/protocol/#methods) answer, `{jobs, untold?, open?}`; `job` names one of them, whose command
-and latest output come as `open`. It is read as asked and kept nowhere. Ask only while the list or the job is on the
+and latest output come as `open`, also when it is no longer in `jobs`. Only `open.ended` says that it ended: one that
+is merely not listed may still run, so say that this can't be told and go on asking. It is read as asked and kept nowhere. Ask only while the list or the job is on the
 screen, one request at a time: the clients ask again after 5 s for the list and 2 s for an open job, and drop an
 answer for one closed meanwhile. The text is what a program printed: draw it as plain text, never as Markdown.
 

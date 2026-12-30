@@ -29,10 +29,10 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::{
-    Background, Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
-    OtherForm, ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout,
-    TurnEvent, Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
-    session_metadata,
+    Background, Command, HiddenInput, JobAt, JobOutput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES,
+    MAX_IMAGES, Message, OtherForm, ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget,
+    SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line, header_identity, owned,
+    resume_from_file, session_metadata,
     status::BackgroundKind,
     wire::{AccountLimits, Asks, Decided, DecidedBy},
 };
@@ -583,29 +583,42 @@ impl Plugin for Claude {
         true
     }
 
-    fn job_output(
-        &self,
-        started: &Value,
-        id: &str,
-        session: &str,
-        transcript: &Path,
-    ) -> Option<PathBuf> {
-        let result = &started["toolUseResult"];
+    fn names_job_output(&self, value: &Value, transcript: &Path) -> bool {
+        named_output(value)
+            .and_then(|file| Path::new(file).parent())
+            .zip(tasks_folder(transcript))
+            .is_some_and(|(folder, own)| folder.ends_with(own))
+    }
+
+    fn job_output(&self, job: &JobAt) -> Option<JobOutput> {
+        let result = &job.started["toolUseResult"];
+        let tasks = tasks_folder(job.transcript)?;
+        let name = format!("{}.output", job.id);
+        let own = tasks.join(&name);
         if let Some(path) = result["backgroundOutputPath"].as_str() {
-            return Some(path.into());
+            return Some(JobOutput {
+                files: vec![path.into()],
+                own,
+                printed: true,
+            });
         }
         // A watcher's result doesn't name its file, which Claude keeps where a
-        // command's is.
+        // command's is: in the folder the last one was, else in its temporary
+        // folder, which `CLAUDE_CODE_TMPDIR` alone moves from `/tmp`.
         result["timeoutMs"].as_u64()?;
-        let project = transcript.parent()?.file_name()?;
-        Some(
-            Path::new("/tmp")
-                .join(format!("claude-{}", vendetta_protocol_rt::process::uid()))
-                .join(project)
-                .join(session)
-                .join("tasks")
-                .join(format!("{id}.output")),
-        )
+        let named = (job.named.and_then(named_output))
+            .and_then(|file| Path::new(file).parent())
+            .map(|folder| folder.join(&name));
+        let set = vendetta_protocol_rt::process::variable(job.environment, "CLAUDE_CODE_TMPDIR")
+            .filter(|folder| !folder.is_empty())
+            .unwrap_or("/tmp");
+        Some(JobOutput {
+            files: (named.into_iter())
+                .chain([Path::new(set).join(&own)])
+                .collect(),
+            own,
+            printed: false,
+        })
     }
 
     fn is_final_record(&self, value: &Value) -> bool {
@@ -919,6 +932,26 @@ fn session_roots(home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// Where a Claude started with this environment writes its transcripts.
+/// The folder of a session's job outputs, in Claude's temporary folder.
+fn tasks_folder(transcript: &Path) -> Option<PathBuf> {
+    Some(
+        Path::new(&format!("claude-{}", vendetta_protocol_rt::process::uid()))
+            .join(transcript.parent()?.file_name()?)
+            .join(transcript.file_stem()?)
+            .join("tasks"),
+    )
+}
+
+/// The output file of a job a record names: where a command prints to, or in
+/// the notification of any job's end.
+fn named_output(value: &Value) -> Option<&str> {
+    if let Some(path) = value["toolUseResult"]["backgroundOutputPath"].as_str() {
+        return Some(path);
+    }
+    let (head, _) = notification(notice(value)?)?;
+    field(head, "output-file")
+}
+
 fn process_session_roots(environment: &[String]) -> Option<Vec<PathBuf>> {
     let variable = |name: &str| {
         environment
@@ -1635,33 +1668,44 @@ fn ended_task(value: &Value) -> Option<&str> {
     if root(value) && value["type"] == "user" && stopped["task_type"].is_string() {
         return stopped["task_id"].as_str();
     }
+    notified_end(notice(value)?)
+}
+
+/// What an agent is told between turns or, as an attachment, within one.
+fn notice(value: &Value) -> Option<&str> {
     let text = if root(value) && value["type"] == "attachment" {
         &value["attachment"]["prompt"]
     } else {
         reminder_content(value)?
     };
-    notified_end(text.as_str()?)
+    text.as_str()
+}
+
+/// Claude's own fields of a notification, which come before the summary, and all of it: what
+/// follows them is the task's words, which may hold anything.
+fn notification(text: &str) -> Option<(&str, &str)> {
+    let body = text.trim_start().strip_prefix("<task-notification>")?;
+    Some((body.split("<summary>").next()?, body))
+}
+
+fn field<'v>(head: &'v str, tag: &str) -> Option<&'v str> {
+    let (_, rest) = head.split_once(&format!("<{tag}>"))?;
+    Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
 }
 
 /// The background task whose end a notification tells of. A monitor's events have no status, nor
-/// has its time running out. Claude's own fields come before the summary: what follows is the
-/// task's words, which may hold anything.
+/// has its time running out.
 fn notified_end(text: &str) -> Option<&str> {
-    let body = text.trim_start().strip_prefix("<task-notification>")?;
-    let head = body.split("<summary>").next()?;
+    let (head, body) = notification(text)?;
     let rest = body.split_once("</summary>").map_or(body, |(_, rest)| rest);
-    let within = |tag: &str| {
-        let (_, rest) = head.split_once(&format!("<{tag}>"))?;
-        Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
-    };
-    let ended = match within("status") {
+    let ended = match field(head, "status") {
         Some(status) => matches!(status, "completed" | "failed" | "killed" | "stopped"),
         None => rest.split_once("<event>").is_some_and(|(_, event)| {
             let event = event.trim_start();
             event.starts_with("[Monitor expired after") || event.starts_with("[Monitor timed out")
         }),
     };
-    ended.then(|| within("task-id"))?
+    ended.then(|| field(head, "task-id"))?
 }
 
 /// The background task a record says is over: Claude queues the word of its end the moment it

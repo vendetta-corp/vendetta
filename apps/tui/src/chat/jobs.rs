@@ -73,9 +73,14 @@ impl JobsDialog {
         }
         let harness = chat
             .and_then(|chat| chat.provider.as_deref())
-            .map_or_else(|| "Its agent".to_owned(), crate::harnesses::name);
+            .map(crate::harnesses::name);
         let subagents = chat.is_some_and(|chat| !chat.subagents.is_empty());
-        let list = jobs_view(self.list.take(), answered.answer, &harness, subagents);
+        let list = jobs_view(
+            self.list.take(),
+            answered.answer,
+            harness.as_deref(),
+            subagents,
+        );
         self.selected = crate::select::within(self.selected, list.jobs.len());
         self.list = Some(list);
         self.due_ms = now_ms + LIST_MS;
