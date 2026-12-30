@@ -1460,7 +1460,7 @@ fn session_key(agent: &Agent) -> Key {
 
 /// The files with something in them that its harness has now of a conversation of this computer's
 /// own, without those it shares with its project's others. What the copy lacks of them goes next.
-pub fn files_now(conversation: &str) -> Result<Vec<vendetta_harness::wire::SessionFile>> {
+pub fn files_now(conversation: &str) -> Result<vendetta_harness::wire::SessionFiles> {
     use anyhow::Context as _;
     let (provider, id) = vendetta_protocol::conversation_identity(conversation)
         .context("It names no conversation")?;
@@ -1470,7 +1470,7 @@ pub fn files_now(conversation: &str) -> Result<Vec<vendetta_harness::wire::Sessi
     let found = super::harness_link::held(provider)?
         .get()
         .session_files(&of)?;
-    let found = found.context("Its files can't be told")?;
+    let mut found = found.context("Its files can't be told")?;
     // Else what it wrote last before it ended waits for the next listing.
     let log = inbox::log()?;
     let chat = copier::lock(&log).chat_of(provider, id)?;
@@ -1483,7 +1483,8 @@ pub fn files_now(conversation: &str) -> Result<Vec<vendetta_harness::wire::Sessi
         };
         (key, look)
     }));
-    Ok(found.files.into_iter().filter(|f| f.size > 0).collect())
+    found.files.retain(|file| file.size > 0);
+    Ok(found)
 }
 
 fn session(key: &Key, hint: Option<&Path>) -> SessionRef {

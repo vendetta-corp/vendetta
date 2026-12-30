@@ -31,10 +31,10 @@ use vendetta_protocol::{
         Request,
         coordinator::{FleetCall, WORKER_UNCERTAIN},
         homes::{
-            self, CHAT_MOVED, COPY_LACKS, COPY_UNCLEAR, ChatFile, ChatHome, ChatLaunch, ChatMarks,
-            ChatStands, ChatStood, CopyKnown, HomeAbout, HomeAsked, HomeMove, HomeReady,
-            HomeSettle, HomeStands, HomeState, HomeTrouble, HomeWaiting, MoveStop, MoveWaiting,
-            PROJECT_UNKNOWN,
+            self, CHAT_MOVED, COPY_CANNOT, COPY_LACKS, COPY_UNCLEAR, ChatFile, ChatHome,
+            ChatLaunch, ChatMarks, ChatStands, ChatState, ChatStood, ChatTaken, ChatTakes,
+            CopyKnown, HomeAbout, HomeAsked, HomeMove, HomeReady, HomeSettle, HomeStands,
+            HomeState, HomeTrouble, HomeWaiting, MoveStop, MoveWaiting, PROJECT_UNKNOWN,
         },
         projects::CHATS_ID,
     },
@@ -731,6 +731,17 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
         )?;
         let project = project_of(coordinator, &home, conversation, asked.project.as_deref())?;
         (coordinator.projects).can_start_at(&project, &asked.to)?;
+        // Before anything is stopped, or waits to be.
+        let raw = match &stood_now {
+            Some(_) => None,
+            None => coordinator.message_logs.whole_of(&home, conversation)?,
+        };
+        let goes_on = match (&stood_now, &raw) {
+            (Some(stood), _) => stood.state.clone(),
+            (None, Some(copy)) => state_of(copy)?,
+            (None, None) => None,
+        };
+        takes(coordinator, &asked.to, conversation, goes_on)?;
         if let Some(stood_ref) = stood_now.as_ref()
             && stood_ref.runs
         {
@@ -750,10 +761,9 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
             };
         } else {
             let (marks, now, launch) = leaving_from(coordinator, &home, conversation, stood_now);
-            let copy = coordinator
-                .message_logs
-                .whole_of(&home, conversation)?
-                .map(|copy| as_of(copy, now));
+            let copy = coordinator.message_logs.whole_of(&home, conversation)?;
+            copy.as_ref().map_or(Ok(()), can_go_on)?;
+            let copy = copy.map(|copy| as_of(copy, now));
             whole_enough(copy, asked.knowing)?;
             leaves = Leaving {
                 project,
@@ -848,8 +858,9 @@ fn wait_for_copy(
         let caught_up = raw
             .as_ref()
             .is_some_and(|copy| !copy.files.is_empty() && files_caught_up(copy, now));
+        let goes_on = raw.as_ref().map_or(Ok(()), can_go_on);
         let copy = raw.map(|copy| as_of(copy, now.map(ToOwned::to_owned)));
-        let waiting = if !caught_up {
+        let waiting = if !caught_up || goes_on.is_err() {
             true
         } else {
             match copy.as_ref() {
@@ -863,13 +874,32 @@ fn wait_for_copy(
             }
         };
         if !waiting || Instant::now() >= limit || coordinator.router.linked(home).is_none() {
-            return Ok(copy);
+            return goes_on.map(|()| copy);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
 
-/// How long a computer may take to say how a chat of its stands.
+/// What the chat goes on from, as its copy has it.
+fn state_of(copy: &Whole) -> Result<Option<ChatState>> {
+    Ok(copy.state.clone().map(serde_json::from_value).transpose()?)
+}
+
+/// Refuses a copy without the file that the chat goes on from: that alone can't be missing, whatever
+/// the owner knows. One a little older is a copy that lacks its last messages.
+fn can_go_on(copy: &Whole) -> Result<()> {
+    let Some(state) = state_of(copy)? else {
+        return Ok(());
+    };
+    let mut files = copy.files.iter();
+    ensure!(
+        files.any(|file| file.name == state.name && file.modified.is_some()),
+        "{COPY_CANNOT}: The copy of this chat lacks what it goes on from"
+    );
+    Ok(())
+}
+
+/// How long a computer may take to say how a chat of its stands, or whether it takes one.
 const STANDS: Duration = Duration::from_secs(10);
 
 /// How the chat stands at its computer now, by that one's own word: an agent that runs would go on
@@ -879,26 +909,63 @@ fn stood(coordinator: &Coordinator, home: &str, conversation: &str) -> Result<Op
     if coordinator.router.linked(home).is_none() {
         return Ok(None);
     }
+    let asked = ChatStands {
+        agent: conversation.to_owned(),
+    };
+    ask(coordinator, home, &asked, "how the chat stands").map(Some)
+}
+
+/// Has the computer the chat is to go to refuse one that its harness can't go on with. One that goes
+/// on from its transcript is refused there, if at all.
+fn takes(
+    coordinator: &Coordinator,
+    to: &str,
+    conversation: &str,
+    state: Option<ChatState>,
+) -> Result<()> {
+    let Some(state) = state else {
+        return Ok(());
+    };
+    let name = || coordinator.registry.name(to).unwrap_or_default();
+    ensure!(
+        !state.too_large,
+        "unsupported: What the chat goes on from is too large to be copied, so it stays where it is"
+    );
+    ensure!(
+        coordinator.router.linked(to).is_some(),
+        "worker_unreachable: {} is not connected, and only it can say whether it can go on with \
+         this chat",
+        name()
+    );
+    let asked = ChatTakes {
+        agent: conversation.to_owned(),
+        state,
+    };
+    let taken: ChatTaken = ask(coordinator, to, &asked, "whether it can take the chat")?;
+    ensure!(taken.takes, "unsupported: {} can't take the chat", name());
+    Ok(())
+}
+
+/// Asks worker `id` something that changes nothing there: `what` it does not say when it is slow.
+fn ask<R: Request>(coordinator: &Coordinator, id: &str, asked: &R, what: &str) -> Result<R::Reply> {
     let call = FleetCall {
-        method: ChatStands::METHOD.to_owned(),
-        params: serde_json::to_value(ChatStands {
-            agent: conversation.to_owned(),
-        })?,
+        method: R::METHOD.to_owned(),
+        params: asked.params()?,
         ..Default::default()
     };
-    let name = coordinator.registry.name(home).unwrap_or_default();
+    let name = coordinator.registry.name(id).unwrap_or_default();
     // Within what the asker waits for its own answer.
-    let stood = deadline::by(Instant::now() + STANDS, || {
-        coordinator.router.call("coordinator", true, home, call)
+    let answer = deadline::by(Instant::now() + STANDS, || {
+        coordinator.router.call("coordinator", true, id, call)
     })
     .map_err(
         |error| match error.to_string().starts_with(WORKER_UNCERTAIN) {
             // Nothing ran there that counts.
-            true => anyhow::anyhow!("worker_unreachable: {name} does not say how the chat stands"),
+            true => anyhow::anyhow!("worker_unreachable: {name} does not say {what}"),
             false => error,
         },
     )?;
-    Ok(Some(serde_json::from_value(stood)?))
+    Ok(serde_json::from_value(answer)?)
 }
 
 /// `copy`, in which each file that is not as its computer has it `now` is one still to come: a last
@@ -1097,7 +1164,7 @@ fn ready_move(coordinator: &Coordinator, id: &str, params: Value) -> Result<Valu
         Ok(moved) => Ok(serde_json::to_value(moved)?),
         Err(error) => {
             // The agent has already exited: clear `waiting` so apps don't keep saying
-            // "when this turn ends". Keep `copy_lacks` and `copy_unclear` quiet on the
+            // "when this turn ends". Keep those about the copy (`copy_…`) quiet on the
             // coordinator so the worker can retry slow uploads or a late look and report
             // `home_trouble` only if it persists.
             let _ = coordinator.homes.set_waiting(
@@ -1109,7 +1176,10 @@ fn ready_move(coordinator: &Coordinator, id: &str, params: Value) -> Result<Valu
                 },
             );
             let why = format!("{error:#}");
-            if !why.contains("copy_lacks:") && !why.contains("copy_unclear:") {
+            if ![COPY_LACKS, COPY_UNCLEAR, COPY_CANNOT]
+                .iter()
+                .any(|copy| why.contains(&format!("{copy}:")))
+            {
                 coordinator.homes.noted(&one, &why);
             }
             Err(error)
@@ -1510,6 +1580,31 @@ mod tests {
         for none in [None, Some(Whole::default())] {
             assert!(whole_enough(none, unclear).is_err());
         }
+    }
+
+    #[test]
+    fn a_copy_without_what_the_chat_goes_on_from_is_no_copy() {
+        let file = |name: &str, modified| SessionCopy {
+            name: name.into(),
+            size: 1,
+            modified,
+        };
+        let copy = |files: Vec<SessionCopy>| Whole {
+            files,
+            state: Some(serde_json::json!({"name": "it.db", "format": 1, "version": "1.2.3"})),
+            ..Default::default()
+        };
+        let transcript = || file("it.jsonl", Some(1));
+        for files in [
+            vec![transcript()],
+            // Cut off halfway.
+            vec![transcript(), file("it.db", None)],
+        ] {
+            let refused = can_go_on(&copy(files)).unwrap_err().to_string();
+            assert!(refused.starts_with("copy_cannot: "), "{refused}");
+        }
+        can_go_on(&copy(vec![file("it.db", Some(1))])).unwrap();
+        can_go_on(&Whole::default()).unwrap();
     }
 
     /// The copy was whole at its computer's last look, and that has more by now.

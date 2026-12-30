@@ -23,6 +23,8 @@ Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agen
   `home_settle`. Until then the chat is whole at the worker it leaves, which changes nothing; `fleet_tests/chat_moves.rs` breaks off after
   each step (`reached`), and a new step gets a name there. Anything that keeps agents by key follows the record: on the coordinator by
   `homes::follow`, in a call by `homes::redirect`, in a list by `arrange`. The right to move is asked in `control/methods/moves.rs`, never later.
+- A harness that goes on from another file than the transcript says so with each look (`Plugin::session_state`): a copy without
+  that file can't be gone on from, whatever the owner knows, and the harness of the other worker is asked before anything stops (`chat_takes`).
 - A joined worker's team and mute changes are made on the copy last heard, held in memory with its
   version (never the file, which a failed write leaves behind).
 - Places: `projects::places` is the one reading of a place across workers (`WORKER[/SANDBOX]`;

@@ -1,6 +1,5 @@
-//! Which folder each conversation lives in, for a harness whose transcript holds that
-//! (`transcript_cwd`): the one saved here once it was given another, else the one its transcript
-//! began in, which never changes. Every reader has it from `harness::sessions::locate`.
+//! Which folder each conversation lives in, for a harness whose conversations move (`moves`): the
+//! one saved here once it was given another, else the one it began in, as its harness says. Every reader has it from `harness::sessions::locate`.
 
 use super::launch::{launch_key, read_private_json, resume_store, save_launch_value};
 use anyhow::{Result, ensure};
@@ -26,7 +25,7 @@ pub fn saved(provider: &str, session: &str) -> Result<Option<String>> {
 /// Has the conversation live in `cwd` from now on, wherever it is resumed from.
 pub fn save(provider: &str, session: &str, cwd: &str) -> Result<()> {
     ensure!(
-        super::harness::capabilities(provider).transcript_cwd,
+        super::harness::capabilities(provider).moves,
         "unsupported: a {provider} conversation can't be given another folder"
     );
     ensure!(

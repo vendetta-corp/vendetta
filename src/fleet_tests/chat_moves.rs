@@ -578,6 +578,34 @@ fn a_chat_that_stays_where_it_is_is_told_by_its_computer() {
     );
 }
 
+/// Of a harness that goes on from another file than the transcript: the other computer is asked first,
+/// and its copy must have that file, whatever its owner knows.
+#[test]
+fn what_a_chat_goes_on_from_goes_along_where_it_can_be_read() {
+    let desk = desk();
+    let of = |worker: &Worker| {
+        carried(worker)
+            .join("work-at-a")
+            .join(format!("{SESSION}.db"))
+    };
+    std::fs::write(of(&desk.a), "2 of a newer harness").unwrap();
+    let moves = json!({"agent": key(), "to": "b", "knowing": "copy_unclear"});
+    let refused = wait(
+        || "it is refused".into(),
+        || desk.a.try_owner("move_agent", moves.clone()).err(),
+    );
+    let refused = format!("{refused:#}");
+    assert!(refused.contains("The harness there is newer"), "{refused}");
+    assert_eq!(desk.stands().home, None);
+    assert!(Desk::writes(&desk.a));
+
+    std::fs::write(of(&desk.a), "1 as this one reads it").unwrap();
+    desk.move_to("b");
+    desk.settled_at_b();
+    let there = std::fs::read_to_string(of(&desk.b)).unwrap();
+    assert_eq!(there, "1 as this one reads it");
+}
+
 /// What its owner set for it, its team, and what waits for it are at the new place too; its old keys
 /// lead there; each list has it once. Deleted by an old key, it goes at both.
 #[test]

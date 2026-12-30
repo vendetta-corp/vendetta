@@ -2214,7 +2214,7 @@ copy refusal, `project` names the project ID after a `project_unknown` refusal, 
 default or `"now"`) controls whether a running turn waits or stops first, and `only_moving: true`
 only gives up a move under way (when neither `waiting` nor `moving`, begins nothing and answers how it stands). Replies
 `{agent, computer, state?, waiting?, trouble?}`, where `state` is `"waiting"`, `"moving"`, or `"settled"` (absent for one that
-never moved) and `waiting` is `"turn"` or `"background"`. Refusals carry their `reason` (`chat_runs`, `copy_lacks`, `copy_unclear`, `project_unknown`,
+never moved) and `waiting` is `"turn"` or `"background"`. Refusals carry their `reason` (`chat_runs`, `copy_lacks`, `copy_unclear`, `copy_cannot`, `project_unknown`,
 `project_no_checkout`, `chat_moved`, `declared`, `owner_only`, `worker_unreachable`, `unsupported`,
 `sharer_only`) with the server's sentence as `message`.
 

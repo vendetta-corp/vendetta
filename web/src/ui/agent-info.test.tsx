@@ -14,7 +14,7 @@ test("on a phone it is a sheet, and its host's menu opens in it", async () => {
       await mock("/on-workers");
     },
   });
-  store.harnesses = store.harnesses.map((h) => (h.capabilities.includes("transcript_cwd") ? h : { ...h, capabilities: [...h.capabilities, "transcript_cwd"] }));
+  store.harnesses = store.harnesses.map((h) => (h.capabilities.includes("moves") ? h : { ...h, capabilities: [...h.capabilities, "moves"] }));
   store.changed();
   const sheet = await openAbout(user, "Checkout copy");
   expect(sheet.tagName).toBe("DIALOG");

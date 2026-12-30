@@ -171,6 +171,7 @@ impl Plugin for Claude {
                 TitlesPane,
                 ConversationTitles,
                 TranscriptCwd,
+                Moves,
                 RepeatsFinals,
                 IdleBookkeeping,
                 SystemInstructions,

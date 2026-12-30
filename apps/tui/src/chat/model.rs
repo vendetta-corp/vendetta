@@ -356,12 +356,12 @@ impl Model {
         let harnesses: Vec<vendetta_app_wire::Harness> = topic
             .provider
             .as_deref()
-            .filter(|p| crate::harnesses::has(p, vendetta_protocol::Capability::TranscriptCwd))
+            .filter(|p| crate::harnesses::has(p, vendetta_protocol::Capability::Moves))
             .map(|p| vendetta_app_wire::Harness {
                 id: p.to_owned(),
                 name: p.to_owned(),
                 logo: None,
-                capabilities: vec!["transcript_cwd".into()],
+                capabilities: vec!["moves".into()],
                 efforts: vec![],
                 launchable: true,
                 running: true,

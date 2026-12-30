@@ -8,8 +8,9 @@ use vendetta_agents::agents::teams;
 use vendetta_protocol::{
     conversation_identity,
     rpc::homes::{
-        AgentMoved, ChatFile, ChatHome, ChatStands, ChatStood, HomeAsked, HomeMove, HomeStands,
-        HomeState, MoveAgent, MoveStop, MoveWaiting, TakeWaiting, WaitingTaken,
+        AgentMoved, ChatFile, ChatHome, ChatStands, ChatStood, ChatTaken, ChatTakes, HomeAsked,
+        HomeMove, HomeStands, HomeState, MoveAgent, MoveStop, MoveWaiting, TakeWaiting,
+        WaitingTaken,
     },
     worker_identity,
 };
@@ -110,6 +111,24 @@ pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) 
     )?)?)
 }
 
+/// Whether the harness here can go on with a chat of another computer's, asked by the coordinator
+/// alone before anything is stopped there.
+pub(super) fn chat_takes(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    ensure!(
+        control.is_coordinator_link() && control.is_linked_owner(),
+        "chat_takes is the coordinator's link's"
+    );
+    let ChatTakes { agent, state } = serde_json::from_value(arguments)?;
+    let (provider, _) = conversation_identity(&agent).context("It names no conversation")?;
+    ensure!(
+        crate::worker::moves::moves(provider),
+        "unsupported: a {provider} chat can't go on on another computer yet"
+    );
+    vendetta_agents::agents::harnesses::launchable(Some(provider))?;
+    (vendetta_agents::agents::harness_link::held(provider)?.get()).takes_session(Some(&state))?;
+    Ok(serde_json::to_value(ChatTaken { takes: true })?)
+}
+
 /// Inspects how `agent` stands on this worker and, when `stop` is set, stops a running agent if
 /// allowed (`WhenDone` only when safely idle; `Now` even while working).
 pub(crate) fn chat_stands_local(
@@ -126,6 +145,7 @@ pub(crate) fn chat_stands_local(
         return Ok(ChatStood {
             files: Vec::new(),
             launch: None,
+            state: None,
             kept: false,
             declared: false,
             master: false,
@@ -171,7 +191,8 @@ pub(crate) fn chat_stands_local(
     }
     let last = last_run(agent);
     let launch = last.map(|run| vendetta_agents::agents::launch::of_ended(&run));
-    let files = files.into_iter().map(|file| ChatFile {
+    let state = files.state;
+    let files = files.files.into_iter().map(|file| ChatFile {
         name: file.name,
         size: file.size,
         modified: file.modified,
@@ -184,6 +205,7 @@ pub(crate) fn chat_stands_local(
             eprintln!("What a chat that moves was started with can't be told: {error:#}");
             None
         }),
+        state,
         kept,
         declared,
         master,

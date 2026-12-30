@@ -65,6 +65,7 @@ const HANDLES: &[&str] = &[
 /// them as the owner on an ask never succeeds.
 const NOT_AS_OWNER: &[&str] = &[
     "chat_stands",
+    "chat_takes",
     "take_waiting",
     "coordinator_invite",
     "coordinator_remove",

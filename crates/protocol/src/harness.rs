@@ -208,6 +208,9 @@ pub enum Capability {
     LaunchInstructions,
     /// The transcript header holds the working directory a conversation resumes in.
     TranscriptCwd,
+    /// A conversation of its goes on in another folder, and at another of the owner's workers
+    /// from the files `session_files` names.
+    Moves,
     /// It may write a final answer again; the record's identity dedupes it.
     RepeatsFinals,
     /// Idle, it appends untimed bookkeeping records that are not activity.

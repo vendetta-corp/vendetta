@@ -39,6 +39,18 @@ pub struct Whole {
     /// them. None where that home does not say.
     #[serde(default)]
     pub left_out: Option<u64>,
+    /// The file its harness goes on from, as its home described it, where that is not the
+    /// transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<serde_json::Value>,
+}
+
+/// What a chat goes on from, of a harness that doesn't go on from the transcript.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GoesOn {
+    pub state: Option<serde_json::Value>,
+    /// The number of the last message in it; none while not all of it is here.
+    pub said: Option<i64>,
 }
 
 /// What can be said of a [`Whole`].
@@ -143,9 +155,19 @@ impl Copied {
             !conversation.is_empty()
                 && stem.is_some_and(|stem| stem.to_string_lossy().ends_with(&conversation))
         });
-        let missing = match transcript {
-            Some(transcript) => self.missing(chat, &transcript.name)?,
-            None => None,
+        let goes_on: Option<(String, Option<i64>)> = (log.db)
+            .query_row(
+                "SELECT state, said FROM session_state WHERE chat = ?1",
+                [chat],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let (state, last) = goes_on.unzip();
+        let missing = match (transcript, last.flatten()) {
+            // Its home knows what is in the file it goes on from.
+            (_, Some(last)) => Some(self.after(chat, last)?),
+            (Some(transcript), None) => self.missing(chat, &transcript.name)?,
+            (None, None) => None,
         };
         let looked: Option<(i64, i64)> = (log.db)
             .query_row(
@@ -163,12 +185,29 @@ impl Copied {
             shared,
             missing,
             left_out,
+            state: state.and_then(|state| serde_json::from_str(&state).ok()),
         })
     }
 
+    /// The numbers of what was said after the row `last`, the oldest first.
+    fn after(&self, chat: &str, last: i64) -> Result<Vec<i64>> {
+        let said = self.log().said(chat, None, NEWEST)?.into_iter();
+        let mut after: Vec<i64> = (said.filter(is_said).filter_map(|row| row.n))
+            .take_while(|n| *n > last)
+            .collect();
+        after.reverse();
+        Ok(after)
+    }
+
     /// Its home looked at the files of `chat`, those it shares too: how many there are, and how
-    /// many of them it could not bring here whole.
-    pub fn looked(&mut self, chat: &str, files: u64, left_out: u64) -> Result<()> {
+    /// many of them it could not bring here whole. What it goes on from, if not the transcript.
+    pub fn looked(
+        &mut self,
+        chat: &str,
+        files: u64,
+        left_out: u64,
+        goes_on: &GoesOn,
+    ) -> Result<()> {
         let log = self.log();
         chat_no(&log.db, chat)?;
         let few = |count: u64| i64::try_from(count).unwrap_or(i64::MAX);
@@ -176,6 +215,15 @@ impl Copied {
             "INSERT OR REPLACE INTO session_look (chat, files, left_out) VALUES (?1, ?2, ?3)",
             params![chat, few(files), few(left_out)],
         )?;
+        match &goes_on.state {
+            Some(state) => log.db.execute(
+                "INSERT INTO session_state (chat, state, said) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (chat) DO UPDATE
+                 SET state = excluded.state, said = coalesce(excluded.said, said)",
+                params![chat, state.to_string(), goes_on.said],
+            )?,
+            None => (log.db).execute("DELETE FROM session_state WHERE chat = ?1", [chat])?,
+        };
         Ok(())
     }
 
@@ -183,7 +231,7 @@ impl Copied {
         let said = self.log().said(chat, None, NEWEST)?;
         // One without a source was handed over and never read back: it is not there.
         let said: Vec<(i64, Option<String>)> = (said.into_iter())
-            .filter(|row| !matches!(row.state, Some(State::Cancelled | State::Refused)))
+            .filter(is_said)
             .filter_map(|row| Some((row.n?, row.source.map(|source| source.id))))
             .collect();
         if said.is_empty() {
@@ -311,6 +359,10 @@ fn read(log: &Log, no: i64, at: u64, len: usize) -> Result<Vec<u8>> {
     let mut packed = vec![0; len];
     fs::File::open(folder(log).join(no.to_string()))?.read_exact_at(&mut packed, at)?;
     Ok(packed)
+}
+
+fn is_said(row: &Row) -> bool {
+    !matches!(row.state, Some(State::Cancelled | State::Refused))
 }
 
 /// Whether a reader made this id up, by the place of a record that has none.

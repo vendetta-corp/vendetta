@@ -19,28 +19,32 @@ use std::{
 pub(crate) fn place_session(provider: &Kit, placed: &SessionPlaced) -> Result<PathBuf> {
     let id = &placed.session_id;
     ensure!(!id.is_empty(), "invalid: it names no conversation");
+    let state = placed.state.as_ref();
+    provider.takes_session(state)?;
     let root = provider.session_roots(std::env::home_dir().as_deref());
     let root = root.first().context("Its harness has no folder here")?;
-    let (mut transcript, mut beside) = (None, Vec::new());
+    let (mut transcript, mut beside, mut goes_on) = (None, Vec::new(), state.is_none());
     for (path, name) in files(&placed.own)? {
         let Some(to) = provider.session_place(root, &name, id) else {
             continue;
         };
+        goes_on |= state.is_some_and(|state| Path::new(&state.name) == name);
         // One in the conversation's own folder is a file beside it, whatever its name.
         let its_folder = name.parent().is_some_and(|folder| name_has(folder, id));
-        if !its_folder
-            && to.extension() == path.extension()
-            && to.file_stem().is_some_and(|stem| *stem == **id)
-        {
+        if !its_folder && provider.accepts_session_path(&to, id) {
             ensure!(transcript.is_none(), "The copy has two transcripts");
             transcript = Some((path, to));
             continue;
         }
         // Another conversation here may have a file of this name, as a plan has a few words' one.
-        let its = to.starts_with(root) || name_has(&name, id) || !to.exists();
+        let its = to.starts_with(root)
+            || name_has(&name, id)
+            || to.file_stem().is_some_and(|stem| *stem == **id)
+            || !to.exists();
         beside.push((path, to, its));
     }
     let (path, mut to) = transcript.context("The copy has no transcript")?;
+    ensure!(goes_on, "The copy lacks what the conversation goes on from");
     let there = provider.resolve(id, None)?;
     if let Some(there) = &there {
         ensure!(
@@ -157,6 +161,15 @@ fn put(from: &Path, to: &Path) -> Result<()> {
     io::copy(&mut source, &mut target)?;
     target.set_modified(source.metadata()?.modified()?)?;
     target.sync_all()?;
+    // SQLite would write what it logged beside the database before into the one that replaces it.
+    if to.extension().is_some_and(|extension| extension == "db") {
+        for log in ["-wal", "-shm", "-journal"] {
+            match fs::remove_file(folder.join(format!("{name}{log}"))) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
+        }
+    }
     fs::rename(&part, to)?;
     File::open(folder)?.sync_all()?;
     Ok(())

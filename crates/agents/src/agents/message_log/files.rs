@@ -29,6 +29,7 @@ use std::{
 use vendetta_base::project_identity;
 use vendetta_harness::wire::{ProjectFiles, ProjectRef, SessionFile, SessionFiles};
 use vendetta_message_log::{Owner, PIECE, Piece, SessionCopy, hash, pack};
+use vendetta_protocol::rpc::homes::ChatState;
 
 /// How much before the end of what was sent tells whether the file only grew.
 const TAIL: usize = 4096;
@@ -177,6 +178,8 @@ fn full(files: &SessionFiles) -> impl Iterator<Item = &SessionFile> {
 pub(super) trait Way {
     type Stop: From<anyhow::Error>;
     fn ask(&mut self, method: &str, params: Value) -> Result<Value, Self::Stop>;
+    /// The number of the last message or reply of `chat` that its harness has written.
+    fn said(&mut self, chat: &str) -> Result<i64, Self::Stop>;
     /// Before the next piece: anything more pressing is done.
     fn first(&mut self) -> Result<(), Self::Stop>;
     fn full(&self) -> Self::Stop;
@@ -192,7 +195,7 @@ pub(super) struct Files {
     unshared: bool,
     /// The one on this link takes how many files a chat has, and what it was told of each.
     looks: bool,
-    looked: HashMap<String, (u64, u64)>,
+    looked: HashMap<String, Value>,
     /// The chats that failed on this link, and how often in a row: they go behind the others.
     failed: HashMap<Key, u32>,
     /// By chat: how many of its files could not be read, as was said.
@@ -262,6 +265,8 @@ impl Files {
     }
 
     fn chat<W: Way>(&mut self, way: &mut W, key: &Key, look: &Look) -> Result<(), W::Stop> {
+        // Asked first: what is written from here on may be in the files, or not.
+        let said = way.said(&look.chat)?;
         // One that fails is asked again at the next look; its words may quote the files.
         let files = if is_sandboxes(key) {
             sandboxes::session_files(key).ok()
@@ -302,7 +307,8 @@ impl Files {
             // It has some, for all that is known.
             Err(_) => (all, not_there) = (all + 1, not_there + 1),
         }
-        self.tell(way, &look.chat, (all, not_there))?;
+        let state = files.state.as_ref().map(|state| (state, said));
+        self.tell(way, &look.chat, (all, not_there), state)?;
         if left_out == 0 {
             self.left_out.remove(&look.chat);
         } else if self.left_out.insert(look.chat.clone(), left_out) != Some(left_out) {
@@ -327,13 +333,27 @@ impl Files {
         (all + files.left_out, all - there + files.left_out)
     }
 
-    /// Says how many files `chat` has and how many the copy has not, unless it knows.
-    fn tell<W: Way>(&mut self, way: &mut W, chat: &str, now: (u64, u64)) -> Result<(), W::Stop> {
+    /// Says how many files `chat` has and how many the copy has not, unless it knows. Of one that
+    /// goes on from a `state` also that, and, once the copy has all, the number of the last message
+    /// that is in it: the file itself does not say it.
+    fn tell<W: Way>(
+        &mut self,
+        way: &mut W,
+        chat: &str,
+        (all, not_there): (u64, u64),
+        state: Option<(&ChatState, i64)>,
+    ) -> Result<(), W::Stop> {
+        let mut now = json!({"chat": chat, "files": all, "left_out": not_there});
+        if let Some((state, said)) = state {
+            now["state"] = json!(state);
+            if not_there == 0 {
+                now["said"] = said.into();
+            }
+        }
         if hold_looked() || !self.looks || self.looked.get(chat) == Some(&now) {
             return Ok(());
         }
-        let asked = json!({"chat": chat, "files": now.0, "left_out": now.1});
-        let told: Kept = answer(way.ask("log_session_looked", asked)?)?;
+        let told: Kept = answer(way.ask("log_session_looked", now.clone())?)?;
         if told.taken {
             self.looked.insert(chat.to_owned(), now);
         }
@@ -589,7 +609,7 @@ pub(super) fn same_until(file: &File, size: u64, pieces: &[Piece]) -> io::Result
 mod tests {
     use super::*;
     use std::{fs, path::Path};
-    use vendetta_message_log::{Chat, Copied, Error, Log, NewPiece, Room};
+    use vendetta_message_log::{Chat, Copied, Error, GoesOn, Log, NewPiece, Room};
 
     const ROOM: Room = Room {
         accept: 0,
@@ -672,7 +692,11 @@ mod tests {
                 }
                 "log_session_looked" if !self.old => {
                     let count = |name: &str| params[name].as_u64().unwrap();
-                    (self.copy).looked(chat.chat, count("files"), count("left_out"))?;
+                    let goes_on = GoesOn {
+                        state: params.get("state").cloned(),
+                        said: params["said"].as_i64(),
+                    };
+                    (self.copy).looked(chat.chat, count("files"), count("left_out"), &goes_on)?;
                     json!({"taken": true})
                 }
                 "log_session_keep" if !self.old => {
@@ -706,6 +730,10 @@ mod tests {
             })
         }
 
+        fn said(&mut self, _chat: &str) -> anyhow::Result<i64> {
+            Ok(0)
+        }
+
         fn first(&mut self) -> anyhow::Result<()> {
             if self.asked.iter().any(|asked| asked == "log_session_put")
                 && let Some(between) = self.between.take()
@@ -723,7 +751,7 @@ mod tests {
     fn files(paths: &[&Path]) -> SessionFiles {
         SessionFiles {
             files: paths.iter().map(|path| file(path)).collect(),
-            left_out: 0,
+            ..Default::default()
         }
     }
 
@@ -884,7 +912,7 @@ mod tests {
         let mut look = |own: &mut Files, listed: &SessionFiles| {
             own.send(&mut way, owner, listed).unwrap();
             let now = own.count(owner, listed);
-            own.tell(&mut way, "a", now).unwrap();
+            own.tell(&mut way, "a", now, None).unwrap();
             let asked = std::mem::take(&mut way.asked);
             let told = asked.iter().any(|asked| asked == "log_session_looked");
             (told, way.copy.whole("a").unwrap().left_out)
@@ -904,7 +932,7 @@ mod tests {
         way.old = true;
         own.ask_again();
         own.send(&mut way, owner, &listed).unwrap();
-        own.tell(&mut way, "a", (2, 1)).unwrap();
+        own.tell(&mut way, "a", (2, 1), None).unwrap();
         assert_eq!(way.copy.whole("a").unwrap().left_out, Some(0));
     }
 

@@ -394,6 +394,10 @@ fn what_the_transcript_lacks_is_told_by_the_log() {
 
 /// The log of chat `a`, whose rows have these ids, or none; and its transcript as `lines` are.
 fn said(ids: &[Option<&str>], lines: &str) -> Whole {
+    said_with(ids, lines, |_| {})
+}
+
+fn said_with(ids: &[Option<&str>], lines: &str, then: impl FnOnce(&mut Desk)) -> Whole {
     let folder = tempfile::tempdir().unwrap();
     let mut home = Log::open(&folder.path().join("home"), SMALL).unwrap();
     home.put_chat(&Chat {
@@ -415,6 +419,7 @@ fn said(ids: &[Option<&str>], lines: &str) -> Whole {
     }
     let mut desk = Desk { folder, copy };
     desk.put("a", 0, lines.as_bytes(), Some(1)).unwrap();
+    then(&mut desk);
     desk.copy.whole("a").unwrap()
 }
 
@@ -477,16 +482,16 @@ fn a_copy_is_whole_only_when_its_home_left_nothing_out() {
     assert_eq!(whole(&desk).left_out, None);
     assert!(!whole(&desk).is_whole());
     assert_eq!(whole(&desk).standing(), Standing::Unclear);
-    desk.copy.looked("a", 1, 0).unwrap();
+    desk.copy.looked("a", 1, 0, &GoesOn::default()).unwrap();
     assert!(whole(&desk).is_whole(), "{:?}", whole(&desk));
     assert_eq!(whole(&desk).standing(), Standing::Whole);
-    desk.copy.looked("a", 3, 1).unwrap();
+    desk.copy.looked("a", 3, 1, &GoesOn::default()).unwrap();
     // It knows of one alone; another went from here since.
     assert_eq!(whole(&desk).left_out, Some(2));
-    desk.copy.looked("a", 1, 1).unwrap();
+    desk.copy.looked("a", 1, 1, &GoesOn::default()).unwrap();
     assert_eq!(whole(&desk).left_out, Some(1));
     // What a file ends with is still to come.
-    desk.copy.looked("a", 1, 0).unwrap();
+    desk.copy.looked("a", 1, 0, &GoesOn::default()).unwrap();
     desk.put("a", 3, b"more", None).unwrap();
     assert!(!whole(&desk).is_whole());
     let lacks = |files, messages, all| Standing::Lacks {
@@ -501,7 +506,28 @@ fn a_copy_is_whole_only_when_its_home_left_nothing_out() {
         ..Default::default()
     };
     assert_eq!(short.standing(), lacks(0, 2, false));
-    assert!(desk.copy.looked("none", 1, 0).is_err());
+    assert!(desk.copy.looked("none", 1, 0, &GoesOn::default()).is_err());
+}
+
+#[test]
+fn what_a_chat_goes_on_from_says_which_messages_it_lacks() {
+    let mut whole = said(&[Some("first-one"), None, Some("third-one")], "x");
+    // No transcript here has any of them.
+    assert_eq!(whole.missing, None);
+    whole = said_with(&[Some("first-one"), None, Some("third-one")], "x", |desk| {
+        assert_eq!(desk.copy.log().last_written("a").unwrap(), 3);
+        let state = Some(serde_json::json!({"name": "it.db"}));
+        for said in [Some(1), None] {
+            // Said again without a number, it is still the one from before.
+            let goes_on = GoesOn {
+                state: state.clone(),
+                said,
+            };
+            desk.copy.looked("a", 1, 0, &goes_on).unwrap();
+        }
+    });
+    assert_eq!(whole.missing, Some(vec![2, 3]));
+    assert_eq!(whole.state.unwrap()["name"], "it.db");
 }
 
 #[test]

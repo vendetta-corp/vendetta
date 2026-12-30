@@ -130,6 +130,18 @@ impl Log {
         )
     }
 
+    /// The number of the last message or reply of `chat` that is in its harness's own files; 0
+    /// before any is.
+    pub fn last_written(&self, chat: &str) -> Result<i64> {
+        let last = self.db.query_row(
+            "SELECT n FROM row WHERE chat = ?1 AND n IS NOT NULL AND source IS NOT NULL
+                 AND kind IN ('message', 'reply') ORDER BY n DESC LIMIT 1",
+            [chat_no(&self.db, chat)?],
+            |row| row.get(0),
+        );
+        Ok(last.optional()?.unwrap_or(0))
+    }
+
     /// The row `key` of `chat`.
     pub fn row(&self, chat: &str, key: i64) -> Result<Option<Row>> {
         let no = chat_no(&self.db, chat)?;

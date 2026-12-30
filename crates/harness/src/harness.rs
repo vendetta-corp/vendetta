@@ -4,7 +4,7 @@
 use crate::wire::*;
 use anyhow::Result;
 use std::path::Path;
-use vendetta_protocol::{FinalReference, Profile};
+use vendetta_protocol::{FinalReference, Profile, rpc::homes::ChatState};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
@@ -91,6 +91,11 @@ pub trait Harness: Send + Sync {
     /// them, and answers its transcript there. Asked again, it does the same.
     fn place_session(&self, _placed: &SessionPlaced) -> Result<std::path::PathBuf> {
         unsupported("place_session")
+    }
+    /// Refuses files that its harness here can't go on from, saying what is to be done first; `None`
+    /// where the copy names nothing but the transcript.
+    fn takes_session(&self, _state: Option<&ChatState>) -> Result<()> {
+        unsupported("takes_session")
     }
     /// Whether anybody said anything to the conversation after a time, whoever: false only when
     /// every record since is known to be nobody's words, an error when that can't be told.
