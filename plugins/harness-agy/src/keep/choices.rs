@@ -33,7 +33,8 @@ pub(super) enum Settled {
     Not,
     /// The conversation's own, as it opens.
     Opening(Result<(), String>),
-    Command(String, Result<(), String>),
+    /// What the change came to, in a sentence for the chat.
+    Command(String, Result<String, String>),
 }
 
 /// The value option `id` has now, of those agy tells.
@@ -124,7 +125,9 @@ impl Choices {
                 switch.took = running;
             }
         }
-        Settled::Command(command, result)
+        let running = self.running().map(|running| running.model);
+        let told = |()| format!("Now on {}.", running.unwrap_or_default());
+        Settled::Command(command, result.map(told))
     }
 
     /// The conversation's options as they are now. While a change is under way an update may still

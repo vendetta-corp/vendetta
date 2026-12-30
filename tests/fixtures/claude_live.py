@@ -70,16 +70,16 @@ def became(reader, stored):
 class Reader(threading.Thread):
     """Reads along as an app does, and keeps every state it showed."""
 
-    def __init__(self, control):
+    def __init__(self, control, provider='claude'):
         super().__init__(daemon=True)
-        self.control = control
+        self.control, self.provider = control, provider
         self.held, self.shown, self.cursor, self.over, self.error = {}, [], None, False, None
 
     def run(self):
         try:
             # A handle is its connection's own.
             listed = self.control.call('list_agents')['agents']
-            self.agent = next(agent['id'] for agent in listed if agent['provider'] == 'claude')
+            self.agent = next(agent['id'] for agent in listed if agent['provider'] == self.provider)
             while not self.over:
                 asked = {'id': self.agent, 'wait_ms': 1000}
                 if self.cursor:

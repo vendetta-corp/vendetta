@@ -309,9 +309,17 @@ impl Turns {
     }
 
     /// The model or effort asked for with the message `id` is set, or was refused.
-    pub(super) fn chose(&mut self, desk: &mut Desk, id: &str, result: Result<(), String>) {
+    pub(super) fn chose(&mut self, desk: &mut Desk, id: &str, result: Result<String, String>) {
         match result {
-            Ok(()) => self.settled(desk, id, Delivery::Read),
+            Ok(told) => {
+                // Nothing but this says that it ran: agy writes no row of it.
+                if desk.waiting() == Some(id) {
+                    let told = Some(told);
+                    desk.host
+                        .finish(Settlement::Accepted, Some(Delivery::Read), told);
+                }
+                self.settled(desk, id, Delivery::Read);
+            }
             Err(why) => {
                 self.settled(desk, id, Delivery::Dropped);
                 if desk.waiting() == Some(id) {
