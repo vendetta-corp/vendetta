@@ -36,7 +36,14 @@ fn drawn(
     crate::test_support::trimmed(width, height, |frame| {
         let box_height = composer.height(width, height * 3, &Images::new(None));
         let area = Rect::new(0, height - box_height, width, box_height);
-        let _ = composer.draw(frame, area, commands, loading, &[], &Images::new(None));
+        let _ = composer.draw(
+            frame,
+            area,
+            commands,
+            loading,
+            &named(&[]),
+            &Images::new(None),
+        );
     })
 }
 
@@ -241,6 +248,19 @@ fn a_long_text_says_its_lines_and_alt_e_gives_it_the_chat() {
     assert_eq!(screen(&composer, &[], 40, 4)[2], "─".repeat(40));
 }
 
+/// A menu of these alone, with no bar.
+fn named(mentions: &[Mention]) -> MentionMenu {
+    let row = |mention: &Mention| MentionRow::Named {
+        mention: mention.clone(),
+        glyph: None,
+        age: String::new(),
+    };
+    MentionMenu {
+        rows: mentions.iter().map(row).collect(),
+        ..MentionMenu::default()
+    }
+}
+
 fn people() -> Vec<Mention> {
     let agent = |id: &str, name: &str, project: &str| Mention {
         kind: "agent",
@@ -255,7 +275,7 @@ fn people() -> Vec<Mention> {
             kind: "task",
             id: "task-1".into(),
             name: "Renew passport".into(),
-            details: vec!["Personal".into()],
+            details: vec!["Task".into(), "Personal".into()],
         },
     ]
 }
@@ -271,17 +291,19 @@ fn at_names_an_agent_or_task_and_the_message_references_it() {
             let term = composer.mention_query().unwrap_or_default().to_lowercase();
             let mut found = people();
             found.retain(|m| m.name.to_lowercase().contains(&term));
-            let _ = composer.draw(frame, area, &[], false, &found, &Images::new(None));
+            let mut menu = named(&found);
+            menu.over = found.is_empty() && term.contains(' ');
+            let _ = composer.draw(frame, area, &[], false, &menu, &Images::new(None));
         })
     };
     typed(&mut composer, &keys, "ask @");
     let shown = drawn(&composer, 50, 8);
-    assert_eq!(shown[3], "@Fix it          vendetta");
-    assert_eq!(shown[5], "@Renew passport  Task · Personal");
+    assert_eq!(shown[3], "  Fix it          vendetta");
+    assert_eq!(shown[5], "  Renew passport  Task · Personal");
     assert!(composer.mention_open());
     typed(&mut composer, &keys, "rev");
     let shown = drawn(&composer, 50, 8);
-    assert_eq!(shown[5], "@Review  vendetta");
+    assert_eq!(shown[5], "  Review  vendetta");
     // Enter names it, as the apps' picker; then it sends.
     assert_eq!(
         composer.key(press(KeyCode::Enter, KeyModifiers::empty()), &keys),
@@ -302,7 +324,7 @@ fn at_names_an_agent_or_task_and_the_message_references_it() {
     // Nothing matching says so; Esc closes the menu, not the box.
     typed(&mut composer, &keys, " @zzz");
     let shown = drawn(&composer, 50, 8);
-    assert_eq!(shown[5], "Nothing matches “zzz”");
+    assert_eq!(shown[5], "No chat matches.");
     assert_eq!(
         composer.key(press(KeyCode::Esc, KeyModifiers::empty()), &keys),
         ComposerAction::None
@@ -336,7 +358,14 @@ fn the_at_menus_highlight_stays_on_its_mention_as_the_rows_move() {
     let draw = |composer: &Composer, ids: &[&str]| {
         crate::test_support::trimmed(40, 12, |frame| {
             let area = Rect::new(0, 10, 40, 2);
-            let _ = composer.draw(frame, area, &[], false, &agents(ids), &Images::new(None));
+            let _ = composer.draw(
+                frame,
+                area,
+                &[],
+                false,
+                &named(&agents(ids)),
+                &Images::new(None),
+            );
         });
     };
     let hit =

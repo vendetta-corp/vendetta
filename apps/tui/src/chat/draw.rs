@@ -342,7 +342,11 @@ impl ChatView {
     pub(super) fn hints(&self) -> String {
         match self.focus {
             Focus::Composer if self.composer.mention_open() => {
-                "Tab or Enter name it · ↑↓ pick · Esc close the menu".into()
+                let project = match self.composer.mention_bar() {
+                    true => "Shift+Tab project · ",
+                    false => "",
+                };
+                format!("{project}Tab or Enter name it · ↑↓ pick · Esc close")
             }
             Focus::Composer if self.composer.menu_open() => {
                 "Tab complete · ↑↓ pick · Enter send as typed · Esc close the menu".into()
@@ -514,7 +518,7 @@ impl ChatView {
                 let empty: Vec<(String, String)> = Vec::new();
                 let commands = self.model.commands.get(&topic.id).unwrap_or(&empty);
                 let loading = self.model.commands_loading(&topic.id);
-                let mentions = self.mentions();
+                let mentions = self.mentions(icons, now);
                 self.composer.focused.set(self.focus == Focus::Composer);
                 let cursor =
                     self.composer

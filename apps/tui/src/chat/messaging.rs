@@ -6,9 +6,11 @@ use crossterm::event::KeyEvent;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::time::Instant;
+use vendetta_kit::chat_row;
 use vendetta_kit::mention_menu::{self, MentionChat, MentionMenuInput, MentionRow, MentionTask};
 use vendetta_kit::mentions;
 use vendetta_kit::models::{AgentState, Topic};
+use vendetta_ui_common::icons::{Icon, IconSet};
 
 impl ChatView {
     pub(super) fn composer_key(&mut self, key: KeyEvent) -> Outcome {
@@ -53,12 +55,12 @@ impl ChatView {
         Outcome::Stay
     }
 
-    /// What the @ typed can name, as the apps' menu orders and narrows it
-    /// over every project, ended chats last: a shared chat's other people and
-    /// the message's photos, the agents, then the tasks.
-    pub(super) fn mentions(&self) -> Vec<composer::Mention> {
+    /// The menu of what the @ typed can name, as the apps' orders and narrows
+    /// it: a shared chat's other people and the message's photos, the agents
+    /// of the project chosen, then the tasks.
+    pub(super) fn mentions(&self, icons: &IconSet, now_ms: i64) -> composer::MentionMenu {
         let Some(term) = self.composer.mention_query() else {
-            return Vec::new();
+            return composer::MentionMenu::default();
         };
         let open = self.model.open.as_deref();
         let people = open.and_then(|topic| self.model.people.get(topic));
@@ -79,10 +81,11 @@ impl ChatView {
             true => state.list.master.as_ref() == Some(&chat.id),
             false => !chat.title.trim().is_empty(),
         });
-        let tasks = self.model.tasks.iter();
+        let choice = self.composer.mention_choice();
         let input = MentionMenuInput {
+            sections: state.list.sections.iter().map(|s| s.id.clone()).collect(),
             chats: chats.map(|chat| self.mention_chat(chat)).collect(),
-            tasks: tasks
+            tasks: (self.model.tasks.iter())
                 .map(|(_, title, project)| MentionTask {
                     title: title.clone(),
                     project: project.clone(),
@@ -90,46 +93,88 @@ impl ChatView {
                 .collect(),
             first: first.iter().map(|m| m.name.clone()).collect(),
             open: open.map(str::to_owned),
-            chosen: Some(mention_menu::ALL.to_owned()),
+            chosen: choice.project,
             term: term.to_owned(),
-            older: true,
-            now_ms: super::now_ms(),
-            ..MentionMenuInput::default()
+            older: choice.older,
+            now_ms,
         };
-        let rows = mention_menu::menu(&input).rows;
-        rows.into_iter()
-            .filter_map(|row| match row {
-                MentionRow::First { index } => first.get(index as usize).cloned(),
-                MentionRow::Chat { index } => {
-                    let chat = &input.chats[index as usize];
-                    let mut details = vec![chat.project_title.clone(), chat.computer.clone()];
-                    if !chat.manager.is_empty() {
-                        details.push(format!("under {}", chat.manager));
-                    }
-                    if AgentState::parse(&chat.state) == AgentState::Exited {
-                        details.push("ended".to_owned());
-                    }
-                    details.retain(|detail| !detail.is_empty());
-                    Some(composer::Mention {
-                        kind: "agent",
-                        id: chat.topic.clone(),
-                        name: chat.title.clone(),
-                        details,
-                    })
-                }
-                MentionRow::Task { index } => {
-                    let (id, title, project) = self.model.tasks.get(index as usize)?;
-                    Some(composer::Mention {
-                        kind: "task",
-                        id: id.clone(),
-                        name: title.clone(),
-                        details: vec![project.clone()],
-                    })
-                }
-                // Neither shows here: every project is listed, ended chats too.
-                MentionRow::Older { .. } | MentionRow::Elsewhere { .. } => None,
-            })
-            .collect()
+        let menu = mention_menu::menu(&input);
+        let named = |mention| composer::MentionRow::Named {
+            mention,
+            glyph: None,
+            age: String::new(),
+        };
+        let everywhere = menu.chosen == mention_menu::ALL;
+        let row = |row| match row {
+            MentionRow::First { index } => named(first[index as usize].clone()),
+            MentionRow::Chat { index } => self.mention_row(
+                &input.chats[index as usize],
+                term,
+                everywhere,
+                icons,
+                now_ms,
+            ),
+            MentionRow::Task { index } => {
+                let (id, title, project) = &self.model.tasks[index as usize];
+                named(composer::Mention {
+                    kind: "task",
+                    id: id.clone(),
+                    name: title.clone(),
+                    details: vec!["Task".to_owned(), project.clone()],
+                })
+            }
+            MentionRow::Older { count } => composer::MentionRow::Older(count),
+            MentionRow::Elsewhere { count } => composer::MentionRow::Elsewhere(count),
+        };
+        composer::MentionMenu {
+            rows: menu.rows.into_iter().map(row).collect(),
+            projects: menu.projects,
+            chosen: menu.chosen,
+            over: menu.over,
+        }
+    }
+
+    /// An agent's row; its project is said where the bar shows every one's,
+    /// its harness when that is what was typed.
+    fn mention_row(
+        &self,
+        chat: &MentionChat,
+        term: &str,
+        everywhere: bool,
+        icons: &IconSet,
+        now_ms: i64,
+    ) -> composer::MentionRow {
+        let state = AgentState::parse(&chat.state);
+        let shown = super::list::shown(Some(state));
+        let glyph = shown.map_or(icons.get(Icon::Exited), |shown| shown.icon(icons));
+        let age = chat_row::known(Some(chat.active_ms));
+        let age = age.map(|since| chat_row::waited(since, now_ms));
+        let mut details = Vec::new();
+        if !mention_menu::marks(&chat.harness, term).is_empty() {
+            details.push(chat.harness.clone());
+        }
+        details.push(chat.computer.clone());
+        if everywhere {
+            details.push(chat.project_title.clone());
+        }
+        if !chat.manager.is_empty() {
+            details.push(format!("under {}", chat.manager));
+        }
+        details.retain(|detail| !detail.is_empty());
+        composer::MentionRow::Named {
+            mention: composer::Mention {
+                kind: "agent",
+                id: chat.topic.clone(),
+                name: chat.title.clone(),
+                details,
+            },
+            glyph: Some((glyph, crate::plugin_page::state_color(shown))),
+            age: match (state, age) {
+                (AgentState::Exited, Some(age)) => format!("ended {age}"),
+                (AgentState::Exited, None) => "ended".to_owned(),
+                (_, age) => age.unwrap_or_default(),
+            },
+        }
     }
 
     fn mention_chat(&self, chat: &Topic) -> MentionChat {

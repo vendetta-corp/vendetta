@@ -2,19 +2,22 @@
 //! and growing to a third of the chat's height, the message it replies to
 //! above it, and the chat's slash commands (the kit's `commands`) while a
 //! command name is typed: ↑ ↓ highlight one, Tab or Enter on it completes
-//! it, Esc closes the menu. Enter sends, Shift+Enter, Alt+Enter, and Ctrl+J
-//! start a line, Ctrl+Enter (extended keys) or Alt+Q queue, Esc leaves.
+//! it, Esc closes the menu. @ opens the menu of `mention_menu`. Enter sends,
+//! Shift+Enter, Alt+Enter, and Ctrl+J start a line, Ctrl+Enter (extended
+//! keys) or Alt+Q queue, Esc leaves.
 //! Attached files are chips above the text: ↑ from its first line picks
 //! one, ← → move between them, Del or Backspace removes it, and Backspace
 //! in an empty box removes the last.
 
 mod draw;
 mod edit;
+mod mention_menu;
 #[cfg(test)]
 mod tests;
 
 use super::attach::{self, Attachment};
 use crossterm::event::{KeyCode, KeyEvent};
+pub(crate) use mention_menu::{MentionChoice, MentionMenu, MentionRow};
 use std::cell::{Cell, RefCell};
 use vendetta_kit::{commands, mentions};
 
@@ -79,8 +82,9 @@ pub(crate) struct Composer {
     mention_active: Cell<usize>,
     /// The @ word the owner moved the highlight on; none leaves it on the first row.
     mention_moved: RefCell<Option<String>>,
-    /// The agents and tasks the @ menu last showed.
-    shown_mentions: RefCell<Vec<Mention>>,
+    /// The @ menu as last drawn.
+    mention_menu: RefCell<MentionMenu>,
+    mention_choice: RefCell<MentionChoice>,
     /// The agents and tasks picked into the text, for the server's references.
     mentioned: Vec<Mention>,
     /// Files going with the message, as chips above the text.
@@ -97,7 +101,7 @@ pub(crate) struct Mention {
     /// The chat's topic, or the task's ID.
     pub id: String,
     pub name: String,
-    /// Its project; an agent's computer and manager, and that it ended.
+    /// What tells it apart: an agent's computer, project and manager, a task's project.
     pub details: Vec<String>,
 }
 
@@ -202,6 +206,7 @@ impl Composer {
             self.expanded = false;
         }
         self.mentioned.clear();
+        self.mention_choice.take();
         self.highlight_first();
     }
 
@@ -257,10 +262,10 @@ impl Composer {
         out
     }
 
-    /// What the @ menu last showed, top to bottom.
+    /// The @ menu as last drawn.
     #[cfg(test)]
-    pub(crate) fn shown_mentions(&self) -> Vec<Mention> {
-        self.shown_mentions.borrow().clone()
+    pub(crate) fn shown_mentions(&self) -> MentionMenu {
+        self.mention_menu.borrow().clone()
     }
 
     /// The message's photos as the @ menu offers them, by their place among
@@ -296,6 +301,7 @@ impl Composer {
         let after = self.text[self.cursor..].to_owned();
         self.text = format!("{before}{after}");
         self.cursor = before.len();
+        self.mention_choice.take();
         self.highlight_first();
         self.mentioned.push(mention);
         ComposerAction::Changed

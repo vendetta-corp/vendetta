@@ -1565,6 +1565,16 @@ fn a_stopped_queue_says_so_and_r_resumes_it() {
     );
 }
 
+/// What the @ menu last drawn names, top to bottom.
+fn named(view: &ChatView) -> Vec<composer::Mention> {
+    let rows = view.composer.shown_mentions().rows.into_iter();
+    rows.filter_map(|row| match row {
+        composer::MentionRow::Named { mention, .. } => Some(mention),
+        _ => None,
+    })
+    .collect()
+}
+
 #[test]
 fn a_message_naming_an_agent_or_task_sends_its_references() {
     let mut view = view(&fixture("sync.json")[..1]);
@@ -1580,7 +1590,16 @@ fn a_message_naming_an_agent_or_task_sends_its_references() {
             {"id": "task-2", "title": "Old one", "status": "done", "project_ids": []}
         ]}),
     ));
-    let names: Vec<String> = view.mentions().into_iter().map(|m| m.name).collect();
+    // All stands before the chat's project.
+    drawn(&mut view, 120, 30);
+    view.key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+    drawn(&mut view, 120, 30);
+    // Older ones stand behind the row over the tasks.
+    press(&mut view, KeyCode::Up);
+    press(&mut view, KeyCode::Up);
+    press(&mut view, KeyCode::Enter);
+    drawn(&mut view, 120, 30);
+    let names: Vec<String> = named(&view).into_iter().map(|m| m.name).collect();
     assert!(names.contains(&"Master".to_owned()), "{names:?}");
     assert!(names.contains(&"Review".to_owned()), "{names:?}");
     assert!(names.contains(&"Renew passport".to_owned()));
@@ -1588,7 +1607,10 @@ fn a_message_naming_an_agent_or_task_sends_its_references() {
     typed(&mut view, "revi");
     drawn(&mut view, 120, 30);
     press(&mut view, KeyCode::Enter);
+    // A task stands outside the chat's project: Enter goes to All, then names it.
     typed(&mut view, "about @renew");
+    drawn(&mut view, 120, 30);
+    press(&mut view, KeyCode::Enter);
     drawn(&mut view, 120, 30);
     press(&mut view, KeyCode::Enter);
     assert_eq!(view.composer.text(), "ask @Review about @Renew passport ");
@@ -1651,8 +1673,9 @@ fn projects() -> Value {
     s
 }
 
-#[test]
-fn at_lists_every_projects_chats_the_busy_first_and_the_ended_last() {
+/// `projects`, tN last active N hours ago, "Trip agent" ended and "Copy" on
+/// another computer.
+fn mentionable() -> ChatView {
     let mut snapshot = projects();
     let now = crate::chat::now_ms();
     for topic in snapshot["topics"].as_array_mut().unwrap() {
@@ -1665,43 +1688,150 @@ fn at_lists_every_projects_chats_the_busy_first_and_the_ended_last() {
             topic["worker"] = json!({"id": "w2", "name": "studio"});
         }
     }
-    let mut view = view(&[snapshot]);
-    // The rows of the @ menu, top to bottom, with `text` in the box.
-    let mut listed = |topic: &str, text: &str| -> Vec<String> {
-        view.open_chat(topic);
-        press(&mut view, KeyCode::Enter);
-        typed(&mut view, text);
-        drawn(&mut view, 120, 40);
-        let shown = view.composer.shown_mentions().into_iter();
-        let shown = shown.map(|m| [&[m.name][..], &m.details].concat().join(" · "));
-        let shown = shown.collect();
-        view.composer.clear();
-        view.focus = Focus::Chat;
-        shown
+    view(&[snapshot])
+}
+
+/// The open @ menu as it shows, top to bottom.
+fn menu(view: &mut ChatView, width: u16, height: u16) -> Vec<String> {
+    let rows = drawn(view, width, height);
+    let count = {
+        let menu = view.composer.shown_mentions();
+        menu.rows.len() + usize::from(view.composer.mention_bar())
     };
+    let rule = rows.iter().rposition(|row| row.contains("───")).unwrap();
+    // The chat stands right of the list where both fit.
+    let left = rows[rule].chars().position(|c| c == '─').unwrap();
+    let shown = rows[rule - count..rule].iter();
+    let line = |row: &String| row.chars().skip(left).collect::<String>();
+    shown
+        .map(line)
+        .map(|row| row.trim_end().to_owned())
+        .collect()
+}
+
+/// `view` with `topic` open and `text` in its box.
+fn at(view: &mut ChatView, topic: &str, text: &str) {
+    view.composer.clear();
+    view.focus = Focus::Chat;
+    view.open_chat(topic);
+    press(view, KeyCode::Enter);
+    typed(view, text);
+}
+
+fn shifted(view: &mut ChatView, code: KeyCode) {
+    view.key(KeyEvent::new(code, KeyModifiers::SHIFT));
+}
+
+#[test]
+fn at_starts_on_the_chats_project_and_shift_tab_goes_to_every_other() {
+    let mut view = mentionable();
+    at(&mut view, "t3", "@");
+    let bar = " All  vendetta  Chats  website  Other";
+    let own = menu(&mut view, 60, 40);
+    // Each row its state, name, what tells it apart, and when it was last active.
     assert_eq!(
-        listed("t3", "@"),
+        own,
         [
-            "Lead agent · vendetta",
-            "Master · Chats",
-            "Far agent · website · under Lead agent",
-            "Moved up · vendetta",
-            "Pinned agent · vendetta",
-            "Copy · website · studio",
-            "Loose · Other",
-            "Trip agent · Chats · ended",
+            bar,
+            "▶ Lead agent                        2h",
+            "○ Moved up                          5h",
+            "○ Pinned agent                      6h",
         ]
     );
-    // Words in any order, of the project, the computer, or the manager.
-    assert_eq!(listed("t3", "@studio web"), ["Copy · website · studio"]);
+    shifted(&mut view, KeyCode::BackTab);
     assert_eq!(
-        listed("t8", "@lead"),
+        menu(&mut view, 60, 40)[1..],
         [
-            "Lead agent · vendetta",
-            "Near · vendetta · under Lead agent",
-            "Far agent · website · under Lead agent",
+            "○ Master                           now",
+            "› 1 older and ended"
         ]
     );
+    // An ended one is shown once asked for, and can be named.
+    press(&mut view, KeyCode::Down);
+    press(&mut view, KeyCode::Enter);
+    let opened = menu(&mut view, 60, 40);
+    assert_eq!(opened[2], "× Trip agent                  ended 1h");
+    assert_eq!(view.composer.text(), "@");
+    // Another project hides its own again, and lists from its first row.
+    shifted(&mut view, KeyCode::BackTab);
+    assert_eq!(
+        menu(&mut view, 60, 40)[1..],
+        [
+            "○ Far agent  under Lead agent       4h",
+            "○ Copy       studio                 7h",
+        ]
+    );
+    // Round the end to All, each with its project.
+    shifted(&mut view, KeyCode::BackTab);
+    shifted(&mut view, KeyCode::BackTab);
+    let all = menu(&mut view, 120, 40);
+    assert_eq!(all.len(), 9, "{all:#?}");
+    assert!(all[3].starts_with("○ Far agent     website · under Lead agent "));
+    assert_eq!(all[8], "› 1 older and ended");
+    // Back a project, and to where it started.
+    shifted(&mut view, KeyCode::Left);
+    assert!(menu(&mut view, 60, 40)[1].starts_with("○ Loose "));
+    shifted(&mut view, KeyCode::Right);
+    shifted(&mut view, KeyCode::Right);
+    assert_eq!(menu(&mut view, 60, 40), own);
+    // One of another project is named, and the next @ starts afresh.
+    shifted(&mut view, KeyCode::Left);
+    menu(&mut view, 60, 40);
+    shifted(&mut view, KeyCode::Left);
+    shifted(&mut view, KeyCode::Left);
+    menu(&mut view, 60, 40);
+    press(&mut view, KeyCode::Down);
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.composer.text(), "@Copy ");
+    typed(&mut view, "@");
+    assert_eq!(menu(&mut view, 60, 40), own);
+}
+
+#[test]
+fn what_is_typed_after_at_narrows_the_project_and_offers_the_others() {
+    let mut view = mentionable();
+    let mut found = |topic: &str, text: &str| {
+        at(&mut view, topic, text);
+        menu(&mut view, 120, 40).split_off(1)
+    };
+    // Nothing here is on that computer: one is elsewhere.
+    assert_eq!(found("t3", "@studio web"), ["› 1 more in All"]);
+    // An ended one is found without asking for it.
+    assert!(found("t0", "@trip")[0].starts_with("× Trip agent "));
+    found("t3", "@studio web");
+    press(&mut view, KeyCode::Enter);
+    let all = menu(&mut view, 120, 40);
+    assert!(all[1].starts_with("○ Copy  studio · website "), "{all:#?}");
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.composer.text(), "@Copy ");
+    // Nothing anywhere says so, and a sentence after it closes the menu.
+    at(&mut view, "t3", "@zzz");
+    let none = |view: &mut ChatView| drawn(view, 120, 40).join("\n").contains("No chat matches.");
+    assert!(none(&mut view));
+    typed(&mut view, " and so on");
+    assert!(!none(&mut view));
+    assert!(!view.composer.mention_open());
+}
+
+#[test]
+fn the_at_menu_fits_a_narrow_pane() {
+    let mut view = mentionable();
+    at(&mut view, "t7", "@");
+    let rows = drawn(&mut view, 36, 20);
+    let has = |rows: &[String], text: &str| rows.iter().any(|row| row.contains(text));
+    assert!(has(&rows, " All  website  Chats "), "{rows:#?}");
+    assert!(has(&rows, "›"), "{rows:#?}");
+    let hint = rows.last().unwrap();
+    assert!(hint.starts_with("Shift+Tab project · Esc close"), "{hint}");
+    // The bar moves along to the chosen project.
+    shifted(&mut view, KeyCode::Left);
+    shifted(&mut view, KeyCode::Left);
+    let rows = drawn(&mut view, 36, 20);
+    assert!(has(&rows, " Other "), "{rows:#?}");
+    assert!(has(&rows, "‹"), "{rows:#?}");
+    // With room for one line over the box, a row and no bar.
+    let short = drawn(&mut view, 120, 6);
+    assert!(has(&short, "Loose  "), "{short:#?}");
 }
 
 #[test]
@@ -2013,9 +2143,9 @@ fn naming_a_person_of_a_shared_chat_writes_a_note_for_its_people() {
         "type": "notes_result", "request": ask["request"], "ok": true,
         "value": {"people": [{"name": "ana", "display_name": "Ana Ray"}]}
     })));
-    let first = view.mentions().into_iter().next().unwrap();
-    assert_eq!((first.kind, first.name.as_str()), ("person", "Ana Ray"));
     drawn(&mut view, 120, 30);
+    let first = named(&view).remove(0);
+    assert_eq!((first.kind, first.name.as_str()), ("person", "Ana Ray"));
     press(&mut view, KeyCode::Enter);
     typed(&mut view, "look");
     assert_eq!(view.composer.text(), "hi @Ana Ray look");
