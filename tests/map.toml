@@ -1396,7 +1396,7 @@ tier = "nightly"
 paths = ["plugins/harness-claude/src/bridge/keep/*.rs", "crates/keeper/**", "src/control/methods/conversation/interaction.rs", "tests/claude_headless_asks.py", "tests/fixtures/elicit_mcp.py", "tests/fixtures/anthropic_model.py"]
 before = ["itest"]
 needs = "claude"
-note = "What a real Claude Code without a terminal asks its owner, on a synthetic model: questions over a restart of the worker, a plan rejected with words and approved, a rule allowed for good, an MCP server's form, a sub-agent's prompt. Fails when Claude's `can_use_tool`, `elicitation` or `set_permission_mode` lines change."
+note = "What a real Claude Code without a terminal asks its owner, on a synthetic model: questions over a restart of the worker, a plan rejected with words and approved, a rule allowed for good, an MCP server's form, a sub-agent's prompt, a removal with and without the variable that ends its prompt. Fails when Claude's `can_use_tool`, `elicitation`, `get_settings`, `get_hooks_listing` or `set_permission_mode` lines change."
 
 [[test]]
 run = "python3 tests/claude_copy.py"

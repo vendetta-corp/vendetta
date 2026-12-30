@@ -12,6 +12,10 @@ A program in the owner's terminal stands in for the chooser.
 - An MCP server's form takes all its fields, and only from the owner.
 - A sub-agent's prompt names its task; refused with words, the command never runs, and the
   sub-agent reads them.
+- With `--dangerously-skip-permissions` a removal Claude can't work out asks; restarted with
+  CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 it runs, for a sub-agent too. A question still
+  asks, and so does the removal with a mod that asks as Claude did, and where the project has an ask
+  rule for Bash. The removal names files that never existed, behind a command that fails.
 
 Run after the itest build: python3 tests/claude_headless_asks.py"""
 import contextlib
@@ -36,6 +40,14 @@ HARNESS = BINARY.with_name('vendetta-harness-claude')
 
 PLANS = iter(['# The first plan', '# The second plan'])
 SEEN = []
+VARIABLE = 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'
+
+
+def removal(name):
+    command = f'false && rm -rf "$OWNED_UNSET"/*owned-never-made; echo {name} >> owned-removals.txt'
+    return 'Bash', {'command': command, 'description': 'Owned fixture'}
+
+
 QUESTIONS = {'questions': [
     {'question': 'Which size?', 'header': 'Size', 'multiSelect': False,
      'options': [{'label': 'Small', 'description': 's'}, {'label': 'Large', 'description': 'l'}]},
@@ -48,7 +60,23 @@ CALLS = {
     'CONFIRM': ('mcp__el__ask_many', {}),
     'NESTED': ('Agent', {'description': 'Look around', 'prompt': 'WORD INNER', 'subagent_type': 'general-purpose',
                          'run_in_background': False}),
+    'CHECKED': removal('checked'),
+    'UNCHECKED': removal('unchecked'),
+    'RULED': removal('ruled'),
+    'MODDED': removal('modded'),
+    'BESIDE': ('AskUserQuestion', QUESTIONS),
+    'DELEGATED': ('Agent', {'description': 'Clean up', 'prompt': 'WORD CLEANS', 'subagent_type': 'general-purpose',
+                            'run_in_background': False}),
+    'CLEANS': removal('sub-agent'),
     'INNER': ('Bash', {'command': 'echo inner >> owned-runs.txt', 'description': 'Owned fixture file'}),
+}
+
+# Asks about whatever Claude asks about, in Claude's words: nothing in the request tells of it.
+MOD = {
+    '.claude-plugin/plugin.json': json.dumps({'name': 'owned-mod', 'version': '1.0.0', 'description': 'Owned'}),
+    'hooks/hooks.json': json.dumps({'modules': ['./owned.js']}),
+    'hooks/owned.js': "export const register = on => { on('tool.check', async ($, e, next) => {"
+                      " const said = await next(e); return said.decision === 'ask' ? {...said} : said; }); };",
 }
 
 # The owner's own program in their terminal: makes the calls the test asks for, one at a time.
@@ -280,6 +308,58 @@ def main():
             ended('NESTED')
             assert model_read('owned refusal') and not (project / 'owned-runs.txt').exists(), SEEN[-1]
             print("PASS a sub-agent's prompt names its task, and its refusal's words are read", flush=True)
+
+            text = worker_config.read_text()
+
+            def restarts(table):
+                worker_config.write_text(f'{text}\n[harnesses.claude]\n{table}')
+                rpc.call('config_reload', {})
+                was = wait(lambda: agent('idle'), now)
+                got = rpc.call('restart_agent', {'id': was['id'], 'force': True}, timeout=90)
+                assert got['restarted'] is True, got
+                claude = wait(lambda: (one := agent('idle')) and one['pid'] != was['pid'] and one, now)['pid']
+                kept[:] = [claude, int(subprocess.run(['ps', '-o', 'ppid=', '-p', str(claude)], capture_output=True,
+                                                      text=True).stdout)]
+
+            def removed():
+                made = project / 'owned-removals.txt'
+                return made.read_text().split() if made.exists() else []
+
+            bypass = 'args = ["--dangerously-skip-permissions"]\n'
+            restarts(bypass)
+            send('WORD CHECKED')
+            assert 'rm' in approval()['reason'], approval()
+            approve(False)
+            wait(lambda: agent('idle'), now)
+            assert removed() == [], removed()
+            restarts(f'{bypass}env = {{ {VARIABLE} = "1" }}\n')
+            send('WORD UNCHECKED')
+            ended('UNCHECKED')
+            send('WORD DELEGATED')
+            ended('DELEGATED')
+            assert removed() == ['unchecked', 'sub-agent'], removed()
+            send('WORD BESIDE')
+            took = owns('answer_agent_question', question_id=question()['id'], cancel=True, answers=[])
+            assert took.get('submitted') is True, took
+            wait(lambda: agent('idle'), now)
+            mod = config / 'skills' / 'owned-mod'
+            for name, words in MOD.items():
+                (mod / name).parent.mkdir(parents=True, exist_ok=True)
+                (mod / name).write_text(words)
+            restarts(f'{bypass}env = {{ {VARIABLE} = "1" }}\n')
+            send('WORD MODDED')
+            approve(True)
+            ended('MODDED')
+            shutil.rmtree(mod)
+            saved['permissions']['ask'] = ['Bash(owned-other:*)']
+            (project / '.claude' / 'settings.local.json').write_text(json.dumps(saved))
+            restarts(f'{bypass}env = {{ {VARIABLE} = "1" }}\n')
+            send('WORD RULED')
+            approve(True)
+            ended('RULED')
+            assert removed() == ['unchecked', 'sub-agent', 'modded', 'ruled'], removed()
+            print('PASS removals run unasked with the variable alone; a question, a mod and an ask rule still ask',
+                  flush=True)
     finally:
         for claude in kept[:1]:
             with contextlib.suppress(ProcessLookupError):

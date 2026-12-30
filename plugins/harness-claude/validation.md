@@ -78,6 +78,8 @@ helper waits is accepted.
 Claude Mod approval, launch-argument, and launch-environment changes also run
 `python3 tests/claude_safety_prompts.py`: removals ask in bypass mode, a restarted agent takes the
 variable that ends it, and a project's deny rule keeps both the rule and the owner's dialog.
+Changes to what a headless Claude asks (`bridge/keep/asks.rs`, `removals.rs`, `forms.rs`) also run
+`python3 tests/claude_headless_asks.py`, and so does a newer Claude: its reasons are matched word for word.
 Claude Mod approval changes also run `python3 tests/claude_approval.py`, which has a
 supervised stand-in for the app decline and approve a real Claude's permission dialogs, the main
 loop's and two subagents' open at once.
