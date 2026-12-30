@@ -2,7 +2,7 @@
 import { act } from "@testing-library/react";
 import type { FunctionComponent } from "react";
 import { expect, test, vi } from "vitest";
-import { all, mock, openApp, waitFor } from "../test/app";
+import { all, mock, openApp, type Opened, waitFor } from "../test/app";
 
 const seen = vi.hoisted(() => ({ rows: [] as string[], kit: [] as string[] }));
 
@@ -26,6 +26,13 @@ vi.mock("../kit/rust", async (importOriginal) => {
   );
   return { ...real, ...counted };
 });
+
+/** The history and the project files the app reads as it starts are in: each rightly works out the projects' counts again. */
+const started = (store: Opened["store"]) =>
+  waitFor(() => {
+    expect(store.history).toBeDefined();
+    expect(store.projectFiles).toBeDefined();
+  });
 
 test("a message in the open chat draws its own row, and those before the last not again", async () => {
   const { store } = await openApp("#/topic/t4");
@@ -51,7 +58,7 @@ for (const listBy of ["state", "project"])
       await waitFor(() => expect(all(".sidebar .row--chat").some((row) => row.textContent?.includes(text))).toBe(true));
     };
     await say("First");
-    await waitFor(() => expect(store.history).toBeDefined());
+    await started(store);
     seen.kit.length = 0;
     await say("Second");
     expect(seen.kit).toEqual([]);
@@ -63,6 +70,7 @@ test("live text in an open logged chat works out nothing of the list and draws o
   const push = (frame: object) => mock(`/log/text?frame=${encodeURIComponent(JSON.stringify(frame))}`);
   await push({ type: "reply_text", topic: "t1", reset: true, blocks: [{ block: "r.1", at: 0, text: "Start" }] });
   await waitFor(() => expect(all(".chat__scroll [data-message]").at(-1)).toHaveTextContent("Start"));
+  await started(store);
   // Drawn within `act`, so that nothing else of the app's start falls in between.
   act(() => {});
   seen.rows.length = 0;
