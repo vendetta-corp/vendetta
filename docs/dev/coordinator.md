@@ -69,7 +69,7 @@ Wire types:
 - Auto (`auto.rs`) picks by what workers told (`harnesses`), never by asking them. Only a refusal in
   `launch::asks_the_next` passes a launch on: one that may have run ends it. A client that checks
   first or waits for a clone goes on with the `place` answered, never with `auto` again.
-- Every enrolled worker is a place of every project; an unreachable one is refused `worker_unreachable`.
+- Every enrolled worker is a place of every project, except the coordinator's own while `[coordinator] agents` is off (`joins::leave_out_closed`); an unreachable one is refused `worker_unreachable`. `list_workers` keeps naming it (`no_agents`), and `fleet_places` keeps it: chats already there stay found.
 
 ## The link's loop
 
@@ -89,7 +89,8 @@ reading for the peer's write deadline is dropped and every call in flight turns 
 ## Where things live
 
 - `coordinator.toml` takes `[coordinator]`, `[[shared]]`, `[[placement]]`, and `[plugins.NAME]` for any plugin: the eight (`app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`) run in the coordinator's process; every other plugin table is read by the worker on the coordinator's own computer (`config.toml` > `coordinator.toml` `[plugins.*]` > `shared.toml` > defaults). `places` is the owner's own program (`auto.rs`).
-- `coordinator::local_worker(&registry)` is the one function that says which enrolled worker is on the coordinator's own computer (by matching `enrollment.json`'s id and token digest against `registry`).
+- `coordinator::local_worker(&registry)` is the one function that says which enrolled worker is on the coordinator's own computer, however it joined (by matching `enrollment.json`'s id and token digest against `registry`).
+- `own_worker.rs` alone brings that worker up, from a thread of its own: it joins it in-process (no invite code) and starts its services when they are not *enabled*. Whether they run is not asked: a deploy stops them while the coordinator is up. The service manager supervises them, never the coordinator.
 - The coordinator asks no worker for a list it joins (`joined.rs`): each tells its own as they
   change (`base::link::lists`), whole only after a gap. A list more is a line in `LISTS`, with the
   events after which it may be another. The other workers read these copies, and hear

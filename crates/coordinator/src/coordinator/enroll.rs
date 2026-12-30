@@ -224,7 +224,7 @@ impl Invites {
         };
         let code_sha256 = digest(&normalize(&join.code));
         let identity_pub = join.identity_pub.clone();
-        let joined = self.enroll(
+        let joined = enroll(
             registry,
             again.as_deref(),
             join,
@@ -259,59 +259,64 @@ impl Invites {
             (redeemed.worker_id.clone(), invited)
         })
     }
+}
 
-    fn enroll(
-        &self,
-        registry: &Registry,
-        again: Option<&str>,
-        join: Join,
-        named: Option<String>,
-        made: Option<Made>,
-    ) -> Result<Joined> {
-        let (provisioned_by, run) = made.map(|made| (made.by, made.run)).unzip();
-        let name = named.unwrap_or(join.name);
-        ensure!(
-            valid_worker_name(&name),
-            "Not a worker name: {name:?} (not host, no / or ~)"
-        );
-        ensure!(
-            valid_key(&join.identity_pub) && valid_key(&join.seal_pub),
-            "A worker's keys are 32 bytes, base64"
-        );
-        ensure!(
-            join.tags.len() <= 16 && join.tags.iter().all(|tag| valid_name(tag)),
-            "Tags are at most 16 short names"
-        );
-        // A new id, unless the coordinator knows this worker (`Registry::enroll`).
-        let id: String = random::<8>()?
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        let token = URL_SAFE_NO_PAD.encode(random::<32>()?);
-        let id = registry.enroll_as(
-            again,
-            Record {
-                id: id.clone(),
-                name,
-                os: join.os,
-                arch: join.arch,
-                tags: join.tags,
-                identity_pub: join.identity_pub,
-                seal_pub: join.seal_pub,
-                version: join.version,
-                revision: join.revision,
-                build: join.build,
-                provisioned_by,
-                run: run.flatten(),
-                ..Record::default()
-            },
-            &token,
-        )?;
-        Ok(Joined {
-            worker_id: id,
-            token,
-        })
-    }
+/// The join of the worker on the coordinator's own computer, which needs no code: the owner's
+/// pending one stays theirs to use.
+pub(super) fn enroll_own(registry: &Registry, join: Join) -> Result<Joined> {
+    enroll(registry, None, join, None, None)
+}
+
+fn enroll(
+    registry: &Registry,
+    again: Option<&str>,
+    join: Join,
+    named: Option<String>,
+    made: Option<Made>,
+) -> Result<Joined> {
+    let (provisioned_by, run) = made.map(|made| (made.by, made.run)).unzip();
+    let name = named.unwrap_or(join.name);
+    ensure!(
+        valid_worker_name(&name),
+        "Not a worker name: {name:?} (not host, no / or ~)"
+    );
+    ensure!(
+        valid_key(&join.identity_pub) && valid_key(&join.seal_pub),
+        "A worker's keys are 32 bytes, base64"
+    );
+    ensure!(
+        join.tags.len() <= 16 && join.tags.iter().all(|tag| valid_name(tag)),
+        "Tags are at most 16 short names"
+    );
+    // A new id, unless the coordinator knows this worker (`Registry::enroll`).
+    let id: String = random::<8>()?
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let token = URL_SAFE_NO_PAD.encode(random::<32>()?);
+    let id = registry.enroll_as(
+        again,
+        Record {
+            id: id.clone(),
+            name,
+            os: join.os,
+            arch: join.arch,
+            tags: join.tags,
+            identity_pub: join.identity_pub,
+            seal_pub: join.seal_pub,
+            version: join.version,
+            revision: join.revision,
+            build: join.build,
+            provisioned_by,
+            run: run.flatten(),
+            ..Record::default()
+        },
+        &token,
+    )?;
+    Ok(Joined {
+        worker_id: id,
+        token,
+    })
 }
 
 /// A client of the running coordinator's control socket.

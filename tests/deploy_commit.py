@@ -762,7 +762,7 @@ def main() -> None:
         assert restarts.index("vendetta-coordinator.service") < restarts.index(NOTIFY), back_calls
         assert f'revision = "{OLD}"' in (edge / ".config/vendetta/install.toml").read_text()
 
-        # A coordinator that got its worker via `vendetta coordinator worker` has no install.toml:
+        # A coordinator that brought its worker up by itself has no install.toml:
         # updates only the programs already in ~/.local/bin, never runs install.sh or creates install.toml.
         (edge / ".config/vendetta/install.toml").unlink()
         write(edge / ".local/bin/vendetta-web", f"# old web {OLD}\n")

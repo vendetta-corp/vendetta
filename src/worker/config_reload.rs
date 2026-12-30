@@ -347,14 +347,6 @@ fn check_shared(path: &Path) -> Result<()> {
                 broken.join("\n  ")
             );
         }
-        if loaded.has_enabled_worker_plugins()
-            && !vendetta_protocol_rt::config::same_host_coordinator()
-        {
-            eprintln!(
-                "Warning: {} has plugins that run on this computer's worker, but no worker is joined to this coordinator yet: run `vendetta coordinator worker`",
-                coordinator.display()
-            );
-        }
         println!("{} is valid", coordinator.display());
     }
     Ok(())

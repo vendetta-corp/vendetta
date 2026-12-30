@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -178,6 +178,8 @@ pub struct Registry {
     /// until when they are awaited.
     awaited: Mutex<(HashSet<String>, Instant)>,
     build: BuildInfo,
+    /// `[coordinator] agents`, as last read.
+    agents_here: AtomicBool,
     publish: Publish,
     /// Counts changes: each link tells its worker once it moved.
     version: AtomicU64,
@@ -217,6 +219,7 @@ impl Registry {
             opened_ms: now_ms(),
             awaited: Mutex::new((awaited, until)),
             build,
+            agents_here: AtomicBool::new(false),
             publish,
             version: AtomicU64::new(0),
         })
@@ -347,6 +350,7 @@ impl Registry {
             .filter(|(_, address)| !address.answers)
             .map(|(id, address)| (id.clone(), address.url.clone()))
             .collect();
+        let without_agents = self.without_agents();
         let mut workers: Vec<Worker> = self
             .records
             .lock()
@@ -374,6 +378,7 @@ impl Registry {
                 app_url: (record.app_url.clone()).filter(|url| silent.get(&record.id) != Some(url)),
                 icon: record.icon.clone(),
                 run: record.run.clone(),
+                no_agents: without_agents.as_ref() == Some(&record.id),
                 sandboxes: Vec::new(),
                 leases: Vec::new(),
             })
@@ -396,6 +401,27 @@ impl Registry {
     /// Whether worker `id` runs on the coordinator's own computer.
     pub(super) fn is_coordinator_host(&self, id: &str) -> bool {
         super::local_worker(self).as_deref() == Some(id)
+    }
+
+    /// Whether agents may start on the coordinator's own computer.
+    pub(super) fn agents_here(&self) -> bool {
+        self.agents_here.load(Ordering::Acquire)
+    }
+
+    /// `[coordinator] agents` is now `allowed`.
+    pub(super) fn let_agents_here(&self, allowed: bool) {
+        if self.agents_here.swap(allowed, Ordering::AcqRel) != allowed {
+            self.changed();
+        }
+    }
+
+    /// The id of the worker no agent may start on: the one on the coordinator's own computer,
+    /// while `[coordinator] agents` is off.
+    pub fn without_agents(&self) -> Option<String> {
+        if self.agents_here() {
+            return None;
+        }
+        super::local_worker(self)
     }
 
     /// Whether worker `id` is about to be reached: it is awaited, or said hello.

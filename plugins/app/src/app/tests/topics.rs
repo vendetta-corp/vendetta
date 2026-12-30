@@ -1167,6 +1167,7 @@ fn workers(other_linked: bool) -> Vec<wire::WorkerAddress> {
     [(HERE, "mac", false), (AWAY, "arch", other_linked)]
         .map(|(id, name, linked)| wire::WorkerAddress {
             needs_update: false,
+            no_agents: false,
             id: id.into(),
             name: name.into(),
             state: if linked {

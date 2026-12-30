@@ -724,16 +724,15 @@ fn run() -> Result<()> {
             }
             vendetta_coordinator::coordinator::Command::Run => {
                 plugins::install::first_party::warn_unusable_programs("the coordinator");
-                vendetta_coordinator::coordinator::command(
-                    vendetta_coordinator::coordinator::Command::Run,
-                )
+                vendetta_coordinator::coordinator::serve::run(Box::new(move |url, enroll| {
+                    worker::coordinator::join_own(cli.config.clone(), url, enroll)
+                }))
             }
             vendetta_coordinator::coordinator::Command::Setup {
                 listen,
                 public_url,
                 master_worker,
                 force,
-                no_worker,
             } => {
                 plugins::install::first_party::require_usable(
                     plugins::install::first_party::installed_programs_unusable(),
@@ -744,20 +743,7 @@ fn run() -> Result<()> {
                     master_worker,
                     force,
                 };
-                let started = vendetta_coordinator::coordinator::setup::command(&setup)?;
-                let worker_joined = if no_worker {
-                    false
-                } else if started {
-                    worker::coordinator::attach_local_worker(cli.config)?;
-                    true
-                } else {
-                    false
-                };
-                vendetta_coordinator::coordinator::setup::print_next(&setup, worker_joined);
-                Ok(())
-            }
-            vendetta_coordinator::coordinator::Command::Worker => {
-                worker::coordinator::attach_local_worker(cli.config)
+                vendetta_coordinator::coordinator::setup::command(&setup)
             }
             command => vendetta_coordinator::coordinator::command(command),
         };

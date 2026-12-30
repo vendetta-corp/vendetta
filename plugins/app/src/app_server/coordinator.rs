@@ -63,6 +63,7 @@ pub(super) fn fleet(connected: &vendetta_protocol_rt::Client, coordinator: bool)
             os: worker.os,
             icon: worker.icon,
             run: worker.run,
+            no_agents: worker.no_agents,
         })
         .collect();
     Some(Fleet {

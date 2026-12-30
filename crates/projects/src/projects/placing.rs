@@ -661,6 +661,20 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
         }
         Ok(decision)
     });
+    // Nothing is cloned nor made for an agent that could not start there.
+    let decision = decision.and_then(|decision| {
+        if matches!(
+            decision,
+            Decision::CloneHost { .. } | Decision::CreateContainer { .. }
+        ) && let Some(why) = crate::rules::none_starts(&place)?
+        {
+            bail!(
+                "{}: No agent may run on {place}: {why}",
+                refusals::HARNESS_DENIED
+            );
+        }
+        Ok(decision)
+    });
     let decision = match decision {
         Ok(decision) => decision,
         Err(error) if check => {

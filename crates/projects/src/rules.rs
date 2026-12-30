@@ -206,6 +206,18 @@ pub fn harness_denied(name: &str, provider: &str) -> anyhow::Result<Option<Strin
     }
 }
 
+/// Why no harness starts on place `name`, when rules deny each one there.
+pub fn none_starts(name: &str) -> anyhow::Result<Option<String>> {
+    let mut why = None;
+    for harness in vendetta_base::harnesses::launchable() {
+        match harness_denied(name, harness.plugin.id())? {
+            None => return Ok(None),
+            denied => why = why.or(denied),
+        }
+    }
+    Ok(why)
+}
+
 fn taken(start: Start) -> Taken {
     Taken {
         logins: start.logins,

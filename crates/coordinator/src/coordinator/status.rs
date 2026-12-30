@@ -6,19 +6,12 @@ use std::time::Duration;
 use vendetta_protocol::rpc::coordinator::{CoordinatorStatusReply, LinkState};
 
 pub fn command(json: bool) -> Result<()> {
-    let needs_worker = coordinator_needs_local_worker();
     let client = vendetta_protocol_rt::worker("coordinator-status").map_err(|error| {
         // On the coordinator's own host, its view is the fleet's.
         if super::socket_path().is_ok_and(|coordinator| coordinator.exists()) {
-            if needs_worker {
-                anyhow::anyhow!(
-                    "{error:#}. This host runs the coordinator and coordinator.toml has plugins for this computer's worker: run `vendetta coordinator worker` (`vendetta coordinator workers` lists its workers)"
-                )
-            } else {
-                anyhow::anyhow!(
-                    "{error:#}. This host runs the coordinator: `vendetta coordinator workers` lists its workers"
-                )
-            }
+            anyhow::anyhow!(
+                "{error:#}. This host runs the coordinator: `vendetta coordinator workers` lists its workers"
+            )
         } else {
             error
         }
@@ -32,22 +25,8 @@ pub fn command(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&status)?);
     } else {
         print!("{}", text(&status, super::now_ms()));
-        if needs_worker {
-            println!(
-                "Note: coordinator.toml has plugins for this computer's worker, but no worker here is joined to this coordinator: run `vendetta coordinator worker`."
-            );
-        }
     }
     Ok(())
-}
-
-/// Whether `coordinator.toml` has enabled plugin tables for this computer's
-/// worker while no local worker is enrolled with this coordinator.
-fn coordinator_needs_local_worker() -> bool {
-    let path = super::config_path();
-    path.exists()
-        && super::Config::load(&path).is_ok_and(|config| config.has_enabled_worker_plugins())
-        && !vendetta_protocol_rt::config::same_host_coordinator()
 }
 
 fn text(status: &CoordinatorStatusReply, now_ms: i64) -> String {

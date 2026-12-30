@@ -1,10 +1,12 @@
 //! A service of the user's own (the coordinator's, the web app's), enabled and started: the systemd
 //! user unit, or the launchd agent, each placed from `integrations/` when missing.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Child, ExitStatus, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 pub(crate) struct Service {
@@ -76,20 +78,18 @@ const SCHEDULE: Service = Service {
     plist: SCHEDULE_PLIST,
 };
 
-/// Enables and starts this computer's worker services (`vendetta-notify` and
-/// `vendetta-schedule`); `None` without a user service manager.
-pub fn start_worker_services() -> Result<Option<Vec<String>>> {
-    if vendetta_instance::var("VENDETTA_TEST_NO_SERVICE").is_ok() {
-        return Ok(None);
-    }
-    let mut started = Vec::new();
-    for service in [&NOTIFY, &SCHEDULE] {
-        match service.start()? {
-            Some(line) => started.push(line),
-            None => return Ok(None),
-        }
-    }
-    Ok(Some(started))
+/// Whether this computer's worker starts by itself; `None` without a user service manager.
+pub(crate) fn worker_enabled() -> Result<Option<bool>> {
+    NOTIFY.enabled()
+}
+
+/// Starts this computer's worker and scheduler, from login on too, neither again when it runs
+/// already. The worker is last: once it is enabled, both are.
+pub(crate) fn start_worker() -> Result<Vec<String>> {
+    [&SCHEDULE, &NOTIFY]
+        .into_iter()
+        .map(Service::start_once)
+        .collect()
 }
 
 /// `vendetta web setup`.
@@ -156,13 +156,77 @@ impl Service {
         Ok((plist, domain, service))
     }
 
+    /// Whether it starts from login on, running or not; `None` without a user service manager.
+    fn enabled(&self) -> Result<Option<bool>> {
+        use std::io::Read;
+        if vendetta_instance::var("VENDETTA_TEST_NO_SERVICE").is_ok() {
+            return Ok(None);
+        }
+        if !cfg!(target_os = "macos") {
+            return Ok(user_manager()
+                .then(|| succeeds("systemctl", &["--user", "is-enabled", "--quiet", self.unit])));
+        }
+        let (plist, domain, _) = self.agent()?;
+        if !plist.exists() || starting(&plist).exists() {
+            return Ok(Some(false));
+        }
+        let mut listing = vendetta_instance::command("launchctl")
+            .args(["print-disabled", &domain])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .context("Run launchctl")?;
+        // A few KB, which its pipe holds.
+        let status = ends(&mut listing).context("Run launchctl")?;
+        ensure!(
+            status.success(),
+            "`launchctl print-disabled {domain}` failed ({status})"
+        );
+        let mut disabled = String::new();
+        if let Some(mut listed) = listing.stdout.take() {
+            listed.read_to_string(&mut disabled)?;
+        }
+        // `"dev.vendetta.notify" => disabled`, and `true` before macOS 13.
+        let named = format!("\"{}\" => ", self.label);
+        Ok(Some(
+            !disabled
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix(&named))
+                .any(|is| ["disabled", "true"].contains(&is.trim_end_matches(','))),
+        ))
+    }
+
+    /// Starts it unless it runs, and from login on.
+    fn start_once(&self) -> Result<String> {
+        if cfg!(target_os = "macos") {
+            return self.launchd(false);
+        }
+        place(&self.unit_path()?, self.unit_text)?;
+        // Enabled last: cut short before, it is not taken for one that was seen to.
+        for args in [
+            &["daemon-reload"][..],
+            &["start", self.unit],
+            &["enable", self.unit],
+        ] {
+            run("systemctl", &[&["--user"][..], args].concat())?;
+        }
+        Ok(self.started())
+    }
+
+    fn started(&self) -> String {
+        let unit = self.unit;
+        format!(
+            "Started {unit}; it runs from login on. Stop it with `systemctl --user disable --now {unit}`."
+        )
+    }
+
     /// Enables and (re)starts the service; `None` without a user service manager.
     pub(crate) fn start(&self) -> Result<Option<String>> {
         if vendetta_instance::var("VENDETTA_TEST_NO_SERVICE").is_ok() {
             return Ok(None);
         }
         if cfg!(target_os = "macos") {
-            return self.launchd().map(Some);
+            return self.launchd(true).map(Some);
         }
         if !user_manager() {
             return Ok(None);
@@ -175,25 +239,33 @@ impl Service {
         ] {
             run("systemctl", &[&["--user"][..], args].concat())?;
         }
-        let unit = self.unit;
-        Ok(Some(format!(
-            "Started {unit}; it runs from login on. Stop it with `systemctl --user disable --now {unit}`."
-        )))
+        Ok(Some(self.started()))
     }
 
-    fn launchd(&self) -> Result<String> {
+    /// Its launchd agent, one that runs started again when `again`.
+    fn launchd(&self, again: bool) -> Result<String> {
         let label = self.label;
         let (plist, domain, service) = self.agent()?;
         let binary = crate::update::layout::Layout::new()?.bin.join(self.program);
         let path = vendetta_instance::var("PATH").unwrap_or_default();
+        let starting = starting(&plist);
+        if !again {
+            place(&starting, "")?;
+        }
         place(&plist, &self.render_plist(&binary.to_string_lossy(), &path))?;
         // The agent is placed disabled; enabling it lasts across logins.
         run("launchctl", &["enable", &service])?;
-        end_agent(&service);
-        run(
-            "launchctl",
-            &["bootstrap", &domain, &plist.to_string_lossy()],
-        )?;
+        if again {
+            end_agent(&service);
+        }
+        if again || !succeeds("launchctl", &["print", &service]) {
+            let plist = plist.to_string_lossy();
+            run("launchctl", &["bootstrap", &domain, &plist])?;
+        }
+        if !again {
+            std::fs::remove_file(&starting)
+                .with_context(|| format!("Remove {}", starting.display()))?;
+        }
         Ok(format!(
             "Started {label}; it runs from login on. Stop it with `launchctl bootout {service}` and `launchctl disable {service}`."
         ))
@@ -212,23 +284,51 @@ impl Service {
     }
 }
 
+/// There from before `plist`'s agent is enabled until it was started: launchd starts none that
+/// is disabled, so one cut short between the two would be taken for one that was seen to.
+fn starting(plist: &Path) -> PathBuf {
+    plist.with_extension("starting")
+}
+
 /// Whether systemd runs services of this user's own here.
 fn user_manager() -> bool {
-    vendetta_instance::command("systemctl")
-        .args(["--user", "show-environment"])
+    succeeds("systemctl", &["--user", "show-environment"])
+}
+
+fn succeeds(program: &str, args: &[&str]) -> bool {
+    vendetta_instance::command(program)
+        .args(args)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
+        .map_err(anyhow::Error::from)
+        .and_then(|mut child| ends(&mut child))
         .is_ok_and(|status| status.success())
+}
+
+/// How long a service manager has: a service it starts may take its time.
+const PATIENCE: Duration = Duration::from_secs(90);
+
+/// Waits for `child` to end, and ends it after [`PATIENCE`].
+fn ends(child: &mut Child) -> Result<ExitStatus> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("no end within {} s", PATIENCE.as_secs());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Ends a launchd agent; one that does not run is no error.
 fn end_agent(service: &str) {
-    let _ = vendetta_instance::command("launchctl")
-        .args(["bootout", service])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    succeeds("launchctl", &["bootout", service]);
 }
 
 /// Writes a service file that is not there yet; install.sh's stays.
@@ -254,7 +354,9 @@ fn run(program: &str, args: &[&str]) -> Result<()> {
     let status = vendetta_instance::command(program)
         .args(args)
         .stdin(Stdio::null())
-        .status()
+        .spawn()
+        .map_err(anyhow::Error::from)
+        .and_then(|mut child| ends(&mut child))
         .with_context(|| format!("Run {program}"))?;
     ensure!(
         status.success(),
@@ -275,6 +377,66 @@ mod tests {
         assert!(plist.contains("<string>/usr/bin:/bin</string>"));
         assert!(plist.contains(WEB.label) && !plist.contains('@'));
     }
+
+    /// Runs `check` with HOME in a scratch folder and a stand-in for both service managers:
+    /// it logs each call to `calls` there, and then runs `script`.
+    fn with_managers(name: &str, script: &str, check: impl FnOnce(&Path)) {
+        let folder = tempfile::tempdir().unwrap();
+        let bin = folder.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        for manager in ["systemctl", "launchctl"] {
+            let path = bin.join(manager);
+            let text = format!(
+                "#!/bin/sh\ncd '{}'\necho \"$*\" >> calls\n{script}\n",
+                folder.path().display()
+            );
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+        }
+        let instance = vendetta_instance::Instance::new(name);
+        instance.set_var("HOME", folder.path());
+        instance.set_var("XDG_CONFIG_HOME", folder.path().join("config"));
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        instance.set_var("PATH", path);
+        instance.run(|| check(folder.path()));
+    }
+
+    #[test]
+    fn a_worker_is_enabled_once_it_started() {
+        // `enabled` lists what is; `broken` fails every start, `stuck` every launchctl enable;
+        // print-disabled as launchd does.
+        let script = r#"case "$*" in
+        *is-enabled*) grep -qx "$4" enabled;;
+        "--user enable "*) echo "$3" >> enabled;;
+        "--user start "*|bootstrap*) test ! -e broken;;
+        "print "*) exit 113;;
+        "enable "*) test ! -e stuck;;
+        print-disabled*) exit 0;;
+        esac"#;
+        with_managers("service-worker", script, |folder| {
+            assert_eq!(worker_enabled().unwrap(), Some(false));
+            for fails in ["broken", "stuck"] {
+                if fails == "stuck" && !cfg!(target_os = "macos") {
+                    continue;
+                }
+                std::fs::write(folder.join(fails), "").unwrap();
+                // The worker's own: the scheduler before it fails alike.
+                assert!(NOTIFY.start_once().is_err());
+                assert_eq!(
+                    worker_enabled().unwrap(),
+                    Some(false),
+                    "{fails}: tried again"
+                );
+                std::fs::remove_file(folder.join(fails)).unwrap();
+            }
+            assert_eq!(start_worker().unwrap().len(), 2);
+            assert_eq!(worker_enabled().unwrap(), Some(true));
+            let calls = std::fs::read_to_string(folder.join("calls")).unwrap();
+            assert!(!calls.contains("restart") && !calls.contains("bootout"));
+        });
+    }
+
     #[test]
     fn a_stopped_service_starts_no_more() {
         let folder = tempfile::tempdir().unwrap();
