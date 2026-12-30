@@ -9,7 +9,9 @@
 //! as the plugin `coordinator-NAME` with the plugin's rights, seeing the whole
 //! fleet. All of the app's connections use the same one. When its link ends, so
 //! do they, never the app: it connects again (`vendetta_protocol_rt::Kept`), and
-//! the next linked worker takes the rest. One that hangs is passed over.
+//! the next linked worker takes the rest. One that hangs is passed over. Once the
+//! Master's worker is linked again they end too, together and with nothing under
+//! way ([`UnderWay`]), and it takes the rest again.
 //!
 //! That worker names its own agents by plain keys. Its id is put on each here
 //! (`vendetta_protocol::computers`) and taken off on the way in, so the app has
@@ -27,7 +29,7 @@ use super::{Line, Own, serve::Coordinator};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{BufReader, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
@@ -619,7 +621,6 @@ pub fn chats_deleted(coordinator: &Coordinator, caller: &str, params: &Value) ->
 }
 
 /// The worker the app's connection that says which chats are bound goes to.
-/// The app stays on it as another worker, the Master's too, links later.
 pub type AppRelay = Arc<(String, Arc<super::link::Link>)>;
 
 /// Whether a request of the app's declares which of its chats are bound. Its
@@ -661,14 +662,94 @@ pub(super) fn delete_chats(
     Ok(answer.left)
 }
 
-/// Where the connections of one plugin go: one worker for all of them, for as
-/// long as any is open.
+/// What one connection of the app's has under way. While it has anything, its
+/// rest stays where it is.
+#[derive(Default)]
+pub(super) struct UnderWay(Mutex<Doing>);
+
+#[derive(Default)]
+struct Doing {
+    /// The requests read and not answered yet, by id.
+    requests: HashSet<u64>,
+    /// The service calls the app took and has not answered, and when it did.
+    calls: HashMap<u64, Instant>,
+    /// When the last request came or was answered.
+    last: Option<Instant>,
+    /// Its rest goes back to the Master's worker: nothing more is run for it.
+    left: bool,
+}
+
+impl UnderWay {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Doing> {
+        self.0.lock().unwrap()
+    }
+
+    /// Request `id` was read. False when the connection is ending: it is not run.
+    pub(super) fn begin(&self, id: u64, method: &str, params: &Value) -> bool {
+        let mut doing = self.lock();
+        if doing.left {
+            return false;
+        }
+        doing.requests.insert(id);
+        doing.last = Some(Instant::now());
+        if let Some(call) = params["call"].as_u64() {
+            match method {
+                "service_take" => drop(doing.calls.insert(call, Instant::now())),
+                "service_reply" => drop(doing.calls.remove(&call)),
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Request `id`'s answer was written.
+    pub(super) fn done(&self, id: u64) {
+        let mut doing = self.lock();
+        doing.requests.remove(&id);
+        doing.last = Some(Instant::now());
+    }
+}
+
+impl Doing {
+    /// Whether nothing is under way, nor was for `pause`.
+    fn quiet(&mut self, pause: Duration) -> bool {
+        // Its caller waits for one no longer.
+        self.calls
+            .retain(|_, taken| taken.elapsed() < vendetta_protocol::services::MAX_DEADLINE);
+        self.requests.is_empty()
+            && self.calls.is_empty()
+            && self.last.is_none_or(|last| last.elapsed() >= pause)
+    }
+}
+
+/// How long the app asks nothing before its rest goes back to the Master's
+/// worker, so that no action of several calls is cut. `VENDETTA_TEST_RELAY_BACK_MS`
+/// in a test.
+fn relay_back_pause() -> Duration {
+    vendetta_protocol::timer("RELAY_BACK", Duration::from_secs(1))
+}
+
+/// After so many pauses without one, a moment with nothing under way is enough.
+const BUSY_PAUSES: u32 = 30;
+
+/// One connection's channel to the rest's worker.
+struct Held {
+    channel: UnixStream,
+    under_way: Arc<UnderWay>,
+}
+
+/// Where the connections of one plugin go: one worker for all of them, until
+/// none is open or the Master's worker takes them back.
 #[derive(Default)]
 pub struct Relay {
     on: Option<(String, Arc<super::link::Link>)>,
     /// The channels open on it, by their connection's number.
-    channels: HashMap<u64, UnixStream>,
+    channels: HashMap<u64, Held>,
     connections: u64,
+    /// The Master's worker's link that takes them back, and since when it could.
+    back: Option<(Arc<super::link::Link>, Instant)>,
+    /// The app's voice call, which ends with its connection, and until when it may last.
+    voice: Option<(String, Instant)>,
 }
 
 pub type Relays = Mutex<HashMap<String, Arc<Mutex<Relay>>>>;
@@ -700,6 +781,7 @@ impl Relay {
         worker: &str,
         link: &Arc<super::link::Link>,
         channel: &UnixStream,
+        under_way: &Arc<UnderWay>,
     ) -> Result<u64> {
         let channel = channel.try_clone()?;
         if self
@@ -707,14 +789,107 @@ impl Relay {
             .as_ref()
             .is_none_or(|(_, on)| !Arc::ptr_eq(on, link))
         {
-            for (_, old) in self.channels.drain() {
-                let _ = old.shutdown(std::net::Shutdown::Both);
-            }
+            self.shut();
             self.on = Some((worker.to_owned(), link.clone()));
         }
         self.connections += 1;
-        self.channels.insert(self.connections, channel);
+        let held = Held {
+            channel,
+            under_way: under_way.clone(),
+        };
+        self.channels.insert(self.connections, held);
         Ok(self.connections)
+    }
+
+    /// Ends its channels, and with each its connection, which is made again.
+    fn shut(&mut self) {
+        for (_, old) in self.channels.drain() {
+            let _ = old.channel.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// Ends its connections once `master`, the Master's worker's link, can take
+    /// them back: all together, and only while none has anything under way, so
+    /// nothing is cut off, asked twice or left unknown. A link that just came is
+    /// left a round, as it may flap.
+    fn go_back(&mut self, master: Option<Arc<super::link::Link>>) {
+        let elsewhere = |link: &Arc<_>| {
+            self.on
+                .as_ref()
+                .is_some_and(|(_, on)| !Arc::ptr_eq(on, link))
+        };
+        let Some(master) = master.filter(elsewhere) else {
+            self.back = None;
+            return;
+        };
+        let since = match &self.back {
+            Some((link, since)) if Arc::ptr_eq(link, &master) => *since,
+            _ => {
+                self.back = Some((master, Instant::now()));
+                return;
+            }
+        };
+        if (self.voice.as_ref()).is_some_and(|(_, until)| Instant::now() < *until) {
+            return;
+        }
+        let pause = relay_back_pause();
+        let pause = match since.elapsed() < pause * BUSY_PAUSES {
+            true => pause,
+            false => Duration::ZERO,
+        };
+        let mut doing: Vec<_> = (self.channels.values())
+            .map(|held| held.under_way.lock())
+            .collect();
+        if !doing.iter_mut().all(|doing| doing.quiet(pause)) {
+            return;
+        }
+        for doing in &mut doing {
+            doing.left = true;
+        }
+        drop(doing);
+        self.shut();
+        self.on = None;
+        self.back = None;
+    }
+}
+
+/// The relay of `plugin`'s connections.
+fn relay(coordinator: &Coordinator, plugin: &str) -> Arc<Mutex<Relay>> {
+    let mut relays = coordinator.relays.lock().unwrap();
+    relays.entry(plugin.to_owned()).or_default().clone()
+}
+
+/// Has the rest go back to the Master's worker where another took it while that
+/// one was away.
+pub(super) fn go_back(coordinator: &Coordinator) {
+    let relays: Vec<_> = (coordinator.relays.lock().unwrap().values())
+        .cloned()
+        .collect();
+    for relay in relays {
+        let mut relay = relay.lock().unwrap();
+        let master = coordinator.master.resolve(&coordinator.registry);
+        let first = pick(coordinator)
+            .filter(|(id, link)| master.is_some_and(|master| master.id == *id) && !link.hangs());
+        relay.go_back(first.map(|(_, link)| link));
+    }
+}
+
+/// Notes a voice call the app's hub starts or ends at its provider and brain
+/// (docs/protocol.md, "Voice calls"): the hub's connection lasts as long.
+pub(super) fn note_voice(coordinator: &Coordinator, plugin: &str, params: &Value) {
+    let args = &params["args"];
+    let Some(call) = args["call"].as_str() else {
+        return;
+    };
+    let relay = relay(coordinator, plugin);
+    let voice = &mut relay.lock().unwrap().voice;
+    match params["method"].as_str() {
+        Some("start") => {
+            let most = args["max_seconds"].as_u64().unwrap_or_default().min(7200);
+            *voice = Some((call.to_owned(), Instant::now() + Duration::from_secs(most)));
+        }
+        Some("stop" | "close") => drop(voice.take_if(|(on, _)| on == call)),
+        _ => {}
     }
 }
 
@@ -722,6 +897,7 @@ impl Relay {
 /// have the worker's id for the plugin, and never for the worker.
 struct Names {
     worker: String,
+    under_way: Arc<UnderWay>,
     /// Requests under way whose answer names prompts, by id.
     asked: Mutex<HashMap<u64, String>>,
     /// Deletions under way, by the id of their request.
@@ -777,6 +953,7 @@ impl Names {
         conduit: &Arc<Conduit>,
     ) {
         while let Ok(Some(line)) = vendetta_link::read_line(&mut from_worker) {
+            let answered = answered_id(&line);
             let mut line = self.out(line);
             if line.starts_with(br#"{"type":"event""#) {
                 if let Ok(Frame::Event { event, .. }) = serde_json::from_slice(&line) {
@@ -788,6 +965,9 @@ impl Names {
             line.push(b'\n');
             if conduit.answer(|app| Ok(app.write_all(&line)?)).is_err() {
                 break;
+            }
+            if let Some(id) = answered {
+                self.under_way.done(id);
             }
         }
         super::app::shut(conduit);
@@ -827,6 +1007,15 @@ impl Names {
     }
 }
 
+/// The id of the request a line of a worker's answers.
+fn answered_id(line: &[u8]) -> Option<u64> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        id: Option<u64>,
+    }
+    serde_json::from_slice::<Answer>(line).ok()?.id
+}
+
 /// A connection of the app's that reads the message logs: what it sends, and
 /// what it is sent.
 pub(super) type Taken = (BufReader<UnixStream>, Arc<Mutex<UnixStream>>);
@@ -853,14 +1042,9 @@ impl Rest {
         plugin: &str,
         hello: &Value,
         conduit: &Arc<Conduit>,
+        under_way: &Arc<UnderWay>,
     ) -> Result<Self> {
-        let relays = coordinator
-            .relays
-            .lock()
-            .unwrap()
-            .entry(plugin.to_owned())
-            .or_default()
-            .clone();
+        let relays = relay(coordinator, plugin);
         // One that hangs, or whose link just ended, holds the app up no longer than its
         // hello: the next takes it. The hellos go unlocked, so connections wait side by side.
         let mut tried: Vec<Arc<super::link::Link>> = Vec::new();
@@ -899,10 +1083,11 @@ impl Rest {
                     let _ = channel.shutdown(std::net::Shutdown::Both);
                     continue;
                 }
-                relays.take(&worker, &link, &channel)?
+                relays.take(&worker, &link, &channel, under_way)?
             };
             let names = Arc::new(Names {
                 worker: worker.clone(),
+                under_way: under_way.clone(),
                 asked: Mutex::default(),
                 deletes: Mutex::default(),
             });
@@ -1208,6 +1393,7 @@ mod names {
     fn a_plugin_has_one_name_for_an_agent_and_a_prompt_whichever_worker_it_is_on() {
         let names = Names {
             worker: ME.into(),
+            under_way: Arc::default(),
             asked: Mutex::default(),
             deletes: Mutex::default(),
         };
@@ -1256,5 +1442,42 @@ mod announce_order {
         // plugin B's newer one must not be overwritten by plugin A's older one.
         let (first, second) = (super::told_last(), super::told_last());
         assert!(std::sync::Arc::ptr_eq(&first, &second));
+    }
+}
+
+#[cfg(test)]
+mod going_back {
+    use super::*;
+
+    #[test]
+    fn a_connection_is_quiet_once_all_it_asked_and_took_is_answered() {
+        let under_way = UnderWay::default();
+        let quiet = |pause| under_way.lock().quiet(Duration::from_secs(pause));
+        assert!(quiet(60));
+        assert!(under_way.begin(1, "create_agent", &json!({})));
+        assert!(under_way.begin(2, "service_take", &json!({"call": 7})));
+        under_way.done(1);
+        assert!(!quiet(0));
+        under_way.done(2);
+        // The call it took is unanswered still.
+        assert!(!quiet(0));
+        assert!(under_way.begin(3, "service_reply", &json!({"call": 7, "result": {}})));
+        assert!(!quiet(0));
+        under_way.done(3);
+        assert!(quiet(0));
+        assert!(!quiet(60), "the next call of one action may follow");
+        under_way.lock().left = true;
+        assert!(!under_way.begin(4, "create_agent", &json!({})));
+    }
+
+    #[test]
+    fn a_worker_s_answer_names_its_request_and_an_event_none() {
+        let id = |line: Value| answered_id(line.to_string().as_bytes());
+        assert_eq!(
+            id(json!({"type": "response", "id": 5, "result": {"id": "x"}})),
+            Some(5)
+        );
+        let event = json!({"type": "event", "seq": 1, "event": {"kind": "agents"}});
+        assert_eq!(id(event), None);
     }
 }

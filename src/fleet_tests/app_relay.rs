@@ -1,7 +1,7 @@
 //! The coordinator's plugins while the worker that answers the rest for them drops off, flaps or
-//! hangs: the rest moves to another worker, the lists stay, and the plugin goes on.
+//! hangs: the rest moves to another worker and back, the lists stay, and the plugin goes on.
 
-use super::app_delete::BRIDGE;
+use super::app_delete::{BRIDGE, connect};
 use super::*;
 use vendetta_protocol_rt::{Client, Heartbeat, Kept};
 
@@ -13,7 +13,12 @@ fn relayed_to(client: &Client) -> Option<String> {
 
 #[test]
 fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators() {
-    timers(&[("RELAY_HELLO", "300"), ("ADOPT_DEVICES", "0")]);
+    timers(&[
+        ("RELAY_HELLO", "300"),
+        ("RELAY_BACK", "100"),
+        ("COORDINATOR_POLL", "200"),
+        ("ADOPT_DEVICES", "0"),
+    ]);
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let (bridge, socket) = (
         scratch.path().join("bridge.py"),
@@ -62,19 +67,12 @@ fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators()
         );
     };
     on(&mut kept, "a");
-    // Dropped, then back: a connection made while it is away stays with B, and one
-    // made with A linked again goes to B too, as all of a plugin's do.
+    // Dropped, then back: the plugin goes to B, and to the Master's worker again by itself.
     for _ in 0..2 {
         coordinator.cut();
         on(&mut kept, "b");
         coordinator.restore();
         a.0.linked_to(&coordinator.world, "a");
-        on(&mut kept, "b");
-        let fresh = Client::connect(&scratch.path().join("app.sock"), "app").unwrap();
-        assert_eq!(relayed_to(&fresh).as_deref(), Some("b"));
-        // Once none is open, the next goes to the Master's worker again.
-        drop(fresh);
-        kept.client().close();
         on(&mut kept, "a");
     }
     // Hung with its link open, it holds up a new connection no longer than one hello.
@@ -101,4 +99,81 @@ fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators()
         assert!(began.elapsed() < Duration::from_secs(15));
     }
     coordinator.hold(false);
+}
+
+/// The Master's worker takes the app back between two actions, never in one: a request under
+/// way is answered where it runs, once, and a voice call keeps its connection.
+#[test]
+fn the_masters_worker_takes_the_app_back_once_nothing_is_under_way() {
+    timers(&[
+        ("RELAY_BACK", "50"),
+        ("COORDINATOR_POLL", "50"),
+        ("ADOPT_DEVICES", "0"),
+    ]);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = super::served::bridged(scratch.path(), "app");
+    let ran: Arc<Mutex<Vec<&str>>> = Arc::default();
+    let release = Arc::new(AtomicBool::new(false));
+    let answers = |name: &'static str| -> Answer {
+        let (ran, release) = (ran.clone(), release.clone());
+        Arc::new(move |method, params| match method {
+            "hello" => Ok(
+                json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": "",
+                "build": {"version": "0"}}),
+            ),
+            "teams" if params["held"] == true => {
+                ran.lock().unwrap().push(name);
+                while !release.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Ok(json!({"by": name}))
+            }
+            "teams" => Ok(json!({"by": name})),
+            _ => bail!("{name} serves no {method}"),
+        })
+    };
+    // Enrolled first, it is the Master's.
+    let masters = StandIn::join(&coordinator, "masters");
+    let other = StandIn::join(&coordinator, "other");
+    let _other = other.link(&coordinator, answers("other"));
+    let by = |app: &Client| app.call("teams", json!({})).unwrap()["by"].clone();
+    // Its connection stays for all of a second, or ends.
+    let stays = |app: &Client| while let Ok(Some(_)) = app.next_event(Duration::from_secs(1)) {};
+    let ends = |app: &Client| wait(|| "the app leaves".into(), || app.closed().then_some(()));
+
+    let (app, asks) = (connect(&socket), connect(&socket));
+    assert_eq!((by(&app), by(&asks)), (json!("other"), json!("other")));
+    let held = vendetta_instance::spawn(move || asks.call("teams", json!({"held": true})));
+    wait(
+        || "the request is under way".into(),
+        || (!ran.lock().unwrap().is_empty()).then_some(()),
+    );
+    let link = masters.link(&coordinator, answers("masters"));
+    stays(&app);
+    assert!(!app.closed());
+    release.store(true, Ordering::Release);
+    assert_eq!(held.join().unwrap().unwrap()["by"], "other");
+    ends(&app);
+    let app = connect(&socket);
+    assert_eq!(by(&app), "masters");
+    assert_eq!(*ran.lock().unwrap(), ["other"]);
+
+    // Away again, and back during a voice call.
+    link.close();
+    ends(&app);
+    let app = connect(&socket);
+    assert_eq!(by(&app), "other");
+    let voice = |method: &str| {
+        let args = json!({"call": "one", "max_seconds": 600});
+        let call = json!({"service": "voice", "method": method, "args": args});
+        // No worker here has a provider: the call to it is what counts.
+        let _ = app.call("service_call", call);
+    };
+    voice("start");
+    let _link = masters.link(&coordinator, answers("masters"));
+    stays(&app);
+    assert!(!app.closed());
+    voice("stop");
+    ends(&app);
+    assert_eq!(by(&connect(&socket)), "masters");
 }

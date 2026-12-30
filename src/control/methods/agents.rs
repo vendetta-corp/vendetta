@@ -181,6 +181,7 @@ fn harnesses(_control: &mut Control, _name: &str, arguments: Value) -> Result<Va
         harnesses,
         unfound,
         undeclared,
+        partial: false,
     })?)
 }
 

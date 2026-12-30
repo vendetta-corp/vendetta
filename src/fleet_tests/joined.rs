@@ -41,6 +41,7 @@ fn lists(name: &str, method: &str) -> Result<Value> {
         "list_projects" => json!({"projects": [], "runs": []}),
         "project_files" => json!({"files": []}),
         "notifications" => json!({"notifications": []}),
+        "harnesses" => json!({"harnesses": []}),
         "pictures" => json!({"pictures": [{"conversation_key": key(&format!("{name}-live")),
             "picture": format!("drawn-{name}")}]}),
         "picture_read" | "cancel_alert" | "agent_info" => json!({"id": "its own", "by": name}),
@@ -361,18 +362,24 @@ fn a_computer_not_back_yet_after_a_restart_has_its_agents_missing_not_gone() {
     has(&app, "list_agents", "agents", &[("here", 1)]);
     let missing = || {
         let said = |method: &str, field: &str| app.call(method, json!({})).unwrap()[field] == true;
-        let agents = said("list_agents", "partial");
-        assert_eq!(said("list_history", "incomplete"), agents);
-        agents
+        [
+            said("list_agents", "partial"),
+            said("harnesses", "partial"),
+            said("list_history", "incomplete"),
+        ]
     };
-    assert!(missing());
+    wait(
+        || format!("{:?}", missing()),
+        || (missing() == [true; 3]).then_some(()),
+    );
     let link = late.link_listing(&after, listing("late"));
     has(&app, "list_agents", "agents", &[("here", 1), ("late", 1)]);
-    wait(|| "all are there".into(), || (!missing()).then_some(()));
+    let whole = || (missing() == [false; 3]).then_some(());
+    wait(|| format!("{:?}", missing()), whole);
     // Away later, it is just off.
     drop(link);
     has(&app, "list_agents", "agents", &[("here", 1)]);
-    wait(|| "it is off".into(), || (!missing()).then_some(()));
+    wait(|| format!("{:?}", missing()), whole);
 }
 
 /// A person may share an agent with two of the owner's computers: it is one
@@ -728,4 +735,42 @@ fn the_app_has_every_workers_harnesses_and_logos() {
         },
     );
     assert_eq!(ids(), said(&["program", "claude"], &["omp"]));
+}
+
+/// An agent whose harness no worker told yet is not taken for one of none: both lists say
+/// that something is missing until the last linked worker told its own.
+#[test]
+fn harnesses_a_linked_worker_has_not_told_leave_the_lists_partial() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let one = StandIn::join(&coordinator, "one");
+    let _one = one.link_listing(&coordinator, listing("one"));
+    let late = StandIn::join(&coordinator, "late");
+    let link = late.link_listing(
+        &coordinator,
+        Arc::new(|method, _| match method {
+            "harnesses" => bail!("not yet"),
+            _ => lists("late", method),
+        }),
+    );
+    let app = connect(&socket);
+    has(&app, "list_agents", "agents", &[("late", 1), ("one", 1)]);
+    let partial = || {
+        ["harnesses", "list_agents"].map(|method| {
+            let listed = app.call(method, json!({})).ok();
+            listed.map(|listed| listed["partial"] == true)
+        })
+    };
+    let both = |said: bool| {
+        wait(
+            || format!("{:?}", partial()),
+            || (partial() == [Some(said); 2]).then_some(()),
+        );
+    };
+    both(true);
+    link.close();
+    let _link = late.link_listing(&coordinator, listing("late"));
+    has(&app, "list_agents", "agents", &[("late", 1), ("one", 1)]);
+    both(false);
 }
