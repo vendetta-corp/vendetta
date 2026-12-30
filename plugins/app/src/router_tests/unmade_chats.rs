@@ -51,9 +51,17 @@ fn ended(name: &str, ago: i64) -> Value {
     ended
 }
 
-/// The plugin with a chat for each of `before`, killed as it makes the next of
-/// `new`: what it was to make is noted, and no more is on disk.
+/// The plugin with a chat for each of `before`, killed as it makes `new`'s:
+/// what it was to make is noted, and no more is on disk.
 fn killed(before: Vec<Value>, new: Value) -> Killed {
+    let (directory, harness, hub, router) = failed(before, new);
+    drop(router);
+    drop(hub);
+    Killed { directory, harness }
+}
+
+/// The plugin with a chat for each of `before`, whose making of `new`'s failed.
+fn failed(before: Vec<Value>, new: Value) -> (TempDir, Arc<Mutex<Harness>>, Arc<Hub>, Router) {
     let (directory, harness, hub, mut router) = app_fixture("idle");
     let inbox = Arc::new(Inbox::default());
     router.set_inbox(inbox.clone());
@@ -62,7 +70,7 @@ fn killed(before: Vec<Value>, new: Value) -> Killed {
     for _ in 0..3 {
         router.tick().unwrap();
     }
-    // The app's file can't be written from here on.
+    // The app's file can't be written for this one.
     let file = directory.path().join("app-topics.json");
     let kept = fs::read(&file).ok();
     let _ = fs::remove_file(&file);
@@ -70,14 +78,12 @@ fn killed(before: Vec<Value>, new: Value) -> Killed {
     harness.lock().agents.push(new);
     inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
-    drop(router);
-    drop(hub);
     fs::remove_dir(&file).unwrap();
     if let Some(kept) = kept {
         fs::write(&file, kept).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     }
-    Killed { directory, harness }
+    (directory, harness, hub, router)
 }
 
 impl Killed {
@@ -201,4 +207,18 @@ fn an_agent_that_ended_before_the_next_start_still_shows() {
         harness.history.push(ended("b", 0));
     }
     killed.shows(2);
+}
+
+/// A deletion is confirmed before its agent exits, and may be before its event is here.
+#[test]
+fn a_chat_is_not_made_good_for_an_agent_deleted_meanwhile() {
+    let (_directory, harness, _hub, mut router) = failed(vec![agent("idle")], second());
+    let mut request = local_request(&mut router, &harness, DeletionState::Ready);
+    request.conversation_key = "conversation-b".into();
+    request.process_key = "process-b".into();
+    request.topics.clear();
+    harness.lock().deletions = vec![request];
+    router.tick().unwrap();
+    assert_eq!(router.state.topics[1].conversation_key, "conversation-b");
+    assert!(router.state.topics[1].destination.is_none());
 }

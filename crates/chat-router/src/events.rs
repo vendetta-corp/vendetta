@@ -630,13 +630,9 @@ impl Router {
         self.apply_events();
         self.observed.inbox.is_none()
             || !self.observed.bindings_checked
-            || agents.iter().any(|agent| {
-                !self
-                    .state
-                    .topics
-                    .iter()
-                    .any(|topic| topic.conversation_key == agent.conversation_key)
-            })
+            || agents
+                .iter()
+                .any(|agent| !self.has_topic(&agent.conversation_key))
     }
 
     pub(super) fn bindings_checked(&mut self) {

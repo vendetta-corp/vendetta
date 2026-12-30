@@ -152,7 +152,7 @@ impl Router {
 
     /// Whether the conversation `key` has a chat, or had one that was deleted:
     /// not one whose chat is still to be made good.
-    fn has_topic(&self, key: &str) -> bool {
+    pub(super) fn has_topic(&self, key: &str) -> bool {
         let mut topics = self.state.topics.iter();
         topics.any(|topic| topic.conversation_key == key && !self.remakes(topic))
     }
