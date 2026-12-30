@@ -1059,6 +1059,32 @@ fn a_conversation_its_process_left_is_still_recorded() {
 }
 
 #[test]
+fn a_conversation_its_process_left_is_deleted_alone() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("deleted-alone");
+    instance.set_var("XDG_STATE_HOME", dir.path());
+    let _entered = instance.enter();
+    fs::create_dir_all(directory()).unwrap();
+    // The process ended, in the conversation it went on to.
+    let left = entry();
+    let mut next = left.clone();
+    next.session_id = "next".into();
+    next.updated_ms += 1;
+    assert!(append(&directory(), "hook", &left).unwrap());
+    assert!(append(&directory(), "hook", &next).unwrap());
+    let (key, next) = (left.conversation(), next.conversation());
+    let mut left = apart(left);
+    left.exited = true;
+    let receipts = lifecycle::directory();
+    let made = lifecycle::prepare(&receipts, &[(left, Vec::new())]).unwrap();
+    assert!(lifecycle::recover_prepared(&receipts, &made[0]).unwrap());
+    assert_eq!(deleted_for_good(&[&key, &next]).unwrap(), [key.as_str()]);
+    let listed = refresh_conversations(&[], &[], &[&key, &next]);
+    let listed: Vec<_> = listed.iter().map(Entry::conversation).collect();
+    assert_eq!(listed, [next]);
+}
+
+#[test]
 fn a_process_is_a_conversation_only_until_it_names_one() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let instance = vendetta_instance::Instance::new("early");

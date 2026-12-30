@@ -273,6 +273,39 @@ fn a_message_to_a_chat_its_agent_left_by_a_clear_goes_on_with_it() {
     assert!(first.received().iter().all(|text| !text.contains(TEXT)));
 }
 
+/// Deleted, the chat a `/clear` left takes no message any more, and the process it
+/// left it for keeps running the next one.
+#[test]
+fn a_deleted_chat_its_agent_left_by_a_clear_stays_deleted() {
+    let worker = Worker::with_tmux("cleared-deleted", None, |_| String::new());
+    let (first, left) = agent(&worker, "member");
+    worker.0.status(&first, json!({"session_id": "next"}));
+    let next = wait(
+        || "its next conversation listed".into(),
+        || {
+            let listed = worker.call("list_agents", json!({}));
+            let mut agents = listed["agents"].as_array()?.iter();
+            let next = agents.find(|agent| agent["session_id"] == "next")?;
+            next["conversation_key"].as_str().map(str::to_owned)
+        },
+    );
+    let deleted = worker.owner("delete_agent", json!({"agent": left}));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    let listing = worker.call("list_history", json!({"conversation_key": left}));
+    assert_eq!(listing["entries"], json!([]), "{listing}");
+    let gone = json!([{"conversation_key": left}]);
+    assert_eq!(listing["deleted"], gone, "{listing}");
+    cli(&worker, &["send", &left, TEXT]).unwrap_err();
+    assert!(live(&worker, &left).is_none());
+
+    let running = live(&worker, &next).unwrap();
+    assert_eq!(running["pid"], first.pid, "{running}");
+    // Ended, the next one is still the history's.
+    end(&first, &[(&worker, &next)]);
+    let listing = worker.call("list_history", json!({"conversation_key": next}));
+    assert_eq!(listing["entries"][0]["exited"], true, "{listing}");
+}
+
 /// An agent stops one, which pauses it, resumes and restarts it, from the worker
 /// that has it and from another.
 #[test]

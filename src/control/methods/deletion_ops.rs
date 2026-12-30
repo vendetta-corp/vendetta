@@ -491,8 +491,8 @@ impl Control {
                 let (_, panes) = self.snapshot()?;
                 let mut recorded =
                     history::refresh_conversations(&panes, &self.unplaced, &[conversation]);
-                // The process, and what it went on to, are not this one's to delete.
-                recorded.retain(|entry| !history::went_on(entry));
+                let left = recorded.iter().position(history::went_on);
+                let left = left.map(|at| recorded.swap_remove(at));
                 if recorded.is_empty() {
                     // Its history entry is gone, aged out or deleted, but
                     // chats are still bound to it: they go as an exited
@@ -501,6 +501,9 @@ impl Control {
                         self.orphaned_chats(conversation, Told::NotYet, unless_kept, seen)?;
                     if let Some(topics) = chats {
                         return Ok(topics);
+                    }
+                    if let Some(left) = left {
+                        break history::apart(left);
                     }
                     let processes: Vec<String> = running
                         .iter()

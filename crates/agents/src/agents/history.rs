@@ -792,12 +792,12 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
         let before = entries.len();
         let last = entries.last().cloned();
         entries.retain(|saved| {
-            // A running process left it by `/clear` or `/resume`: that record goes
-            // too, or it would pass for a later run. The process stays recorded.
+            // A process left it by `/clear` or `/resume`: that record goes too, or it
+            // would pass for a later run. The process stays recorded.
             let left = last
                 .as_ref()
                 .is_some_and(|last| last.same_process(saved) && !last.same_conversation(entry));
-            if left && saved.same_conversation(entry) && !saved.process_exited() {
+            if left && saved.same_conversation(entry) && !saved.same_process(entry) {
                 left_by.push(saved.clone());
                 return false;
             }
@@ -1575,6 +1575,13 @@ pub fn last_conversation(key: &str) -> Option<String> {
 pub fn went_on(entry: &Entry) -> bool {
     !entry.session_id.is_empty()
         && last_conversation(&entry.process()).is_some_and(|last| last != entry.conversation())
+}
+
+/// `entry`, whose process [`went_on`], as a run of no process here: deleting it leaves
+/// the process, and what it ran since, as they are.
+pub fn apart(mut entry: Entry) -> Entry {
+    entry.boot = "left".into();
+    entry
 }
 
 pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {
