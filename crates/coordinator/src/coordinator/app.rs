@@ -11,7 +11,7 @@
 use super::{
     joins,
     link::settled::{ask_again, cut_off},
-    plugins::{self, Rest},
+    plugins::{self, Rest, UnderWay},
     route::{self, WRAPPING},
     serve::Coordinator,
 };
@@ -285,6 +285,7 @@ struct App {
     /// connection, or the coordinator, lasts.
     namespace: String,
     rest: Option<Rest>,
+    under_way: Arc<UnderWay>,
 }
 
 /// Serves one connection of the coordinator's plugin `plugin`.
@@ -318,21 +319,29 @@ pub(super) fn serve(
         handles: Handles::default(),
         namespace: vendetta_protocol_rt::process::uuid()?,
         rest: None,
+        under_way: Arc::default(),
     };
     while !refused && let Ok(Some(line)) = vendetta_link::read_line(&mut reader) {
         let Ok(Frame::Request { id, method, params }) = serde_json::from_slice::<Frame>(&line)
         else {
             continue;
         };
+        if !app.under_way.begin(id, &method, &params) {
+            let moved = "coordinator_unreachable: not run, the app connects anew; try again";
+            let _ = respond(&conduit, &mut buf, id, Err(anyhow::anyhow!(moved)));
+            break;
+        }
         let answer = match app.answer(id, &method, params) {
             Ok(Some(answer)) => Ok(answer),
             // Its worker answers.
             Ok(None) => continue,
             Err(error) => Err(error),
         };
+        let carried_out = answer.is_ok();
         if respond(&conduit, &mut buf, id, answer).is_err() {
             break;
         }
+        app.under_way.done(id, carried_out);
     }
     if let Some(rest) = app.rest.take() {
         rest.end(coordinator);
@@ -384,6 +393,9 @@ impl App {
         }
         if method == "cancel_alert" && self.cancel_later(id, &params)? {
             return Ok(None);
+        }
+        if method == "service_call" {
+            plugins::note_voice(&coordinator, &self.plugin, &params);
         }
         if let Some(answer) = self.plugin_routed(method, &params)? {
             return Ok(Some(answer));
@@ -845,6 +857,7 @@ impl App {
         }
         let (coordinator, plugin) = (self.coordinator.clone(), self.plugin.clone());
         let (conduit, params) = (self.conduit.clone(), params.clone());
+        let under_way = self.under_way.clone();
         vendetta_instance::Builder::new()
             .name("coord-app-waits".into())
             .spawn(move || {
@@ -859,6 +872,7 @@ impl App {
                     })
                     .and_then(|on| cancel_on(&coordinator, &plugin, &params, on));
                 let _ = respond(&conduit, &mut Reply::default(), id, answer);
+                under_way.done(id, true);
             })?;
         Ok(true)
     }
@@ -885,7 +899,13 @@ impl App {
                 }
                 return Ok(Some(json!({})));
             }
-            let rest = Rest::open(coordinator, &self.plugin, &self.hello, &self.conduit)?;
+            let rest = Rest::open(
+                coordinator,
+                &self.plugin,
+                &self.hello,
+                &self.conduit,
+                &self.under_way,
+            )?;
             self.rest = Some(rest);
         }
         let rest = self.rest.as_mut().context("its worker is gone")?;

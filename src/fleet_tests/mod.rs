@@ -612,9 +612,21 @@ enum Tells {
     ListsLater,
 }
 
+/// What a [`StandIn`] does with a channel opened to it.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Channels {
+    #[default]
+    Serves,
+    /// It stays open and unanswered, its link up.
+    Leaves,
+    Ends,
+}
+
 /// A worker the test plays: joined with its own code, linked by hand,
 /// its channels answered by a script.
 pub(crate) struct StandIn {
+    /// What its links do with channels, and how many were opened.
+    pub channels: Arc<Mutex<(Channels, usize)>>,
     pub id: String,
     pub token: String,
     pub name: String,
@@ -666,6 +678,7 @@ impl StandIn {
             token,
             name: name.into(),
             instance,
+            channels: Arc::default(),
             _dir: dir,
         }
     }
@@ -681,6 +694,7 @@ impl StandIn {
             token: enrollment.token,
             name: name.into(),
             instance,
+            channels: Arc::default(),
             _dir: dir,
         }
     }
@@ -802,10 +816,17 @@ impl StandIn {
         )
         .unwrap();
         let accept = Box::new({
-            let calls = calls.clone();
+            let (calls, channels) = (calls.clone(), self.channels.clone());
+            let left = Mutex::new(Vec::new());
             move || {
                 let (near, far) = std::os::unix::net::UnixStream::pair()?;
-                calls.serve(far, answer.clone())?;
+                let mut channels = channels.lock().unwrap();
+                channels.1 += 1;
+                match channels.0 {
+                    Channels::Serves => calls.serve(far, answer.clone())?,
+                    Channels::Leaves => left.lock().unwrap().push(far),
+                    Channels::Ends => drop(far),
+                }
                 Ok(near)
             }
         });

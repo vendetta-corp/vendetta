@@ -2329,17 +2329,25 @@ vendetta_instance::instance_local! {
 
 /// The harnesses of all the owner's computers, this one's first. Those last told stay while
 /// their computer, or the coordinator, can't be asked: chats of their agents are still there.
+/// `partial` while a linked one never told its own.
 fn harnesses(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> Result<Value> {
     let own: HarnessList = serde_json::from_value(control.call_inner("harnesses", args.clone())?)?;
-    let told = link.map(|link| fleet(link, "harnesses", &json!({})));
+    let (told, silent) = link
+        .and_then(|link| listed(link, "harnesses", &json!({})).ok())
+        .unwrap_or_default();
     let mut others = HARNESSES.lock().unwrap();
-    for (id, _, list) in told.into_iter().flatten() {
+    for (id, _, list) in told {
         if let Ok(list) = serde_json::from_value(list) {
             others.insert(id, list);
         }
     }
+    let partial = silent.iter().any(|worker| !others.contains_key(&worker.id));
     let lists = std::iter::once(own).chain(others.values().cloned());
-    Ok(serde_json::to_value(joins::harnesses(lists))?)
+    let harnesses = HarnessList {
+        partial,
+        ..joins::harnesses(lists)
+    };
+    Ok(serde_json::to_value(harnesses)?)
 }
 
 /// Another worker deleted one of its agents at this worker's call: the

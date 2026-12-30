@@ -279,9 +279,14 @@ fn a_worker_reads_the_harnesses_of_every_computer_for_its_messaging() {
             _ => lists(method),
         })
     };
-    let link = b.link_listing(&coordinator, answer(listed("theirs")));
+    let partial = || a.call("harnesses", json!({"fleet": true}))["partial"] == true;
     let follows = a.0.subscribed(&[vendetta_protocol::Topic::Harnesses]);
+    // Linked, it has not told its own yet.
+    let link = b.link_listing(&coordinator, Arc::new(|method, _| lists(method)));
     a.join(&coordinator, "a");
+    wait(|| "B's are missing".into(), || partial().then_some(()));
+    link.close();
+    let link = b.link_listing(&coordinator, answer(listed("theirs")));
     let ids = |params: Value| -> Vec<String> {
         let read = a.call("harnesses", params);
         let rows = read["harnesses"].as_array().unwrap().iter();
@@ -293,6 +298,7 @@ fn a_worker_reads_the_harnesses_of_every_computer_for_its_messaging() {
     wait(|| format!("{:?}", every()), || has("theirs").then_some(()));
     let own = ids(json!({}));
     assert!(!own.contains(&"theirs".to_owned()), "{own:?}");
+    assert!(!partial());
     assert_eq!(every()[..own.len()], own);
 
     // Another starts there: the worker's messaging hears it, once it can read it.
