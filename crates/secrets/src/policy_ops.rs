@@ -124,22 +124,24 @@ impl Secrets {
     }
 
     /// Keeps each platform config turns off as confirmed off: off applies with
-    /// no question, and on again then waits for the owner.
+    /// no question, and on again then waits for the owner. One that can't be
+    /// saved holds in memory, and each check tries again.
     fn keep_approvals_off(&self) -> Result<()> {
         let current = self.current()?;
         self.with_store(|store| {
             let before = store.confirmed.policy.approvals.clone();
             let off = (current.policy.approvals.into_iter()).filter(|(_, on)| !on);
             store.confirmed.policy.approvals.extend(off);
-            if store.confirmed.policy.approvals == before {
+            let failed = store.confirmed_unsaved;
+            if store.confirmed.policy.approvals == before && !failed {
                 return Ok(());
             }
-            let saved = store.save_confirmed();
-            if saved.is_err() {
-                // Tried again the next time.
-                store.confirmed.policy.approvals = before;
+            if let Err(error) = store.save_confirmed()
+                && !failed
+            {
+                eprintln!("Secrets: a platform's cards are off, but not saved yet: {error:#}");
             }
-            saved
+            Ok(())
         })
     }
 

@@ -2549,6 +2549,30 @@ fn a_platforms_cards_come_back_once_the_owner_confirms() {
     }
 }
 
+/// Off holds while it can't be saved, and is saved once it can be.
+#[test]
+fn an_unsaved_off_holds_and_is_saved_later() {
+    let setup = setup();
+    let write = |text: &str| *setup.config.lock().unwrap() = text.to_owned();
+    let shows = || setup.secrets.approvals_on("telegram").unwrap();
+    setup.secrets.check_pending();
+    // A folder in the file's place: nothing can be saved there.
+    let file = setup.dir.path().join("secrets/confirmed.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    write("[plugins.telegram]\nsecret_approvals = false\n");
+    setup.secrets.check_pending();
+    write("");
+    setup.secrets.check_pending();
+    assert!(!shows());
+    assert_eq!(setup.secrets.requests(&Who::Owner).len(), 1);
+
+    std::fs::remove_dir(&file).unwrap();
+    setup.secrets.check_pending();
+    *setup.secrets.store.lock().unwrap() = None;
+    assert!(!shows());
+}
+
 /// What a terminal listed before a platform's cards came to wait is not a yes to them.
 #[test]
 fn a_yes_covers_only_the_platforms_it_listed() {
