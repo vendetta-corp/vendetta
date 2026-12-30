@@ -2,7 +2,7 @@
 //! long as a command of its runs in the background, though its reply is done.
 
 use super::Desk;
-use crate::jobs::{Jobs, rests};
+use crate::jobs::{Asked, Jobs, rests};
 use crate::tail::{Call, Row, calls};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -43,9 +43,9 @@ struct Task {
     start: Option<String>,
     /// Since when nothing of it runs.
     gone: Option<Instant>,
-    /// A sub-agent's transcript as last looked at: its length, since when it has its work, and
-    /// whether it is done with that.
-    seen: (u64, String, bool),
+    /// A sub-agent's transcript as last looked at: its length, the work it was given, and whether
+    /// it is done with that.
+    seen: (u64, Asked, bool),
     judge: Judge,
 }
 
@@ -82,13 +82,14 @@ impl Task {
 
     fn rests(&mut self, jobs: &Jobs, data: Option<&Path>) -> bool {
         let id = &self.background.id;
-        let (Some(data), Some(since)) = (data, jobs.since(id)) else {
+        let (Some(data), Some(asked)) = (data, jobs.asked(id)) else {
             return false;
         };
-        let length = crate::transcript(data, id).metadata();
+        let length = crate::transcript(data, id).symlink_metadata();
         let length = length.map_or(0, |found| found.len());
-        if self.seen.0 != length || self.seen.1 != since {
-            self.seen = (length, since.to_owned(), rests(data, id, since));
+        if self.seen.0 != length || self.seen.1 != asked {
+            let rests = rests(data, id, &asked);
+            self.seen = (length, asked, rests);
         }
         self.seen.2
     }

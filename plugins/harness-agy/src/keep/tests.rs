@@ -952,14 +952,26 @@ const CHILD: &str = "5550c25d-669c-4a04-9749-d85544c1b90a";
 impl Talk {
     /// A turn that calls `name` at `step`, is answered `told`, and replies.
     fn left(&mut self, step: u64, name: &str, args: Value, told: &str) {
+        self.calls(step, name, args);
+        self.answered(step + 1, "DONE", told);
+        self.reply(step + 2, "Waiting");
+        self.keeper.follow();
+        self.keeper.settle();
+    }
+
+    fn calls(&mut self, step: u64, name: &str, args: Value) {
         self.row(json!({"step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
             "created_at": "2026-12-28T09:00:00Z", "tool_calls": [{"name": name, "args": args}]}));
+        self.keeper.follow();
+        self.keeper.settle();
+    }
+
+    fn answered(&mut self, step: u64, status: &str, told: &str) {
         self.row(
-            json!({"step_index": step + 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            json!({"step_index": step, "source": "MODEL", "type": "GENERIC", "status": status,
             "created_at": "2026-12-28T09:00:01Z",
             "content": format!("Created At: 2026-12-28T09:00:01Z\n{told}")}),
         );
-        self.reply(step + 2, "Waiting");
         self.keeper.follow();
         self.keeper.settle();
     }
@@ -1005,13 +1017,59 @@ fn a_timer_and_a_sub_agent_run_beside_the_agent_until_agy_says_so_over_a_take_ov
     talk.message(8, CHILD, "secret");
     assert!(talk.beside().is_empty());
     assert!(!talk.keeper.work.finished(), "it wakes the agent");
-    // More work for it, which the keeper that took over knows of too.
-    talk.row(json!({"step_index": 9, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
-        "created_at": "2026-12-28T09:02:00Z",
-        "tool_calls": [{"name": "send_message", "args": {"Recipient": CHILD, "Message": "secret"}}]}));
-    talk.keeper.follow();
-    talk.keeper.settle();
-    assert_eq!(talk.beside(), both[1..]);
+    // More work for it, which the keeper that took over knows of too: once the message went out, not
+    // where it failed or the owner stopped it.
+    for (step, status) in [(9, "ERROR"), (11, "CANCELED"), (13, "DONE")] {
+        talk.calls(
+            step,
+            "send_message",
+            json!({"Recipient": CHILD, "Message": "secret"}),
+        );
+        assert!(talk.beside().is_empty(), "{status}");
+        talk = talk.taken_over();
+        let words = format!("Completed At: 2026-12-28T09:02:01Z\nMessage sent to \"{CHILD}\".");
+        talk.answered(step + 1, status, &words);
+        let listed = if status == "DONE" { &both[1..] } else { &[] };
+        assert_eq!(talk.beside(), listed, "{status}");
+    }
+}
+
+#[test]
+fn a_timer_begun_as_the_keeper_is_replaced_keeps_what_it_waits_for() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "wait");
+    talk.said(1, "wait");
+    let args = json!({"DurationSeconds": 900, "Prompt": "secret", "TimerCondition": "any"});
+    talk.calls(2, "schedule", args);
+    let mut talk = talk.taken_over();
+    let told = format!("Tool is running as a background task with task id: {ID}/task-3\n");
+    talk.answered(3, "RUNNING", &told);
+    assert_eq!(talk.beside().len(), 1);
+    talk.message(4, CHILD, "secret");
+    assert!(talk.beside().is_empty());
+}
+
+#[test]
+fn a_sub_agent_left_by_the_owners_stop_is_over_for_the_next_keeper_too() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "wait");
+    talk.said(1, "wait");
+    let told = format!(
+        "Completed At: 2026-12-28T09:00:01Z\nCreated the following subagent:\n{{\n  \"conversationId\": \"{CHILD}\"\n}}"
+    );
+    talk.left(2, "invoke_subagent", json!({"Role": "Look"}), &told);
+    let own = crate::transcript(talk.root.path(), CHILD);
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    let call = json!({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+        "created_at": "2026-12-28T09:00:01Z", "tool_calls": [{"name": "view_file", "args": {}}]});
+    std::fs::write(&own, format!("{call}\n")).unwrap();
+    talk.answered(5, "CANCELED", "");
+    let mut talk = talk.taken_over();
+    let now = Instant::now();
+    talk.keeper.tick(now + Duration::from_secs(2)).unwrap();
+    assert_eq!(talk.beside().len(), 1);
+    talk.keeper.tick(now + Duration::from_secs(60)).unwrap();
+    assert!(talk.beside().is_empty());
 }
 
 #[test]

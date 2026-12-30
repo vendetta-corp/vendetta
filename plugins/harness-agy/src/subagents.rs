@@ -3,14 +3,13 @@
 
 use crate::{
     Agy,
-    jobs::{Job, Jobs, data_of, rests},
+    jobs::{Asked, Job, Jobs, data_of, rests},
     tail::calls,
     transcript,
 };
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
@@ -22,6 +21,7 @@ use vendetta_harness::{
     status::BackgroundKind,
     wire::ToolCall,
 };
+use vendetta_safe_fs::open_regular;
 
 /// How far back a sub-agent's transcript is read for what it does.
 const TAIL: u64 = 256 * 1024;
@@ -40,10 +40,10 @@ struct Parent {
     used: Instant,
 }
 
-/// What a sub-agent's transcript of this length, worked on since then, says.
+/// What a sub-agent's transcript of this length says of the work it was given.
 struct Child {
     length: u64,
-    since: String,
+    asked: Asked,
     does: Option<Does>,
 }
 
@@ -103,23 +103,23 @@ impl Parent {
             .retain(|id, _| running.iter().any(|job| job.id == *id));
         let mut shown = Vec::new();
         for job in running {
-            let since = self.jobs.since(&job.id).unwrap_or_default();
-            let found = transcript(data, &job.id).metadata().ok();
+            let asked = self.jobs.asked(&job.id).unwrap_or_default();
+            let found = transcript(data, &job.id).symlink_metadata().ok();
             let length = found.as_ref().map_or(0, |found| found.len());
             let quiet = found.and_then(|found| found.modified().ok()?.elapsed().ok());
             if quiet.is_some_and(|quiet| quiet > QUIET) {
                 continue;
             }
             let known = self.children.get(&job.id);
-            let known = known.filter(|child| child.length == length && child.since == since);
+            let known = known.filter(|child| child.length == length && child.asked == asked);
             let does = match known {
                 Some(child) => child.does.clone(),
                 None => {
-                    let does = (!rests(data, &job.id, since))
+                    let does = (!rests(data, &job.id, &asked))
                         .then(|| does(&transcript(data, &job.id)).unwrap_or_default());
                     let child = Child {
                         length,
-                        since: since.to_owned(),
+                        asked: asked.clone(),
                         does: does.clone(),
                     };
                     self.children.insert(job.id.clone(), child);
@@ -127,7 +127,7 @@ impl Parent {
                 }
             };
             if let Some(does) = does {
-                shown.push(subagent(job, since, does));
+                shown.push(subagent(job, &asked.since, does));
             }
         }
         shown
@@ -162,7 +162,7 @@ fn line(text: &str, chars: usize) -> Option<String> {
 
 /// The model, and the calls in flight, else the last one, by the transcript's end.
 fn does(path: &Path) -> std::io::Result<Does> {
-    let mut file = File::open(path)?;
+    let mut file = open_regular(path)?;
     let from = file.metadata()?.len().saturating_sub(TAIL);
     file.seek(SeekFrom::Start(from))?;
     let mut bytes = Vec::new();

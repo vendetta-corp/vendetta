@@ -414,7 +414,7 @@ fn classify(line: &[u8]) -> Option<Option<String>> {
         return None;
     }
     let record: Value = serde_json::from_str(text).ok()?;
-    if record["status"] == "CANCELED" || crate::log::stopped(&record) {
+    if crate::log::cut_short(&record) {
         return Some(None);
     }
     Agy.is_user_input(&record)

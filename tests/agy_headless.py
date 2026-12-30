@@ -357,6 +357,11 @@ def main():
             shows()
             wait(lambda: any('SYNTHETIC REPLY BESIDE woke' in row for row in said()), now)
             wait(lambda: agent('idle') and not subagents(), now)
+            send('WORD CUT')
+            [helper] = shows(('subagent', None))
+            (go / 'CUT').touch()
+            shows()
+            wait(lambda: agent('idle') and not subagents(), now)
             print('PASS a timer and a sub-agent are listed over a change of keeper, until they are over', flush=True)
 
             for one in ('STEPS', 'HOLD'):

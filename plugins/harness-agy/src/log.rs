@@ -161,6 +161,11 @@ pub(crate) fn stopped(value: &Value) -> bool {
         && value["error"] == "context canceled by user"
 }
 
+/// Whether a record is a step or a reply that was cut short. The last of a conversation, it rests.
+pub(crate) fn cut_short(value: &Value) -> bool {
+    value["status"] == "CANCELED" || stopped(value)
+}
+
 fn is_hooks(value: &Value) -> bool {
     let content = value["content"].as_str().unwrap_or_default();
     content.contains("system message was injected by ")

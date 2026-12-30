@@ -2,12 +2,11 @@
 //! tells it. Its count, its list and the keeper all go by [`Jobs`].
 
 use crate::{Agy, transcript, valid_id};
-use chrono::DateTime;
+use chrono::{DateTime, FixedOffset};
 use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::VecDeque,
-    fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
@@ -15,6 +14,7 @@ use vendetta_harness::{
     JobOutput, JobWords, Plugin,
     status::{Background, BackgroundKind, MAX_BACKGROUND},
 };
+use vendetta_safe_fs::open_regular;
 
 /// How far back a transcript is read for what still runs.
 pub(crate) const TAIL: u64 = 16 * 1024 * 1024;
@@ -27,6 +27,8 @@ const CHILDREN: usize = 64;
 
 const STARTED: &str = "Tool is running as a background task with task id: ";
 const CHILD: &str = "Created the following subagent:";
+const SENT: &str = "Message sent to ";
+const KILLED: &str = "Successfully killed ";
 const TIMER: &str = "\nTask Description: Timer: ";
 const STILL: &str = "Background command is still running";
 const RESTARTED: &str =
@@ -76,11 +78,21 @@ fn child(record: &Value) -> Option<&str> {
 
 /// The jobs a record gives work to: those that start, and the sub-agents sent a message.
 pub(crate) fn given(record: &Value) -> impl Iterator<Item = &str> {
-    let calls = record["tool_calls"].as_array().into_iter().flatten();
-    let sent = calls.filter(|call| call["name"] == "send_message");
-    let sent = sent.filter_map(|call| call["args"]["Recipient"].as_str());
     let began = started(record).or_else(|| child(record));
-    began.into_iter().chain(sent.filter(|to| valid_id(to)))
+    began.into_iter().chain(sent(record))
+}
+
+/// What a step that went well says.
+fn done(record: &Value) -> Option<&str> {
+    told(record).filter(|_| record["status"] == "DONE")
+}
+
+/// The agents a step's record says a message went out to.
+fn sent(record: &Value) -> impl Iterator<Item = &str> {
+    let to = done(record).and_then(|told| told.strip_prefix(SENT));
+    let to = to.and_then(|to| to.lines().next()).unwrap_or_default();
+    to.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|id| valid_id(id))
 }
 
 /// A message agy brings the agent, of which a record has one: who sent it, and its words.
@@ -123,6 +135,12 @@ fn text<'v>(input: &'v Value, name: &str) -> Option<Cow<'v, str>> {
         .flatten();
     let text = inner.map_or(Cow::Borrowed(text), Cow::Owned);
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// Whose message drops the timer a call sets: a task's or an agent's id, or `any`.
+fn until(input: &Value) -> Option<String> {
+    let until = text(input, "TimerCondition")?;
+    (until == "any" || is_task(&until) || valid_id(&until)).then(|| until.into_owned())
 }
 
 /// What the call that started a job says of it.
@@ -183,7 +201,7 @@ pub(crate) struct Job {
     pub(crate) command: String,
     pub(crate) role: Option<String>,
     pub(crate) sort: Option<String>,
-    /// Whose message a timer is dropped at, of which agy says nothing: a task's id, or `any`.
+    /// Whose message a timer is dropped at, of which agy says nothing: see [`until`].
     until: Option<String>,
 }
 
@@ -198,6 +216,13 @@ impl Job {
     }
 }
 
+/// The work a sub-agent has: since when, and when its parent was stopped after that.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Asked {
+    pub(crate) since: String,
+    stopped: Option<String>,
+}
+
 /// What runs, by the records read so far.
 #[derive(Clone, Default)]
 pub(crate) struct Jobs {
@@ -205,6 +230,9 @@ pub(crate) struct Jobs {
     /// The sub-agents known, and when each was last given work.
     children: VecDeque<(Job, String)>,
     calls: VecDeque<Made>,
+    /// When the turn was last cut short, and whether that is sure: agy cancels steps of its own too,
+    /// and the turn goes on.
+    cut: Option<(String, bool)>,
 }
 
 impl Jobs {
@@ -217,7 +245,7 @@ impl Jobs {
 
     /// Reads on from `at`, at most [`TAIL`] back from the end: where it is now.
     pub(crate) fn follow(&mut self, transcript: &Path, at: u64) -> std::io::Result<u64> {
-        let mut file = File::open(transcript)?;
+        let mut file = open_regular(transcript)?;
         let length = file.metadata()?.len();
         let mut at = at.max(length.saturating_sub(TAIL));
         file.seek(SeekFrom::Start(at))?;
@@ -244,10 +272,15 @@ impl Jobs {
         self.running.iter().any(|job| job.id == id)
     }
 
-    /// Since when the sub-agent `id` has the work it does.
-    pub(crate) fn since(&self, id: &str) -> Option<&str> {
-        let known = self.children.iter().find(|(job, _)| job.id == id);
-        known.map(|(_, since)| since.as_str())
+    /// The work the sub-agent `id` has.
+    pub(crate) fn asked(&self, id: &str) -> Option<Asked> {
+        let (_, since) = self.children.iter().find(|(job, _)| job.id == id)?;
+        let cut = self.cut.as_ref().map(|(at, _)| at);
+        let stopped = cut.filter(|cut| time(cut).is_some() && time(cut) >= time(since));
+        Some(Asked {
+            since: since.clone(),
+            stopped: stopped.cloned(),
+        })
     }
 
     pub(crate) fn ended(&mut self, id: &str) {
@@ -258,19 +291,25 @@ impl Jobs {
     pub(crate) fn read(&mut self, record: &Value) -> bool {
         let at = record["created_at"].as_str().unwrap_or_default();
         for call in crate::tail::calls(record) {
-            if call.name == "send_message" {
-                self.sent(text(&call.input, "Recipient").as_deref(), at);
-            }
             if self.calls.len() >= CALLS {
                 self.calls.pop_front();
             }
-            let starts = ["run_command", "schedule", "invoke_subagent"].contains(&&*call.name);
+            let read = [
+                "run_command",
+                "schedule",
+                "invoke_subagent",
+                "manage_subagents",
+            ];
             self.calls.push_back(Made {
                 step: call.step,
-                input: if starts { call.input } else { Value::Null },
+                input: match read.contains(&&*call.name) {
+                    true => call.input,
+                    false => Value::Null,
+                },
                 name: call.name,
             });
         }
+        self.stopped(record, at);
         if let Some(id) = started(record) {
             self.began(id, false, record);
         } else if let Some(id) = child(record) {
@@ -282,6 +321,13 @@ impl Jobs {
             self.children.push_back((job, at.to_owned()));
         } else if let Some(id) = over(record) {
             self.ended(id);
+        } else if done(record).is_some_and(|told| told.starts_with(KILLED)) {
+            self.killed(record);
+        } else if self
+            .made(record)
+            .is_none_or(|made| made.name == "send_message")
+        {
+            sent(record).for_each(|to| self.sent(to, at));
         }
         let Some((sender, words)) = message(record) else {
             return false;
@@ -294,11 +340,38 @@ impl Jobs {
         true
     }
 
-    fn began(&mut self, id: &str, child: bool, record: &Value) -> Job {
-        // The steps of a reply's calls follow it in their order.
+    /// The call a step's record answers: the steps of a reply's calls follow it in their order.
+    fn made(&self, record: &Value) -> Option<&Made> {
         let step = record["step_index"].as_u64();
-        let made = (self.calls.iter().rev()).find(|call| Some(call.step) == step);
-        let (name, input) = match made {
+        (self.calls.iter().rev()).find(|call| Some(call.step) == step)
+    }
+
+    /// Goes by a record that cuts the turn short, or shows that it went on.
+    fn stopped(&mut self, record: &Value, at: &str) {
+        let reply = record["type"] == "PLANNER_RESPONSE";
+        if crate::log::cut_short(record) {
+            self.cut = Some((at.to_owned(), reply));
+        } else if record["type"] == "USER_INPUT" {
+            self.cut.iter_mut().for_each(|(_, sure)| *sure = true);
+        } else if reply {
+            self.cut.take_if(|(_, sure)| !*sure);
+        }
+    }
+
+    /// The agent ended sub-agents, which its call names.
+    fn killed(&mut self, record: &Value) {
+        let made = self.made(record);
+        let Some(made) = made.filter(|made| made.name == "manage_subagents") else {
+            return;
+        };
+        let all = text(&made.input, "Action").as_deref() == Some("kill_all");
+        let named = made.input["ConversationIds"].to_string();
+        self.running
+            .retain(|job| job.kind != BackgroundKind::Subagent || !all && !named.contains(&job.id));
+    }
+
+    fn began(&mut self, id: &str, child: bool, record: &Value) -> Job {
+        let (name, input) = match self.made(record) {
             Some(made) => (made.name.as_str(), &made.input),
             None if told(record).is_some_and(|told| told.contains(TIMER)) => {
                 ("schedule", &Value::Null)
@@ -316,7 +389,7 @@ impl Jobs {
             command: own("CommandLine").unwrap_or_default(),
             role: own("Role"),
             sort: own("TypeName"),
-            until: own("TimerCondition"),
+            until: until(input),
         };
         self.ended(id);
         if self.running.len() >= MAX_BACKGROUND {
@@ -326,9 +399,9 @@ impl Jobs {
         job
     }
 
-    /// The agent sent a message: a sub-agent that was over works again.
-    fn sent(&mut self, to: Option<&str>, at: &str) {
-        let known = |(job, _): &&mut (Job, String)| Some(job.id.as_str()) == to;
+    /// A message of the agent's went out: a sub-agent that was over works again.
+    fn sent(&mut self, to: &str, at: &str) {
+        let known = |(job, _): &&mut (Job, String)| job.id == to;
         let Some((job, since)) = self.children.iter_mut().find(known) else {
             return;
         };
@@ -344,8 +417,11 @@ impl Jobs {
         let timers = self.running.iter();
         let timers = timers.filter_map(|job| Some((&job.id, job.until.as_ref()?)));
         let children = self.children.iter().map(|(job, since)| (&job.id, since));
-        serde_json::json!({"timers": timers.collect::<Vec<_>>(),
-            "children": children.collect::<Vec<_>>()})
+        // Timers whose start is not told yet.
+        let calls = self.calls.iter().filter(|call| call.name == "schedule");
+        let calls = calls.filter_map(|call| Some((call.step, until(&call.input)?)));
+        serde_json::json!({"timers": timers.collect::<Vec<_>>(), "cut": self.cut,
+            "children": children.collect::<Vec<_>>(), "calls": calls.collect::<Vec<_>>()})
     }
 
     /// From [`noted`](Self::noted), with what ran then.
@@ -354,6 +430,13 @@ impl Jobs {
             serde_json::from_value(noted[name].clone()).unwrap_or_default()
         };
         let timers = pairs("timers");
+        let calls: Vec<(u64, String)> =
+            serde_json::from_value(noted["calls"].clone()).unwrap_or_default();
+        let calls = calls.into_iter().map(|(step, until)| Made {
+            step,
+            name: "schedule".to_owned(),
+            input: serde_json::json!({"TimerCondition": until}),
+        });
         let job = |id: &str, kind| Job {
             id: id.to_owned(),
             kind,
@@ -367,7 +450,8 @@ impl Jobs {
             children: (pairs("children").into_iter())
                 .map(|(id, since)| (job(&id, BackgroundKind::Subagent), since))
                 .collect(),
-            calls: VecDeque::new(),
+            calls: calls.collect(),
+            cut: serde_json::from_value(noted["cut"].clone()).unwrap_or_default(),
         }
     }
 }
@@ -377,24 +461,28 @@ pub(crate) fn data_of(transcript: &Path) -> Option<PathBuf> {
     Some(transcript.ancestors().nth(5)?.to_owned())
 }
 
-/// Whether the sub-agent `id` is done with what it was given `since`, by its own transcript under
-/// `data`: its last record is its reply, and it runs nothing. Its report may not have come, or never.
-pub(crate) fn rests(data: &Path, id: &str, since: &str) -> bool {
+fn time(text: &str) -> Option<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(text).ok()
+}
+
+/// Whether the sub-agent `id` is done with what it was `asked`, by its own transcript under `data`:
+/// its last record is its reply or was cut short, or it wrote nothing since its parent was stopped;
+/// and it runs nothing. Its report may not have come, or never.
+pub(crate) fn rests(data: &Path, id: &str, asked: &Asked) -> bool {
     if !valid_id(id) {
         return false;
     }
     let path = transcript(data, id);
-    let Some(last) = last(&path) else {
-        return false;
-    };
-    let replied = Agy.is_final_record(&last) || crate::log::stopped(&last);
-    let at = |text: &str| DateTime::parse_from_rfc3339(text).ok();
-    let after = last["created_at"].as_str().and_then(at) >= at(since);
-    replied && after && Jobs::of(&path).running.is_empty()
+    let last = last(&path).unwrap_or_default();
+    let wrote = last["created_at"].as_str().and_then(time);
+    let over = Agy.is_final_record(&last) || crate::log::cut_short(&last);
+    let stopped = asked.stopped.as_deref().and_then(time);
+    let rests = over && wrote >= time(&asked.since) || stopped.is_some() && wrote <= stopped;
+    rests && Jobs::of(&path).running.is_empty()
 }
 
 fn last(path: &Path) -> Option<Value> {
-    let mut file = File::open(path).ok()?;
+    let mut file = open_regular(path).ok()?;
     let length = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(length.saturating_sub(LAST)))
         .ok()?;
@@ -408,8 +496,8 @@ fn last(path: &Path) -> Option<Value> {
 /// What the conversation in `transcript` runs now, oldest first.
 pub(crate) fn running(transcript: &Path) -> Vec<Background> {
     let (jobs, data) = (Jobs::of(transcript), data_of(transcript));
-    let works = |job: &&Job| match (&data, jobs.since(&job.id)) {
-        (Some(data), Some(since)) => !rests(data, &job.id, since),
+    let works = |job: &&Job| match (&data, jobs.asked(&job.id)) {
+        (Some(data), Some(asked)) => !rests(data, &job.id, &asked),
         _ => true,
     };
     (jobs.running.iter().filter(works))

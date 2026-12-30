@@ -98,6 +98,11 @@ fn spawned(step: u64) -> Value {
     answers(step, &text)
 }
 
+fn sends(step: u64) -> Value {
+    let input = json!({"Recipient": CHILD, "Message": "on"});
+    makes(step, &[("send_message", input)])
+}
+
 fn message(step: u64, sender: &str, words: &str) -> Value {
     let content = format!(
         "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-28T09:01:00Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={words}\n</SYSTEM_MESSAGE>"
@@ -167,15 +172,41 @@ fn what_runs_is_what_started_and_has_no_end() {
     assert_eq!(with(&[answers(6, &missed)]).len(), 3);
     let notice = "[Notice] All your subagents and background tasks have been stopped due to server restart. More";
     assert!(with(&[message(6, "system", notice)]).is_empty());
-    // More work for a sub-agent that was over.
-    let sent = makes(
-        7,
-        &[("send_message", json!({"Recipient": CHILD, "Message": "on"}))],
+    // More work for a sub-agent that was over, once the message went out.
+    let over = message(6, CHILD, "found");
+    let send = sends(7);
+    let went = answers(8, &format!("Message sent to \"{CHILD}\"."));
+    let two = answers(8, &format!("Message sent to 2 subagents: {CHILD}, {ID}."));
+    let ended = |status: &str| {
+        let mut ended = went.clone();
+        ended["status"] = status.into();
+        ended
+    };
+    let without = [shell.clone(), wait.clone()];
+    assert_eq!(with(&[over.clone(), send.clone()]), without);
+    for status in ["ERROR", "CANCELED"] {
+        let records = [over.clone(), send.clone(), ended(status)];
+        assert_eq!(with(&records), without, "{status}");
+    }
+    let looked = makes(7, &[("run_command", json!({"CommandLine": "a"}))]);
+    assert_eq!(with(&[over.clone(), looked, went.clone()]), without);
+    for went in [went, two] {
+        let records = [over.clone(), send.clone(), went];
+        assert_eq!(with(&records), [shell.clone(), wait.clone(), child.clone()]);
+    }
+    // The agent ends them, by name or all.
+    let killed = answers(
+        8,
+        "Successfully killed 1 subagent(s) and their descendants.",
     );
-    assert_eq!(
-        with(&[message(6, CHILD, "found"), sent]),
-        [shell, wait, child]
-    );
+    for (input, left) in [
+        (json!({"Action": "kill", "ConversationIds": [CHILD]}), 2),
+        (json!({"Action": "kill", "ConversationIds": [ID]}), 3),
+        (json!({"Action": "kill_all"}), 2),
+    ] {
+        let kills = makes(7, &[("manage_subagents", input)]);
+        assert_eq!(with(&[kills, killed.clone()]).len(), left);
+    }
 }
 
 #[test]
@@ -246,6 +277,84 @@ fn a_sub_agent_that_rests_is_over_without_a_report() {
     // From before it was given this, or with its own command running.
     assert!(runs(&[reply("2026-12-28T08:00:30Z")]));
     assert!(runs(&[begins(3, "a"), reply("2026-12-28T09:00:30Z")]));
+    // Cut short in a step or a reply.
+    for (kind, status, error) in [
+        ("GENERIC", "CANCELED", ""),
+        ("PLANNER_RESPONSE", "CANCELED", ""),
+        ("PLANNER_RESPONSE", "ERROR", "context canceled by user"),
+    ] {
+        let mut cut = record(9, "MODEL", kind, String::new());
+        (cut["status"], cut["error"]) = (status.into(), error.into());
+        assert!(!runs(&[cut.clone()]), "{kind} {status}");
+        cut["created_at"] = "2026-12-28T08:00:30Z".into();
+        assert!(runs(&[cut]), "{kind} {status} before its work");
+    }
+}
+
+#[test]
+fn a_sub_agent_left_in_the_middle_is_over_once_its_parent_was_stopped() {
+    let data = Data::new();
+    let at = |mut record: Value, second: u64| {
+        record["created_at"] = format!("2026-12-28T09:00:{second:02}Z").into();
+        record
+    };
+    let call = makes(1, &[("invoke_subagent", json!({"Role": "Look"}))]);
+    let cut = |kind: &str| {
+        let mut cut = at(record(4, "MODEL", kind, String::new()), 20);
+        cut["status"] = "CANCELED".into();
+        cut
+    };
+    let runs = |more: &[Value]| {
+        let records = [&[call.clone(), spawned(2)], more].concat();
+        !data.running(&records).is_empty()
+    };
+    let calls = at(makes(3, &[("view_file", json!({}))]), 10);
+    let failed = at(record(3, "SYSTEM", "ERROR_MESSAGE", String::new()), 10);
+    let next = at(makes(5, &[("view_file", json!({}))]), 21);
+    let prompt = at(record(5, "USER_EXPLICIT", "USER_INPUT", "on".into()), 30);
+    let more = at(makes(6, &[("view_file", json!({}))]), 31);
+    for last in [calls, failed] {
+        data.write(CHILD, &[last]);
+        assert!(runs(&[]), "quiet says nothing");
+        assert!(!runs(&[cut("PLANNER_RESPONSE")]));
+        assert!(!runs(&[cut("GENERIC")]));
+        // A step agy cancelled itself: the turn went on.
+        assert!(runs(&[cut("GENERIC"), next.clone()]));
+        // The next turn takes nothing back.
+        assert!(!runs(&[cut("GENERIC"), prompt.clone(), more.clone()]));
+        // Given work after the stop.
+        let went = at(answers(8, &format!("Message sent to \"{CHILD}\".")), 40);
+        assert!(runs(&[cut("GENERIC"), prompt.clone(), sends(7), went]));
+    }
+    // It went on after the stop.
+    data.write(CHILD, &[at(makes(4, &[("view_file", json!({}))]), 25)]);
+    assert!(runs(&[cut("PLANNER_RESPONSE")]));
+}
+
+#[test]
+fn a_sub_agents_transcript_is_a_regular_file_of_its_own() {
+    use std::os::unix::ffi::OsStrExt;
+    let data = Data::new();
+    let call = makes(1, &[("invoke_subagent", json!({"Role": "Look"}))]);
+    let path = data.write(ID, &[call, spawned(2)]);
+    let mut reply = record(9, "MODEL", "PLANNER_RESPONSE", "Done".into());
+    reply["created_at"] = "2026-12-28T09:00:30Z".into();
+    let own = data.write(CHILD, &[reply]);
+    assert!(running(&path).is_empty() && Agy.subagents(ID, &path).is_empty());
+    let other = data.0.path().join("other.jsonl");
+    std::fs::rename(&own, &other).unwrap();
+    std::os::unix::fs::symlink(&other, &own).unwrap();
+    let told_nothing = || {
+        assert_eq!(running(&path).len(), 1);
+        let shown = Agy.subagents(ID, &path);
+        assert!(shown[0].model.is_none() && shown[0].tools.is_empty());
+    };
+    told_nothing();
+    std::fs::remove_file(&own).unwrap();
+    let pipe = std::ffi::CString::new(own.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a valid path, ended by a zero.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    told_nothing();
 }
 
 #[test]

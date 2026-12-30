@@ -403,15 +403,27 @@ class Turn:
         """A timer any message drops, and a sub-agent at a call of its own until `go/X`, then its report."""
         self.call('schedule', {'DurationSeconds': 900, 'Prompt': f'Owned {word}', 'TimerCondition': 'any'},
                   lambda: self.talk.task('Timer: 900s, Prompt: owned') and None)
-        child = Conversation(self.server.home, str(uuid.uuid4()))
-        child.row('PLANNER_RESPONSE', 'MODEL', model='gemini-4-hydrogen-low',
-                  tool_calls=[{'name': 'run_command', 'args': {'CommandLine': 'owned-look'}}])
-        self.call('invoke_subagent', {'Prompt': 'Owned', 'Role': f'Owned {word} helper', 'TypeName': 'self'}, lambda: self.talk.answer(
-            f'Created the following subagent:\n{{\n  "conversationId": "{child.session}"\n}}\nThe subagent will send you a message') and None)
+        child = self.helper(word)
         self.say(f'SYNTHETIC REPLY {word}')
         self.go(word)
         self.talk.message(child.session, 'Owned report')
         self.say(f'SYNTHETIC REPLY {word} woke')
+
+    def helper(self, word):
+        """A sub-agent, at a call of its own."""
+        child = Conversation(self.server.home, str(uuid.uuid4()))
+        self.call('invoke_subagent', {'Prompt': 'Owned', 'Role': f'Owned {word} helper', 'TypeName': 'self'}, lambda: self.talk.answer(
+            f'Created the following subagent:\n{{\n  "conversationId": "{child.session}"\n}}\nThe subagent will send you a message') and None)
+        child.row('PLANNER_RESPONSE', 'MODEL', model='gemini-4-hydrogen-low',
+                  tool_calls=[{'name': 'run_command', 'args': {'CommandLine': 'owned-look'}}])
+        return child
+
+    def cut(self, word, _):
+        """A sub-agent whose own step is cancelled at `go/X`: it reports nothing."""
+        child = self.helper(word)
+        self.say(f'SYNTHETIC REPLY {word}')
+        self.go(word)
+        child.answer('', 'CANCELED')
 
     def fails(self, word, _):
         said = {'FAULT': 'agent executor error: owned secret',
@@ -426,7 +438,7 @@ class Turn:
 
     WORDS = {'PICTURE': pictures, 'HOLD': holds, 'HELD': holds, 'STEPS': steps, 'APPROVE': runs, 'DECLINE': runs, 'ACROSS': runs,
              'KILLED': runs, 'FREE': runs, 'ASKED': questions, 'DISMISSED': questions, 'FORMED': questions, 'PLAN': plans,
-             'BACKGROUND': background, 'LOST': background, 'BESIDE': beside, 'FAULT': fails,
+             'BACKGROUND': background, 'LOST': background, 'BESIDE': beside, 'CUT': cut, 'FAULT': fails,
              'PASSING': fails, 'LIMIT': fails, 'DIE': dies}
 
 
