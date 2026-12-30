@@ -1,7 +1,7 @@
 ---
 title: "Notifications"
 description: "The worker alerts you when an agent finishes a turn, asks a question, requests approval, or fails."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-30
 lead: false
 ---
 
@@ -53,8 +53,8 @@ A muted agent's chat stays current, but nothing it sends makes a sound: Telegram
 delivers silently, Discord suppresses notifications, and the apps send no push, leave
 it out of the app badge and the browser tab's count, and count nothing it sends while
 muted as unread. A struck-through bell marks it.
-Its own `vendetta alert` and `vendetta timer` still sound, and so does an approval it
-waits on, since only you can answer one.
+Its own `vendetta alert` and `vendetta timer` still sound, and so does an approval, a
+sign-in or a first setup it waits on, since only you can complete one.
 
 Mute or unmute with **Mute** in a chat's menu, `/mute` and `/unmute` in messaging, **d**
 in the chooser, or `vendetta agent mute KEY` and `unmute`. Agents a manager starts begin
