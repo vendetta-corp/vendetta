@@ -157,7 +157,7 @@ impl MessageLogs {
                     if let Some(folder) = &params.folder {
                         copied.share_folder(&params.chat, folder)?;
                     }
-                    copied.session_files(params.owner())
+                    copied.sent_files(params.owner())
                 }) {
                     Err(Error::NoChat | Error::Gone) => None,
                     files => Some(files?),
@@ -167,7 +167,7 @@ impl MessageLogs {
             "log_session_pieces" => {
                 let params: SessionPieces = read(params, method)?;
                 let pieces = self.with(id, |copied| {
-                    copied.session_pieces(params.of.owner(), &params.name)
+                    copied.sent_pieces(params.of.owner(), &params.name)
                 })?;
                 return Ok(json!({ "pieces": pieces }));
             }

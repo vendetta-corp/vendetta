@@ -688,11 +688,11 @@ mod tests {
                     if let Some(folder) = folder {
                         self.copy.share_folder(chat.chat, folder)?;
                     }
-                    let files = self.copy.session_files(chat).ok();
+                    let files = self.copy.sent_files(chat).ok();
                     json!({"files": files, "folder": folder, "looks": !self.old})
                 }
                 "log_session_pieces" => {
-                    json!({"pieces": self.copy.session_pieces(chat, name)?})
+                    json!({"pieces": self.copy.sent_pieces(chat, name)?})
                 }
                 "log_session_looked" if !self.old => {
                     let count = |name: &str| params[name].as_u64().unwrap();
@@ -724,7 +724,7 @@ mod tests {
                     let taken = !matches!(put, Err(Error::NotNext));
                     if taken {
                         put?;
-                        let files = self.copy.session_files(chat)?;
+                        let files = self.copy.sent_files(chat)?;
                         let size = files.iter().find(|file| file.name == name).unwrap().size;
                         self.sent += (size - from) as usize;
                     }
@@ -884,6 +884,32 @@ mod tests {
                 "{lines} lines, between {between}, taken back {taken_back}"
             );
         }
+    }
+
+    /// As when the computer sleeps: the next link goes on where the last one ended.
+    #[test]
+    fn one_cut_off_between_two_pieces_goes_on_there_and_the_copy_stays_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut way = Direct::new(folder.path());
+        let path = folder.path().join("one.jsonl");
+        let owner = Owner::from("a");
+        let old = vec![b'a'; 2 * PIECE + 10];
+        fs::write(&path, &old).unwrap();
+        (Files::default().send(&mut way, owner, &files(&[&path]))).unwrap();
+        let new: Vec<u8> = (0..3 * PIECE).map(|n| (n / PIECE) as u8).collect();
+        let first = NewPiece {
+            hash: &hash(&new[..PIECE]),
+            packed: &pack(&new[..PIECE]).unwrap(),
+        };
+        way.copy
+            .put_session("a", "one.jsonl", 0, Some(&first), None)
+            .unwrap();
+        assert!(way.copied() == old);
+        fs::write(&path, &new).unwrap();
+        way.sent = 0;
+        (Files::default().send(&mut way, owner, &files(&[&path]))).unwrap();
+        assert_eq!(way.sent, 2 * PIECE);
+        assert!(way.copied() == new);
     }
 
     #[test]

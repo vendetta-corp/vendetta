@@ -72,7 +72,12 @@ impl Disk {
 
     /// Whether a harness's own files may still come in.
     pub fn accepts_files(&self) -> Result<()> {
-        if self.free()? < self.room.accept.saturating_mul(2) {
+        self.accepts_files_with(0)
+    }
+
+    /// The same when `bytes` more are written at once.
+    pub fn accepts_files_with(&self, bytes: u64) -> Result<()> {
+        if self.free()? < self.room.accept.saturating_mul(2).saturating_add(bytes) {
             return Err(Error::DiskFull);
         }
         Ok(())

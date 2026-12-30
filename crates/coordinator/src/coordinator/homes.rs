@@ -1607,6 +1607,66 @@ mod tests {
         can_go_on(&Whole::default()).unwrap();
     }
 
+    /// Its computer sleeps while it sends what a turn changed: the copy is as it was before that turn.
+    #[test]
+    fn a_chat_goes_on_from_its_copy_while_a_newer_one_is_still_to_come() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use serde_json::json;
+        use vendetta_message_log::{Chat, Log, Room, hash, pack};
+        let dir = tempfile::tempdir().unwrap();
+        let room = Room {
+            accept: 0,
+            delete: 0,
+        };
+        let mut log = Log::open(&dir.path().join("log"), room).unwrap();
+        log.put_chat(&Chat {
+            id: "a".into(),
+            home: "home".into(),
+            term: 1,
+            harness: "one".into(),
+            conversation: Some("two".into()),
+            project: None,
+            title: None,
+            created_ms: 0,
+            read_n: 0,
+            muted: false,
+            moved_from: None,
+        })
+        .unwrap();
+        let logs = super::super::message_logs::MessageLogs::open(dir.path().join("logs")).unwrap();
+        let call = |method: &str, params| logs.call("home", method, params).unwrap();
+        let changes = log.changes(None, 9, usize::MAX).unwrap();
+        call("log_copy", json!({ "changes": changes }));
+        let put = |from: u64, bytes: &[u8], modified: Option<i64>| {
+            let put = json!({"chat": "a", "name": "it.db", "from": from, "modified": modified,
+                "hash": hash(bytes), "data": STANDARD.encode(pack(bytes).unwrap())});
+            assert_eq!(call("log_session_put", put)["taken"], true);
+        };
+        let copy = || logs.whole_of("home", CHAT).unwrap().unwrap();
+        let state = json!({"name": "it.db", "format": 1, "version": "1.2.3"});
+        let looked = json!({"chat": "a", "files": 1, "left_out": 0, "state": state, "said": 0});
+        put(0, b"old", None);
+        call("log_session_looked", looked);
+        assert!(can_go_on(&copy()).is_err());
+        put(3, b" one", Some(1));
+        can_go_on(&copy()).unwrap();
+        let whole = copy();
+        put(0, b"new", None);
+        assert_eq!(copy(), whole);
+        can_go_on(&copy()).unwrap();
+        // Its own computer is told where to go on.
+        let sent = call("log_session_at", json!({"chat": "a"}));
+        assert_eq!(sent["files"][0]["size"], 3);
+        let pieces = call("log_session_pieces", json!({"chat": "a", "name": "it.db"}));
+        assert_eq!(pieces["pieces"][0]["hash"], hash(b"new"));
+        put(3, b"er", Some(2));
+        assert_eq!(
+            (copy().files[0].size, copy().files[0].modified),
+            (5, Some(2))
+        );
+        can_go_on(&copy()).unwrap();
+    }
+
     /// The copy was whole at its computer's last look, and that has more by now.
     #[test]
     fn a_word_written_since_the_last_look_is_missing() {
