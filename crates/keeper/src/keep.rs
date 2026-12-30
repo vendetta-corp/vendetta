@@ -147,6 +147,8 @@ pub trait Speaker: Sized {
     fn unread(&self) -> Vec<String>;
     /// Tells the record's state anew.
     fn settle(&mut self);
+    /// The program ended: takes what it left and did not say, before the last is noted.
+    fn gone(&mut self) {}
     /// Whether the harness has nothing under way that a next keeper would not know of.
     fn rests(&self) -> bool {
         true
@@ -209,9 +211,18 @@ fn serve<S: Speaker>(speaker: &mut S, socket: &Socket) -> Result<bool> {
 fn adopt<S: Speaker>(pid: u32) -> Result<()> {
     let (mut held, noted) = adopt::take::<S>(pid)?;
     let before = S::before(&noted.session);
-    keep(&noted.session, &mut held, |host| {
-        S::taken_over(host, before, &noted.parts)
-    })
+    let session = noted.session.clone();
+    keep(&session, &mut held, |host| next::<S>(host, before, noted))
+}
+
+/// The harness's side of a program that runs, from what the keeper before `noted`.
+fn next<S: Speaker>(
+    mut host: Host<S::Harness>,
+    before: S::Before,
+    noted: native::Kept,
+) -> Result<S> {
+    host.rows = noted.rows.into();
+    S::taken_over(host, before, &noted.parts)
 }
 
 /// Records why the program `pid` has lost its keeper.
@@ -413,6 +424,7 @@ fn keep<S: Speaker>(
             changed |= speaker.heard(&line);
         }
         if ended {
+            speaker.gone();
             held.note(&speaker)?;
             speaker.desk_mut().host.invalidate();
             let _ = speaker.desk_mut().host.persist();

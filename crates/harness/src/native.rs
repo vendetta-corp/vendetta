@@ -427,6 +427,9 @@ pub struct Kept {
     pub running: bool,
     /// The messages it has and has not read, by command id.
     pub unread: Vec<String>,
+    /// The rows its messages were stored as, newest last: the log may ask only once both are gone.
+    #[serde(default)]
+    pub rows: Vec<StoredRow>,
     /// A line on its way to it may not be whole.
     pub half: bool,
     /// What its keeper's parts know of it.
@@ -1091,6 +1094,7 @@ mod keep_tests {
             session: "one".into(),
             running: false,
             unread: Vec::new(),
+            rows: Vec::new(),
             half: false,
             parts: serde_json::Value::Null,
         };

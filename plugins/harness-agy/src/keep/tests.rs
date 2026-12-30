@@ -1099,3 +1099,15 @@ fn a_sub_agent_that_rests_without_a_report_runs_no_longer() {
     talk.keeper.tick(later(120)).unwrap();
     assert!(talk.beside().is_empty());
 }
+
+#[test]
+fn a_message_written_down_as_agy_ended_is_read_and_its_row_known() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "a secret");
+    talk.said(0, "a secret");
+    assert_eq!(talk.keeper.unread(), [FIRST]);
+    talk.keeper.gone();
+    assert!(talk.keeper.unread().is_empty());
+    let rows = &talk.keeper.desk.host.rows;
+    assert_eq!((rows.len(), rows[0].id.as_str()), (1, FIRST));
+}

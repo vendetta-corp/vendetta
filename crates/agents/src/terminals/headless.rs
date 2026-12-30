@@ -193,12 +193,19 @@ fn adopt(kept: &Kept) -> Result<()> {
     Ok(())
 }
 
-/// Says in the chat of `kept`, which ended, what of its work went with it. One that Vendetta ended
-/// was meant to. False, and nothing is said, while the message log can't hear of what waits.
+/// Tells the message log which rows the messages of `kept`, which ended, are, and says in its chat
+/// what of its work went with it. One that Vendetta ended was meant to. False, and nothing is said
+/// there, while the log can't hear of its messages.
 pub(crate) fn tell_lost(kept: &Kept) -> bool {
     let boot = vendetta_protocol_rt::process::boot_id();
     let (id, pid, start) = (&*kept.provider, kept.pid, &*kept.start);
     let process = vendetta_protocol::process_key(boot, id, pid, start);
+    let chat = (id.to_owned(), kept.session.clone());
+    let deaf = || message_log::inbox::is_kept() && !message_log::inbox::never_opens();
+    let rows = &kept.rows;
+    if !rows.is_empty() && !message_log::were_stored(chat.clone(), rows.clone()) && deaf() {
+        return false;
+    }
     let ended = stopping::ended(&process);
     if ended == Some(EndedBy::Stopped) || stopping::closed(&process) {
         return true;
@@ -207,10 +214,9 @@ pub(crate) fn tell_lost(kept: &Kept) -> bool {
         return false;
     }
     // It says of each when it reads it, so these it never did.
-    let chat = (id.to_owned(), kept.session.clone());
     let again = |unread: &String| message_log::waits_again(chat.clone(), unread.clone());
     let heard = kept.unread.iter().all(again);
-    if !heard && message_log::inbox::is_kept() && !message_log::inbox::never_opens() {
+    if !heard && deaf() {
         return false;
     }
     if ended.is_some() {
@@ -376,6 +382,7 @@ mod tests {
             session: format!("chat-{pid}"),
             running,
             unread: unread.iter().map(|id| (*id).to_owned()).collect(),
+            rows: Vec::new(),
             half,
             parts: Default::default(),
         };
@@ -430,6 +437,7 @@ mod tests {
                 session: "one".into(),
                 running: false,
                 unread: Vec::new(),
+                rows: Vec::new(),
                 half: false,
                 parts: Default::default(),
             };

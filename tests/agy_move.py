@@ -88,16 +88,6 @@ def copied(root, side):
     return last is not None and last in said
 
 
-def leaves(side, *more):
-    """Waits until `side`'s log knows each message sent in the transcript: agy's records name none, so
-    that is lost with the agent that a move ends."""
-    log, = (side.root / 'state').glob('**/log.db')
-    wait(lambda: asked(log, "SELECT count(*) FROM row WHERE kind = 'message' AND source IS NULL"
-                            " AND state <> 'cancelled'") == [(0,)],
-         lambda: f'A message is not known in the transcript\n{side.why()}', SOON)
-    return moved(side, *more)
-
-
 def settled(side, key, there):
     """Waits until the chat's move is done, as `side` is told."""
     told = []
@@ -130,7 +120,7 @@ def main():
 
             (b.home / 'version').unlink()
             assert a.log_beside(), 'The database at a has it all already'
-            leaves(a, key, 'b')
+            moved(a, key, 'b')
             settled(a, key, b)
             a.cli('agent', 'send', key, 'WORD KNOWN')
             wait(lambda: ('assistant', 'SYNTHETIC REPLY FIRST KNOWN MOVED 1') in b.said(),
@@ -145,7 +135,7 @@ def main():
             wait(lambda: b.agent()['state'] == 'running', b.why, SOON)
             waits = moved(b, b.agent()['conversation_key'], 'a')
             assert waits['state'] == 'waiting' and waits['waiting'] == 'turn', waits
-            leaves(b, key, 'a', '--now')
+            moved(b, key, 'a', '--now')
             settled(b, key, a)
             b.cli('agent', 'send', key, 'WORD KNOWN')
             wait(lambda: ('assistant', 'SYNTHETIC REPLY FIRST KNOWN HOLD KNOWN MOVED 2') in a.said(),
@@ -172,7 +162,7 @@ def main():
             print('PASS with its computer off it goes on from the copy')
 
             wait(lambda: b.agent()['state'] == 'idle', b.why, SOON)
-            leaves(b, key, 'a')
+            moved(b, key, 'a')
             settled(b, key, a)
             b.cli('agent', 'send', key, 'WORD KNOWN')
             wait(lambda: ('assistant', 'SYNTHETIC REPLY FIRST KNOWN HOLD KNOWN KNOWN KNOWN MOVED 4') in a.said(),
@@ -181,7 +171,7 @@ def main():
             print('PASS an agent that stayed there is ended before it comes back, and nothing is lost')
 
             wait(lambda: a.agent()['state'] == 'idle', a.why, SOON)
-            leaves(a, key, 'b')
+            moved(a, key, 'b')
             settled(a, key, b)
             wait(lambda: (b.agent() or {}).get('state') == 'idle', b.why, SOON)
             there = b.agent()['process_key']
@@ -197,7 +187,7 @@ def main():
             assert a.holds(key) == by_hand and b.agent()['process_key'] == there, b.why()
             a.cli(*close.split())
             wait(lambda: not a.holds(key), a.why, SOON)
-            leaves(b, key, 'a')
+            moved(b, key, 'a')
             settled(b, key, a)
             print('PASS one opened there by hand is named, and closed by its command it lets the chat come')
     finally:
