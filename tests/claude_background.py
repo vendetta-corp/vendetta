@@ -32,7 +32,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures import tmux_end  # noqa: E402
-from fixtures import anthropic_model, build  # noqa: E402
+from fixtures import anthropic_model, build, claude_mod  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -293,7 +293,7 @@ def main():
             subprocess.run([str(BINARY), '--socket', socket, '--config', str(root / 'config.toml'),
                             'notify', 'stop'], env=env, capture_output=True, timeout=45)
             first.wait(timeout=30)
-            for script in (config / 'skills/vendetta/hooks').glob('*.js'):
+            for script in claude_mod.modules(config).glob('*.js'):
                 with script.open('a') as mod:
                     mod.write('\n// A deploy changed the Mod.\n')
             wait(lambda: {path.name for path in owned_worker.native_records(env).glob('claude-native-*.json')} - helpers,

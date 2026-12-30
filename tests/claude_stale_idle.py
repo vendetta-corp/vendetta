@@ -22,7 +22,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from fixtures import tmux_end  # noqa: E402
+from fixtures import claude_mod, tmux_end  # noqa: E402
 import tmux_control  # noqa: E402
 from sandboxes import RELAY, Owner  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
@@ -103,7 +103,7 @@ def main():
 
         # The Mod is replaced by one that binds but never reports, as one whose
         # timers Claude ended: Claude reloads it while idle.
-        bridge = config / 'skills/vendetta/hooks/bridge.js'
+        bridge = claude_mod.modules(config) / 'bridge.js'
         source = bridge.read_text()
         start = '  start(api) {\n    if (this.enabled) return;\n    this.enabled = true;\n'
         assert source.count(start) == 1, 'The Mod has no start to quiet'
