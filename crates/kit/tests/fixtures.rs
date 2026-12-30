@@ -50,13 +50,18 @@ fn tool_calls_parse_and_name_their_kind() {
         let line = str_of(&case["line"]);
         let parsed = markdown::tool_call(line);
         assert_eq!(
-            parsed.as_ref().map(|(name, _)| name.as_str()),
+            parsed.as_ref().map(|call| call.name.as_str()),
             case["name"].as_str(),
             "{line:?}"
         );
         assert_eq!(
-            parsed.as_ref().and_then(|(_, detail)| detail.as_deref()),
+            parsed.as_ref().and_then(|call| call.detail.as_deref()),
             case["detail"].as_str(),
+            "{line:?}"
+        );
+        assert_eq!(
+            parsed.is_some_and(|call| call.described),
+            case["described"] == true,
             "{line:?}"
         );
     }

@@ -755,6 +755,9 @@ come in the order of their tool lines, the lines themselves removed.
 
 ## Tool details
 
+A tool line is `⏺ Name(input)`, the call's most telling input, or `⏺ Name “description”` for a call
+that describes itself, as Claude's `Bash` does; an app draws a description as words, not as code.
+
 Every tool line of a running turn (`⏺ Bash(cargo test)`) whose harness keys its calls
 ends with U+FDD1, a key, U+FDD1, as a [live edit](#live-edits)'s line does: the key
 is `k` and 12 hex digits of the call's ID. The kit strips the marks and ties each

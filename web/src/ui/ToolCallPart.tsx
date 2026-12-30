@@ -83,7 +83,7 @@ export function ToolCallPart({ text, toolKey, topic }: { text: string; toolKey?:
   if (!toolKey) {
     return (
       <div className="tool-call is-static">
-        <ToolLine name={name} detail={summary} />
+        <ToolLine name={name} detail={summary} described={call?.described} />
       </div>
     );
   }
@@ -135,7 +135,7 @@ export function ToolCallPart({ text, toolKey, topic }: { text: string; toolKey?:
         aria-expanded={open}
         onClick={() => void toggle()}
       >
-        <ToolLine name={name} detail={summary} />
+        <ToolLine name={name} detail={summary} described={call?.described} />
         {loading ? (
           <span className="tool-call__status is-loading" aria-label="Loading">
             <Loader2 size={12} className="spin" aria-hidden />

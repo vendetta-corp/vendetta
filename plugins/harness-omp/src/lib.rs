@@ -468,7 +468,7 @@ impl Plugin for Omp {
             Vec::new()
         }
     }
-    /// The arguments of each call, where `calls` gives its stated intent.
+    /// The arguments of each call, where `calls` may give the whole call.
     fn full_calls<'v>(&self, value: &'v Value) -> Vec<(Option<&'v str>, &'v str, &'v Value)> {
         if value["type"] != "message" || value["message"]["role"] != "assistant" {
             return Vec::new();
@@ -501,7 +501,7 @@ impl Plugin for Omp {
                 .join("\n"),
         )
     }
-    /// `calls` gives omp's stated intent for a call's input; its edits are in the arguments.
+    /// `calls` may give the whole call for its input; its edits are in the arguments.
     fn edit_calls(&self, value: &Value) -> Vec<vendetta_harness::edits::EditCall> {
         let blocks = value["message"]["content"].as_array().into_iter().flatten();
         let calls = blocks

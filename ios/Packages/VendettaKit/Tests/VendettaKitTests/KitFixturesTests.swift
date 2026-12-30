@@ -105,6 +105,7 @@ final class KitFixturesTests: XCTestCase {
             let parsed = ToolCalls.parse(item["line"].string ?? "")
             XCTAssertEqual(parsed?.name, item["name"].string)
             XCTAssertEqual(parsed?.detail, item["detail"].string)
+            XCTAssertEqual(parsed?.described ?? false, item["described"].bool ?? false)
         }
     }
 
@@ -133,7 +134,7 @@ final class KitFixturesTests: XCTestCase {
                         BlockItem(marker: $0["marker"].string ?? "", checked: $0["checked"].bool, blocks: blocks($0["blocks"]))
                     }, joined: false)
                 case "table": .table(header: cells(block["header"]), rows: (block["rows"].array ?? []).map(cells))
-                case "tool": .tool(name: block["name"].string ?? "", detail: block["detail"].string)
+                case "tool": .tool(name: block["name"].string ?? "", detail: block["detail"].string, described: block["described"].bool ?? false)
                 default: .rule
                 }
             }

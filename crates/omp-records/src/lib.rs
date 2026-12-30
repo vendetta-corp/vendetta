@@ -80,8 +80,8 @@ pub fn call_inputs(value: &Value) -> Vec<(&str, &Value)> {
         .collect()
 }
 
-/// Tool calls of an assistant record, summarized by their stated intent when
-/// there is one.
+/// Tool calls of an assistant record with their arguments, or, for one with a stated
+/// intent, the whole call, its intent beside its arguments.
 pub fn calls(value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
     let message = &value["message"];
     if value["type"] != "message" || message["role"] != "assistant" {
@@ -94,7 +94,7 @@ pub fn calls(value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
         .filter(|block| block["type"] == "toolCall")
         .filter_map(|block| {
             let input = if block["intent"].is_string() {
-                &block["intent"]
+                block
             } else {
                 &block["arguments"]
             };

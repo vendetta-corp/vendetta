@@ -62,7 +62,7 @@ export function toolDetailsRoute(url: URL): Response | undefined {
       "⏺ Bash(cargo clippy --all-targets)\uFDD1kfail1\uFDD1",
       "⏺ Grep(tool_detail)\uFDD1ktrunc1\uFDD1",
       "⏺ Read(src/gone.rs)\uFDD1kmiss1\uFDD1",
-      "⏺ Agent(Fix the retry test)\uFDD1kagent1\uFDD1",
+      "⏺ Agent “Fix the retry test”\uFDD1kagent1\uFDD1",
     ].join("\n\n");
     base.responses[0] = `${base.responses[0]}\n\n${extraLines}`;
   }

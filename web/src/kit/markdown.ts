@@ -32,8 +32,8 @@ export type MarkdownBlock =
   | { type: "list"; items: ListItem[]; joined?: boolean }
   | { type: "table"; header: Run[][]; rows: Run[][][] }
   | { type: "rule" }
-  /** A tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`. */
-  | { type: "tool"; name: string; detail?: string };
+  /** A tool call, as a terminal agent shows it; `described` when `detail` is its own description, in words. */
+  | { type: "tool"; name: string; detail?: string; described?: true };
 
 /** The blocks that show collapsed, `start..end`; collapsible once the text is long enough. */
 export interface Cut {

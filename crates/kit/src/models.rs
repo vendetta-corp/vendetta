@@ -1058,7 +1058,9 @@ impl Message {
             None => &self.text,
         };
         crate::markdown::last_tool_call(newest)
-            .map(|(name, detail)| crate::markdown::tool_text(&name, detail.as_deref()))
+            .map(|call| {
+                crate::markdown::tool_text(&call.name, call.detail.as_deref(), call.described)
+            })
             .unwrap_or_default()
     }
 

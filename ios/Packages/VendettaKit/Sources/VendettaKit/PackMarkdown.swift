@@ -23,7 +23,7 @@ extension Pack {
         case 4: .list(items: list { $0.item() }, joined: bool())
         case 5: .table(header: cells(), rows: list { $0.cells() })
         case 6: .rule
-        case 7: .tool(name: str(), detail: ostr())
+        case 7: .tool(name: str(), detail: ostr(), described: bool())
         case let kind: fatalError("the kit packs no block \(kind)")
         }
     }

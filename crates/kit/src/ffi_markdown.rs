@@ -72,10 +72,15 @@ impl Pack {
                 self.list(rows, |p, row| p.cells(row));
             }
             Block::Rule => self.u8(6),
-            Block::Tool { name, detail } => {
+            Block::Tool {
+                name,
+                detail,
+                described,
+            } => {
                 self.u8(7);
                 self.str(name);
                 self.ostr(detail.as_deref());
+                self.bool(*described);
             }
         }
     }

@@ -20,6 +20,10 @@
     { "line" : "⏺ Bash(cargo test --workspace)", "name" : "Bash", "detail" : "cargo test --workspace" },
     { "line" : "  ⏺ TodoWrite", "name" : "TodoWrite", "detail" : null },
     { "line" : "⏺ Read(src/a (copy).rs)", "name" : "Read", "detail" : "src/a (copy).rs" },
+    { "line" : "⏺ Bash “Count the lines (all)”", "name" : "Bash", "detail" : "Count the lines (all)", "described" : true },
+    { "line" : "⏺ Bash(echo “one”)", "name" : "Bash", "detail" : "echo “one”" },
+    { "line" : "⏺ Bash(git commit -m “one” (two))", "name" : "Bash", "detail" : "git commit -m “one” (two)" },
+    { "line" : "⏺ He said “one”", "name" : null, "detail" : null },
     { "line" : "⏺ not a tool line", "name" : null, "detail" : null },
     { "line" : "Bash(cargo test)", "name" : null, "detail" : null }
   ]
