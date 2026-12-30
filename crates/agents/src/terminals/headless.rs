@@ -222,13 +222,15 @@ pub(crate) fn tell_lost(kept: &Kept) -> bool {
     if ended.is_some() {
         return true;
     }
-    let lost = match (kept.half, kept.running) {
+    let left = heard && !kept.unread.is_empty();
+    let lost = match (kept.half, kept.running && !stopping::rested(&process)) {
         (true, _) => "ended while a message was being handed over.",
         (_, true) => "ended in the middle of its turn.",
+        _ if left => "ended.",
         _ => return true,
     };
     let name = vendetta_base::harnesses::get(id).map_or(id, |its| &its.declaration.name);
-    let waits = match heard && !kept.unread.is_empty() || waits_here(kept) {
+    let waits = match left || waits_here(kept) {
         true => " What waited for it goes with your next message.",
         false => "",
     };
@@ -414,6 +416,18 @@ mod tests {
         assert!(
             said(kept(16, true, false, &[])).is_empty(),
             "stopped by the worker before this one"
+        );
+        let key = vendetta_protocol::process_key(boot, "claude", 17, "1");
+        stopping::set_rested(&key, true);
+        assert!(
+            said(kept(17, true, false, &[])).is_empty(),
+            "stopped at rest, and at work only as it ended"
+        );
+        stopping::set_rested(&key, false);
+        assert_eq!(
+            said(kept(17, true, false, &[])),
+            ["claude ended in the middle of its turn."],
+            "it was not stopped after all"
         );
     }
 

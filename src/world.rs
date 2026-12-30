@@ -1137,6 +1137,7 @@ pub(crate) fn agent_main() {
         });
         match request["op"].as_str() {
             Some("inspect") => {
+                response["can_submit"] = json!(true);
                 // The dialogs the test opened in it.
                 if let Ok(open) = std::fs::read_to_string(dir.join(format!("approvals-{pid}"))) {
                     response["approvals"] = serde_json::from_str(&open).unwrap();

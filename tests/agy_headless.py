@@ -19,6 +19,7 @@ owner's.
 - A compaction shows while it runs. After a passing fault of the provider's it goes on by itself; a
   used-up quota reads as a limit with its reset.
 - A failing or a dead agy says so in the chat, not in agy's words, and the next message goes on.
+  One that ended with its reply written lost no turn, and the chat says nothing.
 - It changes to a terminal and back, or is stopped and resumed, in one conversation; no second one
   opens it.
 
@@ -441,6 +442,18 @@ def main():
             answered('AGAIN')
             assert any('in the middle of its turn' in note for note in notes()), notes()
             print('PASS a failing agy and a dead one say so, and the next message goes on', flush=True)
+
+            told = notes()
+            send('WORD WRITTEN')
+            wait(lambda: not any(map(alive, kept)), f'{kept} still run')
+            wait(lambda: not list((owned_worker.native_records(env) / 'keep').glob('*.json')), now)
+            assert notes() == told, notes()
+            got = cli('send', key, 'WORD ONWARD')
+            assert got.returncode == 0 and json.loads(got.stdout).get('submitted') is True, got
+            assert keeps()['conversation_key'] == key, now()
+            answered('ONWARD')
+            assert any('SYNTHETIC REPLY WRITTEN' in row for row in said()) and notes() == told, (said(), notes())
+            print('PASS one that ended with its reply written is not said to have lost its turn', flush=True)
 
             (go / 'TERMINAL').touch()
             for headless in (False, True):

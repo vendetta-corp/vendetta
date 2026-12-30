@@ -1036,6 +1036,11 @@ impl Control {
         if history::save_before_idle_stop(&entry).is_err() {
             return Ok(rejected());
         }
+        // No message given until the claim began a turn, by the checks below, and none is given after.
+        let (conversation, _) = self.identity_keys(id)?;
+        let Some(_claim) = super::conversation::inbox::Claim::of_restart(&conversation) else {
+            return Ok(rejected());
+        };
         let Ok((current, key)) = self.idle_target(id, false, RemoteTeamCheck::Live) else {
             return Ok(rejected());
         };
@@ -1114,12 +1119,17 @@ impl Control {
             None => Vec::new(),
         };
         stopping::begin(&stop, agent.provider.as_str(), &stopped, &*self.terminals);
+        stopping::set_rested(&stop, true);
         if let Err(error) = process.terminate() {
             stopping::forget(&stop);
+            stopping::set_rested(&stop, false);
             let _ = vendetta_agents::agents::bindings::idle_unstop(&marked);
             return Err(error);
         }
-        process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
+        process
+            .wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))
+            // It may run on, and lose a later turn.
+            .inspect_err(|_| stopping::set_rested(&stop, false))?;
         Ok(closed(true))
     }
 
@@ -1452,6 +1462,67 @@ fn local_working_keys(boot: &str, other: &Agent, start: &str) -> Option<[String;
 #[cfg(test)]
 mod unread_tests {
     use super::*;
+
+    /// An idle agent is not stopped while a message is given to it, which may begin a turn; it is
+    /// once that is over.
+    #[test]
+    fn an_idle_agent_is_not_stopped_as_a_message_is_given_to_it() {
+        use crate::world::{wait, worker::Worker};
+        let worker = Worker::start("idle-stop-given", "");
+        worker
+            .instance
+            .set_var("VENDETTA_TEST_INBOX_GIVES_MS", "300");
+        // A program to resume on.
+        let command = worker.launcher(false);
+        worker
+            .configure(&format!("[harnesses.fixture]\ncommand = [{command:?}]\n"))
+            .unwrap();
+        let agent = worker.start_agent(&worker.dir, "given");
+        worker.reply(&agent, "Done");
+        worker.status(&agent, json!({"state": "idle", "headless": true}));
+        let listed = || {
+            let agents = worker.call("list_agents", json!({})).unwrap()["agents"].take();
+            let mut found = agents.as_array().unwrap().iter();
+            let listed = found.find(|listed| listed["pid"] == agent.pid);
+            listed.cloned().unwrap_or_default()
+        };
+        // It was started without a terminal.
+        wait("the agent recorded without a terminal", || {
+            let listed = listed();
+            let key = listed["conversation_key"].as_str().unwrap_or_default();
+            worker.run(|| {
+                let mut runs = history::running(key).into_iter();
+                let own = vendetta_agents::terminals::headless::server();
+                let Some(entry) = runs.find(|entry| entry.server == own) else {
+                    return false;
+                };
+                vendetta_agents::agents::launch::set_headless(&entry, true).unwrap();
+                true
+            })
+        });
+        let mut idle = Value::Null;
+        wait("the agent may be stopped", || {
+            idle = worker
+                .call("idle_agent_status", json!({"id": listed()["id"]}))
+                .unwrap();
+            idle["eligible"] == true
+        });
+        let listed = listed();
+        let key = listed["conversation_key"].as_str().unwrap();
+        let close = || {
+            let ask = json!({"id": listed["id"], "activity_key": idle["activity_key"]});
+            worker.call("close_idle_agent", ask).unwrap()
+        };
+        let giving =
+            worker.run(|| super::super::conversation::inbox::Claim::of_restart(key).unwrap());
+        let closed = close();
+        assert_eq!(closed["terminated"], false, "{closed}");
+        assert!(!worker.run(|| history::process_exited(agent.pid, &agent.start)));
+
+        worker.run(|| drop(giving));
+        let closed = close();
+        assert_eq!(closed["terminated"], true, "{closed}");
+    }
 
     #[test]
     fn a_starting_member_counts_as_working_for_idle_target() {

@@ -640,9 +640,13 @@ impl Speaker for Keeper {
     fn settle(&mut self) {
         self.settle();
     }
-    /// It may have written a message down and ended before its next line.
+    /// It may have written a message down, or the last of its reply, and ended before its next line.
     fn gone(&mut self) {
         self.follow();
+        // The answer its prompt still waits for comes no more.
+        if self.fault.is_none() && self.work.finished() && self.turns.rowed() {
+            self.desk.running = false;
+        }
     }
     fn rests(&self) -> bool {
         !self.desk.running

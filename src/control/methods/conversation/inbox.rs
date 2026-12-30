@@ -36,7 +36,7 @@ const UNSURE_TRIES: u32 = 10;
 const UNSURE: Duration = Duration::from_secs(60);
 /// How many conversations are given to at once.
 const GIVERS: usize = 8;
-/// How long a restart waits for a message that is being given.
+/// How long a restart or an idle stop waits for a message that is being given.
 const GIVES: Duration = Duration::from_secs(5);
 /// How often the files of what waits are dated on.
 const FILES: Duration = Duration::from_secs(60 * 60);
@@ -83,7 +83,7 @@ impl Claim {
             .then(|| Self(conversation.to_owned()))
     }
 
-    /// For a restart, which nothing is given during: the process that ends would have it. One being
+    /// For a restart or an idle stop, which nothing is given during: the process that ends would have it. One being
     /// given is waited for; none when that takes too long.
     pub(in crate::control::methods) fn of_restart(conversation: &str) -> Option<Self> {
         let giving = GIVING.0.lock().unwrap();

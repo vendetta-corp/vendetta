@@ -1111,3 +1111,56 @@ fn a_message_written_down_as_agy_ended_is_read_and_its_row_known() {
     let rows = &talk.keeper.desk.host.rows;
     assert_eq!((rows.len(), rows[0].id.as_str()), (1, FIRST));
 }
+
+#[test]
+fn a_turn_whose_last_row_is_written_is_over_though_agy_ended_before_its_answer() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "a secret");
+    talk.said(0, "a secret");
+    talk.chunk(2, "Well");
+    talk.reply(2, "Well");
+    talk.keeper.gone();
+    assert!(!talk.keeper.desk.running);
+
+    // Read before agy ended, the row says the same.
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "a secret");
+    talk.said(0, "a secret");
+    talk.reply(2, "Well");
+    talk.keeper.tick(Instant::now()).unwrap();
+    assert!(talk.keeper.desk.running, "its answer may be on its way");
+    talk.keeper.gone();
+    assert!(!talk.keeper.desk.running);
+}
+
+#[test]
+fn a_turn_agy_ended_in_the_middle_of_stays_one() {
+    // Words without their row.
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "a secret");
+    talk.said(0, "a secret");
+    talk.chunk(2, "We");
+    talk.keeper.gone();
+    assert!(talk.keeper.desk.running);
+
+    // A message it was given and wrote nowhere, after a whole reply.
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "a secret");
+    talk.said(0, "a secret");
+    talk.reply(2, "Well");
+    talk.answers(FIRST, "end_turn", true);
+    talk.submit(NEXT, "another secret");
+    talk.keeper.gone();
+    assert!(talk.keeper.desk.running);
+    assert_eq!(talk.keeper.unread(), [NEXT]);
+
+    // A step after a whole reply.
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "a secret");
+    talk.said(0, "a secret");
+    talk.reply(2, "Well");
+    talk.keeper.tick(Instant::now()).unwrap();
+    talk.chunk(4, "And");
+    talk.keeper.gone();
+    assert!(talk.keeper.desk.running);
+}

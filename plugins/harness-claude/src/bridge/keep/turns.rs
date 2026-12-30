@@ -59,6 +59,8 @@ pub(super) struct Turns {
     at_once: Option<String>,
     /// A turn goes on, since Claude named what it works with.
     in_turn: bool,
+    /// The last turn has its result, no failure, and Claude began no other since.
+    done: bool,
     /// The messages whose words the next one's row begins with.
     merged: Vec<String>,
     /// That turn took a message after the one it began with.
@@ -227,6 +229,11 @@ impl Turns {
         }
     }
 
+    /// Whether the last turn is over, though Claude may not have said that it rests.
+    pub(super) fn done(&self) -> bool {
+        self.done
+    }
+
     /// The commands Claude takes now, which the apps list.
     fn takes(&mut self, desk: &mut Desk, commands: &Value) {
         let commands = || commands.as_array().into_iter().flatten();
@@ -294,6 +301,7 @@ impl Turns {
             }
             "result" => {
                 (self.in_turn, self.joined) = (false, false);
+                self.done = line["is_error"] != true;
                 if self.now.is_some() && line["num_turns"] == 0 {
                     return self.answered(desk, line["result"].as_str().unwrap_or_default());
                 }
@@ -309,6 +317,7 @@ impl Turns {
                 let running = line["state"] != "idle";
                 // The line's own id names the turn it began.
                 if running && !desk.running {
+                    self.done = false;
                     desk.snapshot().turn = line["uuid"].as_str().map(str::to_owned);
                 }
                 desk.running = running;
@@ -318,7 +327,7 @@ impl Turns {
                 }
             }
             // Each turn begins with it.
-            "init" => (self.in_turn, self.joined) = (true, false),
+            "init" => (self.in_turn, self.joined, self.done) = (true, false, false),
             "status" => compacting(desk, line["status"] == "compacting"),
             "commands_changed" => self.takes(desk, &line["commands"]),
             "session_title_changed" => {
@@ -496,6 +505,7 @@ impl Turns {
         }
         self.read(desk, id.clone());
         self.joined |= self.in_turn;
+        self.done = false;
         if let Some(at) = self.slashes.iter().position(|slash| slash.id == id) {
             desk.within(&id, ENDS);
             let slash = self.slashes.remove(at);

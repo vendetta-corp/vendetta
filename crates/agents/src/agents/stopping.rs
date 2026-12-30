@@ -78,6 +78,35 @@ pub fn ended(key: &str) -> Option<EndedBy> {
         .map(|(_, by)| *by)
 }
 
+vendetta_instance::instance_local! {
+    /// The processes stopped at rest, for being idle, by key, the newest last; kept past their exit.
+    static RESTED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+}
+
+/// Process `key` is about to be stopped for being idle, or was not after all. Unlike a Stop
+/// someone asked for, what was sent to it still goes to its conversation.
+pub fn set_rested(key: &str, stopped: bool) {
+    let mut rested = RESTED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    rested.retain(|other| other != key);
+    if stopped {
+        if rested.len() >= MOST {
+            rested.pop_front();
+        }
+        rested.push_back(key.to_owned());
+    }
+}
+
+/// Whether process `key` was stopped for being idle: a turn it seems to end in is of that stop.
+pub fn rested(key: &str) -> bool {
+    RESTED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .any(|other| other == key)
+}
+
 const CLOSED: &str = "closed-agents.json";
 const CLOSED_LOCK: &str = "closed-agents.lock";
 /// The most closed runs kept; past it the oldest that no file declares goes first.

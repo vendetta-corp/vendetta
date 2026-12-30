@@ -468,10 +468,15 @@ class Turn:
         self.server.update('agent_message_chunk', content={'type': 'text', 'text': 'SYNTHETIC'}, messageId=f'step-{self.talk.step}')
         os._exit(1)
 
+    def written(self, word, _):
+        """Its reply is written down, and it ends before it answers the prompt."""
+        self.talk.row('PLANNER_RESPONSE', 'MODEL', f'SYNTHETIC REPLY {word}', model='gemini-4-hydrogen-low')
+        os._exit(1)
+
     WORDS = {'KNOWN': knows, 'PICTURE': pictures, 'HOLD': holds, 'HELD': holds, 'STEPS': steps, 'APPROVE': runs, 'DECLINE': runs, 'ACROSS': runs,
              'KILLED': runs, 'FREE': runs, 'ASKED': questions, 'DISMISSED': questions, 'FORMED': questions, 'PLAN': plans,
              'BACKGROUND': background, 'LOST': background, 'BESIDE': beside, 'CUT': cut, 'FAULT': fails,
-             'PASSING': fails, 'LIMIT': fails, 'DIE': dies}
+             'PASSING': fails, 'LIMIT': fails, 'DIE': dies, 'WRITTEN': written}
 
 
 def leaves_work(home, talk):
