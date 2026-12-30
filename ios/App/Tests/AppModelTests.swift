@@ -2497,6 +2497,15 @@ final class AppModelTests: XCTestCase {
                         efforts: $0.efforts, launchable: $0.launchable, running: $0.running)
         }
         XCTAssertFalse(model.canSendNow(held))
+        // Without a terminal every agent takes it, whatever its harness does in one.
+        let told = try XCTUnwrap(MockSocket().snapshot()["topics"].array?.first { $0["id"].string == "t-checklist" })
+        guard case .object(var kept) = told else { return XCTFail("the chat is no object") }
+        kept["headless"] = true
+        model.change { $0.applying(["type": "topic", "seq": .number(Double($0.seq + 1)), "topic": .object(kept)]).changes }
+        XCTAssertTrue(model.canSendNow(held))
+        kept["headless"] = false
+        model.change { $0.applying(["type": "topic", "seq": .number(Double($0.seq + 1)), "topic": .object(kept)]).changes }
+        XCTAssertFalse(model.canSendNow(held))
         model.harnesses = harnesses
         // The next turn, what waited, ends soon.
         MockSocket.turnSeconds = 0.5

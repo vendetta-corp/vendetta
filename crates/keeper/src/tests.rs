@@ -155,8 +155,8 @@ fn recovery_rejects_live_helpers_and_replaced_inodes() {
 
 #[test]
 fn a_new_helper_retires_the_live_one_a_reloaded_mod_left() {
-    // This test process stands for the Claude root; its child for the helper
-    // the Mod before the reload started, still running.
+    // This test process stands for the program; its child for the helper
+    // the plugin before the reload started, still running.
     let root = std::process::id();
     let root_start = vendetta_protocol_rt::process::process_start(root);
     let mut earlier = std::process::Command::new("sleep")
@@ -276,8 +276,8 @@ fn orphan_recovery_preserves_live_unknown_and_wrong_root_provenance() {
     );
 }
 
-/// Claude kills a helper with the Mod it unloads, at any moment: what it had begun to bind once
-/// kept every later one of that Claude from starting.
+/// A program may kill a helper with the plugin it unloads, at any moment: what it had begun to bind once
+/// kept every later one of that program from starting.
 #[test]
 fn what_a_helper_killed_as_it_binds_leaves_stops_no_later_one() {
     let whole = br#"{"root":42,"root_start":"77","helper":15543,"helper_start":"17985"#;

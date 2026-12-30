@@ -3,14 +3,15 @@
 //! here is allowed but by the owner's answer.
 
 use super::forms::{self, Card};
-use super::turns::{plain, waiting};
+use super::turns::plain;
 use super::{Desk, Talk, answer};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use vendetta_harness::edits::key_of;
-use vendetta_harness::native::{Approval, DialogEnd, MAX_APPROVAL_ARGUMENTS, MAX_APPROVAL_BYTES};
+use vendetta_harness::native::Approval;
+use vendetta_keeper::MAX_APPROVALS_BYTES;
+use vendetta_keeper::asks::{approval, argument, one_line};
 use vendetta_keeper::wire::{Settlement, fitting};
-use vendetta_keeper::{MAX_APPROVALS_BYTES, MAX_FATES};
 use vendetta_protocol::Answer;
 use vendetta_protocol::prompt_lines::{ends_planning, plan_command};
 use vendetta_protocol::relayed::MAX_PLAN_BYTES;
@@ -118,7 +119,7 @@ impl Asked {
             self.now(desk, mode);
         }
         // Late, another command waits by now, or none: that one was told as uncertain.
-        if waiting(desk).as_deref() != command["id"].as_str() {
+        if desk.waiting() != command["id"].as_str() {
             return None;
         }
         if answered.is_err() {
@@ -172,11 +173,11 @@ impl Asked {
             Asks::Card(_) => None,
         });
         // One answer to the worker holds them all; the rest show as these are answered.
-        let taken = card.and_then(|(card, _)| serde_json::to_vec(&card.question).ok());
+        let taken = card.and_then(|(card, _)| serde_json::to_vec(card.question()).ok());
         let left = MAX_APPROVALS_BYTES.saturating_sub(taken.map_or(0, |said| said.len()));
         let snapshot = desk.snapshot();
         snapshot.approvals = fitting(calls, left);
-        snapshot.question = card.map(|(card, _)| card.question.clone());
+        snapshot.question = card.map(|(card, _)| card.question().clone());
         // A form names none: the worker lets only the owner answer that one.
         snapshot.question_call = card
             .filter(|(card, _)| !card.is_form())
@@ -223,7 +224,12 @@ impl Asked {
                     task.filter(|task| !task.is_empty())
                         .unwrap_or_else(|| "Sub-agent".into())
                 });
-                let mut shown = approval(request_id, tool, request);
+                let call = request["tool_use_id"].as_str();
+                let mut shown = approval(plain(request_id), tool, input, call);
+                shown.reason = request["decision_reason"]
+                    .as_str()
+                    .map(|reason| one_line(reason, 300))
+                    .filter(|reason| !reason.is_empty());
                 shown.agent = agent;
                 let mut rules = Vec::new();
                 if tool == "ExitPlanMode" {
@@ -257,7 +263,7 @@ impl Asked {
         }
         let card = forms::form(request_id, request);
         // One the worker would not take is no card at all, and Claude does not wait on it.
-        if card.question.validate().is_err() {
+        if card.question().validate().is_err() {
             return desk.reply(request_id, card.dismissed());
         }
         self.opens(desk, request_id, &Value::Null, Asks::Card(card));
@@ -271,7 +277,7 @@ impl Asked {
             .iter()
             .enumerate()
             .find_map(|(at, open)| match &open.asks {
-                Asks::Card(card) if *id == card.question.id => Some((at, card)),
+                Asks::Card(card) if *id == card.question().id => Some((at, card)),
                 _ => None,
             });
         let Some((at, card)) = open else {
@@ -334,18 +340,8 @@ impl Asked {
             json!({"behavior": "deny", "message": message})
         };
         desk.reply(&open.request, answer);
-        let ends = &mut desk.host.dialog_ends;
-        if ends.len() >= MAX_FATES {
-            ends.pop_front();
-        }
-        ends.push_back(DialogEnd {
-            call: open.call,
-            tool: shown.tool,
-            allowed,
-            at_ms: chrono::Utc::now().timestamp_millis(),
-            subagent: shown.agent.is_some(),
-            owner: true,
-        });
+        let subagent = shown.agent.is_some();
+        (desk.host).dialog_ended(open.call, shown.tool, allowed, subagent);
         desk.host.finish(Settlement::Accepted, None, None);
         self.show(desk);
     }
@@ -415,90 +411,4 @@ fn always(request: &Value) -> Option<(Vec<Value>, String)> {
         && says.chars().count() <= vendetta_protocol::relayed::MAX_ALWAYS
         && !says.contains(char::is_control);
     whole.then_some((rules, says))
-}
-
-/// `text` as one line of at most `most` characters.
-fn one_line(text: &str, most: usize) -> String {
-    let first = text.lines().map(str::trim).find(|line| !line.is_empty());
-    first
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(most)
-        .collect()
-}
-
-/// An argument as the owner reads it: a text with its lines, anything else as JSON, a control
-/// character by its code.
-fn argument(value: &Value) -> String {
-    let text = match value.as_str() {
-        Some(text) => text.replace("\r\n", "\n"),
-        None => value.to_string(),
-    };
-    let mut said = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c.is_control() && !matches!(c, '\n' | '\t') {
-            true => said += &format!("\\x{:02x}", c as u32),
-            false => said.push(c),
-        }
-    }
-    said
-}
-
-/// Every argument as far as they fit, the shortest first, and whether that is all of them.
-fn arguments(input: &Map<String, Value>) -> (BTreeMap<String, String>, bool) {
-    let mut said: Vec<_> = input
-        .iter()
-        .map(|(name, value)| (name, argument(value)))
-        .collect();
-    said.sort_by_key(|(_, text)| text.len());
-    let (mut full, mut whole, mut left) = (BTreeMap::new(), true, MAX_APPROVAL_BYTES);
-    for (name, mut text) in said {
-        let nameable =
-            !name.is_empty() && name.chars().count() <= 64 && !name.contains(char::is_control);
-        // Room for the name, and for the mark of a cut.
-        let room = left.saturating_sub(name.len());
-        if !nameable || full.len() >= MAX_APPROVAL_ARGUMENTS || room <= 3 {
-            whole = false;
-            continue;
-        }
-        if text.len() > room {
-            whole = false;
-            text.truncate(text.floor_char_boundary(room - 3));
-            text.push('…');
-        }
-        left -= name.len() + text.len();
-        full.insert(name.clone(), text);
-    }
-    (full, whole)
-}
-
-fn approval(request_id: &str, tool: &str, request: &Value) -> Approval {
-    let none = Map::new();
-    let input = request["input"].as_object().unwrap_or(&none);
-    let (full, whole) = arguments(input);
-    let lines = input.iter().filter_map(|(name, value)| {
-        let plain = full.contains_key(name);
-        Some((
-            name.clone(),
-            one_line(value.as_str().filter(|_| plain)?, 200),
-        ))
-    });
-    Approval {
-        id: plain(request_id),
-        tool: tool.to_owned(),
-        input: lines.take(16).collect(),
-        full,
-        whole,
-        plan: None,
-        reason: request["decision_reason"]
-            .as_str()
-            .map(|reason| one_line(reason, 300))
-            .filter(|reason| !reason.is_empty()),
-        agent: None,
-        terminal: false,
-        always: None,
-        words: true,
-        call: request["tool_use_id"].as_str().map(key_of),
-    }
 }

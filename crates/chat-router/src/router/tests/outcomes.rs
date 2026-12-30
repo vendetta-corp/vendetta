@@ -852,6 +852,30 @@ fn send_now_stops_the_turn_for_a_waiting_prompt_only() {
     assert_eq!(interrupts(&harness), 1);
 }
 
+/// Without a terminal a harness that does it in none sends what waits, through its keeper.
+#[test]
+fn an_agent_without_a_terminal_takes_send_now_whatever_its_harness_does_in_one() {
+    for headless in [false, true] {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        {
+            let mut harness = harness.lock();
+            harness.agents[0]["provider"] = json!("agy");
+            harness.agents[0]["headless"] = json!(headless);
+            harness.input_receipt =
+                Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+            harness.prompts = vec![json!({"prompt":"p1","delivery":"waiting"})];
+        }
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        update(&mut router, &harness, 42, "waiting prompt", false);
+        router.tick().unwrap();
+        send_now(&harness, 43, destination, "owner-message-42");
+        router.tick().unwrap();
+        assert_eq!(interrupts(&harness), usize::from(headless));
+        assert_eq!(told(&harness, "cannot be sent sooner"), !headless);
+    }
+}
+
 /// The owner's message joins the running turn between their Send now press
 /// and the interrupt reaching the agent: the turn that took it goes on, as
 /// stopping it would leave the message unanswered (issue 518's 10 silent

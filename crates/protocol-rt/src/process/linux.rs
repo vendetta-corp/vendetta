@@ -575,13 +575,13 @@ pub fn boot_id() -> Option<String> {
 }
 
 /// Every process listed now.
-#[cfg(feature = "test-hooks")]
-pub fn pids() -> impl Iterator<Item = u32> {
+pub fn pids() -> Vec<u32> {
     fs::read_dir("/proc")
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .collect()
 }
 
 pub fn table() -> HashMap<u32, (u32, String)> {

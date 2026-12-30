@@ -221,8 +221,7 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
     );
     let (_, agent) = control.resolve(&id)?;
     ensure!(
-        !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).transcripts
-            || !agent.session_id.is_empty(),
+        !vendetta_agents::agents::harness::of(&agent).transcripts || !agent.session_id.is_empty(),
         "Master conversation is unknown"
     );
     control.prompt_preflight(&id, true, false)?;

@@ -488,7 +488,7 @@ impl Router {
                 return Ok(());
             }
         };
-        if !self.has(agent.provider.as_str(), Capability::DeliversNow) {
+        if !self.can(&agent, Capability::DeliversNow) {
             self.callback_refusal(
                 update,
                 "This agent takes it at its next step; it cannot be sent sooner.",

@@ -38,6 +38,7 @@ fn claude_fixture(place: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
                 h.agents[0]["worker"] = json!({"id": "57d7de7dc0f986f4", "name": "mac"});
             }
             "coordinator" => h.away_from_worker = true,
+            "headless" => h.agents[0]["headless"] = json!(true),
             _ => {}
         }
     }
@@ -66,19 +67,22 @@ fn a_photo_for_an_agent_on_another_machine_goes_as_bytes_and_no_file_is_written_
 
 #[test]
 fn a_photo_for_a_local_agent_without_native_images_is_still_a_file_here() {
-    let (_directory, harness, mut router) = claude_fixture("local");
-    let incoming = photo_update(&router, &harness);
-    harness.lock().rich_updates.push(incoming);
-    router.tick().unwrap();
-    let sent = prompts(&harness);
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0].0, "send_message");
-    assert!(
-        sent[0].1["text"]
-            .as_str()
-            .unwrap()
-            .contains("private local image file")
-    );
+    for place in ["local", "headless"] {
+        let (_directory, harness, mut router) = claude_fixture(place);
+        let incoming = photo_update(&router, &harness);
+        harness.lock().rich_updates.push(incoming);
+        router.tick().unwrap();
+        let sent = prompts(&harness);
+        assert_eq!(sent.len(), 1, "{place}: {sent:?}");
+        assert_eq!(sent[0].0, "send_message", "{place}");
+        assert!(
+            sent[0].1["text"]
+                .as_str()
+                .unwrap()
+                .contains("private local image file"),
+            "{place}"
+        );
+    }
 }
 
 #[test]

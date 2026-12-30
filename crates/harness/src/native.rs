@@ -55,6 +55,17 @@ pub fn detail(id: &str, state: &str) -> String {
     format!("{id}-native-{state}")
 }
 
+/// How a native record's detail begins once a turn failed; its cause may follow.
+pub const FAILED: &str = "Agent error";
+
+/// Whether `detail` is one harness `id`'s native record may have.
+pub fn is_detail(id: &str, detail: &str) -> bool {
+    STATES.iter().any(|state| detail == self::detail(id, state))
+        || detail
+            .strip_prefix(FAILED)
+            .is_some_and(|cause| cause.is_empty() || cause.starts_with(" · "))
+}
+
 pub use vendetta_protocol::relayed::{
     Approval, Delivery, MAX_APPROVAL_ARGUMENTS, MAX_APPROVAL_BYTES, MAX_APPROVALS, Subagent,
     SubagentStatus,
@@ -431,6 +442,13 @@ impl Kept {
             })
             .collect()
     }
+    /// What is noted of the process `pid` started at `start`.
+    pub fn of(pid: u32, start: &str) -> Option<Self> {
+        Self::all()
+            .into_iter()
+            .map(|(_, kept)| kept)
+            .find(|kept| kept.pid == pid && kept.start == start)
+    }
     pub fn runs(&self) -> bool {
         // One without a start says nothing of which process it was.
         !self.start.is_empty()
@@ -513,10 +531,11 @@ fn is_read(path: &Path) -> bool {
 }
 
 /// Whether a keeper started `root`, which reads and writes its pipes, whatever became of the keeper
-/// and its record. Something `root` runs may have its input, never its output too.
+/// and its record. Something `root` runs may have its input, never its output too; and `root` may
+/// write that by another descriptor than its standard output.
 pub fn is_kept(root: u32) -> bool {
     kept_input(root).is_some_and(|input| {
-        vendetta_protocol_rt::process::descriptor(root, 1) == Some(input.with_extension("out"))
+        vendetta_protocol_rt::process::open_files(root).contains(&input.with_extension("out"))
     })
 }
 
@@ -809,6 +828,21 @@ pub fn check_links() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_tells_a_state_or_a_failed_turn() {
+        for told in ["x-native-idle", "Agent error", "Agent error · no network"] {
+            assert!(is_detail("x", told), "{told}");
+        }
+        for told in [
+            "y-native-idle",
+            "x-native-",
+            "Agent errors",
+            "Turn complete",
+        ] {
+            assert!(!is_detail("x", told), "{told}");
+        }
+    }
 
     #[test]
     fn what_runs_completes_only_the_same_model_without_an_effort() {

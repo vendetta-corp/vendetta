@@ -3944,7 +3944,7 @@ fn mcp_form_multiple_of_is_relative_to_zero_not_minimum() {
         }
     });
     let card = forms::form(&"a".repeat(32), &request);
-    let item_id = card.question.questions[0].id.clone();
+    let item_id = card.question().questions[0].id.clone();
     let answer = |value: &str| vendetta_protocol::Answer {
         id: item_id.clone(),
         selected_options: Vec::new(),

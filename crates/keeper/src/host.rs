@@ -169,6 +169,13 @@ impl<H: Harness> Host<H> {
             reads_along: false,
         })
     }
+    /// The program named its conversation, which it has done only once it started.
+    pub fn named(&mut self, session: &str) {
+        if self.first_session.is_empty() {
+            self.first_session = session.to_owned();
+        }
+        self.identity.session_id = session.to_owned();
+    }
     pub fn fresh(&self) -> bool {
         self.own.there() || self.healthy.is_some_and(|at| at.elapsed() < FRESH)
     }
@@ -483,13 +490,12 @@ impl<H: Harness> Host<H> {
                 login_renewed: H::login_renewed(&self.identity.process_start),
             });
         let waiting = state == State::Unknown && self.own.policy_waits();
-        let turn_error = self.snapshot.as_ref().is_some_and(|s| {
-            s.turn_error && self.fresh() && !question && matches!(state, State::Idle | State::Input)
-        });
-        let detail = if turn_error {
-            "Agent error".to_owned()
-        } else {
-            native::detail(
+        let rests = !question && matches!(state, State::Idle | State::Input);
+        let snapshot = self.snapshot.as_ref().filter(|_| rests && self.fresh());
+        let detail = match snapshot.and_then(|s| s.turn_error.as_deref()) {
+            Some("") => native::FAILED.to_owned(),
+            Some(cause) => format!("{} · {cause}", native::FAILED),
+            None => native::detail(
                 &self.identity.provider,
                 match state {
                     State::Running => "running",
@@ -499,7 +505,7 @@ impl<H: Harness> Host<H> {
                     State::Limited => "limited",
                     State::Unknown => "unknown",
                 },
-            )
+            ),
         };
         let now = chrono::Utc::now().timestamp_millis();
         // Heartbeats prove liveness only; activity time moves on observed changes,
