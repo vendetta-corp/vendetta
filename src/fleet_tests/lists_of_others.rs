@@ -318,3 +318,37 @@ fn a_worker_reads_the_harnesses_of_every_computer_for_its_messaging() {
     assert!(has("later"));
     assert_eq!(ids(json!({})), own);
 }
+
+/// A contained host tells no harnesses. A read of the harnesses that names nobody is therefore
+/// no word that this worker is alone: the host's agents stay listed.
+#[test]
+fn a_read_of_the_harnesses_leaves_a_contained_hosts_agents_listed() {
+    let coordinator = Coordinator::start("");
+    let maker = StandIn::join(&coordinator, "maker");
+    let link = maker.link_listing(&coordinator, Arc::new(|method, _| lists(method)));
+    let lab = super::contained::made(&coordinator, &maker, &link, "lab");
+    link.close();
+    let agent = json!({"agents": [{"conversation_key": own("boxed"), "process_key": own("boxed"),
+        "provider": "claude", "cwd": "/", "title": "t"}]});
+    let _lab = lab.link_listing(
+        &coordinator,
+        Arc::new(move |method, _| match method {
+            "list_agents" => Ok(agent.clone()),
+            _ => lists(method),
+        }),
+    );
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let boxed = json!(worker_key(&lab.id, &own("boxed")).unwrap());
+    let has = || {
+        let listed = a.call("list_agents", json!({}));
+        let mut rows = listed["agents"].as_array().unwrap().iter();
+        rows.any(|row| row["conversation_key"] == boxed)
+    };
+    wait(
+        || "the host's agent is listed".into(),
+        || has().then_some(()),
+    );
+    a.call("harnesses", json!({"fleet": true}));
+    assert!(has(), "the host's agent is gone");
+}

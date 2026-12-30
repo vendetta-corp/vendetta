@@ -969,8 +969,8 @@ fn ask_fleet(link: &Arc<Link>, method: &str, args: &Value, most: Duration) -> Re
     let answer = ask(link, "fleet_list", asked, LISTING_TIME)
         .inspect_err(|error| eprintln!("Coordinator: {method} of the fleet: {error:#}"))?;
     let workers = answer["workers"].as_array().cloned().unwrap_or_default();
-    // Not asked of every worker, so nobody's answer to it is no word on the others.
-    if method != HARNESS_LIMITS {
+    // Not every worker has a part in these, so an empty answer is no word on the others.
+    if ![HARNESS_LIMITS, "harnesses"].contains(&method) {
         *ALONE.lock().unwrap() = workers.is_empty().then(std::time::Instant::now);
     }
     let (mut answered, mut failed) = (Vec::new(), Vec::new());
