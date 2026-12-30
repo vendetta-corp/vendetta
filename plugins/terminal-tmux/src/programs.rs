@@ -397,15 +397,7 @@ impl Taps {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .remove(&pane);
             asked.insert(pane.clone(), Instant::now());
-            // `-o`: only while the pane has no pipe, never replacing the owner's.
-            let _ = tmux.call(&[
-                "pipe-pane",
-                "-O",
-                "-o",
-                "-t",
-                &pane,
-                &format!("{command} {pane}"),
-            ]);
+            let _ = pipe_pane(tmux, &pane, &command);
         }
         // What a terminal after this one closes: the pipes this one holds or asked for.
         let ours: BTreeSet<String> = self
@@ -486,14 +478,16 @@ impl Piped {
     }
 }
 
-/// The shell command tmux runs for a pane's pipe, its pane ID to follow.
+/// Pipes a pane's output to `command`. `-o`: only while the pane has no pipe,
+/// never replacing the owner's.
+fn pipe_pane(tmux: &Tmux, pane: &str, command: &str) -> Result<String> {
+    tmux.call(&["pipe-pane", "-O", "-o", "-t", pane, command])
+}
+
 /// Has the server pipe each pane it makes from now on, as [`Taps::pipe_new`] does.
 fn hook(tmux: &Tmux, program: &Path, socket: &Path) -> Result<()> {
     // Its paths hold no quote ([`tap_command`]), and `-o` never replaces a pipe.
-    let command = format!(
-        "pipe-pane -O -o '{} #{{pane_id}}'",
-        tap_command(program, socket)?
-    );
+    let command = format!("pipe-pane -O -o '{}'", tap_command(program, socket)?);
     for name in HOOKS {
         tmux.call(&["set-hook", "-g", name, &command])?;
     }
@@ -509,6 +503,8 @@ pub fn unhook(tmux: &Tmux) {
     }
 }
 
+/// The shell command tmux runs for a pane's pipe. tmux names the pane itself: it
+/// passes the command through strftime first, and macOS's drops the `%` of `%0`.
 fn tap_command(program: &Path, socket: &Path) -> Result<String> {
     let word = |path: &Path| -> Result<String> {
         let text = path.to_str().context("Non-UTF8 path")?;
@@ -519,7 +515,11 @@ fn tap_command(program: &Path, socket: &Path) -> Result<String> {
         );
         Ok(text.to_owned())
     };
-    Ok(format!("exec {} tap {}", word(program)?, word(socket)?))
+    Ok(format!(
+        "exec {} tap {} #{{pane_id}}",
+        word(program)?,
+        word(socket)?
+    ))
 }
 
 fn read_some(fd: &OwnedFd, buffer: &mut [u8]) -> std::io::Result<usize> {
@@ -697,6 +697,38 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_already_open_is_piped_under_its_own_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let (server, fifo) = (directory.path().join("s"), directory.path().join("f"));
+        let name = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: a valid path, ended by a NUL.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let tmux = Tmux::exact(&server);
+        let started = tmux
+            .command()
+            .args(["-f", "/dev/null", "new-session", "-d", "sleep 30"])
+            .status();
+        assert!(started.unwrap().success());
+        let (said, says) = std::sync::mpsc::channel();
+        let told = fifo.clone();
+        // Left waiting if no tap runs: it ends with the process.
+        std::thread::spawn(move || said.send(std::fs::read_to_string(told)));
+        // The tap's stand-in says what it was run with.
+        let command = tap_command(Path::new("/bin/echo"), Path::new("/x.taps")).unwrap();
+        let result = tmux
+            .call(&["list-panes", "-a", "-F", "#{pane_id}"])
+            .and_then(|pane| {
+                let pane = pane.trim().to_owned();
+                pipe_pane(&tmux, &pane, &format!("{command} > {}", fifo.display()))?;
+                Ok((pane, says.recv_timeout(Duration::from_secs(20))??))
+            });
+        let _ = tmux.call(&["kill-server"]);
+        let (pane, ran) = result.unwrap();
+        assert!(pane.starts_with('%'), "{pane}");
+        assert_eq!(ran, format!("tap /x.taps {pane}\n"));
+    }
+
+    #[test]
     fn the_taps_socket_is_not_one_terminal_discovery_probes() {
         let path = socket().unwrap();
         assert_eq!(path.extension().unwrap(), "taps");
@@ -709,7 +741,7 @@ mod tests {
         let socket = Path::new("/run/user/1/vendetta/terminals/x-tmux.taps");
         assert_eq!(
             tap_command(Path::new("/usr/bin/vendetta-terminal-tmux"), socket).unwrap(),
-            "exec /usr/bin/vendetta-terminal-tmux tap /run/user/1/vendetta/terminals/x-tmux.taps"
+            "exec /usr/bin/vendetta-terminal-tmux tap /run/user/1/vendetta/terminals/x-tmux.taps #{pane_id}"
         );
         assert!(tap_command(Path::new("/tmp/a b/x"), socket).is_err());
         assert!(tap_command(Path::new("/tmp/#{x}"), socket).is_err());
