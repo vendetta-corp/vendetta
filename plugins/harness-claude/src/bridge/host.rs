@@ -654,7 +654,7 @@ impl Host {
                 .as_ref()
                 .and_then(|was| was.permission_mode.clone())
         });
-        let title = fresh.and_then(|s| s.title.clone()).or_else(|| {
+        let title = fresh.and_then(|s| s.title.clone()).unwrap_or_else(|| {
             self.observed
                 .as_ref()
                 .filter(|was| was.session == self.identity.session_id)

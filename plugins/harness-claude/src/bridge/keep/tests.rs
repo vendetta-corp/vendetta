@@ -529,6 +529,21 @@ fn a_form_open_as_the_keeper_changes_can_be_declined() {
     form(&mut was, json!({"name": {"type": "string"}}), Value::Null);
     let noted = was.noted().to_string();
     assert!(!noted.contains("It asks"), "{noted}");
+    // Before Claude answers the next one, none shows, and a third would still know of it.
+    let folder = tempfile::tempdir().unwrap();
+    let was_of = &was.desk.host.identity;
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: was_of.pid,
+        process_start: was_of.process_start.clone(),
+        session_id: was_of.session_id.clone(),
+    };
+    let host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    let mut keeper = Keeper::over(host, Default::default(), &was.noted()).unwrap();
+    keeper.settle();
+    assert_eq!(state(&keeper), State::Unknown);
+    assert!(snapshot(&keeper).question.is_none());
+    assert_eq!(keeper.noted()["asks"], was.noted()["asks"]);
     let (mut keeper, _folder) = next(&was, Default::default(), "requires_action", json!([]));
     assert_eq!(state(&keeper), State::Input);
     only_declines(&keeper);
@@ -622,6 +637,10 @@ fn what_cannot_be_shown_is_refused_with_the_reason() {
         (
             tool("ExitPlanMode", json!({"plan": "x".repeat(50_000)})),
             "over 48 KB",
+        ),
+        (
+            tool("Bash", json!("rm -r /")),
+            "can't show the owner this call",
         ),
     ] {
         asks(&mut keeper, request);
@@ -1238,6 +1257,73 @@ fn wakeups_come_from_stop_hook_session_crons_and_rejoin() {
 }
 
 #[test]
+fn a_failed_turn_has_the_wakeups_counted_again() {
+    let (mut keeper, _folder) = keeper();
+    keeper.heard(
+        &json!({"type": "control_request", "request_id": "hook", "request": {
+        "subtype": "hook_callback", "callback_id": "stop",
+        "input": {"hook_event_name": "Stop", "session_crons": [{"id": "one"}, {"id": "two"}]}}}),
+    );
+    for left in [1, 0] {
+        keeper.desk.out.clear();
+        runs(&mut keeper, "running");
+        hears(
+            &mut keeper,
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#,
+        );
+        runs(&mut keeper, "idle");
+        assert!(snapshot(&keeper).goes_on);
+        let mut out = keeper.desk.out.iter();
+        let asked = out.find(|line| line["request"]["subtype"] == "initialize");
+        let id = asked.unwrap()["request_id"].clone();
+        keeper.heard(
+            &json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": id, "response": {"work_in_flight": {"session_crons": left}}}}),
+        );
+        assert_eq!(snapshot(&keeper).goes_on, left > 0);
+    }
+}
+
+#[test]
+fn the_next_keeper_hears_the_answer_of_a_command_under_way() {
+    let list = json!({"type": "system", "subtype": "commands_changed", "commands": [
+        {"name": "model", "builtin": true}]});
+    let begun = |text: &str| {
+        let (mut was, folder) = keeper();
+        was.heard(&list);
+        let worker = submit(&mut was, text);
+        runs(&mut was, "running");
+        lifecycle(&mut was, "queued");
+        lifecycle(&mut was, "started");
+        drop((worker, folder));
+        was
+    };
+    let switch = |keeper: &Keeper| {
+        let switch = snapshot(keeper).switch.as_ref().unwrap();
+        (switch.running, switch.took.clone())
+    };
+    let was = begun("/model opus");
+    let (mut keeper, _folder) = next(&was, Default::default(), "running", json!([]));
+    assert_eq!(switch(&keeper), (true, None));
+    // The worker, which heard nothing of it, gives it again.
+    let worker = submit(&mut keeper, "/model opus");
+    let said = "Set model to `Opus 5.6` for this session only";
+    keeper.heard(&json!({"type": "result", "num_turns": 0, "result": said}));
+    lifecycle(&mut keeper, "completed");
+    assert!(answered(worker).unwrap().contains(said));
+    assert_eq!(switch(&keeper), (false, Some("opus".into())));
+    let runs_on = snapshot(&keeper).effort.as_ref().unwrap().running(None);
+    assert_eq!(runs_on.model, "Opus 5.6");
+    // It ended while no keeper listened: nothing is under way.
+    let (keeper, _folder) = next(&was, Default::default(), "idle", json!([]));
+    assert_eq!(switch(&keeper), (false, None));
+    assert_eq!(keeper.noted()["turns"]["now"], Value::Null);
+    // Only a name is noted, no other words.
+    let noted = begun("/model some private words").noted().to_string();
+    assert!(!noted.contains("private"), "{noted}");
+}
+
+#[test]
 fn context_cost_model_and_effort_refresh_on_change_not_timer() {
     let folder = tempfile::tempdir().unwrap();
     let identity = Identity {
@@ -1602,6 +1688,25 @@ fn unanswered_context_and_usage_requests_are_replaced_and_compaction_clears_cont
         .unwrap();
     assert_eq!(usage.context.as_ref().unwrap().used, 12000);
     assert_eq!(usage.cost_usd, Some(0.02));
+
+    // From a compaction's start none is shown, nor asked for before its end.
+    let context = |keeper: &Keeper| {
+        let usage = snapshot(keeper).usage.as_ref().unwrap();
+        usage.context.as_ref().map(|context| context.used)
+    };
+    keeper.desk.out.clear();
+    keeper.heard(&json!({"type": "system", "subtype": "status", "status": "compacting"}));
+    assert_eq!(context(&keeper), None);
+    keeper.heard(&json!({"type": "system", "subtype": "compact_boundary"}));
+    assert!(find_req(&keeper.desk.out, "get_context_usage").is_none());
+    keeper.heard(&json!({"type": "system", "subtype": "status", "status": null}));
+    let after = find_req(&keeper.desk.out, "get_context_usage").unwrap();
+    keeper.heard(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": after, "response": {"totalTokens": 3000, "maxTokens": 200000}}}),
+    );
+    assert_eq!(context(&keeper), Some(3000));
+    keeper.desk.out.clear();
 
     // Compaction clears stale context immediately until the fresh get_context_usage answers.
     keeper.heard(&json!({"type": "system", "subtype": "compact_boundary"}));
@@ -2655,6 +2760,8 @@ fn initial_name_renames_new_session_and_sets_record_title_until_changed() {
     };
     let fresh = launch(&["claude", "--name", "HeadlessSub"]);
     assert!(!fresh.resumed);
+    let id = fresh.session.as_bytes();
+    assert!(id[14] == b'4' && b"89ab".contains(&id[19]), "a UUID v4");
     assert_eq!(fresh.name.as_deref(), Some("HeadlessSub"));
     let resumed = launch(&["claude", "--resume", UUID, "--name", "Ignored"]);
     assert!(resumed.resumed);
@@ -2698,19 +2805,35 @@ fn initial_name_renames_new_session_and_sets_record_title_until_changed() {
         rename["request"],
         json!({"subtype": "rename_session", "title": "HeadlessSub"})
     );
-    assert_eq!(snapshot(&keeper).title.as_deref(), Some("HeadlessSub"));
+    assert_eq!(snapshot(&keeper).title, Some(Some("HeadlessSub".into())));
 
     // session_title_changed updates snapshot.title, and an empty title clears it.
     hears(
         &mut keeper,
         r#"{"type":"system","subtype":"session_title_changed","title":"Renamed By User"}"#,
     );
-    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Renamed By User"));
+    assert_eq!(
+        snapshot(&keeper).title,
+        Some(Some("Renamed By User".into()))
+    );
     hears(
         &mut keeper,
         r#"{"type":"system","subtype":"session_title_changed","title":""}"#,
     );
-    assert_eq!(snapshot(&keeper).title, None);
+    let recorded = |keeper: &mut Keeper| {
+        keeper.desk.host.healthy = Some(Instant::now());
+        keeper.desk.host.persist().unwrap();
+        let record = native::NativeRecord::read(&folder.path().join("record.json"));
+        record.unwrap().hook.title
+    };
+    // Cleared, it stays so; a snapshot that says nothing of it, as the Mod's, leaves it.
+    assert_eq!(recorded(&mut keeper), None);
+    keeper.desk.snapshot().title = Some(Some("Named".into()));
+    assert_eq!(recorded(&mut keeper).as_deref(), Some("Named"));
+    keeper.desk.snapshot().title = None;
+    assert_eq!(recorded(&mut keeper).as_deref(), Some("Named"));
+    keeper.desk.snapshot().title = Some(None);
+    assert_eq!(recorded(&mut keeper), None);
 }
 
 /// Sends a `live` read request on `keeper`'s socket interface; returns the reader's end.
@@ -3576,7 +3699,10 @@ fn a_conversation_is_named_once_from_what_its_owner_asked() {
         named["request"],
         json!({"subtype": "rename_session", "title": "Generated Title"})
     );
-    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Generated Title"));
+    assert_eq!(
+        snapshot(&keeper).title,
+        Some(Some("Generated Title".into()))
+    );
 
     // If session_title_changed arrives before the answer, the interim name stays.
     let (mut keeper, _folder) = self::keeper();
@@ -3592,7 +3718,10 @@ fn a_conversation_is_named_once_from_what_its_owner_asked() {
         "request_id": asked["request_id"], "response": {"title": "Late Generated"}}}),
     );
     assert!(keeper.desk.out.is_empty());
-    assert_eq!(snapshot(&keeper).title.as_deref(), Some("Chosen Meanwhile"));
+    assert_eq!(
+        snapshot(&keeper).title,
+        Some(Some("Chosen Meanwhile".into()))
+    );
 
     // One that has a name keeps it.
     let (mut keeper, _folder) = self::keeper();

@@ -37,6 +37,7 @@ pub(super) fn take(pid: u32) -> Result<(Held, Kept)> {
         start: noted.start.clone(),
         pipes,
         told: true,
+        errors: None,
         half: noted.half,
         noted: Vec::new(),
     };

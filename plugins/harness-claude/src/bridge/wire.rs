@@ -413,8 +413,9 @@ pub(super) struct Snapshot {
     /// The main conversation is being compacted.
     pub(super) compacting: bool,
     /// The conversation's display name as the keeper knows it (from `--name` or
-    /// `session_title_changed`), until the transcript has it.
-    pub(super) title: Option<String>,
+    /// `session_title_changed`), until the transcript has it: `Some(None)` once it was cleared,
+    /// `None` while nothing was said of it, as the Mod never does.
+    pub(super) title: Option<Option<String>>,
 }
 impl Snapshot {
     pub(super) fn read(bytes: &[u8]) -> Result<Self> {
