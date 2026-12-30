@@ -1189,6 +1189,12 @@ pub struct PageFile {
     /// What was kept here earlier: its sandbox could not be asked.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub copy: bool,
+    /// The person who shared the page's sandbox; none for the worker's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// The project sandbox that has the page; none for the worker's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

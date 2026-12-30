@@ -1,7 +1,7 @@
 ---
 title: "People"
 description: "A person is a Vendetta of their own on this host: their own worker, Master, schedules, address, and paired devices, running under your account."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-31
 lead: false
 ---
 
@@ -34,6 +34,9 @@ vendetta share ana                  # what Ana has, and where each item comes fr
 vendetta share ana --skill writing-plans  # --off turns it off
 vendetta share groceries --with ana # share your project groceries with Ana
 ```
+
+A new person's name has no two dashes together and none at an end, and is not that of a
+[sandbox project](/running/sandboxes/#sandbox-projects).
 
 Run them as yourself; nothing needs `sudo`. `--dry-run` on `add`, `update`, and `remove`
 prints every step and runs nothing. Every step checks before it acts, so rerunning a

@@ -91,13 +91,14 @@ pub(super) fn call(
                 }
             };
             Box::new(move |shared| {
-                let (copy, silent) = match fetch(shared, at.as_deref(), &page, &name) {
+                let from = from.as_deref();
+                let (copy, silent) = match fetch(shared, from, at.as_deref(), &page, &name) {
                     Ok(copy) => (copy, None),
                     // The copy here opens while its worker cannot say how the page is.
                     Err(error) if vendetta_protocol_rt::unanswered(&error) => (true, Some(error)),
                     Err(answer) => return Err(answer),
                 };
-                let opened = shared.hub.lock().open_page(from.as_deref(), &name, copy);
+                let opened = shared.hub.lock().open_page(from, &name, copy);
                 opened
                     .map_err(|missing| silent.unwrap_or(missing))
                     .map(Some)
@@ -138,15 +139,25 @@ pub(super) fn call(
 }
 
 /// Copies the page as the worker `at` has it now, this one for a sandbox's here,
-/// as `name`: whether what it has is itself a copy, of a sandbox's it could not
+/// as `name`, for the chat `from`: whether what it has is itself a copy, of a sandbox's it could not
 /// ask.
-fn fetch(shared: &Shared, at: Option<&str>, page: &str, name: &str) -> Result<bool> {
+fn fetch(
+    shared: &Shared,
+    from: Option<&str>,
+    at: Option<&str>,
+    page: &str,
+    name: &str,
+) -> Result<bool> {
     let mut args = json!({"page": page});
     if let Some(at) = at {
         args["at"] = json!(at);
     }
     let reply = client(shared)?.call("read_page", args)?;
-    let pages = shared.hub.lock().pages.clone();
+    let pages = {
+        let state = shared.hub.lock();
+        state.check_takes(from, &reply)?;
+        state.pages.clone()
+    };
     crate::router::keep_page(&pages, name, &reply)?;
     Ok(reply["copy"] == true)
 }

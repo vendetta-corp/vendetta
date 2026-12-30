@@ -11,6 +11,7 @@ use std::sync::{Arc, atomic::Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 use vendetta_protocol::rpc::chat_log::LogRow;
+use vendetta_protocol::rpc::people::{ListSandboxes, PeopleList, SandboxList};
 
 /// How often the admin flag and shares are read again without an event.
 #[cfg_attr(test, allow(dead_code))]
@@ -92,6 +93,20 @@ fn named(shared: &Shared, people: &Value) {
     }
 }
 
+/// Notes the other people of `people`, and the sandboxes of `list_sandboxes`:
+/// whose a page is goes by their names.
+fn page_people(shared: &Shared, people: &PeopleList) {
+    let names = people.people.iter().map(|person| person.name.clone());
+    shared.hub.lock().set_page_people(names.collect());
+}
+
+fn page_sandboxes(shared: &Shared, listed: SandboxList) {
+    let sandboxes = listed.sandboxes.into_iter();
+    let sandboxes = sandboxes.map(|it| (it.worker.map(|worker| worker.id), it.name));
+    let mut hub = shared.hub.lock();
+    hub.set_page_sandboxes(sandboxes.collect());
+}
+
 /// Before `rows` are drawn: whose the messages of a shared chat are takes this person's name.
 pub(super) fn know_me<'a>(shared: &Shared, rows: impl IntoIterator<Item = &'a LogRow>) {
     let mut rows = rows.into_iter();
@@ -117,30 +132,40 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
         .spawn(move || {
             let mut events: Option<vendetta_protocol_rt::Client> = None;
             let mut checked: Option<Instant> = None;
-            // `people` not yet read on this connection: tried every second until it is.
+            // `people` and the sandboxes not yet read on this connection: tried
+            // every second until they are.
             let mut people_due = true;
+            let mut sandboxes_due = true;
             while !shared.stop.load(Ordering::Acquire) {
                 let Some(fresh) = resubscribe(
                     &shared,
                     &mut events,
-                    &[Topic::People, Topic::Shares, Topic::Projects],
+                    &[
+                        Topic::People,
+                        Topic::Shares,
+                        Topic::Projects,
+                        Topic::Sandboxes,
+                    ],
                 ) else {
                     continue;
                 };
                 if fresh {
                     checked = None;
                     people_due = true;
+                    sandboxes_due = true;
                 }
                 let client = events.as_ref().expect("connected");
                 let wait = match checked {
-                    Some(at) if !people_due => RECHECK.saturating_sub(at.elapsed()),
+                    Some(at) if !people_due && !sandboxes_due => {
+                        RECHECK.saturating_sub(at.elapsed())
+                    }
                     _ => Duration::from_secs(1),
                 };
                 let mut changed: Vec<Event> = match client.next_event(wait) {
                     Ok(Some(event)) => vec![event],
-                    Ok(None) if people_due => vec![Event::People],
+                    Ok(None) if people_due || sandboxes_due => Vec::new(),
                     Ok(None) if checked.is_some_and(|at| at.elapsed() < RECHECK) => continue,
-                    Ok(None) => vec![Event::People, Event::Shares],
+                    Ok(None) => vec![Event::People, Event::Shares, Event::Sandboxes],
                     Err(_) => {
                         events = None;
                         continue;
@@ -149,6 +174,9 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                 changed.extend(client.drain_events().unwrap_or_default());
                 if people_due && !changed.contains(&Event::People) {
                     changed.push(Event::People);
+                }
+                if sandboxes_due && !changed.contains(&Event::Sandboxes) {
+                    changed.push(Event::Sandboxes);
                 }
                 if checked.is_none() {
                     changed.push(Event::Shares);
@@ -161,6 +189,15 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                     let admin = value["me"]["admin"].as_bool().unwrap_or(false);
                     shared.admin.store(admin, Ordering::Release);
                     named(&shared, &value);
+                    if let Ok(people) = serde_json::from_value(value) {
+                        page_people(&shared, &people);
+                    }
+                }
+                if changed.contains(&Event::Sandboxes)
+                    && let Ok(listed) = client.request_timeout(&ListSandboxes {}, CALL_TIMEOUT)
+                {
+                    sandboxes_due = false;
+                    page_sandboxes(&shared, listed);
                 }
                 if changed.contains(&Event::Shares)
                     && let Ok(value) = client.call_timeout("shares", json!({}), CALL_TIMEOUT)

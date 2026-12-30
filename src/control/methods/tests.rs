@@ -2353,12 +2353,23 @@ fn a_sandbox_agents_image_and_page_are_the_owners_to_read() {
         std::fs::create_dir_all(&folder).unwrap();
         vendetta_people::people::sandboxes::projects::update(&folder, |projects| {
             *projects = serde_json::from_value(json!({
-                "demo": {"repo": folder.join("demo"), "origin": "existing", "created_ms": 0}
+                "demo": {"repo": folder.join("demo"), "origin": "existing", "created_ms": 0},
+                "demo--x": {"repo": folder.join("x"), "origin": "existing", "created_ms": 0}
             }))?;
             Ok(())
         })
         .unwrap();
         vendetta_people::people::sandboxes::link::start(None, Box::new(|_| {}));
+        // Its name here would be that of a page of the other sandbox.
+        let (_dir, mut control) = plugin_control(true);
+        let id = control.sandbox_handle(vendetta_people::people::sandboxes::route::Target {
+            sandbox: "demo".into(),
+            key: vendetta_protocol::process_key("inside", "claude", 7, "11"),
+            history: false,
+        });
+        let taken = control.call("read_agent_page", json!({"id": id, "page": "x--plan"}));
+        let taken = taken.unwrap_err().to_string();
+        assert!(taken.starts_with("page_taken: "), "{taken}");
         for (method, file) in [
             ("read_agent_file_image", json!({"path": "/tmp/shot.png"})),
             ("read_agent_page", json!({"page": "plan"})),

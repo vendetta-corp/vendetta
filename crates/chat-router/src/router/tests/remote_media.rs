@@ -433,9 +433,11 @@ fn a_shared_agents_page_is_read_by_its_handle() {
         assert_eq!(replies(&harness), [shown], "away: {away}");
         assert_eq!(fs::read(copy).unwrap(), b"the plan", "away: {away}");
         let home = harness.lock().page_homes.pop().unwrap();
-        assert!(home.shows("ana--groceries--plan"), "{home:?}");
+        let shows = |name: &str| home.shows(name, Some(&Default::default()));
+        assert_eq!(shows("ana--groceries--plan"), Some(true), "{home:?}");
+        assert_eq!(home.shows("ana--groceries--plan", None), None, "{home:?}");
         for other in ["plan", "groceries--plan", "mac~plan"] {
-            assert!(!home.shows(other), "{other}: {home:?}");
+            assert_eq!(shows(other), Some(false), "{other}: {home:?}");
         }
     }
 }
@@ -536,10 +538,96 @@ fn a_sandboxes_pages_and_its_apps_show_on_every_machine() {
         assert_eq!(fs::read(&plan).unwrap(), b"the plan", "{place}");
         assert_eq!(fs::read(&app).unwrap(), b"the app", "{place}");
         let home = harness.lock().page_homes.pop().unwrap();
-        let shows = |path: &Path| home.shows(path.file_stem().unwrap().to_str().unwrap());
+        let shows = |path: &Path| {
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            home.shows(name, None) == Some(true)
+        };
         assert!(shows(&plan) && shows(&app), "{place} {client}: {home:?}");
         for other in ["gym-c0ffee", "plan", "groceries"] {
             assert!(!shows(&at(other)), "{place} {client}: {home:?}");
         }
+    }
+}
+
+/// Names that begin alike: the page is the longest's, and a page there may be
+/// another's while the names are not known.
+#[test]
+fn a_page_that_two_names_begin_shows_in_one_of_their_chats() {
+    use super::super::pages::Home;
+    use vendetta_protocol::{PageNames, PageOwner};
+    let owner = |person: Option<&str>, sandbox: &str| PageOwner {
+        person: person.map(str::to_owned),
+        sandbox: sandbox.to_owned(),
+    };
+    let every = [
+        owner(None, "lab"),
+        owner(None, "lab--x"),
+        owner(None, "ana"),
+        owner(Some("ana"), "s"),
+    ];
+    let mut names = PageNames::default();
+    every.iter().cloned().for_each(|owner| names.add(owner));
+    for (page, whose) in [
+        ("lab--plan", 0),
+        ("lab--plan--b", 0),
+        ("lab--x--plan", 1),
+        ("ana--plan", 2),
+        ("ana--s--plan", 3),
+        ("ana--s--plan--b", 3),
+    ] {
+        for (at, owner) in every.iter().enumerate() {
+            for away in [false, true] {
+                let home = Home {
+                    away,
+                    worker: Some("mac".into()),
+                    sandbox: Some(owner.sandbox.clone()),
+                    person: owner.person.clone(),
+                    ..Home::default()
+                };
+                let page = match away && owner.person.is_none() {
+                    true => format!("mac~{page}"),
+                    false => page.to_owned(),
+                };
+                let shown = home.shows(&page, Some(&names));
+                assert_eq!(shown, Some(at == whose), "{page} {home:?}");
+                let unknown = home.shows(&page, None);
+                assert!(unknown.is_none() || unknown == shown, "{page} {home:?}");
+            }
+        }
+    }
+}
+
+/// The worker says whose the page it sends is: another sandbox's is not kept.
+#[test]
+fn a_page_its_worker_says_is_anothers_is_not_copied() {
+    for (whose, kept) in [
+        (json!({"sandbox": "groceries"}), true),
+        (json!({"sandbox": "groceries--x"}), false),
+        (json!({"person": "groceries", "sandbox": "x"}), false),
+        // Its sandbox is gone: a copy stays reachable.
+        (json!({}), true),
+    ] {
+        let (directory, harness, mut router) = claude_fixture("coordinator");
+        let pages = directory.path().join("pages");
+        router.pages = pages.clone();
+        {
+            let mut h = harness.lock();
+            h.shows_pages = true;
+            h.fleet_app = Some(("wss://hub.ts.net/v1".into(), "mac".into()));
+            h.agents[0]["sandbox"] = json!({"name": "groceries", "state": "running", "pid": 5,
+                "pane": "%3", "window": "@1", "session": "$0", "host_pane": null});
+            h.worker_pages
+                .insert("groceries--x--plan".into(), b"the plan".to_vec());
+            h.page_owner = whose.clone();
+            let link = "[plan](file:///agent/pages/x--plan.html)";
+            h.batches.insert(
+                Some("baseline".into()),
+                batch("next", &[("r1", link)], false),
+            );
+        }
+        router.tick().unwrap();
+        let copy = pages.join("mac~groceries--x--plan.html");
+        assert_eq!(copy.exists(), kept, "{whose}");
+        assert_eq!(replies(&harness)[0] == "plan", !kept, "{whose}");
     }
 }

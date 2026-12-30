@@ -543,6 +543,48 @@ fn a_page_opens_from_a_chat_whose_agent_may_show_it() {
     assert_eq!(worker.called("read_page"), [asked.clone(), asked]);
 }
 
+/// A copy is not written over by a page its worker says is another sandbox's.
+#[test]
+fn a_page_its_worker_says_is_anothers_does_not_open_from_a_chat() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let _worker = Worker::serve(path.clone(), move |method, args| match method {
+        "read_page" => Reply::Ok(json!({"page": args["page"], "sandbox": "lab--x",
+            "data": STANDARD.encode("<title>Theirs</title>")})),
+        _ => Reply::Ok(json!({})),
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    let copy = directory.path().join("lab--x--plan.html");
+    std::fs::write(&copy, "<title>Mine</title>").unwrap();
+    let own = vendetta_protocol::conversation_key("", "claude", 0, "", "session");
+    {
+        let mut state = fixture.hub.lock();
+        state.pages = directory.path().to_owned();
+        state.set_page_sandboxes(vec![(None, "lab".into())]);
+        state.set_page_people(Vec::new());
+        state.set_chats(vec![crate::app::BoundChat {
+            topic: "t1".into(),
+            conversation_key: vendetta_protocol::sandbox_key("lab", &own).unwrap(),
+            local: true,
+            sandbox: Some(wire::AgentSandbox {
+                name: "lab".into(),
+                state: wire::SandboxState::Running,
+            }),
+            ..Default::default()
+        }]);
+    }
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type": "page", "action": "open", "request": "o",
+            "args": {"page": "lab--x--plan", "topic": "t1"}}),
+    );
+    let answer = next_of(&mut socket, "page_result");
+    assert_eq!(answer["reason"], "page_not_shown", "{answer}");
+    assert_eq!(std::fs::read(&copy).unwrap(), b"<title>Mine</title>");
+}
+
 /// The chats it may show changed: a connected device takes them all anew.
 #[test]
 fn a_connected_device_takes_the_chats_anew_when_their_epoch_changes() {

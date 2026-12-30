@@ -103,7 +103,9 @@ pub fn open_with(
             "read_page" => {
                 let page = args["page"].as_str().unwrap_or_default();
                 let data = harness.worker_pages.get(page).context("No such page")?;
-                Ok(json!({"page": page, "data": STANDARD.encode(data)}))
+                let whose = &harness.page_owner;
+                Ok(json!({"page": page, "data": STANDARD.encode(data),
+                    "person": whose["person"], "sandbox": whose["sandbox"]}))
             }
             "app_address" => Ok(json!({"url": harness.app_url})),
             "stage_agent_file" => {

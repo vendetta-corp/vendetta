@@ -2279,7 +2279,8 @@ folder as `NAME--<page>.html`, `NAME` the sandbox's; a page it links that the
 sandbox cannot give shows as the link's text alone. A page of another worker's
 agent comes from that worker, and is kept as `WORKER~<page>.html`, `WORKER` its
 name (`WORKER~NAME--<page>.html` from a sandbox there). One not handed over in
-time stays a link, to the page's web link below. A page's
+time stays a link, to the page's web link below. A name that several sandboxes'
+or people's names begin is a page of the longest of them. A page's
 blob ID pins its file's content, so `fetch` still finds it after the server
 restarts or drops it from memory, until the file changes.
 

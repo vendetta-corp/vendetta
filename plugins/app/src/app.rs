@@ -404,6 +404,10 @@ pub(crate) struct State {
     /// On the coordinator's own app, the worker it is relayed through, whose
     /// own projects and sandboxes name no worker.
     own_worker: Option<wire::TopicWorker>,
+    /// Every worker's sandboxes and the other people, whose names pages start
+    /// with (`vendetta_protocol::PageNames`); none until read.
+    page_sandboxes: Option<Vec<(Option<String>, String)>>,
+    page_people: Option<Vec<String>>,
     /// On a worker's own app with a coordinator, this worker: its own chats name it.
     self_worker: Option<wire::TopicWorker>,
     /// The bound chats listed with no worker's name: this endpoint's worker's own.
@@ -694,6 +698,8 @@ impl Hub {
                 topic_workers: HashMap::new(),
                 key_workers: HashMap::new(),
                 own_worker: None,
+                page_sandboxes: None,
+                page_people: None,
                 self_worker: None,
                 locals: HashSet::new(),
                 connections: Default::default(),

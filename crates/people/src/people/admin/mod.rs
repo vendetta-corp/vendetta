@@ -374,11 +374,15 @@ fn people_add(args: wire::PeopleAdd) -> Result<Value> {
             "A display name is 1 to 40 characters with no quote, newline, or control character"
         );
     }
+    let state = vendetta_protocol_rt::state_directory();
+    let registry = crate::people::members::registry::Store::peek(&state)?;
+    let known = registry.get(&name);
     let ready =
-        crate::people::members::registry::Store::peek(&vendetta_protocol_rt::state_directory())?
-            .get(&name)
-            .is_some_and(|person| person.state == crate::people::members::registry::State::Ready);
+        known.is_some_and(|person| person.state == crate::people::members::registry::State::Ready);
     ensure!(!ready, "exists: {name} is already a person here");
+    if known.is_none() {
+        crate::people::page_names::check_new_person(&state, &name)?;
+    }
     let port = match args.port {
         Some(port) => {
             ensure!(port >= 1024, "port is a number from 1024");

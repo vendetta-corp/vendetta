@@ -334,6 +334,8 @@ impl Linking {
         state.set_worker_names(ids, vec!["desk".into(), "mac".into()]);
         let chat = topic.clone().unwrap();
         state.conversation_keys.insert(chat, key.into());
+        state.set_page_sandboxes(Vec::new());
+        state.set_page_people(Vec::new());
         drop(state);
         Self {
             _directory: directory,
@@ -630,6 +632,111 @@ fn a_chat_uses_its_workers_page_by_either_name() {
             );
         }
     }
+}
+
+/// Names that begin alike: each page is used in the chats of one, by whatever
+/// says that the others are there.
+#[test]
+fn a_page_two_names_begin_is_used_in_the_chats_of_one() {
+    let own = vendetta_protocol::conversation_key("", "claude", 0, "", "here");
+    let key = |name: &str| vendetta_protocol::sandbox_key(name, &own).unwrap();
+    let mac = |name: &str| on_the_mac(Some(name));
+    let s = vendetta_protocol::peer_key("ana", &key("s")).unwrap();
+    let every = [
+        "lab--x--plan",
+        "mac~lab--x--plan",
+        "ana--s--plan",
+        "mac~ana--s--plan",
+    ];
+    let listed = |chat: &Linking| {
+        let mut state = chat.hub.lock();
+        let sandboxes = [(None, "lab--x"), (Some(MAC.to_owned()), "lab--x")];
+        state.set_page_sandboxes(sandboxes.map(|(at, name)| (at, name.to_owned())).into());
+        state.set_page_people(vec!["ana".into()]);
+    };
+    let chats = |chat: &Linking| {
+        let mut state = chat.hub.lock();
+        for (topic, key) in [
+            ("8", key("lab--x")),
+            ("9", mac("lab--x")),
+            ("10", s.clone()),
+        ] {
+            state.conversation_keys.insert(topic.into(), key);
+        }
+    };
+    let told: [&dyn Fn(&Linking); 2] = [&listed, &chats];
+    for (key, relayed, page, shown) in [
+        (key("lab"), false, every[0], false),
+        (key("lab--x"), false, every[0], true),
+        (key("lab"), true, every[0], false),
+        (mac("lab"), true, every[1], false),
+        (mac("lab--x"), true, every[1], true),
+        (key("ana"), false, every[2], false),
+        (key("ana"), true, every[2], false),
+        (mac("ana"), true, every[3], false),
+        (s.clone(), true, every[2], true),
+        (s.clone(), false, every[2], true),
+    ] {
+        for (at, tell) in told.iter().enumerate() {
+            let chat = Linking::new(&key, relayed, &every);
+            tell(&chat);
+            let want = match shown {
+                true => Ok(()),
+                false => Err(NOT_SHOWN.to_owned()),
+            };
+            let used = chat.uses(page);
+            assert!(
+                used.iter().all(|used| *used == want),
+                "{at} {key} {page} {used:?}"
+            );
+            let row = chat.draw(&format!("[plan]({})", chat.file(page))).1;
+            let live = Home {
+                away: relayed,
+                worker: Some(
+                    if page.starts_with("mac~") {
+                        "mac"
+                    } else {
+                        "desk"
+                    }
+                    .into(),
+                ),
+                sandbox: vendetta_protocol::sandbox_identity(
+                    vendetta_protocol::peer_identity(vendetta_protocol::on_its_worker(&key))
+                        .map_or(vendetta_protocol::on_its_worker(&key), |(_, inner)| inner),
+                )
+                .map(|(name, _)| name.to_owned()),
+                person: key
+                    .contains("ana")
+                    .then(|| "ana".to_owned())
+                    .filter(|_| shown),
+                key: key.clone(),
+                ..Home::default()
+            };
+            let mut chat = chat;
+            let sent = chat.deliver(&format!("[plan]({})", chat.file(page)), &live);
+            if !shown {
+                assert!(
+                    row.is_empty() && sent.is_empty(),
+                    "{at} {key} {page} {row:?} {sent:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Until the names are read, a page that may be another's waits; one that can
+/// be no other's does not.
+#[test]
+fn a_page_that_may_be_anothers_waits_for_the_names() {
+    let lab = on_the_mac(Some("lab"));
+    let chat = Linking::new(&lab, true, &["mac~lab--plan", "mac~lab--x--plan"]);
+    chat.hub.lock().page_sandboxes = None;
+    assert!(chat.uses("mac~lab--plan").iter().all(Result::is_ok));
+    for used in chat.uses("mac~lab--x--plan") {
+        assert!(used.unwrap_err().contains("not known yet"));
+    }
+    chat.hub.lock().set_page_sandboxes(Vec::new());
+    assert!(chat.uses("mac~lab--x--plan").iter().all(Result::is_ok));
 }
 
 #[test]

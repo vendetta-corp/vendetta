@@ -241,6 +241,11 @@ fn an_old_reporter_is_refused_at_once_and_never_spins() {
 
 #[test]
 fn a_page_named_with_its_sandbox_is_that_sandboxes() {
+    use vendetta_protocol::PageNames;
+    let names = |links: &Links| PageNames {
+        sandboxes: links.names(),
+        ..Default::default()
+    };
     let named = |name: &str| (name.to_owned(), Arc::new(Link::new(sandbox(name))));
     let links = Links {
         links: Mutex::new([named("m"), named("a--b")].into()),
@@ -256,21 +261,27 @@ fn a_page_named_with_its_sandbox_is_that_sandboxes() {
         ("plan", None),
         ("m--", None),
     ] {
-        let page = links.page(name).unwrap();
+        let page = links.page(&names(&links), name);
         let page = page
             .as_ref()
             .map(|(link, page)| (link.sandbox.name.as_str(), page.as_str()));
         assert_eq!(page, found, "{name}");
     }
-    // Two sandboxes fit: neither is asked for the other's page.
-    (links.links.lock().unwrap()).extend([named("a")]);
-    let refused = links
-        .page("a--b--plan")
-        .map(|_| ())
-        .unwrap_err()
-        .to_string();
-    assert!(refused.contains("a and a--b"), "{refused}");
-    assert!(links.page("a--plan").unwrap().is_some());
+    // Two sandboxes fit: it is the longest's, and never the other's.
+    (links.links.lock().unwrap()).extend([named("a"), named("ana")]);
+    let sandbox = |names: &PageNames, name: &str| {
+        let page = links.page(names, name)?;
+        Some((page.0.sandbox.name.clone(), page.1))
+    };
+    let of = |sandbox: &str, page: &str| Some((sandbox.to_owned(), page.to_owned()));
+    let mut there = names(&links);
+    assert_eq!(sandbox(&there, "a--b--plan"), of("a--b", "plan"));
+    assert_eq!(sandbox(&there, "a--plan"), of("a", "plan"));
+    assert_eq!(sandbox(&there, "ana--s--plan"), of("ana", "s--plan"));
+    // A page a person shared is asked of no sandbox here.
+    there.people.entry("ana".into()).or_default();
+    assert_eq!(sandbox(&there, "ana--s--plan"), None);
+    assert_eq!(sandbox(&there, "ana--plan"), of("ana", "plan"));
 }
 
 #[test]
