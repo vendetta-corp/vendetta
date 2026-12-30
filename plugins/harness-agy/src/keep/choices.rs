@@ -59,18 +59,30 @@ impl Choices {
         for (option, to) in [(MODEL, model), (EFFORT, effort), (MODE, mode)] {
             let Some(to) = to else { continue };
             self.next += 1;
-            let id = format!("{REQUEST}{}", self.next);
-            let session = &desk.host.identity.session_id;
-            let params = json!({"sessionId": session, "configId": option, "value": to});
-            let line = request(&id, "session/set_config_option", params);
-            desk.out.push(line);
-            self.asked.push(Asked {
-                request: id,
+            let request = format!("{REQUEST}{}", self.next);
+            let one = Asked {
+                request,
                 option,
                 to: to.to_owned(),
                 command: command.map(str::to_owned),
-            });
+            };
+            self.asked.push(one);
+            if self.asked.len() == 1 {
+                self.send(desk);
+            }
         }
+    }
+
+    /// Asks for the first of those that wait. agy carries out two sent together side by side, and
+    /// the effort then goes to the model before.
+    fn send(&self, desk: &mut Desk) {
+        let Some(first) = self.asked.first() else {
+            return;
+        };
+        let session = &desk.host.identity.session_id;
+        let params = json!({"sessionId": session, "configId": first.option, "value": first.to});
+        let line = request(&first.request, "session/set_config_option", params);
+        desk.out.push(line);
     }
 
     /// The owner's `/model X` or `/effort X`, sent as the command `id`.
@@ -109,10 +121,12 @@ impl Choices {
         };
         let more = |other: &Asked| other.command == asked.command;
         if result.is_ok() && self.asked.iter().any(more) {
+            self.send(desk);
             return Settled::Not;
         }
-        // One refusal is enough of an answer: what comes for the rest changes nothing any more.
+        // One refusal is enough of an answer: the rest is not asked for.
         self.asked.retain(|other| !more(other));
+        self.send(desk);
         let Some(command) = asked.command else {
             return Settled::Opening(result);
         };

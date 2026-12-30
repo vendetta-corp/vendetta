@@ -289,20 +289,18 @@ fn what_a_provider_says_of_a_fault_ends_the_turn_in_our_words() {
 fn the_model_and_effort_change_while_it_runs() {
     let mut talk = Talk::new();
     talk.submit(FIRST, "/model gemini-4-neon-high");
-    let sent = talk.sent();
-    let asked: Vec<_> = sent
-        .iter()
-        .map(|line| (&line["params"]["configId"], &line["params"]["value"]))
-        .collect();
-    assert_eq!(
-        asked,
-        [
-            (&json!("model"), &json!("gemini-4-neon")),
-            (&json!("thought_level"), &json!("high"))
-        ]
-    );
-    for line in &sent {
-        talk.heard(json!({"id": line["id"], "result": {"configOptions": options("gemini-4-neon", "high")}}));
+    // One at a time: agy would set the effort of the model before.
+    for (option, to, now) in [
+        ("model", "gemini-4-neon", options("gemini-4-neon", "medium")),
+        ("thought_level", "high", options("gemini-4-neon", "high")),
+    ] {
+        let sent = talk.sent();
+        let asked: Vec<_> = sent
+            .iter()
+            .map(|line| (&line["params"]["configId"], &line["params"]["value"]))
+            .collect();
+        assert_eq!(asked, [(&json!(option), &json!(to))]);
+        talk.heard(json!({"id": sent[0]["id"], "result": {"configOptions": now}}));
     }
     assert_eq!(talk.fate(FIRST), Some(Delivery::Read));
     let running = talk.keeper.desk.host.own.running.clone().unwrap();
