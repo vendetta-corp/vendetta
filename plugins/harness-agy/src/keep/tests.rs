@@ -271,6 +271,29 @@ fn a_command_in_the_background_leaves_the_agent_at_rest_with_its_prompt_open() {
 }
 
 #[test]
+fn a_calls_line_behind_the_reply_after_it_leaves_the_agent_at_rest() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "serve");
+    talk.said(0, "serve");
+    let args = json!({"CommandLine": "serve it", "WaitMsBeforeAsync": 500});
+    talk.row(json!({"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+        "created_at": "2026-12-28T09:00:00Z", "tool_calls": [{"name": "run_command", "args": args}]}));
+    talk.row(json!({"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "RUNNING",
+        "content": format!("Created At: 2026-12-28T09:00:00Z\nTool is running as a background task with task id: {ID}/task-3\nTask Description: serve it")}));
+    talk.reply(4, "It runs");
+    let call = |id: &str| {
+        json!({"sessionUpdate": "tool_call", "toolCallId": id, "name": "run_command",
+            "args": args, "status": "in_progress", "kind": "execute"})
+    };
+    talk.update(call("call_1"));
+    talk.chunk(4, "\n\nIt runs");
+    assert_eq!(talk.state(), State::Idle);
+    // One whose row is not there yet is new work.
+    talk.update(call("call_2"));
+    assert_eq!(talk.state(), State::Running);
+}
+
+#[test]
 fn a_used_up_quota_ends_the_turn_in_our_words_with_its_reset() {
     let mut talk = Talk::new();
     talk.submit(FIRST, "one");

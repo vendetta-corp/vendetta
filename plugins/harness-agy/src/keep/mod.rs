@@ -356,8 +356,9 @@ impl Keeper {
         match kind {
             "agent_message_chunk" | "agent_thought_chunk" => return self.wrote(kind, update),
             "tool_call" if !child => {
-                self.works();
-                self.work.called(update);
+                if self.work.called(update) {
+                    self.works();
+                }
                 self.asks.wrote(update);
             }
             "tool_call_update" => {

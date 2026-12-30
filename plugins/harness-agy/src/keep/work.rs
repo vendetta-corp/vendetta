@@ -135,10 +135,19 @@ impl Work {
         true
     }
 
-    /// agy makes the call `line` tells of.
-    pub(super) fn called(&mut self, line: &Value) {
-        self.finished = false;
+    /// agy makes the call `line` tells of: whether the agent is at work on it.
+    pub(super) fn called(&mut self, line: &Value) -> bool {
         let call = line["toolCallId"].as_str().unwrap_or_default();
+        self.know(call, line);
+        // The line came behind the call's row and the reply after it, both read already.
+        if self.finished && self.row_of(call).is_some() {
+            return false;
+        }
+        self.finished = false;
+        true
+    }
+
+    fn know(&mut self, call: &str, line: &Value) {
         if self.known.iter().any(|known| known.call == call) {
             return;
         }
