@@ -1063,8 +1063,9 @@ def main():
                     env=env, check=True, capture_output=True, text=True)
                 before_panes = subprocess.check_output(
                     tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True)
+                # Refused with nothing launched, it waits for the Master to be free that long.
                 outcome = subprocess.run(scheduled + ['run-now', '--id', 'old-master'],
-                                         env=env, check=True, capture_output=True, text=True)
+                                         env={**env, 'VENDETTA_TEST_SCHEDULE_WORKER_WAIT_MS': '3000'}, check=True, capture_output=True, text=True)
                 assert json.loads(outcome.stdout)[0]['status'] in ('failed', 'uncertain'), outcome.stdout
                 assert subprocess.check_output(
                     tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True) == before_panes
