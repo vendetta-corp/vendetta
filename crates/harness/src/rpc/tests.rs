@@ -104,6 +104,19 @@ impl Harness for Echo {
             path: None,
         })
     }
+    fn live(&self, read: &LiveRead) -> Result<Option<crate::live::Answer>> {
+        Ok(read.after.clone().map(|cursor| crate::live::Answer {
+            cursor,
+            reset: true,
+            blocks: vec![crate::live::LiveBlock {
+                block: read.session_id.clone(),
+                at: read.wait_ms,
+                text: "so far".into(),
+                source: Some("r/1".into()),
+                gone: false,
+            }],
+        }))
+    }
     fn history(&self, read: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {
         if read.session.session_id == "huge" {
             return Ok(Some(vec![entry(&"x".repeat(2 * MIB))]));
@@ -572,6 +585,14 @@ fn every_call_answers_over_the_socket_as_in_process() {
             harness.progress(&progress).unwrap(),
             local.progress(&progress).unwrap()
         );
+        for after in [None, Some("c1".to_owned())] {
+            let read = LiveRead {
+                session_id: "s1".into(),
+                after,
+                wait_ms: 3,
+            };
+            assert_eq!(harness.live(&read).unwrap(), local.live(&read).unwrap());
+        }
         assert_eq!(
             harness.history(&history).unwrap(),
             local.history(&history).unwrap()

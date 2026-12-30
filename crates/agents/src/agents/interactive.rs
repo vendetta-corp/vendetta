@@ -476,9 +476,44 @@ pub fn read_live(
     wait: Duration,
 ) -> Result<AgentLive> {
     if !crate::agents::harness::of(agent).native_interaction {
-        return Ok(AgentLive::default());
+        return written(agent, after, wait);
     }
     Client::new(agent, start, directory()?)?.live(after, wait)
+}
+
+/// [`read_live`] of an agent without a bridge, whose harness may read what it writes elsewhere.
+fn written(agent: &Agent, after: Option<String>, wait: Duration) -> Result<AgentLive> {
+    if agent.session_id.is_empty() {
+        return Ok(AgentLive::default());
+    }
+    let read = vendetta_harness::wire::LiveRead {
+        session_id: agent.session_id.clone(),
+        after: after.clone(),
+        wait_ms: wait.as_millis() as u64,
+    };
+    let answer = crate::agents::harness_link::link(&agent.provider)?
+        .get()
+        .live(&read);
+    Ok(match answer {
+        Ok(Some(answer)) => AgentLive {
+            id: String::new(),
+            supported: true,
+            cursor: Some(answer.cursor),
+            reset: answer.reset,
+            blocks: answer.blocks,
+        },
+        Ok(None) => AgentLive::default(),
+        // Its plugin is away for a moment, as during an update.
+        Err(error) if vendetta_harness::rpc::unavailable(&error) => {
+            std::thread::sleep(UNREAD.min(wait));
+            AgentLive {
+                supported: true,
+                cursor: after,
+                ..AgentLive::default()
+            }
+        }
+        Err(error) => return Err(error),
+    })
 }
 
 /// What a Mod bridge reads of its session beside the session's own records.

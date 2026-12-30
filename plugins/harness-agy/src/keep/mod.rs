@@ -1,7 +1,7 @@
 //! An agy without a terminal, `agy acp`, as [`vendetta_keeper::keep`] keeps it: the Agent Client
 //! Protocol, one JSON-RPC object a line. Each line of agy's goes through [`Keeper::heard`], each
 //! command of the worker's through [`Keeper::asked`]; what agy's lines leave out is read from the
-//! conversation's transcript ([`tail`]).
+//! conversation's transcript ([`crate::tail`]).
 //!
 //! Another keeper may take over ([`Speaker::taken_over`]). `session/load` and `session/resume` would
 //! cancel the turn, so it asks agy nothing of the conversation: it goes on from the notes.
@@ -10,19 +10,18 @@ mod asks;
 mod choices;
 mod live;
 mod start;
-mod tail;
 #[cfg(test)]
 mod tests;
 mod turns;
 mod work;
 
 use crate::faults::{self, Fault};
+use crate::tail::Tail;
 use anyhow::Result;
 use choices::Settled;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tail::Tail;
 use turns::End;
 use vendetta_harness::Plugin;
 use vendetta_harness::native::{Running, Usage};

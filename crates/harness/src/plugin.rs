@@ -388,6 +388,12 @@ pub trait Plugin: Send + Sync {
         Ok(())
     }
 
+    /// The reply conversation `read.session_id` writes now, for a harness that writes it where it
+    /// can be read before its record; waits up to `read.wait_ms` for more, on the caller's thread.
+    fn live(&self, _read: &crate::wire::LiveRead) -> Option<crate::live::Answer> {
+        None
+    }
+
     // A live session's account and terminal, for a harness with a native bridge.
 
     /// The configuration folder of the account a transcript belongs to.

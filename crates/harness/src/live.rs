@@ -6,10 +6,13 @@
 //! comes, or empty after `wait_ms`. It says `"live": true` when inspected; one that doesn't is not
 //! asked. It hears text only while someone asks, and for [`LINGER`] after.
 //!
+//! A harness without a bridge that writes the text elsewhere answers the same from there
+//! ([`crate::Harness::live`]).
+//!
 //! The model's thinking is left out. It would come as blocks with a `kind`, which none has now: a
 //! reader passes over a kind it doesn't know.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, time::Duration};
 pub use vendetta_protocol::rpc::conversation::{LiveBlock, MAX_LIVE_WAIT_MS};
 
@@ -47,7 +50,7 @@ pub struct Live {
 }
 
 /// What is new past a cursor.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
     pub cursor: String,
     pub reset: bool,

@@ -46,6 +46,7 @@ pub enum Request {
     Messages(MessagesRead),
     PrepareInput(MessagesRead),
     Progress(ProgressRead),
+    Live(LiveRead),
     ToolDetail(ToolRead),
     Jobs(JobsRead),
     History(HistoryRead),
@@ -107,6 +108,7 @@ impl Request {
             Self::Messages(_) => "messages",
             Self::PrepareInput(_) => "prepare_input",
             Self::Progress(_) => "progress",
+            Self::Live(_) => "live",
             Self::ToolDetail(_) => "tool_detail",
             Self::Jobs(_) => "jobs",
             Self::History(_) => "history",
@@ -167,6 +169,8 @@ impl Request {
             Self::Messages(_) | Self::Progress(_) => {
                 limits(64 * KIB, vendetta_protocol::MAX_FRAME, 10)
             }
+            // Past the time it waits; its text may double as JSON.
+            Self::Live(_) => limits(KIB, 512 * KIB, crate::live::MAX_LIVE_WAIT_MS / 1000 + 5),
             Self::PrepareInput(_) => limits(64 * KIB, 64 * KIB, 2),
             Self::ToolDetail(_) => limits(8 * KIB, 64 * KIB, 5),
             Self::Jobs(_) => limits(64 * KIB, 512 * KIB, 5),
@@ -416,6 +420,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::Messages(read) => json(harness.messages(&read)?),
         Request::PrepareInput(read) => json(harness.prepare_input(&read)?),
         Request::Progress(read) => json(harness.progress(&read)?),
+        Request::Live(read) => json(harness.live(&read)?),
         Request::ToolDetail(read) => json(harness.tool_detail(&read)?),
         Request::Jobs(read) => json(harness.jobs(&read)?),
         Request::History(read) => json(harness.history(&read)?),
@@ -659,6 +664,9 @@ macro_rules! by_requests {
         }
         fn progress(&self, read: &ProgressRead) -> Result<Progress> {
             self.call(&Request::Progress(read.clone()))
+        }
+        fn live(&self, read: &LiveRead) -> Result<Option<crate::live::Answer>> {
+            self.call(&Request::Live(read.clone()))
         }
         fn tool_detail(
             &self,

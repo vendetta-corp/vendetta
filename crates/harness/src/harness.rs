@@ -46,6 +46,11 @@ pub trait Harness: Send + Sync {
     fn progress(&self, _read: &ProgressRead) -> Result<Progress> {
         unsupported("progress")
     }
+    /// The reply that a conversation without a native bridge writes now, waited for up to
+    /// `read.wait_ms`; `None` where the harness tells none.
+    fn live(&self, _read: &LiveRead) -> Result<Option<crate::live::Answer>> {
+        unsupported("live")
+    }
     /// One tool call in full, with its result when written, found in the
     /// transcript's newest part by its key; `None` when it is not there.
     fn tool_detail(

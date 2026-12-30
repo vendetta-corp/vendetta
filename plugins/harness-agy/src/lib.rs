@@ -34,8 +34,10 @@ fn registered(
         paths: vec![plugin],
     }
 }
+mod live;
 mod screen;
 mod status;
+mod tail;
 mod usage;
 
 use anyhow::Result;
@@ -425,6 +427,13 @@ impl Plugin for Agy {
     }
 
     // Transcript records.
+
+    fn live(
+        &self,
+        read: &vendetta_harness::wire::LiveRead,
+    ) -> Option<vendetta_harness::live::Answer> {
+        live::read(read)
+    }
 
     fn user_text(&self, value: &Value) -> Option<String> {
         self.is_user_input(value)

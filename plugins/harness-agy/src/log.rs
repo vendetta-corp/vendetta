@@ -31,6 +31,13 @@ pub(crate) fn reply_id(reply: &Value) -> Option<String> {
     Some(format!("agy-{at}-{step}"))
 }
 
+/// The name the words of a reply's row `id` have in the history: they come after its thoughts.
+pub(crate) fn words_source(id: &str, row: &Value) -> String {
+    let thinks = row["thinking"].as_str();
+    let thoughts = usize::from(thinks.is_some_and(|text| !text.trim().is_empty()));
+    vendetta_harness::wire::row_source(id, thoughts)
+}
+
 /// The id of a reply's call, of which agy records none either: the reply's, and the call's place.
 pub(crate) fn call_id(reply: &Value, index: usize) -> String {
     let at = reply["created_at"].as_str().unwrap_or_default();

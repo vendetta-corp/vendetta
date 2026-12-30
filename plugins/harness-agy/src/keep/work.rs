@@ -2,8 +2,8 @@
 //! long as a command of its runs in the background, though its reply is done.
 
 use super::Desk;
-use super::tail::{Call, Row, calls};
 use crate::hook::{task_started, tasks_ended};
+use crate::tail::{Call, Row, calls};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};

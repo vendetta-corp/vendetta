@@ -267,6 +267,23 @@ fn inspects_owned_socket_without_emitting_mutations() {
     fixture.no_dispatch();
 }
 
+/// Without a bridge the harness is asked for the reply being written, in the conversation it has.
+#[test]
+fn a_reply_no_bridge_tells_is_read_by_the_harness() {
+    vendetta_layers_testing::serve();
+    let mut agent = agent();
+    let read =
+        |agent: &Agent| read_live(agent, "s", None, std::time::Duration::from_millis(3)).unwrap();
+    agent.provider = vendetta_layers_testing::RECORDED.parse().unwrap();
+    agent.session_id = "one".into();
+    let live = read(&agent);
+    assert!(live.supported && live.cursor.unwrap().starts_with("3."));
+    assert_eq!(live.blocks[0].text, "one");
+    // It has none yet.
+    agent.session_id.clear();
+    assert!(!read(&agent).supported);
+}
+
 #[test]
 fn a_helper_of_another_release_is_read_past_the_fields_this_one_does_not_know() {
     vendetta_layers_testing::serve();

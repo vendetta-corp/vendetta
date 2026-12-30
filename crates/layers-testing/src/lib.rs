@@ -310,6 +310,15 @@ impl Plugin for Recorded {
     fn user_text(&self, value: &serde_json::Value) -> Option<String> {
         fixture::Fixture.user_text(value)
     }
+    /// It writes its conversation's name, for as long as it is read.
+    fn live(
+        &self,
+        read: &vendetta_harness::wire::LiveRead,
+    ) -> Option<vendetta_harness::live::Answer> {
+        let mut live = vendetta_harness::live::Live::new(read.wait_ms.to_string());
+        live.write(1, &read.session_id, true);
+        Some(live.read(read.after.as_deref()))
+    }
 }
 
 struct Watched;
