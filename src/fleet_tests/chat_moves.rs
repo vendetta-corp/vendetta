@@ -530,6 +530,41 @@ fn its_own_computer_says_whether_it_runs_and_who_may_move_it() {
     assert_eq!(given_up["state"], "settled", "{given_up}");
 }
 
+/// An agent without a terminal that was just resumed, whose keeper died before a scan saw it, is only
+/// in what that keeper noted: its chat stays until it ended.
+#[test]
+fn an_agent_only_its_keeper_noted_holds_its_chat_here() {
+    let desk = desk();
+    let mut process = std::process::Command::new("sleep")
+        .arg("600")
+        .spawn()
+        .unwrap();
+    (desk.a.0).run(|| {
+        let keep = vendetta_harness::native::keep_directory();
+        std::fs::create_dir_all(&keep).unwrap();
+        let noted = json!({"provider": CARRIED, "pid": process.id(), "session": SESSION,
+            "start": vendetta_protocol_rt::process::process_start(process.id()),
+            "running": false, "unread": [], "half": false});
+        std::fs::write(keep.join("one.json"), noted.to_string()).unwrap();
+        assert!(history::running(&key()).is_empty(), "no scan has seen it");
+    });
+    let asked = json!({"chat": desk.chat, "to": desk.b_id, "term": 1, "for_manager": false,
+        "knowing": "copy_unclear", "stop": "now"});
+    let moved = ask(&desk.b, "home_move", asked).unwrap();
+    assert_eq!(moved["state"], "waiting", "{moved}");
+    wait(
+        || format!("its computer says that it runs: {:?}", desk.stands()),
+        || {
+            let trouble = desk.stands().trouble?;
+            trouble.contains("chat_runs: ").then_some(())
+        },
+    );
+    assert!(desk.firsts().is_empty(), "nothing starts at b");
+    process.kill().unwrap();
+    process.wait().unwrap();
+    desk.settled_at_b();
+}
+
 /// The Master stays, and so does what a project's file starts; a manager moves nothing of a computer
 /// that can't say whether the owner keeps it.
 #[test]
