@@ -464,6 +464,12 @@ pub fn open_with(
                     tell();
                 }
                 let mut listing = json!({"entries":entries});
+                if !harness.recorded.is_empty() {
+                    let recorded = harness.recorded.iter();
+                    listing["recorded"] = recorded
+                        .map(|key| json!({"conversation_key": key}))
+                        .collect();
+                }
                 if args["conversation_keys"].is_array() && !harness.deleted.is_empty() {
                     let deleted = harness.deleted.iter();
                     listing["deleted"] = deleted

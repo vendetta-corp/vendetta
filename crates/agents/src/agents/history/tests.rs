@@ -1014,23 +1014,48 @@ fn a_conversation_its_process_left_is_still_recorded() {
     let instance = vendetta_instance::Instance::new("recorded");
     instance.set_var("XDG_STATE_HOME", dir.path());
     let _entered = instance.enter();
-    let left = entry();
-    let mut now = entry();
+    let mut left = entry();
+    // A process that still runs.
+    left.pid = std::process::id();
+    left.process_start = vendetta_protocol_rt::process::process_start(left.pid);
+    let mut now = left.clone();
     // As after `/clear`: another conversation of the same process.
     now.session_id = "next".into();
     now.updated_ms += 1;
     fs::create_dir_all(directory()).unwrap();
     assert!(append(&directory(), "hook", &left).unwrap());
     assert!(append(&directory(), "hook", &now).unwrap());
+    assert!(went_on(&left) && !went_on(&now));
+    let record = left.clone();
     let (left, now) = (left.conversation(), now.conversation());
     let before = unread();
-    let listed: Vec<String> = refresh_conversations(&[], &[], &[&left, &now])
-        .iter()
-        .map(Entry::conversation)
-        .collect();
-    assert_eq!(listed, [now], "one entry for each process");
-    assert_eq!(recorded_of(&[&left, "unknown"]), [left]);
+    let listed = |keys: &[&str]| -> Vec<(String, bool)> {
+        refresh_conversations(&[], &[], keys)
+            .iter()
+            .map(|entry| (entry.conversation(), entry.exited))
+            .collect()
+    };
+    // Whoever asks for it by its key can resume it, beside the process.
+    let both = [(now.clone(), false), (left.clone(), true)];
+    assert_eq!(listed(&[&left, &now]), both);
+    assert_eq!(listed(&[&left]), [(left.clone(), true)]);
+    assert_eq!(recorded_of(&[&left, "unknown"]), [left.clone()]);
     assert_eq!(unread(), before);
+    let week = refresh(&[], &[], 10);
+    assert!(week.iter().all(|entry| entry.conversation() != left));
+    // Deleted, it stays gone, though the process's record of it is read again.
+    let mut ended = entry();
+    ended.exited = true;
+    let receipts = lifecycle::directory();
+    let made = lifecycle::prepare(&receipts, &[(ended, Vec::new())]).unwrap();
+    assert!(lifecycle::recover_prepared(&receipts, &made[0]).unwrap());
+    fs::write(
+        directory().join("hook-again.json"),
+        serde_json::to_vec(&[record]).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(recorded_of(&[&left]), [left.clone()]);
+    assert_eq!(listed(&[&left, &now]), [(now.clone(), false)]);
 }
 
 #[test]

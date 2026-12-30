@@ -1109,12 +1109,11 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         &current.process_start,
         &current.session_id,
     );
-    let process = process_key(
-        &current.boot,
-        &current.provider,
-        current.pid,
-        &current.process_start,
-    );
+    // One that went on to another conversation is that one's.
+    let process = match history::went_on(&current) {
+        true => String::new(),
+        false => current.process(),
+    };
     // Whoever resumes a declared one ends its pause; the worker on its own only
     // wakes one stopped while idle.
     let keys = [conversation.as_str(), process.as_str()];

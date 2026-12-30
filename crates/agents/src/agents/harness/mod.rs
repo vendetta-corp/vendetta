@@ -23,7 +23,10 @@ use std::path::Path;
 /// Arguments that resume this exact archived conversation.
 pub(super) fn resume_arguments(entry: &crate::agents::history::Entry) -> Result<Vec<String>> {
     ensure!(entry.exited, "Only exited history can be restored");
-    ensure!(entry.process_exited(), "This agent is still running");
+    ensure!(
+        entry.process_exited() || crate::agents::history::went_on(entry),
+        "This agent is still running"
+    );
     let provider = vendetta_base::harnesses::id_of(&entry.provider)
         .filter(|provider| capabilities(provider).launchable);
     let Some(provider) = provider else {

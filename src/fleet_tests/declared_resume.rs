@@ -291,10 +291,12 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
 
     // Pictures A drew for conversations of its fleet: B's stay but for the one
     // it does not have, and one of a worker that is in no fleet goes.
-    // One its process left there is recorded alone.
+    // One its process left there can resume.
     let left = vendetta_protocol::worker_key(id, &b.0.left_for(&other)).unwrap();
     let listing = a.call("list_history", json!({"conversation_keys": [left]}));
-    assert_eq!(listing["entries"], json!([]), "{listing}");
+    let entry = &listing["entries"][0];
+    assert_eq!(entry["conversation_key"], left.as_str(), "{listing}");
+    assert_eq!(entry["exited"], true, "{listing}");
     assert_eq!(
         listing["recorded"],
         json!([{"conversation_key": left}]),

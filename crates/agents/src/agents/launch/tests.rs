@@ -84,9 +84,13 @@ fn a_restore_requires_matching_persisted_metadata() {
 /// A lock just released can stay held for a moment by a child another
 /// test forked meanwhile, until that child execs.
 fn reacquire(dir: &Path, key: &str) -> ResumeGuard {
+    reacquire_where(dir, key, false)
+}
+
+fn reacquire_where(dir: &Path, key: &str, went_on: bool) -> ResumeGuard {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        match ResumeGuard::at(dir, key) {
+        match ResumeGuard::at(dir, key, |_| went_on) {
             Ok(guard) => return guard,
             Err(error)
                 if format!("{error:#}").contains("already in progress")
@@ -104,11 +108,11 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let boot = vendetta_protocol_rt::process::boot_id();
     let server = format!("/tmp/test,1,1,{}", boot.trim());
-    let first = ResumeGuard::at(dir.path(), "thread").unwrap();
-    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    let first = ResumeGuard::at(dir.path(), "thread", |_| false).unwrap();
+    assert!(ResumeGuard::at(dir.path(), "thread", |_| false).is_err());
     first.claim().unwrap();
     drop(first);
-    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    assert!(ResumeGuard::at(dir.path(), "thread", |_| false).is_err());
     let receipt = crate::agents::master_start::Receipt {
         target: "$1:@1.%1".into(),
         server: server.clone(),
@@ -123,7 +127,9 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
         },
     )
     .unwrap();
-    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    assert!(ResumeGuard::at(dir.path(), "thread", |_| false).is_err());
+    // It runs, but another conversation by now.
+    drop(reacquire_where(dir.path(), "thread", true));
     save_launch_value(
         &path,
         &ResumeIntent {
@@ -139,7 +145,7 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
     let recovered = reacquire(dir.path(), "thread");
     recovered.claim().unwrap();
     drop(recovered);
-    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    assert!(ResumeGuard::at(dir.path(), "thread", |_| false).is_err());
 }
 
 #[test]
@@ -158,7 +164,7 @@ fn a_launch_that_started_nothing_leaves_no_claim() {
     );
     // Free for the next try, which is not answered: that one stays fenced.
     assert!(launched("lost").1);
-    assert!(ResumeGuard::at(dir.path(), "thread").is_err());
+    assert!(ResumeGuard::at(dir.path(), "thread", |_| false).is_err());
 }
 
 #[test]
@@ -177,7 +183,7 @@ fn a_resume_that_fails_before_its_launch_started_nothing() {
 fn rejected_launch_does_not_consume_resume() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();
-    let guard = ResumeGuard::at(dir.path(), "thread").unwrap();
+    let guard = ResumeGuard::at(dir.path(), "thread", |_| false).unwrap();
     let terminals = crate::terminals::terminal::Terminals::new(dir.path().join("unused.sock"));
     let error = command_with_resume(
         &terminals,
@@ -197,7 +203,7 @@ fn rejected_launch_does_not_consume_resume() {
     drop(guard);
     // A child another test spawns holds a copy of the lock until it execs.
     let reacquired = (0..200).any(|_| {
-        ResumeGuard::at(dir.path(), "thread").is_ok() || {
+        ResumeGuard::at(dir.path(), "thread", |_| false).is_ok() || {
             // sleep-ok: a step of the poll above, until the lock is free.
             std::thread::sleep(std::time::Duration::from_millis(10));
             false

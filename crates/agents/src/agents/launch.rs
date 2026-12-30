@@ -65,10 +65,9 @@ impl SavedLaunch {
         ensure!(
             self.provider == entry.provider
                 && self.cwd == entry.cwd
-                && self
-                    .session
-                    .as_deref()
-                    .is_none_or(|id| id == entry.session_id),
+                && (self.session.as_deref().is_none_or(|id| id == entry.session_id)
+                    // Noted as its process ended, in the conversation it went on to.
+                    || crate::agents::history::went_on(entry)),
             "original launch provider/cwd/conversation changed"
         );
         validate_launch(
@@ -576,7 +575,9 @@ struct ResumeIntent {
 
 impl ResumeGuard {
     fn acquire<H: Terminal + ?Sized>(host: &H, provider: &str, session: &str) -> Result<Self> {
-        Self::found(host, (provider, session), Self::at)
+        Self::found(host, (provider, session), |dir, key| {
+            Self::at(dir, key, |started| went_on(started, provider, session))
+        })
     }
 
     /// For a launch that gives the conversation its id. The agent it starts carries that as its
@@ -618,15 +619,19 @@ impl ResumeGuard {
         Ok(guard)
     }
 
-    /// The lock, with no launch before it live or uncertain.
-    fn at(dir: &Path, key: &str) -> Result<Self> {
+    /// The lock, with no launch before it live or uncertain: what it started
+    /// ended, or `went_on` to another conversation.
+    fn at(
+        dir: &Path,
+        key: &str,
+        went_on: impl FnOnce(&crate::agents::master_start::Receipt) -> bool,
+    ) -> Result<Self> {
         let guard = Self::lock(dir, key)?;
         if let Some(intent) = read_private_json::<ResumeIntent>(&guard.path)? {
             ensure!(
                 intent
                     .receipt
-                    .as_ref()
-                    .is_some_and(crate::agents::master_start::Receipt::exited),
+                    .is_some_and(|started| started.exited() || went_on(&started)),
                 "Conversation launch is live or uncertain; refusing duplicate resume"
             );
         }
@@ -684,6 +689,19 @@ impl ResumeGuard {
             },
         )
     }
+}
+
+/// Whether the process `started` for the conversation `session` runs another one by now, as after
+/// `/clear`.
+fn went_on(started: &crate::agents::master_start::Receipt, provider: &str, session: &str) -> bool {
+    let process = vendetta_protocol::process_key(
+        vendetta_protocol_rt::process::boot_id(),
+        provider,
+        started.pane_pid,
+        &started.pane_start,
+    );
+    let own = vendetta_protocol::conversation_key("", provider, 0, "", session);
+    crate::agents::history::last_conversation(&process).is_some_and(|last| last != own)
 }
 
 /// What the last start of the conversation `session` began, where that is known.

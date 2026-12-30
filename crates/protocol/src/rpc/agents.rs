@@ -786,8 +786,9 @@ pub struct RecordedConversation {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HistoryList {
     pub entries: Vec<HistoryListing>,
-    /// Of conversations named by key, those not among `entries` that a journal
-    /// still records: one its process left, as after `/clear`, may come back.
+    /// Of conversations named by key, those a journal still records whose process
+    /// left them, as after `/clear`, or that are not among `entries`. One that is
+    /// can resume, but its process is another conversation's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recorded: Vec<RecordedConversation>,
     /// Of conversations named by key, those deleted for good: each by a receipt

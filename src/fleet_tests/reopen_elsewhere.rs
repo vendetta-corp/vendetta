@@ -228,6 +228,51 @@ fn an_ended_member_on_another_worker_is_resumed_as_one_here() {
     );
 }
 
+/// After a `/clear` the process runs the next conversation: a message to the one
+/// it left starts that one again beside it, and the owner can delete it alone.
+#[test]
+fn a_message_to_a_chat_its_agent_left_by_a_clear_goes_on_with_it() {
+    let worker = Worker::with_tmux("cleared", None, |_| String::new());
+    let (first, left) = agent(&worker, "member");
+    worker.0.status(&first, json!({"session_id": "next"}));
+    let next = wait(
+        || "its next conversation listed".into(),
+        || {
+            let listed = worker.call("list_agents", json!({}));
+            let mut agents = listed["agents"].as_array()?.iter();
+            let next = agents.find(|agent| agent["session_id"] == "next")?;
+            next["conversation_key"].as_str().map(str::to_owned)
+        },
+    );
+    let history = || worker.call("list_history", json!({"conversation_key": left}));
+    let listing = history();
+    let entry = &listing["entries"][0];
+    assert_eq!(entry["conversation_key"], left.as_str(), "{listing}");
+    assert_eq!(entry["exited"], true, "{listing}");
+    // Its process is another's.
+    let recorded = json!([{"conversation_key": left}]);
+    assert_eq!(listing["recorded"], recorded, "{listing}");
+    // Its history entry names the process that runs the next one.
+    let id = json!({"id": left});
+    let refused = worker.try_owner("plan_history_deletion", id).unwrap_err();
+    assert!(refused.to_string().contains("went on"), "{refused:#}");
+
+    cli(&worker, &["send", &left, TEXT]).unwrap();
+    let again = wait(
+        || "the message starts the chat it was sent to".into(),
+        || live(&worker, &left),
+    );
+    assert_ne!(again["pid"], first.pid);
+    let again = (worker.0).agent_at(again["pid"].as_u64().unwrap() as u32);
+    wait(
+        || "the message reaches it".into(),
+        || (again.received().iter().any(|text| text.contains(TEXT))).then_some(()),
+    );
+    let running = live(&worker, &next).unwrap();
+    assert_eq!(running["pid"], first.pid, "{running}");
+    assert!(first.received().iter().all(|text| !text.contains(TEXT)));
+}
+
 /// An agent stops one, which pauses it, resumes and restarts it, from the worker
 /// that has it and from another.
 #[test]

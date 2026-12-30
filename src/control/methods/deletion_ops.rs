@@ -243,7 +243,7 @@ impl Control {
         }
         // A conversation that never took a prompt is in no listing once it
         // ended, only in its team; one whose history entry is gone, only in
-        // its chats; one its process left by `/clear` or `/resume`, in no listing.
+        // its chats; one its process left by `/clear` or `/resume`, by its key or nowhere.
         let conversation = conversation_of(key, &live["agents"])
             .or_else(|| conversation_of(key, &history["entries"]))
             .transpose()?;
@@ -489,8 +489,10 @@ impl Control {
                 // keeps it once stopped: only its place in teams and the rest
                 // of Vendetta's own state remain.
                 let (_, panes) = self.snapshot()?;
-                let recorded =
+                let mut recorded =
                     history::refresh_conversations(&panes, &self.unplaced, &[conversation]);
+                // The process, and what it went on to, are not this one's to delete.
+                recorded.retain(|entry| !history::went_on(entry));
                 if recorded.is_empty() {
                     // Its history entry is gone, aged out or deleted, but
                     // chats are still bound to it: they go as an exited
@@ -773,6 +775,10 @@ impl Control {
         ensure!(
             current.exited,
             "This agent is still running; stop it, or delete it from its chat"
+        );
+        ensure!(
+            !history::went_on(&current),
+            "Its agent went on to another conversation; delete it from its chat"
         );
         Ok(current)
     }

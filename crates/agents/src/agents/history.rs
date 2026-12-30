@@ -1570,6 +1570,13 @@ pub fn last_conversation(key: &str) -> Option<String> {
     ))
 }
 
+/// Whether the process of `entry` went on to another conversation, as after
+/// `/clear` or `/resume`: neither its running nor its end says anything of this one.
+pub fn went_on(entry: &Entry) -> bool {
+    !entry.session_id.is_empty()
+        && last_conversation(&entry.process()).is_some_and(|last| last != entry.conversation())
+}
+
 pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
@@ -1581,7 +1588,8 @@ pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Ent
 /// stays resumable after newer agents push it out of a listing, or after the
 /// week, while its transcript is kept. An exited one past the week whose
 /// transcript is gone is left out: nothing can resume it. One that runs where
-/// no listing has it is there, not exited.
+/// no listing has it is there, not exited. One its process [`went_on`] from is
+/// there, exited, by its newest record, unless it was deleted.
 pub fn refresh_conversations(panes: &[Pane], unplaced: &[Discovered], keys: &[&str]) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
@@ -1722,11 +1730,24 @@ fn refresh_journals(
         Refresh::Conversations(keys) => (usize::MAX, usize::MAX, Window::Any, Some(keys)),
     };
     let mut saved: Vec<Entry> = Vec::new();
+    // The asked conversations that their process went on from.
+    let mut left: Vec<Entry> = Vec::new();
     let mut positions = std::collections::HashMap::new();
     for entry in load_newest(dir, now, journals, window) {
         let position = *positions.entry(entry.agent_key()).or_insert(saved.len());
         if let Some(latest) = saved.get_mut(position) {
             latest.fill_metadata(&entry);
+            if !entry.session_id.is_empty()
+                && !latest.session_id.is_empty()
+                && entry.session_id != latest.session_id
+                && only_conversations
+                    .is_some_and(|keys| keys.iter().any(|key| entry.is_conversation(key)))
+            {
+                match left.iter_mut().find(|left| left.same_conversation(&entry)) {
+                    Some(newer) => newer.fill_metadata(&entry),
+                    None => left.push(entry),
+                }
+            }
         } else {
             saved.push(entry);
         }
@@ -1820,8 +1841,21 @@ fn refresh_journals(
             }
         }
     }
-    for (mut entry, exited) in saved.into_iter().zip(exited) {
-        if processes.contains(&entry.agent_key()) {
+    if !left.is_empty() {
+        let keys: Vec<String> = left.iter().map(Entry::conversation).collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        // One that can't be told is not offered.
+        match deleted_for_good(&keys) {
+            Ok(deleted) => left.retain(|entry| !deleted.contains(&entry.conversation())),
+            Err(_) => left.clear(),
+        }
+    }
+    let saved = saved.into_iter().zip(exited);
+    let saved = saved.map(|(entry, exited)| (entry, exited, false));
+    // Last: a process that ran one to its end, or runs it, comes first.
+    let left = left.into_iter().map(|entry| (entry, true, true));
+    for (mut entry, exited, left) in saved.chain(left) {
+        if !left && processes.contains(&entry.agent_key()) {
             continue;
         }
         if !exited {
