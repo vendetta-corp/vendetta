@@ -50,6 +50,7 @@ impl Router {
             asked += 1;
             if matches!(self.exit_entry(&key), Ok(Some(_))) && !self.restarting(index) {
                 self.left.remove(&key);
+                self.unheard.remove(&key);
                 exited.push(index);
             } else {
                 self.left.insert(key, (since, Some(Instant::now())));
@@ -1338,20 +1339,6 @@ impl Router {
         }
     }
 
-    /// Topic `index`'s agent as the worker's history has it once it exited. A
-    /// live handle finds only a listed agent on another worker or in a sandbox,
-    /// and one that exited while this router was down has none here.
-    fn exited_agent(&mut self, index: usize) -> Result<Option<Agent>> {
-        let topic = &self.state.topics[index];
-        if topic.cursor.is_none() || !topic.session_known {
-            return Ok(None);
-        }
-        let key = topic.conversation_key.clone();
-        self.exit_entry(&key)?
-            .map(|entry| serde_json::from_value(entry).context("Invalid history entry"))
-            .transpose()
-    }
-
     /// The history entry that records conversation `key`'s agent as exited.
     pub(super) fn exit_entry(&mut self, key: &str) -> Result<Option<Value>> {
         self.history_entry(key, |entry| entry["exited"] == true)
@@ -1400,17 +1387,42 @@ impl Router {
         if !self.state.topics[index].closed && self.restarting(index) {
             return Ok(false);
         }
-        // It runs, though no list has it, as while its worker starts: no exit either.
-        if !self.state.topics[index].closed && self.history_running(&key)? {
-            return Ok(false);
+        // Any other answer than that nothing has it starts the wait anew.
+        let absent = self.absent.remove(&key);
+        // Its history says first: a worker or sandbox that can't be asked, or not
+        // for all it has, proves no exit, so what the chat shows and its open
+        // cards stay as they are.
+        let mut exited = None;
+        if !self.state.topics[index].closed {
+            let mut history = match self.call("list_history", json!({"conversation_key": key})) {
+                Err(error) if sandboxes::refused(&error).is_some() => {
+                    self.unheard.insert(key, Instant::now());
+                    return Err(error);
+                }
+                history => history?,
+            };
+            let entries = history["entries"].as_array_mut().into_iter().flatten();
+            let mut entries: Vec<_> = entries
+                .filter(|entry| entry["conversation_key"] == key)
+                .collect();
+            // It runs, though no list has it, as while its worker starts: no exit either.
+            if entries.iter().any(|entry| entry["exited"] == false) {
+                return Ok(false);
+            }
+            let entry = entries.iter_mut().find(|entry| entry["exited"] == true);
+            exited = entry.map(|entry| entry.take());
+            if exited.is_none() && history["incomplete"] == true {
+                self.unheard.insert(key, Instant::now());
+                return Ok(false);
+            }
         }
-        // Its history says first: a worker or sandbox that can't be asked proves
-        // no exit, so what the chat shows and its open cards stay as they are.
-        let exited = if self.state.topics[index].closed {
-            None
-        } else {
-            self.exited_agent(index)?
-        };
+        // A live handle finds only a listed agent on another worker or in a sandbox,
+        // and one that exited while this router was down has none here.
+        let topic = &self.state.topics[index];
+        let exited: Option<Agent> = exited
+            .filter(|_| topic.cursor.is_some() && topic.session_known)
+            .map(|entry| serde_json::from_value(entry).context("Invalid history entry"))
+            .transpose()?;
         let named = owner.and_then(|title| named_topic_name(&self.state.topics[index], &title));
         let topic = &self.state.topics[index];
         if let Some(name) = named {
@@ -1436,8 +1448,6 @@ impl Router {
             crate::app_wire::Answerable::message(crate::app_wire::UnanswerableReason::Exited),
         )?;
         let key = self.state.topics[index].conversation_key.clone();
-        // Any other answer than that nothing has it starts the wait anew.
-        let absent = self.absent.remove(&key);
         // Elsewhere: in a sandbox, on another worker, or shared.
         let lost = exited.is_none()
             && (vendetta_protocol::sandbox_identity(&key).is_some()

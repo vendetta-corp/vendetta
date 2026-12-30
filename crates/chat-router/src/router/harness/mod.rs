@@ -339,6 +339,8 @@ pub struct Harness {
     pub history_answers: Option<usize>,
     /// What `list_history` is refused with, asked for another worker's conversation.
     pub history_refusal: Option<String>,
+    /// `list_history` says that one it leaves out may still be there.
+    pub history_incomplete: bool,
     /// The refusal of any history read once an agent was stopped.
     pub history_refused_once_stopped: Option<&'static str>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
