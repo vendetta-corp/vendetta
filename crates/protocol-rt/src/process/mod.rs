@@ -77,6 +77,7 @@ pub fn hide_older() {
         let started = |pid| process_start(pid).parse::<u64>().ok();
         let mine = started(me);
         let mut older: std::collections::HashSet<u32> = imp::pids()
+            .into_iter()
             .filter(|pid| started(*pid).zip(mine).is_some_and(|(at, mine)| at < mine))
             .collect();
         let mut ancestor = Some(me);
@@ -234,8 +235,7 @@ pub fn table() -> HashMap<u32, (u32, String)> {
     imp::table()
 }
 
-/// Every process of every user, for a reader of macOS's own per-process calls.
-#[cfg(target_os = "macos")]
+/// Every process of every user.
 pub fn pids() -> Vec<u32> {
     imp::pids()
 }
