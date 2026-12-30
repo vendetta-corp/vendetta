@@ -184,6 +184,47 @@ fn only_the_target_fires_and_the_coordinator_hears_each_claim() {
     assert_eq!((state.version, state.heard.get("test")), (0, Some(&20)));
 }
 
+/// The minutes that passed in a long run are caught up by the target that had
+/// them, not by one the schedule left and came back to: the other may have run them.
+#[test]
+fn a_schedule_moved_away_and_back_is_not_caught_up() {
+    for (epoch, caught_up) in [(1, 1), (3, 0)] {
+        let (_root, paths) = setup();
+        let agents = Coordinated::new();
+        targeted(&paths, on("a", 1));
+        let mut state = paths.state().unwrap();
+        state.records[0].schedule.cron = Some("43 1 * * *".into());
+        paths.save("state.json", &state).unwrap();
+        let start = Instant::now();
+        let mut passes = Passes::default();
+        let mut pass = |minute: i64| {
+            let awake = Duration::from_secs(60 * u64::try_from(minute - 101).unwrap());
+            passes.begin(
+                paths.lock("state.lock").unwrap(),
+                minute * 60,
+                start + awake,
+            );
+            super::super::execute_with(
+                &agents,
+                &paths,
+                crate::dispatch::DispatchOptions {
+                    explicit: None,
+                    trigger: None,
+                    now: minute * 60,
+                    expected: None,
+                    passes: Some(&mut passes),
+                },
+                |_| Ok(serde_json::json!({})),
+            )
+            .unwrap()
+            .len()
+        };
+        assert_eq!(pass(101), 0);
+        targeted(&paths, on("a", epoch));
+        assert_eq!(pass(106), caught_up, "epoch {epoch}");
+    }
+}
+
 /// `run-now` runs what fires here itself, as without a coordinator, so the
 /// Master runs its own; only another worker's goes through the worker, which
 /// says who may.

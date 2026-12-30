@@ -1436,9 +1436,12 @@ fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
     let due = 101 * 60 + 30;
     let start = Instant::now();
     let mut passes = Passes::default();
+    let begin = |passes: &mut Passes, now, at| {
+        passes.begin(paths.open("state.lock", true).unwrap(), now, at)
+    };
     // Minute 101 was looked at before.
-    passes.begin(101 * 60, start);
-    assert!(!passes.begin(due - 1, start));
+    assert!(begin(&mut passes, 101 * 60, start));
+    assert!(!begin(&mut passes, due - 1, start));
     let before = fs::metadata(paths.dir.join("state.json")).unwrap().ino();
     assert!(
         super::execute_with(
@@ -1472,7 +1475,7 @@ fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
     one_off.created_minute = due.div_euclid(60);
     state.records.push(one_off);
     paths.save("state.json", &state).unwrap();
-    assert!(!passes.begin(due, start));
+    assert!(!begin(&mut passes, due, start));
     let output = super::execute_with(
         &Fake,
         &paths,
@@ -1491,7 +1494,7 @@ fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
     .unwrap();
     assert_eq!(output[0]["id"], "added-mid-minute");
     assert_eq!(output[0]["status"], "succeeded");
-    assert!(passes.begin(102 * 60, start));
+    assert!(begin(&mut passes, 102 * 60, start));
     let output = super::execute_with(
         &Fake,
         &paths,
@@ -2024,7 +2027,11 @@ impl Clock {
     }
     /// One pass, whose every run takes `takes` seconds: each run's schedule and minute.
     fn pass(&self, paths: &Paths, passes: &mut Passes, takes: u32) -> Vec<(String, i64)> {
-        passes.begin(self.now.get(), self.start + self.awake.get());
+        passes.begin(
+            paths.lock("state.lock").unwrap(),
+            self.now.get(),
+            self.start + self.awake.get(),
+        );
         let before = paths.state().unwrap().history.len();
         super::execute_with(
             &Fake,

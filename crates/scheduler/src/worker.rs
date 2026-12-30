@@ -103,10 +103,11 @@ pub(crate) fn run(
         {
             break;
         }
-        let now = Utc::now().timestamp();
-        if last_second != Some(now) {
+        if last_second != Some(Utc::now().timestamp()) {
             // Additions are checked each second, cron only for minutes not yet looked at.
-            let new_minute = passes.begin(now, Instant::now());
+            let lock = paths.lock("state.lock")?;
+            let now = Utc::now().timestamp();
+            let new_minute = passes.begin(lock, now, Instant::now());
             execute(
                 agents,
                 &|schedule| {

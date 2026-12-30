@@ -8,6 +8,7 @@ use crate::{Agents, Cron, History, Outcome, Record, RunOutcome, Schedule, parse_
 use anyhow::{Result, bail, ensure};
 use chrono::Utc;
 use serde_json::Value;
+use std::fs::File;
 use std::path::Path;
 use std::time::Instant;
 
@@ -228,14 +229,18 @@ pub(crate) struct Passes {
     after: i64,
     /// The records as the last pass left them.
     known: Vec<Record>,
+    /// The state's lock, from [`Passes::begin`] to the pass.
+    lock: Option<File>,
 }
 
 impl Passes {
     /// Begins a pass at `now`, `at` on a clock that stands still while the
     /// computer sleeps: whether its minute is a new one. It looks back no
     /// further than the scheduler ran, so neither a sleep nor a clock set
-    /// forward is caught up.
-    pub(crate) fn begin(&mut self, now: i64, at: Instant) -> bool {
+    /// forward is caught up. `lock` is the state's, held since before `now`:
+    /// a change that got it first is then part of a pass no older than it.
+    pub(crate) fn begin(&mut self, lock: File, now: i64, at: Instant) -> bool {
+        self.lock = Some(lock);
         let minute = now.div_euclid(60);
         let last = self.last.replace((minute, at));
         self.after = match last {
@@ -256,6 +261,7 @@ impl Passes {
                 && known.schedule.cron == record.schedule.cron
                 && known.schedule.timezone == record.schedule.timezone
                 && known.schedule.enabled
+                && known.target == record.target
                 && fires_here(me, known)
         })
     }
@@ -307,7 +313,7 @@ pub(crate) fn execute_with(
         trigger,
         now,
         expected,
-        passes,
+        mut passes,
     } = options;
     ensure!(
         trigger.is_none() || explicit.is_some(),
@@ -316,7 +322,10 @@ pub(crate) fn execute_with(
     let minute = now.div_euclid(60);
     // Keep the flock through dispatch and completion. Thus management, manual
     // runs, worker ticks and other CLI ticks share one serialization boundary.
-    let _lock = paths.lock("state.lock")?;
+    let _lock = match passes.as_mut().and_then(|passes| passes.lock.take()) {
+        Some(lock) => lock,
+        None => paths.lock("state.lock")?,
+    };
     let mut state = paths.state()?;
     check_expected(&state, expected)?;
     if let Some(id) = explicit {
