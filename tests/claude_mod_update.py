@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import tmux_end  # noqa: E402
@@ -25,7 +26,7 @@ KEY = 'sk-ant-api03-' + 'x' * 80
 
 
 def reply(text, request):
-    return next((f'SYNTHETIC REPLY {name}' for name in ('LAST', 'THIRD', 'SECOND', 'FIRST')
+    return next((f'SYNTHETIC REPLY {name}' for name in ('AGAIN', 'LAST', 'THIRD', 'SECOND', 'FIRST')
                  if f'SYNTHETIC PROMPT {name}' in text), 'ok')
 
 
@@ -53,8 +54,8 @@ def main():
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=server.base_url,
                    XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'xdg'),
                    VENDETTA_CONFIG=str(root / 'config.toml'),
-                   # Two looks take longer than Claude's reload does.
-                   VENDETTA_TEST_CLAUDE_PRUNE_MS='3000', VENDETTA_TEST_REPLACED_IDLE_MS='1000',
+                   # Two looks take far longer than Claude's reload does.
+                   VENDETTA_TEST_CLAUDE_PRUNE_MS='6000', VENDETTA_TEST_REPLACED_IDLE_MS='1000',
                    VENDETTA_TEST_AGENT_RESTARTS_CHECK_MS='500',
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         if sys.platform == 'darwin':
@@ -129,8 +130,10 @@ def main():
             assert notes() == [], notes()
             wait(notes, lambda: f'Its chat was not told: {listed()}\n{screen()}', timeout=60)
             assert 'an earlier version' in notes()[0], notes()
-            # Several more looks and checks by when this turn is over.
-            told = ask('FIRST')
+            # Idle again for many of the worker's checks.
+            ask('AGAIN')
+            told = wait(lambda: (agent := listed('idle')) and time.time() * 1000 - agent['updated_ms'] > 5000 and agent,
+                        lambda: f'Not idle for long: {listed()}', timeout=60)
             assert told['pid'] == first['pid'] and len(notes()) == 1, (told, notes())
             print('PASS a session on an older Mod is told of once, and not restarted')
     finally:

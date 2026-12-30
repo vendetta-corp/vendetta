@@ -124,16 +124,16 @@ impl Seen {
         }
         if agent["integration_replaced"] == true {
             let pid = agent["pid"].as_u64()?;
-            if self.replaced.get(key) == Some(&pid) || !replaced_due(agent, now_ms) {
+            let provider = agent["provider"].as_str().unwrap_or_default();
+            let has_mod = crate::agents::harness::capabilities(provider).has_mod;
+            if self.replaced.get(key) != Some(&pid) && replaced_due(agent, now_ms) {
+                self.replaced.insert(key.to_owned(), pid);
+                return Some(if has_mod { Due::Outdated } else { Due::Reload });
+            }
+            // One only told of may still be due for its older build.
+            if !has_mod {
                 return None;
             }
-            self.replaced.insert(key.to_owned(), pid);
-            let provider = agent["provider"].as_str().unwrap_or_default();
-            return Some(if crate::agents::harness::capabilities(provider).has_mod {
-                Due::Outdated
-            } else {
-                Due::Reload
-            });
         }
         let stale = agent.get("stale_build").filter(|_| stale_when_idle)?;
         let idle_for = i64::try_from(STALE_IDLE.as_millis()).unwrap_or(i64::MAX);
@@ -621,6 +621,17 @@ mod tests {
         assert_eq!(seen.due(&kept, idle_for * 2, false), None);
         kept["pid"] = json!(8);
         assert_eq!(seen.due(&kept, idle_for * 2, false), Some(Due::Outdated));
+        // On an older build too, it is restarted for that as any other.
+        kept["stale_build"] = json!({"installed": "2.1.330"});
+        let stale_for = i64::try_from(STALE_IDLE.as_millis()).unwrap();
+        assert_eq!(seen.due(&kept, stale_for - 1, true), None);
+        assert_eq!(
+            seen.due(&kept, stale_for, true),
+            Some(Due::Refresh {
+                installed: "2.1.330".into()
+            })
+        );
+        assert_eq!(seen.due(&kept, stale_for * 2, true), None);
     }
 
     #[test]

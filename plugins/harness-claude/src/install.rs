@@ -184,14 +184,20 @@ pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
     Ok(destination)
 }
 
+/// `host.js`: the helper the Mod starts, a JavaScript string, and the Mod's version.
+fn host_of(executable: &str, version: &str) -> String {
+    format!("export const executable = {executable};\nexport const version = '{version}';\n")
+}
+
 /// The version of the Mod whose helper is `executable`, a JavaScript string: a hash
 /// of all it loads.
 fn version_of(executable: &str) -> String {
     let mut hash = Sha256::new();
+    let host = host_of(executable, "");
     for part in MODULES
         .iter()
         .flat_map(|(name, source)| [*name, *source])
-        .chain([executable])
+        .chain([host.as_str()])
     {
         hash.update(part.len().to_le_bytes());
         hash.update(part);
@@ -219,8 +225,7 @@ pub(crate) fn installed_version(config: &Path) -> Option<String> {
 /// the next install.
 fn put_in_place(destination: &Path, executable: &str) -> Result<()> {
     let version = version_of(executable);
-    let host =
-        format!("export const executable = {executable};\nexport const version = '{version}';\n");
+    let host = host_of(executable, &version);
     let modules: Vec<(&str, &str)> = MODULES
         .iter()
         .copied()
@@ -228,6 +233,10 @@ fn put_in_place(destination: &Path, executable: &str) -> Result<()> {
         .collect();
     let hooks = destination.join("hooks");
     let folder = hooks.join(&version);
+    fs::create_dir_all(&hooks)?;
+    // One install at a time: another's would remove the folder this one switches to.
+    let locked = fs::File::open(&hooks)?;
+    locked.lock().context("Lock the Mod's folder")?;
     if let Some(current) = destination.ancestors().nth(2).and_then(installed_version) {
         for entry in fs::read_dir(&hooks)?.flatten() {
             let name = entry.file_name();
@@ -483,6 +492,27 @@ mod tests {
             fs::read_to_string(hooks.join(&two).join("bridge.js")).unwrap(),
             "changed"
         );
+    }
+
+    #[test]
+    fn installs_at_once_leave_a_whole_mod() {
+        let config = tempfile::tempdir().unwrap();
+        let destination = config.path().join("skills/vendetta");
+        std::thread::scope(|scope| {
+            for executable in ["\"/a\"", "\"/b\"", "\"/c\""] {
+                let destination = &destination;
+                scope.spawn(move || {
+                    for _ in 0..20 {
+                        put_in_place(destination, executable).unwrap();
+                    }
+                });
+            }
+        });
+        let version = installed_version(config.path()).unwrap();
+        let folder = destination.join("hooks").join(version);
+        for (name, source) in MODULES {
+            assert_eq!(fs::read_to_string(folder.join(name)).unwrap(), *source);
+        }
     }
 
     #[test]
