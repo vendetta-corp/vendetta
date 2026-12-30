@@ -52,12 +52,13 @@ describe("the shared kit's cases", () => {
   });
 
   it("parses tool calls and names their kind", () => {
-    const { kinds, lines } = fixture("tool_kinds") as { kinds: Record<string, string>; lines: { line: string; name: string | null; detail: string | null }[] };
+    const { kinds, lines } = fixture("tool_kinds") as { kinds: Record<string, string>; lines: { line: string; name: string | null; detail: string | null; described?: true }[] };
     for (const [name, kind] of Object.entries(kinds)) expect(kindOf(name), name).toBe(kind);
-    for (const { line, name, detail } of lines) {
+    for (const { line, name, detail, described } of lines) {
       const call = parseToolLine(line);
       expect(call?.name ?? null, line).toBe(name);
       expect(call?.detail ?? null, line).toBe(detail);
+      expect(call?.described, line).toBe(described);
     }
   });
 

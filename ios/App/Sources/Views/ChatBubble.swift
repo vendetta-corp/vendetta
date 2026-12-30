@@ -488,8 +488,8 @@ enum ChatBubble {
             if index > 0 && !outermost { nest.gap = innerGap }
             if run.count > 1 || run[0].isTool {
                 put(.tools(run.compactMap { block in
-                    guard case .tool(let name, let detail) = block.kind else { return nil }
-                    return toolLine(name, detail, dark: row.dark)
+                    guard case .tool(let name, let detail, let described) = block.kind else { return nil }
+                    return toolLine(name, detail, described: described, dark: row.dark)
                 }))
                 continue
             }
@@ -611,15 +611,15 @@ enum ChatBubble {
         return NSAttributedString(attachment: attachment)
     }
 
-    @MainActor private static func toolLine(_ name: String, _ detail: String?, dark: Bool) -> NSAttributedString {
+    @MainActor private static func toolLine(_ name: String, _ detail: String?, described: Bool, dark: Bool) -> NSAttributedString {
         let font = UIFont.second()
         let kind = ToolCalls.kind(name)
         let line = NSMutableAttributedString(attributedString: icon(ToolIcon.symbol(kind), Quiet.kindUI(kind), font, dark: dark))
         line.append(NSAttributedString(string: name, attributes: [.font: font, .foregroundColor: Quiet.inkUI]))
         if let detail {
-            let footnote = UIFont.preferredFont(forTextStyle: .footnote)
+            let code = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .regular)
             line.append(NSAttributedString(string: "  \(detail)", attributes: [
-                .font: UIFont.monospacedSystemFont(ofSize: footnote.pointSize, weight: .regular), .foregroundColor: Quiet.ink2UI,
+                .font: described ? font : code, .foregroundColor: Quiet.ink2UI,
             ]))
         }
         return line

@@ -439,13 +439,14 @@ fn said(
     }
     let mut said: Vec<_> = said.into_iter().map(|said| (None, said)).collect();
     said.extend(results(provider, value));
-    for (id, (_, name, input)) in provider
+    for ((id, (_, name, input)), (_, _, shown)) in provider
         .call_ids(value)
         .into_iter()
         .zip(provider.full_calls(value))
+        .zip(provider.calls(value))
     {
         let input = provider.call_input(input);
-        let line = crate::tool_line(name, &input);
+        let line = crate::tool_line(name, &provider.call_input(shown));
         said.push((
             id,
             LogSaid::Call {

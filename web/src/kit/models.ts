@@ -298,12 +298,18 @@ export function kindOf(name: string): ToolKind {
   return toolKind(name) as ToolKind;
 }
 
-/** One tool-call line (`⏺ Bash(cargo test)`) as its call; none for any other line. */
-export function parseToolLine(line: string): ToolCall | undefined {
+/** One tool-call line's parts; `described` when `detail` is the call's own description, in words. */
+export interface ToolCallParts {
+  name: string;
+  detail?: string;
+  described?: true;
+}
+
+/** One tool-call line (`⏺ Bash(cargo test)`, `⏺ Bash “Run the tests”`) as its parts; none for any other line. */
+export function parseToolLine(line: string): ToolCallParts | undefined {
   if (!line.includes("\u23FA")) return undefined;
   const parts = toolCallLine(line);
-  if (!parts) return undefined;
-  return parts.length > 1 ? { name: parts[0], detail: parts[1] } : { name: parts[0] };
+  return parts ? (JSON.parse(parts) as ToolCallParts) : undefined;
 }
 
 /** A chat's picture: an emoji, or an image blob `fetch` returns. */

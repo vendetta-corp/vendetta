@@ -84,17 +84,10 @@ pub fn start_views(start: String) -> Vec<crate::start::KitTimedStart> {
         .unwrap_or_default()
 }
 
-/// One tool-call line's tool and what it was given.
-#[derive(uniffi::Record)]
-pub struct ToolCallParts {
-    pub name: String,
-    pub detail: Option<String>,
-}
-
 /// One tool-call line (`⏺ Bash(cargo test)`) as its parts; none for any other line.
 #[uniffi::export]
-pub fn tool_call_line(line: String) -> Option<ToolCallParts> {
-    markdown::tool_call(&line).map(|(name, detail)| ToolCallParts { name, detail })
+pub fn tool_call_line(line: String) -> Option<markdown::ToolCallParts> {
+    markdown::tool_call(&line)
 }
 
 /// What a tool does, by its name, for its icon.

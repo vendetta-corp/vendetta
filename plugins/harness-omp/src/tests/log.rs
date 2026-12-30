@@ -495,3 +495,22 @@ fn a_session_goes_with_its_folder_and_the_pictures_it_names_and_no_others() {
     home.write(&[named(&hash("b"))]);
     assert_eq!(files(), is(&["b", "c"], &["0.bash.log", "Task/1.jsonl"]));
 }
+
+#[test]
+fn a_call_with_a_stated_intent_reads_as_it_and_keeps_its_arguments() {
+    let home = Home::new();
+    let mut asks = call("bash", json!({"command": "cd /x && ls"}));
+    asks["message"]["content"][0]["intent"] = json!("Listing the files");
+    let records = home.said(&[asks]);
+    let [
+        LogRecord {
+            said: LogSaid::Call { line, input, .. },
+            ..
+        },
+    ] = records.as_slice()
+    else {
+        panic!("one call");
+    };
+    assert_eq!(line, "⏺ Bash “Listing the files”");
+    assert_eq!(input["command"], "cd /x && ls");
+}

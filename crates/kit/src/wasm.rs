@@ -54,10 +54,10 @@ pub fn stop_control(stopping_ms: f64, now_ms: f64) -> String {
     serde_json::to_string(&crate::stop::stop_control(stopping, now_ms as i64)).unwrap_or_default()
 }
 
-/// One tool-call line (`⏺ Bash(cargo test)`) as `[name, detail?]`; none for any other line.
+/// One tool-call line (`⏺ Bash(cargo test)`) as JSON, its `ToolCallParts`; none for any other line.
 #[wasm_bindgen(js_name = toolCallLine)]
-pub fn tool_call_line(line: &str) -> Option<Vec<String>> {
-    markdown::tool_call(line).map(|(name, detail)| std::iter::once(name).chain(detail).collect())
+pub fn tool_call_line(line: &str) -> Option<String> {
+    markdown::tool_call(line).and_then(|call| serde_json::to_string(&call).ok())
 }
 
 /// What a tool does, by its name, for its icon: `terminal`, `read`, `edit`, `search`, `web`, `agent`, `todo`, or `other`.

@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-30
+lastUpdated: 2026-12-31
 lead: false
 ---
 
@@ -754,6 +754,9 @@ come in the order of their tool lines, the lines themselves removed.
 `fixtures/kit/live_edits.json` holds its cases.
 
 ## Tool details
+
+A tool line is `⏺ Name(input)`, the call's most telling input, or `⏺ Name “description”` for a call
+that describes itself, as Claude's `Bash` does; an app draws a description as words, not as code.
 
 Every tool line of a running turn (`⏺ Bash(cargo test)`) whose harness keys its calls
 ends with U+FDD1, a key, U+FDD1, as a [live edit](#live-edits)'s line does: the key

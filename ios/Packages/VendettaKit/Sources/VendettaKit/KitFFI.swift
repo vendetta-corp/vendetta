@@ -23936,17 +23936,25 @@ public func FfiConverterTypeToastSubject_lower(_ value: ToastSubject) -> RustBuf
 
 
 /**
- * One tool-call line's tool and what it was given.
+ * One tool call's line as its tool's name and what it says of the call.
  */
 public struct ToolCallParts {
     public var name: String
     public var detail: String?
+    /**
+     * `detail` is the call's own description, in words, not what it was given.
+     */
+    public var described: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(name: String, detail: String?) {
+    public init(name: String, detail: String?, 
+        /**
+         * `detail` is the call's own description, in words, not what it was given.
+         */described: Bool) {
         self.name = name
         self.detail = detail
+        self.described = described
     }
 }
 
@@ -23963,12 +23971,16 @@ extension ToolCallParts: Equatable, Hashable {
         if lhs.detail != rhs.detail {
             return false
         }
+        if lhs.described != rhs.described {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(name)
         hasher.combine(detail)
+        hasher.combine(described)
     }
 }
 
@@ -23982,13 +23994,15 @@ public struct FfiConverterTypeToolCallParts: FfiConverterRustBuffer {
         return
             try ToolCallParts(
                 name: FfiConverterString.read(from: &buf), 
-                detail: FfiConverterOptionString.read(from: &buf)
+                detail: FfiConverterOptionString.read(from: &buf), 
+                described: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: ToolCallParts, into buf: inout [UInt8]) {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterOptionString.write(value.detail, into: &buf)
+        FfiConverterBool.write(value.described, into: &buf)
     }
 }
 
@@ -24770,9 +24784,12 @@ public enum Block {
     )
     case rule
     /**
-     * A tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`.
+     * A tool call, as a terminal agent shows it.
      */
-    case tool(name: String, detail: String?
+    case tool(name: String, detail: String?, 
+        /**
+         * `detail` is the call's own description, in words, not what it was given.
+         */described: Bool
     )
 }
 
@@ -24811,7 +24828,7 @@ public struct FfiConverterTypeBlock: FfiConverterRustBuffer {
         
         case 7: return .rule
         
-        case 8: return .tool(name: try FfiConverterString.read(from: &buf), detail: try FfiConverterOptionString.read(from: &buf)
+        case 8: return .tool(name: try FfiConverterString.read(from: &buf), detail: try FfiConverterOptionString.read(from: &buf), described: try FfiConverterBool.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -24861,10 +24878,11 @@ public struct FfiConverterTypeBlock: FfiConverterRustBuffer {
             writeInt(&buf, Int32(7))
         
         
-        case let .tool(name,detail):
+        case let .tool(name,detail,described):
             writeInt(&buf, Int32(8))
             FfiConverterString.write(name, into: &buf)
             FfiConverterOptionString.write(detail, into: &buf)
+            FfiConverterBool.write(described, into: &buf)
             
         }
     }
