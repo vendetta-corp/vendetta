@@ -115,7 +115,8 @@ const answers = {
   },
   async tasks(api, bridge) {
     const running = bridge.subagents().map(agent => `Agent: ${[agent.description, agent.kind].filter(Boolean).join(' · ')}`);
-    const work = bridge.background().filter(item => item.kind !== 'subagent').map(item => `${item.kind === 'task' ? 'Task' : item.kind === 'monitor' ? 'Monitor' : 'Shell'}: ${item.id}`);
+    // The helper sees more of the commands and watchers than the Mod.
+    const work = (bridge.pending?.background ?? []).filter(item => item.kind !== 'subagent').map(item => `${item.kind === 'task' ? 'Task' : item.kind === 'monitor' ? 'Monitor' : 'Shell'}: ${item.id}`);
     return list('Running in the background', [...running, ...work], 'Nothing runs in the background.');
   },
   async diff(api) {

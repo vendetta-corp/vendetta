@@ -697,6 +697,12 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// The background work a record says is over, told the moment it ended where the harness
+    /// writes that before its agent [hears of it](Self::ended_work).
+    fn work_over<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        self.ended_work(value)
+    }
+
     /// What a record says of background work its calls start, resume or ask
     /// for, by the ids [`ended_work`](Self::ended_work) tells their ends with.
     fn background<'v>(&self, _value: &'v Value) -> Vec<Background<'v>> {
@@ -704,7 +710,7 @@ pub trait Plugin: Send + Sync {
     }
 
     /// Its transcripts say what the background work its status names is: which
-    /// call [started](Self::background) it, and when it [ended](Self::ended_work).
+    /// call [started](Self::background) it, and when it was [over](Self::work_over).
     fn tells_jobs(&self) -> bool {
         false
     }

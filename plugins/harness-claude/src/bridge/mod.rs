@@ -67,6 +67,7 @@ const IO_TIME: Duration = Duration::from_millis(250);
 const MAX_FATES: usize = 64;
 
 mod host;
+mod jobs;
 mod keep;
 mod limit;
 mod pipe;
@@ -219,8 +220,8 @@ pub(super) fn without_shells(background: &[Background]) -> Vec<Background> {
         .collect()
 }
 
-/// The session the root's newest earlier helper served, and the work its Mod
-/// last named there.
+/// The session the root's newest earlier helper served, and the work other than
+/// shells it last named there.
 pub(super) fn working(
     records: &[(PathBuf, bool)],
     root: u32,

@@ -53,7 +53,7 @@ pub(super) struct Host {
     pub(super) unwritten: bool,
     /// The persisted observation and when it last changed.
     pub(super) observed: Option<Observed>,
-    /// The session, and the work other than shells its Mod last named there.
+    /// The session, and the work other than shells last named there.
     pub(super) working: (String, Vec<Background>),
     /// The session's slash commands, as the Mod last sent them.
     pub(super) commands: Option<Vec<Reported>>,
@@ -69,6 +69,10 @@ pub(super) struct Host {
     /// even when the Mod does not name it, as a reloaded Mod knows nothing of
     /// the turn that started it.
     pub(super) shells: Vec<String>,
+    /// Which commands and watchers the transcript says were left running, and which are over.
+    pub(super) jobs: super::jobs::Jobs,
+    /// The background work the record last named.
+    pub(super) background: Vec<Background>,
     /// Since when the Mod waits on Claude's organization policy, which refuses
     /// its posts until it loads; ends at the Mod's next state (#255).
     pub(super) policy_wait: Option<Instant>,
@@ -99,6 +103,12 @@ impl Host {
     ) -> Result<Self> {
         let (root, start) = (identity.pid, identity.process_start.clone());
         let observed = carried(prior, root, &start);
+        let working = working(prior, root, &start);
+        let watchers = (working.1.iter())
+            .filter(|work| work.kind == BackgroundKind::Monitor)
+            .map(|work| work.id.clone());
+        let since = vendetta_protocol_rt::process::started_ms(&start).unwrap_or_default();
+        let jobs = super::jobs::Jobs::new(since, watchers);
         Ok(Self {
             first_session: first_session(prior, root, &start)
                 .unwrap_or_else(|| identity.session_id.clone()),
@@ -113,7 +123,9 @@ impl Host {
             hook_inode: None,
             written: None,
             unwritten: false,
-            working: working(prior, root, &start),
+            jobs,
+            background: Vec::new(),
+            working,
             commands: None,
             deliveries: VecDeque::new(),
             rows: VecDeque::new(),
@@ -406,7 +418,8 @@ impl Host {
     }
     /// Finds the session's background shells running under Claude, and judges
     /// again which serve: those whose own command holds a listening TCP socket,
-    /// steadily ([`vendetta_harness::serving`]). Whether either changed.
+    /// steadily ([`vendetta_harness::serving`]). Reads on in the transcript which
+    /// jobs were left running. Whether any of it changed.
     pub(super) fn judge_servers(&mut self, now: Instant) -> bool {
         let before = self.servers();
         let running: HashMap<String, u32> = background_shells(self.identity.pid)
@@ -423,7 +436,13 @@ impl Host {
         }
         let found = shells != self.shells;
         self.shells = shells;
-        found || self.servers() != before
+        // Headless, Claude itself lists what runs.
+        let told = !self.headless && {
+            let now = chrono::Utc::now().timestamp_millis();
+            let turn = !self.rests();
+            self.jobs.look(&self.identity.session_id, turn, now)
+        };
+        found || told || self.servers() != before
     }
     /// The background shells judged servers, sorted.
     pub(super) fn servers(&self) -> Vec<String> {
@@ -518,6 +537,12 @@ impl Host {
             self.identity.session_id.clone(),
             without_shells(&background),
         );
+        // Whether a turn runs, as far as is known.
+        let turn = match state {
+            State::Unknown => self.observed.as_ref().map(|was| was.state),
+            state => Some(state),
+        }
+        .is_some_and(|state| matches!(state, State::Running | State::Approval));
         // A server is judged here, never by the Mod. Before a new keeper has
         // judged a restored shell, what the previous keeper noted stands.
         let serves = |id: &str, was: bool| match self.serving.get(id) {
@@ -527,32 +552,44 @@ impl Host {
         for work in &mut background {
             work.serving = work.kind == BackgroundKind::Shell && serves(&work.id, work.serving);
         }
-        // Within a turn the Mod hears of no shell's end: one no longer running is over.
-        if !self.headless && matches!(state, State::Running | State::Approval) {
-            background.retain(|work| {
-                work.kind != BackgroundKind::Shell || self.shells.contains(&work.id)
+        let add = |background: &mut Vec<Background>, id: &str, kind| {
+            if background.len() < MAX_BACKGROUND && !background.iter().any(|work| work.id == id) {
+                background.push(Background {
+                    id: id.to_owned(),
+                    kind,
+                    serving: kind == BackgroundKind::Shell && serves(id, false),
+                    commands: Vec::new(),
+                });
+            }
+        };
+        // The Mod names what the last turn's end left: which of it is over, and
+        // what was left running since, the transcript says. A command runs as
+        // long as its process does.
+        if !self.headless {
+            background.retain(|work| match work.kind {
+                BackgroundKind::Shell if turn => self.shells.contains(&work.id),
+                BackgroundKind::Shell | BackgroundKind::Monitor => !self.jobs.over(&work.id, turn),
+                _ => true,
             });
-        }
-        // A turn that ended with nothing the Mod names still working: each
-        // background shell running under Claude is its work all the same, as a
-        // Mod a deploy reloaded knows nothing of the turn that started it. While
-        // a subagent works, the Mod's list stands: its own commands run there too.
-        if matches!(state, State::Idle | State::Input | State::Unknown)
-            && background.iter().all(|work| work.serving)
-        {
-            for id in &self.shells {
-                if background.len() < MAX_BACKGROUND
-                    && !background.iter().any(|work| work.id == *id)
-                {
-                    background.push(Background {
-                        id: id.clone(),
-                        kind: BackgroundKind::Shell,
-                        serving: serves(id, false),
-                        commands: Vec::new(),
-                    });
+            for (id, kind) in self.jobs.open(turn) {
+                if kind != BackgroundKind::Shell || self.shells.iter().any(|shell| shell == id) {
+                    add(&mut background, id, kind);
                 }
             }
         }
+        // A turn that ended with nothing named still working: each background
+        // shell running under Claude is its work all the same, as one a subagent
+        // started. While a subagent works, the list stands: its own commands run
+        // there too.
+        if !turn
+            && matches!(state, State::Idle | State::Input | State::Unknown)
+            && background.iter().all(|work| work.serving)
+        {
+            for id in &self.shells {
+                add(&mut background, id, BackgroundKind::Shell);
+            }
+        }
+        self.background.clone_from(&background);
         let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
         // The main loop's own state, written as it is with the background work: the
         // worker shows an ended turn with work left running as running
@@ -1072,6 +1109,10 @@ impl Host {
                     && command["text"]
                         .as_str()
                         .is_some_and(|text| text.trim_start().starts_with('/'));
+                // Its answer lists what the Mod knows only in part.
+                if slash && command["text"].as_str().map(str::trim) == Some("/tasks") {
+                    command["background"] = json!(self.background);
+                }
                 let time = command_time(&command, slash);
                 let approval = command["approval_id"].as_str().map(str::to_owned);
                 let submit = submit || command["op"] == "type";

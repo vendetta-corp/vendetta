@@ -190,7 +190,7 @@ impl Index {
                 },
             );
         }
-        if let Some(id) = plugin.ended_work(value) {
+        if let Some(id) = plugin.work_over(value) {
             let at = self.ended.entry(id.to_owned()).or_default();
             *at = line.0.max(*at);
         }
