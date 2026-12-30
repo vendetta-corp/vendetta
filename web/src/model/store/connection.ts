@@ -177,6 +177,8 @@ export class ConnectionSlice {
     this.session = undefined;
     clearTimeout(this.askAgainTimer);
     this.askAgainTimer = undefined;
+    // Nothing more is saved here, whatever still ends meanwhile.
+    this.over = true;
     credentials.clear();
     this.recorded.clear();
     this.cancelSave();
@@ -190,8 +192,6 @@ export class ConnectionSlice {
     await keptVoice.save([]);
     await this.log.clear();
     this.state = chat.emptyState();
-    // One still on its way may have been kept again meanwhile.
-    heldSends.drop(Object.keys(heldSends.load()));
     // Nothing on its way to this server goes to the next one paired. Their
     // messages went with the state, so none is saved again as failed.
     for (const clientId of [...this.uploading.keys()]) this.stopUpload(clientId);
@@ -222,17 +222,11 @@ export class ConnectionSlice {
     this.drafts = {};
     this.draftMedia = {};
     await draftAttachments.clear();
-    writeHere("draftMedia", null);
     this.collapsed = [];
     this.foldedTeams = [];
-    writeHere("drafts", null);
-    writeHere("collapsed", null);
-    writeHere("foldedTeams", null);
     this.visits = {};
-    writeHere("visits", null);
     this.takeWorkers([]);
     this.pairedWorker = undefined;
-    writeHere("endpoints", null);
     this.server = undefined;
     this.hasCredentials = false;
     this.link = { kind: "idle" };

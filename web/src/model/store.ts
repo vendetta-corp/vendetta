@@ -32,7 +32,7 @@ import { SharingSlice } from "./slices/sharing";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { Speaker, VoiceMode } from "./speech";
 import { type Place, here, placeHere, pushesOn, visiting } from "./servers";
-import { BlobCache, credentials, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
+import { BlobCache, credentials, endHere, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { VideoUploads } from "./upload";
 import { type TransportModule, VoiceCall } from "./voice/call";
@@ -486,12 +486,17 @@ export class AppStore {
       this.device = stored.device;
     }
     // Another tab ended this pairing: what this one shows goes with it, and is not kept again.
-    window.addEventListener("storage", ({ key }) => {
-      const named = key === null || key === "vendetta.servers";
-      if (!named || this.over || !this.hasCredentials || credentials.load()) return;
+    const pairingEnded = () => {
+      if (this.over || !this.hasCredentials || credentials.load()) return;
       this.over = true;
+      endHere();
       location.reload();
+    };
+    window.addEventListener("storage", ({ key }) => {
+      if (key === null || key === "vendetta.servers") pairingEnded();
     });
+    // A page the browser had set aside, and shows again, was not told.
+    window.addEventListener("pageshow", pairingEnded);
     if (this.discards) this.discards.onmessage = ({ data }) => this.discarded(String(data));
     void keptVoice.load().then((saved) => {
       const known = new Set(this.kept.map((k) => k.clientId));

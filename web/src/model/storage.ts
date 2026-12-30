@@ -7,7 +7,7 @@ import { keeping, refuse, unneeded } from "./local";
 import { namesHere, openStore, readHere, writeHere } from "./servers";
 
 export { readLocal, writeLocal } from "./local";
-export { credentials, readHere, writeEntryHere, writeHere } from "./servers";
+export { credentials, endHere, readHere, writeEntryHere, writeHere } from "./servers";
 
 const state = openStore("vendetta-state", "kv");
 /** Attachments downloaded from Vendetta: a cache, bounded, any of it fetched again on demand. */

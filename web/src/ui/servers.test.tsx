@@ -101,6 +101,71 @@ test("a tab whose pairing another tab ended loads again and saves nothing more",
   expect(save).not.toHaveBeenCalled();
 }, 60_000);
 
+/** Has a message fail in the open chat: kept beside the chats until the owner sends or discards it. */
+async function fails(user: User, text: string) {
+  await mock("/fail?request=send&message=Try%20again");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), `${text}{Enter}`);
+  await waitFor(() => expect(mine(text)[0]?.querySelector(".failed-mark")).toBeTruthy());
+  await waitFor(async () => expect(Object.values(await kept()).map((held) => held.text)).toContain(text));
+}
+
+test("unpairing leaves none of that server's messages, though one is saved again as it goes, and the other server's stay", async () => {
+  const { user, store } = await open();
+  await fails(user, "For the first");
+  const [id] = Object.keys(await kept());
+  localStorage.setItem("vendetta.two.held.m", '"for the second"');
+  const unpaired = store.unpair();
+  expect(await kept()).toEqual({});
+  // What still ends in this tab is not saved again.
+  store.record([id]);
+  store.flush();
+  await unpaired;
+  expect(reload).toHaveBeenCalled();
+  expect(await kept()).toEqual({});
+  expect((await keys(state())).filter((key) => key !== "keptVoice")).toEqual([]);
+  expect(localStorage.getItem("vendetta.two.held.m")).toBe('"for the second"');
+}, 60_000);
+
+test.each([
+  ["hears of it", () => window.dispatchEvent(new StorageEvent("storage", { key: "vendetta.servers" }))],
+  ["is shown again", () => window.dispatchEvent(new Event("pageshow"))],
+])("a tab that saved a message as another unpaired lets go of it once it %s", async (_, told) => {
+  const { user, store } = await open();
+  await fails(user, "For the first");
+  const ids = Object.keys(await kept());
+  localStorage.setItem("vendetta.two.held.m", '"for the second"');
+  // What the other tab does as it unpairs.
+  localStorage.setItem("vendetta.servers", JSON.stringify([SERVERS[1]]));
+  for (const name of Object.keys(localStorage)) if (name.startsWith("vendetta.one.")) localStorage.removeItem(name);
+  store.record(ids);
+  expect(Object.keys(await kept())).toEqual(ids);
+  told();
+  expect(reload).toHaveBeenCalledOnce();
+  store.record(ids);
+  expect(await kept()).toEqual({});
+  expect(localStorage.getItem("vendetta.two.held.m")).toBe('"for the second"');
+}, 60_000);
+
+test("what an unpairing cut off partway left goes at the next start", async () => {
+  const { user, store } = await open();
+  await fails(user, "For the first");
+  const held = Object.entries({ ...localStorage }).filter(([name]) => name.startsWith(HELD));
+  store.flush();
+  await waitFor(async () => expect(await keys(state())).not.toEqual([]));
+  const { persistence } = await import("../model/storage");
+  // The tab closes before its chats are emptied.
+  vi.spyOn(persistence, "clear").mockReturnValue(new Promise(() => {}));
+  void store.unpair();
+  for (const [name, value] of held) localStorage.setItem(name, value as string);
+  const others = held.map(([name, value]) => [name.replace(".one.", ".two."), value as string]);
+  for (const [name, value] of others) localStorage.setItem(name, value);
+  await reloadApp();
+  expect(await kept()).toEqual({});
+  await go("t4");
+  await waitFor(() => expect(mine("For the first")[0]?.querySelector(".failed-mark")).toBeTruthy());
+  for (const [name] of others) expect(localStorage.getItem(name)).not.toBeNull();
+}, 60_000);
+
 test("a failed message keeps its Send again, its file and its id", async () => {
   let { user } = await open("#/topic/t5");
   await mock("/fail?request=send&message=Try%20again");
