@@ -41,7 +41,8 @@ from fixtures.waiting import wait  # noqa: E402
 BINARY = build.BIN / 'vendetta'
 HARNESS = BINARY.with_name('vendetta-harness-claude')
 
-PLANS = iter(['# The first plan', '# The second plan', '# The third plan', '# The fourth plan'])
+SECOND, FOURTH = '# The second plan\n', '# The fourth plan\n\n- a step\n'
+PLANS = iter(['# The first plan', SECOND, '# The third plan', FOURTH.replace('\n', '\r\n')])
 PLAN_FILES = []
 SEEN = []
 VARIABLE = 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'
@@ -119,7 +120,8 @@ while True:
     control = owned_worker.Control(env, "owner")
     # An agent's id is its connection's own.
     [agent] = [one for one in control.call("list_agents")["agents"] if one["provider"] == "claude"]
-    answer = control.frame(asked["method"], {"id": agent["id"], **asked["arguments"]})
+    answer = control.frame(asked["method"], asked["arguments"] if "conversation_key" in asked["arguments"]
+                           else {"id": agent["id"], **asked["arguments"]})
     control.close()
     (directory / "response.tmp").write_text(json.dumps(answer))
     (directory / "response.tmp").replace(directory / "response.json")
@@ -142,7 +144,7 @@ def reply(text, request):
         # Claude names the file it reads the plan from.
         path = Path(re.findall(r'(/[^\s"\\]+?/plans/[^\s"\\]+?\.md)', text)[-1])
         path.parent.mkdir(exist_ok=True)
-        path.write_text(next(PLANS))
+        path.write_bytes(next(PLANS).encode())
         PLAN_FILES.append(path)
         return anthropic_model.tool(f'toolu_owned_{word}_{results}', 'ExitPlanMode', {})
     if word in CALLS and not results:
@@ -254,14 +256,15 @@ def main():
             def goes_on(word, call, plan):
                 """The plan the model reads, and what the owner's chat has of its call."""
                 ended(word)
-                read = [block for said in SEEN for block in said if call in block and 'tool_result' in block]
-                assert read and all(f'## Approved Plan:\\n{plan}' in block for block in read), read
+                said = json.dumps(f'## Approved Plan:\n{plan.rstrip()}')[1:-1]
+                read = [block for blocks in SEEN for block in blocks if call in block and 'tool_result' in block]
+                assert read and all(said in block for block in read), read
                 key = 'k' + hashlib.sha256(call.encode()).hexdigest()[:12]
                 shown = owns('read_agent_tool', conversation_key=agent()['conversation_key'], key=key)
-                assert f'## Approved Plan:\\n{plan}' in json.dumps(shown), shown
+                assert said in json.dumps(shown), shown
                 rows = rpc.call('read_agent_history', {'id': agent()['id']})['messages']
                 assert 'edited by user' not in json.dumps([shown, rows]), (shown, rows)
-                assert PLAN_FILES[-1].read_text().rstrip() == plan, PLAN_FILES[-1].read_text()
+                assert PLAN_FILES[-1].read_text().rstrip() == plan.rstrip(), PLAN_FILES[-1].read_text()
 
             def changes_later():
                 change.write_text(json.dumps({'path': str(PLAN_FILES[-1]), 'text': '# Never shown'}))
@@ -299,10 +302,10 @@ def main():
             shown = approval()
             assert shown['plan'] == '# The first plan' and agent()['permission_mode'] == 'plan', (shown, agent())
             approve(False, words='owned smaller steps')
-            wait(lambda: approval()['plan'] == '# The second plan', now)
+            wait(lambda: approval()['plan'] == SECOND, now)
             assert model_read('owned smaller steps'), SEEN[-1]
             approve(True)
-            goes_on('PLAN', 'toolu_owned_PLAN_1', '# The second plan')
+            goes_on('PLAN', 'toolu_owned_PLAN_1', SECOND)
             wait(lambda: agent()['permission_mode'] == (before or 'default'), now)
             send('/plan')
             wait(lambda: agent()['permission_mode'] == 'plan', now)
@@ -331,10 +334,10 @@ def main():
             goes_on('ANOTHER', 'toolu_owned_ANOTHER_0', '# The third plan, changed')
             assert change.read_text() == '{}', 'The plan was not changed once approved'
             send('/plan WORD LATER')
-            assert approval()['plan'] == '# The fourth plan', approval()
+            assert approval()['plan'] == FOURTH, approval()
             changes_later()
             approve(True)
-            goes_on('LATER', 'toolu_owned_LATER_0', '# The fourth plan')
+            goes_on('LATER', 'toolu_owned_LATER_0', FOURTH)
             assert change.read_text() == '{}', 'The plan was not changed once approved'
             assert not model_read('# Never shown'), SEEN[-1]
             wait(lambda: agent()['permission_mode'] == (before or 'default'), now)
