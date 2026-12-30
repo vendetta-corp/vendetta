@@ -551,6 +551,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
         offset: 9,
         digest: 1,
         lines: 1,
+        bytes: 1,
     };
     let environment = ["A=1".to_owned()];
     for harness in [local, remote] {
@@ -899,6 +900,7 @@ fn a_call_past_its_deadline_is_unavailable() {
             offset: 0,
             digest: 0,
             lines: 1,
+            bytes: 1,
         })
         .unwrap_err();
     assert!(unavailable(&error));
@@ -948,6 +950,7 @@ fn watch() -> InputWatch {
         offset: 0,
         digest: 1,
         lines: 1,
+        bytes: 1,
     }
 }
 

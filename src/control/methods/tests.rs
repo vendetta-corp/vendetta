@@ -2635,7 +2635,7 @@ fn preempted_send_returns_busy_before_typing_into_pane() {
         Some(&pane),
         &PreemptDuringCapture(pane.clone(), true),
         &target,
-        "hello",
+        ("hello", None),
         Some(&lock),
         (&vendetta_agents::agents::discovery::Runs::Itself, false),
     );
@@ -2646,7 +2646,7 @@ fn preempted_send_returns_busy_before_typing_into_pane() {
         Some(&pane),
         &PreemptDuringCapture(pane.clone(), false),
         &target,
-        "hello",
+        ("hello", None),
         None,
         (&vendetta_agents::agents::discovery::Runs::Itself, false),
     );

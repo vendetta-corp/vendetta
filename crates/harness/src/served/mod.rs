@@ -14,7 +14,7 @@ pub(crate) mod transcripts;
 mod usage;
 mod watch;
 
-pub use fates::{input_digest, input_lines};
+pub use fates::{input_bytes, input_digest, input_lines};
 pub use sessions::{find_session, no_session};
 pub use titles::TitleIndex;
 

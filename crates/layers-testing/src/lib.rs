@@ -294,6 +294,22 @@ impl Plugin for Recorded {
         }))
         .unwrap()
     }
+    fn session_roots(&self, home: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+        fixture::Fixture.session_roots(home)
+    }
+    fn session_layout(&self, id: &str) -> Option<vendetta_harness::SessionLayout> {
+        fixture::Fixture.session_layout(id)
+    }
+    fn session_header(
+        &self,
+        reader: &mut dyn std::io::BufRead,
+        id: &str,
+    ) -> Option<(String, String)> {
+        fixture::Fixture.session_header(reader, id)
+    }
+    fn user_text(&self, value: &serde_json::Value) -> Option<String> {
+        fixture::Fixture.user_text(value)
+    }
 }
 
 struct Watched;

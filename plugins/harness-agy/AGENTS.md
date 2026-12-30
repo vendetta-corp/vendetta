@@ -63,8 +63,9 @@
   The call answers after the first key, the rest on their own thread; none typed refuses it.
 - A typed prompt is confirmed on the screen (`typed`: the newest `>` prompt, a line of a
   joined one, or a `▸` queued one, cut with `...` in a narrow pane, counted against those
-  before); still in the prompt it gets Enter once more; else the send is an error, never
-  `submitted`. Queued prompts run joined line by line (`joins_queued`): each reads delivered;
+  before), or by its row in the transcript, which also has what the screen can't show: a long
+  one, or one behind what Esc put back. Still in the prompt it gets Enter once more; else the send
+  is an error, never `submitted`. Queued prompts run joined line by line (`joins_queued`): each reads delivered;
   the apps show no extra bubble.
 - A command (`/model`, `/effort`) shows its name, agy's answer under it: "Invalid …" makes it
   an error with agy's words, never `changed`. A model id naming its effort
