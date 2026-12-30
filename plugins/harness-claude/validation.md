@@ -12,6 +12,9 @@ Claude Mod turn-lifecycle changes also run `python3 tests/claude_continue.py`, w
 has real Claude Code with the installed Mod continue a turn its synthetic model cut off,
 and `python3 tests/claude_subagent.py`, which checks a turn that ran a background
 subagent reads idle and takes the next prompt once it ends.
+Changes to which jobs are listed or how their output is found (`bridge/jobs.rs`, `job_output`,
+`crates/harness/src/served/jobs.rs`) also run `python3 tests/claude_jobs.py`, in a terminal and without one:
+a command and watchers stay listed through a new helper, a reloaded Mod and an aborted turn, and leave as they end.
 Claude Mod StopFailure or usage-limit changes also run `python3 tests/claude_limit.py`, which
 has a synthetic model refuse a turn with a usage-limit 429: the session is recorded limited,
 the turn is not continued, and the next turn ends the limit.

@@ -71,6 +71,8 @@ pub(super) struct WireSnapshot {
     #[serde(default)]
     pub(super) background: Option<Value>,
     #[serde(default)]
+    pub(super) left: Option<Value>,
+    #[serde(default)]
     pub(super) limit: Option<Value>,
     #[serde(default)]
     pub(super) auth_failed: Option<Value>,
@@ -347,6 +349,14 @@ pub(super) fn part<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Opti
         .filter(|value| !value.is_null())
         .and_then(|value| serde_json::from_value(value).ok())
 }
+/// Every command and watcher the main loop's last ended turn left running.
+#[derive(Deserialize)]
+pub(super) struct Left {
+    /// When it ended, in milliseconds.
+    pub(super) at: i64,
+    /// Their ids.
+    pub(super) named: Vec<String>,
+}
 /// What the Mod says of its session, read and not yet checked.
 pub(super) struct Sent {
     pub(super) v: u8,
@@ -357,6 +367,7 @@ pub(super) struct Sent {
     pub(super) tools: Vec<Call>,
     /// The model and effort Claude's header names.
     pub(super) effort: Option<HeaderEffort>,
+    pub(super) left: Option<Left>,
     pub(super) snapshot: Snapshot,
 }
 impl Sent {
@@ -402,6 +413,8 @@ impl Sent {
             cwd: wire.cwd,
             tools: part(wire.tools).unwrap_or_default(),
             effort: part::<HeaderEffort>(wire.effort).filter(HeaderEffort::valid),
+            left: part::<Left>(wire.left)
+                .filter(|left| left.named.len() <= vendetta_harness::status::MAX_BACKGROUND),
             snapshot,
         })
     }

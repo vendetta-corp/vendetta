@@ -1581,6 +1581,8 @@ export interface JobDetail {
 	output?: string;
 	/** `output` starts after the output's start. */
 	output_truncated?: boolean;
+	/** It was seen to end: its harness's records say so, or its process is gone. */
+	ended?: boolean;
 }
 
 /** The background jobs an agent has now, servers among them. */
@@ -1591,7 +1593,10 @@ export interface AgentJobs {
 	 * `jobs` has at most their kinds.
 	 */
 	untold?: boolean;
-	/** The job asked for; absent once it is not one of `jobs`. */
+	/**
+	 * The job asked for, also when it is not one of `jobs`: it ended if it says
+	 * so, else whether it still runs can't be told.
+	 */
 	open?: JobDetail;
 }
 

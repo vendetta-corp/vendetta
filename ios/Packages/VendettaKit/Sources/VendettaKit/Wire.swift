@@ -2388,13 +2388,16 @@ public struct WireJobDetail: Codable, Equatable, Sendable {
 	public let output: String?
 	/// `output` starts after the output's start.
 	public let output_truncated: Bool?
+	/// It was seen to end: its harness's records say so, or its process is gone.
+	public let ended: Bool?
 
-	public init(id: String, command: String?, command_truncated: Bool?, output: String?, output_truncated: Bool?) {
+	public init(id: String, command: String?, command_truncated: Bool?, output: String?, output_truncated: Bool?, ended: Bool?) {
 		self.id = id
 		self.command = command
 		self.command_truncated = command_truncated
 		self.output = output
 		self.output_truncated = output_truncated
+		self.ended = ended
 	}
 }
 
@@ -2404,7 +2407,8 @@ public struct WireAgentJobs: Codable, Equatable, Sendable {
 	/// Its harness, or its computer's worker, doesn't say what they are:
 	/// `jobs` has at most their kinds.
 	public let untold: Bool?
-	/// The job asked for; absent once it is not one of `jobs`.
+	/// The job asked for, also when it is not one of `jobs`: it ended if it says
+	/// so, else whether it still runs can't be told.
 	public let open: WireJobDetail?
 
 	public init(jobs: [WireAgentJob], untold: Bool?, open: WireJobDetail?) {

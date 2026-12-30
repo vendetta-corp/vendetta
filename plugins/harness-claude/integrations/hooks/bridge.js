@@ -637,9 +637,9 @@ export class NativeBridge {
     // The background tasks the main loop's last turn left running, as its
     // Stop named them.
     this.left = [];
-    // The commands and watchers it put in the background since: they count
-    // while a turn runs, and its Stop names those still there.
-    this.started = [];
+    // When the last Stop that named all it left was, and the ids it named.
+    this.leftAt = null;
+    this.leftRestored = false;
     // Subagents that stopped working while the main loop was idle, by the
     // heartbeats left until the report they wake it with starts a turn, so
     // the gap between reads no turn end.
@@ -757,7 +757,6 @@ export class NativeBridge {
     this.calls.clear();
     this.lastCall = null;
     this.left = [];
-    this.started = [];
     this.seenWorking.clear();
     this.ending.clear();
     this.lastCalls.clear();
@@ -1009,28 +1008,41 @@ export class NativeBridge {
     if (this.flushing?.read) this.flushing = null;
   }
   // What Claude's Stop names in flight as the main loop's turn ends. Agents
-  // are read live from Claude's list instead.
-  turnLeft(tasks) {
+  // are read live from Claude's list instead. A watcher begun before and not
+  // named is over, whether or not Claude said so: the helper closes it. Kept
+  // for this process, as a reloaded Mod's helper reads its start again; a list
+  // that can't name everything closes nothing.
+  async turnLeft(api, tasks) {
     if (!Array.isArray(tasks)) return;
-    this.started = [];
-    this.left = tasks.filter(task => typeof task?.id === 'string' && task.id && typeof task.type === 'string' &&
-      !/agent|teammate/i.test(task.type)).slice(0, MAX_BACKGROUND).map(task => ({ id: task.id.slice(0, 128), type: task.type }));
+    const named = tasks.filter(task => typeof task?.id === 'string' && task.id && typeof task.type === 'string');
+    const left = named.filter(task => !/agent|teammate/i.test(task.type)).map(task => ({ id: task.id.slice(0, 128), type: task.type }));
+    this.left = left.slice(0, MAX_BACKGROUND);
+    if (named.length < tasks.length || left.length > MAX_BACKGROUND) return;
+    try {
+      const leftAt = { at: Math.floor(await api.clock.now()), named: left.map(({ id }) => id) };
+      this.leftAt = leftAt;
+      if (!this.root) return;
+      const { version } = await api.left.get();
+      await api.left.set({ root: this.root, ...leftAt }, version);
+    } catch { /* Closed by the next turn's end. */ }
   }
-  // A main-loop call that ended with its command or watcher left running.
-  wentOn(e, result) {
-    const r = result?.isError ? null : result?.result;
-    const id = r?.backgroundTaskId ?? (e.tool === 'Monitor' ? r?.taskId : undefined);
-    if (typeof id !== 'string' || !id || this.started.length >= MAX_BACKGROUND) return;
-    this.started.push({ id: id.slice(0, 128), type: e.tool === 'Monitor' ? 'monitor' : 'shell' });
+  // Once, what the Mod before this one kept in the same process.
+  async restoreLeft(api) {
+    if (this.leftRestored || !this.root) return;
+    this.leftRestored = true;
+    try {
+      const { value } = await api.left.get();
+      if (value?.root === this.root) this.leftAt ??= { at: value.at, named: value.named };
+    } catch { /* As with none kept. */ }
   }
   // The work the session has running in the background, for the worker to judge
   // (vendetta_harness::status::Background): subagents Claude lists as working,
-  // the tasks the last turn's end named, and what the turn running now started.
+  // and the tasks the last turn's end named. What a turn starts and what ends
+  // since, the helper reads in the transcript.
   background() {
     const agents = new Set([...this.working, ...this.ending.keys()]);
     const work = [...agents].map(id => ({ id: id.slice(0, 128), kind: 'subagent' }));
-    const started = this.currentTurn === null ? [] : this.started;
-    for (const { id, type } of [...this.left, ...started]) {
+    for (const { id, type } of this.left) {
       if (work.some(known => known.id === id)) continue;
       const kind = type === 'shell' || type === 'monitor' ? type : 'task';
       work.push({ id, kind });
@@ -1199,6 +1211,7 @@ export class NativeBridge {
         ? { unseen: { ...commandDialog(this.command), id: this.command.dialog, question: SWITCH_QUESTION } } : {}),
       ...(this.switched && !this.suspended ? { switch: { id: this.switched.id, running: this.switched.running, took: this.switched.last?.name } } : {}),
       background: this.suspended ? [] : this.background(),
+      ...(this.leftAt ? { left: this.leftAt } : {}),
       ...(this.compactions && !this.suspended ? { compacting: true } : {}),
       ...(this.limit && !this.suspended ? { limit: this.limit } : {}),
       ...(this.authFailed && !this.suspended ? { auth_failed: true } : {}),
@@ -1515,6 +1528,7 @@ export class NativeBridge {
         await this.readUsage(api);
       }
       if (!this.child && this.session && !this.suspended) this.spawn(api);
+      await this.restoreLeft(api);
       await this.restoreLoop(api);
       await this.restoreStop(api);
       await this.restoreDraft(api);
@@ -2607,12 +2621,7 @@ export class NativeBridge {
   }
   completeTurn(api, e, epoch) {
     if (e.agentId !== undefined || epoch !== this.epoch) return Promise.resolve();
-    if (this.currentTurn === e.turnId) {
-      this.currentTurn = null;
-      // Ended with no Stop to name what is left, as an aborted one: the helper
-      // sees which commands still run, but nothing tells it of a watcher's end.
-      this.started = this.started.filter(task => task.type === 'shell');
-    }
+    if (this.currentTurn === e.turnId) this.currentTurn = null;
     if (this.interruption?.turnId === e.turnId) {
       this.interruption.ended(true);
       this.interruption = null;
@@ -2656,7 +2665,6 @@ export class NativeBridge {
     if (failed) this.state = 'unknown';
     else {
       this.tasks.observe(e, result);
-      this.wentOn(e, result);
       // A call that ran to its end leaves its turn running, whatever its
       // permission check left (a dialog answered in the terminal).
       if (this.state === 'unknown' && this.currentTurn !== null) this.state = 'running';

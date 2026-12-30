@@ -318,12 +318,12 @@ pub fn jobs_view(
     held: Option<String>,
     jobs: Option<String>,
     failed: Option<String>,
-    harness: &str,
+    harness: Option<String>,
     subagents: bool,
 ) -> String {
     let held = held.and_then(|held| serde_json::from_str(&held).ok());
     let answer = crate::agent_jobs::answer(jobs.as_deref(), failed);
-    let view = crate::agent_jobs::jobs_view(held, answer, harness, subagents);
+    let view = crate::agent_jobs::jobs_view(held, answer, harness.as_deref(), subagents);
     serde_json::to_string(&view).unwrap_or_default()
 }
 

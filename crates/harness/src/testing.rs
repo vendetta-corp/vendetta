@@ -204,12 +204,14 @@ pub fn jobs(
     hint: Option<&Path>,
     ids: &[&str],
     open: Option<&str>,
+    pid: Option<u32>,
 ) -> Result<crate::wire::JobsTold> {
     harness.jobs(&crate::wire::JobsRead {
         session: session(session_id, hint),
         conversation: "conversation".into(),
         ids: ids.iter().map(|id| (*id).to_owned()).collect(),
         open: open.map(str::to_owned),
+        pid,
     })
 }
 
@@ -432,8 +434,9 @@ macro_rules! support {
             hint: Option<&::std::path::Path>,
             ids: &[&str],
             open: Option<&str>,
+            pid: Option<u32>,
         ) -> $crate::testing::Result<$crate::wire::JobsTold> {
-            $crate::testing::jobs(harness(), session_id, hint, ids, open)
+            $crate::testing::jobs(harness(), session_id, hint, ids, open, pid)
         }
 
         #[allow(dead_code)]

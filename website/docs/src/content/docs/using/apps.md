@@ -198,7 +198,7 @@ What an agent left running, such as a build, a watcher or a dev server, shows as
 message box's top edge, in a turn too. Press it for the list: what each job is and since when it
 runs. The same list is in the agent's details, and on **B** in the terminal app. Press a job for its
 whole command and its latest output, which stay fresh while you look; one that ends says so and
-keeps what it showed. A subagent shows what it is doing.
+keeps what it showed. Where Vendetta can't tell whether it still runs, it says that instead. A subagent shows what it is doing.
 
 Claude Code tells all of this, headless and in a terminal. Of other harnesses the list has the jobs
 they report, and says when they don't tell more.

@@ -53,7 +53,9 @@ The owner's rules: change only when asked; add new ones here.
   it waits on nobody.
 - A turn ending while background work it started runs reads running until that work ends; the
   owner hears it finished only then, managers at once (naming what runs) and not again. It
-  still takes prompts. The helper adds background shells the Mod does not name.
+  still takes prompts. Which commands and watchers a turn left running, and their
+  ends, the helper reads in the transcript, not the Mod, which a reload makes forget.
+  One that began before a Stop whose whole list does not name it is over too.
   `vendetta_harness::status` alone judges it.
 - Background servers do not count (`vendetta_harness::serving`), never by command text. Never
   exempt another kind without asking the owner.

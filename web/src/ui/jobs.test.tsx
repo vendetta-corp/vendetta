@@ -41,13 +41,18 @@ test("what waits on background work opens its jobs, and a job its whole command 
   expect(sheet("Build the site")).toHaveTextContent("Earlier output is not shown");
   expect(asked().at(-1)).toEqual({ topic: "t4", job: "b1" });
 
-  // It ends, the last one: its sheet says so and keeps what it showed, and asks no more.
-  await jobs("t4", []);
+  // No longer listed is not ended: its sheet can't tell, and goes on asking.
+  await jobs("t4", [server]);
+  await waitFor(() => expect(sheet("Build the site")).toHaveTextContent("Vendetta can't tell whether this job still runs."));
+  expect(section("output")).toBe("Wrote 48 pages\n");
+
+  // It ends, the last one: its sheet says so with what it printed last, and asks no more.
+  await jobs("t4", [{ ...build, output: "Wrote 50 pages\n", ended: true }]);
   await mock("/state?topic=t4&state=idle");
   await waitFor(() => expect(sheet("Build the site")).toHaveTextContent("This job ended."));
   await waitFor(() => expect(strip()).toBeNull());
   expect(section("command")).toBe(build.command);
-  expect(section("output")).toBe("Wrote 48 pages\n");
+  expect(section("output")).toBe("Wrote 50 pages\n");
   const reads = asked().length;
   await rest();
   expect(asked().length).toBe(reads);

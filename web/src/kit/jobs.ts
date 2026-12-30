@@ -38,7 +38,7 @@ const parts = (answer: JobsAnswer): [string | undefined, string | undefined] => 
 export const jobsLabel = (count: number): string => kit.jobsLabel(count);
 
 /** The list after `answer`; `subagents`: the chat lists those itself. */
-export const jobsView = (held: Jobs | undefined, answer: JobsAnswer, harness: string, subagents: boolean): Jobs =>
+export const jobsView = (held: Jobs | undefined, answer: JobsAnswer, harness: string | undefined, subagents: boolean): Jobs =>
   JSON.parse(kit.jobsView(held && JSON.stringify(held), ...parts(answer), harness, subagents)) as Jobs;
 
 /** A row opened, before anything of it is read. */

@@ -1188,8 +1188,7 @@ both! {
     fn claude_background_jobs_are_told_in_words_with_the_open_ones_output() {
         let dir = tempdir();
         let (path, mut file) = claude_file(dir.path());
-        let tasks = dir.path().join("tasks");
-        fs::create_dir(&tasks).unwrap();
+        let tasks = own_tasks(dir.path(), &path);
         let started = |call: &str, result: Value| {
             let mut record = claude_record(dir.path(), call, "user", "", json!([
                 {"type":"tool_result","tool_use_id":call,"content":"started"}
@@ -1212,7 +1211,7 @@ both! {
         fs::write(dir.path().join("private"), "private").unwrap();
         std::os::unix::fs::symlink(dir.path().join("private"), tasks.join("bb.output")).unwrap();
 
-        let told = jobs(CLAUDE_SESSION, Some(&path), &["ba", "bb", "mc", "zz"], Some("ba")).unwrap();
+        let told = jobs(CLAUDE_SESSION, Some(&path), &["ba", "bb", "mc", "zz"], Some("ba"), None).unwrap();
         let titles: Vec<_> = told.jobs.iter().map(|job| (job.id.as_str(), job.title.as_deref(), job.ended)).collect();
         assert_eq!(titles, [
             ("ba", Some("Build the site"), false),
@@ -1225,10 +1224,10 @@ both! {
         let open = told.open.unwrap();
         assert_eq!((open.output.as_deref(), open.output_truncated), (Some("100%\nbuilt"), false));
         assert!(open.command_truncated && open.command.unwrap().starts_with("npm run build\nxxx"));
-        let linked = jobs(CLAUDE_SESSION, Some(&path), &["bb"], Some("bb")).unwrap().open.unwrap();
+        let linked = jobs(CLAUDE_SESSION, Some(&path), &["bb"], Some("bb"), None).unwrap().open.unwrap();
         assert_eq!((linked.command.as_deref(), linked.output), (Some("sleep 5 &&\n  echo made"), None));
         // Only one of the jobs asked about is opened.
-        assert_eq!(jobs(CLAUDE_SESSION, Some(&path), &["bb"], Some("ba")).unwrap().open, None);
+        assert_eq!(jobs(CLAUDE_SESSION, Some(&path), &["bb"], Some("ba"), None).unwrap().open, None);
 
         // What is written later is read too: an end, and a job not told of before.
         writeln!(file, "{}", claude_record(dir.path(), "u9", "user", "", json!(
@@ -1238,9 +1237,91 @@ both! {
             {"type":"tool_use","id":"toolu_z","name":"Bash","input":{"command":"make","run_in_background":true}}
         ]))).unwrap();
         writeln!(file, "{}", started("toolu_z", json!({"backgroundTaskId":"zz"}))).unwrap();
-        let told = jobs(CLAUDE_SESSION, Some(&path), &["ba", "zz"], None).unwrap();
+        let told = jobs(CLAUDE_SESSION, Some(&path), &["ba", "zz"], None, None).unwrap();
         assert!(told.jobs[0].ended);
         assert_eq!((told.jobs[1].title.as_deref(), told.jobs[1].ended), (Some("make"), false));
+    }
+
+    fn claude_a_job_ended_once_its_process_or_its_agent_is_gone() {
+        let dir = tempdir();
+        let (path, mut file) = claude_file(dir.path());
+        let tasks = own_tasks(dir.path(), &path);
+        let mut start = |id: &str, at: String, result: Value| {
+            let mut record = claude_record(dir.path(), id, "user", "", json!([
+                {"type":"tool_result","tool_use_id":id,"content":"started"}
+            ]));
+            record["toolUseResult"] = result;
+            record["timestamp"] = json!(at);
+            writeln!(file, "{record}").unwrap();
+        };
+        let now = || chrono::Utc::now().to_rfc3339();
+        let output = tasks.join("ba.output");
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .stdout(fs::File::create(&output).unwrap())
+            .spawn()
+            .unwrap();
+        start("ba", now(), json!({"backgroundTaskId":"ba","backgroundOutputPath":output}));
+        start("mc", now(), json!({"taskId":"mc","timeoutMs":60000,"persistent":false}));
+        start("mo", "2026-01-02T03:04:05.000Z".into(), json!({"taskId":"mo","timeoutMs":60000,"persistent":false}));
+        let ended = |id: &str, pid| {
+            let told = jobs(CLAUDE_SESSION, Some(&path), &[id], Some(id), pid).unwrap();
+            assert_eq!(told.jobs[0].ended, told.open.as_ref().unwrap().ended);
+            told.jobs[0].ended
+        };
+        let agent = Some(std::process::id());
+        assert!(!ended("ba", agent) && !ended("mc", agent));
+        // An earlier process of the agent started it, and took it along.
+        assert!(ended("mo", agent));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(ended("ba", agent));
+        // A watcher has no process to go by, and an agent that is gone none at all.
+        assert!(!ended("mc", agent) && !ended("ba", None) && !ended("mo", None));
+    }
+
+    fn claude_a_watchers_output_is_found_in_its_sessions_own_folder_alone() {
+        let dir = tempdir();
+        let (path, mut file) = claude_file(dir.path());
+        let tasks = own_tasks(dir.path(), &path);
+        let result = |id: &str, result: Value| {
+            let mut record = claude_record(dir.path(), id, "user", "", json!([
+                {"type":"tool_result","tool_use_id":id,"content":"started"}
+            ]));
+            record["toolUseResult"] = result;
+            record
+        };
+        let watcher = result("mc", json!({"taskId":"mc","timeoutMs":60000,"persistent":false}));
+        writeln!(file, "{watcher}").unwrap();
+        fs::write(tasks.join("mc.output"), "seen\n").unwrap();
+        let output = |id: &str| {
+            jobs(CLAUDE_SESSION, Some(&path), &[id], Some(id), None).unwrap().open.unwrap().output
+        };
+        assert_eq!(output("mc"), None);
+        // Another job of the session names the folder; one elsewhere doesn't.
+        let elsewhere = dir.path().join("elsewhere/tasks");
+        fs::create_dir_all(&elsewhere).unwrap();
+        for id in ["mc", "bb"] {
+            fs::write(elsewhere.join(format!("{id}.output")), "private").unwrap();
+        }
+        writeln!(file, "{}", result("ba", json!({"backgroundTaskId":"ba","backgroundOutputPath":tasks.join("ba.output")}))).unwrap();
+        writeln!(file, "{}", result("bb", json!({"backgroundTaskId":"bb","backgroundOutputPath":elsewhere.join("bb.output")}))).unwrap();
+        assert_eq!(output("mc").as_deref(), Some("seen"));
+        assert_eq!(output("bb"), None);
+
+        // With none named, by the agent's environment, else Claude's default.
+        use crate::Claude;
+        use vendetta_harness::{JobAt, Plugin};
+        let files = |environment: &[String]| {
+            let job = JobAt { id: "mc", started: &watcher, transcript: &path, named: None, environment };
+            Claude.job_output(&job).unwrap().files
+        };
+        assert_eq!(files(&[format!("CLAUDE_CODE_TMPDIR={}", dir.path().display())]), [tasks.join("mc.output")]);
+        assert!(files(&["TMPDIR=/elsewhere".into()])[0].starts_with(format!("/tmp/claude-{}", vendetta_protocol_rt::process::uid())));
+        let ended = |text: &str| claude_record(dir.path(), "n", "user", "", json!(text));
+        let own = format!("<task-notification>\n<task-id>x</task-id>\n<output-file>{}</output-file>\n", tasks.join("x.output").display());
+        assert!(Claude.names_job_output(&ended(&own), &path));
+        assert!(!Claude.names_job_output(&ended(&own.replace("<task-id>", "<summary>")), &path));
     }
 
     fn claude_tool_calls_are_read_in_full_by_their_keys() {

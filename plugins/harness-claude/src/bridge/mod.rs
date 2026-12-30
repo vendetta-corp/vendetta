@@ -52,6 +52,7 @@ const BODY_LIMIT: usize = 256 * 1024;
 
 mod host;
 mod http;
+mod jobs;
 mod keep;
 mod limit;
 mod pipe;
