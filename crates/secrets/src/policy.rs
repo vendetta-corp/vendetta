@@ -378,11 +378,13 @@ pub(crate) fn hash(
     providers: &[ProviderClaim],
 ) -> String {
     let text = serde_json::to_vec(&(policy, references, providers)).unwrap_or_default();
-    let digest = Sha256::digest(&text);
-    digest[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    format!("{:x}", Sha256::digest(&text))
+}
+
+/// Whether `text` has the form of a [`hash`], as another worker sends one.
+pub(crate) fn is_hash(text: &str) -> bool {
+    text.len() == 2 * <Sha256 as Digest>::output_size()
+        && (text.bytes()).all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The two parts added up.
@@ -569,6 +571,49 @@ token = { secret = "pass://Vendetta/Speech" }
             .collect();
         assert_eq!(new, ["telegram"]);
         assert_ne!(pending.hash, hash(&found.policy, &found.references, &[]));
+    }
+
+    /// What this worker writes on its card is what another one takes there.
+    #[test]
+    fn a_pending_configs_card_passes_on_another_worker() {
+        use crate::asks::{
+            confirm_changes, secrets_confirm_hash, verify_secrets_confirm_hash, worded_secrets,
+        };
+        let text = CONFIG.replace(
+            "[\"pass://Agents\"]",
+            "[\"pass://Agents\", \"op://*\"]\nsave_vaults = [\"pass://Agents\", \"op://*\"]\n\
+             fillers = [\"browser.service\"]",
+        );
+        let found = parse_config(&text).unwrap();
+        let served =
+            [("op", Vec::new()), ("other", vec!["other".to_owned()])].map(|(scheme, command)| {
+                ProviderClaim {
+                    scheme: scheme.into(),
+                    plugin: scheme.into(),
+                    command,
+                }
+            });
+        let pending = super::pending(&found, &Confirmed::default(), &served).unwrap();
+        let changes: Vec<_> = confirm_changes(&Policy::default(), &pending)
+            .into_iter()
+            .map(|(title, detail)| vendetta_protocol::secrets::ConfigChange { title, detail })
+            .collect();
+        assert_eq!(changes.len(), 12, "{changes:?}");
+        assert!(worded_secrets(&changes), "{changes:?}");
+        let card = secrets_confirm_hash(&changes, &pending.hash);
+        assert_eq!(
+            verify_secrets_confirm_hash(&changes, &card),
+            Some(&*pending.hash)
+        );
+        // Of other rows, or of what no policy is named by, it is none.
+        assert!(verify_secrets_confirm_hash(&changes[1..], &card).is_none());
+        for named in ["", &pending.hash[1..], &pending.hash.to_uppercase()] {
+            let card = secrets_confirm_hash(&changes, named);
+            assert!(
+                verify_secrets_confirm_hash(&changes, &card).is_none(),
+                "{named}"
+            );
+        }
     }
 
     #[test]
