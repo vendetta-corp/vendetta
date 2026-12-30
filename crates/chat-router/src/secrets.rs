@@ -178,9 +178,7 @@ impl Router {
             (error.chain()).any(|cause| cause.to_string().starts_with("owner_only"))
         };
         let was_off = std::mem::take(&mut self.secrets.off);
-        // What does not parse is not quoted: it may name a secret.
-        let parsed =
-            answer.and_then(|value| serde_json::from_value(value).ok().context("Not readable"));
+        let parsed = answer.and_then(|value| serde_json::from_value(value).context("Not readable"));
         match parsed {
             Ok(answer) => Read::Requests(answer),
             Err(error) if refused(&error) => {
@@ -191,7 +189,12 @@ impl Router {
                 Read::Off
             }
             Err(error) => {
-                eprintln!("Secret requests not read ({})", crate::diagnostic(&error));
+                // Once, not at each retry; the worker's words may name a secret.
+                if self.secrets.retry_at.is_none() {
+                    let kind = crate::router::control_described(&error);
+                    let kind = kind.unwrap_or_else(|| "no readable answer".into());
+                    eprintln!("Secret requests not read ({kind})");
+                }
                 Read::Failed
             }
         }
@@ -260,21 +263,25 @@ impl Router {
                 continue;
             }
             if let Some(request) = request {
-                // A card the transport lost, as the app's after a restart, comes again.
-                if self
-                    .transport
-                    .shows_message(&card.destination, &card.message)
-                    == Some(false)
-                {
-                    self.state
-                        .secret_cards
-                        .retain(|kept| kept.token != card.token);
-                    // The devices that hold the lost one are told that it ended.
+                // A card the transport lost, as the app's after a restart, comes back
+                // in its place: an edit alerts nobody again.
+                let lost = |router: &Self| {
+                    let transport = &router.transport;
+                    transport.shows_message(&card.destination, &card.message) == Some(false)
+                };
+                let was_lost = lost(self);
+                if was_lost || card.now != Shows::Card || !ids(request).eq(card.ids()) {
+                    self.restate_secret(&card, request);
+                }
+                // One that can't come back is sent anew, and the devices that hold it
+                // are told that it ended.
+                if was_lost && lost(self) {
+                    (self.state.secret_cards).retain(|kept| {
+                        (&kept.destination, &kept.message) != (&card.destination, &card.message)
+                    });
                     if let Some(transport) = self.effect_or_skip() {
                         let _ = transport.clear_keyboard(&card.destination, &card.message);
                     }
-                } else if card.now != Shows::Card || !ids(request).eq(card.ids()) {
-                    self.restate_secret(&card, request);
                 }
                 continue;
             }

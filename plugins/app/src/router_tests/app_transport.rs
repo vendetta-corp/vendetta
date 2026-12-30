@@ -4904,8 +4904,8 @@ fn a_press_names_the_computers_of_the_card_it_did_not_reach() {
     );
 }
 
-/// A card open as the app service restarts ends on every device, whether it still waits then,
-/// and so comes as a new card, or was decided meanwhile.
+/// A card open as the app service restarts is the same card on every device while it still
+/// waits, and no phone is told of it again; one decided meanwhile ends on them all.
 #[test]
 fn a_card_open_at_a_restart_leaves_no_dead_copy() {
     for still_waits in [true, false] {
@@ -4929,6 +4929,8 @@ fn a_card_open_at_a_restart_leaves_no_dead_copy() {
         drop(router);
 
         let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+        let (sender, pushes) = std::sync::mpsc::sync_channel(64);
+        hub.lock().push = vec![sender];
         let stop = Arc::new(AtomicBool::new(false));
         let mut router = open_with(
             directory.path().join(super::ROUTER_STATE),
@@ -4948,14 +4950,20 @@ fn a_card_open_at_a_restart_leaves_no_dead_copy() {
         let cleared = events_since(&hub, 0)
             .iter()
             .any(|event| event["type"] == "buttons_cleared" && event["id"] == old["id"]);
-        assert!(cleared, "still waits: {still_waits}");
+        assert_eq!(cleared, !still_waits);
+        let told = pushes.try_iter().filter(|notice| !notice.body.is_empty());
+        assert_eq!(told.count(), 0);
         // One that connects later has it from the snapshot.
         phone.apply(&hub.lock().snapshot_json());
         let now: Vec<String> = secret_cards(&hub)
             .iter()
             .map(|card| card["id"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(now.len(), usize::from(still_waits));
+        let open: Vec<&str> = still_waits
+            .then(|| old["id"].as_str().unwrap())
+            .into_iter()
+            .collect();
+        assert_eq!(now, open);
         assert_eq!(waiting(&phone), now);
     }
 }
