@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use vendetta_harness::Plugin;
 use vendetta_harness::serving::{Judge, children, commands_listeners};
 use vendetta_harness::status::{Background, BackgroundKind, MAX_BACKGROUND};
-use vendetta_protocol_rt::process::command_line;
+use vendetta_protocol_rt::process::{command_line, process_start};
 
 /// The most calls remembered, for the name each has in the history.
 const MAX_CALLS: usize = 64;
@@ -18,6 +18,11 @@ const MAX_CALLS: usize = 64;
 const LOOK: Duration = Duration::from_secs(1);
 /// How many times the process of one is looked for.
 const LOOKS: u8 = 10;
+
+/// How long agy has to say that a command ended, once nothing of it runs.
+fn gone() -> Duration {
+    vendetta_protocol::timer("AGY_GONE", Duration::from_secs(5))
+}
 
 /// A call as agy's line has it, and its name in the history once its row is there.
 struct Known {
@@ -33,11 +38,15 @@ struct Task {
     command: String,
     looks: u8,
     pid: Option<u32>,
+    /// When that process began, where its command line says that it is the command's own.
+    start: Option<String>,
+    /// Since when nothing of it runs.
+    gone: Option<Instant>,
     judge: Judge,
 }
 
 impl Task {
-    fn new(background: Background, command: &str, pid: Option<u32>) -> Self {
+    fn new(background: Background, command: &str) -> Self {
         Self {
             judge: match background.serving {
                 true => Judge::server(),
@@ -46,13 +55,38 @@ impl Task {
             background,
             command: command.to_owned(),
             looks: 0,
-            pid,
+            pid: None,
+            start: None,
+            gone: None,
         }
+    }
+
+    /// Whether its process, and all it started in its group, are gone for so long that agy will not
+    /// tell of it.
+    fn ended(&mut self, now: Instant) -> bool {
+        let (Some(pid), Some(start)) = (self.pid, &self.start) else {
+            return false;
+        };
+        if process_start(pid) == *start || group_runs(pid) {
+            self.gone = None;
+            return false;
+        }
+        now >= *self.gone.get_or_insert(now) + gone()
     }
 
     fn lacks_process(&self) -> bool {
         self.background.kind == BackgroundKind::Shell && self.pid.is_none() && self.looks < LOOKS
     }
+}
+
+/// Whether the group `pid` leads, or led, has a process.
+fn group_runs(pid: u32) -> bool {
+    let Ok(group) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 only asks.
+    let there = unsafe { libc::killpg(group, 0) } == 0;
+    there || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
 #[derive(Default)]
@@ -174,7 +208,7 @@ impl Work {
             commands: Vec::new(),
         };
         let command = input["CommandLine"].as_str().unwrap_or_default();
-        let task = Task::new(background, command, None);
+        let task = Task::new(background, command);
         let had = self.tasks.iter().any(|task| task.background.id == id);
         if !had && self.tasks.len() < MAX_BACKGROUND && task.background.valid() {
             self.tasks.push(task);
@@ -205,16 +239,20 @@ impl Work {
             let found = free.iter().position(runs);
             let only = (lacking == 1 && free.len() == 1).then_some(0);
             task.pid = found.or(only).map(|at| free.remove(at));
+            task.start = found.and(task.pid).map(process_start);
         }
     }
 
-    /// Judges which commands in the background only serve. Whether something changed.
+    /// Judges which commands in the background only serve, and which are gone. Whether something
+    /// changed.
     pub(super) fn tick(&mut self, desk: &Desk, now: Instant) -> bool {
         if self.look.is_none_or(|at| now < at) {
             return false;
         }
         self.find(desk.host.identity.pid);
-        let mut changed = false;
+        let had = self.tasks.len();
+        self.tasks.retain_mut(|task| !task.ended(now));
+        let mut changed = self.tasks.len() != had;
         for task in &mut self.tasks {
             if let Some(pid) = task.pid {
                 task.judge.read(&commands_listeners(&[pid]), now);
@@ -251,7 +289,8 @@ impl Work {
     }
 
     pub(super) fn noted(&self) -> Value {
-        let tasks = self.tasks.iter().map(|task| (&task.background, task.pid));
+        let tasks = self.tasks.iter();
+        let tasks = tasks.map(|task| (&task.background, task.pid, &task.start));
         let known = self.known.iter().map(|known| (&known.call, &known.row));
         json!({"step": self.step, "finished": self.finished, "calls_at": self.calls_at,
             "tasks": tasks.collect::<Vec<_>>(), "calls": known.collect::<Vec<_>>()})
@@ -261,10 +300,14 @@ impl Work {
         self.step = noted["step"].as_u64().unwrap_or_default();
         self.finished = noted["finished"] == true;
         self.calls_at = noted["calls_at"].as_u64().unwrap_or_default();
-        let tasks: Vec<(Background, Option<u32>)> =
+        let tasks: Vec<(Background, Option<u32>, Option<String>)> =
             serde_json::from_value(noted["tasks"].clone()).unwrap_or_default();
         self.tasks = (tasks.into_iter())
-            .map(|(background, pid)| Task::new(background, "", pid))
+            .map(|(background, pid, start)| Task {
+                pid,
+                start,
+                ..Task::new(background, "")
+            })
             .collect();
         self.look = (!self.tasks.is_empty()).then(Instant::now);
         let calls: Vec<(String, Option<String>)> =

@@ -34,19 +34,35 @@ pub(super) struct Live {
     next: u64,
     /// Steps shown whose rows are still to come, oldest first.
     open: Vec<Step>,
+    /// The last step nothing more is shown of: it began while nobody read, or its row was read.
+    passed: Option<u64>,
+    /// The step under way may have begun before this keeper.
+    joined: bool,
     ended: Option<Instant>,
 }
 
 impl Live {
+    /// The turn goes on from the keeper before: what it was writing is not shown from its middle.
+    pub(super) fn joined(&mut self) {
+        self.joined = true;
+    }
+
     /// More of `step`'s words.
     pub(super) fn wrote(&mut self, desk: &mut Desk, step: u64, text: &str) {
-        self.ended = None;
-        if !desk.host.reads.reading() {
+        let reading = desk.host.reads.reading();
+        if std::mem::take(&mut self.joined) || !reading {
+            self.passed = self.passed.max(Some(step));
+        }
+        if !reading {
             // One who comes later begins with the next step.
             self.open.clear();
             return;
         }
         if self.open.iter().all(|open| open.step != step) {
+            if Some(step) <= self.passed {
+                return;
+            }
+            self.ended = None;
             self.next += 1;
             self.open.push(Step {
                 step,
@@ -69,6 +85,7 @@ impl Live {
 
     /// The transcript has `step` as the row `id`.
     pub(super) fn row(&mut self, desk: &mut Desk, step: u64, id: &str, row: &Value) {
+        self.passed = self.passed.max(Some(step));
         let Some(at) = self.open.iter().position(|open| open.step == step) else {
             return;
         };
@@ -86,6 +103,7 @@ impl Live {
 
     /// The turn is over: the rows that are to come do so soon.
     pub(super) fn ended(&mut self) {
+        self.joined = false;
         self.ended = Some(Instant::now() + ROW);
     }
 

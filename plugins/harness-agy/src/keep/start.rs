@@ -4,7 +4,11 @@
 use crate::{SWITCHES, VALUE_OPTIONS, index, split_choice, valid_id};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
-use std::{path::Path, process::Command};
+use std::io::Read;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use vendetta_child::OwnedChild;
 use vendetta_keeper::keep;
 use vendetta_protocol_rt::process;
 
@@ -21,6 +25,10 @@ const TAKES: &[&str] = &[
 
 pub(super) const SIGNED_OUT: &str =
     "Antigravity is not signed in. Run `agy login` on this computer, then try again";
+
+/// How long agy has to say its version and whether it is signed in: the worker waits for both.
+const CHECK: Duration = Duration::from_secs(10);
+const SILENT: &str = "Antigravity did not answer in time. Try again";
 
 #[derive(Debug, PartialEq)]
 pub struct Launch {
@@ -94,19 +102,7 @@ impl keep::Launch for Launch {
     }
 
     fn check(&self) -> Result<()> {
-        let run = |arguments: &[&str]| {
-            Command::new(&self.program)
-                .args(arguments)
-                .stdin(std::process::Stdio::null())
-                .output()
-                .with_context(|| format!("Start {}", self.program))
-        };
-        let said = String::from_utf8_lossy(&run(&["--version"])?.stdout).into_owned();
-        let version = said.split_whitespace().next().unwrap_or("?");
-        new_enough(version).map_err(anyhow::Error::msg)?;
-        // Its exit code alone is read: what it prints names the account.
-        ensure!(run(&["login", "--status"])?.status.success(), SIGNED_OUT);
-        Ok(())
+        self.checked(vendetta_protocol::deadline("AGY_CHECK", CHECK))
     }
 
     fn session(&self) -> &str {
@@ -121,6 +117,37 @@ impl keep::Launch for Launch {
         let mut command = Command::new(&self.program);
         command.arg("acp").args(&self.arguments);
         command
+    }
+}
+
+impl Launch {
+    /// Whether agy says within `limit` that it can run.
+    fn checked(&self, limit: Duration) -> Result<()> {
+        let until = Instant::now() + limit;
+        let run = |arguments: &[&str], said: Stdio| {
+            let mut command = Command::new(&self.program);
+            command.args(arguments).stdin(Stdio::null());
+            command.stdout(said).stderr(Stdio::null());
+            let mut child = OwnedChild::spawn(&mut command)
+                .with_context(|| format!("Start {}", self.program))?;
+            let status = child.wait_until(until)?.context(SILENT)?;
+            anyhow::Ok((child, status))
+        };
+        let (mut child, _) = run(&["--version"], Stdio::piped())?;
+        let mut said = [0; 64];
+        let mut read = 0;
+        if let Some(mut pipe) = child.stdout.take() {
+            // What it left running may hold the pipe open.
+            vendetta_child::nonblocking(&pipe, "Antigravity's version can't be read")?;
+            read = pipe.read(&mut said).unwrap_or(0);
+        }
+        let said = String::from_utf8_lossy(&said[..read]);
+        let version = said.split_whitespace().next().unwrap_or("?");
+        new_enough(version).map_err(anyhow::Error::msg)?;
+        // Its exit code alone is read: what it prints names the account.
+        let (_, status) = run(&["login", "--status"], Stdio::null())?;
+        ensure!(status.success(), SIGNED_OUT);
+        Ok(())
     }
 }
 
@@ -237,6 +264,18 @@ mod tests {
         let why = read(&["Private words"]).unwrap_err().to_string();
         assert!(!why.contains("Private"), "{why}");
         assert!(read(&["--conversation=nonsense"]).is_err());
+    }
+
+    #[test]
+    fn an_agy_that_hangs_is_no_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("agy");
+        std::fs::write(&program, "#!/bin/sh\nsleep 60\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let launch = Launch::read(program.to_str().unwrap(), &[]).unwrap();
+        let why = launch.checked(Duration::from_millis(100)).unwrap_err();
+        assert_eq!(why.to_string(), SILENT);
     }
 
     #[test]

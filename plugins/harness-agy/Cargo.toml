@@ -19,6 +19,7 @@ libc.workspace = true
 rusqlite.workspace = true
 schemars.workspace = true
 serde_json.workspace = true
+vendetta-child = { path = "../../crates/child" }
 vendetta-instance = { path = "../../crates/instance" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-protocol-rt = { path = "../../crates/protocol-rt" }

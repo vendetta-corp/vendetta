@@ -5160,6 +5160,7 @@ dependencies = [
  "schemars",
  "serde_json",
  "tempfile",
+ "vendetta-child",
  "vendetta-harness",
  "vendetta-instance",
  "vendetta-keeper",

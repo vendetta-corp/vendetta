@@ -17,6 +17,8 @@ struct Asked {
     to: String,
     /// The worker's command it is for; none as the conversation opens.
     command: Option<String>,
+    /// The same command sets the model before it.
+    after_model: bool,
 }
 
 #[derive(Default)]
@@ -65,6 +67,7 @@ impl Choices {
                 option,
                 to: to.to_owned(),
                 command: command.map(str::to_owned),
+                after_model: option != MODEL && model.is_some(),
             };
             self.asked.push(one);
             if self.asked.len() == 1 {
@@ -135,13 +138,17 @@ impl Choices {
             && switch.id == command
         {
             switch.running = false;
-            if result.is_ok() {
-                switch.took = running;
+            if result.is_ok() || asked.after_model {
+                switch.took.clone_from(&running);
             }
         }
-        let running = self.running().map(|running| running.model);
-        let told = |()| format!("Now on {}.", running.unwrap_or_default());
-        Settled::Command(command, result.map(told))
+        let now = format!("Now on {}.", running.unwrap_or_default());
+        let result = match result {
+            Ok(()) => Ok(now),
+            Err(why) if asked.after_model => Err(format!("{now} {why}.")),
+            Err(why) => Err(format!("{why}. Nothing was changed.")),
+        };
+        Settled::Command(command, result)
     }
 
     /// The conversation's options as they are now. While a change is under way an update may still

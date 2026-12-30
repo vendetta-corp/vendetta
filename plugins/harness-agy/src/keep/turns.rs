@@ -6,7 +6,7 @@ use super::{Desk, faults, request};
 use base64::Engine;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use vendetta_harness::native::{Delivery, StoredRow};
 use vendetta_harness::wire::valid_name;
@@ -23,8 +23,9 @@ const BEGINS: Duration = Duration::from_millis(300);
 const STOPS: Duration = Duration::from_secs(2);
 /// The most fates the next keeper gets.
 const MAX_NOTED: usize = 64;
-/// The largest picture sent, before it is encoded.
+/// The largest picture sent, before it is encoded, and all of one message.
 const MAX_PICTURE: u64 = 10 * 1024 * 1024;
+const MAX_PICTURES: u64 = 2 * MAX_PICTURE;
 /// The commands agy's server has of its own, all it takes until it says which.
 pub(super) const COMMANDS: &[&str] = &[
     "goal", "compact", "schedule", "browser", "plan", "grill-me", "teamwork", "learn", "boost",
@@ -178,6 +179,9 @@ impl Turns {
             // It ended for the next one, which goes on with its turn.
             if error.is_none() && result["stopReason"] == "end_turn" && result["usage"].is_null() {
                 self.read(desk, 0);
+            } else if at == 0 {
+                // By itself, as the next one was on its way: that one begins a turn.
+                self.joined = self.sent.len() > 1;
             }
             return None;
         }
@@ -283,7 +287,7 @@ impl Turns {
         if text.starts_with('/') && command_word(&text).is_none_or(|word| !self.has(word)) {
             text.insert(0, '\u{2060}');
         }
-        let blocks = match blocks(&text) {
+        let blocks = match blocks(&text, &vendetta_protocol_rt::state_directory()) {
             Ok(blocks) => blocks,
             Err(why) => return desk.refuse(why),
         };
@@ -323,7 +327,7 @@ impl Turns {
             Err(why) => {
                 self.settled(desk, id, Delivery::Dropped);
                 if desk.waiting() == Some(id) {
-                    desk.refuse(&format!("{why}. Nothing was changed."));
+                    desk.refuse(&why);
                 }
             }
         }
@@ -466,27 +470,44 @@ fn command_word(text: &str) -> Option<&str> {
     valid_name(word).then_some(word)
 }
 
-/// `text` as agy takes it, with the pictures it names beside it. The words stay whole, for the
-/// history to show the same pictures.
-fn blocks(text: &str) -> Result<Vec<Value>, &'static str> {
+/// `text` as agy takes it, with the pictures it names beside it: those that Vendetta, which keeps
+/// its state in `state`, got for it. The words stay whole, for the history to show the same pictures.
+pub(super) fn blocks(text: &str, state: &Path) -> Result<Vec<Value>, &'static str> {
     let mut blocks = vec![json!({"type": "text", "text": text})];
+    let mut left = MAX_PICTURES;
     for line in text.lines() {
         let path = line.strip_prefix(PHOTO_FILE_LEAD);
         let path = path.and_then(|path| serde_json::from_str::<String>(path.trim()).ok());
-        if let Some(path) = path {
-            blocks.push(picture(Path::new(&path))?);
+        if let Some(path) = path.and_then(|path| received(Path::new(&path), state)) {
+            blocks.push(picture(&path, &mut left)?);
         }
     }
     Ok(blocks)
 }
 
-fn picture(path: &Path) -> Result<Value, &'static str> {
+/// The file `path` names, its links resolved, where it is directly in a media folder of a plugin's
+/// or the worker's own under `state`. It may be gone by now.
+fn received(path: &Path, state: &Path) -> Option<PathBuf> {
+    let folder = path.parent()?.canonicalize().ok()?;
+    let path = folder.join(path.file_name()?);
+    let path = path.canonicalize().unwrap_or(path);
+    let folder = path.parent()?;
+    let media = vendetta_protocol::is_media_folder(folder.file_name()?.to_str()?);
+    let kept = folder.parent()?.parent()? == state.canonicalize().ok()?;
+    (media && kept).then_some(path)
+}
+
+/// The picture at `path`, which takes its size of what is `left` for its message.
+fn picture(path: &Path, left: &mut u64) -> Result<Value, &'static str> {
     const GONE: &str = "The picture can't be read any more. Nothing was sent.";
     let size = path.metadata().map_err(|_| GONE)?.len();
     if size > MAX_PICTURE {
         return Err("The picture is over 10 MB, more than Antigravity takes. Nothing was sent.");
     }
     let bytes = vendetta_safe_fs::read_regular_bytes(path, MAX_PICTURE).map_err(|_| GONE)?;
+    *left = left.checked_sub(bytes.len() as u64).ok_or(
+        "The pictures are over 20 MB together. Send them in several messages. Nothing was sent.",
+    )?;
     let kind = match &*bytes {
         [0x89, b'P', b'N', b'G', ..] => "image/png",
         [0xff, 0xd8, 0xff, ..] => "image/jpeg",

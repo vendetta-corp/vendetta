@@ -456,3 +456,297 @@ fn a_conversation_that_is_gone_is_no_start() {
     assert!(why.contains("can't open this conversation"), "{why}");
     assert!(!keeper.opened());
 }
+
+#[test]
+fn a_fault_is_over_once_the_message_that_waited_begins_its_turn() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.chunk(2, "Look");
+    talk.submit(NEXT, "two");
+    talk.chunk(3, "\n⚠ Individual quota reached. Resets in 2h30m0s.\n");
+    talk.sent();
+    talk.answers(FIRST, "end_turn", false);
+    assert_eq!(talk.sent()[0]["id"], format!("p-{NEXT}"));
+    let told = |talk: &mut Talk| {
+        let snapshot = talk.keeper.desk.snapshot();
+        snapshot.limit.is_some() || snapshot.turn_error.is_some()
+    };
+    assert!(!told(&mut talk));
+    talk.said(4, "two");
+    talk.chunk(5, "Two");
+    talk.reply(5, "Two");
+    talk.answers(NEXT, "end_turn", true);
+    assert_eq!(talk.state(), State::Idle);
+    assert!(!told(&mut talk));
+}
+
+/// One who reads along: what each block shown to them says, until they leave.
+impl Talk {
+    fn read_along(&mut self) {
+        let (stream, _) = std::os::unix::net::UnixStream::pair().unwrap();
+        self.keeper.desk.host.reads.wait(stream, json!({}), None, 0);
+    }
+
+    fn leave(&mut self) {
+        let later = Instant::now() + Duration::from_secs(600);
+        assert!(!self.keeper.desk.host.reads.answer(later));
+    }
+
+    /// What one who asks now is shown.
+    fn shown(&mut self) -> Vec<String> {
+        use std::io::Read;
+        let (stream, mut end) = std::os::unix::net::UnixStream::pair().unwrap();
+        let reads = &mut self.keeper.desk.host.reads;
+        reads.wait(stream, json!({}), None, 0);
+        reads.answer(Instant::now());
+        let mut said = String::new();
+        end.read_to_string(&mut said).unwrap();
+        let said: Value = serde_json::from_str(&said).unwrap();
+        let blocks = said["blocks"].as_array().unwrap().iter();
+        blocks
+            .filter_map(|block| block["text"].as_str().map(str::to_owned))
+            .filter(|text| !text.is_empty())
+            .collect()
+    }
+}
+
+#[test]
+fn a_reply_that_began_while_nobody_read_is_not_shown_from_its_middle() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.chunk(2, "A beginning");
+    talk.read_along();
+    talk.chunk(2, " and its middle");
+    assert!(talk.shown().is_empty());
+    talk.chunk(4, "Next");
+    assert_eq!(talk.shown(), ["Next"]);
+    // Away for a while of the same step, whether words came meanwhile or not.
+    talk.leave();
+    talk.read_along();
+    talk.chunk(4, " goes on");
+    assert!(talk.shown().is_empty());
+    talk.chunk(6, "Third");
+    assert_eq!(talk.shown(), ["Third"]);
+    talk.leave();
+    talk.chunk(6, " unheard");
+    talk.read_along();
+    talk.chunk(6, " heard");
+    assert!(talk.shown().is_empty());
+}
+
+#[test]
+fn a_step_whose_row_was_read_shows_no_block_again() {
+    let mut talk = Talk::new();
+    talk.read_along();
+    talk.submit(FIRST, "one");
+    talk.chunk(2, "Well");
+    talk.reply(2, "Well");
+    assert_eq!(talk.shown(), ["Well"]);
+    talk.keeper.follow();
+    assert!(talk.shown().is_empty(), "the row has it");
+    talk.chunk(2, " late");
+    assert!(talk.shown().is_empty());
+}
+
+#[test]
+fn a_successor_shows_the_step_under_way_to_nobody() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.said(0, "one");
+    let mut talk = talk.taken_over();
+    talk.read_along();
+    talk.chunk(2, "middle");
+    assert!(talk.shown().is_empty());
+    talk.chunk(4, "Next");
+    assert_eq!(talk.shown(), ["Next"]);
+}
+
+#[test]
+fn a_sub_agents_request_outlives_the_turn_and_the_agents_own_is_answered() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.chunk(2, "Look");
+    let mut child = permission("8");
+    child["params"]["toolCall"]["toolCallId"] = json!("call_1:call_2");
+    talk.heard(permission("7"));
+    talk.heard(child);
+    talk.sent();
+    talk.answers(FIRST, "end_turn", true);
+    let sent = talk.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["id"], "7");
+    assert_eq!(sent[0]["result"]["outcome"]["outcome"], "cancelled");
+    assert_eq!(talk.state(), State::Approval);
+    // Another turn leaves it alone too.
+    talk.submit(NEXT, "two");
+    talk.chunk(4, "Two");
+    talk.sent();
+    talk.answers(NEXT, "end_turn", true);
+    assert!(talk.sent().is_empty());
+    let card = talk.keeper.desk.snapshot().approvals[0].id.clone();
+    talk.keeper
+        .asked(&json!({"op": "approve", "approval_id": card, "allow": true}));
+    let sent = talk.sent();
+    assert_eq!(sent[0]["id"], "8");
+    assert_eq!(sent[0]["result"]["outcome"]["optionId"], "allow");
+    assert_eq!(talk.state(), State::Idle);
+}
+
+#[test]
+fn what_the_keeper_before_had_open_is_answered_when_its_turn_ends_first() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.chunk(2, "Look");
+    talk.heard(permission("7"));
+    let noted = talk.keeper.noted();
+    let mut keeper = Keeper::taken_over(host(&talk.root), 0, &noted).unwrap();
+    keeper.tail = Tail::file(talk.path());
+    talk.keeper = keeper;
+    talk.sent();
+    talk.answers(FIRST, "end_turn", true);
+    let sent = talk.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["id"], "7");
+}
+
+#[test]
+fn a_call_that_goes_on_unasked_leaves_no_request_unanswered() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.chunk(2, "Look");
+    talk.heard(permission("7"));
+    talk.sent();
+    talk.update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "call_1"}));
+    assert_eq!(talk.state(), State::Approval);
+    talk.update(
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "call_1", "status": "failed"}),
+    );
+    assert_eq!(talk.sent()[0]["id"], "7");
+    assert_eq!(talk.state(), State::Running);
+}
+
+#[test]
+fn a_refused_effort_says_what_was_changed_before_it() {
+    let mut talk = Talk::new();
+    let change = |talk: &mut Talk, what: &str, to: &str| {
+        let Keeper { desk, choices, .. } = &mut talk.keeper;
+        choices.change(desk, FIRST, what, to);
+    };
+    let refused = |talk: &mut Talk| {
+        let id = talk.sent()[0]["id"].clone();
+        let line = json!({"id": id, "error": {"code": -32602, "message": "Unknown"}});
+        let Keeper { desk, choices, .. } = &mut talk.keeper;
+        match choices.answered(desk, id.as_str().unwrap(), &line) {
+            Settled::Command(_, Err(why)) => why,
+            _ => panic!("It was not refused"),
+        }
+    };
+    change(&mut talk, "model", "gemini-4-neon-high");
+    let id = talk.sent()[0]["id"].clone();
+    let now = options("gemini-4-neon", "low");
+    talk.heard(json!({"id": id, "result": {"configOptions": now}}));
+    assert_eq!(
+        refused(&mut talk),
+        "Now on gemini-4-neon-low. This model has no effort `high`."
+    );
+    let switch = talk.keeper.desk.snapshot().switch.clone().unwrap();
+    assert!(!switch.running);
+    assert_eq!(switch.took.as_deref(), Some("gemini-4-neon-low"));
+    change(&mut talk, "effort", "xhigh");
+    assert_eq!(
+        refused(&mut talk),
+        "This model has no effort `xhigh`. Nothing was changed."
+    );
+}
+
+#[test]
+fn a_message_that_crossed_the_end_of_a_turn_begins_its_own() {
+    let mut talk = Talk::new();
+    talk.submit(FIRST, "one");
+    talk.said(0, "one");
+    talk.chunk(2, "Look");
+    talk.submit(NEXT, "two");
+    talk.step_ends();
+    // With usage: it ended by itself, not for the one on its way.
+    talk.answers(FIRST, "end_turn", true);
+    assert_eq!(talk.state(), State::Running);
+    talk.said(4, "two");
+    talk.chunk(5, "Two");
+    let third = "00000000000000000000000000000003";
+    talk.submit(third, "three");
+    talk.sent();
+    talk.keeper
+        .asked(&json!({"op": "interrupt", "held": true, "prompt": third}));
+    assert_eq!(talk.methods(), ["session/cancel"]);
+}
+
+#[test]
+fn only_pictures_vendetta_got_are_read_and_not_too_many() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let media = state.join("notifications/messaging-owner.media");
+    std::fs::create_dir_all(&media).unwrap();
+    let picture = |path: PathBuf, size: usize| {
+        let mut bytes = b"\x89PNG".to_vec();
+        bytes.resize(size, 0);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let given = |paths: &[&PathBuf]| {
+        let text = paths.iter().fold(String::new(), |text, path| {
+            vendetta_protocol::with_photo_file(&text, path)
+        });
+        turns::blocks(&text, &state).map(|blocks| blocks.len() - 1)
+    };
+    let got = picture(media.join("a.png"), 100);
+    assert_eq!(given(&[&got]), Ok(1));
+    // Another path is words alone, however it leads there.
+    let other = picture(root.path().join("b.png"), 100);
+    let link = media.join("link.png");
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    let around = media.join("../../../b.png");
+    let gone_elsewhere = root.path().join("none.png");
+    let plain = picture(state.join("notifications/c.png"), 100);
+    assert_eq!(
+        given(&[&other, &link, &around, &gone_elsewhere, &plain]),
+        Ok(0)
+    );
+    assert!(
+        given(&[&media.join("gone.png")])
+            .unwrap_err()
+            .contains("any more")
+    );
+    let large = picture(media.join("large.png"), 9 * 1024 * 1024);
+    assert_eq!(given(&[&large, &large]), Ok(2));
+    assert!(
+        given(&[&large, &large, &large])
+            .unwrap_err()
+            .contains("together")
+    );
+}
+
+#[test]
+fn a_command_whose_process_is_gone_runs_no_longer_though_agy_says_nothing() {
+    let mut talk = Talk::new();
+    let mut child = std::process::Command::new("sleep")
+        .arg("600")
+        .spawn()
+        .unwrap();
+    let start = vendetta_protocol_rt::process::process_start(child.id());
+    let task = json!({"id": format!("{ID}/task-3"), "kind": "shell", "serving": false});
+    talk.keeper
+        .work
+        .restore(&json!({"step": 4, "finished": true,
+        "tasks": [[task, child.id(), start]], "calls": []}));
+    let now = Instant::now();
+    let later = |seconds| now + Duration::from_secs(seconds);
+    talk.keeper.tick(later(1)).unwrap();
+    assert!(talk.keeper.work.goes_on());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    talk.keeper.tick(later(3)).unwrap();
+    assert!(talk.keeper.work.goes_on(), "agy has its time to say so");
+    talk.keeper.tick(later(60)).unwrap();
+    assert!(!talk.keeper.work.goes_on());
+    assert!(talk.keeper.desk.snapshot().background.is_empty());
+}

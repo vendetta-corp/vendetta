@@ -9,7 +9,7 @@ owner's.
 - Questions, a permission and a plan are the owner's: answered, declined, dismissed, changed.
 - A message to a working one waits for its step to end, and can be taken back until then. Stopped,
   its turn ends.
-- A command in the background keeps no turn open.
+- A command in the background keeps no turn open, and one that was killed counts no longer.
 - Its keeper killed in a turn, or with a permission or a form open, another goes on, and agy is not
   told to begin again.
 - Model and effort change as it runs, and a command of agy's holds up no message; what needs a
@@ -70,7 +70,7 @@ def main():
             (root / 'run').mkdir(mode=0o700)
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith(('TMUX', 'VENDETTA_AGENT', 'VENDETTA_CHAT', 'VENDETTA_SESSION'))}
-            env.update(PATH=f'{programs}:{env["PATH"]}', VENDETTA_TEST_AGY_HOME=str(home),
+            env.update(PATH=f'{programs}:{env["PATH"]}', VENDETTA_TEST_AGY_HOME=str(home), VENDETTA_TEST_AGY_GONE_MS='500',
                        XDG_STATE_HOME=str(root / 'state'), XDG_RUNTIME_DIR=str(root / 'run'),
                        VENDETTA_CONFIG=str(worker_config))
             owned_worker.own_data(env)
@@ -160,6 +160,11 @@ def main():
                 [noted] = [path for path in records.glob('*.json') if json.loads(path.read_text())['pid'] == pid]
                 return [int(one) for one in subprocess.run(
                     ['lsof', '-t', str(noted.with_suffix('.lock'))], capture_output=True, text=True).stdout.split()]
+
+            def tasks():
+                """The commands in the background its keeper noted, each with its process."""
+                records = (owned_worker.native_records(env) / 'keep').glob('*.json')
+                return [task for path in records for task in json.loads(path.read_text()).get('parts', {}).get('work', {}).get('tasks', [])]
 
             def keeps(state='idle'):
                 """Notes the running agy and its keeper, to look at and to end."""
@@ -290,7 +295,16 @@ def main():
             assert during.get('delivery') != 'waiting', during
             wait(lambda: any('SYNTHETIC REPLY DURING' in row for row in said()), now)
             (go / 'BACKGROUND').touch()
-            print('PASS with a command in the background, it takes a message at once', flush=True)
+            send('WORD LOST')
+            wait(lambda: (agent() or {}).get('background', {}).get('jobs') == 1, now)
+            wait(lambda: any('SYNTHETIC REPLY LOST' in row for row in said()), now)
+            [lost] = [pid for pid in children(agent()['pid']) if 'go/LOST' in subprocess.run(
+                ['ps', '-o', 'args=', '-p', str(pid)], capture_output=True, text=True).stdout]
+            # Once the keeper knows that process as the command's.
+            wait(lambda: any(lost in task and task[2] for task in tasks()), lambda: f'{tasks()}\n{now()}')
+            os.kill(lost, signal.SIGKILL)
+            wait(lambda: agent('idle') and not agent().get('background'), now)
+            print('PASS with a command in the background, it takes a message at once; a killed one is over', flush=True)
 
             for one in ('STEPS', 'HOLD'):
                 (go / one).unlink()

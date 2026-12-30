@@ -19,6 +19,11 @@ use vendetta_protocol::{Answer, QuestionItem, QuestionOption};
 const APPROVED: &str = "I approve the plan. Go on with it.";
 const PLAN: &str = "implementation_plan.md";
 const WARNING: &str = "agy.security.warning";
+/// The longest reason a card takes, and the end of one that was longer.
+const MAX_REASON: usize = 300;
+const CUT: &str = " … (cut)";
+const UNREADABLE: &str = "Antigravity warned about this call, in a form that can't be shown";
+const UNKNOWN: &str = "Antigravity warned about this call; its words can't be shown any more";
 
 /// The options agy offers with a call, by the id each is answered with.
 #[derive(Clone, Default)]
@@ -64,6 +69,21 @@ fn picked(option: &Value) -> Value {
 /// A call nobody decided on, which does not run.
 fn undecided() -> Value {
     json!({"outcome": {"outcome": "cancelled"}})
+}
+
+/// Whether `call` is a sub-agent's, which works on though the turn that made it ended.
+fn of_subagent(call: &str) -> bool {
+    call.contains(':')
+}
+
+/// Tells agy of what it asked that nobody decided on it.
+fn leave(desk: &mut Desk, open: &Open) {
+    match open.asks {
+        Asks::Call(..) => desk.out.push(answer(&open.request, undecided())),
+        // agy waits for none.
+        Asks::Plan(_) => {}
+        _ => desk.out.push(answer(&open.request, forms::declined())),
+    }
 }
 
 impl Asked {
@@ -133,11 +153,12 @@ impl Asked {
         }
         let call = tool["toolCallId"].as_str().unwrap_or_default();
         let name = tool["name"].as_str().or(tool["title"].as_str());
-        let warned = warning(params).or_else(|| warning(tool));
+        let once = of("allow_once").unwrap_or(&Value::Null);
+        let warned = reason([params, tool, once]);
         let asks = card(name.unwrap_or_default(), input, &options).map(|mut shown| {
             shown.always = always;
-            shown.reason = warned.map(|said| one_line(&said, 300));
-            shown.agent = call.contains(':').then(|| "Sub-agent".to_owned());
+            shown.reason = warned;
+            shown.agent = of_subagent(call).then(|| "Sub-agent".to_owned());
             shown
         });
         match asks.filter(|shown| shown.validate().is_ok()) {
@@ -179,9 +200,25 @@ impl Asked {
     }
 
     /// agy told more of `call`: what it asked about it is settled once it runs or ended.
-    pub(super) fn went_on(&mut self, call: &str, status: &str) {
-        if status != "pending" {
-            self.open.retain(|open| open.call != call);
+    pub(super) fn went_on(&mut self, desk: &mut Desk, call: &str, status: &str) {
+        let on = matches!(status, "in_progress" | "completed" | "failed");
+        if on && !call.is_empty() {
+            self.leave(desk, |other| other == call);
+        }
+    }
+
+    /// Closes what agy asked about the calls `which` names, undecided.
+    fn leave(&mut self, desk: &mut Desk, which: impl Fn(&str) -> bool) {
+        for open in self.open.extract_if(.., |open| which(&open.call)) {
+            leave(desk, &open);
+        }
+        let named = |asked: &Value| which(asked["call"].as_str().unwrap_or_default());
+        for asked in self.earlier.extract_if(.., |asked| named(asked)) {
+            let said = match asked["allow"].is_null() {
+                true => forms::declined(),
+                false => undecided(),
+            };
+            desk.out.push(answer(&asked["request"], said));
         }
     }
 
@@ -193,9 +230,10 @@ impl Asked {
         self.planned |= plan && input["ArtifactMetadata"]["RequestFeedback"] == true;
     }
 
-    /// A turn ended: with a plan it wrote, that is what it asks.
-    pub(super) fn ended(&mut self, whole: bool, tail: &Tail) {
-        self.open.clear();
+    /// A turn ended: with a plan it wrote, that is what it asks. A sub-agent's request stays the
+    /// owner's to answer.
+    pub(super) fn ended(&mut self, desk: &mut Desk, whole: bool, tail: &Tail) {
+        self.leave(desk, |call| !of_subagent(call));
         if std::mem::take(&mut self.planned) && whole {
             self.plan(tail);
         }
@@ -232,13 +270,7 @@ impl Asked {
 
     /// The turn is stopped: nothing it asked is decided.
     pub(super) fn stopped(&mut self, desk: &mut Desk) {
-        for open in self.open.drain(..) {
-            match open.asks {
-                Asks::Call(..) => desk.out.push(answer(&open.request, undecided())),
-                Asks::Plan(_) => {}
-                _ => desk.out.push(answer(&open.request, forms::declined())),
-            }
-        }
+        self.leave(desk, |_| true);
     }
 
     /// The owner's answer to a question or a form.
@@ -313,7 +345,8 @@ impl Asked {
         let open = self.open.iter().filter_map(|open| {
             Some(match &open.asks {
                 Asks::Call(shown, options) => json!({"request": open.request, "call": open.call,
-                    "allow": options.allow, "deny": options.deny, "agent": shown.agent}),
+                    "allow": options.allow, "deny": options.deny, "agent": shown.agent,
+                    "warned": shown.reason.is_some()}),
                 Asks::Plan(_) => return None,
                 _ => json!({"request": open.request, "call": open.call}),
             })
@@ -362,6 +395,7 @@ impl Asked {
             match shown {
                 Some(mut shown) => {
                     shown.agent = asked["agent"].as_str().map(str::to_owned);
+                    shown.reason = (asked["warned"] == true).then(|| UNKNOWN.to_owned());
                     self.open.push(Open {
                         request,
                         call,
@@ -389,12 +423,36 @@ fn card(tool: &str, input: &Value, options: &Options) -> Option<Approval> {
     shown.validate().is_ok().then_some(shown)
 }
 
-/// agy's own warning about what it offers.
-fn warning(of: &Value) -> Option<String> {
+/// agy's own warning about what it offers, in one line; an error where it has one of another shape.
+fn warning(of: &Value) -> Result<Option<String>, ()> {
     let warning = &of["_meta"][WARNING];
+    if warning.is_null() {
+        return Ok(None);
+    }
     let said = [&warning["title"], &warning["message"]];
     let said: Vec<_> = said.into_iter().filter_map(forms::text).collect();
-    (!said.is_empty()).then(|| said.join(": "))
+    let said = said.join(": ").replace(char::is_control, " ");
+    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    if said.is_empty() {
+        Err(())
+    } else {
+        Ok(Some(said))
+    }
+}
+
+/// Every warning of agy's about a call, for its card: whole, or marked as cut.
+fn reason<const N: usize>(of: [&Value; N]) -> Option<String> {
+    let mut all: Vec<String> = Vec::new();
+    for one in of {
+        let said = warning(one).unwrap_or_else(|()| Some(UNREADABLE.to_owned()));
+        all.extend(said.filter(|said| !all.contains(said)));
+    }
+    let said = all.join(" · ");
+    if said.chars().count() > MAX_REASON {
+        let kept = said.chars().take(MAX_REASON - CUT.chars().count());
+        return Some(kept.chain(CUT.chars()).collect());
+    }
+    (!said.is_empty()).then_some(said)
 }
 
 /// What an "always" of agy's allows, where its text says it whole: it quotes what it is for.
@@ -403,8 +461,8 @@ fn says_whole(option: &Value) -> Option<String> {
     let (_, quoted) = name.split_once('\'')?;
     let (what, _) = quoted.rsplit_once('\'')?;
     let cut = what.trim().is_empty() || name.contains('…') || name.contains("...");
-    let warned =
-        warning(option).map_or(String::new(), |said| format!(". Antigravity warns: {said}"));
+    let warned = warning(option).ok()?;
+    let warned = warned.map_or(String::new(), |said| format!(". Antigravity warns: {said}"));
     let says = format!("{name}{warned}");
     let fits = says.chars().count() <= MAX_ALWAYS && !says.contains(char::is_control);
     (!cut && fits).then_some(says)
@@ -562,5 +620,25 @@ mod tests {
                 .unwrap()
                 .ends_with("warns: Runs anything")
         );
+        let unread = json!({"name": whole, "_meta": {WARNING: ["Runs anything"]}});
+        assert!(says_whole(&unread).is_none());
+    }
+
+    #[test]
+    fn a_warning_is_shown_whole_or_marked_as_cut() {
+        let warns = |words: &str| json!({"_meta": {WARNING: {"title": "Risk", "message": words}}});
+        let (call, once) = (warns("Runs\nanything"), warns("Reads all"));
+        assert_eq!(
+            reason([&Value::Null, &call, &once, &call]).as_deref(),
+            Some("Risk: Runs anything · Risk: Reads all")
+        );
+        assert!(reason([&json!({"_meta": {}})]).is_none());
+        let cut = reason([&warns(&"word ".repeat(80))]).unwrap();
+        assert!(
+            cut.chars().count() == MAX_REASON && cut.ends_with(CUT),
+            "{cut}"
+        );
+        let unread = json!({"_meta": {WARNING: "Runs anything"}});
+        assert_eq!(reason([&unread]).as_deref(), Some(UNREADABLE));
     }
 }

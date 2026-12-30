@@ -77,7 +77,11 @@
   and goes on from the notes and the transcript.
 - A prompt sent mid-turn steers and can't be taken back: it is held until the next step boundary. The
   prompt before it then answers `end_turn` with no usage, which ends no turn.
-- A background command keeps its prompt open: a turn is over at its final row, its tasks beside.
+- A background command keeps its prompt open: a turn is over at its final row, its tasks beside. Killed,
+  one may get no word from agy: it is over once its own process and group are gone.
+- A sub-agent's request (`:` in the call's id) outlives the turn. Any other still open at its end is
+  answered as undecided: agy waits for ever on one dropped in silence.
+- Pictures go beside the text only from Vendetta's own media folders; another path is words.
 - A provider's fault comes as a reply's words, then `end_turn`: `faults.rs` says it in fixed sentences.
   agy's own words go to no record or error.
 - **Always allow** stands only where its text quotes all it allows, agy's warning under it.

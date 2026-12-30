@@ -237,9 +237,18 @@ impl Keeper {
             Some(Fault::Failed(cause)) => desk.snapshot().turn_error = Some(cause),
             None => {}
         }
+        self.over(whole);
+    }
+
+    /// Nothing of the turn goes on; what waited for its end begins the next one.
+    fn over(&mut self, whole: bool) {
         self.live.ended();
-        self.asks.ended(whole && !self.turns.holds(), &self.tail);
-        self.turns.ended(desk);
+        let whole = whole && !self.turns.holds();
+        self.asks.ended(&mut self.desk, whole, &self.tail);
+        self.turns.ended(&mut self.desk);
+        if self.desk.running {
+            self.begins();
+        }
     }
 
     /// agy is at work.
@@ -288,9 +297,7 @@ impl Keeper {
                 self.ended(End::Done);
             } else if self.work.beside() {
                 self.desk.running = false;
-                self.live.ended();
-                self.asks.ended(!self.turns.holds(), &self.tail);
-                self.turns.ended(&mut self.desk);
+                self.over(true);
             }
         }
         !rows.is_empty()
@@ -311,7 +318,7 @@ impl Keeper {
             }
             "tool_call_update" => {
                 let status = update["status"].as_str().unwrap_or_default();
-                self.asks.went_on(call, status);
+                self.asks.went_on(&mut self.desk, call, status);
                 if !child && matches!(status, "completed" | "failed") {
                     self.boundary();
                 }
@@ -453,6 +460,9 @@ impl Speaker for Keeper {
         keeper.turns.restore(desk, &noted["turns"]);
         keeper.work.restore(&noted["work"]);
         keeper.asks.restore(&noted["asks"], &keeper.tail);
+        if keeper.desk.running {
+            keeper.live.joined();
+        }
         Ok(keeper)
     }
     fn desk(&self) -> &Desk {

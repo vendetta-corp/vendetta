@@ -345,7 +345,8 @@ class Turn:
         self.say(f'SYNTHETIC REPLY {word}')
 
     def background(self, word, _):
-        """agy leaves the prompt open until the command ends, though its reply is done."""
+        """agy leaves the prompt open until the command ends, though its reply is done. Of one that is
+        killed it says nothing."""
         command = f'until [ -e {self.server.home}/go/{word} ]; do sleep 0.1; done'
         started = []
 
@@ -357,7 +358,8 @@ class Turn:
         self.say(f'SYNTHETIC REPLY {word}')
 
         def over():
-            started[0].wait()
+            if started[0].wait():
+                threading.Event().wait()
             self.server.update('tool_call_update', status='completed', rawOutput={'output': '', 'exit_code': 0}, **call)
             self.talk.row('SYSTEM_MESSAGE', 'SYSTEM', f'content=Task id "{task}" finished with result: 0')
         ended = threading.Thread(target=over, daemon=True)
@@ -376,7 +378,7 @@ class Turn:
 
     WORDS = {'PICTURE': pictures, 'HOLD': holds, 'HELD': holds, 'STEPS': steps, 'APPROVE': runs, 'DECLINE': runs, 'ACROSS': runs,
              'KILLED': runs, 'FREE': runs, 'ASKED': questions, 'DISMISSED': questions, 'FORMED': questions, 'PLAN': plans,
-             'BACKGROUND': background, 'FAULT': fails, 'DIE': dies}
+             'BACKGROUND': background, 'LOST': background, 'FAULT': fails, 'DIE': dies}
 
 
 def main():
