@@ -316,22 +316,24 @@ public_url = "wss://example.invalid:{port}/v1"
         assert ask(key, 'close_agent', {})[1]['terminated']
         held, after = str(uuid.uuid4()), str(uuid.uuid4())
         say(key, held, f'SAVEDMSG {FIRST + 9}')
+        # No worker is there to give it to the Claude it may have started.
+        workers[-1][1].send_signal(signal.SIGKILL)
+        workers[-1][1].wait()
         assert kill('stop'), boxes.state(container)
+        start_worker()
 
         def stands(request):
             rows = log_rows(state, scratch / 'log-stopped') or ()
             return next((row[2:4] for row in rows if row[0] == request), (None, None))
-        waited = stands(held)[0] == 'waiting'
-        if waited:
-            # A start the stop cut short is followed for up to 80 s first.
-            wait(lambda: stands(held)[1] == 'sandbox_stopped', lambda: f'{stands(held)}\n{told()}', timeout=150)
-            time.sleep(5)  # sleep-ok: nothing is to happen
-            assert not running() and stands(held)[0] == 'waiting', f'{stands(held)}\n{told()}'
+        wait(lambda: stands(held) == ('waiting', 'sandbox_stopped'), lambda: f'{stands(held)}\n{told()}', timeout=90)
+        time.sleep(5)  # sleep-ok: nothing is to happen
+        assert not running() and stands(held)[0] == 'waiting', f'{stands(held)}\n{told()}'
         say(key, after, f'SAVEDMSG {FIRST + 10}')
-        wait(lambda: stands(after)[0] == 'read' and stands(held)[0] not in ('waiting', 'given'), told, timeout=240, step=1)
+        wait(lambda: stands(held)[0] == stands(after)[0] == 'read', lambda: f'{stands(held)}\n{told()}', timeout=240,
+             step=1)
         taken = heard(transcript())
-        assert len(taken[FIRST + 10]) == 1 and (not waited or len(taken[FIRST + 9]) == 1), (waited, taken)
-        print(f'PASS a stopped sandbox stays stopped until the next message (one waited: {waited})', flush=True)
+        assert len(taken[FIRST + 9]) == len(taken[FIRST + 10]) == 1, taken
+        print('PASS a stopped sandbox stays stopped until the next message, which brings the one that waited', flush=True)
 
         # Taken back before it went, it reaches none.
         assert ask(key, 'close_agent', {})[1]['terminated']
