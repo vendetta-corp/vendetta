@@ -98,7 +98,6 @@ impl App {
     /// says so instead.
     pub(super) fn enter_opens_chat(&self) -> bool {
         self.config.enter == crate::config::Enter::Chat
-            && self.config.preview.enabled
             && !self.opens_agents()
             && self.selected_received().is_none()
             && !self.selected_entry().is_some_and(|entry| entry.exited)
@@ -112,7 +111,7 @@ impl App {
     /// preview is off or does not fit.
     pub(super) fn open_chat_panel(&mut self) {
         if !self.preview_visible(self.screen.width, self.screen.height) {
-            self.open_agent_chat();
+            self.open_agent_chat(true);
             return;
         }
         self.by_state = None;

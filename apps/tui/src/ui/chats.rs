@@ -127,15 +127,21 @@ impl App {
         KeyNames::of(&self.agent_key(agent), self.chats_own_worker()).is(chat)
     }
 
-    /// `o` on an agent: its chat in the Chats view.
-    pub(super) fn open_agent_chat(&mut self) {
+    /// The selected agent's chat in the Chats view: `o`, or Enter, which
+    /// writes in it (`write`).
+    pub(super) fn open_agent_chat(&mut self, write: bool) {
         let Some(key) = self.selected_conversation().filter(|key| !key.is_empty()) else {
             self.error = "Select an agent to open its chat.".into();
             return;
         };
         self.show_chats();
         let chats = self.chats.as_mut().expect("shown");
-        if !chats.open_conversation(&key) {
+        let opened = if write {
+            chats.write_conversation(&key)
+        } else {
+            chats.open_conversation(&key)
+        };
+        if !opened {
             let listed_soon = || "Its chat opens as soon as the app lists it.".into();
             self.notice = chats.sought_elsewhere().unwrap_or_else(listed_soon);
         }

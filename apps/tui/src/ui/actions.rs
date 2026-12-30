@@ -28,7 +28,7 @@ impl App {
                 .get(self.selected)
                 .is_some_and(|row| row.key.starts_with(ENDED_ROW))
         {
-            self.open_agent_chat();
+            self.open_agent_chat(false);
             return None;
         }
         // A sandbox project has no session here to open until an agent

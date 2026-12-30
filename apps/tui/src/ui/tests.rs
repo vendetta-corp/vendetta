@@ -6560,12 +6560,26 @@ fn enter_opens_an_agents_chat_in_the_full_chooser_and_its_pane_in_a_picker() {
     assert!(matches!(enter(&mut app), Flow::Stay));
     assert!(app.chat_panel_shown());
     assert!(app.chat_typing);
-    // Too narrow for the preview: in Chats, where it shows.
+    // Too narrow for the preview, or the preview off, from the agents by
+    // state too: in Chats, where it shows, the message box taking the keys.
+    for (width, preview, by_state) in [(50, true, false), (160, false, false), (160, false, true)] {
+        let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+        app.config.preview.enabled = preview;
+        if by_state {
+            app.open_states();
+        }
+        rendered(&mut app, width, 40);
+        assert!(matches!(enter(&mut app), Flow::Stay));
+        assert!(app.chats_shown, "{width} {by_state}: {}", app.error);
+        assert!(!app.chat_panel && !app.chat_typing);
+        let chats = app.chats.as_ref().unwrap();
+        assert_eq!(chats.open().map(|chat| chat.id.as_str()), Some("t2"));
+        assert!(chats.typing());
+    }
+    // `o` opens it to read.
     let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
-    rendered(&mut app, 50, 40);
-    assert!(matches!(enter(&mut app), Flow::Stay));
-    assert!(app.chats_shown);
-    assert!(!app.chat_panel && !app.chat_typing);
+    app.open_agent_chat(false);
+    assert!(app.chats_shown && !app.chats.as_ref().unwrap().typing());
     // A picker, `picker_enter` being `pane` by default: its pane, as a jump.
     let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
     app.config.enter = app.config.picker_enter;
