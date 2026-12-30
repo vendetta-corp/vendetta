@@ -104,6 +104,10 @@ class Conversation:
 class Server:
     def __init__(self, home, unrestricted):
         self.home, self.unrestricted = home, unrestricted
+        # As agy does: it speaks by a descriptor of its own, and its standard output is its log.
+        self.out = os.fdopen(os.dup(1), 'w')
+        with open(home / 'server.log', 'a') as log:
+            os.dup2(log.fileno(), 1)
         self.talk = None
         self.chosen = {'model': 'gemini-4-neon', 'thought_level': 'medium', 'mode': 'default'}
         self.writes, self.asked, self.answers = threading.Lock(), 0, {}
@@ -111,8 +115,8 @@ class Server:
 
     def send(self, line):
         with self.writes:
-            sys.stdout.write(json.dumps({'jsonrpc': '2.0', **line}) + '\n')
-            sys.stdout.flush()
+            self.out.write(json.dumps({'jsonrpc': '2.0', **line}) + '\n')
+            self.out.flush()
 
     def update(self, kind, /, **more):
         self.send({'method': 'session/update', 'params': {'sessionId': self.talk.session, 'update': {'sessionUpdate': kind, **more}}})

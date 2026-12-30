@@ -531,10 +531,11 @@ fn is_read(path: &Path) -> bool {
 }
 
 /// Whether a keeper started `root`, which reads and writes its pipes, whatever became of the keeper
-/// and its record. Something `root` runs may have its input, never its output too.
+/// and its record. Something `root` runs may have its input, never its output too; and `root` may
+/// write that by another descriptor than its standard output.
 pub fn is_kept(root: u32) -> bool {
     kept_input(root).is_some_and(|input| {
-        vendetta_protocol_rt::process::descriptor(root, 1) == Some(input.with_extension("out"))
+        vendetta_protocol_rt::process::open_files(root).contains(&input.with_extension("out"))
     })
 }
 
