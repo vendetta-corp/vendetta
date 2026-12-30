@@ -86,11 +86,24 @@ fn a_status_stamp_from_the_records_written_matches_a_full_read() {
     fs::write(&one, record.to_string()).unwrap();
     let compacts = status_stamp_of(&mut read, &paths(&[&one]));
     assert_ne!(compacts, switched);
+    // A job in the background, another in its place, and that one starts to serve.
+    let mut before = compacts;
+    for job in [
+        json!({"id": "a", "kind": "shell"}),
+        json!({"id": "b", "kind": "shell"}),
+        json!({"id": "b", "kind": "shell", "serving": true}),
+    ] {
+        record["background"] = json!([job]);
+        fs::write(&one, record.to_string()).unwrap();
+        let now = status_stamp_of(&mut read, &paths(&[&one]));
+        assert_ne!(now, before, "{job}");
+        before = now;
+    }
     // A record removed, and one added.
     fs::remove_file(&two).unwrap();
     write(&three, "idle", 1);
     let after = status_stamp_of(&mut read, &paths(&[&two, &three]));
-    assert_ne!(after, compacts);
+    assert_ne!(after, before);
     assert_eq!(status_stamp(&mut read, &folders), after);
 }
 

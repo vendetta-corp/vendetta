@@ -20,6 +20,7 @@ use std::{
 };
 use vendetta_agents::agents::handle::Listing;
 use vendetta_agents::terminals::terminal::Terminals;
+use vendetta_harness::status::BackgroundKind;
 use vendetta_protocol::Event;
 
 /// Files are stat'ed every tick, and as soon as a live agent's transcript or
@@ -308,7 +309,8 @@ pub(super) type Said = Option<(
     i64,
     Option<i64>,
     Option<i64>,
-    usize,
+    // Its background jobs: each one's id, kind and whether it serves.
+    Vec<(String, BackgroundKind, bool)>,
 )>;
 pub(super) type Stamp = (u64, u64, i64, i64);
 /// The records as last read, by path.
@@ -369,7 +371,9 @@ pub(super) fn statuses_read(
                     record.updated_ms,
                     record.choice_ms,
                     record.compacting_ms,
-                    record.background.len(),
+                    (record.background.into_iter())
+                        .map(|job| (job.id, job.kind, job.serving))
+                        .collect(),
                 )
             });
         read.insert(file, (stamp, said));
@@ -382,7 +386,7 @@ pub(super) fn statuses_read(
         .filter_map(|(file, (_, said))| {
             let said = said.as_ref()?;
             Some((
-                file, &said.0, said.1, &said.2, &said.3, said.4, said.5, said.6, said.7,
+                file, &said.0, said.1, &said.2, &said.3, said.4, said.5, said.6, &said.7,
             ))
         })
         .collect();
