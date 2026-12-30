@@ -475,7 +475,9 @@ class Turn:
 
 
 def leaves_work(home, talk):
-    """A turn in a terminal that ends with a command running, until `go/TERMINAL-ends`."""
+    """A turn in a terminal that ends with a command running, until `go/TERMINAL-ends`.
+    As agy's do, it starts its session, and writes of it, only with its first prompt."""
+    talk.hook('SessionStart')
     talk.prompted('WORD TERMINAL')
     talk.row('PLANNER_RESPONSE', 'MODEL', tool_calls=[{'name': 'run_command', 'args': {
         'CommandLine': 'owned-terminal-command', 'toolSummary': 'Owned TERMINAL'}}])
@@ -511,7 +513,6 @@ def main():
     elif not arguments or arguments[0].startswith('-'):
         named = [value for name, value in zip(arguments, arguments[1:]) if name == '--conversation']
         talk = Conversation(home, named[0] if named else str(uuid.uuid4()))
-        talk.hook('SessionStart')
         if (home / 'go/TERMINAL').exists():
             threading.Thread(target=leaves_work, args=(home, talk), daemon=True).start()
         print('An owned conversation in a terminal', flush=True)
