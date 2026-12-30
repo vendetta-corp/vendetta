@@ -20,7 +20,7 @@ Managers, teams, mutes, and the relay of muted members' events (`agents::{teams,
 ### Display
 
 - Every client shows members beneath each manager, marked with the others. One in none of its managers' projects also heads its own project's list, its team beneath, marked "Managed by" its oldest such manager (opens that chat); beneath a manager elsewhere it shows its project's name. The kit marks both (`Row.managed_by`, `Row.elsewhere`).
-- A manager idle while anything beneath it, at any depth, runs, asks, needs approval, or starts is "Team working": derived once in `list_agents` (`team_working`) and shown wherever status shows; its own `state` stays `idle` for delivery, idle checks, and turn ends. It is done only when its whole tree is idle. Mark: the team glyph in the running tone; Telegram and Discord topic names lead with `▷`.
+- A manager idle while anything beneath it, at any depth, runs, asks, needs approval, or starts is "Team working": derived once in `list_agents` (`team_working`) and shown as its state wherever status shows; its own `state` stays `idle` for delivery, idle checks, and turn ends. It is done only when its whole tree is idle. Mark: the team glyph in the running tone; Telegram and Discord topic names lead with `▷`.
 - The chooser folds a team on Space (`chooser.json` `folded_teams`), the row counting what it hides and its most urgent need; `other_place` moves between a member's two rows.
 
 ### Relay and alerts

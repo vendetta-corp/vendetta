@@ -6,7 +6,7 @@ People under the admin's account (`people::person`, `people::members`), shares (
 
 - Provider UI is plugin UI; the apps name no provider.
 - `people::remote` holds what `peers/route.rs` and `sandboxes/route.rs` share (wrapping keys, dropping paths, bounded calls, merged listings). Who may call what stays in each route.
-- `people::remote_services` (`service_call` `at`): only a host into its sandboxes (`reporter`) and the admin into a person's worker (`person.admin`), for methods declaring that `remote`. Never sideways; written once; a link ending after the write is `service_uncertain`. A settling link is awaited for half the deadline, so a worker's start never reads a running sandbox as finished.
+- `people::remote_services` (`service_call` `at`): only a host into its sandboxes (`reporter`) and the admin into a person's worker (`person.admin`), for methods declaring that `remote`. Never sideways; written once; a link ending after the write is `service_uncertain`. A settling link is awaited for at most half the deadline, so a worker's start never reads a running sandbox as finished.
 - `people::shared_services` names no service: plugins declare their people methods and bounds.
 
 ## Behavior to preserve

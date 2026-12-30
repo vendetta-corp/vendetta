@@ -7,7 +7,7 @@ The Claude Mod (`integrations/`), its helper (`src/bridge.rs`) and installer
 re-reads only woken records.
 `integrations/master` is the Master's launcher (no MCP servers).
 
-The owner's rules:
+The owner's rules: change only when asked; add new ones here.
 
 ## Mod and helper
 
@@ -18,7 +18,7 @@ The owner's rules:
 - Claude keeps a running Mod until its turn ends: the helper reads one a release older or
   newer, ignoring unknown fields. A reloaded Mod's helper ends the one before it.
 - A Mod that lost the loop's state asks Claude (`askState`): only idle takes prompts.
-- Claude watches a Mod's files only moments after reading them, so a change in between goes unseen:
+- Claude starts watching a Mod's files only moments after reading them, so a change in between goes unseen:
   an install puts each version's modules in their own folder and switches `hooks.json` to it last.
   The Mod names its version, and the helper marks a session that stays on another one.
 - A reloaded Mod takes up the idle loop its predecessor settled in the same process, and its open
@@ -37,7 +37,8 @@ The owner's rules:
   Posted to an older helper in a session no one sits at (`claude -p`), it is open only while a turn is
   at work: Claude ends only once no request of a Mod's is. A pipe left open holds up no end.
 - The reply's text (`live.js`, `crates/keeper/src/reads.rs`) goes out only while someone reads along, which a poll's answer
-  says. `turn.step` reads a response's pieces only if someone did as it began. Its hook awaits nothing: Escape fails what a hook waits on, shown in the terminal.
+  says. `turn.step` reads a response's pieces only if someone did as it began: reading
+  costs, and one let by cannot be taken up. Its hook awaits nothing: Escape fails what a hook waits on, shown in the terminal.
   A block ends as its row or as nothing (`live.js`, `piece`); never compare texts.
 - Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work.

@@ -28,7 +28,6 @@
 
 A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sandboxes, through its provisioner. Here an attached sandbox serves no sockets, copies nothing in, skips ownership labels, and never reaps (the host renames `VENDETTA_ATTACH` to `VENDETTA_ATTACHED` inside so its reaper leaves ours alone). Proxies, sharing, project files, and `update-all` leave it out; the CLI refuses what only its host does.
 
-
 ## Updates
 
 - `vendetta sandbox update-all` is the one entry point for moving sandboxes onto this install's image. A failed job restarts only when this install's image could not be pulled (`NOT_PUBLISHED`).

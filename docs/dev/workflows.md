@@ -20,4 +20,3 @@
 - Composed text lives in memory only; state keeps names, commits, and digests.
 - A harness's own subagents and teammates get no workflow text.
 - Fetches run in a method's connection thread or a page job, never a watched loop; `agent_instructions` and `team_settings` read only what the worker holds.
-

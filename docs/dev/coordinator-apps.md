@@ -53,8 +53,9 @@ three ways:
   so later calls stay there statelessly; `Event::Ui` passes from every owner computer for `every`
   plugins. While its computer is off, the item stays visible and its calls fail, both saying
   `"<Name> runs on WORKER, which is off"`.
-- **The rest** goes over a channel to one linked worker, the Master's first ("the rest's worker"),
-  which serves it in its own process as plugin `coordinator-NAME` (`src/worker/relay.rs`), seeing
+- **The rest** (teams, order, pins, schedules, `create_agent`, `delete_agent`, people, the vault, the
+  services the app declares) goes over a channel to one linked worker, the Master's first ("the rest's
+  worker"), which serves it in its own process as plugin `coordinator-NAME` (`src/worker/relay.rs`), seeing
   the fleet.
 
 Rules:

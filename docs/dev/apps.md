@@ -40,7 +40,7 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 ## Behavior to preserve
 
 - On web and iOS, **Details → Host** is the single place to move a chat, and lists no other agents of a host: the current computer checked, unavailable ones greyed with the reason under their name, plain text without an arrow where a chat cannot move, a confirmation on picking another, target, status and `Stay on NAME` while waiting or moving. `"Move to another computer…"` stays only in the terminal app's chat menu.
-- A reply being written (`reply_text`) flows smoothly per frame via the kit's `pace` (web `PacedMarkdown`, iOS `WritingPacer`), redrawing only the writing row, following the bottom unless scrolled up, draining quickly without jumping when `source` or its row arrives, showing mid-reply `reset` blocks and history immediately, and stopping timers in the background or under Reduce Motion.
+- A reply being written (`reply_text`) flows smoothly per frame via the kit's `pace` (web `PacedMarkdown`, iOS `WritingPacer`), redrawing only the writing row, following the bottom smoothly unless scrolled up, draining quickly without jumping when `source` or its row arrives, showing mid-reply `reset` blocks and history immediately, and stopping timers in the background or under Reduce Motion.
 
 ## Validation
 

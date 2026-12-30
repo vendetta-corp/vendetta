@@ -33,7 +33,7 @@ follows it, at iOS's sizes. The public per-client table is in
 - Routes: `chat`/`terminal` open the agent bound to the topic (asking plugins serving
   `bound_topics`); `{chat: {}}` and `o` open the node's `chat_key` agent; `copy` is OSC 52,
   plain and wrapped for tmux passthrough; `forward` picks a live agent, then a Message
-    prompt with the draft; `page_view` opens the page's link (`pages_ui/links.rs`) with the system
+  prompt with the draft; `page_view` opens the page's link (`pages_ui/links.rs`) with the system
   opener when there is a display, else prints it.
 - Row `actions`: `a`, Menu, Shift+F10, or right-click; the hint bar names the key. A
   `toggle` facet is a switch, `t` flips the page's first.

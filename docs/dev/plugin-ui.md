@@ -53,4 +53,3 @@ set, the layouts, and the elements. Beyond it:
 - The public reference's "Who may do what" holds.
 - Only the owning plugin answers a call; messaging checks and bounds its context (`topic` is
   this person's chat; `secret`, `query`, `cursor`, `fields`).
-

@@ -38,4 +38,3 @@ and `plugins/{claude-proxy,git-proxy}/AGENTS.md` first.
 - `people::proxies::launch_environment` is never kept in the saved launch.
 - Only bytes and the proxies' own files cross: a worker never holds a token or a shared server's
   definition; the coordinator's proxy adds them.
-

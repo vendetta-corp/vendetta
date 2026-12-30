@@ -26,7 +26,7 @@ All team calls go through `project_reconcile::place_in_team`, the worker's own `
 A watched worker thread, active while any trusted file declares something.
 
 - Exits: it uses the worker's agent listings, never its own scan. An agent has exited only when no listed agent has its key and its recorded process is confirmed gone (boot or start time differs), so a host restart never reads as an exit.
-- Pacing: restarts back off after each quick exit or certain launch failure, until `crash_loop` marks the agent `failed` and alerts the owner.  At most one start in flight across all files.
+- Pacing: restarts back off after each quick exit or certain launch failure, until `crash_loop` marks the agent `failed` and alerts the owner. At most one start in flight across all files.
 
 ### Stopping while idle
 

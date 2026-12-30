@@ -5,7 +5,6 @@ The gate's own costs: [gate.md](gate.md).
 ## Rules
 
 - An edit in `protocol` or `app-wire` rebuilds most other crates, in several profiles: keep churn there low.
-
 - One feature set for `cargo build` and `cargo test`, else `protocol` and its dependents compile twice:
   no behaviour depends on a feature, and JsonSchema stays unconditional. The one exception is
   chat-router's `testing` (timings).
