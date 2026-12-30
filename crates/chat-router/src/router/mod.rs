@@ -369,6 +369,9 @@ pub struct Router {
     /// Unlisted agents elsewhere of which neither a handle nor the history has
     /// anything, by conversation: since when.
     absent: HashMap<String, std::time::Instant>,
+    /// Unlisted conversations whose history could not say whether they ended, by when it was
+    /// asked: a worker gone for good is not asked at every turn of its chats.
+    unheard: HashMap<String, std::time::Instant>,
     /// How long that lasts before their chat ends: a share's listings are read
     /// one after another, and as the worker starts it has yet to reach its
     /// sandboxes and shares, so the history may name the agent a little later.
@@ -635,6 +638,7 @@ impl Router {
             young_dialogs: HashMap::new(),
             dialog_drawn_wait: std::time::Duration::from_secs(3),
             absent: HashMap::new(),
+            unheard: HashMap::new(),
             absent_wait: std::time::Duration::from_secs(60),
             answered: HashSet::new(),
             unannounced: HashSet::new(),

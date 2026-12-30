@@ -26,7 +26,7 @@ const MAX_REPLY_RECEIPTS: usize = 64;
 /// send finds it at once.
 const ENDED_RECHECK: Duration = Duration::from_secs(10 * 60);
 /// The same for one a worker that did not answer may still hold.
-const UNHEARD_RECHECK: Duration = Duration::from_secs(60);
+pub(super) const UNHEARD_RECHECK: Duration = Duration::from_secs(60);
 /// The most conversations one read asks about.
 const MAX_ENDED_READ: usize = 256;
 

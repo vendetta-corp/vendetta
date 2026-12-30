@@ -624,6 +624,23 @@ fn an_approval_waits_on_its_card_while_its_worker_is_away() {
     );
 }
 
+/// A worker gone for good that nobody removed: its chat waits, and costs no read at every turn.
+#[test]
+fn a_worker_that_stays_away_is_not_asked_for_its_history_at_every_turn() {
+    use super::sandbox_agents::histories_asked;
+    let (_directory, harness, mut router) = chat_of_b("idle");
+    router.left_retry = Duration::from_secs(600);
+    b_drops_off(&harness);
+    router.tick().unwrap();
+    let asked = histories_asked(&harness);
+    assert!(asked > 0);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(histories_asked(&harness), asked);
+    assert!(!router.state.topics[0].closed);
+}
+
 /// The same for a question's menu.
 #[test]
 fn a_question_waits_on_its_card_while_its_worker_is_away() {
