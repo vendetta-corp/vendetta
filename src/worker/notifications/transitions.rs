@@ -41,9 +41,8 @@ pub(super) struct Kept {
     pub(super) waiting: Vec<String>,
     /// The turn end each process last told of.
     pub(super) told: BTreeMap<String, End>,
-    /// When the last event the owner was alerted of happened, by chat, within
-    /// the repeat window.
-    pub(super) alerted: BTreeMap<String, i64>,
+    /// The events the owner was alerted of within the repeat window.
+    pub(super) alerts: Vec<Alerted>,
     /// The failed turns told last.
     pub(super) failures: Vec<Failure>,
     /// What the managers' relay still held.
@@ -65,6 +64,33 @@ impl Kept {
 /// A turn's end: when, by its record, which keeps that time while the work it
 /// left comes and goes, and whether it completed or failed.
 pub(super) type End = (i64, Activity);
+
+/// An event the owner was alerted of.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Alerted {
+    chat: String,
+    activity: Activity,
+    /// When it happened; 0 when unknown.
+    at_ms: i64,
+}
+
+impl Alerted {
+    /// Whether `observed`, of the same chat, is this event, dated up to
+    /// `apart` from it.
+    fn is(&self, observed: &Observed, apart: Duration) -> bool {
+        let dated = self.at_ms > 0 && observed.updated_ms > 0;
+        let between = self.at_ms.abs_diff(observed.updated_ms);
+        match (self.activity, observed.activity) {
+            // A listing may show the very record of a wait as a turn's end: agy's
+            // questions are asked on its screen, so its record names none.
+            (Activity::Input | Activity::Approval, Activity::Completed) => dated && between == 0,
+            (told, seen) => {
+                (told == seen || told == Activity::Error && seen == Activity::Completed)
+                    && (!dated || between < apart.as_millis() as u64)
+            }
+        }
+    }
+}
 
 /// A failed turn that was told, so that another terminal showing its session,
 /// a listing, or the next worker does not tell it again.
@@ -128,11 +154,14 @@ pub(super) struct Transitions {
     #[cfg(test)]
     pub(super) opened_now: HashMap<String, i64>,
     pub(super) pending: Vec<(Instant, Observed)>,
-    /// The latest alert by app link hash: when it was processed, when its
-    /// event happened (0 when unknown).
-    pub(super) recent: HashMap<String, (Instant, i64)>,
-    /// Quiet turns' ends an event told, as `recent` keeps alerts: they hold
-    /// back only a listing's showing of that same end.
+    /// The alerts within the repeat window, and when each was processed.
+    recent: Vec<(Instant, Alerted)>,
+    /// When a listing last showed each process waiting for nobody, or another
+    /// approval opened: a question or approval after it is a new one.
+    went_on: HashMap<String, i64>,
+    /// Quiet turns' ends an event told, by chat: when each was processed, and
+    /// when it happened (0 when unknown). They hold back only a listing's
+    /// showing of that same end.
     pub(super) quiet_ended: HashMap<String, (Instant, i64)>,
     /// The turn end last told of each process: a server that stops listening
     /// for a while and serves again ends no turn anew.
@@ -142,9 +171,9 @@ pub(super) struct Transitions {
     /// The processes whose told end the clock, set back since, puts ahead of
     /// now: what ends before it may be news.
     ahead: HashSet<String>,
-    /// What the last worker alerted of, as [`Kept::alerted`]: an event told by
+    /// What the last worker alerted of, as [`Kept::alerts`]: an event told by
     /// its hook alone is not told again by the listing.
-    alerted: HashMap<String, i64>,
+    alerted: Vec<Alerted>,
     /// The conversation and turn end of each process last seen running only
     /// for background work.
     waiting: HashMap<String, (String, i64)>,
@@ -168,6 +197,8 @@ pub(super) struct Observed {
     /// The listing's time, which the app reports once it shows it.
     pub(super) updated_ms: i64,
     pub(super) turn_started_ms: Option<i64>,
+    /// When its process last went on before this ([`Transitions::went_on`]).
+    pub(super) went_on_ms: i64,
     /// The harness's id of a failed turn.
     pub(super) turn: Option<String>,
     /// Its failure's note is in its chat already.
@@ -255,7 +286,7 @@ impl Transitions {
     /// state; otherwise that listing is a baseline.
     pub(super) fn resumed(kept: Option<Kept>, now_ms: i64) -> Self {
         let told = kept.as_ref().map(|kept| kept.told.clone());
-        let alerted = kept.as_ref().map(|kept| kept.alerted.clone());
+        let alerted = kept.as_ref().map(|kept| kept.alerts.clone());
         let failures = kept.as_ref().map(|kept| kept.failures.clone());
         let states = kept
             .filter(|kept| (0..RUNNING_FRESH_MS).contains(&now_ms.saturating_sub(kept.saved_ms)))
@@ -271,7 +302,7 @@ impl Transitions {
             baseline_ms: if states.is_some() { now_ms } else { 0 },
             states,
             told: told.into_iter().flatten().collect(),
-            alerted: alerted.into_iter().flatten().collect(),
+            alerted: alerted.unwrap_or_default(),
             failures: failures.into_iter().flatten().collect(),
             ..Self::default()
         }
@@ -339,10 +370,9 @@ impl Transitions {
             .filter_map(|process| self.listed.get(process))
             .map(|listed| held_by(&listed.key))
             .collect();
-        let alerted = self.recent.iter();
-        let alerted = alerted
-            .filter(|(chat, (_, at_ms))| *at_ms > 0 && !relayed_chats.contains(*chat))
-            .map(|(chat, (_, at_ms))| (chat.clone(), *at_ms));
+        let alerts = self.recent.iter().rev().map(|(_, alerted)| alerted);
+        let alerts =
+            alerts.filter(|alerted| alerted.at_ms > 0 && !relayed_chats.contains(&alerted.chat));
         let failures = self.failures.iter().cloned().map(|failure| Failure {
             owed: failure.owed || relayed_chats.contains(&failure.chat),
             ..failure
@@ -350,7 +380,7 @@ impl Transitions {
         Kept {
             saved_ms,
             failures: failures.collect(),
-            alerted: alerted.take(RUNNING_KEPT).collect(),
+            alerts: alerts.take(RUNNING_KEPT).cloned().collect(),
             owed: BTreeMap::new(),
             processes: self.running(),
             told: told
@@ -513,6 +543,15 @@ impl Transitions {
                     let seen = self.opened.insert(process.to_owned(), at);
                     seen.is_some_and(|seen| at > seen)
                 });
+            let waits = match state.as_str() {
+                "approval" => !another,
+                "input" => question,
+                state => matches!(state, "limited" | "unknown"),
+            };
+            if !waits {
+                let at_ms = agent["updated_ms"].as_i64().unwrap_or(0);
+                self.went_on.insert(process.to_owned(), at_ms);
+            }
             // Unknown, as while a helper or the worker restarts, is no change:
             // the last known state holds, so a turn that ends meanwhile is told.
             if state == "unknown"
@@ -565,6 +604,7 @@ impl Transitions {
                             pane: agent["pane"].as_str().unwrap_or("").to_owned(),
                             updated_ms: agent["updated_ms"].as_i64().unwrap_or(0),
                             turn_started_ms,
+                            went_on_ms: self.went_on.get(process).copied().unwrap_or(0),
                             turn: turn.filter(|_| activity == Activity::Error),
                             noted: false,
                             quiet: agent["quiet"] == true
@@ -605,6 +645,7 @@ impl Transitions {
                     pane: agent["pane"].as_str().unwrap_or("").to_owned(),
                     updated_ms: 0,
                     turn_started_ms: None,
+                    went_on_ms: 0,
                     turn: None,
                     noted: false,
                     quiet: false,
@@ -642,6 +683,7 @@ impl Transitions {
         };
         self.failed.retain(|process, _| live(process));
         self.opened.retain(|process, _| live(process));
+        self.went_on.retain(|process, _| live(process));
         self.told.retain(|process, _| live(process));
         self.ahead.retain(|process| live(process));
         self.waiting.retain(|process, _| live(process));
@@ -652,8 +694,36 @@ impl Transitions {
         std::mem::take(&mut self.exited)
     }
 
-    pub(super) fn alerted(&mut self, chat: String, now: Instant, at_ms: i64) {
-        self.recent.insert(chat, (now, at_ms));
+    pub(super) fn alerted(&mut self, chat: String, activity: Activity, now: Instant, at_ms: i64) {
+        let alerted = Alerted {
+            chat,
+            activity,
+            at_ms,
+        };
+        self.recent.push((now, alerted));
+    }
+
+    /// Whether the owner was alerted of `observed` within the window. Dates a
+    /// moment apart are one event's. Further apart, a question, approval or limit
+    /// is another once its agent went on in between, and so is a turn that
+    /// finished after a failed one. A turn that finished soon after another
+    /// alerts nobody (`managers_only`).
+    fn repeated(&self, observed: &Observed, chat: &str, window: Duration) -> bool {
+        let mut recent = self.recent.iter().map(|(_, alerted)| alerted);
+        recent.any(|alerted| {
+            let another = match observed.activity {
+                Activity::Completed => {
+                    alerted.activity == Activity::Error && self.another_turn(observed, chat)
+                }
+                _ => observed.went_on_ms > alerted.at_ms,
+            };
+            let apart = if another {
+                window.min(relay::SAME_EVENT)
+            } else {
+                window
+            };
+            alerted.chat == chat && alerted.is(observed, apart)
+        })
     }
 
     /// An event told a quiet turn's end, at `at_ms`: it alerts nobody, now or
@@ -684,7 +754,8 @@ impl Transitions {
             *process == observed.process
                 || (self.listed.get(process)).is_some_and(|listed| held_by(&listed.key) == chat)
         };
-        if observed.updated_ms == 0 || self.recent.get(chat).is_some_and(|(_, at)| *at == 0) {
+        let undated = |alerted: &Alerted| alerted.chat == chat && alerted.at_ms == 0;
+        if observed.updated_ms == 0 || self.recent.iter().any(|(_, alerted)| undated(alerted)) {
             return false;
         }
         let told = self.told.iter().filter(|(process, _)| shows(process));
@@ -696,7 +767,7 @@ impl Transitions {
     pub(super) fn due(&mut self, now: Instant) -> Vec<Observed> {
         let repeat = vendetta_protocol::timer("ALERT_REPEAT", REPEAT);
         self.recent
-            .retain(|_, (at, _)| now.saturating_duration_since(*at) < repeat);
+            .retain(|(at, _)| now.saturating_duration_since(*at) < repeat);
         self.quiet_ended
             .retain(|_, (at, _)| now.saturating_duration_since(*at) < repeat);
         let (due, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
@@ -717,9 +788,11 @@ impl Transitions {
             let chat = held_by(&observed.key);
             let failed = activity == Activity::Error;
             // The last worker told it, by its hook's time.
-            let same = relay::SAME_EVENT.as_millis() as u64;
-            let heard = self.alerted.get(&chat).filter(|_| !failed);
-            if observed.background == 0 && heard.is_some_and(|told| told.abs_diff(at_ms) < same) {
+            let mut heard = self.alerted.iter().filter(|told| told.chat == chat);
+            if observed.background == 0
+                && !failed
+                && heard.any(|told| told.is(&observed, relay::SAME_EVENT))
+            {
                 self.ended(&observed.process, activity, at_ms);
                 continue;
             }
@@ -742,16 +815,8 @@ impl Transitions {
                 .states
                 .as_ref()
                 .and_then(|states| states.get(&observed.process));
-            // One alert per conversation within the window, by when each
-            // happened where both say: a notifier behind under load takes
-            // two questions seconds apart at once, and both are news.
             // A failure is news however soon after another event (`failure`).
-            let repeated = self.recent.get(&chat).is_some_and(|(_, at_ms)| {
-                !failed
-                    && (*at_ms == 0
-                        || observed.updated_ms == 0
-                        || observed.updated_ms.abs_diff(*at_ms) < repeat.as_millis() as u64)
-            });
+            let repeated = !failed && self.repeated(&observed, &chat, repeat);
             let resumed = current.is_some_and(|(state, _)| state == "running");
             if current.is_none() || resumed && observed.next_started_ms.is_none() {
                 continue;
@@ -788,7 +853,7 @@ impl Transitions {
                 observed.noted = noted;
             }
             if observed.background == 0 {
-                self.recent.insert(chat, (now, observed.updated_ms));
+                self.alerted(chat, activity, now, at_ms);
             }
             alerts.push(observed);
         }
