@@ -2,9 +2,12 @@
 """A stand-in for Antigravity's `agy`: its server (`agy acp`), driven by the words of its prompts.
 
 It speaks the lines agy 1.6.3 was recorded with, the words replaced, runs the hooks installed in its
-folder, and writes the transcript, the index and the presence lock agy does, under
+folder, and writes the transcript, the database, the index and the presence lock agy does, under
 `VENDETTA_TEST_AGY_HOME`, never in the owner's folder. `lay_out` puts one there. Any other start
 shows a conversation in a terminal and does nothing.
+
+It resumes from the database alone, which keeps what is new in its log until it ends, as agy's does.
+The file `version` makes it another agy.
 
 A prompt with `WORD X` gets what `Turn.WORDS` says of X, else the reply `SYNTHETIC REPLY X`. What
 waits, waits for the file `go/X`. `heard.jsonl` has each request it was sent."""
@@ -26,12 +29,14 @@ VERSION = '1.6.3'
 MODELS = {'gemini-4-neon': 'Gemini 4 Neon', 'gemini-4-hydrogen': 'Gemini 4 Hydrogen'}
 EFFORTS = ('low', 'medium', 'high', 'xhigh')
 LOOK = 0.02
+# The form of its database.
+FORM = 1
 
 
-def lay_out(root, project):
+def lay_out(root):
     """Puts the stand-in under `root`: a folder with `agy` for the front of `PATH`, and its home.
-    `project` gets the file `acp`: the server's process is a Python with this file as its program, and
-    its command line must read as agy's own, `agy acp …`."""
+    Where its server starts it puts the file `acp`: that process is a Python with this file as its
+    program, and its command line must read as agy's own, `agy acp …`."""
     python, folder, home = root / 'python/agy', root / 'agy-bin', root / 'agy-home'
     for one in (python.parent, folder, home / 'go'):
         one.mkdir(parents=True)
@@ -41,9 +46,10 @@ def lay_out(root, project):
         shutil.copy2(inner, python)
     else:
         python.symlink_to(Path(sys.executable).resolve())
-    (project / 'acp').symlink_to(Path(__file__).resolve())
     launcher = folder / 'agy'
-    launcher.write_text(f'#!/bin/sh\n[ "$1" = acp ] && exec {python} "$@"\nexec {python} {Path(__file__).resolve()} "$@"\n')
+    this = Path(__file__).resolve()
+    launcher.write_text(f'#!/bin/sh\n[ "$1" = acp ] || exec {python} {this} "$@"\n'
+                        f'[ -e acp ] || ln -s {this} acp 2>/dev/null\nexec {python} "$@"\n')
     launcher.chmod(0o755)
     return folder, home
 
@@ -56,8 +62,14 @@ class Steered(Exception):
     """Another prompt came: the turn goes on with that one."""
 
 
+def version(home):
+    other = home / 'version'
+    return other.read_text() if other.exists() else VERSION
+
+
 class Conversation:
-    """What agy keeps of one: its transcript, its place in the index, its lock and its hooks."""
+    """What agy keeps of one: its transcript, its database, its place in the index, its lock and its
+    hooks."""
 
     def __init__(self, home, session):
         self.home, self.session = home, session
@@ -69,12 +81,29 @@ class Conversation:
         (self.data / 'presence').mkdir(exist_ok=True)
         self.lock = open(self.data / 'presence' / f'{session}.lock', 'w')
         self.taken_up = self.step > 0
+        self.database(self.data, session).parent.mkdir(exist_ok=True)
+        self.saved = sqlite3.connect(self.database(self.data, session), check_same_thread=False, isolation_level=None)
+        self.saved.execute('PRAGMA journal_mode = WAL')
+        self.saved.execute('PRAGMA wal_autocheckpoint = 0')
+        self.saved.execute(f'PRAGMA user_version = {FORM}')
+        self.saved.execute('CREATE TABLE IF NOT EXISTS steps (type TEXT, content TEXT)')
+
+    @staticmethod
+    def database(data, session):
+        return data / 'conversations' / f'{session}.db'
+
+    def known(self):
+        """The words it was sent, and how often it was told that it moved, by the database."""
+        steps = [content for content, in self.saved.execute('SELECT content FROM steps')]
+        words = [word for step in steps if '<USER_REQUEST>' in step for word in re.findall(r'WORD ([A-Z]+)', step)]
+        return f"{' '.join(words)} MOVED {sum(step.count('Vendetta moved this chat:') for step in steps)}"
 
     def row(self, kind, source, content='', status='DONE', **more):
         row = {'step_index': self.step, 'source': source, 'type': kind, 'status': status,
                'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'content': content, **more}
         with open(self.transcript, 'a') as file:
             file.write(json.dumps(row) + '\n')
+        self.saved.execute('INSERT INTO steps VALUES (?, ?)', (kind, content))
         self.step += 1
         return self.step - 1
 
@@ -171,12 +200,12 @@ class Server:
             self.send({'error': {'code': code, 'message': message}, 'id': number})
         if method == 'initialize':
             result({'protocolVersion': 1, 'agentCapabilities': {'loadSession': True}, 'authMethods': [],
-                    'agentInfo': {'name': 'Antigravity ACP Server', 'version': VERSION}})
+                    'agentInfo': {'name': 'Antigravity ACP Server', 'version': version(self.home)}})
         elif method in ('session/new', 'session/resume'):
             if (self.home / 'signed-out').exists():
                 return error(-32000, 'Authentication required')
             session = params.get('sessionId') or str(uuid.uuid4())
-            known = (self.home / '.gemini/antigravity-cli/brain' / session).exists()
+            known = Conversation.database(self.home / '.gemini/antigravity-cli', session).exists()
             if method == 'session/resume' and not known:
                 return error(-32603, 'Failed to read session ID; retry, or load it with session/load')
             # As agy does: what runs is over.
@@ -327,6 +356,9 @@ class Turn:
     def replies(self, word, _):
         self.say('SYNTHETIC ', f'REPLY {word}')
 
+    def knows(self, word, _):
+        self.say(f'SYNTHETIC REPLY {self.talk.known()}')
+
     def pictures(self, word, blocks):
         sizes = [len(base64.b64decode(one['data'])) for one in blocks if one['type'] == 'image']
         self.say(f'SYNTHETIC REPLY {word} {sizes}')
@@ -436,7 +468,7 @@ class Turn:
         self.server.update('agent_message_chunk', content={'type': 'text', 'text': 'SYNTHETIC'}, messageId=f'step-{self.talk.step}')
         os._exit(1)
 
-    WORDS = {'PICTURE': pictures, 'HOLD': holds, 'HELD': holds, 'STEPS': steps, 'APPROVE': runs, 'DECLINE': runs, 'ACROSS': runs,
+    WORDS = {'KNOWN': knows, 'PICTURE': pictures, 'HOLD': holds, 'HELD': holds, 'STEPS': steps, 'APPROVE': runs, 'DECLINE': runs, 'ACROSS': runs,
              'KILLED': runs, 'FREE': runs, 'ASKED': questions, 'DISMISSED': questions, 'FORMED': questions, 'PLAN': plans,
              'BACKGROUND': background, 'LOST': background, 'BESIDE': beside, 'CUT': cut, 'FAULT': fails,
              'PASSING': fails, 'LIMIT': fails, 'DIE': dies}
@@ -465,8 +497,10 @@ def main():
         server = Server(home, '--dangerously-skip-permissions' in arguments)
         while line := sys.stdin.readline():
             server.heard(json.loads(line))
+        if server.talk:
+            server.talk.saved.close()
     elif arguments == ['--version']:
-        print(VERSION)
+        print(version(home))
     elif arguments == ['login', '--status']:
         sys.exit((home / 'signed-out').exists())
     elif arguments == ['models']:

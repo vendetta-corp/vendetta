@@ -40,32 +40,25 @@ def reply(text, request):
 
 
 class Side:
-    """One computer: its folders, its worker, and what Claude has there."""
+    """One computer: its folders, its worker, and what a harness has there."""
 
-    def __init__(self, root, name, url):
+    def __init__(self, root, name):
         self.name, self.root = name, root / name
         self.socket = str(self.root / 'tmux.sock')
-        self.claude = self.root / 'claude-config'
         self.config = self.root / 'config.toml'
-        self.claude.mkdir(parents=True)
-        (self.claude / '.claude.json').write_text(json.dumps({
-            'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
-            'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
-        self.config.write_text(owned_worker.tmux_table(self.socket) + '\n[plugins.harness-claude]\n')
-        (self.root / 'run').mkdir(mode=0o700)
+        (self.root / 'run').mkdir(mode=0o700, parents=True)
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'VENDETTA_AGENT'))}
-        # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         self.env.update(
             XDG_STATE_HOME=str(self.root / 'state'), XDG_CONFIG_HOME=str(self.root / 'config'),
             XDG_RUNTIME_DIR=str(self.root / 'run'), VENDETTA_CONFIG=str(self.config),
-            CLAUDE_CONFIG_DIR=str(self.claude), ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=url,
-            DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
             VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1000',
             VENDETTA_TEST_CHAT_MOVES_AGAIN_MS='1000',
             # A start that a kill cut off is made again after this, not after a minute.
             VENDETTA_TEST_INBOX_STARTED_MS='10000')
-        subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=self.env,
+        harness, more = self.lay_out()
+        self.config.write_text(f'{owned_worker.tmux_table(self.socket)}\n[plugins.{harness}]\n{more}')
+        subprocess.run([str(BINARY.with_name(f'vendetta-{harness}')), 'install'], check=True, env=self.env,
                        capture_output=True)
         subprocess.run(['tmux', '-f', '/dev/null', '-S', self.socket, 'new-session', '-d', '-s', 'fixtures',
                         '-x', '160', '-y', '40'], check=True, env=self.env)
@@ -100,22 +93,11 @@ class Side:
         agents = json.loads(self.cli('agent', 'list'))['agents']
         return next((agent for agent in agents if not agent.get('worker')), None)
 
-    def transcripts(self):
-        return sorted((self.claude / 'projects').glob('*/*.jsonl'))
-
-    def said(self):
-        """What the user and the assistant said in its one transcript."""
+    def records(self):
+        """Those of its one transcript."""
         files = self.transcripts()
         assert len(files) <= 1, f'Two files of one conversation: {files}'
-        texts = []
-        for line in files[0].read_text().splitlines() if files else ():
-            record = json.loads(line)
-            content = (record.get('message') or {}).get('content')
-            if record.get('type') not in ('user', 'assistant') or content is None:
-                continue
-            parts = content if isinstance(content, list) else [{'text': content}]
-            texts += [(record['type'], part['text']) for part in parts if part.get('text')]
-        return texts
+        return [json.loads(line) for line in files[0].read_text().splitlines()] if files else []
 
     def why(self):
         return (f'{self.name}: {self.said()}\n{self.agent()}\n'
@@ -130,12 +112,68 @@ class Side:
         wait(lambda: self.agent() is None, self.why, SOON)
 
 
-def moved(side, key, to):
+class Claude(Side):
+    url = None
+
+    def lay_out(self):
+        self.claude = self.root / 'claude-config'
+        self.claude.mkdir()
+        (self.claude / '.claude.json').write_text(json.dumps({
+            'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
+            'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
+        # Never override HOME; Claude's sessions and the Mod stay in the owned config.
+        self.env.update(
+            CLAUDE_CONFIG_DIR=str(self.claude), ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=self.url,
+            DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+        return 'harness-claude', ''
+
+    def transcripts(self):
+        return sorted((self.claude / 'projects').glob('*/*.jsonl'))
+
+    def said(self):
+        """What the user and the assistant said."""
+        texts = []
+        for record in self.records():
+            content = (record.get('message') or {}).get('content')
+            if record.get('type') not in ('user', 'assistant') or content is None:
+                continue
+            parts = content if isinstance(content, list) else [{'text': content}]
+            texts += [(record['type'], part['text']) for part in parts if part.get('text')]
+        return texts
+
+
+def two(stack, root, kind):
+    """Two computers, `a` and `b`, of one owned coordinator."""
+    port = waiting.free_port()
+    (root / 'config/vendetta').mkdir(parents=True)
+    (root / 'config/vendetta/coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
+    (root / 'run').mkdir(mode=0o700)
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'VENDETTA_AGENT'))}
+    env.update(XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
+               XDG_RUNTIME_DIR=str(root / 'run'), VENDETTA_TEST_COORDINATOR_POLL_MS='200')
+    log = open(stack.enter_context(tempfile.TemporaryDirectory()) + '/coordinator.log', 'ab')
+    process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(env),
+                               stdout=log, stderr=log)
+    stack.callback(lambda: (process.terminate(), process.wait(timeout=30)))
+    base.Coordinator(env, 'move-test')
+    sides = []
+    for name in ('a', 'b'):
+        side = kind(root, name)
+        stack.callback(side.end)
+        code = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=env, capture_output=True, text=True)
+        assert code.returncode == 0, code
+        side.cli('coordinator', 'join', f'http://127.0.0.1:{port}', code.stdout.strip(), '--name', name)
+        sides.append(side)
+    return sides
+
+
+def moved(side, key, to, *more):
     """Has the chat move once its copy is whole, never with less: what `agent move` answers."""
     said = []
 
     def goes():
-        said[:] = side.tried('agent', 'move', key, to)
+        said[:] = side.tried('agent', 'move', key, to, *more)
         return said[0] == 0
     wait(goes, lambda: f'It does not move to {to}: {said}\n{side.why()}', SOON)
     return json.loads(said[1])
@@ -145,32 +183,12 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='vt-cm-')).resolve()
+    root = Path(tempfile.mkdtemp(prefix='cm-')).resolve()
     server = anthropic_model.serve(reply)
     try:
         with contextlib.ExitStack() as stack:
-            port = waiting.free_port()
-            (root / 'config/vendetta').mkdir(parents=True)
-            (root / 'config/vendetta/coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
-            (root / 'run').mkdir(mode=0o700)
-            env = {key: value for key, value in os.environ.items()
-                   if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'VENDETTA_AGENT'))}
-            env.update(XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
-                       XDG_RUNTIME_DIR=str(root / 'run'), VENDETTA_TEST_COORDINATOR_POLL_MS='200')
-            log = open(stack.enter_context(tempfile.TemporaryDirectory()) + '/coordinator.log', 'ab')
-            process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(env),
-                                       stdout=log, stderr=log)
-            stack.callback(lambda: (process.terminate(), process.wait(timeout=30)))
-            base.Coordinator(env, 'move-test')
-            sides = []
-            for name in ('a', 'b'):
-                side = Side(root, name, server.base_url)
-                stack.callback(side.end)
-                code = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=env, capture_output=True, text=True)
-                assert code.returncode == 0, code
-                side.cli('coordinator', 'join', f'http://127.0.0.1:{port}', code.stdout.strip(), '--name', name)
-                sides.append(side)
-            a, b = sides
+            Claude.url = server.base_url
+            a, b = two(stack, root, Claude)
 
             a.cli('agent', 'create', '--provider', 'claude', '--name', 'The trial', '--prompt', 'FIRSTWORD')
             wait(lambda: ('assistant', 'KNOWS FIRSTWORD MOVED 0') in a.said(), lambda: f'No first reply\n{a.why()}', SOON)

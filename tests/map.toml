@@ -2324,6 +2324,13 @@ before = ["itest"]
 note = "Antigravity without a terminal, by a stand-in that speaks agy 1.6.3's lines: its id and note, a streamed reply, a picture, questions, a permission, a plan, a message joining a turn and one taken back, stops, a background command, a timer and a sub-agent with what each does and prints, over a keeper's death and a change of kind, its keeper killed in a turn and with a permission or a form open, model and effort, faults, a dead agy, a change to a terminal and back, a resume."
 
 [[test]]
+run = "python3 tests/agy_move.py"
+tier = "nightly"
+paths = ["plugins/harness-agy/src/saved.rs", "src/worker/moves.rs", "src/control/methods/moves.rs", "crates/coordinator/src/coordinator/homes.rs", "crates/agents/src/agents/homes.rs", "crates/agents/src/agents/folders.rs", "crates/agents/src/agents/message_log/fetch.rs", "crates/harness/src/served/transcripts/place_session.rs", "tests/agy_move.py", "tests/claude_move.py", "tests/fixtures/agy.py", "tests/coordinator.py"]
+before = ["itest"]
+note = "An Antigravity conversation goes on at another worker from its database alone, by a stand-in with a small SQLite one: refused by an older agy before anything stops, moved while its last turn is only in the log beside the database, moved back in a turn over the older database, and with its computer's worker gone continued from the coordinator's copy."
+
+[[test]]
 run = "python3 tests/agy_live.py"
 tier = "nightly"
 paths = []  # manual: it needs the owner's agy sign-in, and automated checks need no login (#523)

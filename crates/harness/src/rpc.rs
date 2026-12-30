@@ -184,8 +184,8 @@ impl Request {
             Self::SessionFiles(_) | Self::ProjectFiles(_) => limits(8 * KIB, 16 * MIB, 10),
             // It writes the whole transcript.
             Self::PlaceSession(_) => limits(16 * KIB, 8 * KIB, 120),
-            // It may ask the harness for its version.
-            Self::TakesSession { .. } => limits(8 * KIB, 64, 10),
+            // It may ask the harness for its version, and says why not.
+            Self::TakesSession { .. } => limits(8 * KIB, 8 * KIB, 10),
             // It reads the whole transcript.
             Self::SaidSince(_) => limits(8 * KIB, 64, 30),
             Self::FinalText { .. } => limits(16 * KIB, MIB + 128 * KIB, 2),

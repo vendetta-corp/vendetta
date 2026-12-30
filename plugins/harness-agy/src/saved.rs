@@ -181,14 +181,18 @@ pub(crate) fn takes(state: Option<&ChatState>) -> Result<()> {
     let state = state.context(
         "The copy has no database of this Antigravity chat, which it goes on from: open it where it is, then try again",
     )?;
-    let here = version(&READS);
+    let own = index::data_dir(None).map(|data| data.join(FOLDER));
+    readable(state, &version(&READS), own.as_deref())
+}
+
+/// Whether the agy `here`, whose own databases are in the folder `own`, reads one of that `state`.
+fn readable(state: &ChatState, here: &str, own: Option<&Path>) -> Result<()> {
     let not_older = !state.version.is_empty()
         && !here.is_empty()
-        && start::numbers(&here) >= start::numbers(&state.version);
+        && start::numbers(here) >= start::numbers(&state.version);
     // An older agy whose own ones have that form reads it too.
     let known = || {
-        let folder = index::data_dir(None).map(|data| data.join(FOLDER));
-        let own = folder.and_then(|folder| fs::read_dir(folder).ok());
+        let own = own.and_then(|folder| fs::read_dir(folder).ok());
         (own.into_iter().flatten().flatten())
             .filter(|file| file.path().extension().is_some_and(|end| end == "db"))
             .any(|file| format(&file.path()).is_some_and(|format| format >= state.format))
@@ -197,7 +201,7 @@ pub(crate) fn takes(state: Option<&ChatState>) -> Result<()> {
         not_older || known(),
         "The chat is from Antigravity {}, and the computer it is to go to has {}. Run `agy update` there, then try again",
         or_unknown(&state.version),
-        or_unknown(&here),
+        or_unknown(here),
     );
     Ok(())
 }
@@ -292,6 +296,41 @@ mod tests {
         );
         assert!(!copy.exists());
         assert_eq!(steps(&database), 2);
+    }
+
+    #[test]
+    fn an_older_agy_takes_only_a_form_its_own_databases_have() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_, database, _open) = written(folder.path());
+        let own = database.parent().unwrap();
+        let state = |version: &str, format| ChatState {
+            name: name(ID),
+            format,
+            version: version.into(),
+            too_large: false,
+        };
+        let takes = |from: &str, format, here: &str, own: Option<&Path>| {
+            readable(&state(from, format), here, own).map_err(|error| error.to_string())
+        };
+        assert_eq!(takes("1.6.3", 1, "1.6.3", None), Ok(()));
+        assert_eq!(takes("1.6.9", 1, "1.6.10", None), Ok(()), "by numbers");
+        assert_eq!(takes("1.7.0", 1, "1.6.3", Some(own)), Ok(()));
+        for (from, format, here, own, said) in [
+            ("1.7.0", 1, "1.6.3", None, "from Antigravity 1.7.0, and"),
+            (
+                "1.7.0",
+                2,
+                "1.6.3",
+                Some(own),
+                "to go to has 1.6.3. Run `agy update`",
+            ),
+            ("", 1, "1.6.3", None, "of an unknown version"),
+            ("1.6.3", 1, "", None, "of an unknown version"),
+        ] {
+            let refused = takes(from, format, here, own).unwrap_err();
+            assert!(refused.contains(said), "{refused}");
+        }
+        assert!(super::takes(None).is_err());
     }
 
     #[test]

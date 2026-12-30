@@ -283,7 +283,11 @@ impl Files {
         };
         self.why = None;
         let own = Owner::from(&look.chat);
-        let mut left_out = files.left_out + self.send(way, own, &files)?;
+        // What it goes on from may only be written still: that is no failure to tell.
+        let waits = (files.state.as_ref())
+            .is_some_and(|state| files.files.iter().all(|file| file.name != state.name));
+        let mut left_out =
+            files.left_out.saturating_sub(u64::from(waits)) + self.send(way, own, &files)?;
         let (mut all, mut not_there) = self.count(own, &files);
         let shared = match is_sandboxes(key) {
             true => Ok(None),
