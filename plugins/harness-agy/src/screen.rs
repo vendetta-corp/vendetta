@@ -15,6 +15,8 @@ use vendetta_harness::native::{InterruptStep, ScreenStatus, Typed};
 const BELOW: usize = 32;
 /// What agy draws under a turn it cut short: Esc or Ctrl+C, which runs no hook.
 const INTERRUPTED: &str = "Interrupted \u{b7} What should";
+/// What its spinner says while it summarizes the conversation, without its blanks.
+const COMPACTING: &str = "compactingconversation";
 /// The keys line of a view agy draws under its prompt box (`/tasks`, `?`).
 const VIEW_KEYS: &str = "Keyboard:";
 /// The `/tasks` list's title.
@@ -142,6 +144,15 @@ impl Shown<'_> {
             || self.above.iter().rev().take(4).any(|line| is_spinner(line))
     }
 
+    /// Its spinner says that it summarizes the conversation.
+    fn compacting(&self) -> bool {
+        self.above
+            .iter()
+            .rev()
+            .take(4)
+            .any(|line| is_spinner(line) && compact(line).to_lowercase().contains(COMPACTING))
+    }
+
     fn exit_confirm(&self) -> bool {
         compact(&self.footer).starts_with("pressctrl+cagain")
     }
@@ -172,6 +183,13 @@ impl Shown<'_> {
 pub(crate) fn screen_status(screen: &str) -> Option<ScreenStatus> {
     let lines = lines(screen);
     let shown = parse(&lines)?;
+    if shown.compacting() {
+        return Some(ScreenStatus {
+            idle: false,
+            detail: "Compacting the conversation".into(),
+            compacting: true,
+        });
+    }
     if shown.working() {
         return None;
     }
@@ -184,6 +202,7 @@ pub(crate) fn screen_status(screen: &str) -> Option<ScreenStatus> {
         return Some(ScreenStatus {
             idle: false,
             detail: detail.chars().take(200).collect(),
+            compacting: false,
         });
     }
     let interrupted = shown
@@ -200,6 +219,7 @@ pub(crate) fn screen_status(screen: &str) -> Option<ScreenStatus> {
             "Ready for a prompt"
         }
         .into(),
+        compacting: false,
     })
 }
 
@@ -435,6 +455,20 @@ fn is_spinner(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As agy 1.6.3 draws `/compact`.
+    #[test]
+    fn its_spinner_says_that_it_compacts() {
+        let compacts = |above: &str| {
+            let status = screen_status(&screen(above, ">", &[], "esc to cancel"));
+            status.is_some_and(|status| status.compacting && !status.idle)
+        };
+        assert!(compacts(
+            "> /compact\n\n\u{28fd} Compacting conversation\u{2026} (0s \u{b7} esc to cancel)"
+        ));
+        assert!(!compacts("\u{28fd} Working\u{2026}"));
+        assert!(!compacts("> Compacting conversation"));
+    }
 
     const RULE: &str = "────────────────────────────────────────";
 

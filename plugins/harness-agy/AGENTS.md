@@ -39,6 +39,8 @@
   tool's result.
 - agy runs `SessionStart` and writes its transcript only with its first prompt, so it
   declares `idle_until_recorded` and `defers_baseline`.
+- `/clear` moves its presence lock at once and runs no hook: an agent is in the conversation whose lock it
+  holds, whatever its last record says.
 - A screen without agy's prompt box (blank, "Signing in") reads "Starting": nothing is typed
   before the prompt draws. The Auto-mode banner holds nothing. A view with a `Keyboard:` line
   (`/tasks`, `?`) takes keys, not text; Esc closes it.
@@ -55,6 +57,7 @@
 - An interrupt runs no hook: one mid-step leaves a `CANCELED` record; otherwise the pane read
   makes it idle once the footer shows no turn or task. agy may end a turn idle with a task
   running, so a quiet idle or waiting agent's pane is read every 10 s too.
+- A terminal says that it compacts by its spinner alone ("Compacting conversation…").
 - Never type Ctrl+C: agy then waits for a second one to exit. Interrupt keys go one at a time,
   the screen read after each (`interrupt_step`): Esc, then `/tasks`, `k` per running task, Esc.
   The call answers after the first key, the rest on their own thread; none typed refuses it.
