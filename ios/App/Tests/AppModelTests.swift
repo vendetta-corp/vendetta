@@ -764,6 +764,15 @@ final class AppModelTests: XCTestCase {
         host.view.layoutIfNeeded()
         XCTAssertEqual(box.text, "after this and that")
 
+        // Refused while the saved draft lags behind the box, as after a cut and a paste: still there.
+        queued = await queue("after this and that")
+        model.setDraft("", for: "t-running")
+        MockSocket.live?.answerQueued(refusal: "The queue is full")
+        await queued.value
+        try await Task.sleep(nanoseconds: 100_000_000)
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(box.text, "after this and that")
+
         // Taken, with more typed since: that stays too.
         queued = await queue("after this and that")
         box.insertText("!")

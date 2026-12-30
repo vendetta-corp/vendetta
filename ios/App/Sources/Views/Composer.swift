@@ -286,7 +286,7 @@ struct Composer: View {
             if shared && text.contains("@") { askPeople() }
         }
         .onChange(of: model.draftForward?.id) { _, _ in takeForward() }
-        .onChange(of: model.queueing[topic ?? ""]) { typed, now in if let typed, now == nil { queued(typed) } }
+        .onChange(of: model.queuedDraft) { _, taken in if let taken, taken.topic == topic { queued(taken.text) } }
         .onChange(of: attachments) { _, attachments in model.setDraftAttachments(attachments, for: topic) }
         .editsPhotos($attachments, editing: $editing)
         .onChange(of: text) { _, text in
@@ -419,11 +419,12 @@ struct Composer: View {
         Task { await model.queueDraft(text, topic: topic, mentions: mentions) }
     }
 
-    /// The server answered for the queued draft: once taken (the model let the draft go) it
-    /// leaves the box, unless the owner changed it since. Refused, it stays.
+    /// The server took the draft into the queue: it leaves the box, unless the owner changed it since.
     private func queued(_ typed: String) {
-        guard model.draft(topic).isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == typed else { return }
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines) == typed else { return }
+        drafting?.cancel()
         text = ""
+        model.setDraft("", for: topic)
         mentioned = []
     }
 

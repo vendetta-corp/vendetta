@@ -281,9 +281,9 @@ extension AppModel {
         guard !typed.isEmpty, queueing[topic] == nil else { return }
         queueing[topic] = typed
         setDraft(text, for: topic)
-        if await queue("add", topic: topic, text: typed, mentions: mentions),
-           draft(topic).trimmingCharacters(in: .whitespacesAndNewlines) == typed {
-            setDraft("", for: topic)
+        if await queue("add", topic: topic, text: typed, mentions: mentions) {
+            if draft(topic).trimmingCharacters(in: .whitespacesAndNewlines) == typed { setDraft("", for: topic) }
+            queuedDraft = QueuedDraft(topic: topic, text: typed)
         }
         queueing[topic] = nil
     }
