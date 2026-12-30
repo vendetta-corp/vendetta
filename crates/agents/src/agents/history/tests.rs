@@ -1039,7 +1039,7 @@ fn a_conversation_its_process_left_is_still_recorded() {
     let both = [(now.clone(), false), (left.clone(), true)];
     assert_eq!(listed(&[&left, &now]), both);
     assert_eq!(listed(&[&left]), [(left.clone(), true)]);
-    assert_eq!(recorded_of(&[&left, "unknown"]), [left.clone()]);
+    assert_eq!(recorded_of(&[&left, "unknown"]), [left.as_str()]);
     assert_eq!(unread(), before);
     let week = refresh(&[], &[], 10);
     assert!(week.iter().all(|entry| entry.conversation() != left));
@@ -1054,7 +1054,7 @@ fn a_conversation_its_process_left_is_still_recorded() {
         serde_json::to_vec(&[record]).unwrap(),
     )
     .unwrap();
-    assert_eq!(recorded_of(&[&left]), [left.clone()]);
+    assert_eq!(recorded_of(&[&left]), [left.as_str()]);
     assert_eq!(listed(&[&left, &now]), [(now.clone(), false)]);
 }
 
