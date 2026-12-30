@@ -3,9 +3,11 @@
 //! text still names. The apps show the text without that block, each name it
 //! lists as a link.
 
-/// The @ word being typed at the end of the text: after a space or at the
-/// start, up to the end, with no space in it yet.
-pub fn typing(text: &str) -> Option<&str> {
+/// What is typed after the @ at the end of the text: after a space or at the
+/// start, on its line, spaces included. None once it is one of the `finished`
+/// names, those picked already, with the sentence going on after it, or
+/// stands inside one: a chat may be called `Fix @claude chip`.
+pub fn typing<'a>(text: &'a str, finished: &[&str]) -> Option<&'a str> {
     let at = text.rfind('@')?;
     if text[..at]
         .chars()
@@ -15,53 +17,28 @@ pub fn typing(text: &str) -> Option<&str> {
         return None;
     }
     let term = &text[at + 1..];
-    (term.chars().count() <= 40 && !term.contains(char::is_whitespace)).then_some(term)
+    let done = finished.iter().filter(|name| !name.is_empty()).any(|name| {
+        let word = format!("@{name}");
+        text.match_indices(&word).any(|(start, _)| {
+            let end = start + word.len();
+            (start..end).contains(&at) && text[end..].starts_with(|c: char| !c.is_alphanumeric())
+        })
+    });
+    let open = !done
+        && term.chars().count() <= 40
+        && !term.contains('\n')
+        && !term.starts_with(char::is_whitespace);
+    open.then_some(term)
 }
 
-/// The text with the @ word being typed replaced by this name.
+/// The text with what is typed after the @ replaced by this name.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "mention_inserted"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = mentionInserted))]
 pub fn inserted(name: &str, text: &str) -> String {
-    match typing(text).and(text.rfind('@')) {
+    match typing(text, &[]).and(text.rfind('@')) {
         Some(at) => format!("{}@{name} ", &text[..at]),
         None => format!("{text}@{name} "),
     }
-}
-
-/// Whether the name or one of its details has the term, ignoring case.
-pub fn matches(fields: &[&str], term: &str) -> bool {
-    let term = term.to_lowercase();
-    term.is_empty()
-        || fields
-            .iter()
-            .any(|field| field.to_lowercase().contains(&term))
-}
-
-/// The agents @ lists in the chat `open`, whose project's group is `group`,
-/// each once: its project's first, exactly as that project's page lists them,
-/// then the Master, then every other section's, in the list's order. The
-/// Master's chat and a chat in no project put none ahead.
-pub fn agents<'a>(
-    list: &'a vendetta_app_wire::ChatList,
-    open: Option<&str>,
-    group: Option<&str>,
-) -> Vec<&'a str> {
-    let master = list.master.as_deref();
-    let group = group.filter(|_| open.is_none() || open != master);
-    let (own, others): (Vec<_>, Vec<_>) = list
-        .sections
-        .iter()
-        .partition(|section| group == Some(section.id.as_str()));
-    let rows = |section: &'a vendetta_app_wire::ListSection| {
-        section.rows.iter().map(|row| row.topic.as_str())
-    };
-    let mut seen = std::collections::HashSet::new();
-    own.into_iter()
-        .flat_map(rows)
-        .chain(master)
-        .chain(others.into_iter().flat_map(rows))
-        .filter(|topic| seen.insert(*topic))
-        .collect()
 }
 
 /// The indexes of the mentions a sent message names, each kind and ID once,

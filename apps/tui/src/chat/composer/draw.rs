@@ -1,6 +1,6 @@
 //! Rendering for the composer box, attachment chips, and slash/mention menus.
 
-use super::{Composer, MENTIONS, MENU_ROWS, Mention};
+use super::{Composer, MENU_ROWS, MentionMenu};
 use crate::chat::attach::Attachment;
 use crate::chat::images::{self, Images};
 use crate::chat::markdown::{clip, dim};
@@ -11,7 +11,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
-use vendetta_kit::{commands, mentions};
+use vendetta_kit::commands;
 
 impl Composer {
     /// The box's height at `width` for a chat `chat_height` rows tall: its
@@ -88,7 +88,7 @@ impl Composer {
         area: Rect,
         commands: &[(String, String)],
         loading: bool,
-        mentionable: &[Mention],
+        mentions: &MentionMenu,
         images: &Images,
     ) -> Option<Position> {
         let focused = self.focused.get();
@@ -198,128 +198,13 @@ impl Composer {
         let y = area.y + (head + cursor_row - first) as u16;
         let x = area.x + 2 + cursor_column.min(inner) as u16;
         self.draw_menu(frame, area, commands, loading);
-        self.draw_mentions(frame, area, mentionable);
+        self.draw_mentions(frame, area, mentions);
         (y < area.bottom()).then(|| Position::new(x.min(area.right().saturating_sub(1)), y))
-    }
-
-    /// Whether the @ menu shows above the box.
-    pub(crate) fn mention_open(&self) -> bool {
-        self.mention_query().is_some()
     }
 
     /// Whether the command or @ menu shows above the box.
     pub(crate) fn menu_open(&self) -> bool {
-        self.query().is_some() && !self.shown.borrow().is_empty() || self.mention_query().is_some()
-    }
-
-    /// Once the owner has moved the highlight it stays on that mention as the
-    /// rows move, or on the nearest row when it is gone. Another word starts
-    /// from its first row.
-    fn follow_highlight(&self, matches: &[Mention], term: &str) {
-        if self.mention_moved.borrow().as_deref() != Some(term) {
-            return self.highlight_first();
-        }
-        let at = self.mention_active.get();
-        let shown = self.shown_mentions.borrow();
-        let row = shown.get(at).and_then(|held| {
-            matches
-                .iter()
-                .position(|m| m.kind == held.kind && m.id == held.id)
-        });
-        self.mention_active
-            .set(row.unwrap_or(at.min(matches.len().saturating_sub(1))));
-    }
-
-    /// The agents and tasks matching the @ word above the box, the
-    /// highlighted one marked; what matches nothing says so, as the apps'.
-    fn draw_mentions(&self, frame: &mut Frame, area: Rect, mentionable: &[Mention]) {
-        let Some(term) = self.mention_query() else {
-            self.shown_mentions.borrow_mut().clear();
-            self.highlight_first();
-            return;
-        };
-        let matches: Vec<Mention> = mentionable
-            .iter()
-            .filter(|m| {
-                let mut fields = vec![m.name.as_str()];
-                fields.extend(m.details.iter().map(String::as_str));
-                mentions::matches(&fields, term)
-            })
-            .take(MENTIONS)
-            .cloned()
-            .collect();
-        self.follow_highlight(&matches, term);
-        *self.shown_mentions.borrow_mut() = matches.clone();
-        let width = usize::from(area.width);
-        let mut lines: Vec<Line<'static>> = Vec::new();
-        if matches.is_empty() {
-            let words = if term.is_empty() {
-                "Nothing to mention".to_owned()
-            } else {
-                format!("Nothing matches “{term}”")
-            };
-            lines.push(Line::styled(words, dim()));
-        }
-        let active = self.mention_active.get();
-        let first = (active + 1).saturating_sub(MENU_ROWS);
-        let shown = matches.iter().enumerate().skip(first).take(MENU_ROWS);
-        let column = matches
-            .iter()
-            .skip(first)
-            .take(MENU_ROWS)
-            .map(|m| m.name.width() + 1)
-            .max()
-            .unwrap_or(0)
-            .min(width / 2);
-        for (at, mention) in shown {
-            let base = if at == active {
-                Style::default().bg(SURFACE).fg(FG)
-            } else {
-                Style::default().fg(FG)
-            };
-            let name = format!("@{}", mention.name);
-            let mut spans = vec![Span::styled(clip(&name, width), base)];
-            let gap = column.saturating_sub(name.width()) + 2;
-            let room = width.saturating_sub(name.width() + gap);
-            let details = match mention.kind {
-                "task" => {
-                    let mut d = vec!["Task".to_owned()];
-                    d.extend(mention.details.iter().cloned());
-                    d
-                }
-                _ => mention.details.clone(),
-            }
-            .join(" · ");
-            if room > 4 && !details.is_empty() {
-                spans.push(Span::styled(" ".repeat(gap), base));
-                spans.push(Span::styled(
-                    clip(&details, room),
-                    base.fg(crate::dialog::MUTED),
-                ));
-            }
-            let pad = width.saturating_sub(spans.iter().map(|s| s.content.width()).sum());
-            spans.push(Span::styled(" ".repeat(pad), base));
-            lines.push(Line::from(spans));
-        }
-        if matches.len() > MENU_ROWS {
-            lines.push(Line::styled(
-                format!(
-                    "{}–{} of {} · ↑↓ for more",
-                    first + 1,
-                    (first + MENU_ROWS).min(matches.len()),
-                    matches.len()
-                ),
-                dim(),
-            ));
-        }
-        let height = (lines.len() as u16).min(area.y);
-        if height == 0 {
-            return;
-        }
-        let rect = Rect::new(area.x, area.y - height, area.width, height);
-        let skip = lines.len() - usize::from(height);
-        frame.render_widget(Clear, rect);
-        frame.render_widget(Paragraph::new(lines.split_off(skip)), rect);
+        self.query().is_some() && !self.shown.borrow().is_empty() || self.mention_open()
     }
 
     /// The matching commands above the box, the highlighted one marked,

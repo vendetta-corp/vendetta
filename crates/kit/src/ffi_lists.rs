@@ -106,21 +106,6 @@ pub fn list_view(
     ))
 }
 
-/// The agents @ lists in a chat, by topic (`mentions::agents`): the rows of
-/// the chat's project, `group`, first.
-#[uniffi::export]
-pub fn mention_agents(
-    list: KitChatList,
-    topic: Option<String>,
-    group: Option<String>,
-) -> Vec<String> {
-    let list = wire::ChatList::from(&list);
-    crate::mentions::agents(&list, topic.as_deref(), group.as_deref())
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-}
-
 /// The pins after pinning or unpinning an agent, as the server makes them.
 #[uniffi::export]
 pub fn pins_with_agent(pins: KitPinned, topic: String, pinned: bool) -> KitPinned {

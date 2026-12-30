@@ -520,9 +520,14 @@ Clients derive their views from the list, each keeping its order:
   folded teams open.
 - **A project's page**: its section's rows, its teams beneath their managers wherever they
   run.
-- **Mentions**: `@` in a chat lists the rows of that chat's project first, as its page has
-  them, then the Master, then the other sections' rows, each chat once. A chat in no project
-  and the Master's put none ahead: the Master, then the list. What is typed only filters.
+- **Mentions**: `@` in a chat offers a bar of projects over the chats of the one chosen: All,
+  that chat's project, where it starts, then the others in the list's order, and the open
+  tasks. A chat in no project starts on All. The chats that work or wait for the owner come
+  first, then the idle ones, each by last activity, without the chat itself; those idle for
+  three days and the ended ones stand behind one row that counts and opens them. What is typed
+  matches every word against title, project, computer, manager, and harness, in the chosen
+  project, older and ended ones included; one more row counts the matches elsewhere and
+  chooses All. No limit hides a chat.
 - **Resuming**: a chat this device resumes shows Starting in its row; the server's next
   `list` moves it once its agent runs.
 - **Mark as read** covers the list's nesting, over the whole list whatever a view hides: on

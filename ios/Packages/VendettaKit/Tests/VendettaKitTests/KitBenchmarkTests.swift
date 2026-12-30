@@ -57,12 +57,18 @@ final class KitBenchmarkTests: XCTestCase {
 
     func testBenchmarkKitComposer() {
         var words = Bench.Words()
-        let mentions = (0..<200).map { i in
-            Mention.agent(topic: "t\(i)", name: "Agent \(i) \(words.sentence(2))", project: "project-\(i % 20)", provider: "claude")
+        let chats = (0..<200).map { i in
+            MentionChat(
+                topic: "t\(i)", title: "Agent \(i) \(words.sentence(2))", project: "p\(i % 20)", projectTitle: "project-\(i % 20)",
+                computer: "arch", manager: "", harness: "Claude", state: "idle", activeMs: Int64(i))
         }
+        let mentions = chats.map { Mention.agent(topic: $0.topic, name: $0.title) }
         let typed = ["d", "de", "dep", "depl", "deplo", "deploy"]
-        Bench.time("mentions: 200 filtered per keystroke of 'deploy'") {
-            for term in typed { keep(mentions.filter { $0.matches(term) }.prefix(30)) }
+        Bench.time("mentions: the menu of 200 chats per keystroke of 'deploy'") {
+            for term in typed {
+                keep(mentionMenu(input: MentionMenuInput(
+                    sections: [], chats: chats, tasks: [], first: [], open: "t1", chosen: "", term: term, older: false, nowMs: 1_000)))
+            }
         }
         let draft = words.sentence(80) + " @dep"
         Self.each("Mention.typing, 500-char draft", count: 10_000) {

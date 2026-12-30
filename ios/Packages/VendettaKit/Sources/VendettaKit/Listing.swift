@@ -41,7 +41,6 @@ public struct Listing: Equatable, Sendable {
     /// of the home screen asks for the same tree several times.
     private let trees = Trees()
     private let words = Worded()
-    private let mentionOrders = MentionOrders()
 
     public init() {}
 
@@ -138,18 +137,6 @@ public struct Listing: Equatable, Sendable {
             Tree(
                 list: list, topics: topics, groups: groups, unread: Dictionary(uniqueKeysWithValues: unreadExited.map { ($0, 1) }), filter: filter, exited: exited,
                 starting: starting, project: project, once: once, dropEmpty: dropEmpty)
-        }
-    }
-
-    /// The agents @ lists in a chat, by topic, each once: its project's
-    /// first, as that project's page lists them, then the Master and the rest
-    /// in the list's order (the kit's `mentionAgents`). Asked once for each
-    /// project, however often the owner types.
-    public func mentionOrder(in chat: String?) -> [String] {
-        let group = chat.flatMap { topics[$0]?.group }
-        let key = MentionOrders.Key(group: group, master: chat != nil && chat == list.master)
-        return mentionOrders.order(for: key) {
-            mentionAgents(list: list, topic: chat, group: group).filter { topics[$0] != nil }
         }
     }
 
@@ -250,27 +237,6 @@ private final class Trees: @unchecked Sendable {
             made[key] = tree
         }
         return tree
-    }
-}
-
-/// A listing's @ orders by the open chat's project, worked out on first asking.
-private final class MentionOrders: @unchecked Sendable {
-    struct Key: Hashable {
-        var group: String?
-        /// The Master's chat puts no project first.
-        var master: Bool
-    }
-
-    private let lock = NSLock()
-    private var made: [Key: [String]] = [:]
-
-    func order(for key: Key, make: () -> [String]) -> [String] {
-        lock.withLock {
-            if let order = made[key] { return order }
-            let order = make()
-            made[key] = order
-            return order
-        }
     }
 }
 

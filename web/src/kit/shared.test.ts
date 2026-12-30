@@ -6,7 +6,7 @@ import { cardOf } from "./approval";
 import { type SlashCommand, matchCommands, slashQuery, sourceBadge } from "./commands";
 import { rendered } from "./markdown";
 import * as kit from "./rust";
-import { type Mention, insertMention, mentionMatches, mentionRefs, mentionedAgents, queuedEdited, queuedShown, typingMention } from "./mentions";
+import { type Mention, type MentionRow, insertMention, mentionMenu, mentionRefs, queuedEdited, queuedShown, typingMention } from "./mentions";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
 import { parseRuns } from "./schedules";
 import { type Message, elapsedText, kindOf, originLabel, parseToolLine, rowMessages } from "./models";
@@ -80,21 +80,31 @@ describe("the shared kit's cases", () => {
     }
   });
 
-  it("types, inserts, matches, and references mentions", () => {
+  it("types, inserts, and references mentions", () => {
     const cases = fixture("mentions");
-    for (const { text, term } of cases.typing) expect(typingMention(text), text).toBe(term ?? undefined);
-    const mention = (name: string, details: string[] = [], kind: Mention["kind"] = "agent", id = "x"): Mention => ({ kind, id, name, details });
+    for (const { text, finished, term } of cases.typing) expect(typingMention(text, finished), text).toBe(term ?? undefined);
+    const mention = (name: string, kind: Mention["kind"] = "agent", id = "x"): Mention => ({ kind, id, name });
     for (const { name, text, result } of cases.inserted) expect(insertMention(mention(name), text)).toBe(result);
-    for (const { fields, term, matches } of cases.matches) expect(mentionMatches(mention(fields[0], [fields[1]]), term), `${fields} ${term}`).toBe(matches);
     for (const { text, mentions, named } of cases.references) {
-      const list = (mentions as { kind: Mention["kind"]; id: string; name: string }[]).map((m) => mention(m.name, [], m.kind, m.id));
+      const list = (mentions as { kind: Mention["kind"]; id: string; name: string }[]).map((m) => mention(m.name, m.kind, m.id));
       expect(mentionRefs(text, list)).toEqual(named);
     }
   });
 
-  it("lists the open chat's project first after @, in its page's order", () => {
-    for (const { list, cases } of fixture("mentions").agents)
-      for (const { name, topic, group, agents } of cases) expect(mentionedAgents(list, topic ? { id: topic, group: group ?? undefined } : undefined), name).toEqual(agents);
+  it("orders the @ menu, narrows it by project, and marks what was typed", () => {
+    const { menu, marks } = fixture("mentions");
+    for (const { name, change, chosen, rows, over, projects } of menu.cases) {
+      const input = { ...menu.input, ...change };
+      const said = (row: MentionRow) => {
+        if ("count" in row) return `${row.kind} ${row.count}`;
+        const item = { first: input.first, chat: input.chats, task: input.tasks }[row.kind][row.index];
+        return `${row.kind} ${item.topic ?? item.title ?? item}`;
+      };
+      const got = mentionMenu(input);
+      expect({ chosen: got.chosen, over: got.over, rows: got.rows.map(said) }, name).toEqual({ chosen, over, rows });
+      if (projects) expect(got.projects.map((p) => p.id), name).toEqual(projects);
+    }
+    for (const { text, term, marks: want } of marks) expect([...kit.mentionMarks(text, term)], `${term} in ${text}`).toEqual(want);
   });
 
   it("shows an owner message without the references block, each name it lists a link", () => {

@@ -4,6 +4,7 @@
 mod common;
 
 use serde_json::Value;
+use vendetta_kit::mention_menu::{self, MentionChat, MentionMenuInput, MentionRow};
 use vendetta_kit::{commands, fold, keymap, markdown, mentions, speakable};
 
 use common::kit as fixture;
@@ -118,15 +119,13 @@ fn mentions_type_insert_match_and_reference_as_on_ios() {
     let cases = fixture("mentions");
     for case in cases["typing"].as_array().unwrap() {
         let text = str_of(&case["text"]);
-        assert_eq!(mentions::typing(text), case["term"].as_str(), "{text:?}");
+        let finished = case.get("finished").map(strings).unwrap_or_default();
+        let term = mentions::typing(text, &finished);
+        assert_eq!(term, case["term"].as_str(), "{text:?}");
     }
     for case in cases["inserted"].as_array().unwrap() {
         let result = mentions::inserted(str_of(&case["name"]), str_of(&case["text"]));
         assert_eq!(result, str_of(&case["result"]), "{case}");
-    }
-    for case in cases["matches"].as_array().unwrap() {
-        let found = mentions::matches(&strings(&case["fields"]), str_of(&case["term"]));
-        assert_eq!(found, case["matches"].as_bool().unwrap(), "{case}");
     }
     for case in cases["references"].as_array().unwrap() {
         let list: Vec<(&str, &str, &str)> = case["mentions"]
@@ -143,15 +142,69 @@ fn mentions_type_insert_match_and_reference_as_on_ios() {
     }
 }
 
+/// A row of the @ menu as the cases write it: "chat run", "older 2".
+fn mention_row(row: &MentionRow, input: &MentionMenuInput) -> String {
+    match row {
+        MentionRow::First { index } => format!("first {}", input.first[*index as usize]),
+        MentionRow::Chat { index } => format!("chat {}", input.chats[*index as usize].topic),
+        MentionRow::Task { index } => format!("task {}", input.tasks[*index as usize].title),
+        MentionRow::Older { count } => format!("older {count}"),
+        MentionRow::Elsewhere { count } => format!("elsewhere {count}"),
+    }
+}
+
 #[test]
-fn at_lists_the_open_chats_project_first_in_its_pages_order() {
-    for shared in fixture("mentions")["agents"].as_array().unwrap() {
-        let list: vendetta_app_wire::ChatList =
-            serde_json::from_value(shared["list"].clone()).unwrap();
-        for case in shared["cases"].as_array().unwrap() {
-            let found = mentions::agents(&list, case["topic"].as_str(), case["group"].as_str());
-            assert_eq!(found, strings(&case["agents"]), "{}", case["name"]);
+fn the_at_menu_orders_and_narrows_by_project() {
+    let menu = &fixture("mentions")["menu"];
+    for case in menu["cases"].as_array().unwrap() {
+        let mut input = menu["input"].clone();
+        for (key, value) in case["change"].as_object().unwrap() {
+            input[key] = value.clone();
         }
+        let input: MentionMenuInput = serde_json::from_value(input).unwrap();
+        let menu = mention_menu::menu(&input);
+        let rows: Vec<String> = menu.rows.iter().map(|r| mention_row(r, &input)).collect();
+        assert_eq!(rows, strings(&case["rows"]), "{}", case["name"]);
+        assert_eq!(menu.chosen, str_of(&case["chosen"]), "{}", case["name"]);
+        assert_eq!(menu.over, case["over"].as_bool().unwrap());
+        if let Some(projects) = case.get("projects") {
+            let ids: Vec<&str> = menu.projects.iter().map(|p| p.id.as_str()).collect();
+            assert_eq!(ids, strings(projects), "{}", case["name"]);
+        }
+    }
+}
+
+#[test]
+fn the_at_menu_leaves_no_chat_of_many_out() {
+    let chats: Vec<MentionChat> = (0..900)
+        .map(|n| MentionChat {
+            topic: format!("t{n}"),
+            title: format!("Chat {n}"),
+            project: Some(format!("g{}", n % 45)),
+            state: ["running", "idle", "exited"][n % 3].into(),
+            ..MentionChat::default()
+        })
+        .collect();
+    let mut input = MentionMenuInput {
+        chats,
+        older: true,
+        ..MentionMenuInput::default()
+    };
+    let all = mention_menu::menu(&input);
+    assert_eq!((all.projects.len(), all.rows.len()), (46, 900));
+    let mut reached = 0;
+    for project in &all.projects[1..] {
+        input.chosen = Some(project.id.clone());
+        reached += mention_menu::menu(&input).rows.len();
+    }
+    assert_eq!(reached, 900);
+}
+
+#[test]
+fn the_at_menu_marks_what_was_typed() {
+    for case in fixture("mentions")["marks"].as_array().unwrap() {
+        let marks = mention_menu::marks(str_of(&case["text"]), str_of(&case["term"]));
+        assert_eq!(serde_json::json!(marks), case["marks"], "{case}");
     }
 }
 

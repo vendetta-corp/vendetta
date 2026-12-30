@@ -10,7 +10,7 @@ describe("a message's own photos named with @Photo N", () => {
   it("are numbered by their place among all its attachments", () => {
     expect(photoName(2)).toBe("Photo 2");
     expect(photoNumbers([file, photo, { kind: "video" }, photo])).toEqual([2, 4]);
-    expect(photoMention(2)).toEqual({ kind: "photo", id: "2", name: "Photo 2", details: [] });
+    expect(photoMention(2)).toEqual({ kind: "photo", id: "2", name: "Photo 2" });
   });
 
   it("show as chips while the message goes, as the server's copy will", () => {

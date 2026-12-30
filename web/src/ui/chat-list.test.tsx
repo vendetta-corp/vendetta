@@ -42,9 +42,11 @@ test("a queued message with mentions shows its text, and an edit keeps the refer
   const { user } = await openApp("#/topic/t1");
   await waitFor(() => expect(document.querySelector(".strip")).not.toBeNull());
   await user.type(composer(), "Ask @fix");
-  await waitFor(() => expect(within(screen.getByRole("listbox", { name: "Mention" })).getAllByRole("option")[0]).toHaveTextContent(/vendetta(Claude|Codex|Omp)/));
-  await user.keyboard("{Enter}");
+  const manager = (el: Element) => el.querySelector(".mention__name")?.textContent === "Fix the HUD resize";
+  await waitFor(() => expect(screen.getAllByRole("option").filter(manager)).toHaveLength(1));
+  await user.click(screen.getAllByRole("option").find(manager)!);
   await user.keyboard("about @renew");
+  await user.click(await screen.findByRole("option", { name: "1 more in All" }));
   await user.click(await screen.findByRole("option", { name: /Renew the domain/ }));
   await user.keyboard("{Control>}{Enter}{/Control}");
   await waitFor(() => expect(all(".queued__card")).toHaveLength(1));

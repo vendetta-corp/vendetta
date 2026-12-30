@@ -94,14 +94,8 @@ pub fn question_shows_buttons(
 
 #[cfg_attr(feature = "wasm", wasm_bindgen(js_name = mentionTyping))]
 #[cfg_attr(feature = "ffi", uniffi::export)]
-pub fn mention_typing(text: &str) -> Option<String> {
-    mentions::typing(text).map(str::to_owned)
-}
-
-#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = mentionMatches))]
-#[cfg_attr(feature = "ffi", uniffi::export)]
-pub fn mention_matches(fields: Vec<String>, term: &str) -> bool {
-    mentions::matches(&strs(&fields), term)
+pub fn mention_typing(text: &str, finished: Vec<String>) -> Option<String> {
+    mentions::typing(text, &strs(&finished)).map(str::to_owned)
 }
 
 #[cfg_attr(feature = "wasm", wasm_bindgen(js_name = noteWarning))]

@@ -234,6 +234,35 @@ final class VendettaUITests: XCTestCase {
         screenshot(app, "chat")
     }
 
+    /// "@" lists the chat's project; another's chip shows that one's, and a row says what matches elsewhere.
+    func testTheMentionMenuReachesOtherProjects() {
+        let app = launch()
+        openChat(app, "topic-t-running")
+        let composer = app.textViews["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("@")
+        XCTAssertTrue(element(app, "mention-picker").waitForExistence(timeout: 5))
+        let elsewhere = app.buttons["mention-agent-t-coach"]
+        XCTAssertFalse(elsewhere.exists)
+        screenshot(app, "mentions")
+        app.buttons["filter-All"].tap()
+        XCTAssertTrue(app.buttons["filter-All"].isSelected)
+        composer.typeText("zzz")
+        XCTAssertTrue(app.staticTexts["No chat matches."].waitForExistence(timeout: 5))
+        for _ in 0..<4 { composer.typeText(XCUIKeyboardKey.delete.rawValue) }
+        XCTAssertTrue(element(app, "mention-picker").waitForNonExistence(timeout: 5))
+        // Opened anew it starts on the chat's project again.
+        composer.typeText("@coach")
+        app.buttons["mention-elsewhere"].tap()
+        XCTAssertTrue(elsewhere.waitForExistence(timeout: 5))
+        elsewhere.tap()
+        XCTAssertTrue(element(app, "mention-picker").waitForNonExistence(timeout: 5))
+        let text = composer.value as? String ?? ""
+        for _ in 0..<text.count { composer.typeText(XCUIKeyboardKey.delete.rawValue) }
+        XCTAssertTrue(text.hasPrefix("@") && text.hasSuffix(" "), text)
+    }
+
     /// Held sideways a phone has little room above its keyboard: the list an "@" opens has a row between the
     /// chat's title and the text, and the text and its buttons stand over the keyboard.
     func testTheMentionListStaysBelowTheTitleOnItsSide() {
@@ -250,12 +279,19 @@ final class VendettaUITests: XCTestCase {
         screenshot(app, "mentions-on-its-side")
         let above = title.frame, room = list.frame, text = composer.frame
         let sideways = app.frame.width > app.frame.height, reachable = title.isHittable && send.isHittable
+        // Both a chat and the projects show, the bar beside the rows.
+        let project = app.buttons["filter-All"]
+        let chats = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'mention-agent-'"))
+        let first = chats.firstMatch.isHittable, bar = project.isHittable
+        project.tap()
+        let chosen = project.isSelected
         // The chat keeps what its box holds: nothing, for the next test to open it.
         composer.typeText(XCUIKeyboardKey.delete.rawValue)
         XCTAssertTrue(list.waitForNonExistence(timeout: 5))
         app.buttons["BackButton"].firstMatch.tap()
         XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
         XCTAssertTrue(sideways)
+        XCTAssertTrue(first && bar && chosen, "a chat \(first), the projects \(bar), All chosen \(chosen)")
         XCTAssertTrue(reachable, "the title \(above), the list \(room), the text \(text)")
         XCTAssertGreaterThanOrEqual(room.minY, above.maxY)
         XCTAssertGreaterThanOrEqual(room.height, 44)

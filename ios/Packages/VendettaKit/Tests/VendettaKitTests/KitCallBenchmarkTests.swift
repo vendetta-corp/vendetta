@@ -27,9 +27,8 @@ final class KitCallBenchmarkTests: XCTestCase {
                 for _ in 0..<count { keep(markNoteLength(note: string)) }
             }
         }
-        let fields = ["Agent 12 deploy cache", "project-3 · Claude"]
-        KitBenchmarkTests.each("kit call: mentionMatches (2 strings in)", count: n) {
-            for _ in 0..<n { keep(mentionMatches(fields: fields, term: "dep")) }
+        KitBenchmarkTests.each("kit call: mentionMarks (2 strings in)", count: n) {
+            for _ in 0..<n { keep(mentionMarks(text: "Agent 12 deploy cache", term: "dep")) }
         }
     }
 }

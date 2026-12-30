@@ -1,22 +1,23 @@
 // Agents: project files, projects and launch options, their colours, history, launches, and each agent's actions.
 
 import { KIT } from "../../kit/constants";
-import { displayName } from "../../kit/chatState";
+import { activity, displayName } from "../../kit/chatState";
 import type * as Wire from "../../kit/wire";
 import { obj, str } from "../../kit/models";
 import { type HistoryEntry, type ProjectSession, RESUME_WAIT, parseHistory, parseProjects, resumeKey, stillResuming, tagged } from "../../kit/support";
 import { type PictureChoice, avatarArgs } from "../../kit/avatar";
-import { type Mention, agentMention, mentionedAgents, taskMention } from "../../kit/mentions";
+import type { MentionChat, Mentionable } from "../../kit/mentions";
 import { type Choice as LaunchPick, type LaunchProvider, type Login, choiceArgs, choiceSummary, namingFrom, parseChoiceChange, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
 import { groupTitle } from "../../kit/sharing";
 import { selectable } from "../../kit/teams";
 import { parseColors, recolored } from "../../kit/colors";
 import { type ProjectFile, changedRefusal, fileKey, parseProjectFiles } from "../../kit/projectFiles";
-import { type AgentInfo, parseAgentInfo } from "../../kit/usage";
+import { type AgentInfo, parseAgentInfo, providerName } from "../../kit/usage";
 import { COMMANDS_TTL, parseCommands } from "../../kit/commands";
 import { restartOffersForce } from "../../kit/restart";
 import { type AgentToast, type ToastSubject, agentToast, idleWords } from "../../kit/agentToasts";
 import * as kit from "../../kit/rust";
+import { placeFull } from "../../kit/rust";
 import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, uploads } from "../store";
 import { RUN_WAIT } from "../store/types";
 import type { VoiceNote } from "../recorder";
@@ -65,22 +66,33 @@ export class AgentsSlice {
 
   // MARK: Agents
 
-  /** Agents and open tasks the message box can @mention in a chat, its project's agents first. History supplies each chat's provider. */
-  mentions(this: AppStore, inChat?: string): Mention[] {
-    // The list as the project's page shows it, a move still on its way included.
+  /** What the message box can @mention: every chat, and the open tasks. History supplies the harness a chat lacks. */
+  mentionable(this: AppStore): Mentionable {
+    // The list as the projects' pages show it, a move still on its way included.
     const { list, topics, groups } = this.view;
     const entries = new Map<string, HistoryEntry>();
     for (const entry of this.history ?? []) if (entry.topic && !entries.has(entry.topic)) entries.set(entry.topic, entry);
-    const found: Mention[] = [];
-    for (const id of mentionedAgents(list, inChat ? topics[inChat] : undefined)) {
-      const topic = topics[id];
-      if (!topic) continue;
-      const master = id === list.master;
-      const project = master ? undefined : (topic.group && groups[topic.group] ? groupTitle(groups[topic.group]) : "Other");
-      found.push(agentMention(id, master ? "Master" : displayName(this.state, id), project, entries.get(id)?.provider));
+    const chats: MentionChat[] = [];
+    for (const topic of Object.values(topics)) {
+      const master = topic.id === list.master;
+      // One Master, as the list has it.
+      if (topic.master && !master) continue;
+      const group = topic.group ? groups[topic.group] : undefined;
+      const provider = topic.provider ?? entries.get(topic.id)?.provider;
+      chats.push({
+        topic: topic.id,
+        title: master ? "Master" : displayName(this.state, topic.id),
+        project: group && topic.group,
+        projectTitle: group ? groupTitle(group) : "Other",
+        computer: placeFull(this.workerNameOf(topic.worker), topic.sandbox?.name) ?? "",
+        manager: this.managerNameOf(topic.id) ?? "",
+        harness: provider ? providerName(provider) : "",
+        state: topic.start ? "starting" : topic.state,
+        activeMs: activity(this.state, topic),
+      });
     }
-    for (const task of this.tasks?.tasks ?? []) if (task.status !== "done" && task.status !== "canceled") found.push(taskMention(task));
-    return found;
+    const open = (this.tasks?.tasks ?? []).filter((task) => task.status !== "done" && task.status !== "canceled");
+    return { sections: (list.sections ?? []).map((section) => section.id), chats, tasks: open.map(({ id, title, projectIds }) => ({ id, title, project: projectIds[0] ?? "Personal" })) };
   }
 
   async refreshProjects(this: AppStore): Promise<void> {

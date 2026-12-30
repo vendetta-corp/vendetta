@@ -13,11 +13,10 @@ import overviewCases from "../../../fixtures/kit/overview.json";
 import { lastReply, todoShare } from "./ui";
 import { parseRuns, parseStatus, scheduleConfig, scheduleOn, target, targetLabel } from "./schedules";
 import { RESUME_WAIT, type Resuming, enteredPairing, pairing, parseHistory, parsePairingLink, shownEntry, stillResuming } from "./support";
-import { agentMention, insertMention, mentionMatches, mentionRefs, noteForMe, noteHeading, noteWarning, peopleNamed, personMention, taskMention } from "./mentions";
+import { agentMention, insertMention, mentionRefs, noteForMe, noteHeading, noteWarning, peopleNamed, personMention, taskMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, ordered, parseTaskList, taskSections } from "./tasks";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
-import { setKnownHarnesses } from "./harnesses";
 import { engineMessage, engineRows, engineState } from "../test/messages";
 
 /** A wire message with the fields every message has. */
@@ -570,13 +569,8 @@ describe("projects and mentions", () => {
   });
 
   it("inserts mentions and lists the ones still named", () => {
-    setKnownHarnesses([{ id: "claude", name: "Claude", capabilities: [], efforts: [], launchable: true, running: true }]);
-    const agent = agentMention("t1", "Refactor", "xdealer", "claude");
-    expect(agentMention("t2", "Old", undefined, "gone").details).toEqual(["gone"]);
+    const agent = agentMention("t1", "Refactor");
     const hubTask = taskMention(task("task_1", "Check leads", ["xdealer"]));
-    expect(agent.details).toEqual(["xdealer", "Claude"]);
-    expect(mentionMatches(agent, "REF")).toBe(true);
-    expect(mentionMatches(hubTask, "xdealer")).toBe(true);
     let text = insertMention(agent, "ask @ref");
     expect(text).toBe("ask @Refactor ");
     text = insertMention(hubTask, `${text}about @che`);
@@ -595,7 +589,7 @@ describe("projects and mentions", () => {
       { name: "ana", display_name: "Ana" },
     ];
     const ana = personMention(people[2]);
-    expect(ana).toEqual({ kind: "person", id: "ana", name: "Ana", details: [] });
+    expect(ana).toEqual({ kind: "person", id: "ana", name: "Ana" });
     expect(insertMention(ana, "@a")).toBe("@Ana ");
     // The longer name wins where both start; each person once, in the list's order.
     expect(peopleNamed("@Bob Ray and @Ana, again @Ana", people).map((p) => p.name)).toEqual(["bobray", "ana"]);

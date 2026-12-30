@@ -19,94 +19,117 @@ async function fill(user: Opened["user"], text: string) {
 const commandList = () => screen.queryByRole("listbox", { name: "Commands" });
 const command = (name: string) => within(screen.getByRole("listbox", { name: "Commands" })).getByRole("option", { name: new RegExp(`^/${name}\\b`) });
 
-test("lists an agent once when its name is typed letter by letter", async () => {
-  // Changelog sweep is listed in its project and beneath its manager in another.
-  const { user } = await openApp("#/topic/t4");
-  await user.type(composer(), "@changelog");
-  const options = () => within(screen.getByRole("listbox", { name: "Mention" })).getAllByRole("option", { name: /Changelog sweep/ });
-  await waitFor(() => expect(options()).toHaveLength(1));
+const mentionRows = () => within(screen.getByRole("listbox", { name: "Mention" })).getAllByRole("option");
+/** A row as it reads: its title, or what it opens. */
+const rowName = (el?: Element | null) => (el?.querySelector(".mention__name") ?? el)?.textContent;
+const project = (name: string) => within(screen.getByRole("group", { name: "Projects" })).getByRole("button", { name });
+
+test("@ starts on the open chat's project, and its bar reaches every other", async () => {
+  // Health check has ended; Release notes and Fix the HUD resize wait, Resumed audit starts.
+  const { user } = await openApp("#/topic/t1");
+  await user.type(composer(), "@");
+  await screen.findByRole("listbox", { name: "Mention" });
+  expect(project("vendetta")).toHaveAttribute("aria-pressed", "true");
+  const own = mentionRows().map(rowName);
+  expect(own.slice(0, 3).sort()).toEqual(["Fix the HUD resize", "Release notes", "Resumed audit"]);
+  expect(own.slice(3)).toEqual(["1 older and ended"]);
+  // The older ones open in place.
+  await user.click(mentionRows()[3]);
+  await waitFor(() => expect(mentionRows().map(rowName)).toEqual([...own.slice(0, 3), "Health check"]));
+  expect(mentionRows()[3]).toHaveTextContent(/ended/);
+  // Every project with a chat has its chip, one with only ended chats too.
+  await waitFor(() => project("Tasks"));
+  const chips = within(screen.getByRole("group", { name: "Projects" })).getAllByRole("button").map((el) => el.textContent);
+  expect(chips.slice(0, 2)).toEqual(["All", "vendetta"]);
+  for (const name of ["Chats", "acme-art.shop", "peak-coach", "groceries", "garden", "docs-site", "billing"]) expect(chips).toContain(name);
+  await user.click(project("garden"));
+  await waitFor(() => expect(mentionRows().map(rowName)).toEqual(["1 older and ended"]));
+  // Tab goes to the next project, round to All; there a row says its project.
+  await user.click(project("Tasks"));
+  await waitFor(() => expect(mentionRows().map(rowName)).toContain("Renew the domain"));
+  await user.keyboard("{Tab}");
+  await waitFor(() => expect(project("All")).toHaveAttribute("aria-pressed", "true"));
+  const copy = mentionRows().find((el) => rowName(el) === "Product photos")!;
+  expect(copy.querySelector(".mention__place")).toHaveTextContent("acme-art.shop");
+  await user.click(copy);
+  await waitFor(() => expect(composer().textContent).toBe("@Product photos "));
+  expect(screen.queryByRole("listbox", { name: "Mention" })).toBeNull();
+  // The next @ starts on the chat's project again.
+  await user.keyboard("and @");
+  await waitFor(() => expect(project("vendetta")).toHaveAttribute("aria-pressed", "true"));
 });
 
-test("lists the open chat's project first after @, as its page does, then the rest", async () => {
-  // The server's order, which no sort of the client's would make: docs-site has a pinned agent, two in the
-  // owner's order, and a team whose member runs in another project.
-  const rows = (...ids: string[]) => ids.map((id) => ({ topic: id.trim(), depth: id.length - id.trimStart().length, band: id === "t15" ? "pinned" : "live" }));
-  const list = {
-    master: "master",
-    sections: [
-      { id: "g-chats", title: "Chats", rows: rows("t7") },
-      { id: "g-mux", title: "vendetta", rows: rows("t3", "t2", " t1") },
-      { id: "g-docs", title: "docs-site", rows: rows("t15", "t14", "t11", " t12", " t13") },
-      { id: "g-shop", title: "acme-art.shop", rows: rows("t5", "t12", "t4") },
-    ],
-  };
-  const { user } = await openApp("#/project/docs-site", { before: () => mock(`/list?set=${encodeURIComponent(JSON.stringify(list))}`) });
-  const own = ["Error codes table", "Endpoint examples", "Docs lead", "Changelog sweep", "API reference lead"];
-  await waitFor(() => expect(all(".project-page .row__title").map((el) => el.textContent)).toEqual(own));
-  /** What @ and `term` list in a chat, top to bottom. */
-  const listed = async (name: string, term = "") => {
-    await screen.findByRole("main", { name });
-    await fill(user, `@${term}`);
-    const options = within(await screen.findByRole("listbox", { name: "Mention" })).getAllByRole("option");
-    return options.map((el) => el.querySelector(".mention__name")!.textContent);
-  };
-  const rest = ["Master", "Training coach", "Release notes", "Fix the HUD resize", "Web client parity", "Product photos", "Checkout copy"];
-  go("#/topic/t13");
-  expect((await listed("API reference lead")).slice(0, 12)).toEqual([...own, ...rest]);
-  // A word typed keeps the project's matches first, though others' come before them in the list.
-  expect((await listed("API reference lead", "le")).slice(0, 5)).toEqual(["Error codes table", "Endpoint examples", "Docs lead", "API reference lead", "Release notes"]);
-  // The Master's chat is in no project's list: none goes ahead.
-  go("#/topic/master");
-  expect((await listed("Master")).slice(0, 5)).toEqual(rest.slice(0, 5));
+test("what @ is followed by narrows by every word, in the project and then in all", async () => {
+  const { user } = await openApp("#/topic/t13");
+  await user.type(composer(), "@lead docs");
+  await waitFor(() => expect(mentionRows().map(rowName).slice(0, 1)).toEqual(["Endpoint examples"]));
+  // Marked in the title and in the line under it.
+  const lead = mentionRows().find((el) => rowName(el) === "Docs lead")!;
+  expect([...lead.querySelectorAll("mark")].map((el) => el.textContent)).toEqual(["Docs", "lead"]);
+  await fill(user, "@changelog shop");
+  await waitFor(() => expect(mentionRows().map(rowName)).toEqual(["1 more in All"]));
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(mentionRows().map(rowName)).toEqual(["Changelog sweep"]));
+  await fill(user, "@zzz");
+  expect(await screen.findByText("No chat matches.")).toBeInTheDocument();
+  // A sentence that names nothing is no menu, so Enter sends.
+  await user.keyboard(" and more");
+  await waitFor(() => expect(screen.queryByText("No chat matches.")).toBeNull());
+  // Closed with Escape, it stays closed for that @ alone.
+  await fill(user, "@api");
+  await screen.findByRole("listbox", { name: "Mention" });
+  await user.keyboard("{Escape} ref");
+  expect(screen.queryByRole("listbox", { name: "Mention" })).toBeNull();
+  await user.keyboard(" @");
+  await screen.findByRole("listbox", { name: "Mention" });
+  // Taken out and typed anew, or in the next message, it opens again.
+  for (const end of ["{Backspace}", " hello{Enter}"]) {
+    await fill(user, "@");
+    await screen.findByRole("listbox", { name: "Mention" });
+    await user.keyboard(`{Escape}${end}`);
+    await waitFor(() => expect(composer().textContent).toBe(""));
+    await user.keyboard("@");
+    await screen.findByRole("listbox", { name: "Mention" });
+  }
 });
 
 test("keeps the @ list's highlight on the mention it was moved to as the rows move", async () => {
-  const list = (...ids: string[]) =>
-    mock(`/list?set=${encodeURIComponent(JSON.stringify({ master: "master", sections: [{ id: "g-docs", title: "docs-site", rows: ids.map((topic) => ({ topic, depth: 0, band: "live" })) }] }))}`);
-  const { user } = await openApp("#/topic/t11", { before: () => list("t15", "t14", "t11", "t13") });
-  const options = () => within(screen.getByRole("listbox", { name: "Mention" })).getAllByRole("option");
-  const name = (el?: Element | null) => el?.querySelector(".mention__name")?.textContent;
-  /** The first rows as they show now, the highlighted one, and the one the field tells a screen reader. */
+  const { user } = await openApp("#/topic/t11");
+  /** The rows as they show now, the highlighted one, and the one the field tells a screen reader. */
   const shows = (rows: string[], active: string) =>
     waitFor(() => {
-      expect(options().slice(0, rows.length).map(name)).toEqual(rows);
-      expect(options().filter((el) => el.getAttribute("aria-selected") === "true").map(name)).toEqual([active]);
-      expect(name(document.getElementById(composer().getAttribute("aria-activedescendant")!))).toBe(active);
+      expect(mentionRows().map(rowName)).toEqual(rows);
+      expect(mentionRows().filter((el) => el.getAttribute("aria-selected") === "true").map(rowName)).toEqual([active]);
+      expect(rowName(document.getElementById(composer().getAttribute("aria-activedescendant")!))).toBe(active);
     });
-  const [codes, examples, lead, reference] = ["Error codes table", "Endpoint examples", "Docs lead", "API reference lead"];
+  const [examples, codes, reference] = ["Endpoint examples", "Error codes table", "API reference lead"];
+  const state = (topic: string, to: string) => mock(`/state?topic=${topic}&state=${to}`);
 
-  // Not moved: the first row, whichever agent comes to it.
-  await screen.findByRole("main", { name: lead });
+  // Not moved: the first row, whichever agent comes to it. A manager is at work while its team is.
+  await screen.findByRole("main", { name: "Docs lead" });
   await fill(user, "@");
-  await shows([codes, examples, lead, reference], codes);
-  await list("t14", "t15", "t11", "t13");
-  await shows([examples, codes, lead, reference], examples);
+  await shows([examples, reference, codes], examples);
+  await state("t14", "exited");
+  await shows([codes, reference, "1 older and ended"], codes);
 
-  // Moved: the same agent wherever its row goes. A row that comes beneath a still pointer doesn't take it.
-  await user.keyboard("{ArrowDown}{ArrowDown}");
-  await shows([examples, codes, lead, reference], lead);
-  await list("t11", "t14", "t15", "t13");
-  await shows([lead, examples, codes, reference], lead);
-  fireEvent.pointerEnter(options()[2]);
-  await list("t14", "t15", "t13", "t11");
-  await shows([examples, codes, reference, lead], lead);
+  // Moved: the same row wherever it goes. A row that comes beneath a still pointer doesn't take it.
+  await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}{ArrowUp}");
+  await shows([codes, reference, "1 older and ended"], codes);
+  await state("t14", "running");
+  await shows([examples, reference, codes], codes);
+  fireEvent.pointerEnter(mentionRows()[0]);
+  await state("t14", "exited");
+  await shows([codes, reference, "1 older and ended"], codes);
 
-  // Gone: the nearest row, and that agent from then on.
-  await list("t14", "t15", "t13");
-  await shows([examples, codes, reference, "Master"], "Master");
-  await user.keyboard("{ArrowUp}");
-  await list("t13", "t14", "t15");
-  await shows([reference, examples, codes, "Master"], reference);
-  await user.keyboard("{Enter}");
-  await waitFor(() => expect(composer().textContent).toBe("@API reference lead "));
-
-  // Another word starts from its first row.
+  // Gone: the nearest row, here the first chat it opens. Another word starts from its first row.
+  await user.keyboard("{ArrowUp}{Enter}");
+  await shows([codes, reference, examples], examples);
   await fill(user, "@e");
+  await waitFor(() => expect(mentionRows()[0]).toHaveAttribute("aria-selected", "true"));
   await user.keyboard("{ArrowDown}");
-  await shows([reference, examples], examples);
-  await user.keyboard("n");
-  await user.keyboard("{Backspace}");
-  await shows([reference, examples], reference);
+  await waitFor(() => expect(mentionRows()[1]).toHaveAttribute("aria-selected", "true"));
+  await user.keyboard("r");
+  await waitFor(() => expect(mentionRows()[0]).toHaveAttribute("aria-selected", "true"));
 });
 
 test("mentions agents and tasks with @ and sends their references", async () => {
@@ -116,13 +139,15 @@ test("mentions agents and tasks with @ and sends their references", async () => 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("listbox", { name: "Mention" })).toBeNull());
   await fill(user, "Ask @fix");
-  const mentions = () => within(screen.getByRole("listbox", { name: "Mention" })).getAllByRole("option");
-  await waitFor(() => expect(mentions()).toHaveLength(1));
-  // The provider shows once history, which carries the conversation key, has loaded.
-  await waitFor(() => expect(mentions()[0]).toHaveTextContent(/vendetta(Claude|Codex|Omp)/));
+  // It is in another project, with the two that work under it: Enter opens all of them.
+  await waitFor(() => expect(mentionRows().map(rowName)).toEqual(["3 more in All"]));
   await user.keyboard("{Enter}");
+  await waitFor(() => expect(mentionRows()).toHaveLength(3));
+  for (const el of mentionRows()) expect(el.querySelector(".mention__place")).toHaveTextContent(/^vendetta( · under Fix the HUD resize)?$/);
+  await user.click(mentionRows().find((el) => rowName(el) === "Fix the HUD resize")!);
   await waitFor(() => expect(composer().textContent).toBe("Ask @Fix the HUD resize "));
   await user.keyboard("about @renew");
+  await user.click(await screen.findByRole("option", { name: "1 more in All" }));
   await user.click(await screen.findByRole("option", { name: /Renew the domain/ }));
   await waitFor(() => expect(composer().textContent).toBe("Ask @Fix the HUD resize about @Renew the domain "));
   await user.keyboard("{Enter}");
