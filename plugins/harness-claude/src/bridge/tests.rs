@@ -717,8 +717,10 @@ fn interrupt_needs_a_running_turn_without_a_question() {
     );
     host.snapshot.as_mut().unwrap().state = State::Input;
     assert!(interrupt(&host).is_err(), "a question is open");
+    // A turn that waits on an approval ends too, for no message of Send now's.
     host.snapshot.as_mut().unwrap().state = State::Approval;
-    assert!(interrupt(&host).is_err(), "a permission dialog is open");
+    assert_eq!(interrupt(&host).unwrap(), Some(json!({"op":"interrupt"})));
+    assert!(interrupt_as(&host, true).is_err(), "Send now");
     host.snapshot.as_mut().unwrap().state = State::Running;
     host.healthy = None;
     assert!(interrupt(&host).is_err(), "stale");

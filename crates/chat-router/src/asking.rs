@@ -1402,6 +1402,20 @@ impl Router {
             self.callback_refusal(update, &why);
             return Ok(());
         }
+        // Only the answer was refused, as while a plan's dialog is not on the
+        // agent's screen: it can still be answered.
+        if let Ok(receipt) = &answer
+            && receipt["answered"] != true
+            && receipt["reason"] == "invalid"
+        {
+            self.state.topics[index].approvals.insert(at, menu);
+            self.save()?;
+            self.callback_refusal(
+                update,
+                "The dialog is not on the agent's screen right now. Nothing was answered.",
+            );
+            return Ok(());
+        }
         // The card says how it ended, in place of its buttons, and when it
         // was refused, why it can no longer be answered.
         let (decision, answerable) = match &answer {

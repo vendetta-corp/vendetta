@@ -628,6 +628,8 @@ export class NativeBridge {
     this.waitingOn = null;
     // Whether dialogs are known by Claude's state alone (register.js).
     this.dialogsByState = false;
+    // Claude's last permission mode other than planning, once known.
+    this.workMode = undefined;
     // Compactions of the main conversation under way.
     this.compactions = 0;
     this.busy = false;
@@ -862,6 +864,7 @@ export class NativeBridge {
   }
   // Tells of the dialogs `agents` opened; one not listed yet has no task to name.
   dialogShown(api, agents) {
+    if (this.dialogsByState) this.plansShown(api);
     const named = agents.every(agent => this.agents.has(agent));
     void (named ? Promise.resolve() : this.refreshAgents(api)).then(() => this.publish(api));
   }
@@ -873,7 +876,8 @@ export class NativeBridge {
     let left = MAX_APPROVALS_TEXT;
     for (const [toolUseId, ask] of this.asks) {
       if (!ask.shown || ask.answer || this.askedCall(toolUseId)?.approval || this.askedCall(toolUseId)?.planned) continue;
-      const approval = ask.plan?.shown ? { id: ask.id, tool: ask.tool, input: {}, full: {}, whole: false, plan: ask.plan.shown, reason: null } : { id: ask.id, tool: ask.tool, input: ask.shownInput, full: ask.full, whole: ask.whole, reason: ask.reason,
+      const approval = ask.plan?.shown ? { id: ask.id, tool: ask.tool, input: {}, full: {}, whole: false, plan: ask.plan.shown, reason: null,
+        ...(this.dialogsByState ? { typed: this.workMode ?? 'default' } : {}) } : { id: ask.id, tool: ask.tool, input: ask.shownInput, full: ask.full, whole: ask.whole, reason: ask.reason,
         ...(ask.agent === null ? {} : { agent: this.maker(ask.agent) }),
         ...(ask.remote && this.askedCall(toolUseId)?.interrupt ? {} : { terminal: true }) };
       approval.call = toolUseId;
@@ -923,10 +927,25 @@ export class NativeBridge {
     if (e.tool_name !== 'ExitPlanMode' || typeof e.agent_id === 'string') return undefined;
     const input = JSON.stringify(e.tool_input ?? null);
     const [id, ask] = [...this.asks].findLast(([, ask]) => ask.shown && ask.plans && ask.input === input) ?? [];
-    const entry = id && this.tools.get(id);
-    const plan = entry && planOf(e.tool_input, argumentText);
+    return id === undefined ? undefined : this.holdPlan(api, id, ask, e.tool_input);
+  }
+  // With no handler for its dialog, a plan is held beside it: a rejection ends
+  // the call, as for any other tool, and only the dialog's own keys approve it,
+  // which the worker types.
+  plansShown(api) {
+    for (const [id, ask] of this.asks) {
+      if (!ask.shown || !ask.plans || ask.plan !== undefined) continue;
+      const entry = this.tools.get(id);
+      void this.holdPlan(api, id, ask, JSON.parse(ask.input)).then(decision => {
+        if (decision) entry.interrupt({ deny: decision.message });
+      });
+    }
+  }
+  async holdPlan(api, id, ask, input) {
+    const entry = this.tools.get(id);
+    const plan = entry && planOf(input, argumentText);
+    ask.plan = plan ?? null;
     if (!plan) return undefined;
-    ask.plan = plan;
     const held = {
       open: () => this.asks.get(id) === ask && this.tools.get(id) === entry,
       refuse: answer => this.settlePlan(api, answer, 'rejected'),
@@ -936,6 +955,7 @@ export class NativeBridge {
         void this.publish(api);
       },
       given: answer => { ask.answer = null; entry.planned = { answer, plan: plan.text }; },
+      ...(this.dialogsByState ? { typed: answer => this.settlePlan(api, answer, 'terminal') } : {}),
     };
     try { return await awaitPlan(api, ask, held, argumentText); } catch {
       // Claude can't be held: the terminal's alone, as without Vendetta.
@@ -1264,6 +1284,8 @@ export class NativeBridge {
     try {
       const mode = (await api.engine.mode())?.value;
       this.permissionMode = typeof mode === 'string' && mode.length <= 64 ? mode : undefined;
+      // The mode an approved plan goes on in: the one before it was planned.
+      if (this.permissionMode !== undefined && this.permissionMode !== 'plan') this.workMode = this.permissionMode;
     } catch { /* Unknown stays absent. */ }
     return this.permissionMode !== before;
   }
@@ -2063,10 +2085,18 @@ export class NativeBridge {
   // still streams, is refused before it starts, and the turn ends at its next
   // step. Acceptance is that turn's completion; a turn still streaming when
   // no tool runs any more is aborted, as one without a running tool is at once.
+  // A call whose permission dialog is open ends so too, unanswered, which closes
+  // the dialog: a subagent's as well, with or without a main turn. Send now
+  // closes none.
   async interrupt(api, command, socket) {
     const turnId = this.currentTurn;
     const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion');
-    if (turnId === null || this.state !== 'running' || blocking || this.asking() || this.cancellation) return this.settle(api, command, 'rejected', socket);
+    const asking = this.asking();
+    const running = turnId !== null && this.state === 'running';
+    if (!(running || asking) || blocking || (asking && command.held === true) || this.cancellation) return this.settle(api, command, 'rejected', socket);
+    const asked = [...this.asks].filter(([, ask]) => ask.shown && ask.agent !== null).map(([id]) => this.agentCalls.get(id)).filter(Boolean);
+    for (const entry of asked) entry.interrupt({ deny: INTERRUPTED });
+    if (!running) return this.settle(api, command, asked.length ? 'accepted' : 'rejected', socket);
     this.pending = command;
     this.keepHeld = turnId;
     // Send now stops the turn only for prompts still held, and never a turn
@@ -2078,16 +2108,16 @@ export class NativeBridge {
       if (this.pending === command) this.pending = null;
       return this.settle(api, command, refused, socket);
     }
-    const running = [...this.tools.values()].filter(entry => entry.interrupt);
+    const calls = [...this.tools.values()].filter(entry => entry.interrupt);
     let status = 'uncertain';
     try {
       const ended = new Promise(resolve => { this.interruption = { turnId, ended: resolve }; });
       this.approved.calls = [];
       let done = false;
-      if (running.length) {
+      if (calls.length) {
         let timer;
         const waited = new Promise(resolve => { timer = api.clock.after(2000, () => resolve(false)); });
-        for (const entry of running) entry.interrupt({ deny: INTERRUPTED });
+        for (const entry of calls) entry.interrupt({ deny: INTERRUPTED });
         done = await Promise.race([ended, waited]);
         timer.cancel();
       }
@@ -2098,7 +2128,7 @@ export class NativeBridge {
       status = done ? 'accepted' : 'uncertain';
     } catch {
       // Claude refuses a turn that is no longer running, which aborts nothing.
-      if (this.currentTurn !== turnId) status = running.length ? 'accepted' : 'rejected';
+      if (this.currentTurn !== turnId) status = calls.length || asked.length ? 'accepted' : 'rejected';
     }
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);

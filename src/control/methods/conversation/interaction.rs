@@ -244,7 +244,7 @@ pub(super) fn answer_agent_approval(
             ..ApprovalAnswered::default()
         })?)
     };
-    let Ok((_, agent)) = control.resolve(&args.id) else {
+    let Ok((pane, agent)) = control.resolve(&args.id) else {
         return refused("exited");
     };
     if agent.state != State::Approval {
@@ -259,6 +259,8 @@ pub(super) fn answer_agent_approval(
     match vendetta_agents::agents::interactive::approve(
         &agent,
         &start,
+        pane.as_ref(),
+        &*control.terminals,
         &args.approval_id,
         args.allow,
         args.words.as_deref(),

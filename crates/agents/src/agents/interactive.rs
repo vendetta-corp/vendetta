@@ -1,6 +1,7 @@
 //! Exact-process native question and image IPC (with `crates/harness/integrations/interactive.ts`).
 
 use crate::agents::{listed::Stale, message_log::Sending, prompts::Delivery};
+use crate::terminals::terminal::{Pane, Terminal};
 use crate::{
     agents::discovery::Agent, agents::harness::commands::Reported, agents::transcripts::ToolCall,
 };
@@ -843,10 +844,13 @@ pub fn read_approvals(
 /// about, refused, or, approved, unrun for the agent to make again; omp's
 /// extension closes its dialog as that answer. A plan is approved for the agent
 /// to go on with, or rejected with the owner's `words`, which nothing else
-/// takes. Accepted only once the bridge has.
+/// takes. Accepted only once the bridge has. A plan whose Allow is `typed` is
+/// approved in its dialog in `pane`, once the bridge has found it unchanged.
 pub fn approve(
     agent: &Agent,
     start: &str,
+    pane: Option<&Pane>,
+    host: &dyn Terminal,
     approval_id: &str,
     allow: bool,
     words: Option<&str>,
@@ -880,7 +884,24 @@ pub fn approve(
     let response = client.send_answer(answer, || {
         let approvals = read_approvals(agent, start)?;
         Ok(approvals.iter().any(|open| open.id == approval_id))
-    })?;
+    });
+    if let (true, Some(mode), Err(error)) = (allow, &current.typed, &response)
+        && matches!(error.downcast_ref(), Some(InputBlockReason::TerminalPrompt))
+    {
+        use crate::agents::dialogs::{Outcome, approve_plan};
+        return match approve_plan(agent, start, pane, host, approval_id, mode)? {
+            Outcome::Answered => Ok(()),
+            Outcome::Refused("no_terminal" | "terminal_only") => {
+                Err(rejection("Only the agent's terminal can approve that plan"))
+            }
+            Outcome::Refused(_) => Err(refusal(
+                "The plan's dialog is not on the agent's screen",
+                Refusal::Invalid,
+            )),
+            _ => bail!("The plan's dialog was not seen closing"),
+        };
+    }
+    let response = response?;
     ensure!(
         response.submitted == Some(true),
         "Native approval was not acknowledged"

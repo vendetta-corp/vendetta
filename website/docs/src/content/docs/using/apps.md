@@ -280,7 +280,8 @@ session.
 When Claude Code finishes a plan, its card shows the whole plan, with **Approve** and **Reject**.
 Approved, Claude goes on with it in the permission mode it had before planning. **Reject** asks what
 should change; what you write, if anything, reaches Claude, which goes on planning. A plan that
-changes gets a new card. Answer it in its chat or in the terminal; everywhere else it only opens its
+changes gets a new card. **Interrupt** ends the turn with a plan or approval unanswered, so the agent
+can then be stopped or deleted. Answer it in its chat or in the terminal; everywhere else it only opens its
 chat. A plan over 48 KB, a subagent's, and one under a company's managed Claude settings or a Claude
 Team or Enterprise login wait in the terminal.
 

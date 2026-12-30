@@ -895,6 +895,7 @@ fn the_owner_answers_each_open_permission_dialog_once() {
         response
     };
 
+    let host = crate::agents::any_terminal_tests::Stub::new(None);
     // Read for the apps: the call and its command whole.
     let server = fixture.serve(vec![with(json!([open, subagents]), None)]);
     let approvals = read_approvals(&agent, &start).unwrap();
@@ -912,17 +913,31 @@ fn the_owner_answers_each_open_permission_dialog_once() {
             with(json!([open, subagents]), None),
             with(json!([]), Some(true)),
         ]);
-        approve(&agent, &start, id, allow, None, false).unwrap();
+        approve(&agent, &start, None, &host, id, allow, None, false).unwrap();
         let requests = server.join().unwrap();
         assert_eq!(requests[1]["op"], "approve");
         assert_eq!(requests[1]["approval_id"], id);
         assert_eq!(requests[1]["allow"], allow);
     }
 
+    // A plan its bridge can only show is approved in the agent's terminal: refused, nothing
+    // typed, where it has none.
+    let mut plan = open.clone();
+    plan["plan"] = json!("# Plan");
+    plan["typed"] = json!("default");
+    let mut shown = with(json!([]), None);
+    shown["ok"] = json!(false);
+    shown["rejected"] = json!(false);
+    shown["error"] = json!("terminal_prompt");
+    let server = fixture.serve(vec![with(json!([plan]), None), shown]);
+    let error = approve(&agent, &start, None, &host, NONCE, true, None, false).unwrap_err();
+    assert_eq!(refusal_of(&error), Some(Refusal::Unreachable), "{error:#}");
+    server.join().unwrap();
+
     // Closed, or only another dialog open: refused, nothing sent.
     for current in [json!([]), json!([subagents])] {
         let server = fixture.serve(vec![with(current, None)]);
-        let error = approve(&agent, &start, NONCE, true, None, false).unwrap_err();
+        let error = approve(&agent, &start, None, &host, NONCE, true, None, false).unwrap_err();
         assert_eq!(refusal_of(&error), Some(Refusal::Closed));
         assert_eq!(server.join().unwrap().len(), 1);
         fixture.no_dispatch();
@@ -930,7 +945,7 @@ fn the_owner_answers_each_open_permission_dialog_once() {
 
     // Unacknowledged: uncertain, never a refusal.
     let server = fixture.serve(vec![with(json!([open]), None), with(json!([open]), None)]);
-    let error = approve(&agent, &start, NONCE, true, None, false).unwrap_err();
+    let error = approve(&agent, &start, None, &host, NONCE, true, None, false).unwrap_err();
     assert!(!rejected(&error));
     server.join().unwrap();
 

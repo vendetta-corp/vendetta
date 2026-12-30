@@ -1146,16 +1146,32 @@ pub(super) fn interrupt_agent(
         })?)
     };
     // Checks before sending are read-only; their rejection sends nothing.
-    let (pane, agent) = match control.writable(&args.id, true) {
-        Ok(target) => target,
-        Err(error) => return reject(InputBlockReason::from_error(error)),
+    let target = match control
+        .writable(&args.id, true)
+        .map_err(InputBlockReason::from_error)
+    {
+        Err(InputBlockReason::Approval) if args.approval => control
+            .controllable(&args.id)
+            .map_err(InputBlockReason::from_error),
+        target => target,
     };
+    let (pane, agent) = match target {
+        Ok(target) => target,
+        Err(reason) => return reject(reason),
+    };
+    // The owner ends a turn that waits on an approval, through a bridge: a key
+    // would be an answer.
+    let approval = agent.state == State::Approval;
+    if approval && !vendetta_agents::agents::harness::of(&agent).native_interaction {
+        return reject(InputBlockReason::Approval);
+    }
     // Its turn waits on the owner's answer, and a key would be one.
     if agent.question_pending {
         return reject(InputBlockReason::QuestionPending);
     }
     // A harness that reads its screen may show work its status does not.
     if agent.state != State::Running
+        && !approval
         && !vendetta_agents::agents::screen_input::runs_on_screen(
             &agent,
             pane.as_ref(),

@@ -188,11 +188,11 @@ fn option(line: &str) -> Option<(usize, DialogOption)> {
 }
 
 /// A dialog of options numbered from 1, the lines before the first its
-/// question.
+/// question: a plan there may number its own.
 fn choice(region: &[&str]) -> Option<Blocker> {
     let first = region
         .iter()
-        .position(|line| option(line).is_some_and(|(n, _)| n == 1))?;
+        .rposition(|line| option(line).is_some_and(|(n, _)| n == 1))?;
     let mut options = Vec::new();
     for line in &region[first..] {
         match option(line) {
@@ -330,6 +330,28 @@ mod tests {
         };
         assert_eq!(options.len(), 4);
         assert_eq!(options[3].label, "Chat about this");
+    }
+
+    /// A plan's own numbered steps are its question's, not its options.
+    #[test]
+    fn a_plan_that_numbers_its_steps_is_asked_with_the_dialogs_options() {
+        let plan = "   Ready to code?\n   Here is Claude's plan:\n  ╌╌╌╌╌╌╌╌╌╌\n   Plan\n   1. One\n   2. Two\n  ╌╌╌╌╌╌╌╌╌╌\n  ──────────\n   Would you like to proceed?\n\n   ❯ 1. Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session\n     2. Yes, manually approve edits\n     3. Tell Claude what to change\n        shift+tab to approve with this feedback\n\n   ctrl+g to edit in Vim · ~/.claude/plans/a.md · esc to cancel";
+        let Some(Blocker::Choice {
+            question, options, ..
+        }) = blocker(&under(plan))
+        else {
+            panic!("not a choice");
+        };
+        assert!(question.unwrap().ends_with("\nWould you like to proceed?"));
+        let labels: Vec<_> = options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session",
+                "Yes, manually approve edits",
+                "Tell Claude what to change"
+            ]
+        );
     }
 
     /// A model switch the Mod sees no hook of: only the worker reads which.

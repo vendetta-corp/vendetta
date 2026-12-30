@@ -967,14 +967,15 @@ impl<H: Harness> Host<H> {
                 ))
             }
             Operation::Interrupt { held, prompt } => {
-                // The harness repeats these guards and aborts only the main loop's turn.
+                // The harness repeats these guards and aborts only the main loop's turn. A
+                // plain interrupt ends a turn that waits on an approval too, unanswered.
                 ensure!(
                     self.fresh()
                         && self.pending.is_none()
-                        && self
-                            .snapshot
-                            .as_ref()
-                            .is_some_and(|s| s.state == State::Running && s.question.is_none()),
+                        && self.snapshot.as_ref().is_some_and(|s| {
+                            (s.state == State::Running || s.state == State::Approval && !held)
+                                && s.question.is_none()
+                        }),
                     "Interrupt unavailable"
                 );
                 ensure!(prompt.is_none() || held, "Only Send now names its prompt");
