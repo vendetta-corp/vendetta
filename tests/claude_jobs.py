@@ -117,24 +117,32 @@ def check(headless):
                 return next((one for one in rpc.call('list_agents')['agents']
                              if one['provider'] == 'claude' and state in (None, one['state'])), None)
 
+            # The list may hold no agent for a moment: these two answer None then.
             def jobs(job=None):
-                return rpc.call('read_agent_jobs', {'conversation_key': agent()['conversation_key'],
-                                                    **({'job': job} if job else {})})
+                one = agent()
+                return one and rpc.call('read_agent_jobs', {'conversation_key': one['conversation_key'],
+                                                            **({'job': job} if job else {})})
 
             def doing():
-                told = rpc.call('read_agent_progress', {'id': agent()['id'], 'from_turn_start': True})
+                one = agent()
+                if not one:
+                    return None
+                told = rpc.call('read_agent_progress', {'id': one['id'], 'from_turn_start': True})
                 return [call for call in told['tools'] if not call.get('done')]
 
             def now():
                 screen = '' if headless else tmux('capture-pane', '-p', '-t', 'jobs')
-                return f'{agent()}\n{jobs() if agent() else None}\n{doing() if agent() else None}\n{screen}\n{log.read_text(errors="replace")[-3000:]}'
+                return f'{agent()}\n{jobs()}\n{doing()}\n{screen}\n{log.read_text(errors="replace")[-3000:]}'
 
             def listed(*names, running=True, timeout=30):
                 """The list holds just `names`, and the agent says as many and is working."""
                 def holds():
                     told, one = jobs(), agent()
+                    if not told or not one:
+                        return None
                     count = one.get('running_jobs', 0)
-                    return (sorted(job.get('title') for job in told['jobs']) == sorted(names)
+                    # Claude may list a job a moment before its transcript has the title.
+                    return (sorted(job.get('title') or '' for job in told['jobs']) == sorted(names)
                             and not told.get('untold') and count == len(names)
                             and (one['state'] == 'running') == running) and told
                 return wait(holds, lambda: f'Not just {names}: {now()}', timeout=timeout)['jobs']
@@ -180,7 +188,7 @@ def check(headless):
 
             for name, said in (('Owned command', 'command-said'), ('Owned watcher', 'watcher-said')):
                 told = wait(lambda: (lambda o: o if said in (o.get('output') or '') else None)(
-                    jobs(started[name])['open']), lambda: f'{name}: {jobs(started[name])}')
+                    (jobs(started[name]) or {}).get('open') or {}), lambda: f'{name}: {jobs(started[name])}')
                 assert not told.get('ended'), told
             assert list(own.glob('claude-*/*/*/tasks/*.output')), sorted(own.rglob('*'))
             print('PASS their output is read from Claude\'s own temporary folder', flush=True)
@@ -193,7 +201,7 @@ def check(headless):
                         mod.write('\n// A deploy changed the Mod.\n')
             stopped = rpc.call('interrupt_agent', {'id': agent()['id']})
             assert stopped.get('interrupt_sent') is True, stopped
-            wait(lambda: not doing(), now)
+            wait(lambda: doing() == [], now)
             if not headless:
                 wait(lambda: helpers() - before, lambda: f'Claude did not reload the Mod: {now()}', timeout=60)
             listed(*every[:2])
