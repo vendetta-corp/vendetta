@@ -148,7 +148,7 @@ impl Keeper {
         let mut keeper = Self::new(host, before, None, None)?;
         keeper.joining = true;
         let desk = &mut keeper.desk;
-        keeper.asks.restore(desk, &noted["asks"]);
+        keeper.asks.restore(&noted["asks"]);
         keeper.turns.restore(desk, &noted["turns"]);
         keeper.work.restore(desk, &noted["work"]);
         keeper.hooks.restore(desk, &noted["hooks"]);

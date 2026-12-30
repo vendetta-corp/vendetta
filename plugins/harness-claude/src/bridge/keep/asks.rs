@@ -41,6 +41,8 @@ struct Open {
 pub(super) struct Asked {
     /// Oldest first.
     open: Vec<Open>,
+    /// The forms the keeper before had open, until Claude says whether its turn goes on.
+    earlier: Vec<String>,
     /// The sub-agents begun, by id, and the task of each.
     tasks: VecDeque<(String, String)>,
     /// The mode asked for, until Claude answers: its request, and the command that goes on then.
@@ -57,26 +59,32 @@ impl Asked {
             Asks::Card(card) => card.is_form(),
             Asks::Call(..) => false,
         });
-        let forms: Vec<_> = forms.map(|open| &open.request).collect();
+        let forms = forms.map(|open| &open.request).chain(&self.earlier);
+        let forms: Vec<_> = forms.collect();
         json!({"forms": forms, "before": self.before})
     }
 
-    /// What such a form asked is gone, so the owner can only decline it.
-    pub(super) fn restore(&mut self, desk: &mut Desk, noted: &Value) {
+    pub(super) fn restore(&mut self, noted: &Value) {
         self.before = noted["before"].as_str().map(str::to_owned);
-        for form in noted["forms"].as_array().into_iter().flatten() {
-            self.form(desk, form.as_str().unwrap_or_default(), &Value::Null);
-        }
+        let forms = noted["forms"].as_array().into_iter().flatten();
+        self.earlier = forms
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect();
     }
 
     pub(super) fn rejoined(&mut self, desk: &mut Desk, claude: &Value) {
         if let Some(mode) = claude["current_permission_mode"].as_str() {
             self.now(desk, mode);
         }
+        let forms = std::mem::take(&mut self.earlier);
         // Its turn is over, and what it waited on with it.
         if claude["session_state"] == "idle" {
             self.open.clear();
-            self.show(desk);
+            return self.show(desk);
+        }
+        // What such a form asked is gone, so the owner can only decline it.
+        for form in forms {
+            self.form(desk, &form, &Value::Null);
         }
     }
 
@@ -86,6 +94,7 @@ impl Asked {
         // Answered another way, or its turn was interrupted.
         if line["type"] == "control_cancel_request" {
             self.open.retain(|open| line["request_id"] != open.request);
+            self.earlier.retain(|form| line["request_id"] != *form);
             self.show(desk);
         }
         if line["type"] == "system" {

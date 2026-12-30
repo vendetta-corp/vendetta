@@ -529,6 +529,21 @@ fn a_form_open_as_the_keeper_changes_can_be_declined() {
     form(&mut was, json!({"name": {"type": "string"}}), Value::Null);
     let noted = was.noted().to_string();
     assert!(!noted.contains("It asks"), "{noted}");
+    // Before Claude answers the next one, none shows, and a third would still know of it.
+    let folder = tempfile::tempdir().unwrap();
+    let was_of = &was.desk.host.identity;
+    let identity = Identity {
+        provider: ID.to_string(),
+        pid: was_of.pid,
+        process_start: was_of.process_start.clone(),
+        session_id: was_of.session_id.clone(),
+    };
+    let host = Host::new(identity, folder.path().join("record.json"), &[]).unwrap();
+    let mut keeper = Keeper::over(host, Default::default(), &was.noted()).unwrap();
+    keeper.settle();
+    assert_eq!(state(&keeper), State::Unknown);
+    assert!(snapshot(&keeper).question.is_none());
+    assert_eq!(keeper.noted()["asks"], was.noted()["asks"]);
     let (mut keeper, _folder) = next(&was, Default::default(), "requires_action", json!([]));
     assert_eq!(state(&keeper), State::Input);
     only_declines(&keeper);
