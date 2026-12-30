@@ -5,8 +5,6 @@ import { topics } from "./world";
 
 /** A chat's jobs as the wire lists them, each with what opening it gives (`command`, `output`, …). */
 const jobs: Record<string, J[]> = {};
-/** Every request, in order. */
-let asked: J[] = [];
 /** How the next answers go: whole, as an agent whose harness has no words for them, or refused as a server that lacks the request. */
 let how = "told";
 /** Requests kept back, while they are. */
@@ -14,7 +12,6 @@ let holding: { ws: any; frame: J }[] | undefined;
 
 /** Answers `agent_jobs {request, topic?, job?}` with `agent_jobs_result`. */
 export function handleAgentJobs(ws: any, frame: J) {
-  asked.push({ topic: frame.topic, ...(frame.job ? { job: frame.job } : {}) });
   if (holding) return void holding.push({ ws, frame });
   answer(ws, frame);
 }
@@ -29,9 +26,8 @@ function answer(ws: any, frame: J) {
   out(ws, JSON.stringify({ type: "agent_jobs_result", request: frame.request, topic: frame.topic, jobs: reply }));
 }
 
-/** `/jobs?topic=&jobs=[…]&age={id: ms}&how=told|untold|refused`: a chat's background jobs change. `hold` keeps answers back, `release` gives them; `/jobs-asked`: every request so far. */
+/** `/jobs?topic=&jobs=[…]&age={id: ms}&how=told|untold|refused`: a chat's background jobs change. `hold` keeps answers back, `release` gives them. */
 export function jobsRoute(url: URL): Response | undefined {
-  if (url.pathname === "/jobs-asked") return Response.json(asked);
   if (url.pathname !== "/jobs") return undefined;
   how = url.searchParams.get("how") ?? how;
   if (url.searchParams.has("hold")) holding ??= [];
@@ -52,7 +48,6 @@ export function jobsRoute(url: URL): Response | undefined {
 
 export function resetJobs() {
   for (const topic of Object.keys(jobs)) delete jobs[topic];
-  asked = [];
   how = "told";
   holding = undefined;
 }

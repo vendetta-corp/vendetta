@@ -1,17 +1,24 @@
 // The strip on a chat's message box opens its agent's background jobs, whatever its state, and each job its command and output.
-import { expect, test, vi } from "vitest";
-import { all, mock, openAbout, openApp, screen, strip, waitFor, within } from "../test/app";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { all, mock, openAbout, openApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
 
 const build = { id: "b1", kind: "command", title: "Build the site", command: "bun run build \\\n  --minify", output: "Collecting pages\n**not bold** https://example.com/a\n" };
 const server = { id: "b2", kind: "server", title: "Start the preview server", command: "bun run dev", output: "" };
 const helper = { id: "sa1", kind: "subagent", title: "Review the diff" };
 
 const jobs = (topic: string, list: object[], more = "") => mock(`/jobs?topic=${topic}&jobs=${encodeURIComponent(JSON.stringify(list))}&age=${encodeURIComponent(JSON.stringify({ b1: 12_000, b2: 2_460_000 }))}${more}`);
-const asked = async () => JSON.parse(await mock("/jobs-asked")) as { topic: string; job?: string }[];
+/** Every read of jobs the page asked for so far. */
+const asked = () => sentFrames(["agent_jobs"]).map(({ topic, job }) => ({ topic, ...(job ? { job } : {}) }));
+/** Longer than the list or an open job rests between two reads: one still reading has asked again. */
+const rest = () => vi.advanceTimersByTimeAsync(6000);
 const listed = () => screen.queryByRole("list", { name: "Background jobs" });
 const rows = () => all(".subagents__text", listed()!).map((row) => [...row.children].map((el) => el.textContent));
 const sheet = (name: string) => screen.queryByRole("dialog", { name });
 const section = (label: string) => document.querySelector(`.job-sheet [data-section="${label}"] code`)?.textContent;
+
+// The page's timers also run on by themselves, as its link and the mock are real.
+beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] }));
+afterEach(() => void vi.useRealTimers());
 
 test("what waits on background work opens its jobs, and a job its whole command and its output, as it grows, until it ends", async () => {
   const { user } = await openApp("#/topic/t4");
@@ -19,7 +26,7 @@ test("what waits on background work opens its jobs, and a job its whole command 
   await mock(`/state?topic=t4&state=running&jobs=1&ended=${12 * 60_000}`);
   await waitFor(() => expect(strip()).toHaveTextContent(/^Background · 1 job12m$/));
   // Nothing is read before it is looked at.
-  expect(await asked()).toEqual([]);
+  expect(asked()).toEqual([]);
   await user.click(strip()!);
   await waitFor(() => expect(rows()).toEqual([["Build the site", "Command"], ["Start the preview server", "Server"]]));
   expect(all(".subagents__time", listed()!).map((el) => el.textContent)).toEqual([expect.stringMatching(/^1\ds$/), "41m"]);
@@ -32,7 +39,7 @@ test("what waits on background work opens its jobs, and a job its whole command 
   await jobs("t4", [{ ...build, output: "Wrote 48 pages\n", output_truncated: true }, server]);
   await waitFor(() => expect(section("output")).toBe("Wrote 48 pages\n"));
   expect(sheet("Build the site")).toHaveTextContent("Earlier output is not shown");
-  expect((await asked()).at(-1)).toEqual({ topic: "t4", job: "b1" });
+  expect(asked().at(-1)).toEqual({ topic: "t4", job: "b1" });
 
   // It ends, the last one: its sheet says so and keeps what it showed, and asks no more.
   await jobs("t4", []);
@@ -41,9 +48,9 @@ test("what waits on background work opens its jobs, and a job its whole command 
   await waitFor(() => expect(strip()).toBeNull());
   expect(section("command")).toBe(build.command);
   expect(section("output")).toBe("Wrote 48 pages\n");
-  const reads = (await asked()).length;
-  await new Promise((resolve) => setTimeout(resolve, 2500));
-  expect((await asked()).length).toBe(reads);
+  const reads = asked().length;
+  await rest();
+  expect(asked().length).toBe(reads);
 });
 
 test("a server left running is a quiet entry on a ready chat, and beside what a running turn does", async () => {
@@ -93,7 +100,7 @@ test("jobs are read only while they show on a visible page, one read at a time, 
   await jobs("t4", [build, server], "&hold=1");
   await waitFor(() => expect(strip()).not.toBeNull());
   await user.click(strip()!);
-  await waitFor(async () => expect(await asked()).toHaveLength(1));
+  await waitFor(() => expect(asked()).toHaveLength(1));
   const hidden = vi.spyOn(document, "visibilityState", "get");
   const turns = (state: DocumentVisibilityState) => {
     hidden.mockReturnValue(state);
@@ -103,15 +110,15 @@ test("jobs are read only while they show on a visible page, one read at a time, 
     // Shown again while the first is still on its way: not asked twice.
     turns("hidden");
     turns("visible");
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(await asked()).toHaveLength(1);
+    await rest();
+    expect(asked()).toHaveLength(1);
     turns("hidden");
     await mock("/jobs?release=1");
     await waitFor(() => expect(rows()).toHaveLength(2));
-    await new Promise((resolve) => setTimeout(resolve, 5500));
-    expect(await asked()).toHaveLength(1);
+    await rest();
+    expect(asked()).toHaveLength(1);
     turns("visible");
-    await waitFor(async () => expect(await asked()).toHaveLength(2));
+    await waitFor(() => expect(asked()).toHaveLength(2));
   } finally {
     hidden.mockRestore();
   }
@@ -119,12 +126,15 @@ test("jobs are read only while they show on a visible page, one read at a time, 
   await waitFor(() => expect(rows()).toHaveLength(2));
   await mock("/jobs?hold=1");
   await user.click(within(listed()!).getByRole("button", { name: /Build the site/ }));
-  await waitFor(async () => expect((await asked()).at(-1)).toEqual({ topic: "t4", job: "b1" }));
+  await waitFor(() => expect(asked().at(-1)).toEqual({ topic: "t4", job: "b1" }));
   await user.click(within(sheet("Build the site")!).getByRole("button", { name: "Close" }));
   await user.click(strip()!);
-  const reads = (await asked()).length;
+  const reads = asked().length;
   await mock("/jobs?release=1");
-  await new Promise((resolve) => setTimeout(resolve, 2500));
+  // The link brings this after the answer.
+  await mock("/state?topic=t4&state=running");
+  await waitFor(() => expect(strip()!.querySelector(".strip__facts")).toHaveTextContent(/^2 jobs$/));
+  await rest();
   expect(sheet("Build the site")).toBeNull();
-  expect(await asked()).toHaveLength(reads);
+  expect(asked()).toHaveLength(reads);
 });
