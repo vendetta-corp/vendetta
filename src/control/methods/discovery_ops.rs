@@ -46,9 +46,12 @@ pub(super) type DiscoveredSessions = (Vec<TmuxSession>, Vec<(String, String)>);
 
 impl Control {
     /// Whether the process of the agent or recorded conversation `id` names is
-    /// proven exited.
+    /// proven exited, or went on to another conversation than that one.
     pub(super) fn agent_ended(&self, id: &str) -> bool {
         let process = if let Some(entry) = self.archives.get(id) {
+            if history::went_on(entry) {
+                return true;
+            }
             process_key(
                 &entry.boot,
                 &entry.provider,

@@ -1389,6 +1389,11 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             return Err(starting);
         }
     }
+    // Those a resume goes on with, though their process went on to another one.
+    let went_on: Vec<String> = (listed.iter())
+        .filter(|entry| entry.exited && history::went_on(entry))
+        .map(history::Entry::conversation)
+        .collect();
     for mut entry in listed {
         let is_master =
             vendetta_agents::agents::master_start::is_master(master, &entry.project, &entry.cwd);
@@ -1520,21 +1525,20 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 .is_none_or(|entries| entries.iter().all(|e| e["conversation_key"] != *key))
         })
         .collect();
+    let (mut recorded, mut deleted) = (went_on, Vec::new());
     if !left_out.is_empty() {
-        let deleted = history::deleted_for_good(&left_out).unwrap_or_else(|error| {
+        deleted = history::deleted_for_good(&left_out).unwrap_or_else(|error| {
             eprintln!("Which conversations were deleted can't be told: {error:#}");
             Vec::new()
         });
-        for (field, keys) in [
-            ("recorded", history::recorded_of(&left_out)),
-            ("deleted", deleted),
-        ] {
-            if !keys.is_empty() {
-                listing[field] = keys
-                    .into_iter()
-                    .map(|key| json!({"conversation_key": key}))
-                    .collect();
-            }
+        recorded.extend(history::recorded_of(&left_out));
+    }
+    for (field, keys) in [("recorded", recorded), ("deleted", deleted)] {
+        if !keys.is_empty() {
+            listing[field] = keys
+                .into_iter()
+                .map(|key| json!({"conversation_key": key}))
+                .collect();
         }
     }
     if history::unread() != unread {

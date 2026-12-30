@@ -982,6 +982,12 @@ impl Router {
             if runs_again(&entries, &key, &process_key) {
                 return Ok(Conversation::Runs);
             }
+            // Its process went on to another conversation, as after `/clear`: that one stays.
+            let went_on = (history["recorded"].as_array().into_iter().flatten())
+                .any(|recorded| recorded["conversation_key"] == key.as_str());
+            if went_on && entries.iter().any(|entry| ours(&entry)) {
+                break None;
+            }
             let live = entries
                 .iter()
                 .filter(ours)

@@ -290,8 +290,10 @@ with `exited: false`; asked with `conversation_key` while that list is `partial`
 leaves out can't resume. A key of a running sandbox's or another worker's conversation is
 asked of that sandbox or worker; one that cannot be asked fails the call
 (`sandbox_unreachable`, `worker_unreachable`), never reads as gone, nor does one whose worker left
-the coordinator; one whose worker the owner removed does. The answer to named keys has `recorded: [{conversation_key}]`, those it
-leaves out that a journal still records (one its process left with `/clear`),
+the coordinator; one whose worker the owner removed does. The answer to named keys has `recorded: [{conversation_key}]`, those a
+journal still records that it leaves out, or whose process left them, as with `/clear`: such a one is
+also an entry with `exited: true`, whether that process still runs or not, while it can resume
+(`resume_agent` starts it beside that process),
 `deleted: [{conversation_key}]`, those deleted for good (by a receipt of exactly that conversation
 that no later run of it voided, or as the owner removed its worker; other workers' apps drop their
 chats), and `incomplete: true` when one it leaves out may still be there: a journal could not be read, its

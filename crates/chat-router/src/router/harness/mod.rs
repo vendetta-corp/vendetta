@@ -347,6 +347,8 @@ pub struct Harness {
     pub gone_processes: Vec<String>,
     /// The conversations `list_history` says were deleted for good.
     pub deleted: HashSet<String>,
+    /// The conversations `list_history` says their process left.
+    pub recorded: Vec<String>,
     /// Every chat has a reply the owner has not read, or a message of theirs waiting.
     pub owner_not_done: bool,
     /// How `process_gone` says each process was ended, by its key.
