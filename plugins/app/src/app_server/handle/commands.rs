@@ -74,7 +74,15 @@ pub(super) fn command_request(
     if kind == "agents" && action == "restart" {
         let conversation = stop_args(shared, args, "restart")?;
         let force = args["force"] == true;
-        let headless = args["headless"].as_bool();
+        let change = RestartChange {
+            headless: args["headless"].as_bool(),
+            login: args
+                .get("login")
+                .filter(|login| !login.is_null())
+                .map(|login| serde_json::from_value(login.clone()))
+                .transpose()
+                .map_err(|_| anyhow::anyhow!("login must be {{provider, source?}}"))?,
+        };
         spawn_request_as(
             shared,
             connection,
@@ -82,7 +90,7 @@ pub(super) fn command_request(
             kind,
             request,
             action,
-            move |worker| restart_agent(worker, &conversation, force, headless),
+            move |worker| restart_agent(worker, &conversation, force, change),
         )?;
         return Ok(None);
     }

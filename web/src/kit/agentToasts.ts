@@ -10,6 +10,8 @@ export interface ToastSubject {
   unnotified?: string;
   /** For a restart that switched where the agent runs: headless, or in a terminal. */
   headless?: boolean;
+  /** For a restart with another login: its words. */
+  login?: string;
 }
 
 export interface AgentToast {

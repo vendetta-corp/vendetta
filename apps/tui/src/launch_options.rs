@@ -224,6 +224,17 @@ pub(crate) fn form(ask: &NewAgentAsk) -> KitNewAgent {
     with(|options| vendetta_kit::new_agent::new_agent(ask, options.launch.as_ref(), &harnesses))
 }
 
+/// The logins a running agent can go on with, as the kit decides them.
+pub(crate) fn running_logins(agent: &vendetta_kit::logins::Running) -> Vec<KitLoginEntry> {
+    with(|options| {
+        options
+            .launch
+            .as_ref()
+            .map(|launch| vendetta_kit::logins::running(launch, agent))
+            .unwrap_or_default()
+    })
+}
+
 /// The login an entry of the Login row picks.
 pub(crate) fn pick(entry: &KitLoginEntry) -> Option<Pick> {
     Some(Pick {

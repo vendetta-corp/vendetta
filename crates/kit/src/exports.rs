@@ -47,12 +47,12 @@ pub fn force_restart_prompt() -> String {
     crate::restart::FORCE_RESTART_PROMPT.into()
 }
 
-/// What the confirmation of a forced restart, or of a switch to headless or a
-/// terminal, is titled.
+/// What the confirmation of a forced restart, of a switch to headless or a
+/// terminal, or of another login (as shown), is titled.
 #[cfg_attr(feature = "wasm", wasm_bindgen(js_name = restartQuestion))]
 #[cfg_attr(feature = "ffi", uniffi::export)]
-pub fn restart_question(name: &str, headless: Option<bool>) -> String {
-    crate::restart::question(name, headless)
+pub fn restart_question(name: &str, headless: Option<bool>, login: Option<String>) -> String {
+    crate::restart::question(name, headless, login.as_deref())
 }
 
 /// What a forced switch to headless or a terminal asks before it runs.
@@ -60,6 +60,13 @@ pub fn restart_question(name: &str, headless: Option<bool>) -> String {
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn force_switch_prompt(headless: bool) -> String {
     crate::restart::force_switch_prompt(headless).into()
+}
+
+/// What the Login choice of a running agent says under it.
+#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = loginRestarts))]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn login_restarts() -> String {
+    crate::logins::RESTARTS.into()
 }
 
 #[cfg_attr(feature = "wasm", wasm_bindgen(js_name = projectColorName))]

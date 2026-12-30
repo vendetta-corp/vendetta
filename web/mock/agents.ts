@@ -61,7 +61,11 @@ export const historyEntries = (): J[] => {
 
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */
 /** The login each agent the mock started runs on, as its launch picked it. */
-const loginsOf: Record<string, { provider: string; source: string }> = {};
+export const loginsOf: Record<string, { provider: string; source: string }> = {};
+
+export function runsOn(topic: string, provider: string, source: string) {
+  loginsOf[topic] = { provider, source };
+}
 /** This worker's name, as the server names the `host` place in a refusal. */
 const HOST_WORKER = "arch";
 const LOGIN_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex", google: "Google" };
@@ -612,6 +616,7 @@ export function handleAgents(ws: any, frame: J) {
           if (frame.args.headless) topics[topic.id].headless = true;
           else delete topics[topic.id].headless;
         }
+        if (frame.args?.login) loginsOf[topic.id] = frame.args.login;
         setState(topic.id, "idle");
         ok({ resending: 0 });
       }, 300);

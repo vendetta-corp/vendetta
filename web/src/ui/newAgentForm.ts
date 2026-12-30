@@ -133,7 +133,7 @@ export function useNewAgent({ project, manager, place: startOn, back }: { projec
       writeLocal(PROVIDER, value);
     },
     pickHeadless: (value: boolean) => setHeadless(value),
-    pickLogin: (login: Login) => setPicks({ ...kept, login }),
+    pickLogin: ({ provider, source }: Login) => setPicks({ ...kept, login: { provider, source } }),
     setChoice: (choice: Choice) => setPicks({ ...kept, choice }),
     setTeam: (team: Choice) => setPicks({ ...kept, team }),
     /** The form for a tap on another project's row: its own place. */

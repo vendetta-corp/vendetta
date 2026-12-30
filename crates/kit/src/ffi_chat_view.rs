@@ -34,6 +34,43 @@ pub struct KitMenuChat {
     pub headless: bool,
 }
 
+impl From<KitMenuChat> for chat_menu::Chat {
+    fn from(chat: KitMenuChat) -> Self {
+        chat_menu::Chat {
+            master: chat.master,
+            manager: chat.manager,
+            team_updates: chat.team_updates,
+            managers: chat.managers,
+            muted: chat.muted,
+            kept: chat.kept,
+            ephemeral: chat.ephemeral,
+            snoozed: chat.snoozed,
+            settled: chat.settled,
+            declared: chat.declared,
+            startable: chat.startable,
+            starting: chat.starting,
+            retry: chat.retry,
+            running: chat.running,
+            exited: chat.exited,
+            over: chat.over,
+            shared: chat.shared,
+            stopping: chat.stopping,
+            update: chat.update,
+            delete_waits: chat.delete_waits,
+            delete_sent: chat.delete_sent,
+            sandbox: chat.sandbox,
+            in_turn: chat.in_turn,
+            headless: chat.headless,
+        }
+    }
+}
+
+/// Whether an agent's details offer another login ([`chat_menu::login_offered`]).
+#[uniffi::export]
+pub fn login_offered(chat: KitMenuChat, unreachable: bool, restart_login: bool) -> bool {
+    chat_menu::login_offered(&chat.into(), unreachable, restart_login)
+}
+
 /// [`chat_menu::Context`].
 #[derive(uniffi::Record)]
 pub struct KitMenuContext {
@@ -124,32 +161,7 @@ pub fn chat_menu(
     context: KitMenuContext,
     names: HashMap<String, String>,
 ) -> Vec<Vec<KitMenuItem>> {
-    let chat = chat_menu::Chat {
-        master: chat.master,
-        manager: chat.manager,
-        team_updates: chat.team_updates,
-        managers: chat.managers,
-        muted: chat.muted,
-        kept: chat.kept,
-        ephemeral: chat.ephemeral,
-        snoozed: chat.snoozed,
-        settled: chat.settled,
-        declared: chat.declared,
-        startable: chat.startable,
-        starting: chat.starting,
-        retry: chat.retry,
-        running: chat.running,
-        exited: chat.exited,
-        over: chat.over,
-        shared: chat.shared,
-        stopping: chat.stopping,
-        update: chat.update,
-        delete_waits: chat.delete_waits,
-        delete_sent: chat.delete_sent,
-        sandbox: chat.sandbox,
-        in_turn: chat.in_turn,
-        headless: chat.headless,
-    };
+    let chat = chat_menu::Chat::from(chat);
     let context = chat_menu::Context {
         window: context.window,
         interrupt: context.interrupt,

@@ -114,6 +114,13 @@
       "denials": {}
     }
   ],
+  "running": [
+    {"about": "The one it runs on is selected, not the computer's default.", "agent": {"provider": "omp", "worker": "mac", "own": "desk", "host": "mac", "login": {"provider": "codex", "source": "own"}, "logins": [{"provider": "claude", "source": "own"}, {"provider": "codex", "source": "own"}]}, "labels": ["Claude on mac", "Claude on the coordinator", "Codex on mac", "Codex on the coordinator", "omp's own login"], "selected": "codex/own"},
+    {"about": "One it may no longer be started on stays selected.", "agent": {"provider": "omp", "worker": "mac", "login": {"provider": "claude", "source": "own"}}, "labels": ["Claude on this computer", "Claude on the coordinator", "Codex on this computer", "Codex on the coordinator", "omp's own login"], "selected": "claude/own"},
+    {"about": "On the computer the options are of.", "agent": {"provider": "codex", "worker": "desk", "own": "desk", "host": "desk", "logins": [{"provider": "codex", "source": "coordinator"}]}, "labels": ["Codex on desk · signed out", "Codex on the coordinator"], "selected": "codex/coordinator"},
+    {"about": "Not known which it runs on.", "agent": {"provider": "omp", "logins": [{"provider": "claude", "source": "own"}, {"provider": "codex", "source": "own"}]}, "labels": [], "selected": null},
+    {"about": "Its harness names no logins.", "agent": {"provider": "opencode", "login": {"provider": "claude", "source": "own"}}, "labels": [], "selected": null}
+  ],
   "models": [
     {"provider": "omp", "login": "claude", "source": "own", "models": [0, 4]},
     {"provider": "omp", "login": "codex", "source": "own", "models": [1, 4]},

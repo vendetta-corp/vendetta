@@ -58,6 +58,9 @@ pub struct Features {
     /// `agents` `restart` takes `headless` (`true` without a terminal, `false` in one).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restart_headless: bool,
+    /// `agents` `restart` takes `login`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart_login: bool,
 }
 
 /// Where a voice call is.

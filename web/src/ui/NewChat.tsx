@@ -328,7 +328,7 @@ export function NewChat({ project: from, draft, inTeam: joins, onClose }: { proj
           <RunName form={form} value={runName} onChange={nameRun} onEnter={toMessage} />
           <div className="new-chat__agent" role="group" aria-label="Agent">
             <ProviderMenu form={form} onChange={pickProvider} />
-            {form.logins.length > 1 && <LoginMenu form={form} onPick={pickLogin} />}
+            {form.logins.length > 1 && <LoginMenu logins={form.logins} onPick={pickLogin} />}
             {choices && <ChoicePicker key={choices.provider} quiet provider={choices} choice={choice} onChange={setChoice} onModelEnter={toMessage} />}
           </div>
           <HeadlessPick form={form} disabled={busy !== null} onChange={pickHeadless} />

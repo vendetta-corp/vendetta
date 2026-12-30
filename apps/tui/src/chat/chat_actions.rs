@@ -641,6 +641,30 @@ impl ChatView {
         }
         Outcome::Stay
     }
+
+    /// Asks before `topic`'s agent restarts with `login`.
+    pub(super) fn ask_login(&mut self, topic: &str, login: &vendetta_kit::logins::KitLoginEntry) {
+        let name = self
+            .model
+            .topic(topic)
+            .map(|t| t.title.clone())
+            .unwrap_or_default();
+        self.dialog = Some(Dialog::Confirm {
+            topic: topic.to_owned(),
+            title: vendetta_kit::restart::question(&name, None, Some(&login.label)),
+            body: vendetta_kit::logins::RESTARTS.into(),
+            action: "restart",
+            args: json!({
+                "topic": topic,
+                "login": {"provider": login.provider, "source": login.source},
+            }),
+            subject: ToastSubject {
+                name,
+                login: Some(login.label.clone()),
+                ..ToastSubject::default()
+            },
+        });
+    }
 }
 
 /// The `avatar` request for what the picture dialog holds: an emoji, an

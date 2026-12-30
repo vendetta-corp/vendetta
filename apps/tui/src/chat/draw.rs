@@ -1046,6 +1046,7 @@ impl ChatView {
                     info.and_then(|i| i.read.as_ref()),
                     info.and_then(|i| i.error.as_deref()),
                     choices.as_ref().map(|(c, _)| c),
+                    &self.usage_logins(&view.topic),
                     now_ms(),
                 );
                 return;

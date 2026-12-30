@@ -3,17 +3,18 @@
 import { ChevronDown, Copy, GitPullRequest } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { restartOffered } from "../../kit/chatMenu";
+import { loginOffered, restartOffered } from "../../kit/chatMenu";
 import { type MoveTarget, canMoveChat, currentComputer, hostMoveStatus, hostOptions } from "../../kit/chatMove";
 import * as chat from "../../kit/chatState";
 import type { Job } from "../../kit/jobs";
-import { shortPath } from "../../kit/launch";
+import { loginsLine, runningLogins, sameLogin, shortPath } from "../../kit/launch";
 import { chatNotes, permissionModeLabel } from "../../kit/rust";
 import { type Topic, sandboxDown, stateLabel } from "../../kit/models";
 import { outOfReach } from "../../kit/rowLook";
+import { loginRestarts } from "../../kit/restart";
 import { groupTitle } from "../../kit/sharing";
 import { managersOf, teamOrder } from "../../kit/teams";
-import { contextLine, percentOf, providerName, recordedAgo, tokens } from "../../kit/usage";
+import { type AgentInfo, contextLine, percentOf, providerName, recordedAgo, tokens } from "../../kit/usage";
 import { ago, staleFor } from "../../kit/words";
 import { osName, workerIcon } from "../../kit/workers";
 import { store, useApp } from "../../model/store";
@@ -25,6 +26,8 @@ import { JobList, JobSheet, SubagentList } from "../Subagents";
 import { Limits, Meter, limitsTitle, useAgentInfo } from "../Usage";
 import { forceStopConfirmation, restartAgent, stopConfirmation, useStopControl, useUpdateLabel } from "../chatActions";
 import { useMinute } from "../minute";
+import { useOwnName } from "../newAgentForm";
+import { LoginMenu } from "../picks";
 import { copyToClipboard } from "../plugin/Forward";
 import { useRowWords } from "../rowWords";
 import { isTextField, usePhone } from "../viewport";
@@ -243,8 +246,32 @@ function Place({ topic, info, away, onChanges }: { topic: string; info: Topic; a
   );
 }
 
-/** Its harness, model and effort; how much of its context and of the plan is used. */
-function Runs({ topic, info, provider }: { topic: string; info: Topic; provider?: string }) {
+/** The login it runs on: a menu of those it can go on with, each of which restarts it, else in words. */
+function Logins({ topic, info, facts, away, onConfirm }: { topic: string; info: Topic; facts: AgentInfo; away: boolean; onConfirm: (c: Confirmation) => void }) {
+  const options = useApp((s) => s.launchOptions);
+  const offered = useApp((s) => loginOffered(info, away, s.state.restartLogin));
+  const restarting = useApp((s) => s.restarting.has(topic));
+  const own = useOwnName();
+  const host = useApp((s) => s.workerNameOf(info.worker));
+  const { provider, login, logins } = facts;
+  const entries = useMemo(
+    () => (offered ? runningLogins(options, { provider, worker: info.worker?.name, own, login, logins, host }) : []),
+    [offered, options, provider, info.worker?.name, own, login, logins, host],
+  );
+  const words = loginsLine(logins, host);
+  if (!entries.length) return words ? <Row label="Login">{words}</Row> : null;
+  return (
+    <Row label="Login">
+      <span className="model-picks" aria-busy={restarting || undefined}>
+        <LoginMenu logins={entries} disabled={restarting} onPick={(picked) => !sameLogin(picked, entries.find((l) => l.selected)) && void restartAgent(topic, onConfirm, { login: picked })} />
+        <span className="model-picks__why">{loginRestarts()}</span>
+      </span>
+    </Row>
+  );
+}
+
+/** Its harness, model, effort and login; how much of its context and of the plan is used. */
+function Runs({ topic, info, provider, away, onConfirm }: { topic: string; info: Topic; provider?: string; away: boolean; onConfirm: (c: Confirmation) => void }) {
   const { info: facts, error, readAt, now, refresh } = useAgentInfo(topic);
   const online = useApp((s) => s.link.kind === "online");
   const context = facts?.context;
@@ -264,6 +291,7 @@ function Runs({ topic, info, provider }: { topic: string; info: Topic; provider?
           )}
           {/* Starting, or failed to: it has no records yet, and its state above says so. */}
           {!info.start && <Row label="Model">{facts?.supported ? <ModelPicks topic={topic} info={facts} reread={() => void refresh()} /> : facts || error ? <span className="about__aside">{error ?? "Not recorded"}</span> : <Spinner size={13} label="Reading the agent's records" />}</Row>}
+          {!info.start && facts && <Logins topic={topic} info={info} facts={facts} away={away} onConfirm={onConfirm} />}
           {info.permissionMode && <Row label="Permissions">{permissionModeLabel(info.permissionMode) ?? info.permissionMode}</Row>}
           {context && (
             <Row label="Context">
@@ -421,15 +449,16 @@ interface AboutProps {
   away: boolean;
   /** Opens its changes, where there is room beside the chat. */
   onChanges?: () => void;
+  onConfirm: (c: Confirmation) => void;
 }
 
-function About({ topic, info, provider, away, onChanges }: AboutProps) {
+function About({ topic, info, provider, away, onChanges, onConfirm }: AboutProps) {
   const [job, setJob] = useState<Job>();
   return (
     <>
       <State topic={topic} info={info} />
       <Place topic={topic} info={info} away={away} onChanges={onChanges} />
-      <Runs topic={topic} info={info} provider={provider} />
+      <Runs topic={topic} info={info} provider={provider} away={away} onConfirm={onConfirm} />
       {!!info.subagents?.length && (
         <Group title="Subagents" note={<span className="num">{info.subagents.length}</span>}>
           <SubagentList subagents={info.subagents} />
@@ -479,7 +508,7 @@ function Actions({ topic, info, onUsage, onConfirm }: { topic: string; info: Top
 const GAP = 6;
 const EDGE = 12;
 
-export function AgentInfoWindow({ name, under, onClose, onUsage, onConfirm, ...about }: AboutProps & { name: string; /** The title it stands under. */ under: RefObject<HTMLElement | null>; onClose: (refocus: boolean) => void; onUsage: () => void; onConfirm: (c: Confirmation) => void }) {
+export function AgentInfoWindow({ name, under, onClose, onUsage, ...about }: AboutProps & { name: string; /** The title it stands under. */ under: RefObject<HTMLElement | null>; onClose: (refocus: boolean) => void; onUsage: () => void }) {
   const phone = usePhone();
   const ref = useRef<HTMLElement>(null);
   const [at, setAt] = useState<{ left: number; top: number }>();
@@ -523,7 +552,7 @@ export function AgentInfoWindow({ name, under, onClose, onUsage, onConfirm, ...a
     onClose(false);
     onUsage();
   };
-  const actions = <Actions topic={topic} info={info} onUsage={usage} onConfirm={onConfirm} />;
+  const actions = <Actions topic={topic} info={info} onUsage={usage} onConfirm={about.onConfirm} />;
   const body = <About {...about} />;
   if (phone)
     return (

@@ -3,7 +3,7 @@
 //! is, the session's tokens, and the plan's limits. Read at once, again every
 //! 10 seconds while it shows, and on `r`. `m` and `e` move a running agent to
 //! another model or effort (`agents set_choice`) where its harness changes
-//! them live.
+//! them live; `l` restarts it with another login.
 use crate::dialog::{BLUE, FG, GREEN, MUTED, RED, YELLOW};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
@@ -11,6 +11,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use serde_json::Value;
+use vendetta_app_wire::AgentLogin;
+use vendetta_kit::logins::KitLoginEntry;
 
 /// How often the open view reads its agent again.
 pub(crate) const REREAD_MS: i64 = 10_000;
@@ -61,8 +63,10 @@ pub(crate) struct Info {
     pub plan: Option<String>,
     /// The balance, or None for unlimited.
     pub credits: Option<Option<String>>,
-    /// Where its running agent takes its logins: "Claude: Coordinator · Codex: This worker".
-    pub logins: Option<String>,
+    /// The logins its running agent uses.
+    pub logins: Vec<AgentLogin>,
+    /// The one it runs on.
+    pub login: Option<AgentLogin>,
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -81,10 +85,9 @@ fn instant(value: &Value) -> Option<i64> {
     value.as_f64().filter(|n| *n > 0.0).map(|n| n as i64)
 }
 
-/// A running agent's logins as details show them; none when it reports none.
-fn logins_line(value: &Value) -> Option<String> {
-    let logins: Vec<vendetta_app_wire::AgentLogin> =
-        serde_json::from_value(value.clone()).unwrap_or_default();
+/// A running agent's logins as details show them, "Claude: Coordinator ·
+/// Codex: This worker"; none when it reports none.
+fn logins_line(logins: &[AgentLogin]) -> Option<String> {
     let parts: Vec<_> = logins
         .iter()
         .map(|login| {
@@ -161,7 +164,8 @@ pub(crate) fn parse(value: &Value) -> Option<Info> {
         limits,
         plan: text(&value["plan"]),
         credits,
-        logins: logins_line(&value["logins"]),
+        logins: serde_json::from_value(value["logins"].clone()).unwrap_or_default(),
+        login: serde_json::from_value(value["login"].clone()).unwrap_or_default(),
     })
 }
 
@@ -401,6 +405,9 @@ enum Picking {
     Effort {
         at: usize,
     },
+    Login {
+        at: usize,
+    },
 }
 
 /// The open view.
@@ -423,6 +430,8 @@ pub(crate) enum Asked {
         model: String,
         effort: String,
     },
+    /// A restart with this login.
+    Login(KitLoginEntry),
 }
 
 impl UsageDialog {
@@ -434,7 +443,12 @@ impl UsageDialog {
         }
     }
 
-    pub(crate) fn key(&mut self, key: KeyEvent, choices: Option<&Choices>) -> Asked {
+    pub(crate) fn key(
+        &mut self,
+        key: KeyEvent,
+        choices: Option<&Choices>,
+        logins: &[KitLoginEntry],
+    ) -> Asked {
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
@@ -500,6 +514,24 @@ impl UsageDialog {
                     _ => {}
                 }
             }
+            (Some(Picking::Login { at }), _) => match key.code {
+                KeyCode::Esc => self.picking = None,
+                KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => {
+                    *at = (*at + 1).min(logins.len().saturating_sub(1))
+                }
+                KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => *at = at.saturating_sub(1),
+                // A denied one says why; the one it runs on changes nothing.
+                KeyCode::Enter => match logins.get(*at) {
+                    Some(login) if !login.allowed => {}
+                    login => {
+                        self.picking = None;
+                        if let Some(login) = login.filter(|login| !login.selected) {
+                            return Asked::Login(login.clone());
+                        }
+                    }
+                },
+                _ => {}
+            },
             (Some(_), None) => self.picking = None,
             (None, _) => match key.code {
                 KeyCode::Esc | KeyCode::Char('q') => return Asked::Close,
@@ -509,6 +541,12 @@ impl UsageDialog {
                 }
                 KeyCode::Char('e') if plain && choices.is_some_and(|c| !c.efforts.is_empty()) => {
                     self.picking = Some(Picking::Effort { at: 0 })
+                }
+                KeyCode::Char('l') if plain && !logins.is_empty() => {
+                    let at = logins.iter().position(|login| login.selected);
+                    self.picking = Some(Picking::Login {
+                        at: at.unwrap_or_default(),
+                    })
                 }
                 _ => {}
             },
@@ -525,10 +563,11 @@ impl UsageDialog {
         read: Option<&(Info, i64)>,
         error: Option<&str>,
         choices: Option<&Choices>,
+        logins: &[KitLoginEntry],
         now_ms: i64,
     ) {
-        let paragraph =
-            Paragraph::new(self.lines(read, error, choices, now_ms)).wrap(Wrap { trim: false });
+        let paragraph = Paragraph::new(self.lines(read, error, choices, logins, now_ms))
+            .wrap(Wrap { trim: false });
         // Rows as wrapped in the modal's text width (border and padding off), so a
         // long line never pushes the keys out of the box.
         let width = 76u16.min(frame.area().width).saturating_sub(4);
@@ -542,6 +581,7 @@ impl UsageDialog {
         read: Option<&(Info, i64)>,
         error: Option<&str>,
         choices: Option<&Choices>,
+        logins: &[KitLoginEntry],
         now_ms: i64,
     ) -> Vec<Line<'static>> {
         let fg = Style::default().fg(FG);
@@ -554,7 +594,7 @@ impl UsageDialog {
         };
         let mut out = Vec::new();
         if let Some(picking) = &self.picking {
-            return self.picker_lines(picking, read.map(|(i, _)| i), choices);
+            return self.picker_lines(picking, read.map(|(i, _)| i), choices, logins);
         }
         if let Some(error) = error {
             let text = match read {
@@ -609,7 +649,7 @@ impl UsageDialog {
             if let Some(detail) = info.model.as_ref().and_then(|m| m.detail.clone()) {
                 out.push(Line::styled(detail, muted));
             }
-            if let Some(logins) = &info.logins {
+            if let Some(logins) = logins_line(&info.logins) {
                 out.push(Line::styled(format!("Logins · {logins}"), muted));
             }
             out.push(Line::default());
@@ -718,6 +758,9 @@ impl UsageDialog {
                 hints.push("e switch effort");
             }
         }
+        if !logins.is_empty() {
+            hints.push("l switch login");
+        }
         hints.push("Esc close");
         out.push(Line::styled(hints.join(" · "), muted));
         out
@@ -728,6 +771,7 @@ impl UsageDialog {
         picking: &Picking,
         info: Option<&Info>,
         choices: Option<&Choices>,
+        logins: &[KitLoginEntry],
     ) -> Vec<Line<'static>> {
         let fg = Style::default().fg(FG);
         let muted = Style::default().fg(MUTED);
@@ -774,6 +818,18 @@ impl UsageDialog {
                     out.push(row(effort.clone(), index == *at, now));
                 }
                 out.push(Line::default());
+                out.push(Line::styled("↑↓ choose · Enter switch · Esc back", muted));
+            }
+            (Picking::Login { at }, _) => {
+                out.push(Line::styled("Switch login", muted));
+                for (index, login) in logins.iter().enumerate() {
+                    out.push(row(login.label.clone(), index == *at, login.selected));
+                }
+                if let Some(why) = logins.get(*at).and_then(|login| login.reason.clone()) {
+                    out.push(Line::styled(why, Style::default().fg(RED)));
+                }
+                out.push(Line::default());
+                out.push(Line::styled(vendetta_kit::logins::RESTARTS, muted));
                 out.push(Line::styled("↑↓ choose · Enter switch · Esc back", muted));
             }
             _ => {}
@@ -835,7 +891,7 @@ mod tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
         terminal
             .draw(|frame| {
-                UsageDialog::new("t1", false).draw(frame, "P", Some(&read), None, None, 0)
+                UsageDialog::new("t1", false).draw(frame, "P", Some(&read), None, None, &[], 0)
             })
             .unwrap();
         let screen: String = terminal
@@ -891,47 +947,50 @@ mod tests {
         let key = |c| KeyEvent::new(c, KeyModifiers::empty());
         let mut view = UsageDialog::new("t1", false);
         // Nothing to switch when the provider doesn't change it live.
-        assert_eq!(view.key(key(KeyCode::Char('m')), None), Asked::Stay);
+        assert_eq!(view.key(key(KeyCode::Char('m')), None, &[]), Asked::Stay);
         assert!(view.picking.is_none());
-        view.key(key(KeyCode::Char('m')), Some(&choices));
-        view.key(key(KeyCode::Down), Some(&choices));
+        view.key(key(KeyCode::Char('m')), Some(&choices), &[]);
+        view.key(key(KeyCode::Down), Some(&choices), &[]);
         assert_eq!(
-            view.key(key(KeyCode::Enter), Some(&choices)),
+            view.key(key(KeyCode::Enter), Some(&choices), &[]),
             Asked::Choose {
                 model: "b".into(),
                 effort: String::new()
             }
         );
         // Other… types any model.
-        view.key(key(KeyCode::Char('m')), Some(&choices));
+        view.key(key(KeyCode::Char('m')), Some(&choices), &[]);
         for _ in 0..3 {
-            view.key(key(KeyCode::Down), Some(&choices));
+            view.key(key(KeyCode::Down), Some(&choices), &[]);
         }
-        view.key(key(KeyCode::Enter), Some(&choices));
+        view.key(key(KeyCode::Enter), Some(&choices), &[]);
         for c in "a b".chars() {
-            view.key(key(KeyCode::Char(c)), Some(&choices));
+            view.key(key(KeyCode::Char(c)), Some(&choices), &[]);
         }
         // One word only.
-        assert_eq!(view.key(key(KeyCode::Enter), Some(&choices)), Asked::Stay);
-        view.key(key(KeyCode::Backspace), Some(&choices));
-        view.key(key(KeyCode::Backspace), Some(&choices));
         assert_eq!(
-            view.key(key(KeyCode::Enter), Some(&choices)),
+            view.key(key(KeyCode::Enter), Some(&choices), &[]),
+            Asked::Stay
+        );
+        view.key(key(KeyCode::Backspace), Some(&choices), &[]);
+        view.key(key(KeyCode::Backspace), Some(&choices), &[]);
+        assert_eq!(
+            view.key(key(KeyCode::Enter), Some(&choices), &[]),
             Asked::Choose {
                 model: "a".into(),
                 effort: String::new()
             }
         );
-        view.key(key(KeyCode::Char('e')), Some(&choices));
-        view.key(key(KeyCode::Down), Some(&choices));
+        view.key(key(KeyCode::Char('e')), Some(&choices), &[]);
+        view.key(key(KeyCode::Down), Some(&choices), &[]);
         assert_eq!(
-            view.key(key(KeyCode::Enter), Some(&choices)),
+            view.key(key(KeyCode::Enter), Some(&choices), &[]),
             Asked::Choose {
                 model: String::new(),
                 effort: "high".into()
             }
         );
-        assert_eq!(view.key(key(KeyCode::Char('r')), None), Asked::Refresh);
-        assert_eq!(view.key(key(KeyCode::Esc), None), Asked::Close);
+        assert_eq!(view.key(key(KeyCode::Char('r')), None, &[]), Asked::Refresh);
+        assert_eq!(view.key(key(KeyCode::Esc), None, &[]), Asked::Close);
     }
 }

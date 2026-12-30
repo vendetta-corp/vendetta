@@ -14,7 +14,7 @@ import { parseColors, recolored } from "../../kit/colors";
 import { type ProjectFile, changedRefusal, fileKey, parseProjectFiles } from "../../kit/projectFiles";
 import { type AgentInfo, parseAgentInfo } from "../../kit/usage";
 import { COMMANDS_TTL, parseCommands } from "../../kit/commands";
-import { restartOffersForce } from "../../kit/restart";
+import { type RestartChange, restartOffersForce } from "../../kit/restart";
 import { type AgentToast, type ToastSubject, agentToast, idleWords } from "../../kit/agentToasts";
 import * as kit from "../../kit/rust";
 import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, uploads } from "../store";
@@ -606,22 +606,23 @@ export class AgentsSlice {
 
   /** Stops a chat's agent and resumes its conversation in the same chat on the harness
    *  build a launch starts now; messages it still held are sent again once it takes input.
-   *  `headless` switches it to headless (`true`) or a terminal (`false`).
+   *  `change` names what it goes on with instead: headless or a terminal, another login.
    *  A `busy:` refusal (it works, or a question or approval is open) shows no toast: the
    *  caller asks, then sends it again with `force`. Never resent. */
-  async restartAgent(this: AppStore, topic: string, force = false, headless?: boolean): Promise<RequestOutcome> {
+  async restartAgent(this: AppStore, topic: string, force = false, { headless, login }: RestartChange = {}): Promise<RequestOutcome> {
     if (this.restarting.has(topic)) return { kind: "failed", message: "Already restarting." };
     this.restarting = new Set(this.restarting).add(topic);
     this.changed();
     const args: Record<string, unknown> = { topic };
     if (force) args.force = true;
     if (headless !== undefined) args.headless = headless;
+    if (login) args.login = { provider: login.provider, source: login.source };
     const outcome = await this.call("agents", "restart", args, RUN_WAIT);
     const restarting = new Set(this.restarting);
     restarting.delete(topic);
     this.restarting = restarting;
     // A refusal that offers Force restart is the caller's to ask about.
-    if (outcome.kind !== "failed" || force || !restartOffersForce(outcome.message)) this.sayAgent("restart", outcome, { name: displayName(this.state, topic), detail: outcome.kind === "done" ? str(obj(outcome.value).continues) : undefined, headless });
+    if (outcome.kind !== "failed" || force || !restartOffersForce(outcome.message)) this.sayAgent("restart", outcome, { name: displayName(this.state, topic), detail: outcome.kind === "done" ? str(obj(outcome.value).continues) : undefined, headless, login: login?.label });
     this.changed();
     return outcome;
   }
