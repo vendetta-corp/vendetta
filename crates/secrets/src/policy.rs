@@ -751,6 +751,33 @@ token = { secret = "pass://Vendetta/Speech" }
         assert!(worded_secrets(&rows));
     }
 
+    /// Each row of a long detail repeats its title, so both have a limit
+    /// before any is made.
+    #[test]
+    fn a_long_title_is_not_repeated_over_a_long_detail() {
+        use crate::asks::{card_changes, elsewhere, split, worded_secrets};
+        let row = |title: usize, detail: usize| vendetta_protocol::secrets::ConfigChange {
+            title: format!("{} serves op://", "t".repeat(title)),
+            detail: format!("Runs {}", "x".repeat(detail)),
+        };
+        assert_eq!(split(&[row(100, 1_000)]).unwrap().len(), 6);
+        assert_eq!(split(&[row(100, 100_000)]), None);
+        assert_eq!(split(&[row(100_000, 1_000)]), None);
+        assert_eq!(split(&vec![row(1, 1); 129]), None);
+        assert!(!worded_secrets(&[row(100_000, 100_000)]));
+        let pending = PendingConfig {
+            hash: String::new(),
+            policy: Policy::default(),
+            references: Vec::new(),
+            providers: vec![ProviderClaim {
+                scheme: "op".into(),
+                plugin: "p".repeat(100_000),
+                command: vec!["x".repeat(100_000)],
+            }],
+        };
+        assert_eq!(card_changes(&Policy::default(), &pending), [elsewhere()]);
+    }
+
     #[test]
     fn parts_add_up_and_match_by_name_or_id() {
         let config = Policy {

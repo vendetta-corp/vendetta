@@ -640,7 +640,8 @@ pub fn worded_secrets(lines: &[ConfigChange]) -> bool {
     if *lines == [elsewhere()] {
         return true;
     }
-    if lines.is_empty() || lines.len() > MAX_ROWS {
+    let long = |row: &ConfigChange| row.detail.chars().count() > LINE;
+    if lines.is_empty() || lines.len() > MAX_ROWS || lines.iter().any(long) {
         return false;
     }
     // A row goes on in the ones after it only as it is split here.
@@ -654,14 +655,14 @@ pub fn worded_secrets(lines: &[ConfigChange]) -> bool {
             _ => whole.push(row.clone()),
         }
     }
-    split(&whole) == lines && whole.iter().all(worded)
+    split(&whole).is_some_and(|rows| rows == lines) && whole.iter().all(worded)
 }
 
 /// Whether `row` has a form [`confirm_changes`] writes.
 fn worded(row: &ConfigChange) -> bool {
     // As `words` writes it: nothing a reader can't see, or a client drops.
     let clean = |text: &str| !text.chars().any(unseen) && text.split(' ').all(|w| !w.is_empty());
-    if !clean(&row.title) || !clean(&row.detail) || row.title.chars().count() > LINE * 2 {
+    if !clean(&row.title) || !clean(&row.detail) {
         return false;
     }
     match row.detail.as_str() {
@@ -713,13 +714,20 @@ pub(crate) fn elsewhere() -> ConfigChange {
 
 /// `rows` with each detail longer than [`LINE`] over several, all but the last
 /// ending in [`MORE`]. None starts with a space, which a client would trim.
-fn split(rows: &[ConfigChange]) -> Vec<ConfigChange> {
+/// Nothing for a title too long to repeat, or more than [`MAX_ROWS`].
+pub(crate) fn split(rows: &[ConfigChange]) -> Option<Vec<ConfigChange>> {
     let mut all = Vec::new();
     for row in rows {
+        if row.title.chars().count() > LINE * 2 {
+            return None;
+        }
         let mut title = row.title.clone();
         let detail: Vec<char> = row.detail.chars().collect();
         let mut rest = &detail[..];
         while rest.len() > LINE {
+            if all.len() == MAX_ROWS {
+                return None;
+            }
             // `words` leaves no two spaces together.
             let end = LINE - 1 - usize::from(rest[LINE - 1] == ' ');
             let mut detail: String = rest[..end].iter().collect();
@@ -733,18 +741,15 @@ fn split(rows: &[ConfigChange]) -> Vec<ConfigChange> {
             detail: rest.iter().collect(),
         });
     }
-    all
+    (all.len() <= MAX_ROWS).then_some(all)
 }
 
 /// The rows of a confirmation card: all of [`confirm_changes`], none cut, or
 /// [`elsewhere`] when a card can't show them.
 pub(crate) fn card_changes(in_force: &Policy, pending: &PendingConfig) -> Vec<ConfigChange> {
-    let rows = split(&confirm_changes(in_force, pending));
-    if worded_secrets(&rows) {
-        rows
-    } else {
-        vec![elsewhere()]
-    }
+    split(&confirm_changes(in_force, pending))
+        .filter(|rows| worded_secrets(rows))
+        .unwrap_or_else(|| vec![elsewhere()])
 }
 
 /// Each change config's confirmation applies to what is `in_force`, whole.
