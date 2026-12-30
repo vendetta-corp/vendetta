@@ -30,7 +30,7 @@ pub fn command(setup: &Setup) -> Result<()> {
             path.display()
         );
     }
-    let agents = agents_here(&path);
+    let agents = agents_here(&path)?;
     let text = config_text(setup, agents)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("Make {}", parent.display()))?;
@@ -52,16 +52,17 @@ pub fn command(setup: &Setup) -> Result<()> {
     Ok(())
 }
 
-/// Whether agents may start on this computer: where a worker is already, they do. One this
-/// coordinator has already is as the config at `path`, about to be replaced, says.
-fn agents_here(path: &std::path::Path) -> bool {
+/// Whether agents may start on this computer: where a worker runs, or its service is enabled,
+/// they do. One this coordinator has already is as the config at `path`, about to be replaced,
+/// says.
+fn agents_here(path: &std::path::Path) -> Result<bool> {
     if vendetta_protocol_rt::config::same_host_coordinator()
         && let Ok(before) = super::Config::load_tolerant(path)
     {
-        return before.coordinator.agents;
+        return Ok(before.coordinator.agents);
     }
-    vendetta_base::config::default_path().exists()
-        || vendetta_protocol_rt::worker("coordinator-setup").is_ok()
+    Ok(vendetta_protocol_rt::worker("coordinator-setup").is_ok()
+        || crate::service::worker_enabled()? == Some(true))
 }
 
 fn print_next(setup: &Setup) {

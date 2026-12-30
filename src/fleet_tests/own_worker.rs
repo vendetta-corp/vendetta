@@ -64,24 +64,20 @@ fn chat(place: &str) -> Value {
     json!({"provider": "fixture", "project_id": "chats", "place": place, "check_only": true})
 }
 
-/// The places `worker` offers for its chats, in both lists the forms read.
-fn places(worker: &Worker) -> Vec<Vec<String>> {
+/// The places `worker` offers: for its chats, and for any launch.
+fn places(worker: &Worker) -> [Vec<String>; 2] {
     let projects = worker.owner("list_projects", json!({}));
     let options = worker.owner("launch_options", json!({}));
-    let of = |listing: &Value| {
-        (listing["projects"].as_array().into_iter().flatten())
-            .find(|project| project["id"] == "chats")
-            .and_then(|project| project["places"].as_array())
-            .into_iter()
-            .flatten()
-            .map(|place| place["place"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>()
-    };
-    let mut both = vec![of(&projects)];
-    if options["projects"].is_array() {
-        both.push(of(&options));
-    }
-    both
+    let named = |place: &Value| place.as_str().unwrap().to_owned();
+    let chats = (projects["projects"].as_array().unwrap().iter())
+        .find(|project| project["id"] == "chats")
+        .unwrap_or_else(|| panic!("no chats: {projects}"));
+    let chats = chats["places"].as_array().unwrap().iter();
+    let any = options["places"].as_array().unwrap().iter();
+    [
+        chats.map(|place| named(&place["place"])).collect(),
+        any.map(named).collect(),
+    ]
 }
 
 fn master_on(worker: &Worker) -> Option<String> {
@@ -197,14 +193,20 @@ fn no_agent_starts_on_the_coordinators_own_computer_until_its_config_says_so() {
                 || "Auto finds a computer".into(),
                 || worker.try_owner("create_agent", chat(AUTO)).ok(),
             );
-            let place = checked["place"].as_str().unwrap_or("a");
-            assert_eq!(place, "a", "{checked}");
+            assert_eq!(checked["place"], "a", "{checked}");
         }
         wait(
             || "the Master moves to A".into(),
             || (master_on(worker).as_deref() == Some("a")).then_some(()),
         );
     }
+
+    // With no other computer to take it, Auto says why this one doesn't.
+    let alone = (a.0).run(|| {
+        let asked = json!({"harness": "fixture", "refused": ["a"]});
+        vendetta_base::link::ask_coordinator("fleet_pick_place", asked, Duration::from_secs(10))
+    });
+    refused("Auto with the hub alone", alone);
 
     // What runs there goes on, is listed from A, and takes a prompt.
     let from_a = vendetta_protocol::worker_key(&hub_id, &runs).unwrap();

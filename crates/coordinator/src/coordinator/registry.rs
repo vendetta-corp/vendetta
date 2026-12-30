@@ -403,12 +403,12 @@ impl Registry {
         super::local_worker(self).as_deref() == Some(id)
     }
 
-    /// `[coordinator] agents` is now `allowed`.
     /// Whether agents may start on the coordinator's own computer.
     pub(super) fn agents_here(&self) -> bool {
         self.agents_here.load(Ordering::Acquire)
     }
 
+    /// `[coordinator] agents` is now `allowed`.
     pub(super) fn let_agents_here(&self, allowed: bool) {
         if self.agents_here.swap(allowed, Ordering::AcqRel) != allowed {
             self.changed();

@@ -167,7 +167,7 @@ impl Service {
                 .then(|| succeeds("systemctl", &["--user", "is-enabled", "--quiet", self.unit])));
         }
         let (plist, domain, _) = self.agent()?;
-        if !plist.exists() {
+        if !plist.exists() || starting(&plist).exists() {
             return Ok(Some(false));
         }
         let mut listing = vendetta_instance::command("launchctl")
@@ -248,6 +248,10 @@ impl Service {
         let (plist, domain, service) = self.agent()?;
         let binary = crate::update::layout::Layout::new()?.bin.join(self.program);
         let path = vendetta_instance::var("PATH").unwrap_or_default();
+        let starting = starting(&plist);
+        if !again {
+            place(&starting, "")?;
+        }
         place(&plist, &self.render_plist(&binary.to_string_lossy(), &path))?;
         // The agent is placed disabled; enabling it lasts across logins.
         run("launchctl", &["enable", &service])?;
@@ -256,13 +260,11 @@ impl Service {
         }
         if again || !succeeds("launchctl", &["print", &service]) {
             let plist = plist.to_string_lossy();
-            if let Err(error) = run("launchctl", &["bootstrap", &domain, &plist]) {
-                // One not started is not taken for one that was seen to.
-                if !again {
-                    let _ = run("launchctl", &["disable", &service]);
-                }
-                return Err(error);
-            }
+            run("launchctl", &["bootstrap", &domain, &plist])?;
+        }
+        if !again {
+            std::fs::remove_file(&starting)
+                .with_context(|| format!("Remove {}", starting.display()))?;
         }
         Ok(format!(
             "Started {label}; it runs from login on. Stop it with `launchctl bootout {service}` and `launchctl disable {service}`."
@@ -280,6 +282,12 @@ impl Service {
             .replace("@VENDETTA@", &xml(binary))
             .replace("@PATH@", &xml(path))
     }
+}
+
+/// There from before `plist`'s agent is enabled until it was started: launchd starts none that
+/// is disabled, so one cut short between the two would be taken for one that was seen to.
+fn starting(plist: &Path) -> PathBuf {
+    plist.with_extension("starting")
 }
 
 /// Whether systemd runs services of this user's own here.
@@ -396,22 +404,32 @@ mod tests {
 
     #[test]
     fn a_worker_is_enabled_once_it_started() {
-        // `enabled` lists what is; `broken` fails every start; print-disabled as launchd does.
+        // `enabled` lists what is; `broken` fails every start, `stuck` every launchctl enable;
+        // print-disabled as launchd does.
         let script = r#"case "$*" in
         *is-enabled*) grep -qx "$4" enabled;;
         "--user enable "*) echo "$3" >> enabled;;
         "--user start "*|bootstrap*) test ! -e broken;;
         "print "*) exit 113;;
-        "disable "*) echo "${2##*/}" >> off;;
-        "enable "*) rm -f off;;
-        print-disabled*) sed 's/.*/  "&" => disabled/' off 2>/dev/null; exit 0;;
+        "enable "*) test ! -e stuck;;
+        print-disabled*) exit 0;;
         esac"#;
         with_managers("service-worker", script, |folder| {
             assert_eq!(worker_enabled().unwrap(), Some(false));
-            std::fs::write(folder.join("broken"), "").unwrap();
-            assert!(start_worker().is_err());
-            assert_eq!(worker_enabled().unwrap(), Some(false), "tried again");
-            std::fs::remove_file(folder.join("broken")).unwrap();
+            for fails in ["broken", "stuck"] {
+                if fails == "stuck" && !cfg!(target_os = "macos") {
+                    continue;
+                }
+                std::fs::write(folder.join(fails), "").unwrap();
+                // The worker's own: the scheduler before it fails alike.
+                assert!(NOTIFY.start_once().is_err());
+                assert_eq!(
+                    worker_enabled().unwrap(),
+                    Some(false),
+                    "{fails}: tried again"
+                );
+                std::fs::remove_file(folder.join(fails)).unwrap();
+            }
             assert_eq!(start_worker().unwrap().len(), 2);
             assert_eq!(worker_enabled().unwrap(), Some(true));
             let calls = std::fs::read_to_string(folder.join("calls")).unwrap();

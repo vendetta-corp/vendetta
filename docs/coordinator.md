@@ -41,8 +41,8 @@ coordinator's service there (a systemd user unit, or the launchd agent
 
   `setup` writes `~/.config/vendetta/coordinator.toml` with `listen` (`--listen`,
   default `127.0.0.1:8760`), `public_url`, and `master_worker` (`--master-worker NAME`)
-  when given, and enables and starts the coordinator's service. Where Vendetta already runs
-  agents, it also writes `agents = true`, so they [go on starting there](#agents-on-the-coordinators-computer).
+  when given, and enables and starts the coordinator's service. Where a worker already
+  runs or starts at login, it also writes `agents = true`, so they [go on starting there](#agents-on-the-coordinators-computer).
   It refuses to replace an existing `coordinator.toml` without `--force`. Without a user service
   manager it starts nothing; run `vendetta coordinator run` yourself.
 - **Expose it** over the tailnet, with the [Tailscale plugin](plugins.md#tailscale):
