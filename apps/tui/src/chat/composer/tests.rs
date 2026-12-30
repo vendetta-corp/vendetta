@@ -337,6 +337,20 @@ fn at_names_an_agent_or_task_and_the_message_references_it() {
     // Another @ opens it again.
     typed(&mut composer, &keys, " @");
     assert!(composer.mention_open());
+    // So does the same one, taken out or cleared and typed anew.
+    for cleared in [false, true] {
+        composer.set_text("");
+        typed(&mut composer, &keys, "@");
+        composer.key(press(KeyCode::Esc, KeyModifiers::empty()), &keys);
+        assert!(!composer.mention_open());
+        if cleared {
+            assert!(composer.clear());
+        } else {
+            composer.key(press(KeyCode::Backspace, KeyModifiers::empty()), &keys);
+        }
+        typed(&mut composer, &keys, "@d");
+        assert!(composer.mention_open(), "{cleared}");
+    }
     // An e-mail address is no mention.
     composer.set_text("me@home");
     assert!(!composer.mention_open());

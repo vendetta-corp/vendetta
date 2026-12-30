@@ -187,7 +187,7 @@ impl ChatView {
                 true => "Master".to_owned(),
                 false => chat.title.clone(),
             },
-            project: chat.group.clone(),
+            project: chat.group.clone().filter(|_| group.is_some()),
             project_title: group.map_or("Other".to_owned(), |g| g.title()),
             computer: vendetta_kit::place::full(
                 chat.worker.as_ref().map(|worker| worker.name.clone()),

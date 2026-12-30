@@ -5,7 +5,8 @@
 
 /// What is typed after the @ at the end of the text: after a space or at the
 /// start, on its line, spaces included. None once it is one of the `finished`
-/// names, those picked already, with the sentence going on after it.
+/// names, those picked already, with the sentence going on after it, or
+/// stands inside one: a chat may be called `Fix @claude chip`.
 pub fn typing<'a>(text: &'a str, finished: &[&str]) -> Option<&'a str> {
     let at = text.rfind('@')?;
     if text[..at]
@@ -16,11 +17,12 @@ pub fn typing<'a>(text: &'a str, finished: &[&str]) -> Option<&'a str> {
         return None;
     }
     let term = &text[at + 1..];
-    let done = finished.iter().any(|name| {
-        !name.is_empty()
-            && term
-                .strip_prefix(name)
-                .is_some_and(|rest| rest.starts_with(|c: char| !c.is_alphanumeric()))
+    let done = finished.iter().filter(|name| !name.is_empty()).any(|name| {
+        let word = format!("@{name}");
+        text.match_indices(&word).any(|(start, _)| {
+            let end = start + word.len();
+            (start..end).contains(&at) && text[end..].starts_with(|c: char| !c.is_alphanumeric())
+        })
     });
     let open = !done
         && term.chars().count() <= 40

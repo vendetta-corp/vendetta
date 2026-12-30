@@ -213,6 +213,7 @@ impl Composer {
         self.checkpoint(single.then_some(Grouping::Deleting));
         self.cursor = range.start;
         self.text.replace_range(range, "");
+        self.keep_dismissed();
         self.active = None;
     }
 

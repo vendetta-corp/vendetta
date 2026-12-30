@@ -216,6 +216,12 @@ impl Composer {
         self.mention_moved.take();
     }
 
+    /// A menu closed with Esc stays so while what was typed then stands.
+    fn keep_dismissed(&mut self) {
+        let text = &self.text;
+        self.dismissed.take_if(|typed| !text.starts_with(&**typed));
+    }
+
     /// What is typed after an @ before the cursor, while the menu may show.
     pub(crate) fn mention_query(&self) -> Option<&str> {
         // Closed with Esc, it stays so while this @'s words go on.
@@ -322,6 +328,7 @@ impl Composer {
         }
         self.checkpoint(None);
         self.text.clear();
+        self.keep_dismissed();
         self.cursor = 0;
         self.active = None;
         self.highlight_first();
@@ -347,6 +354,7 @@ impl Composer {
             return ComposerAction::None;
         };
         self.text = text;
+        self.keep_dismissed();
         self.cursor = cursor;
         self.active = None;
         self.grouping = None;
@@ -355,6 +363,7 @@ impl Composer {
 
     fn insert(&mut self, text: &str) {
         self.text.insert_str(self.cursor, text);
+        self.keep_dismissed();
         self.cursor += text.len();
         self.active = None;
         self.highlight_first();

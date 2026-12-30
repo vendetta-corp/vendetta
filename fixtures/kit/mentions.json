@@ -838,6 +838,20 @@
       ],
       "term" : "che",
       "text" : "@Fix login about @che"
+    },
+    {
+      "finished" : [
+        "Fix @claude chip"
+      ],
+      "term" : null,
+      "text" : "ask @Fix @claude chip "
+    },
+    {
+      "finished" : [
+        "Fix @claude chip"
+      ],
+      "term" : "che",
+      "text" : "@Fix @claude chip about @che"
     }
   ]
 }

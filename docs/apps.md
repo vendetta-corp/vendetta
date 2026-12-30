@@ -238,13 +238,13 @@ code blocks, from the Format menu or the keyboard; it goes as Markdown. A draft 
 text and attachments on the device until sent, across a relaunch too, and so do the words for
 an agent not started yet. On the iPhone, a draft whose chat is no longer listed shows over
 the list, to put in another chat or discard. Tap an attached photo to draw on it, crop it, or
-turn it. `@` names an attached photo (`@Photo 2`), another
-agent, or an open task: it starts on the chat's project, and the bar beneath the list
-switches to another one, or to All. Chats at work or waiting for you come first; those idle
-for three days and the ended ones stand behind "older and ended". Type any words of a chat's
-title, project, computer, manager, or harness to find it. Replying to a message, an
-in-between response included, sends its text as quoted context. Typing `/` suggests the commands the chat runs: its agent's own (skills, plugins, and MCP prompts
-included) and Vendetta's.
+turn it. `@` names an attached photo (`@Photo 2`), another agent, or an open task: it starts
+on the chat's project, and the bar by the list switches to another one, or to All. Chats at
+work or waiting for you come first; those idle for three days and the ended ones stand behind
+"older and ended". Type any words of a chat's title, project, computer, manager, or harness to
+find it. Replying to a message, an in-between response included, sends its text as quoted
+context. Typing `/` suggests the commands the chat runs: its agent's own (skills, plugins, and
+MCP prompts included) and Vendetta's.
 
 Videos and files over 20 MB upload first, up to 256 MB each, with progress, × to stop, and
 **Send again** to go on. On iPhone, Vendetta is in the share sheet: share photos, videos,

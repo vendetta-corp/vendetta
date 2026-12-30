@@ -116,8 +116,9 @@ export function Composer({
   const [dismissed, setDismissed] = useState<string | null>(null);
   /** A shared chat's other people, for @ mentions. */
   const [people, setPeople] = useState<NotePerson[]>([]);
-  // Closed with Escape, the @ menu stays so while that @'s words go on.
-  const closed = dismissed !== null && text.startsWith(dismissed) && !text.includes("@", dismissed.length);
+  // Closed with Escape, the @ menu stays so while that @'s words go on; a text that lost them starts anew.
+  if (dismissed !== null && !text.startsWith(dismissed)) setDismissed(null);
+  const closed = dismissed !== null && !text.includes("@", dismissed.length);
   // A name ends what an @ types: one picked, a photo's, or a person's.
   const finished = () => [...mentioned.map((m) => m.name), ...photoNumbers(attachments).map(photoName), ...people.map((p) => p.display_name)];
   const term = before?.includes("@") && !recording && !closed ? typingMention(before, finished()) : undefined;

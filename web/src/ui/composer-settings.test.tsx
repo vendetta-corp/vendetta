@@ -82,6 +82,15 @@ test("what @ is followed by narrows by every word, in the project and then in al
   expect(screen.queryByRole("listbox", { name: "Mention" })).toBeNull();
   await user.keyboard(" @");
   await screen.findByRole("listbox", { name: "Mention" });
+  // Taken out and typed anew, or in the next message, it opens again.
+  for (const end of ["{Backspace}", " hello{Enter}"]) {
+    await fill(user, "@");
+    await screen.findByRole("listbox", { name: "Mention" });
+    await user.keyboard(`{Escape}${end}`);
+    await waitFor(() => expect(composer().textContent).toBe(""));
+    await user.keyboard("@");
+    await screen.findByRole("listbox", { name: "Mention" });
+  }
 });
 
 test("keeps the @ list's highlight on the mention it was moved to as the rows move", async () => {
