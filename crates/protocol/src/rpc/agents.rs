@@ -717,6 +717,11 @@ pub struct Described {
     pub stale_build: Option<crate::StaleBuild>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<crate::agent::BackgroundWork>,
+    /// The commands, watchers, servers and other tasks it runs in the background
+    /// now, in a turn or after it; not its sub-agents. `read_agent_jobs` tells of
+    /// them.
+    #[serde(default, skip_serializing_if = "crate::agent::is_zero")]
+    pub running_jobs: u32,
     /// While it runs a turn: when that turn began.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_started_ms: Option<i64>,

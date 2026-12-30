@@ -124,14 +124,17 @@ fn result(kind: &str, frame: &Value) -> Option<Effect> {
     let request = text(frame, "request")?;
     // A queue change, a media grant and a tool call's detail answer whole: the
     // app reads the frame (a call that can no longer be read has no `detail`).
-    let ok =
-        matches!(kind, "queue_result" | "media_result" | "tool_detail_result") || flag(frame, "ok");
+    let ok = matches!(
+        kind,
+        "queue_result" | "media_result" | "tool_detail_result" | "agent_jobs_result"
+    ) || flag(frame, "ok");
     let whole = matches!(
         kind,
         "narration_result"
             | "queue_result"
             | "media_result"
             | "tool_detail_result"
+            | "agent_jobs_result"
             | "transcribe_result"
     );
     let value = if whole {

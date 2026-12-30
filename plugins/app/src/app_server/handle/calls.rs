@@ -393,16 +393,15 @@ impl ToolReads {
     }
 }
 
-/// Reads one tool call from its transcript on a thread of its own, among at
-/// most [`MAX_TOOL_READS`] at once and [`MAX_TOOL_READS_PER_CONNECTION`] for
-/// this connection, and answers that connection alone. Past either, refused
-/// `busy`: the request ran nothing and may be asked again.
-pub(in super::super) fn spawn_tool_detail(
+/// Reads what an agent did or runs, a tool call or its background jobs, on a
+/// thread of its own, among at most [`MAX_TOOL_READS`] at once and
+/// [`MAX_TOOL_READS_PER_CONNECTION`] for this connection, and answers that
+/// connection alone. Past either, refused `busy`: the request ran nothing and
+/// may be asked again.
+fn spawn_read(
     shared: &Arc<Shared>,
     connection: u64,
-    request: String,
-    topic: Option<String>,
-    key: String,
+    read: impl FnOnce(&Shared) -> Value + Send + 'static,
 ) -> Result<()> {
     if !shared.tool_reads.take(connection) {
         return Err(Busy.into());
@@ -414,18 +413,7 @@ pub(in super::super) fn spawn_tool_detail(
         .spawn(move || {
             // A connection that closed while it waited has nobody to answer.
             if worker.hub.lock().is_open(connection) {
-                let detail = super::super::agents::tool_detail(&worker, topic.as_deref(), &key)
-                    .ok()
-                    .flatten();
-                let payload = wire::tagged(
-                    "tool_detail_result",
-                    &wire::ToolDetailResult {
-                        request,
-                        topic,
-                        key,
-                        detail,
-                    },
-                );
+                let payload = read(&worker);
                 worker.hub.lock().reply(connection, payload);
                 worker.hub.changed.notify_all();
             }
@@ -436,6 +424,57 @@ pub(in super::super) fn spawn_tool_detail(
         bail!("Could not start the request");
     }
     Ok(())
+}
+
+/// Reads one tool call from its transcript.
+pub(in super::super) fn spawn_tool_detail(
+    shared: &Arc<Shared>,
+    connection: u64,
+    request: String,
+    topic: Option<String>,
+    key: String,
+) -> Result<()> {
+    spawn_read(shared, connection, move |worker| {
+        let detail = super::super::agents::tool_detail(worker, topic.as_deref(), &key)
+            .ok()
+            .flatten();
+        wire::tagged(
+            "tool_detail_result",
+            &wire::ToolDetailResult {
+                request,
+                topic,
+                key,
+                detail,
+            },
+        )
+    })
+}
+
+/// Reads an agent's background jobs, one of them in full; a read that failed
+/// is refused as any request is.
+pub(in super::super) fn spawn_agent_jobs(
+    shared: &Arc<Shared>,
+    connection: u64,
+    asked: wire::AgentJobsRequest,
+) -> Result<()> {
+    spawn_read(shared, connection, move |worker| {
+        let wire::AgentJobsRequest {
+            request,
+            topic,
+            job,
+        } = asked;
+        match super::super::agents::agent_jobs(worker, topic.as_deref(), job) {
+            Ok(jobs) => wire::tagged(
+                "agent_jobs_result",
+                &wire::AgentJobsResult {
+                    request,
+                    topic,
+                    jobs,
+                },
+            ),
+            Err(error) => super::refused("agent_jobs", request.into(), &error),
+        }
+    })
 }
 
 /// Reads text aloud with the configured voice service, off the connection

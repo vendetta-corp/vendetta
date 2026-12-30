@@ -2097,6 +2097,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// shells, tasks; not servers): clients show it as background work since the
 	/// turn ended, never as a running turn; live state, never history.
 	public let background: WireTopicBackground?
+	/// The commands, watchers, servers and other tasks its agent runs in the
+	/// background now, in a turn or after it; not its `subagents`. `agent_jobs`
+	/// tells of them; live state, never history.
+	public let running_jobs: UInt32?
 	/// While `running` a turn (not `background`): when the turn began, by the
 	/// worker, so its elapsed time reads the same on every client and open;
 	/// live state, never history.
@@ -2186,7 +2190,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, headless: Bool?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, lacks: WireTopicLacks?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, running_jobs: UInt32?, turn_started_ms: Int64?, permission_mode: String?, headless: Bool?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, shared_log: WireChatInLog?, lacks: WireTopicLacks?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2208,6 +2212,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.stale_ms = stale_ms
 		self.limit_resets_ms = limit_resets_ms
 		self.background = background
+		self.running_jobs = running_jobs
 		self.turn_started_ms = turn_started_ms
 		self.permission_mode = permission_mode
 		self.headless = headless
@@ -2336,6 +2341,105 @@ public struct WireToolDetailResult: Codable, Equatable, Sendable {
 		self.topic = topic
 		self.key = key
 		self.detail = detail
+	}
+}
+
+/// What a background job is.
+public enum WireAgentJobKind: String, Codable, Equatable, Sendable {
+	/// A shell command.
+	case command
+	/// A command that listens, such as a dev server: the agent does not wait for it.
+	case server
+	/// A command whose every line wakes the agent.
+	case watcher
+	/// Another agent it started: `subagents` tells more of it.
+	case subagent
+	/// Any other, such as a workflow.
+	case task
+}
+
+/// One job an agent runs in the background now.
+public struct WireAgentJob: Codable, Equatable, Sendable {
+	/// Its harness's id, stable while it runs.
+	public let id: String
+	public let kind: WireAgentJobKind
+	/// What it is, on one line: its description, else its command.
+	public let title: String?
+	public let started_ms: Int64?
+
+	public init(id: String, kind: WireAgentJobKind, title: String?, started_ms: Int64?) {
+		self.id = id
+		self.kind = kind
+		self.title = title
+		self.started_ms = started_ms
+	}
+}
+
+/// One background job in full, bounded. Its text is the job's own, with no
+/// terminal escapes: plain text, never markdown.
+public struct WireJobDetail: Codable, Equatable, Sendable {
+	public let id: String
+	/// Its command: the first [`JOB_TEXT_BYTES`]. Absent when it has none.
+	public let command: String?
+	/// `command` stops short of the whole.
+	public let command_truncated: Bool?
+	/// What it printed so far: the last [`JOB_OUTPUT_LINES`] lines and
+	/// [`JOB_TEXT_BYTES`], empty before it prints. Absent when it can't be read.
+	public let output: String?
+	/// `output` starts after the output's start.
+	public let output_truncated: Bool?
+
+	public init(id: String, command: String?, command_truncated: Bool?, output: String?, output_truncated: Bool?) {
+		self.id = id
+		self.command = command
+		self.command_truncated = command_truncated
+		self.output = output
+		self.output_truncated = output_truncated
+	}
+}
+
+/// The background jobs an agent has now, servers among them.
+public struct WireAgentJobs: Codable, Equatable, Sendable {
+	public let jobs: [WireAgentJob]
+	/// Its harness, or its computer's worker, doesn't say what they are:
+	/// `jobs` has at most their kinds.
+	public let untold: Bool?
+	/// The job asked for; absent once it is not one of `jobs`.
+	public let open: WireJobDetail?
+
+	public init(jobs: [WireAgentJob], untold: Bool?, open: WireJobDetail?) {
+		self.jobs = jobs
+		self.untold = untold
+		self.open = open
+	}
+}
+
+/// What a client asks for while it shows an agent's background jobs: all of
+/// them, and `job` in full. Read at that moment; the worker keeps nothing of it.
+public struct WireAgentJobsRequest: Codable, Equatable, Sendable {
+	public let request: String
+	/// The agent's chat; absent for the root chat.
+	public let topic: String?
+	/// The `id` of one of the jobs, at most 128 bytes.
+	public let job: String?
+
+	public init(request: String, topic: String?, job: String?) {
+		self.request = request
+		self.topic = topic
+		self.job = job
+	}
+}
+
+/// The reply to `agent_jobs`, to that connection alone and without `seq`.
+public struct WireAgentJobsResult: Codable, Equatable, Sendable {
+	public let request: String
+	public let topic: String?
+	public let jobs: WireAgentJobs
+
+	public init(request: String, topic: String?, jobs: WireAgentJobs) {
+		self.request = request
+		self.topic = topic
+		self.jobs = jobs
 	}
 }
 

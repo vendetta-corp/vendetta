@@ -124,7 +124,7 @@ pub struct Summary {
     pub limited: u32,
 }
 
-fn is_zero(value: &u32) -> bool {
+pub(crate) fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 

@@ -386,3 +386,41 @@ fn unsupported_providers_return_an_empty_supported_false_result() {
     assert!(result.messages.is_empty());
     assert!(result.cursor.is_empty());
 }
+
+/// Of a harness without words for them, the kinds of what runs, and that it can't tell more.
+#[test]
+fn jobs_of_a_harness_without_words_are_listed_by_kind() {
+    vendetta_layers_testing::serve();
+    let work = |id: &str, kind, serving| Background {
+        id: id.into(),
+        kind,
+        serving,
+        commands: Vec::new(),
+    };
+    let mut background = vec![
+        work("a", BackgroundKind::Shell, false),
+        work("b", BackgroundKind::Shell, true),
+        work("c", BackgroundKind::Monitor, false),
+        work("d", BackgroundKind::Subagent, false),
+        work("e", BackgroundKind::Task, false),
+    ];
+    let read = |background: &[Background], open| {
+        read_jobs("fixture", "session", "conversation", None, background, open).unwrap()
+    };
+    let told = read(&background, Some("a"));
+    let kinds: Vec<_> = told.jobs.iter().map(|job| job.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            AgentJobKind::Command,
+            AgentJobKind::Server,
+            AgentJobKind::Watcher,
+            AgentJobKind::Subagent,
+            AgentJobKind::Task,
+        ]
+    );
+    assert!(told.untold && told.open.is_none());
+    // Sub-agents are told of by their own list: nothing is missing.
+    background.retain(|work| work.kind == BackgroundKind::Subagent);
+    assert!(!read(&background, None).untold);
+}

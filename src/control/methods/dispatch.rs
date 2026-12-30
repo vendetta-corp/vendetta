@@ -96,20 +96,17 @@ impl Control {
     }
 
     pub(crate) fn call_reply(&mut self, name: &str, arguments: Value) -> Result<Reply> {
-        if self.depth > 0 || name != "read_agent_live" {
+        if self.depth > 0 {
             return self.call_reply_as_is(name, arguments);
         }
-        let id = arguments["id"].as_str().unwrap_or_default().to_owned();
+        let id = arguments["id"].clone();
         self.call_reply_as_is(name, arguments).or_else(|error| {
-            use vendetta_protocol::rpc::conversation::AgentLive;
-            if !AgentLive::unknown_there(&format!("{error:#}")) {
-                return Err(error);
+            use vendetta_protocol::rpc::conversation::without_it;
+            let mut none = without_it(name, &format!("{error:#}")).ok_or(error)?;
+            if none.get("id").is_some() {
+                none["id"] = id;
             }
-            let none = AgentLive {
-                id,
-                ..Default::default()
-            };
-            Ok(Reply::Value(serde_json::to_value(none)?))
+            Ok(Reply::Value(none))
         })
     }
 

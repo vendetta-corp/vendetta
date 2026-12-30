@@ -1834,6 +1834,26 @@ RustBuffer uniffi_vendetta_kit_fn_func_instant_parse(RustBuffer text, RustCallSt
 RustBuffer uniffi_vendetta_kit_fn_func_instant_stamp(int64_t ms, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_JOB_OPENED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_JOB_OPENED
+RustBuffer uniffi_vendetta_kit_fn_func_job_opened(RustBuffer job, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_JOB_READ
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_JOB_READ
+RustBuffer uniffi_vendetta_kit_fn_func_job_read(RustBuffer held, RustBuffer jobs, RustBuffer failed, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_JOBS_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_JOBS_LABEL
+RustBuffer uniffi_vendetta_kit_fn_func_jobs_label(uint32_t count, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_JOBS_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_JOBS_VIEW
+RustBuffer uniffi_vendetta_kit_fn_func_jobs_view(RustBuffer held, RustBuffer jobs, RustBuffer failed, RustBuffer harness, int8_t subagents, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_KEPT_VOICE_EXPIRED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_KEPT_VOICE_EXPIRED
 RustBuffer uniffi_vendetta_kit_fn_func_kept_voice_expired(RustBuffer notes, int64_t now_ms, RustCallStatus *_Nonnull out_status
@@ -3702,6 +3722,30 @@ uint16_t uniffi_vendetta_kit_checksum_func_instant_parse(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_INSTANT_STAMP
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_INSTANT_STAMP
 uint16_t uniffi_vendetta_kit_checksum_func_instant_stamp(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_JOB_OPENED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_JOB_OPENED
+uint16_t uniffi_vendetta_kit_checksum_func_job_opened(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_JOB_READ
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_JOB_READ
+uint16_t uniffi_vendetta_kit_checksum_func_job_read(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_JOBS_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_JOBS_LABEL
+uint16_t uniffi_vendetta_kit_checksum_func_jobs_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_JOBS_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_JOBS_VIEW
+uint16_t uniffi_vendetta_kit_checksum_func_jobs_view(void
     
 );
 #endif

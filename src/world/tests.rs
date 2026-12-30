@@ -119,3 +119,54 @@ fn a_fixture_starts_after_a_build_replaced_this_binary() {
         std::fs::read_to_string(dir.path().join("output")).unwrap_or_default()
     );
 }
+
+/// A running turn's jobs are counted, a server's too, without the turn reading as one that waits on
+/// them; and read by the owner, by the ids its status names now.
+#[test]
+fn a_running_agents_background_jobs_are_counted_and_read() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "jobs");
+    world.status(
+        &agent,
+        json!({"state": "running", "background": [
+            {"id": "one", "kind": "shell"},
+            {"id": "two", "kind": "shell", "serving": true},
+            {"id": "three", "kind": "subagent"}]}),
+    );
+    wait("the jobs are listed", || {
+        world.listed(&agent).unwrap()["running_jobs"] == 2
+    });
+    let listed = world.listed(&agent).unwrap();
+    assert_eq!(listed["state"], "running");
+    assert!(listed.get("background").is_none_or(Value::is_null));
+    let read = |job: &str| {
+        world
+            .call(
+                "read_agent_jobs",
+                json!({"conversation_key": agent.key(), "job": job}),
+            )
+            .unwrap()
+    };
+    let told = read("one");
+    let kinds = told["jobs"].as_array().unwrap().iter();
+    let kinds: Vec<_> = kinds.map(|job| (&job["id"], &job["kind"])).collect();
+    assert_eq!(
+        json!(kinds),
+        json!([["one", "command"], ["two", "server"], ["three", "subagent"]])
+    );
+    // Its harness has no words for them, and says so.
+    assert_eq!(told["untold"], true);
+    // A job it doesn't have is no error: it ended.
+    assert!(read("gone").get("open").is_none_or(Value::is_null));
+    // Only a server left after its turn: nothing it waits on.
+    world.status(
+        &agent,
+        json!({"state": "idle", "background": [{"id": "two", "kind": "shell", "serving": true}]}),
+    );
+    wait("the server alone is listed", || {
+        world.listed(&agent).unwrap()["running_jobs"] == 1
+    });
+    let listed = world.listed(&agent).unwrap();
+    assert_eq!(listed["state"], "idle", "{listed}");
+    assert!(listed.get("background").is_none_or(Value::is_null));
+}

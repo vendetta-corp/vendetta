@@ -142,6 +142,29 @@ impl Control {
             || !history::recorded(key).is_empty())
     }
 
+    /// The provider of the live agent a conversation key names, and what it runs
+    /// in the background now; nothing when none runs.
+    pub(super) fn background(
+        &mut self,
+        key: &str,
+    ) -> Result<(String, Vec<vendetta_harness::status::Background>)> {
+        let (_, panes) = self.snapshot()?;
+        let live = panes
+            .iter()
+            .filter(|pane| !pane.dead)
+            .flat_map(|pane| &pane.agents)
+            .chain(self.unplaced.iter().map(|found| &found.agent))
+            .find(|agent| {
+                vendetta_agents::agents::names::key(&agent.provider, agent.pid, &agent.session_id)
+                    == key
+            });
+        let background = live
+            .zip(self.recent.as_ref())
+            .and_then(|(agent, scan)| scan.backgrounds.get(&agent.pid).cloned());
+        let provider = live.map(|agent| agent.provider.to_string());
+        Ok((provider.unwrap_or_default(), background.unwrap_or_default()))
+    }
+
     /// When the process of an agent, or an exited one's last, started. Known within one boot.
     pub(super) fn process_started_ms(&self, id: &str) -> Option<i64> {
         let (boot, start) = match self.agents.get(id) {

@@ -65,6 +65,10 @@ impl State {
                     jobs: work.jobs,
                     since_ms: work.since_ms,
                 }),
+            running_jobs: match state {
+                TopicState::Exited => 0,
+                _ => (self.live_states.get(&topic.id)).map_or(0, |live| live.running_jobs),
+            },
             // The listing's, which comes with the live state; else the router's.
             turn_started_ms: (state == TopicState::Running)
                 .then(|| {
@@ -1616,6 +1620,7 @@ impl State {
                 topic.headless,
                 topic.choice_ms,
                 topic.compacting_ms,
+                topic.running_jobs,
             )
         };
         let before: Vec<_> = changed

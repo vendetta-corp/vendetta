@@ -165,6 +165,7 @@ fn scan_at(at: std::time::Instant, server: &str) -> Arc<Scan> {
         panes: Arc::default(),
         unplaced: Arc::default(),
         processes: Arc::new(HashMap::new()),
+        backgrounds: HashMap::new(),
         pid_info: Arc::new(HashMap::new()),
         generation: scan_generation(),
         launches: launch_generation(),
@@ -483,7 +484,7 @@ const ANY_PLUGIN: &str = "
     proxy_target proxy_targets public_address queue_prompt quiet_schedule raise_event read_agent
     read_agent_approval read_agent_dialog read_agent_file read_agent_file_image
     read_agent_history read_agent_live read_agent_messages read_agent_page read_agent_progress
-    read_agent_question read_agent_todos read_agent_tool read_final read_page record_prompt
+    read_agent_jobs read_agent_question read_agent_todos read_agent_tool read_final read_page record_prompt
     release_agents remote_service_call rename_agent report_dictation report_health
     report_shown resources_snapshot restart_agent resume_agent rollout_status run_schedule
     sandbox_fetch sandbox_project_create sandbox_project_finish sandbox_project_remove_plan
@@ -1161,6 +1162,7 @@ fn a_held_handle_names_a_live_conversation_only_while_a_scan_shows_it() {
         limit_resets_ms: None,
         auth_failed: None,
         background: None,
+        running_jobs: 0,
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: None,
@@ -1435,6 +1437,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         limit_resets_ms: None,
         auth_failed: None,
         background: None,
+        running_jobs: 0,
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: None,
@@ -2414,6 +2417,45 @@ fn a_tool_calls_output_is_the_owners_to_read_not_an_agents_nor_another_workers()
     let (_dir, mut app) = plugin_control(true);
     let answer = app.call("read_agent_tool", args).unwrap();
     assert!(answer["detail"].is_null(), "{answer}");
+}
+
+#[test]
+fn an_agents_background_jobs_are_the_owners_to_read() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let args = json!({"conversation_key": "claude:none", "job": "b1"});
+    // An agent of this worker's, and another worker that is not the owner's.
+    let mut agent = Control::new(host.clone())
+        .peer(std::process::id())
+        .supervised(|| false);
+    let mut other = Control::new(host)
+        .peer(std::process::id())
+        .supervised(|| false)
+        .owner(vendetta_agents::agents::owner::Owner::Always)
+        .coordinator_link(true);
+    for control in [&mut agent, &mut other] {
+        let refused = control
+            .call("read_agent_jobs", args.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(refused.starts_with("owner_only:"), "{refused}");
+    }
+    // The app gets an answer: an agent that isn't running has no jobs.
+    let (_dir, mut app) = plugin_control(true);
+    let answer = app.call("read_agent_jobs", args).unwrap();
+    assert_eq!(answer, json!({"jobs": []}));
+    // A job is named by its id; what can't be one is refused.
+    for job in ["", "a\nb", &"a".repeat(129)] {
+        let args = json!({"conversation_key": "claude:none", "job": job});
+        app.call("read_agent_jobs", args).unwrap_err();
+    }
+    app.call(
+        "read_agent_jobs",
+        json!({"conversation_key": "claude:none", "path": "/etc/hosts"}),
+    )
+    .unwrap_err();
 }
 
 #[test]

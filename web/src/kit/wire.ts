@@ -1346,6 +1346,12 @@ export interface Topic {
 	 */
 	background?: TopicBackground;
 	/**
+	 * The commands, watchers, servers and other tasks its agent runs in the
+	 * background now, in a turn or after it; not its `subagents`. `agent_jobs`
+	 * tells of them; live state, never history.
+	 */
+	running_jobs?: number;
+	/**
 	 * While `running` a turn (not `background`): when the turn began, by the
 	 * worker, so its elapsed time reads the same on every client and open;
 	 * live state, never history.
@@ -1543,6 +1549,69 @@ export interface ToolDetailResult {
 	topic?: string;
 	key: string;
 	detail?: ToolDetail;
+}
+
+/** What a background job is. */
+export type AgentJobKind = "command" | "server" | "watcher" | "subagent" | "task";
+
+/** One job an agent runs in the background now. */
+export interface AgentJob {
+	/** Its harness's id, stable while it runs. */
+	id: string;
+	kind: AgentJobKind;
+	/** What it is, on one line: its description, else its command. */
+	title?: string;
+	started_ms?: number;
+}
+
+/**
+ * One background job in full, bounded. Its text is the job's own, with no
+ * terminal escapes: plain text, never markdown.
+ */
+export interface JobDetail {
+	id: string;
+	/** Its command: the first [`JOB_TEXT_BYTES`]. Absent when it has none. */
+	command?: string;
+	/** `command` stops short of the whole. */
+	command_truncated?: boolean;
+	/**
+	 * What it printed so far: the last [`JOB_OUTPUT_LINES`] lines and
+	 * [`JOB_TEXT_BYTES`], empty before it prints. Absent when it can't be read.
+	 */
+	output?: string;
+	/** `output` starts after the output's start. */
+	output_truncated?: boolean;
+}
+
+/** The background jobs an agent has now, servers among them. */
+export interface AgentJobs {
+	jobs: AgentJob[];
+	/**
+	 * Its harness, or its computer's worker, doesn't say what they are:
+	 * `jobs` has at most their kinds.
+	 */
+	untold?: boolean;
+	/** The job asked for; absent once it is not one of `jobs`. */
+	open?: JobDetail;
+}
+
+/**
+ * What a client asks for while it shows an agent's background jobs: all of
+ * them, and `job` in full. Read at that moment; the worker keeps nothing of it.
+ */
+export interface AgentJobsRequest {
+	request: string;
+	/** The agent's chat; absent for the root chat. */
+	topic?: string;
+	/** The `id` of one of the jobs, at most 128 bytes. */
+	job?: string;
+}
+
+/** The reply to `agent_jobs`, to that connection alone and without `seq`. */
+export interface AgentJobsResult {
+	request: string;
+	topic?: string;
+	jobs: AgentJobs;
 }
 
 /** What a [`Part`] is. */

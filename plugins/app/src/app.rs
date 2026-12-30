@@ -235,6 +235,8 @@ pub(crate) struct Live {
     pub(crate) compacting_ms: Option<i64>,
     /// Its agent runs without a terminal.
     pub(crate) headless: bool,
+    /// What its agent runs in the background now but its sub-agents.
+    pub(crate) running_jobs: u32,
 }
 
 pub(crate) struct State {

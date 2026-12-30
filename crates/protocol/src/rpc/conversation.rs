@@ -2,8 +2,10 @@
 //! prompts, and interrupts.
 
 use super::{off, request};
+use crate::relayed::AgentJobs;
 use crate::{Answer, FinalReference, InputBlockReason, ProgressContent};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// A cursor at the transcript's end before a prompt is sent, which
 /// `read_agent_messages` reads the reply from.
@@ -715,13 +717,22 @@ pub struct AgentLive {
     pub blocks: Vec<LiveBlock>,
 }
 
-impl AgentLive {
-    /// Whether `error` of a read is that the computer or sharer it went to is of a release without
-    /// it: such an agent has none, which is no error.
-    pub fn unknown_there(error: &str) -> bool {
-        let before = ["Unknown tool: read_agent_live", "peer_unsupported"];
-        before.iter().any(|old| error.contains(old))
-    }
+/// The answer to `method` where the computer or sharer it went to is of a release without it, as
+/// `error` says: such an agent has none to tell, which is no error. None for any other error, and
+/// for a method that needs its answer.
+pub fn without_it(method: &str, error: &str) -> Option<Value> {
+    let none = match method {
+        "read_agent_live" => serde_json::to_value(AgentLive::default()),
+        "read_agent_jobs" => serde_json::to_value(AgentJobs {
+            untold: true,
+            ..AgentJobs::default()
+        }),
+        _ => return None,
+    };
+    let unknown = error.contains(&format!("Unknown tool: {method}"));
+    (unknown || error.contains("peer_unsupported"))
+        .then(|| none.ok())
+        .flatten()
 }
 
 /// A block of the reply's text, and what is new of it. One the reader doesn't hold is passed over
@@ -759,6 +770,19 @@ pub struct AgentTool {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<crate::relayed::ToolDetail>,
 }
+
+/// What a live agent runs in the background now, and `job` of it in full: its command and the end
+/// of its output, read where it runs and kept nowhere.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadAgentJobs {
+    pub conversation_key: String,
+    /// The `id` of one of its jobs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+}
+
+request!(ReadAgentJobs = "read_agent_jobs" => AgentJobs);
 
 /// An agent's open turn past a cursor. Untrusted agent output.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

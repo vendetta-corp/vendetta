@@ -144,6 +144,7 @@ mod tests {
             stopping_ms: None,
             created_ms: None,
             background: None,
+            running_jobs: 0,
             turn_started_ms: None,
             permission_mode: None,
             choice_ms: None,

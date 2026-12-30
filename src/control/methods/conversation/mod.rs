@@ -9,11 +9,12 @@ pub(in crate::control::methods) mod prompts;
 mod queue;
 
 use super::*;
+use vendetta_protocol::relayed::AgentJobs;
 use vendetta_protocol::rpc::conversation::{
     AgentHistory, AgentLive, AgentMessage, AgentMessages, AgentPlan, AgentProgress, AgentTodos,
     AgentTool, FinalText, MAX_LIVE_WAIT_MS, Plan, PlanSet, PrepareAgentMessages, Prepared,
-    ReadAgentHistory, ReadAgentLive, ReadAgentMessages, ReadAgentProgress, ReadAgentTodos,
-    ReadAgentTool, ReadFinal, SetAgentPlan,
+    ReadAgentHistory, ReadAgentJobs, ReadAgentLive, ReadAgentMessages, ReadAgentProgress,
+    ReadAgentTodos, ReadAgentTool, ReadFinal, SetAgentPlan,
 };
 
 #[cfg(test)]
@@ -32,6 +33,7 @@ pub(super) const METHODS: &[Method] = &[
     ("save_page_state", files::save_page_state),
     ("read_agent_live", read_agent_live),
     ("read_agent_progress", read_agent_progress),
+    ("read_agent_jobs", read_agent_jobs),
     ("read_agent_tool", read_agent_tool),
     ("read_agent_todos", read_agent_todos),
     ("set_agent_plan", set_agent_plan),
@@ -229,6 +231,37 @@ fn read_agent_tool(control: &mut Control, name: &str, arguments: Value) -> Resul
         Err(_) => None,
     };
     Ok(serde_json::to_value(AgentTool { detail })?)
+}
+
+/// What a live agent runs in the background, and one job of it in full. The caller names a job, never
+/// a file: only one its harness lists now is read, and the harness finds its output. Its text is the
+/// owner's, as a tool call's; it goes into this answer and nowhere else.
+fn read_agent_jobs(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_linked_owner(name)?;
+    let args: ReadAgentJobs = serde_json::from_value(arguments)?;
+    ensure!(
+        !args.conversation_key.is_empty() && args.conversation_key.len() <= 512,
+        "Invalid conversation key"
+    );
+    ensure!(
+        args.job.as_ref().is_none_or(|job| {
+            !job.is_empty() && job.len() <= 128 && !job.chars().any(char::is_control)
+        }),
+        "Invalid job"
+    );
+    let (provider, background) = control.background(&args.conversation_key)?;
+    if background.is_empty() {
+        return Ok(serde_json::to_value(AgentJobs::default())?);
+    }
+    let (_, session_id, hint) = control.conversation(&args.conversation_key)?;
+    Ok(serde_json::to_value(transcripts::read_jobs(
+        &provider,
+        &session_id,
+        &args.conversation_key,
+        hint.as_deref(),
+        &background,
+        args.job.as_deref(),
+    )?)?)
 }
 
 /// The reply being written. Its text goes from the agent's helper into this answer and nowhere else.

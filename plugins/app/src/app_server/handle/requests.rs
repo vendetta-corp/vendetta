@@ -3,7 +3,7 @@ use super::super::*;
 use super::commands::{ActionCall, command_request, page_marks, page_request};
 use super::{
     MAX_READS, TRANSCRIBE_BYTES, TRANSCRIBE_SECONDS, explain, read_frame, short_field,
-    spawn_narration, spawn_reply, spawn_tool_detail,
+    spawn_agent_jobs, spawn_narration, spawn_reply, spawn_tool_detail,
 };
 use crate::app::live_log::ReadTo;
 use sha2::Digest;
@@ -56,6 +56,24 @@ pub(super) fn handle_tool_detail(
         key,
     } = request;
     spawn_tool_detail(shared, connection, request, topic, key)?;
+    Ok(None)
+}
+
+pub(super) fn handle_agent_jobs(
+    shared: &Arc<Shared>,
+    connection: u64,
+    value: &Value,
+) -> Result<Option<Value>> {
+    let request: wire::AgentJobsRequest = read_frame(value, "Invalid jobs request")?;
+    ensure!(
+        !request.request.is_empty()
+            && request.request.len() <= 64
+            && request.job.as_ref().is_none_or(|job| {
+                !job.is_empty() && job.len() <= 128 && !job.chars().any(char::is_control)
+            }),
+        "Missing request or job"
+    );
+    spawn_agent_jobs(shared, connection, request)?;
     Ok(None)
 }
 

@@ -191,6 +191,10 @@ pub struct Topic {
     pub background_jobs: Option<u32>,
     #[serde(default)]
     pub background_since_ms: Option<i64>,
+    /// What its agent runs in the background now, in a turn or after it,
+    /// servers too; not its `subagents`.
+    #[serde(default)]
+    pub running_jobs: u32,
     /// While running a turn: when it began, by the worker, for its elapsed
     /// time.
     #[serde(default)]
@@ -268,6 +272,7 @@ impl Topic {
 
     pub fn from_wire(topic: wire::Topic) -> Topic {
         let state = AgentState::from(topic.state);
+        let subagents = topic.subagents.len() as u32;
         let picture = topic
             .avatar
             .and_then(|avatar| match (avatar.emoji, avatar.image) {
@@ -306,6 +311,13 @@ impl Topic {
                 .background
                 .filter(|_| state == AgentState::Running)
                 .map(|work| work.jobs),
+            // A worker that counts no `running_jobs` still counts what a turn left.
+            running_jobs: match state {
+                AgentState::Exited => 0,
+                _ => (topic.background)
+                    .map_or(0, |work| work.jobs.saturating_sub(subagents))
+                    .max(topic.running_jobs),
+            },
             background_since_ms: topic
                 .background
                 .filter(|_| state == AgentState::Running)

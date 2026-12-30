@@ -93,6 +93,7 @@ pub const SHARED: &[&str] = &[
     "read_agent_progress",
     "read_agent_question",
     "read_agent_todos",
+    "read_agent_jobs",
     "read_agent_tool",
     "resume_agent",
     "screen",
@@ -194,7 +195,10 @@ const TABLE: &[(Reach, &[&str])] = &[
         ],
     ),
     (Agent(ID_OR_CONVERSATION, Owner), &["set_agent_choice"]),
-    (Agent(&["conversation_key"], Owner), &["read_agent_tool"]),
+    (
+        Agent(&["conversation_key"], Owner),
+        &["read_agent_jobs", "read_agent_tool"],
+    ),
     (Agent(&["key"], Owner), &["agent_instructions"]),
     (
         Agent(&["agents"], Owner),
@@ -728,6 +732,7 @@ pub fn reads_recent_scan(method: &str) -> bool {
             | "read_agent_live"
             | "read_agent_messages"
             | "read_agent_progress"
+            | "read_agent_jobs"
             | "read_agent_tool"
             | "read_agent_todos"
             | "read_agent_question"

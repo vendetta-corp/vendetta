@@ -125,6 +125,11 @@ pub struct Agent {
     /// While it reads running only for background work its ended turn left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<BackgroundWork>,
+    /// The commands, watchers, servers and other tasks it runs in the background
+    /// now, in a turn or after it; not its sub-agents. `read_agent_jobs` tells of
+    /// them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub running_jobs: u32,
     /// While it runs a turn: when that turn began, kept through approvals and
     /// questions, by the worker; never while running only for background work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,6 +150,10 @@ pub struct Agent {
     /// It runs without a terminal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub headless: bool,
+}
+
+pub(crate) fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// A turn that ended on the provider refusing the login, as its harness
@@ -337,6 +346,11 @@ pub struct AgentInfo {
     /// While it reads running only for background work its ended turn left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<BackgroundWork>,
+    /// The commands, watchers, servers and other tasks it runs in the background
+    /// now, in a turn or after it; not its sub-agents. `read_agent_jobs` tells of
+    /// them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub running_jobs: u32,
     /// While it runs a turn: when that turn began, kept through approvals and
     /// questions, by the worker; never while running only for background work.
     #[serde(default, skip_serializing_if = "Option::is_none")]

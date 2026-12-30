@@ -10270,6 +10270,325 @@ public func FfiConverterTypeKitHostWords_lower(_ value: KitHostWords) -> RustBuf
 
 
 /**
+ * One job, as its row shows it.
+ */
+public struct KitJob {
+    public var id: String
+    /**
+     * What it is: its description or command, else its kind.
+     */
+    public var title: String
+    /**
+     * Its kind, under a title that is not it.
+     */
+    public var kind: String?
+    public var startedMs: Int64?
+    /**
+     * There is more to see of it.
+     */
+    public var opens: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * What it is: its description or command, else its kind.
+         */title: String, 
+        /**
+         * Its kind, under a title that is not it.
+         */kind: String?, startedMs: Int64?, 
+        /**
+         * There is more to see of it.
+         */opens: Bool) {
+        self.id = id
+        self.title = title
+        self.kind = kind
+        self.startedMs = startedMs
+        self.opens = opens
+    }
+}
+
+#if compiler(>=6)
+extension KitJob: Sendable {}
+#endif
+
+
+extension KitJob: Equatable, Hashable {
+    public static func ==(lhs: KitJob, rhs: KitJob) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.kind != rhs.kind {
+            return false
+        }
+        if lhs.startedMs != rhs.startedMs {
+            return false
+        }
+        if lhs.opens != rhs.opens {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(title)
+        hasher.combine(kind)
+        hasher.combine(startedMs)
+        hasher.combine(opens)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitJob: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitJob {
+        return
+            try KitJob(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                kind: FfiConverterOptionString.read(from: &buf), 
+                startedMs: FfiConverterOptionInt64.read(from: &buf), 
+                opens: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitJob, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.kind, into: &buf)
+        FfiConverterOptionInt64.write(value.startedMs, into: &buf)
+        FfiConverterBool.write(value.opens, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitJob_lift(_ buf: RustBuffer) throws -> KitJob {
+    return try FfiConverterTypeKitJob.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitJob_lower(_ value: KitJob) -> RustBuffer {
+    return FfiConverterTypeKitJob.lower(value)
+}
+
+
+/**
+ * One job opened.
+ */
+public struct KitJobRead {
+    public var job: KitJob
+    public var command: String?
+    public var commandCut: Bool
+    public var output: String?
+    /**
+     * `output` starts after the output's start.
+     */
+    public var outputCut: Bool
+    /**
+     * It runs no more; what it showed stays.
+     */
+    public var ended: Bool
+    /**
+     * A sentence for what is not there.
+     */
+    public var note: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(job: KitJob, command: String?, commandCut: Bool, output: String?, 
+        /**
+         * `output` starts after the output's start.
+         */outputCut: Bool, 
+        /**
+         * It runs no more; what it showed stays.
+         */ended: Bool, 
+        /**
+         * A sentence for what is not there.
+         */note: String?) {
+        self.job = job
+        self.command = command
+        self.commandCut = commandCut
+        self.output = output
+        self.outputCut = outputCut
+        self.ended = ended
+        self.note = note
+    }
+}
+
+#if compiler(>=6)
+extension KitJobRead: Sendable {}
+#endif
+
+
+extension KitJobRead: Equatable, Hashable {
+    public static func ==(lhs: KitJobRead, rhs: KitJobRead) -> Bool {
+        if lhs.job != rhs.job {
+            return false
+        }
+        if lhs.command != rhs.command {
+            return false
+        }
+        if lhs.commandCut != rhs.commandCut {
+            return false
+        }
+        if lhs.output != rhs.output {
+            return false
+        }
+        if lhs.outputCut != rhs.outputCut {
+            return false
+        }
+        if lhs.ended != rhs.ended {
+            return false
+        }
+        if lhs.note != rhs.note {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(job)
+        hasher.combine(command)
+        hasher.combine(commandCut)
+        hasher.combine(output)
+        hasher.combine(outputCut)
+        hasher.combine(ended)
+        hasher.combine(note)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitJobRead: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitJobRead {
+        return
+            try KitJobRead(
+                job: FfiConverterTypeKitJob.read(from: &buf), 
+                command: FfiConverterOptionString.read(from: &buf), 
+                commandCut: FfiConverterBool.read(from: &buf), 
+                output: FfiConverterOptionString.read(from: &buf), 
+                outputCut: FfiConverterBool.read(from: &buf), 
+                ended: FfiConverterBool.read(from: &buf), 
+                note: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitJobRead, into buf: inout [UInt8]) {
+        FfiConverterTypeKitJob.write(value.job, into: &buf)
+        FfiConverterOptionString.write(value.command, into: &buf)
+        FfiConverterBool.write(value.commandCut, into: &buf)
+        FfiConverterOptionString.write(value.output, into: &buf)
+        FfiConverterBool.write(value.outputCut, into: &buf)
+        FfiConverterBool.write(value.ended, into: &buf)
+        FfiConverterOptionString.write(value.note, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitJobRead_lift(_ buf: RustBuffer) throws -> KitJobRead {
+    return try FfiConverterTypeKitJobRead.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitJobRead_lower(_ value: KitJobRead) -> RustBuffer {
+    return FfiConverterTypeKitJobRead.lower(value)
+}
+
+
+/**
+ * The list: its rows, and a sentence for what they don't say.
+ */
+public struct KitJobs {
+    public var jobs: [KitJob]
+    public var note: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(jobs: [KitJob], note: String?) {
+        self.jobs = jobs
+        self.note = note
+    }
+}
+
+#if compiler(>=6)
+extension KitJobs: Sendable {}
+#endif
+
+
+extension KitJobs: Equatable, Hashable {
+    public static func ==(lhs: KitJobs, rhs: KitJobs) -> Bool {
+        if lhs.jobs != rhs.jobs {
+            return false
+        }
+        if lhs.note != rhs.note {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(jobs)
+        hasher.combine(note)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitJobs: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitJobs {
+        return
+            try KitJobs(
+                jobs: FfiConverterSequenceTypeKitJob.read(from: &buf), 
+                note: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitJobs, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeKitJob.write(value.jobs, into: &buf)
+        FfiConverterOptionString.write(value.note, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitJobs_lift(_ buf: RustBuffer) throws -> KitJobs {
+    return try FfiConverterTypeKitJobs.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitJobs_lower(_ value: KitJobs) -> RustBuffer {
+    return FfiConverterTypeKitJobs.lower(value)
+}
+
+
+/**
  * A kept copy: its blob, size, and when a player last used it (Unix ms).
  */
 public struct KitKeptCopy {
@@ -19018,6 +19337,7 @@ public struct KitTopic {
     public var limitResetsMs: Int64?
     public var backgroundJobs: UInt32?
     public var backgroundSinceMs: Int64?
+    public var runningJobs: UInt32
     public var turnStartedMs: Int64?
     public var permissionMode: String?
     public var headless: Bool
@@ -19097,7 +19417,7 @@ public struct KitTopic {
          */generated: Bool, tools: [KitTool], 
         /**
          * The working subagents, as their wire JSON array; none when empty.
-         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, ephemeral: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, turnStartedMs: Int64?, permissionMode: String?, headless: Bool, choiceMs: Int64?, compactingMs: Int64?, stoppingMs: Int64?, 
+         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, ephemeral: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, runningJobs: UInt32, turnStartedMs: Int64?, permissionMode: String?, headless: Bool, choiceMs: Int64?, compactingMs: Int64?, stoppingMs: Int64?, 
         /**
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
          */staleBuild: String?, 
@@ -19162,6 +19482,7 @@ public struct KitTopic {
         self.limitResetsMs = limitResetsMs
         self.backgroundJobs = backgroundJobs
         self.backgroundSinceMs = backgroundSinceMs
+        self.runningJobs = runningJobs
         self.turnStartedMs = turnStartedMs
         self.permissionMode = permissionMode
         self.headless = headless
@@ -19269,6 +19590,9 @@ extension KitTopic: Equatable, Hashable {
             return false
         }
         if lhs.backgroundSinceMs != rhs.backgroundSinceMs {
+            return false
+        }
+        if lhs.runningJobs != rhs.runningJobs {
             return false
         }
         if lhs.turnStartedMs != rhs.turnStartedMs {
@@ -19380,6 +19704,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(limitResetsMs)
         hasher.combine(backgroundJobs)
         hasher.combine(backgroundSinceMs)
+        hasher.combine(runningJobs)
         hasher.combine(turnStartedMs)
         hasher.combine(permissionMode)
         hasher.combine(headless)
@@ -19443,6 +19768,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 limitResetsMs: FfiConverterOptionInt64.read(from: &buf), 
                 backgroundJobs: FfiConverterOptionUInt32.read(from: &buf), 
                 backgroundSinceMs: FfiConverterOptionInt64.read(from: &buf), 
+                runningJobs: FfiConverterUInt32.read(from: &buf), 
                 turnStartedMs: FfiConverterOptionInt64.read(from: &buf), 
                 permissionMode: FfiConverterOptionString.read(from: &buf), 
                 headless: FfiConverterBool.read(from: &buf), 
@@ -19498,6 +19824,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.limitResetsMs, into: &buf)
         FfiConverterOptionUInt32.write(value.backgroundJobs, into: &buf)
         FfiConverterOptionInt64.write(value.backgroundSinceMs, into: &buf)
+        FfiConverterUInt32.write(value.runningJobs, into: &buf)
         FfiConverterOptionInt64.write(value.turnStartedMs, into: &buf)
         FfiConverterOptionString.write(value.permissionMode, into: &buf)
         FfiConverterBool.write(value.headless, into: &buf)
@@ -28060,6 +28387,30 @@ fileprivate struct FfiConverterOptionTypeKitHint: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeKitJobs: FfiConverterRustBuffer {
+    typealias SwiftType = KitJobs?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitJobs.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitJobs.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeKitLogFile: FfiConverterRustBuffer {
     typealias SwiftType = KitLogFile?
 
@@ -29761,6 +30112,31 @@ fileprivate struct FfiConverterSequenceTypeKitHostOption: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeKitHostOption.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeKitJob: FfiConverterRustBuffer {
+    typealias SwiftType = [KitJob]
+
+    public static func write(_ value: [KitJob], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitJob.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitJob] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitJob]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitJob.read(from: &buf))
         }
         return seq
     }
@@ -32123,6 +32499,52 @@ public func instantStamp(ms: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_instant_stamp(
         FfiConverterInt64.lower(ms),$0
+    )
+})
+}
+/**
+ * A job as its row opens it, before anything of it is read.
+ */
+public func jobOpened(job: KitJob) -> KitJobRead  {
+    return try!  FfiConverterTypeKitJobRead_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_job_opened(
+        FfiConverterTypeKitJob_lower(job),$0
+    )
+})
+}
+/**
+ * The open job `held`, after an answer.
+ */
+public func jobRead(held: KitJobRead, jobs: String?, failed: String?) -> KitJobRead  {
+    return try!  FfiConverterTypeKitJobRead_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_job_read(
+        FfiConverterTypeKitJobRead_lower(held),
+        FfiConverterOptionString.lower(jobs),
+        FfiConverterOptionString.lower(failed),$0
+    )
+})
+}
+/**
+ * The entry's words where nothing else tells of the jobs: "2 background jobs".
+ */
+public func jobsLabel(count: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_jobs_label(
+        FfiConverterUInt32.lower(count),$0
+    )
+})
+}
+/**
+ * The list of an agent's background jobs, over the one `held`: `jobs` is the wire's JSON, or the read `failed`.
+ */
+public func jobsView(held: KitJobs?, jobs: String?, failed: String?, harness: String, subagents: Bool) -> KitJobs  {
+    return try!  FfiConverterTypeKitJobs_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_jobs_view(
+        FfiConverterOptionTypeKitJobs.lower(held),
+        FfiConverterOptionString.lower(jobs),
+        FfiConverterOptionString.lower(failed),
+        FfiConverterString.lower(harness),
+        FfiConverterBool.lower(subagents),$0
     )
 })
 }
@@ -34828,6 +35250,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_instant_stamp() != 48715) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_job_opened() != 43920) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_job_read() != 3334) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_jobs_label() != 14834) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_jobs_view() != 15194) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_kept_voice_expired() != 25749) {

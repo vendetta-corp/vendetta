@@ -283,6 +283,8 @@ fn a_chat_running_only_for_background_work_says_so_since_its_turn_ended() {
         (idle.background_jobs, idle.background_since_ms),
         (None, None)
     );
+    // The way in to what runs: a count of its own, else what the turn left.
+    assert_eq!((running.running_jobs, topic("exited").running_jobs), (2, 0));
     let minute = 60_000;
     for (jobs, since, said) in [
         (2, Some(1_000), "Background · 2 jobs · 12m"),

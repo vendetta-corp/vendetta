@@ -442,6 +442,29 @@ pub fn declared_state_label(state: String) -> String {
         .to_owned()
 }
 
+/// The list of an agent's background jobs, over the one `held`: `jobs` is the wire's JSON, or the read `failed`.
+#[uniffi::export]
+pub fn jobs_view(
+    held: Option<crate::agent_jobs::KitJobs>,
+    jobs: Option<String>,
+    failed: Option<String>,
+    harness: String,
+    subagents: bool,
+) -> crate::agent_jobs::KitJobs {
+    let answer = crate::agent_jobs::answer(jobs.as_deref(), failed);
+    crate::agent_jobs::jobs_view(held, answer, &harness, subagents)
+}
+
+/// The open job `held`, after an answer.
+#[uniffi::export]
+pub fn job_read(
+    held: crate::agent_jobs::KitJobRead,
+    jobs: Option<String>,
+    failed: Option<String>,
+) -> crate::agent_jobs::KitJobRead {
+    crate::agent_jobs::job_read(held, crate::agent_jobs::answer(jobs.as_deref(), failed))
+}
+
 #[uniffi::export]
 pub fn chat_notes(chat: crate::chat_notes::ChatHolds, now_ms: i64) -> Vec<String> {
     crate::chat_notes::chat_notes(&chat, now_ms)

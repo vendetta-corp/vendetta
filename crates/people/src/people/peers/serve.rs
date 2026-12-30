@@ -133,7 +133,15 @@ const MAX_FRAME: usize = 24 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 
 /// Of [`SHARED`], those that may name a conversation instead of a handle.
-pub(super) const BY_CONVERSATION: [&str; 3] = ["agent_info", "agent_commands", "read_agent_tool"];
+pub(super) const BY_CONVERSATION: [&str; 4] = [
+    "agent_info",
+    "agent_commands",
+    "read_agent_tool",
+    "read_agent_jobs",
+];
+
+/// Of [`BY_CONVERSATION`], those whose text is shown as it was.
+const AS_IT_WAS: [&str; 2] = ["read_agent_tool", "read_agent_jobs"];
 
 /// Whether a person may call `method` on a shared agent.
 pub fn allowed(method: &str) -> bool {
@@ -655,10 +663,10 @@ impl Session {
             theirs.name(&mut params)?;
         }
         let mut answer = self.answer(method, params)?;
-        // A tool call is shown as it was.
+        // A tool call and a job are shown as they were.
         if matches!(method, "deliver_first" | "prompts")
             || super::log::METHODS.contains(&method)
-            || allowed(method) && method != "read_agent_tool"
+            || allowed(method) && !AS_IT_WAS.contains(&method)
         {
             theirs.restore(&mut answer);
         }
@@ -969,7 +977,7 @@ impl Session {
                     .context("share_none: list first; this handle is not one you were given")?;
                 self.now(id, &shown)?
             }
-            // agent_info, agent_commands, and read_agent_tool may name a conversation.
+            // those of BY_CONVERSATION may name a conversation.
             None => {
                 let key = params["conversation_key"]
                     .as_str()
@@ -1043,8 +1051,8 @@ impl Session {
         };
         self.control.speak_for(None);
         let mut result = result?;
-        // A tool call is shown as it was.
-        if method != "read_agent_tool" {
+        // A tool call and a job are shown as they were.
+        if !AS_IT_WAS.contains(&method) {
             super::log::keep_notices(&mut result);
         }
         if method == "read_agent_messages" {
@@ -1492,6 +1500,7 @@ mod tests {
                 "read_agent_live",
                 "read_agent_progress",
                 "read_agent_tool",
+                "read_agent_jobs",
                 "read_agent_todos",
                 "read_agent_question",
             ];
