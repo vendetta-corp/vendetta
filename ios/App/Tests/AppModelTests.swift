@@ -732,9 +732,9 @@ final class AppModelTests: XCTestCase {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         func composer() -> AnyView {
             AnyView(Composer(topic: "t-running", replyTo: .constant(nil), replyItem: .constant(nil), running: true)
-                .environment(model).environment(AudioPlayback()).id(UUID()))
+                .environment(model).environment(AudioPlayback()))
         }
-        let host = UIHostingController(rootView: composer())
+        var host = UIHostingController(rootView: composer())
         window.rootViewController = host
         window.makeKeyAndVisible()
         _ = await wait { host.view.layoutIfNeeded(); return field(host.view) != nil }
@@ -772,21 +772,29 @@ final class AppModelTests: XCTestCase {
         host.view.layoutIfNeeded()
         XCTAssertEqual(box.text, "after this and that!")
 
-        // Taken as it stands, after the chat was left and opened again: the box empties.
+        // Taken as it stands: the box empties.
         queued = await queue("after this and that!")
-        host.rootView = AnyView(EmptyView())
-        host.view.layoutIfNeeded()
-        host.rootView = composer()
-        let again = await shows("after this and that!")
-        XCTAssertTrue(again)
         MockSocket.live?.answerQueued()
         await queued.value
         let emptied = await shows("")
         XCTAssertTrue(emptied)
         XCTAssertEqual(model.draft("t-running"), "")
+
+        // The same where the chat was left and opened again before the answer.
+        box.insertText("then this")
+        queued = await queue("then this")
+        host = UIHostingController(rootView: composer())
+        window.rootViewController = host
+        let again = await shows("then this")
+        XCTAssertTrue(again)
+        MockSocket.live?.answerQueued()
+        await queued.value
+        let emptiedAgain = await shows("")
+        XCTAssertTrue(emptiedAgain)
+        XCTAssertEqual(model.draft("t-running"), "")
         XCTAssertEqual(
-            MockSocket.queues["t-running"]?.suffix(2).map { $0["text"]?.string },
-            ["after this and that", "after this and that!"], "each once")
+            MockSocket.queues["t-running"]?.suffix(3).map { $0["text"]?.string },
+            ["after this and that", "after this and that!", "then this"], "each once")
     }
 
     /// Keeping a chat or a history entry goes through the worker; the chat's

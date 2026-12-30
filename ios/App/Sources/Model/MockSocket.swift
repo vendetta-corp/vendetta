@@ -102,7 +102,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         Self.heldQueued = nil
         for frame in held {
             if let refusal {
-                push(["type": "queue_result", "request": frame["request"], "ok": false, "message": .string(refusal)])
+                push(["type": "error", "code": "request", "request": "queue", "id": frame["request"], "message": .string(refusal)])
             } else {
                 handle(frame)
             }
