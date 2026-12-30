@@ -762,13 +762,10 @@ pub(in crate::control::methods) fn save_first(
         Err(error) => return Err(failed(error)),
     }
     let (mut text, mut files) = (text.to_owned(), files.to_vec());
-    if !images.is_empty() {
-        let mut cache = vendetta_media::photo_cache::Cache::new(super::super::uploads::folder())?;
-        for image in images {
-            let path = cache.put(image)?;
-            text = vendetta_protocol::with_photo_file(&text, &path);
-            files.push(path.to_string_lossy().into_owned());
-        }
+    for image in images {
+        let path = super::super::uploads::keep_image(image)?;
+        text = vendetta_protocol::with_photo_file(&text, &path);
+        files.push(path.to_string_lossy().into_owned());
     }
     let args = SendMessage {
         text,
@@ -2568,6 +2565,30 @@ pub(super) mod tests {
         .unwrap();
         let other = vendetta_protocol::conversation_key("", BRIDGED, 0, "", other);
         assert!(!brief_saved(&other));
+    }
+
+    #[test]
+    fn a_first_message_keeps_its_photo_beside_a_staged_file() {
+        use crate::control::methods::{decode_image, uploads};
+        let desk = Desk::new("first-photo");
+        let _entered = desk.instance.enter();
+        let args = vendetta_protocol::rpc::people::StageAgentFile {
+            size: 5,
+            extension: "txt".into(),
+            ..Default::default()
+        };
+        let now = std::time::SystemTime::now();
+        let staged = uploads::stage(&uploads::folder(), &args, "7:11", b"notes", now).unwrap();
+        let image = decode_image("image/png", crate::world::create_photos::PNG).unwrap();
+        let first = ("Crop it", std::slice::from_ref(&image), &[][..]);
+        assert!(save_first(&mut desk.begin(), BRIDGED, (CHAT, CHAT), first, true).unwrap());
+        let message = inbox::find(CHAT).unwrap().unwrap();
+        let [photo] = &message.kept.files[..] else {
+            panic!("{:?}", message.kept.files);
+        };
+        assert!(message.text.contains(photo), "{}", message.text);
+        assert_eq!(std::fs::read(photo).unwrap(), image.bytes());
+        assert_eq!(std::fs::read(staged.path.unwrap()).unwrap(), b"notes");
     }
 
     #[test]

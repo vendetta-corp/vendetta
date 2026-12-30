@@ -3,6 +3,8 @@
 //! written here in pieces (`stage_agent_file`), in a private media folder of
 //! the notifications directory, which marks them as the owner's uploads, and
 //! kept a day. The prompt that names them goes on its own (`send_message`).
+//! The photos of a first message saved here (`save_first`) are kept beside
+//! them ([`keep_image`]).
 
 use super::{Control, Method};
 use anyhow::{Context, Result, bail, ensure};
@@ -84,7 +86,7 @@ fn stage_agent_file(control: &mut Control, _name: &str, arguments: Value) -> Res
 }
 
 /// Writes one piece of `args`' file in `folder`.
-fn stage(
+pub(super) fn stage(
     folder: &Path,
     args: &StageAgentFile,
     process: &str,
@@ -156,10 +158,7 @@ fn stage(
         });
     }
     let upload = uploads.remove(&token).expect("held above");
-    if let Err(error) = upload.file.sync_all() {
-        let _ = fs::remove_file(&upload.path);
-        return Err(error).context("Cannot sync the file");
-    }
+    finish(&upload.file, &upload.path)?;
     Ok(StagedAgentFile {
         id: args.id.clone(),
         upload: token,
@@ -167,7 +166,44 @@ fn stage(
     })
 }
 
-/// A new upload's file, once the folder's old files are gone and it has room.
+/// Keeps `image` whole in the folder, for a message saved here: its path.
+pub(super) fn keep_image(image: &vendetta_media::Image) -> Result<PathBuf> {
+    keep(&folder(), image, SystemTime::now())
+}
+
+fn keep(folder: &Path, image: &vendetta_media::Image, now: SystemTime) -> Result<PathBuf> {
+    let (bytes, extension) = (image.bytes(), image.extension());
+    let (_, path, mut file) = {
+        let uploads = UPLOADS.lock().unwrap();
+        create(
+            folder,
+            ("image", extension),
+            bytes.len() as u64,
+            &uploads,
+            now,
+        )?
+    };
+    if let Err(error) = file.write_all(bytes) {
+        let _ = fs::remove_file(&path);
+        return Err(error).context("Cannot write the photo");
+    }
+    finish(&file, &path)?;
+    Ok(path)
+}
+
+/// Has the whole `file` at `path` last, or removes it.
+fn finish(file: &File, path: &Path) -> Result<()> {
+    let folder = path.parent().context("A file without a folder")?;
+    let synced = file
+        .sync_all()
+        .and_then(|()| File::open(folder)?.sync_all());
+    if synced.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    synced.context("Cannot sync the file")
+}
+
+/// A new upload and its file.
 fn begin(
     folder: &Path,
     args: &StageAgentFile,
@@ -185,6 +221,30 @@ fn begin(
         !args.video || matches!(extension.as_str(), "mp4" | "mov"),
         "A video is mp4 or mov"
     );
+    let prefix = if args.video { "video" } else { "document" };
+    let (token, path, file) = create(folder, (prefix, extension), args.size, uploads, now)?;
+    Ok((
+        token,
+        Upload {
+            agent: process.to_owned(),
+            path,
+            file,
+            size: args.size,
+            written: 0,
+            touched: Instant::now(),
+        },
+    ))
+}
+
+/// An empty private file for `size` bytes, named by its `prefix`, token and `extension`, once the
+/// folder's old files are gone and it has room; none of `uploads`, still under way, is old.
+fn create(
+    folder: &Path,
+    (prefix, extension): (&str, &str),
+    size: u64,
+    uploads: &HashMap<String, Upload>,
+    now: SystemTime,
+) -> Result<(String, PathBuf, File)> {
     match fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -222,11 +282,10 @@ fn begin(
         }
     }
     ensure!(
-        count < MAX_FILES && args.size <= MAX_BYTES.saturating_sub(bytes),
+        count < MAX_FILES && size <= MAX_BYTES.saturating_sub(bytes),
         "This worker keeps too many of the owner's files; they expire after 24 hours"
     );
     let token = vendetta_protocol_rt::process::uuid()?;
-    let prefix = if args.video { "video" } else { "document" };
     let path = folder.join(format!("{prefix}-{token}.{extension}"));
     let file = match OpenOptions::new()
         .write(true)
@@ -238,17 +297,7 @@ fn begin(
         Ok(file) => file,
         Err(error) => bail!("Cannot create {}: {error}", path.display()),
     };
-    Ok((
-        token,
-        Upload {
-            agent: process.to_owned(),
-            path,
-            file,
-            size: args.size,
-            written: 0,
-            touched: Instant::now(),
-        },
-    ))
+    Ok((token, path, file))
 }
 
 #[cfg(test)]
@@ -310,6 +359,28 @@ mod tests {
         // Ended: no more pieces.
         let (more, bytes) = piece(Some(&staged.upload), 6, 6, b"g", "pdf");
         assert!(stage(&folder, &more, "agent", &bytes, now).is_err());
+    }
+
+    #[test]
+    fn a_photo_is_kept_beside_an_open_upload() {
+        let directory = vendetta_layers_testing::tempdir().unwrap();
+        let folder = directory.path().join("worker-files.media");
+        let now = SystemTime::now();
+        let (whole, bytes) = piece(None, 0, 1, b"a", "txt");
+        let old = stage(&folder, &whole, "agent", &bytes, now).unwrap();
+        let (first, bytes) = piece(None, 0, 6, b"abc", "pdf");
+        let open = stage(&folder, &first, "agent", &bytes, now).unwrap();
+        let photo = crate::world::create_photos::PNG;
+        let image = crate::control::methods::decode_image("image/png", photo).unwrap();
+        let later = now + LIFETIME + Duration::from_secs(1);
+        let path = keep(&folder, &image, later).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), image.bytes());
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert!(!old.path.unwrap().exists(), "a day old");
+        // The one still being sent goes on.
+        let (last, bytes) = piece(Some(&open.upload), 3, 6, b"def", "pdf");
+        let whole = stage(&folder, &last, "agent", &bytes, now).unwrap();
+        assert_eq!(fs::read(whole.path.unwrap()).unwrap(), b"abcdef");
     }
 
     #[test]
