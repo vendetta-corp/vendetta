@@ -493,7 +493,7 @@ fn enters(keeper: &mut Keeper, mode: &str) {
 
 /// Takes what the keeper asked Claude for a check: its settings, then its hooks.
 fn consulted(keeper: &mut Keeper) -> [Value; 2] {
-    let asked: Vec<_> = keeper.desk.out.drain(..).collect();
+    let asked = std::mem::take(&mut keeper.desk.out);
     let kinds: Vec<_> = asked
         .iter()
         .map(|line| &line["request"]["subtype"])
