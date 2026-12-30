@@ -69,7 +69,7 @@ kills the worker, the helper, the Mod, and Claude at random moments and checks n
 lost and none runs twice.
 Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a
 prompt sent while the model answers or a tool runs shows above Claude's prompt within a
-second, and is read once, and `python3 tests/claude_slash.py`, which checks a slash command
+second, is read once, and is dropped when `/clear` comes first, and `python3 tests/claude_slash.py`, which checks a slash command
 sent while a tool runs settles at once, leaves the session taking prompts, never joins the
 turn as text, and runs once after it ends, and that one Claude takes longer over than the
 helper waits is accepted.

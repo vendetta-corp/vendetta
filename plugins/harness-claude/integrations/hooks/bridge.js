@@ -6,7 +6,7 @@ import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 import { localCommand, answerCommand, refusal } from './answers.js';
 import { LiveReply } from './live.js';
-import { PLAIN, Rows, joinedParts, steering } from './rows.js';
+import { PLAIN, Rows, joinedParts, same, steering } from './rows.js';
 
 const MAX_HELD = 16;
 // A command still running this long with no dialog (/compact compacting) is
@@ -394,6 +394,8 @@ export function skillsReminder(known, now) {
 
 /** A held prompt: the helper's command id, which names its fate, and its text. */
 const heldPrompt = prompt => /^[a-f0-9]{32}$/.test(prompt?.id ?? '') && typeof prompt.text === 'string';
+// Shown in Claude's terminal.
+const OUTLIVED = 'Not run: Vendetta sent it to the conversation before this one.';
 /** Text as Claude takes it from a mod, which it refuses with a slash first: a
  * sign nobody sees stands before it, left out where history is read (`unmarked`). */
 const asText = text => text.trimStart().startsWith('/') ? `${PLAIN}${text.trimStart()}` : text;
@@ -588,6 +590,12 @@ export class NativeBridge {
     this.taking = null;
     /** Held prompts sent to Claude and not in yet: it may raise no hook of the Mod's for them. */
     this.sending = new Set();
+    /** Counts the conversations this process left, by `/clear` or `/resume`. */
+    this.conversation = 0;
+    /** The session the helper was last told of. */
+    this.told = null;
+    /** What Claude's queue was given and has not begun, each with the conversation it is for. */
+    this.queued = new Set();
     this.rows = new Rows();
     this.reply = new LiveReply();
     this.state = 'unknown';
@@ -735,6 +743,36 @@ export class NativeBridge {
   cleared(id) {
     if (this.named === id) this.namedNext = true;
     else this.retitle = true;
+  }
+  // The process goes on in another conversation: what is still held was for this one.
+  async leaves(api) {
+    this.conversation++;
+    const held = await this.takeHeld(api).catch(() => []);
+    void this.delivered(api, held.map(({ id }) => id), 'dropped');
+  }
+  // Claude queues what a mod gives it behind a `/clear` typed before, and runs it in the
+  // conversation after: the hook it comes out through refuses it there (`outlived`).
+  async enqueue(give, input) {
+    const queued = { conversation: this.conversation, ...input };
+    this.queued.add(queued);
+    try {
+      const result = await give(input);
+      return queued.refused ? { drop: OUTLIVED } : result;
+    } finally { this.queued.delete(queued); }
+  }
+  submit(api, text) { return this.enqueue(input => api.prompt.submit(input), { text: asText(text), asUser: true }); }
+  run(api, command, args) { return this.enqueue(input => api.command.run(input), { command, args }); }
+  // Why this prompt or command, coming out of Claude's queue, is not to run: null unless
+  // it is Vendetta's own, for a conversation left since.
+  outlived(e) {
+    if (e.origin?.kind !== 'plugin' || e.origin.name !== 'vendetta') return null;
+    const queued = [...this.queued].find(({ refused, command, args, text }) => !refused && (typeof e.command === 'string'
+      ? command === e.command && args.trim() === (e.args ?? '').trim()
+      : same(text, e.text)));
+    if (!queued) return null;
+    if (queued.conversation === this.conversation) { this.queued.delete(queued); return null; }
+    queued.refused = true;
+    return OUTLIVED;
   }
   invalidate() {
     this.epoch++;
@@ -1326,7 +1364,7 @@ export class NativeBridge {
     this.stir(api);
     const sent = { key };
     this.sent = sent;
-    sent.done = this.post(api, socket, 'state', snapshot).then(() => {}, () => { if (this.sent === sent) { this.sent = null; this.stir(api); } });
+    sent.done = this.post(api, socket, 'state', snapshot).then(() => { this.told = snapshot.session_id; }, () => { if (this.sent === sent) { this.sent = null; this.stir(api); } });
     return sent.done;
   }
   // The state goes first: whoever is told a command settled sends its next one at
@@ -1345,12 +1383,13 @@ export class NativeBridge {
   }
   // What became of accepted prompts after their settlement: read once in
   // Claude's input, dropped when Claude refused them. Told once, never retried.
-  delivered(api, ids, state) {
+  async delivered(api, ids, state) {
     void this.fated(api, ids, state);
-    const socket = this.socket;
-    if (!socket || !this.session || !ids.length) return Promise.resolve();
-    return Promise.all(ids.map(id => this.post(api, socket, 'delivery', { v: 1, session_id: this.session, id, state })
-      .catch(() => {}))).then(() => {});
+    if (!this.socket || !this.session || !ids.length) return;
+    // The helper takes it only of the session it was last told of.
+    if (this.told !== this.session) await this.publish(api);
+    const { socket, session } = this;
+    if (socket) await Promise.all(ids.map(id => this.post(api, socket, 'delivery', { v: 1, session_id: session, id, state }).catch(() => {})));
   }
   // Changes what the session keeps of the prompts it was given; whether it did.
   async keepTaken(api, change) {
@@ -1840,7 +1879,7 @@ export class NativeBridge {
     const given = this.rows.give([command], command.text);
     try {
       this.approved.leftOver();
-      const result = await api.prompt.submit({ text: asText(command.text), asUser: true });
+      const result = await this.submit(api, command.text);
       if (typeof result?.drop === 'string') this.rows.forget(given);
       status = typeof result?.drop === 'string' ? 'rejected' : typeof result?.text === 'string' ? 'accepted' : 'uncertain';
       // Past the helper's deadline its settlement is lost and Claude's own queue
@@ -2209,9 +2248,8 @@ export class NativeBridge {
       });
     }
     const printed = new Promise(resolve => { command.prints = resolve; });
-    let run;
-    try { run = Promise.resolve(api.command.run({ command: name, args })); } catch (error) { run = Promise.reject(error); }
-    command.ran = run.then(result => result && typeof result === 'object' ? 'read' : null, () => 'dropped');
+    const run = this.run(api, name, args);
+    command.ran = run.then(result => typeof result?.drop === 'string' ? 'dropped' : result && typeof result === 'object' ? 'read' : null, () => 'dropped');
     // Refused by a hook or the person, a switch settles as one that took does:
     // the model Claude runs on, changed, tells which. Two names may run on one
     // (`sonnet` and `opusplan`): then the line Claude prints does, whose row
@@ -2465,6 +2503,9 @@ export class NativeBridge {
   async flushHeld(api) {
     // A prompt entering flushes them once it is in or refused (register.js, flushPrompts).
     if (this.command || this.flushing || this.currentTurn !== null || this.enters()) return;
+    const { conversation } = this;
+    // Taken as the conversation was left: it is dropped with what was still held.
+    const left = () => conversation !== this.conversation;
     let behind = false;
     const first = (prompt, i, all) => {
       const at = all.findIndex(prompt => commandOf(prompt));
@@ -2479,11 +2520,12 @@ export class NativeBridge {
     let slash = commandOf(prompts[0]);
     // Held before it was looked up; unread, Claude's own answer to it decides.
     if (slash && !await this.knows(api, slash.name).catch(() => true)) slash = null;
+    if (left()) return this.delivered(api, prompts.map(({ id }) => id), 'dropped');
     if (!slash) return this.flushPrompts(api, prompts, behind);
     void (async () => {
       // One started while this was taken goes first.
       while (this.command) await this.command.ran;
-      const state = await this.startCommand(api, prompts[0].id, slash.name, slash.args).ran;
+      const state = left() ? 'dropped' : await this.startCommand(api, prompts[0].id, slash.name, slash.args).ran;
       await this.delivered(api, [prompts[0].id], state ?? 'read');
     })().catch(() => {});
   }
@@ -2494,15 +2536,21 @@ export class NativeBridge {
     const flushing = behind ? { read: false } : null;
     this.flushing = flushing;
     this.approved.leftOver();
-    const sending = this.sending;
+    const { sending, conversation } = this;
     sending.add(prompts);
     const text = prompts.map(prompt => prompt.text).join('\n\n');
     const given = this.rows.give(prompts, text);
-    void api.prompt.submit({ text: asText(text), asUser: true }).then(
+    void this.submit(api, text).then(
       result => typeof result?.text === 'string' ? 'read' : typeof result?.drop === 'string' ? 'dropped' : null, () => null)
       .then(async state => {
         sending.delete(prompts);
         if (state !== 'read') this.rows.forget(given);
+        // Nothing of the next conversation waits for it.
+        if (conversation !== this.conversation) {
+          await this.publish(api);
+          if (state) await this.delivered(api, prompts.map(({ id }) => id), state);
+          return;
+        }
         // What came meanwhile: its turn takes it, or it goes now that none comes.
         if (!flushing) await this.flushHeld(api);
         if (flushing && this.flushing === flushing) {
@@ -2532,7 +2580,7 @@ export class NativeBridge {
       try {
         const title = await generateTitle(api, source);
         if (title && epoch === this.epoch && this.renamed !== this.session && await api.session.turns() === turns)
-          await api.command.run({ command: 'rename', args: title });
+          await this.run(api, 'rename', title);
       } catch { /* Integration failures never break native input. */ }
       // A turn typed meanwhile takes the held prompts, as it does any; a prompt
       // entering sends them, now that the name is given.
@@ -2549,7 +2597,7 @@ export class NativeBridge {
     try {
       const title = await generateTitle(api, from);
       if (title && epoch === this.epoch && this.renamed !== this.session)
-        await api.command.run({ command: 'rename', args: title });
+        await this.run(api, 'rename', title);
     } catch { /* Integration failures never break native input. */ }
   }
   // Claude titles a session from its first ordinary prompt, but never from
@@ -2571,7 +2619,7 @@ export class NativeBridge {
         : retitle && e.origin?.kind !== 'plugin' ? e.text.trim() : '';
       if (!text) return;
       const title = await generateTitle(api, text);
-      if (title && epoch === this.epoch) await api.command.run({ command: 'rename', args: title });
+      if (title && epoch === this.epoch) await this.run(api, 'rename', title);
     } catch { /* Integration failures never break native input. */ }
   }
   // A session that already has prompts when the mod starts keeps its name.

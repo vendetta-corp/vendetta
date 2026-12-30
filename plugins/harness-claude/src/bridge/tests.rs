@@ -56,7 +56,8 @@ fn host() -> Mod {
         healthy: Some(Instant::now()),
         pending: None,
         settled: None,
-        hook: PathBuf::from("/unusable"),
+        // Below no folder, so root cannot write it either.
+        hook: PathBuf::from("/dev/null/unusable"),
         hook_inode: None,
         written: None,
         unwritten: false,
@@ -64,6 +65,7 @@ fn host() -> Mod {
         working: Default::default(),
         commands: None,
         deliveries: VecDeque::new(),
+        left: VecDeque::new(),
         rows: VecDeque::new(),
         dialog_ends: VecDeque::new(),
         serving: Default::default(),
@@ -1740,6 +1742,35 @@ fn an_accepted_prompt_names_its_fate_which_the_mod_reports_later() {
         fates(&host)[MAX_FATES - 1]["id"],
         format!("{:032x}", MAX_FATES + 2)
     );
+}
+#[test]
+fn a_session_the_program_left_is_still_told_its_fates_and_nothing_else() {
+    let id = "0123456789abcdef0123456789abcdef";
+    let mut host = host();
+    let old = host.identity.clone();
+    let ask = |host: &Mod, identity: &Identity, op: &str| {
+        let request =
+            json!({"v":1,"identity":identity,"op":op,"text":"synthetic","require_idle":false});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .map(|_| response)
+    };
+    host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
+    let fate = format!(r#"{{"v":1,"session_id":"replacement","id":"{id}","state":"dropped"}}"#);
+    host.control("/delivery", fate.as_bytes()).unwrap();
+    let told = ask(&host, &old, "inspect").unwrap();
+    assert_eq!(told["deliveries"], json!([{"id": id, "state": "dropped"}]));
+    assert_eq!(
+        (&told["identity"], &told["can_submit"]),
+        (&json!(old), &json!(false))
+    );
+    assert!(ask(&host, &old, "submit").is_err());
+    let mut never = old.clone();
+    never.session_id = "never".into();
+    assert!(ask(&host, &never, "inspect").is_err());
+    let mut other = old;
+    other.pid += 1;
+    assert!(ask(&host, &other, "inspect").is_err());
 }
 #[test]
 fn the_worker_names_a_prompt_and_reads_which_row_it_is() {

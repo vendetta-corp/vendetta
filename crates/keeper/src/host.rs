@@ -112,6 +112,8 @@ pub struct Host<H> {
     pub commands: Option<Vec<Reported>>,
     /// The newest fates the harness reported of accepted prompts, by command id.
     pub deliveries: VecDeque<(String, Delivery)>,
+    /// The sessions the program left for another, whose messages' fates are still asked for.
+    pub left: VecDeque<String>,
     /// The newest accepted prompts the harness saw stored, by command id.
     pub rows: VecDeque<StoredRow>,
     /// The newest dialogs the harness saw the owner answer.
@@ -156,6 +158,7 @@ impl<H: Harness> Host<H> {
             working: working(prior, &provider, root, &start),
             commands: None,
             deliveries: VecDeque::new(),
+            left: VecDeque::new(),
             rows: VecDeque::new(),
             dialog_ends: VecDeque::new(),
             serving: HashMap::new(),
@@ -312,6 +315,33 @@ impl<H: Harness> Host<H> {
             self.deliveries.pop_front();
         }
         self.deliveries.push_back((id, state));
+    }
+    /// The program goes on in another session.
+    pub fn enter(&mut self, session: String) {
+        self.left.retain(|known| *known != session);
+        let left = std::mem::replace(&mut self.identity.session_id, session);
+        if self.left.len() >= MAX_FATES {
+            self.left.pop_front();
+        }
+        self.left.push_back(left);
+    }
+    /// Whether `identity` is this program's in a session it left.
+    fn was(&self, identity: &Identity) -> bool {
+        let now = Identity {
+            session_id: identity.session_id.clone(),
+            ..self.identity.clone()
+        };
+        *identity == now && self.left.contains(&identity.session_id)
+    }
+    /// What became of the messages, and which row each is.
+    fn tell_fates(&self, response: &mut Value) {
+        response["deliveries"] = json!(
+            self.deliveries
+                .iter()
+                .map(|(id, state)| json!({"id": id, "state": state}))
+                .collect::<Vec<_>>()
+        );
+        response["rows"] = json!(self.rows);
     }
     pub fn invalidate(&mut self) {
         let status = if self.pending.as_ref().is_some_and(|p| p.dispatched) {
@@ -767,6 +797,14 @@ impl<H: Harness> Host<H> {
         Ok(())
     }
     pub fn operation(&self, request: External, response: &mut Value) -> Result<Option<Value>> {
+        if request.v == 1 && matches!(request.op, Operation::Inspect) && self.was(&request.identity)
+        {
+            response["identity"] = json!(request.identity);
+            response["can_submit"] = json!(false);
+            response["live"] = json!(self.live());
+            self.tell_fates(response);
+            return Ok(None);
+        }
         ensure!(
             request.v == 1 && request.identity == self.identity,
             "Stale interactive identity"
@@ -775,13 +813,7 @@ impl<H: Harness> Host<H> {
             Operation::Live { .. } => bail!("Invalid external route"),
             Operation::Inspect => {
                 response["live"] = json!(self.live());
-                response["deliveries"] = json!(
-                    self.deliveries
-                        .iter()
-                        .map(|(id, state)| json!({"id": id, "state": state}))
-                        .collect::<Vec<_>>()
-                );
-                response["rows"] = json!(self.rows);
+                self.tell_fates(response);
                 response["dialog_ends"] = json!(self.dialog_ends);
                 response["question"] = if self.fresh() {
                     json!(self.snapshot.as_ref().and_then(|s| s.question.as_ref()))

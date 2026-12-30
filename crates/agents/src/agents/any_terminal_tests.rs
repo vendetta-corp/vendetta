@@ -124,13 +124,15 @@ impl Terminal for Stub {
         Ok(Box::new(self.clone()))
     }
     fn launch_project(&self, _: &LaunchDestination<'_>) -> Result<String> {
-        unreachable!()
+        Ok("project".into())
     }
-    /// `refused` surely starts nothing; of anything else that is not known.
+    /// `refused` surely starts nothing; of anything else, kept as typed, that is not known.
     fn place(&self, _: &str, _: LaunchDestination<'_>, command: &[&str]) -> Result<LaunchReceipt> {
         if command == ["refused"] {
             return Err(super::launch::NothingStarted("Taken".into()).into());
         }
+        let command = command.iter().map(|part| (*part).to_owned());
+        self.0.lock().unwrap().typed.extend(command);
         anyhow::bail!("no answer")
     }
     fn master_receipt(&self, _: &TerminalRef) -> Result<super::master_start::Receipt> {

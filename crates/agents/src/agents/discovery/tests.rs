@@ -964,7 +964,11 @@ fn a_held_file_names_a_conversation_only_in_a_folder_and_alone() {
 }
 
 /// A stand-in, `name`, of a harness whose clients share a server, or the server.
-fn shared_agent(dir: &std::path::Path, name: &str, server: bool) -> std::process::Child {
+pub(in crate::agents) fn shared_agent(
+    dir: &std::path::Path,
+    name: &str,
+    server: bool,
+) -> std::process::Child {
     let program = dir.join(if server { "server" } else { "client" });
     fs::create_dir_all(&program).unwrap();
     let copy = program.join(name);
