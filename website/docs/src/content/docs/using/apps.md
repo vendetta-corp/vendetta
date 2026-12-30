@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web app show the Master and each project's agents as chats: live state, replies as they are written (with Claude for now), questions and approvals as cards, voice notes,…"
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-30
 lead: false
 ---
 
@@ -146,7 +146,8 @@ this device: agents, team members, and project headers. Chats keep their size.
 - **The message box** says on its top edge what the agent is at, whenever it isn't simply ready: the
   step or command in hand and for how long, when its limit resets, or that its host is unreachable; a
   question or approval stands in its card above. At that line's end are its subagents, the messages
-  queued and its plan (`3/5`). Tap it for the plan, the queue and the subagents. A message still to be sent shows there
+  queued and its plan (`3/5`). Tap it for the plan, the queue, the subagents and the
+  [background jobs](#background-jobs). A message still to be sent shows there
   with **Send now**, **Edit** and **Remove** (**Cancel** on one the harness holds) where its harness
   allows them. While its host, its sandbox or whoever shares it is out of reach, a chat is read-only
   and says so there. Under the text are the model and effort, the permission mode, and how much of the
@@ -190,6 +191,17 @@ A chat's menu, under its title, holds, among others:
 Agents link other chats, or one reply in one, as `vendetta://conversation/…`. Tapping
 one opens that chat at the reply and highlights it, whether the agent that wrote it runs
 in a sandbox, on this worker or on another. A chat's [web link](#links) does the same.
+
+### Background jobs
+
+What an agent left running, such as a build, a watcher or a dev server, shows as a count on the
+message box's top edge, in a turn too. Press it for the list: what each job is and since when it
+runs. The same list is in the agent's details, and on **B** in the terminal app. Press a job for its
+whole command and its latest output, which stay fresh while you look; one that ends says so and
+keeps what it showed. A subagent shows what it is doing.
+
+Claude Code tells all of this, headless and in a terminal. Of other harnesses the list has the jobs
+they report, and says when they don't tell more.
 
 ## Sending
 

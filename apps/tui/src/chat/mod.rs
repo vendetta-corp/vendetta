@@ -16,6 +16,7 @@ pub(crate) mod find;
 pub(crate) mod help;
 pub(crate) mod hosts;
 pub(crate) mod images;
+mod jobs;
 pub(crate) mod keymap;
 pub(crate) mod list;
 mod live;
@@ -80,6 +81,8 @@ enum Dialog {
     Queue(queue::QueueDialog),
     /// Usage & context of a chat's agent.
     Usage(usage::UsageDialog),
+    /// The chat's background jobs, read while they show.
+    Jobs(jobs::JobsDialog),
     /// The chat's picture: an emoji or an image's path typed; empty removes it.
     Picture {
         topic: String,
@@ -574,6 +577,12 @@ impl ChatView {
                 self.model.read_info(&topic);
             }
         }
+        if let Some(Dialog::Jobs(view)) = &self.dialog
+            && self.in_front
+            && self.model.online()
+        {
+            view.keep(&mut self.model, now_ms());
+        }
         let on_screen = self.in_front && !self.model.log.shown && !self.transcript_area.is_empty();
         self.model.keep_info(on_screen);
         self.model.sync_live_text(on_screen);
@@ -592,6 +601,12 @@ impl ChatView {
         let applied = self.model.apply(incoming);
         for (topic, text) in std::mem::take(&mut self.model.returned) {
             self.give_back(&topic, text);
+        }
+        for answered in std::mem::take(&mut self.model.jobs_answers) {
+            if let Some(Dialog::Jobs(view)) = &mut self.dialog {
+                let chat = self.model.topic(&view.topic);
+                view.take(answered, chat, now_ms());
+            }
         }
         // Only what the chat on screen shows is built again.
         if if self.model.log.shown {

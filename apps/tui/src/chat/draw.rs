@@ -671,6 +671,18 @@ impl ChatView {
             format!("  {doing}"),
             Style::default().fg(MUTED),
         ));
+        // What it runs in the background, whatever it is doing, and the key that lists it.
+        if !unreachable && (topic.running_jobs > 0 || topic.background_jobs.is_some()) {
+            let key = self.keys.label(ChatAction::Jobs).unwrap_or_default();
+            let words = match topic.background_jobs {
+                Some(_) => format!("  {key} jobs"),
+                None => {
+                    let jobs = vendetta_kit::agent_jobs::jobs_label(topic.running_jobs);
+                    format!("  {jobs} · {key}")
+                }
+            };
+            spans.push(Span::styled(words, Style::default().fg(MUTED)));
+        }
         // Where it runs: its project, then its worker.
         let project = topic
             .group
@@ -1016,6 +1028,11 @@ impl ChatView {
                     .min(screen.height);
                 let inner = crate::dialog::modal(frame, "Move to another computer", width, height);
                 frame.render_widget(paragraph, inner);
+                return;
+            }
+            Dialog::Jobs(view) => {
+                let topic = self.model.topic(&view.topic);
+                view.draw(frame, topic, now_ms());
                 return;
             }
             Dialog::Usage(view) => {

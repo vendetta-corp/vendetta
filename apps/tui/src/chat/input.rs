@@ -1,7 +1,7 @@
 //! Key routing, list/search/dialog navigation, and preview panel input for `ChatView`.
 use super::{
-    ChatAction, ChatView, Dialog, Focus, Outcome, Start, chat_actions, list, nav, now_ms, planning,
-    queue, snooze, transcript, usage,
+    ChatAction, ChatView, Dialog, Focus, Outcome, Start, chat_actions, jobs, list, nav, now_ms,
+    planning, queue, snooze, transcript, usage,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use vendetta_kit::models::AgentState;
@@ -464,6 +464,11 @@ impl ChatView {
                     self.dialog = Some(Dialog::Queue(queue::QueueDialog::new(&topic)));
                 }
             }
+            ChatAction::Jobs => {
+                if let Some(topic) = open {
+                    self.dialog = Some(Dialog::Jobs(jobs::JobsDialog::new(&topic)));
+                }
+            }
             ChatAction::RetryHistory => {
                 let started = open
                     .as_deref()
@@ -756,6 +761,12 @@ impl ChatView {
         };
         if let Dialog::Queue(queue) = dialog {
             if !queue.key(key, &mut self.model) {
+                self.dialog = None;
+            }
+            return;
+        }
+        if let Dialog::Jobs(view) = dialog {
+            if !view.key(key) {
                 self.dialog = None;
             }
             return;

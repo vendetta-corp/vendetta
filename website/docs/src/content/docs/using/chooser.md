@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-30
 lead: false
 ---
 
@@ -224,6 +224,7 @@ In the message box:
 | Enter / Ctrl+Enter | Send / queue for after the turn |
 | Shift+Enter, Alt+Enter, Ctrl+J | New line |
 | Q | The chat's queue: edit, reorder, remove, resume, send again what is not confirmed |
+| B | What the agent runs in the background; Enter opens a job's command and latest output |
 | @ | Name another agent (this project's first, in its order), an open task, an attachment (`@Photo 2`), or in a shared chat a person (a note only they see) |
 | Up | In an empty box, what you sent before |
 | Ctrl+V / Ctrl+F | Attach the clipboard's image or files / a file by path, Tab completing it |
@@ -495,6 +496,7 @@ so is 1–9.
 | `allChats` | All chats, to read; again, back | A |
 | `stop` | Stop the agent; again, force stop | Ctrl+x |
 | `queue` | The chat's queue | Q |
+| `jobs` | What the agent runs in the background | B |
 | `reply` | Reply to the selected message | y |
 | `messageActions`, `copyMessage` | The message's actions / copy it | ., C |
 | `findInChat` | Find in this chat | f |
