@@ -323,7 +323,8 @@ public_url = "wss://example.invalid:{port}/v1"
             return next((row[2:4] for row in rows if row[0] == request), (None, None))
         waited = stands(held)[0] == 'waiting'
         if waited:
-            wait(lambda: stands(held)[1] == 'sandbox_stopped', lambda: f'{stands(held)}\n{told()}', timeout=60)
+            # A start the stop cut short is followed for up to 80 s first.
+            wait(lambda: stands(held)[1] == 'sandbox_stopped', lambda: f'{stands(held)}\n{told()}', timeout=150)
             time.sleep(5)  # sleep-ok: nothing is to happen
             assert not running() and stands(held)[0] == 'waiting', f'{stands(held)}\n{told()}'
         say(key, after, f'SAVEDMSG {FIRST + 10}')
