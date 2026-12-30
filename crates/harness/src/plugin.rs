@@ -157,7 +157,7 @@ impl Capabilities {
         Self {
             has_mod: true,
             native_interaction: true,
-            native_images: true,
+            native_images: false,
             native_reports: true,
             changes_model_live: true,
             names_messages: true,

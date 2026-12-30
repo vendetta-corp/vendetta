@@ -664,9 +664,10 @@ program the worker does not find; `undeclared`: those it finds whose plugin is i
   bridge tells what became of each message by that id, gives it back, and runs one given again
   once), `restarts_unknown` (an agent whose state stays unknown is restarted once nothing is open),
   `headless` (it runs without a terminal: `create_agent` `placement: "headless"`). An agent listed
-  `headless` has `native_images`, `native_interaction`, `mod_bridge`, `native_reports`, `delivers_now`,
-  `changes_model_live`, `names_messages` and `saves_messages`, and none of what reads a screen or ties
-  messages by words, whatever its harness declares.
+  `headless` has `native_interaction`, `mod_bridge`, `native_reports`, `delivers_now`,
+  `changes_model_live`, `names_messages` and `saves_messages`, and no `native_images` (a picture is a
+  file its prompt names) nor anything that reads a screen or ties messages by words, whatever its
+  harness declares.
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.
 - `launchable`: it has `launch`, the config launches it, and its program (its
   `[harnesses.ID] command`, else its id) is found.

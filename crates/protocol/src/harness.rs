@@ -254,15 +254,16 @@ impl Capability {
     /// through its keeper, and there is no screen to read. `None`: as its harness says.
     pub fn kept(self) -> Option<bool> {
         match self {
-            Self::NativeImages
-            | Self::NativeInteraction
+            Self::NativeInteraction
             | Self::ModBridge
             | Self::NativeReports
             | Self::DeliversNow
             | Self::ChangesModelLive
             | Self::NamesMessages
             | Self::SavesMessages => Some(true),
-            Self::TranscriptStatus
+            // A picture is a file its prompt names, which its keeper may send as the picture.
+            Self::NativeImages
+            | Self::TranscriptStatus
             | Self::ScreenPrompts
             | Self::IdleUntilRecorded
             | Self::TerminalHolds
