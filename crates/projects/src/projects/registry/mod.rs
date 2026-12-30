@@ -319,11 +319,13 @@ fn file(
                 state: CheckoutState::Present,
                 worktree,
             });
-            if record.checkouts.len() > MAX_CHECKOUTS {
-                record
-                    .checkouts
-                    .sort_by_key(|c| std::cmp::Reverse(c.seen_ms));
-                record.checkouts.truncate(MAX_CHECKOUTS);
+            // The linked worktree seen longest ago goes. The rest keep the order
+            // they were filed in: a start takes the first main checkout.
+            if record.checkouts.len() > MAX_CHECKOUTS
+                && let Some((oldest, _)) = (record.checkouts.iter().enumerate())
+                    .min_by_key(|(_, checkout)| (!checkout.worktree, checkout.seen_ms))
+            {
+                record.checkouts.remove(oldest);
             }
             changed = true;
         }

@@ -167,6 +167,24 @@ fn worktrees_are_checkouts_of_one_record_and_namesakes_are_two() {
 }
 
 #[test]
+fn past_the_most_checkouts_the_first_clone_stays_first_and_the_oldest_worktree_goes() {
+    let mut saved = Saved::default();
+    let mut add = |top: &str, worktree, now| {
+        file(&mut saved, "git:h.dev/o/api", "api", top, worktree, now);
+    };
+    add("/h/api", false, 1);
+    add("/h/two", false, 2);
+    for n in 0..MAX_CHECKOUTS as i64 {
+        add(&format!("/h/wt-{n}"), true, 3 + n);
+    }
+    let paths: Vec<_> = (saved.projects[0].checkouts.iter())
+        .map(|checkout| checkout.path.as_str())
+        .collect();
+    assert_eq!(paths.len(), MAX_CHECKOUTS);
+    assert_eq!(paths[..3], ["/h/api", "/h/two", "/h/wt-2"]);
+}
+
+#[test]
 fn a_sandbox_files_its_checkouts_on_its_place_and_nothing_else() {
     let temp = tempfile::tempdir().unwrap();
     let state = temp.path().canonicalize().unwrap().join("state");
