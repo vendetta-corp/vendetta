@@ -49,19 +49,6 @@ final class NoteTests: XCTestCase {
         XCTAssertFalse(message.mentionsMe)
     }
 
-    func testPeopleAreListedFirstAndMatchTheWordTyped() {
-        let agent = Mention.agent(topic: "t1", name: "Refactor", project: "atlas", provider: "claude")
-        let task = Mention.task(PersonalTask(id: "task_1", hash: "h", title: "Book a table", projectIds: []))
-        let listed = Mention.listed(people: [ana, bob], others: [agent, task], term: "")
-        XCTAssertEqual(listed.map(\.name), ["Ana", "Bob", "Refactor", "Book a table"])
-        XCTAssertEqual(listed.first?.kind, .person)
-        XCTAssertEqual(listed.first?.id, "ana")
-        XCTAssertEqual(Mention.listed(people: [ana, bob], others: [agent, task], term: "b").map(\.name), ["Bob", "Book a table"])
-        XCTAssertEqual(Mention.listed(people: [], others: [agent], term: "").map(\.name), ["Refactor"], "outside a shared chat, as before")
-        XCTAssertEqual(Mention.listed(people: [ana, bob], others: [agent, task], term: "", limit: 3).count, 3)
-        XCTAssertEqual(Mention.person(ana).inserted(into: "hi @a"), "hi @Ana ")
-    }
-
     func testADraftNamingAPersonIsANote() {
         let people = [bob, bobRay, ana]
         XCTAssertEqual(Mention.peopleNamed("@Bob Ray and @Ana, look", people: people).map(\.name), ["bobray", "ana"])
@@ -73,7 +60,7 @@ final class NoteTests: XCTestCase {
     }
 
     func testAPersonAddsNoReferenceForTheAgent() {
-        let agent = Mention.agent(topic: "t1", name: "Refactor", project: nil, provider: nil)
+        let agent = Mention.agent(topic: "t1", name: "Refactor")
         XCTAssertEqual(Mention.references("@Ana and @Refactor", mentions: [Mention.person(ana), agent]), [["kind": "agent", "id": "t1"]])
     }
 

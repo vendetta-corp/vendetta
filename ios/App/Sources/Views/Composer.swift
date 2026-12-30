@@ -86,6 +86,11 @@ struct Composer: View {
     /// The message box quotes a message or a Progress item.
     private var replying: Bool { replyTo != nil || replyItem != nil }
 
+    /// The names @ has nothing more to list for: those picked for this message, its photos' and the chat's people's.
+    private var finished: [String] {
+        mentioned.map(\.name) + photos.map { Mention.photo($0.number).name } + peopleNames
+    }
+
     /// The chat's people, for the field's chips.
     private var peopleNames: [String] { model.people(of: topic).map(\.display_name) }
 
@@ -138,7 +143,7 @@ struct Composer: View {
                     text = command.inserted
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if let term = focused && !recorder.active ? Mention.typing(in: text) : nil {
+            } else if let term = focused && !recorder.active ? Mention.typing(in: text, finished: finished) : nil {
                 MentionPicker(topic: topic, term: term, photos: photos) { mention in
                     Haptics.select()
                     text = mention.inserted(into: text)
