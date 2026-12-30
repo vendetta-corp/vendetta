@@ -1,6 +1,6 @@
 //! Rendering for the composer box, attachment chips, and slash/mention menus.
 
-use super::{Composer, MENTIONS, MENU_ROWS, Mention};
+use super::{Composer, MENU_ROWS, Mention};
 use crate::chat::attach::Attachment;
 use crate::chat::images::{self, Images};
 use crate::chat::markdown::{clip, dim};
@@ -11,7 +11,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
-use vendetta_kit::{commands, mentions};
+use vendetta_kit::commands;
 
 impl Composer {
     /// The box's height at `width` for a chat `chat_height` rows tall: its
@@ -88,7 +88,7 @@ impl Composer {
         area: Rect,
         commands: &[(String, String)],
         loading: bool,
-        mentionable: &[Mention],
+        mentions: &[Mention],
         images: &Images,
     ) -> Option<Position> {
         let focused = self.focused.get();
@@ -198,7 +198,7 @@ impl Composer {
         let y = area.y + (head + cursor_row - first) as u16;
         let x = area.x + 2 + cursor_column.min(inner) as u16;
         self.draw_menu(frame, area, commands, loading);
-        self.draw_mentions(frame, area, mentionable);
+        self.draw_mentions(frame, area, mentions);
         (y < area.bottom()).then(|| Position::new(x.min(area.right().saturating_sub(1)), y))
     }
 
@@ -230,26 +230,20 @@ impl Composer {
             .set(row.unwrap_or(at.min(matches.len().saturating_sub(1))));
     }
 
-    /// The agents and tasks matching the @ word above the box, the
-    /// highlighted one marked; what matches nothing says so, as the apps'.
-    fn draw_mentions(&self, frame: &mut Frame, area: Rect, mentionable: &[Mention]) {
+    /// The agents and tasks @ names above the box, the highlighted one
+    /// marked; a word that matches nothing says so, as the apps'.
+    fn draw_mentions(&self, frame: &mut Frame, area: Rect, matches: &[Mention]) {
         let Some(term) = self.mention_query() else {
             self.shown_mentions.borrow_mut().clear();
             self.highlight_first();
             return;
         };
-        let matches: Vec<Mention> = mentionable
-            .iter()
-            .filter(|m| {
-                let mut fields = vec![m.name.as_str()];
-                fields.extend(m.details.iter().map(String::as_str));
-                mentions::matches(&fields, term)
-            })
-            .take(MENTIONS)
-            .cloned()
-            .collect();
-        self.follow_highlight(&matches, term);
-        *self.shown_mentions.borrow_mut() = matches.clone();
+        self.follow_highlight(matches, term);
+        *self.shown_mentions.borrow_mut() = matches.to_vec();
+        // A sentence goes on after the @: nothing to say.
+        if matches.is_empty() && term.contains(char::is_whitespace) {
+            return;
+        }
         let width = usize::from(area.width);
         let mut lines: Vec<Line<'static>> = Vec::new();
         if matches.is_empty() {

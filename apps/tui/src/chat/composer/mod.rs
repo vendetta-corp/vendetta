@@ -97,7 +97,7 @@ pub(crate) struct Mention {
     /// The chat's topic, or the task's ID.
     pub id: String,
     pub name: String,
-    /// Its project, and an agent's provider.
+    /// Its project; an agent's computer and manager, and that it ended.
     pub details: Vec<String>,
 }
 
@@ -109,9 +109,6 @@ impl Mention {
             .find(|known| *known == kind)
     }
 }
-
-/// How many matches the @ menu holds, as the apps'.
-const MENTIONS: usize = 30;
 
 /// How many changes Ctrl+Z goes back.
 const UNDO: usize = 200;
@@ -214,12 +211,13 @@ impl Composer {
         self.mention_moved.take();
     }
 
-    /// The @ word being typed before the cursor, while the menu may show.
-    fn mention_query(&self) -> Option<&str> {
+    /// What is typed after an @ before the cursor, while the menu may show.
+    pub(crate) fn mention_query(&self) -> Option<&str> {
         if self.query().is_some() || self.dismissed.as_deref() == Some(&self.text) {
             return None;
         }
-        mentions::typing(&self.text[..self.cursor])
+        let picked: Vec<&str> = self.mentioned.iter().map(|m| m.name.as_str()).collect();
+        mentions::typing(&self.text[..self.cursor], &picked)
     }
 
     /// What the message names, kind and ID, once each: the agents and tasks
@@ -294,10 +292,7 @@ impl Composer {
         self.text = format!("{before}{after}");
         self.cursor = before.len();
         self.highlight_first();
-        // A photo's or person's name stands for itself in the text.
-        if matches!(mention.kind, "agent" | "task") {
-            self.mentioned.push(mention);
-        }
+        self.mentioned.push(mention);
         ComposerAction::Changed
     }
 

@@ -1580,7 +1580,7 @@ fn a_message_naming_an_agent_or_task_sends_its_references() {
             {"id": "task-2", "title": "Old one", "status": "done", "project_ids": []}
         ]}),
     ));
-    let names: Vec<String> = view.mentionable().into_iter().map(|m| m.name).collect();
+    let names: Vec<String> = view.mentions().into_iter().map(|m| m.name).collect();
     assert!(names.contains(&"Master".to_owned()), "{names:?}");
     assert!(names.contains(&"Review".to_owned()), "{names:?}");
     assert!(names.contains(&"Renew passport".to_owned()));
@@ -1652,39 +1652,56 @@ fn projects() -> Value {
 }
 
 #[test]
-fn at_lists_the_open_chats_project_first_in_its_pages_order() {
-    let mut view = view(&[projects()]);
-    // The names on the @ menu, top to bottom, with `text` in the box.
+fn at_lists_every_projects_chats_the_busy_first_and_the_ended_last() {
+    let mut snapshot = projects();
+    let now = crate::chat::now_ms();
+    for topic in snapshot["topics"].as_array_mut().unwrap() {
+        let n: i64 = topic["id"].as_str().unwrap()[1..].parse().unwrap();
+        topic["created_ms"] = json!(now - n * 60 * 60_000);
+        if topic["id"] == "t1" {
+            topic["state"] = json!("exited");
+        }
+        if topic["id"] == "t7" {
+            topic["worker"] = json!({"id": "w2", "name": "studio"});
+        }
+    }
+    let mut view = view(&[snapshot]);
+    // The rows of the @ menu, top to bottom, with `text` in the box.
     let mut listed = |topic: &str, text: &str| -> Vec<String> {
         view.open_chat(topic);
         press(&mut view, KeyCode::Enter);
         typed(&mut view, text);
         drawn(&mut view, 120, 40);
-        let names = view.composer.shown_mentions().into_iter().map(|m| m.name);
-        let names = names.collect();
+        let shown = view.composer.shown_mentions().into_iter();
+        let shown = shown.map(|m| [&[m.name][..], &m.details].concat().join(" · "));
+        let shown = shown.collect();
         view.composer.clear();
         view.focus = Focus::Chat;
-        names
+        shown
     };
-    let own = [
-        "Pinned agent",
-        "Moved up",
-        "Lead agent",
-        "Far agent",
-        "Near",
-    ];
-    let rest = ["Master", "Trip agent", "Copy", "Loose"];
-    // The open chat keeps its place among them.
-    assert_eq!(listed("t3", "@"), [&own[..], &rest[..]].concat());
     assert_eq!(
-        listed("t3", "@agent"),
-        ["Pinned agent", "Lead agent", "Far agent", "Trip agent"]
+        listed("t3", "@"),
+        [
+            "Lead agent · vendetta",
+            "Master · Chats",
+            "Far agent · website · under Lead agent",
+            "Moved up · vendetta",
+            "Pinned agent · vendetta",
+            "Copy · website · studio",
+            "Loose · Other",
+            "Trip agent · Chats · ended",
+        ]
     );
-    assert_eq!(listed("t7", "@")[..3], ["Copy", "Far agent", "Master"]);
-    // In no project, and in the Master's chat, none goes ahead of the list.
-    let list = [&rest[..2], &own[..], &rest[2..]].concat();
-    assert_eq!(listed("t8", "@"), list);
-    assert_eq!(listed("t0", "@"), list);
+    // Words in any order, of the project, the computer, or the manager.
+    assert_eq!(listed("t3", "@studio web"), ["Copy · website · studio"]);
+    assert_eq!(
+        listed("t8", "@lead"),
+        [
+            "Lead agent · vendetta",
+            "Near · vendetta · under Lead agent",
+            "Far agent · website · under Lead agent",
+        ]
+    );
 }
 
 #[test]
@@ -1996,7 +2013,7 @@ fn naming_a_person_of_a_shared_chat_writes_a_note_for_its_people() {
         "type": "notes_result", "request": ask["request"], "ok": true,
         "value": {"people": [{"name": "ana", "display_name": "Ana Ray"}]}
     })));
-    let first = view.mentionable().into_iter().next().unwrap();
+    let first = view.mentions().into_iter().next().unwrap();
     assert_eq!((first.kind, first.name.as_str()), ("person", "Ana Ray"));
     drawn(&mut view, 120, 30);
     press(&mut view, KeyCode::Enter);

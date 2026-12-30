@@ -267,7 +267,11 @@ fn at_names_an_agent_or_task_and_the_message_references_it() {
     let drawn = |composer: &Composer, width, height| {
         crate::test_support::trimmed(width, height, |frame| {
             let area = Rect::new(0, height - 2, width, 2);
-            let _ = composer.draw(frame, area, &[], false, &people(), &Images::new(None));
+            // Narrowed as the shared menu does.
+            let term = composer.mention_query().unwrap_or_default().to_lowercase();
+            let mut found = people();
+            found.retain(|m| m.name.to_lowercase().contains(&term));
+            let _ = composer.draw(frame, area, &[], false, &found, &Images::new(None));
         })
     };
     typed(&mut composer, &keys, "ask @");
@@ -304,6 +308,10 @@ fn at_names_an_agent_or_task_and_the_message_references_it() {
         ComposerAction::None
     );
     assert!(!composer.mention_open());
+    // A sentence going on after the @ shows no menu.
+    typed(&mut composer, &keys, " and so on");
+    let shown = drawn(&composer, 50, 8);
+    assert_eq!(shown[5], "", "{shown:?}");
     // An e-mail address is no mention.
     composer.set_text("me@home");
     assert!(!composer.mention_open());

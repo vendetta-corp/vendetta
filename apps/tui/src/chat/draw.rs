@@ -514,15 +514,11 @@ impl ChatView {
                 let empty: Vec<(String, String)> = Vec::new();
                 let commands = self.model.commands.get(&topic.id).unwrap_or(&empty);
                 let loading = self.model.commands_loading(&topic.id);
-                let mentionable = if self.composer.mention_open() {
-                    self.mentionable()
-                } else {
-                    Vec::new()
-                };
+                let mentions = self.mentions();
                 self.composer.focused.set(self.focus == Focus::Composer);
                 let cursor =
                     self.composer
-                        .draw(frame, area, commands, loading, &mentionable, &self.images);
+                        .draw(frame, area, commands, loading, &mentions, &self.images);
                 // The terminal's cursor only in a box that takes the keys.
                 if let Some(at) = cursor.filter(|_| self.shows_cursor()) {
                     frame.set_cursor_position(at);

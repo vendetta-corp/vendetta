@@ -6,8 +6,9 @@ use crossterm::event::KeyEvent;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::time::Instant;
+use vendetta_kit::mention_menu::{self, MentionChat, MentionMenuInput, MentionRow, MentionTask};
 use vendetta_kit::mentions;
-use vendetta_kit::models::AgentState;
+use vendetta_kit::models::{AgentState, Topic};
 
 impl ChatView {
     pub(super) fn composer_key(&mut self, key: KeyEvent) -> Outcome {
@@ -52,15 +53,16 @@ impl ChatView {
         Outcome::Stay
     }
 
-    /// What a message can name with @, as the apps offer it: a shared
-    /// chat's other people, the message's photos, the agents, those of the
-    /// open chat's project first in its page's order, then the tasks.
-    pub(super) fn mentionable(&self) -> Vec<composer::Mention> {
-        let mut found: Vec<composer::Mention> = self
-            .model
-            .open
-            .as_ref()
-            .and_then(|topic| self.model.people.get(topic))
+    /// What the @ typed can name, as the apps' menu orders and narrows it
+    /// over every project, ended chats last: a shared chat's other people and
+    /// the message's photos, the agents, then the tasks.
+    pub(super) fn mentions(&self) -> Vec<composer::Mention> {
+        let Some(term) = self.composer.mention_query() else {
+            return Vec::new();
+        };
+        let open = self.model.open.as_deref();
+        let people = open.and_then(|topic| self.model.people.get(topic));
+        let mut first: Vec<composer::Mention> = people
             .into_iter()
             .flatten()
             .map(|(name, shown)| composer::Mention {
@@ -70,44 +72,94 @@ impl ChatView {
                 details: Vec::new(),
             })
             .collect();
-        found.extend(self.composer.photo_mentions());
+        first.extend(self.composer.photo_mentions());
         let state = &self.model.chat.state;
-        let open = self.model.open.as_deref();
-        let group = open
-            .and_then(|id| self.model.topic(id))
-            .and_then(|chat| chat.group.as_deref());
-        for id in mentions::agents(&state.list, open, group) {
-            let Some(chat) = self.model.topic(id) else {
-                continue;
-            };
-            let (name, details) = if chat.master {
-                ("Master".to_owned(), Vec::new())
-            } else {
-                let project = chat
-                    .group
-                    .as_ref()
-                    .and_then(|g| state.groups.get(g))
-                    .map_or("Other".to_owned(), |g| g.title());
-                (chat.title.clone(), vec![project])
-            };
-            if !name.trim().is_empty() {
-                found.push(composer::Mention {
-                    kind: "agent",
-                    id: chat.id.clone(),
-                    name,
-                    details,
-                });
-            }
+        let chats = state.topics.values().filter(|chat| match chat.master {
+            // One Master, as the list has it.
+            true => state.list.master.as_ref() == Some(&chat.id),
+            false => !chat.title.trim().is_empty(),
+        });
+        let tasks = self.model.tasks.iter();
+        let input = MentionMenuInput {
+            chats: chats.map(|chat| self.mention_chat(chat)).collect(),
+            tasks: tasks
+                .map(|(_, title, project)| MentionTask {
+                    title: title.clone(),
+                    project: project.clone(),
+                })
+                .collect(),
+            first: first.iter().map(|m| m.name.clone()).collect(),
+            open: open.map(str::to_owned),
+            chosen: Some(mention_menu::ALL.to_owned()),
+            term: term.to_owned(),
+            older: true,
+            now_ms: super::now_ms(),
+            ..MentionMenuInput::default()
+        };
+        let rows = mention_menu::menu(&input).rows;
+        rows.into_iter()
+            .filter_map(|row| match row {
+                MentionRow::First { index } => first.get(index as usize).cloned(),
+                MentionRow::Chat { index } => {
+                    let chat = &input.chats[index as usize];
+                    let mut details = vec![chat.project_title.clone(), chat.computer.clone()];
+                    if !chat.manager.is_empty() {
+                        details.push(format!("under {}", chat.manager));
+                    }
+                    if AgentState::parse(&chat.state) == AgentState::Exited {
+                        details.push("ended".to_owned());
+                    }
+                    details.retain(|detail| !detail.is_empty());
+                    Some(composer::Mention {
+                        kind: "agent",
+                        id: chat.topic.clone(),
+                        name: chat.title.clone(),
+                        details,
+                    })
+                }
+                MentionRow::Task { index } => {
+                    let (id, title, project) = self.model.tasks.get(index as usize)?;
+                    Some(composer::Mention {
+                        kind: "task",
+                        id: id.clone(),
+                        name: title.clone(),
+                        details: vec![project.clone()],
+                    })
+                }
+                // Neither shows here: every project is listed, ended chats too.
+                MentionRow::Older { .. } | MentionRow::Elsewhere { .. } => None,
+            })
+            .collect()
+    }
+
+    fn mention_chat(&self, chat: &Topic) -> MentionChat {
+        let state = &self.model.chat.state;
+        let group = chat.group.as_ref().and_then(|id| state.groups.get(id));
+        let mut managers = chat.managers.iter().filter_map(|id| self.model.topic(id));
+        MentionChat {
+            topic: chat.id.clone(),
+            title: match chat.master {
+                true => "Master".to_owned(),
+                false => chat.title.clone(),
+            },
+            project: chat.group.clone(),
+            project_title: group.map_or("Other".to_owned(), |g| g.title()),
+            computer: vendetta_kit::place::full(
+                chat.worker.as_ref().map(|worker| worker.name.clone()),
+                chat.sandbox.as_ref().map(|sandbox| sandbox.name.clone()),
+            )
+            .unwrap_or_default(),
+            manager: managers
+                .find(|manager| !manager.master)
+                .map_or(String::new(), |manager| manager.title.clone()),
+            harness: chat
+                .provider
+                .as_deref()
+                .map(crate::harnesses::name)
+                .unwrap_or_default(),
+            state: chat.state.name().to_owned(),
+            active_ms: self.model.chat.activity(chat),
         }
-        for (id, title, project) in &self.model.tasks {
-            found.push(composer::Mention {
-                kind: "task",
-                id: id.clone(),
-                name: title.clone(),
-                details: vec![project.clone()],
-            });
-        }
-        found
     }
 
     /// The people of the open shared chat the message names, by name, making

@@ -109,17 +109,11 @@ pub fn list_view(json: &str) -> String {
     serde_json::to_string(&list_view::view(&input.list, &chats, &options)).unwrap_or_default()
 }
 
-/// The agents @ lists in a chat, by topic (`mentions::agents`): `list` the
-/// wire list's JSON, `group` the chat's project, whose rows come first.
-#[wasm_bindgen(js_name = mentionAgents)]
-pub fn mention_agents(list: &str, topic: Option<String>, group: Option<String>) -> Vec<String> {
-    let Ok(list) = serde_json::from_str::<vendetta_app_wire::ChatList>(list) else {
-        return Vec::new();
-    };
-    crate::mentions::agents(&list, topic.as_deref(), group.as_deref())
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+/// The menu @ opens (`mention_menu::menu`), from its input's JSON.
+#[wasm_bindgen(js_name = mentionMenu)]
+pub fn mention_menu(input: &str) -> String {
+    let input = serde_json::from_str(input).unwrap_or_default();
+    serde_json::to_string(&crate::mention_menu::menu(&input)).unwrap_or_default()
 }
 
 #[derive(serde::Deserialize)]
