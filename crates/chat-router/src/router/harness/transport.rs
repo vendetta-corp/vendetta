@@ -405,6 +405,8 @@ impl Transport for FakeTransport {
         Ok(())
     }
     fn render(&self, text: &str, format: Format) -> Result<Vec<crate::Rendered>> {
+        let unmade = self.0.lock().fail_render_of;
+        ensure!(!unmade.is_some_and(|of| text.contains(of)), "Not rendered");
         if self.0.lock().status_enabled && text.trim().is_empty() {
             return Ok(Vec::new());
         }

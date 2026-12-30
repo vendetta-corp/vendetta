@@ -63,7 +63,7 @@ fn owner_or(secrets: &Secrets, method: &str, who: &Who, role: Role) -> Result<()
             if role == Role::Apps && !apps {
                 return Err(refuse(method, "the owner and the app plugin"));
             }
-            if role == Role::Cards && !secrets.approvals_on(name) {
+            if role == Role::Cards && !secrets.approvals_on(name)? {
                 bail!("owner_only: {name}'s secret approvals are off");
             }
             Ok(())
@@ -450,6 +450,26 @@ mod tests {
     fn refused(secrets: &Secrets, method: &str, params: Value, who: &Who) -> bool {
         serve_as(secrets, method, params, who, &AtomicBool::new(false))
             .is_err_and(|error| error.to_string().starts_with("owner_only"))
+    }
+
+    /// Who asks while the stored policy can't be read is not told that its cards are off,
+    /// which would end them; it still reads and decides nothing.
+    #[test]
+    fn an_unreadable_policy_refuses_a_platform_without_ending_its_cards() {
+        let setup = crate::tests::unconfirmed();
+        let secrets = &setup.secrets;
+        let folder = setup.dir.path().join("secrets");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("policy.json"), "{").unwrap();
+        let who = Who::Plugin {
+            name: "app".into(),
+            approves: true,
+            apps: true,
+        };
+        for method in [wire::SECRET_REQUESTS, wire::SECRET_DECIDE] {
+            let error = decider(secrets, method, &Ok(who.clone())).unwrap_err();
+            assert!(!format!("{error:#}").contains("owner_only"), "{error:#}");
+        }
     }
 
     /// A platform turned off here has none of this worker's cards, a coordinator's

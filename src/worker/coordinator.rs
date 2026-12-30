@@ -291,6 +291,10 @@ fn ask_workers(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker:
             match told.and_then(|workers| remember_workers(&directory(), &workers)) {
                 Ok(true) => {
                     (hooks.deliver)(&Event::Workers);
+                    // Cards name their workers: those of one that joined may have been
+                    // read while this list lacked it.
+                    let changed = vec![vendetta_protocol::secrets::Changed::Requests];
+                    crate::worker::fleet::delivered(&hooks, Event::Secrets { changed });
                     if known.iter().any(|worker| !enrolled_with(&worker.id)) {
                         crate::worker::fleet::left(&hooks);
                     }

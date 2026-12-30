@@ -110,16 +110,15 @@ impl Secrets {
 
     /// Whether messaging plugin `platform` shows and decides approval cards:
     /// off in config's `[secrets]`, the apps' part, or its own table's
-    /// `secret_approvals` wins. A coordinator's is the platform it is for.
-    pub(crate) fn approvals_on(&self, platform: &str) -> bool {
+    /// `secret_approvals` wins. A coordinator's is the platform it is for. An
+    /// error, not off, while the stored policy can't be read.
+    pub(crate) fn approvals_on(&self, platform: &str) -> Result<bool> {
         let current = self.current().unwrap_or_default();
         let platform = platform
             .strip_prefix(crate::COORDINATOR_PLUGIN)
             .unwrap_or(platform);
-        !current.approvals_off.iter().any(|off| off == platform)
-            && self
-                .effective()
-                .is_ok_and(|policy| policy::approvals_on(&policy, platform))
+        Ok(!current.approvals_off.iter().any(|off| off == platform)
+            && policy::approvals_on(&self.effective()?, platform))
     }
 
     pub(crate) fn effective(&self) -> Result<Policy> {
