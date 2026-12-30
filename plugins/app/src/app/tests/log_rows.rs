@@ -582,6 +582,28 @@ fn a_chat_uses_the_pages_its_agent_may_show_and_no_other() {
     }
 }
 
+/// A pin of a page its agent may not show is left out, and takes no room.
+#[test]
+fn a_chat_shows_the_pins_its_agent_may_show() {
+    let own = vendetta_protocol::conversation_key("", "claude", 0, "", "here");
+    let lab = vendetta_protocol::sandbox_key("lab", &own).unwrap();
+    let mut pages: Vec<String> = (0..9).map(|n| format!("plan-{n}")).collect();
+    pages.extend(["lab--plan".into(), "lab--log".into()]);
+    let every: Vec<&str> = pages.iter().map(String::as_str).collect();
+    let chat = Linking::new(&lab, false, &every);
+    let topic = chat.topic.clone().unwrap();
+    let mut state = chat.hub.lock();
+    state.set_pins(&topic, pages[..10].to_vec()).unwrap();
+    let pins = |state: &crate::app::State| -> Vec<String> {
+        let shown = state.pins(state.topic(&topic).unwrap());
+        shown.into_iter().map(|pin| pin.page).collect()
+    };
+    assert_eq!(pins(&state), ["lab--plan"]);
+    let log = crate::app::current_page_blob(&chat.pages, "lab--log").unwrap();
+    state.pin_page(&topic, &log).unwrap();
+    assert_eq!(pins(&state), ["lab--plan", "lab--log"]);
+}
+
 /// A worker's own pages by either name: its app's one file, the coordinator's app's two copies.
 #[test]
 fn a_chat_uses_its_workers_page_by_either_name() {

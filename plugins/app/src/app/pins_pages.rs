@@ -67,13 +67,13 @@ impl State {
     }
 
     /// A chat's pinned pages as their files now are; a page whose file is
-    /// gone is left out.
+    /// gone, or that its agent may not show, is left out.
     pub(super) fn pins(&self, topic: &TopicMeta) -> Vec<wire::Pin> {
         topic
             .pins
             .iter()
             .filter_map(|page| {
-                let info = self.page_info(page)?;
+                let info = self.pin_info(&topic.id, page)?;
                 Some(wire::Pin {
                     page: page.clone(),
                     title: info.title,
@@ -81,6 +81,12 @@ impl State {
                 })
             })
             .collect()
+    }
+
+    /// A page pinned to `topic`, while its chat shows it.
+    fn pin_info(&self, topic: &str, page: &str) -> Option<PageInfo> {
+        self.page_info(page)
+            .filter(|_| self.shown_in(topic, page) != Some(false))
     }
 
     /// A page's current blob ID and title, read again only when its file changed.
@@ -318,11 +324,13 @@ impl State {
             .context("That page is no longer in the pages folder")?;
         self.check_shown(Some(topic), &page)?;
         if !meta.pins.contains(&page) {
-            // Pages whose files are gone make room first.
+            // Pages the chat no longer shows make room first.
             let mut pins: Vec<String> = meta
                 .pins
                 .iter()
-                .filter(|pinned| meta.pins.len() < MAX_PINS || self.page_info(pinned).is_some())
+                .filter(|pinned| {
+                    meta.pins.len() < MAX_PINS || self.pin_info(topic, pinned).is_some()
+                })
                 .cloned()
                 .collect();
             ensure!(

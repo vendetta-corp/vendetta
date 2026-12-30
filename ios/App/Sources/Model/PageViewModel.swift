@@ -76,8 +76,11 @@ extension AppModel {
     func openViewed(_ view: PageView, leave: @MainActor (URL) -> Void = { MessageLink.open($0) }) async -> Result<PageView.Opened, PageOpenFailure>? {
         let opened = await openPage(named: view.page, from: view.preview ? nil : view.topic)
         guard case .failure(let failure) = opened, failure.notShown, let link = view.link else { return opened }
-        if pageViewAsk == view { pageViewAsk = nil }
-        leave(link)
+        // Closed meanwhile, it opens nothing.
+        if pageViewAsk == view {
+            pageViewAsk = nil
+            leave(link)
+        }
         return nil
     }
 
