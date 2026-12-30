@@ -21,7 +21,7 @@ use std::{
     process::{Child, Command},
     time::{Duration, Instant},
 };
-use vendetta_harness::native;
+use vendetta_harness::native::{self, Delivery};
 
 pub use start::launch;
 
@@ -61,6 +61,22 @@ impl<H: Harness> Desk<H> {
     pub fn refuse(&mut self, why: &str) {
         self.host
             .finish(Settlement::Rejected, None, Some(why.to_owned()));
+    }
+    /// The id of the worker's command that waits for its answer.
+    pub fn waiting(&self) -> Option<&str> {
+        self.host.pending.as_ref().map(|pending| &*pending.id)
+    }
+    /// Settles the command `id`, if it still waits, by what became of its message.
+    pub fn settles(&mut self, id: &str, fate: Delivery) {
+        if self.waiting() == Some(id) {
+            self.host.finish(Settlement::Accepted, Some(fate), None);
+        }
+    }
+    /// Gives the command `id`, if it still waits, `time` from now.
+    pub fn within(&mut self, id: &str, time: Duration) {
+        if let Some(pending) = self.host.pending.as_mut().filter(|p| p.id == id) {
+            pending.deadline = Instant::now() + time;
+        }
     }
 }
 
