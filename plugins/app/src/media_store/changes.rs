@@ -36,6 +36,10 @@ pub(super) enum Change {
     HaveWords {
         message: String,
     },
+    /// These copies made room, oldest first.
+    Removed {
+        shas: Vec<String>,
+    },
 }
 
 impl Change {
@@ -53,8 +57,8 @@ impl Change {
 /// The file the changes go to. The index names it by number, so changes it already holds are never
 /// read again.
 pub(super) struct Changes {
-    file: File,
-    bytes: u64,
+    pub(super) file: File,
+    pub(super) bytes: u64,
     /// The size of the index they follow.
     whole: u64,
 }
@@ -103,10 +107,11 @@ impl Changes {
     }
 
     /// The changes written, up to one a crash cut short.
-    pub(super) fn read(directory: &Path, number: u64) -> Vec<Change> {
-        let raw = fs::read(directory.join(name(number))).unwrap_or_default();
-        raw.split_inclusive(|byte| *byte == b'\n')
+    pub(super) fn read(directory: &Path, number: u64) -> Result<Vec<Change>> {
+        let raw = read_or_none(&directory.join(name(number)))?.unwrap_or_default();
+        let lines = raw.split_inclusive(|byte| *byte == b'\n');
+        Ok(lines
             .map_while(|line| serde_json::from_slice(line.strip_suffix(b"\n")?).ok())
-            .collect()
+            .collect())
     }
 }

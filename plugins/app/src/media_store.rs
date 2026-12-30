@@ -357,11 +357,10 @@ pub(crate) fn hex(digest: &[u8]) -> String {
 impl Store {
     pub(crate) fn open(directory: PathBuf) -> Result<Self> {
         vendetta_protocol_rt::private_state_directory(&directory)?;
-        let mut index = fs::read(directory.join(INDEX))
-            .ok()
+        let mut index = read_or_none(&directory.join(INDEX))?
             .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok())
             .unwrap_or_default();
-        for change in Changes::read(&directory, index.changes) {
+        for change in Changes::read(&directory, index.changes)? {
             index.change(change);
         }
         let mut store = Self {
@@ -381,6 +380,10 @@ impl Store {
         self.index
             .blobs
             .retain(|sha, meta| file_ok(&directory.join(file_name(sha, meta)), meta.size));
+        // As a crash before the removal was saved leaves it.
+        let shas = self.index.past_room("");
+        self.index.change(Change::Removed { shas });
+        self.index.forget_gone();
         // Unsaved, the files there are still what the index on the disk needs.
         if self.save().is_err() {
             return;
@@ -444,16 +447,44 @@ impl Store {
             }
             Some(_) => {}
         }
-        let changes = self.changes.as_mut().context("No media index")?;
-        if let Err(error) = changes.add(&change) {
-            // Its line may be there in part: nothing may follow it.
-            self.changes = None;
-            return Err(error);
+        let about = change.about().to_owned();
+        self.add(&change)?;
+        self.index.change(change);
+        let shas = self.index.past_room(&about);
+        if shas.is_empty() {
+            return Ok(());
         }
-        for (sha, meta) in self.index.change(change) {
+        let removal = Change::Removed { shas };
+        if let Err(error) = self.add(&removal) {
+            // The change itself is saved; the next one makes the room.
+            eprintln!("No room was made for media: {error:#}");
+            return Ok(());
+        }
+        for (sha, meta) in self.index.change(removal) {
             let _ = fs::remove_file(self.directory.join(file_name(&sha, &meta)));
         }
+        self.index.forget_gone();
         Ok(())
+    }
+
+    fn add(&mut self, change: &Change) -> Result<()> {
+        let changes = self.changes.as_mut().context("No media index")?;
+        let added = changes.add(change);
+        if added.is_err() {
+            // Its line may be there in part: nothing may follow it.
+            self.changes = None;
+        }
+        added
+    }
+}
+
+/// A file's bytes, none where there is no file. Any other failure is one: what is there and not
+/// read would be taken for nothing kept, and every copy removed.
+fn read_or_none(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context("Cannot read the media index"),
     }
 }
 
@@ -484,10 +515,8 @@ fn push_within<T>(list: &mut VecDeque<T>, new: T, most: usize) {
 }
 
 impl Index {
-    /// Makes a change, and returns the copies removed for room. The same changes in the same order
-    /// always end the same.
+    /// Makes a change, and returns the copies it removed.
     fn change(&mut self, change: Change) -> Vec<(String, Meta)> {
-        let about = change.about().to_owned();
         match change {
             Change::Kept { sha, meta } => {
                 self.blobs.insert(sha, meta);
@@ -531,12 +560,22 @@ impl Index {
             Change::HaveWords { message } => {
                 self.awaited.remove(&message);
             }
+            Change::Removed { shas } => {
+                let mut removed = Vec::new();
+                for sha in shas {
+                    if let Some(meta) = self.blobs.remove(&sha) {
+                        push_within(&mut self.removed, blob_id(&sha), MAX_GONE);
+                        removed.push((sha, meta));
+                    }
+                }
+                return removed;
+            }
         }
-        self.make_room(&about)
+        Vec::new()
     }
 
-    /// Removes the oldest copies but `keep` past the bound, returning them.
-    fn make_room(&mut self, keep: &str) -> Vec<(String, Meta)> {
+    /// The oldest copies but `keep` that must go for the rest to fit.
+    fn past_room(&self, keep: &str) -> Vec<String> {
         let mut room: u64 = self.blobs.values().map(Meta::room).sum();
         if room <= MAX_TOTAL {
             return Vec::new();
@@ -557,17 +596,15 @@ impl Index {
             room -= self.blobs[sha].room();
             old.push(sha.clone());
         }
-        let mut removed = Vec::new();
-        for sha in old {
-            push_within(&mut self.removed, blob_id(&sha), MAX_GONE);
-            let meta = self.blobs.remove(&sha).expect("found");
-            removed.push((sha, meta));
-        }
+        old
+    }
+
+    /// Of what shows no kept copy, leaves the newest.
+    fn forget_gone(&mut self) {
         let gone = |copy: &Export| !self.blobs.contains_key(&copy.sha);
         self.exports.keep_newest(MAX_GONE, gone);
         self.sent
             .keep_newest(MAX_GONE, |sent| sent.copies().all(gone));
-        removed
     }
 }
 
@@ -1837,6 +1874,71 @@ mod tests {
         assert_eq!(shows(&store), (None, None));
         let newest = store.exported(Some("7"), "b9999", path);
         assert!(matches!(newest, Some(Exported::Gone(_))), "{newest:?}");
+    }
+
+    /// Room made, or not yet made when the app ended, is the same after a restart.
+    #[test]
+    fn what_made_room_stays_removed_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        let mut store = Store::open(root.clone()).unwrap();
+        let pin = |store: &mut Store, shade| {
+            let id = store.pin_image(&png(2, 2, shade), None, Some("7"), false);
+            let id = id.unwrap();
+            let path = Path::new("/x/one.png");
+            store.record_export(Some("7"), &id, path, &id).unwrap();
+            id
+        };
+        let (first, second) = (pin(&mut store, 1), pin(&mut store, 2));
+        // Seven eighths, and the last but for the first two: the third needs the first one's room.
+        fill(&mut store, 1..8, MAX_TOTAL / 8);
+        let mut last = store.index.blobs[&format!("{:064x}", 1)].clone();
+        last.size = MAX_TOTAL / 8 - 2 * LEAST_ROOM;
+        store.index.blobs.insert(format!("{:064x}", 8), last);
+        let second_sha = store.sha(&second).unwrap();
+        store.index.blobs.get_mut(&second_sha).unwrap().pinned_ms = 1;
+        let third = pin(&mut store, 3);
+        assert!(store.meta(&first).is_none() && store.meta(&third).is_some());
+        assert!(store.meta(&second).is_some());
+        let number = store.index.changes;
+        drop(store);
+        let store = Store::open(root).unwrap();
+        assert_eq!(store.index.changes, number + 1);
+        assert!(store.was_removed(&first) && store.meta(&third).is_some());
+        let shown = store.export_ref(Some("7"), &first, Path::new("/x/one.png"));
+        assert_eq!(shown.map(|blob| blob.size), Some(0));
+    }
+
+    /// A change that cannot be written is not made, and the next one starts from a whole index; a
+    /// whole index that cannot be written leaves the changes going on.
+    #[test]
+    fn failed_writes_lose_nothing_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        let mut store = Store::open(root.clone()).unwrap();
+        let mut kept = Vec::new();
+        kept.push(store.pin_image(&png(2, 2, 1), None, None, false).unwrap());
+        store.changes.as_mut().unwrap().file = File::open(root.join(INDEX)).unwrap();
+        assert!(store.pin_image(&png(2, 2, 2), None, None, false).is_err());
+        assert_eq!(store.index.blobs.len(), 1);
+        kept.push(store.pin_image(&png(2, 2, 3), None, None, false).unwrap());
+
+        // Nothing can take the place of a folder.
+        let number = store.index.changes;
+        let index = fs::read(root.join(INDEX)).unwrap();
+        fs::remove_file(root.join(INDEX)).unwrap();
+        fs::create_dir(root.join(INDEX)).unwrap();
+        store.changes.as_mut().unwrap().bytes = u64::MAX / 2;
+        kept.push(store.pin_image(&png(2, 2, 4), None, None, false).unwrap());
+        assert_eq!(store.index.changes, number);
+        drop(store);
+        // Unreadable is not empty: nothing is removed.
+        assert!(Store::open(root.clone()).is_err());
+        fs::remove_dir(root.join(INDEX)).unwrap();
+        fs::write(root.join(INDEX), index).unwrap();
+        let store = Store::open(root).unwrap();
+        assert!(kept.iter().all(|id| store.read_image(id).is_some()));
+        assert_eq!(store.index.blobs.len(), 3);
     }
 
     /// A change writes its own line; the index is written whole once the lines outgrow it. What was
