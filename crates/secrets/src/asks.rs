@@ -629,17 +629,11 @@ pub fn secrets_confirm_hash(changes: &[ConfigChange], pending_hash: &str) -> Str
 }
 
 /// Verifies that `hash` is a valid [`secrets_confirm_hash`] for `changes`
-/// (with a 64-hex pending hash suffix) and returns the underlying pending hash.
+/// and a pending config's hash, which it returns.
 pub fn verify_secrets_confirm_hash<'a>(changes: &[ConfigChange], hash: &'a str) -> Option<&'a str> {
     let (_, pending_hash) = hash.split_once(':')?;
-    if pending_hash.len() != 64
-        || !pending_hash
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return None;
-    }
-    (secrets_confirm_hash(changes, pending_hash) == hash).then_some(pending_hash)
+    (super::policy::is_hash(pending_hash) && secrets_confirm_hash(changes, pending_hash) == hash)
+        .then_some(pending_hash)
 }
 
 /// Whether `lines` are all rows of a form [`confirm_changes`] writes for a

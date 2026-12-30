@@ -250,6 +250,50 @@ fn shared_launch_settings_are_confirmed_from_another_worker() {
     shown(&a, 0);
 }
 
+/// B's changed `[secrets]`, which wait there, are confirmed on A from the card B
+/// raises itself: a yes counts for the policy that card shows and no later one.
+#[test]
+fn a_workers_changed_secrets_are_confirmed_from_another_worker() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    let b = Worker::start("b", "[secrets]\nagent_vaults = ['pass://Builds']\n");
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    // The card of `vault`, on A as on B itself.
+    let card = |vault: &str| {
+        wait(
+            || format!("A shows {vault}: {:?}", cards(&a)),
+            || {
+                let there = cards(&a).0.pop()?;
+                let own = cards(&b).0.pop()?;
+                let rows = json!([{"title": vault, "detail": "Agents see this vault"}]);
+                (there["confirm"] == own["confirm"] && there["confirm"]["changes"] == rows)
+                    .then_some(there)
+            },
+        )
+    };
+    let policy = || b.owner("secret_policy", json!({}));
+    let first = card("pass://Builds");
+    let id = first["id"].as_str().unwrap();
+    assert_eq!(vendetta_protocol::prompt_worker(id).unwrap().0, b_id);
+    assert_eq!(raised_by(&first), ["b"]);
+    let config = std::fs::read_to_string(b.0.config()).unwrap();
+    std::fs::write(b.0.config(), config.replace("Builds", "Releases")).unwrap();
+    a.try_owner("secret_decide", allow(&first)).unwrap_err();
+    assert_eq!(
+        policy()["config_pending"]["policy"]["agent_vaults"],
+        json!(["pass://Releases"])
+    );
+    a.owner("secret_decide", allow(&card("pass://Releases")));
+    let confirmed = policy();
+    assert!(confirmed["config_pending"].is_null(), "{confirmed}");
+    assert_eq!(
+        confirmed["effective"]["agent_vaults"],
+        json!(["pass://Releases"])
+    );
+    shown(&a, 0);
+}
+
 /// Workers that wait for the very same are one card, and one yes goes to each,
 /// which confirms what it holds itself; one that holds other values has its own.
 #[test]
