@@ -948,3 +948,24 @@ fn a_members_sign_in_is_told_as_the_owners_to_complete() {
     );
     assert!(!text.contains("vendetta agent question"), "{text}");
 }
+
+/// An agent that never reported dates no approval: over a restart, the one it is owed for is the
+/// one it still waits on.
+#[test]
+fn the_owner_heard_an_undated_approval_the_last_worker_told() {
+    let relay = Relay::<()>::start(PathBuf::from("/nonexistent")).unwrap();
+    let owed = |approval_ms| Owed {
+        approval_ms,
+        ..Owed::default()
+    };
+    let left = [
+        ("asked".to_owned(), owed(50_000)),
+        ("ended".to_owned(), owed(0)),
+    ];
+    relay.open.lock().unwrap().left = left.into();
+    assert!(relay.owner_heard("asked", 0));
+    assert!(relay.owner_heard("asked", 50_500));
+    assert!(!relay.owner_heard("asked", 90_000));
+    assert!(!relay.owner_heard("ended", 0));
+    assert!(!relay.owner_heard("other", 0));
+}

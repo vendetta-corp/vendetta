@@ -2486,3 +2486,63 @@ fn a_muted_members_sign_in_alerts_the_owner_and_its_question_does_not() {
     assert_eq!(route("b", SETUP), 1);
     assert_eq!(route("c", "Which branch?"), 0);
 }
+
+/// A sign-in alerts whatever its agent showed before: another question, nothing for a reading, or
+/// no listing at all. One seen before is told once, over a restart too.
+#[test]
+fn a_sign_in_alerts_after_another_question_or_first_listed_and_once() {
+    use vendetta_protocol::history::{SETUP, SIGN_IN};
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let shows = |state: &str, detail: &str| {
+        let mut agents = listing(&[("a", state, state == "input", detail)]);
+        agents[0]["updated_ms"] = 0.into();
+        agents
+    };
+    let mut transitions = Transitions::default();
+    transitions.observe(&[], start);
+    let mut at = start;
+    let mut told = |transitions: &mut Transitions, state: &str, detail: &str| {
+        at += HOLD;
+        transitions.observe(&shows(state, detail), at);
+        let due = transitions.due(at + HOLD);
+        due.into_iter()
+            .map(|alert| alert.detail)
+            .collect::<Vec<_>>()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), [SIGN_IN]);
+    assert_eq!(told(&mut transitions, "input", SETUP), none);
+    assert_eq!(told(&mut transitions, "unknown", ""), none);
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), none);
+
+    let mut transitions = Transitions::default();
+    transitions.observe(&shows("idle", ""), start);
+    assert_eq!(told(&mut transitions, "input", "Which?"), ["Which?"]);
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), [SIGN_IN]);
+
+    let mut transitions = Transitions::default();
+    transitions.observe(&shows("idle", ""), start);
+    assert_eq!(told(&mut transitions, "input", "Which?"), ["Which?"]);
+    assert_eq!(told(&mut transitions, "idle", ""), none);
+    assert_eq!(told(&mut transitions, "input", SIGN_IN), [SIGN_IN]);
+
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let kept = transitions.kept(&HashSet::new(), now_ms);
+    let mut next = Transitions::resumed(Some(kept), now_ms);
+    assert_eq!(told(&mut next, "input", SIGN_IN), none);
+    let mut next = Transitions::resumed(
+        Some(Kept {
+            saved_ms: now_ms,
+            ..Kept::default()
+        }),
+        now_ms,
+    );
+    assert_eq!(
+        told(&mut next, "input", SIGN_IN),
+        [SIGN_IN],
+        "it came up during the restart"
+    );
+    let mut first = Transitions::default();
+    assert_eq!(told(&mut first, "input", SIGN_IN), none, "a baseline");
+}

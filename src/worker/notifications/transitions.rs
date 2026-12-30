@@ -12,6 +12,7 @@ use std::{
 };
 use vendetta_agents::agents::history::Activity;
 use vendetta_agents::agents::relay;
+use vendetta_protocol::history::owner_only;
 
 /// The state transitions give an agent running only for the background work its
 /// ended turn left.
@@ -39,6 +40,8 @@ pub(super) struct Kept {
     pub(super) untold: Vec<String>,
     /// Those running only for background work their ended turn left.
     pub(super) waiting: Vec<String>,
+    /// Those at their harness's sign-in or setup screen.
+    pub(super) setups: Vec<String>,
     /// The turn end each process last told of.
     pub(super) told: BTreeMap<String, End>,
     /// The events the owner was alerted of within the repeat window.
@@ -72,6 +75,9 @@ pub(super) struct Alerted {
     activity: Activity,
     /// When it happened; 0 when unknown.
     at_ms: i64,
+    /// Its harness's sign-in or setup, which is no other question.
+    #[serde(default)]
+    setup: bool,
 }
 
 impl Alerted {
@@ -82,6 +88,7 @@ impl Alerted {
         let between = self.at_ms.abs_diff(observed.updated_ms);
         let (told, seen) = (self.activity, observed.activity);
         (told == seen || told == Activity::Error && seen == Activity::Completed)
+            && self.setup == observed.setup()
             && (!dated || between < apart.as_millis() as u64)
     }
 }
@@ -171,6 +178,9 @@ pub(super) struct Transitions {
     /// The conversation and turn end of each process last seen running only
     /// for background work.
     waiting: HashMap<String, (String, i64)>,
+    /// The processes last seen at their harness's sign-in or setup screen,
+    /// whose agents never reported and so date nothing.
+    setups: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -207,6 +217,13 @@ pub(super) struct Observed {
     pub(super) managers_only: bool,
     /// When its process's next turn began, if it has.
     pub(super) next_started_ms: Option<i64>,
+}
+
+impl Observed {
+    /// Whether it waits at its harness's sign-in or setup screen.
+    fn setup(&self) -> bool {
+        self.activity == Activity::Input && owner_only(&self.detail)
+    }
 }
 
 /// Due alerts held until a plugin that shows agents' replies, the app, shows
@@ -282,6 +299,7 @@ impl Transitions {
         let told = kept.as_ref().map(|kept| kept.told.clone());
         let alerted = kept.as_ref().map(|kept| kept.alerts.clone());
         let failures = kept.as_ref().map(|kept| kept.failures.clone());
+        let setups = kept.as_ref().map(|kept| kept.setups.clone());
         let states = kept
             .filter(|kept| (0..RUNNING_FRESH_MS).contains(&now_ms.saturating_sub(kept.saved_ms)))
             .map(|kept| {
@@ -298,6 +316,7 @@ impl Transitions {
             told: told.into_iter().flatten().collect(),
             alerted: alerted.unwrap_or_default(),
             failures: failures.into_iter().flatten().collect(),
+            setups: setups.into_iter().flatten().collect(),
             ..Self::default()
         }
     }
@@ -371,8 +390,12 @@ impl Transitions {
             owed: failure.owed || relayed_chats.contains(&failure.chat),
             ..failure
         });
+        let mut setups: Vec<String> = self.setups.iter().cloned().collect();
+        setups.sort();
+        setups.truncate(RUNNING_KEPT);
         Kept {
             saved_ms,
+            setups,
             failures: failures.collect(),
             alerts: alerts.take(RUNNING_KEPT).cloned().collect(),
             owed: BTreeMap::new(),
@@ -466,14 +489,25 @@ impl Transitions {
                     .insert(process.to_owned(), (key.to_owned(), ended));
             }
             let question = agent["question_pending"].as_bool().unwrap_or(false);
+            // Its harness's sign-in or setup came up, or made way for another
+            // question: news though it asked before.
+            let setup =
+                state == "input" && question && owner_only(agent["detail"].as_str().unwrap_or(""));
+            let turned = if state == "unknown" {
+                false
+            } else if setup {
+                self.setups.insert(process.to_owned())
+            } else {
+                self.setups.remove(process)
+            };
             // An agent first listed after the baseline, as one that started
             // and asked before a listing showed it, changed from nothing.
             let previous = self.states.as_ref().and_then(|states| {
                 states.get(process).or_else(|| {
-                    agent["updated_ms"]
+                    let changed = agent["updated_ms"]
                         .as_i64()
-                        .is_some_and(|at| at > self.baseline_ms)
-                        .then_some(&UNSEEN)
+                        .is_some_and(|at| at > self.baseline_ms);
+                    (changed || setup && turned).then_some(&UNSEEN)
                 })
             });
             if state == "running" {
@@ -562,7 +596,9 @@ impl Transitions {
                 let activity = match state.as_str() {
                     "approval" if was != "approval" || another => Some(Activity::Approval),
                     "limited" if was != "limited" => Some(Activity::Limited),
-                    "input" if question && !(was == "input" && *asked) => Some(Activity::Input),
+                    "input" if question && (turned || !(was == "input" && *asked)) => {
+                        Some(Activity::Input)
+                    }
                     BACKGROUND if was == "running" => Some(Activity::Completed),
                     "idle" | "input"
                         if (was == "running" || was == BACKGROUND) && detail != "Interrupted" =>
@@ -687,6 +723,7 @@ impl Transitions {
         self.told.retain(|process, _| live(process));
         self.ahead.retain(|process| live(process));
         self.waiting.retain(|process, _| live(process));
+        self.setups.retain(|process| live(process));
     }
 
     /// The agents that exited since the last call.
@@ -699,6 +736,7 @@ impl Transitions {
             chat,
             activity,
             at_ms,
+            setup: false,
         };
         self.recent.push((now, alerted));
     }
@@ -853,7 +891,14 @@ impl Transitions {
                 observed.noted = noted;
             }
             if observed.background == 0 {
-                self.alerted(chat, activity, now, at_ms);
+                let setup = observed.setup();
+                let alerted = Alerted {
+                    chat,
+                    activity,
+                    at_ms,
+                    setup,
+                };
+                self.recent.push((now, alerted));
             }
             alerts.push(observed);
         }

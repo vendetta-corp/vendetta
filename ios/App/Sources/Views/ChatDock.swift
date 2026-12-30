@@ -191,7 +191,7 @@ struct ChatStrip: View {
                     HStack(spacing: 8) {
                         waiting(feed, beside)
                         if beside.two { Spacer(minLength: 0) }
-                        chevron
+                        chevron.accessibilityLabel("Details")
                     }
                     .padding(.leading, beside.two ? 36 : 8)
                     .padding(.trailing, 14)
@@ -200,7 +200,6 @@ struct ChatStrip: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Details")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(Self.opensWork)
                 .accessibilityIdentifier("chat-strip")

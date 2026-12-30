@@ -721,6 +721,54 @@ fn an_idle_managers_chat_names_the_member_that_waits() {
     assert_eq!(told(TopicState::Idle, None), json!(null));
 }
 
+/// A member's chat bound after the listing that names it is told with its manager's, and one gone.
+#[test]
+fn a_managers_chat_is_told_again_as_its_members_chat_comes_and_goes() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let member = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    let bound = |key: &str, topic: &str| BoundChat {
+        conversation_key: key.into(),
+        topic: topic.into(),
+        ..BoundChat::default()
+    };
+    let key = "vendetta:conversation:v1/k";
+    let manager = bound(key, &chat);
+    state.set_chats(vec![manager.clone()]);
+    let live = crate::app::Live {
+        state: TopicState::Idle,
+        turn_started_ms: None,
+        permission_mode: None,
+        choice_ms: None,
+        compacting_ms: None,
+        headless: false,
+        running_jobs: 0,
+        team_member: Some(vendetta_protocol::agent::TeamMember {
+            conversation_key: Some("member".into()),
+            state: vendetta_protocol::State::Approval,
+            text: "Spawn check needs a sign-in".into(),
+        }),
+    };
+    state.set_live_states(&[(key.to_owned(), live)].into());
+    let mut told = |chats: Vec<BoundChat>| {
+        let (epoch, seq) = (state.epoch.clone(), state.seq);
+        state.set_chats(chats);
+        let events = state.events_after(&epoch, seq).unwrap();
+        let events = events
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap());
+        events
+            .filter(|event| event["topic"]["id"] == json!(chat))
+            .map(|event| event["topic"]["team_member"]["topic"].clone())
+            .collect::<Vec<_>>()
+    };
+    let both = vec![manager.clone(), bound("member", &member)];
+    assert_eq!(told(both.clone()), [json!(member)]);
+    assert!(told(both).is_empty(), "nothing changed");
+    assert_eq!(told(vec![manager]), [json!(null)]);
+}
+
 /// A compaction reaches the apps as it begins and as it ends, the chat's state as it was; one of
 /// an agent that is gone does not.
 #[test]
