@@ -549,8 +549,11 @@ fn spawn_start(shared: &Arc<Shared>, topic: String) {
                 let run = state.run_mut(&topic);
                 run.running = false;
                 let cancelled = run.cancelled;
+                // A service that stops saves no failure: the next one goes on with the start, and
+                // meets one that is real again.
                 if let Err(error) = &outcome
                     && !cancelled
+                    && !shared.stop.load(Ordering::Relaxed)
                 {
                     let _ = state.set_phase(
                         &topic,

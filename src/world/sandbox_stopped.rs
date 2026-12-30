@@ -74,12 +74,14 @@ fn a_stopped_sandboxs_conversations_read_exited_and_resume_inside() {
         let keys = json!({"conversation_keys": [key]});
         host.worker.call("list_history", keys).unwrap()
     };
-    // Running, it says it still records one that its process left.
+    // Running, it says of one that its process left that it can resume.
     let (_, inner) = vendetta_protocol::sandbox_identity(conversation.as_str().unwrap()).unwrap();
     let left = host.inside(NAME).left_for(inner);
     let left = vendetta_protocol::sandbox_key(NAME, &left).unwrap();
     let answer = named(&left);
-    assert_eq!(answer["entries"], json!([]), "{answer}");
+    let entry_left = &answer["entries"][0];
+    assert_eq!(entry_left["conversation_key"], left.as_str(), "{answer}");
+    assert_eq!(entry_left["exited"], true, "{answer}");
     assert_eq!(
         answer["recorded"],
         json!([{"conversation_key": left}]),

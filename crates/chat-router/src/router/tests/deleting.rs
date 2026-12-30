@@ -627,6 +627,28 @@ fn delete_deletes_the_conversation_as_the_chooser_does_once_its_exit_is_in_the_h
     assert!(at("plan_history_deletion") < at("delete_history"));
 }
 
+/// As after `/clear`: the history entry names the process, which runs another conversation.
+#[test]
+fn deleting_a_chat_its_process_went_on_from_takes_only_the_chat() {
+    let (_directory, harness, mut router) = fixture("idle");
+    orphan(&harness, &mut router);
+    let topic = &router.state.topics[0];
+    let destination = topic.destination.clone().unwrap();
+    let left = json!({"id": "history-1", "conversation_key": topic.conversation_key,
+            "process_key": topic.process_key, "provider": topic.provider, "exited": true});
+    harness.lock().recorded = vec![topic.conversation_key.clone()];
+    harness.lock().history = vec![left];
+    harness.lock().gone = (true, true);
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    router.handle(&delete_click(&router, true)).unwrap();
+    let harness = harness.lock();
+    assert_eq!(harness.deleted_topics, [destination]);
+    let planned = |(name, _): &(String, Value)| name == "plan_history_deletion";
+    assert!(!harness.calls.iter().any(planned));
+    assert_eq!(harness.lifecycle, ["deleted"], "the chat's own deletion");
+}
+
 /// Another worker's conversation is deleted by that worker, which then has its
 /// chats deleted. The chat goes alone only where that worker has no record of
 /// it, stays, told why, where nothing was deleted, and is never deleted, nor the

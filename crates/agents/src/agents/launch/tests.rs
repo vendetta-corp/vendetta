@@ -109,6 +109,9 @@ fn reacquire(dir: &Path, key: &str) -> ResumeGuard {
 #[test]
 fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("resume-fence");
+    instance.set_var("XDG_STATE_HOME", dir.path());
+    let _entered = instance.enter();
     let boot = vendetta_protocol_rt::process::boot_id();
     let server = format!("/tmp/test,1,1,{}", boot.trim());
     let first = at(dir.path(), "thread").unwrap();
@@ -132,6 +135,18 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
     )
     .unwrap();
     assert!(at(dir.path(), "thread").is_err());
+    // It runs, but another conversation by now.
+    let mut next = exited_entry(dir.path());
+    next.boot = boot.to_owned();
+    next.provider = "fixture".into();
+    next.pid = std::process::id();
+    next.process_start = crate::agents::discovery::process_start(next.pid);
+    next.session_id = "next".into();
+    let history = crate::agents::hooks::directory().join("history");
+    std::fs::create_dir_all(&history).unwrap();
+    let journal = format!("hook-fixture-{}-{}.json", next.pid, next.process_start);
+    std::fs::write(history.join(journal), serde_json::to_vec(&[next]).unwrap()).unwrap();
+    drop(reacquire(dir.path(), "thread"));
     save_launch_value(
         &path,
         &ResumeIntent {

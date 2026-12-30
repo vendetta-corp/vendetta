@@ -2701,6 +2701,31 @@ pub(super) mod tests {
         id
     }
 
+    /// As after `/clear`: the process still runs, another conversation. A message to the one it
+    /// left waits for a start of that one.
+    #[test]
+    fn a_message_to_a_conversation_its_process_went_on_from_starts_it() {
+        let desk = Desk::new("went-on");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let id = past(&mut owner, vendetta_protocol_rt::process::boot_id().trim());
+        let entry = Arc::make_mut(owner.archives.get_mut(&id).unwrap());
+        entry.pid = std::process::id();
+        entry.process_start = vendetta_protocol_rt::process::process_start(entry.pid);
+        entry.updated_ms = vendetta_protocol::now_ms_i64();
+        let mut next = entry.clone();
+        assert!(!owner.agent_ended(&id), "it runs");
+        next.session_id = "next".into();
+        next.updated_ms += 1;
+        history::save_before_idle_stop(&next).unwrap();
+        let args = json!({"id": id, "text": "words", "request": "one"});
+        let args = serde_json::from_value(args).unwrap();
+        take(&mut owner, "send_message", &args).unwrap().unwrap();
+        let saved = inbox::find("one").unwrap().unwrap();
+        assert_eq!(saved.session, CHAT);
+        assert!(saved.kept.starts.is_some());
+    }
+
     /// Nothing gives what is saved for an agent whose harness has no Mod.
     #[test]
     fn a_message_to_a_harness_that_saves_none_goes_directly_also_under_a_request() {

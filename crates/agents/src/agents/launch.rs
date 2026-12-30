@@ -65,10 +65,9 @@ impl SavedLaunch {
         ensure!(
             self.provider == entry.provider
                 && self.cwd == entry.cwd
-                && self
-                    .session
-                    .as_deref()
-                    .is_none_or(|id| id == entry.session_id),
+                && (self.session.as_deref().is_none_or(|id| id == entry.session_id)
+                    // Noted as its process ended, in the conversation it went on to.
+                    || crate::agents::history::went_on(entry)),
             "original launch provider/cwd/conversation changed"
         );
         validate_launch(
@@ -742,13 +741,16 @@ impl ResumeGuard {
         Ok(guard)
     }
 
-    /// Refuses while the launch before this one is live or uncertain.
+    /// Refuses while the launch before this one is live or uncertain. One whose process went on
+    /// to another conversation is over.
     fn settled(&self, provider: &str) -> Result<()> {
         let Some(intent) = read_private_json::<ResumeIntent>(&self.path)? else {
             return Ok(());
         };
         match (&intent.receipt, &intent.claim) {
-            (Some(receipt), _) if receipt.exited() => Ok(()),
+            (Some(receipt), _) if receipt.exited() || went_on(receipt, provider, &self.session) => {
+                Ok(())
+            }
             (None, Some(claim)) => claim.over(provider, &self.known),
             _ => bail!("Conversation launch is live or uncertain; refusing duplicate resume"),
         }
@@ -819,6 +821,19 @@ impl ResumeGuard {
             },
         )
     }
+}
+
+/// Whether the process `started` for the conversation `session` runs another one by now, as after
+/// `/clear`.
+fn went_on(started: &crate::agents::master_start::Receipt, provider: &str, session: &str) -> bool {
+    let process = vendetta_protocol::process_key(
+        vendetta_protocol_rt::process::boot_id(),
+        provider,
+        started.pane_pid,
+        &started.pane_start,
+    );
+    let own = vendetta_protocol::conversation_key("", provider, 0, "", session);
+    crate::agents::history::last_conversation(&process).is_some_and(|last| last != own)
 }
 
 /// What the last start of the conversation `session` began, where that is known.
