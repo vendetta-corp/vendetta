@@ -202,7 +202,11 @@ class Pane:
                               text=True).stdout.replace(' ', ' ')
 
     def keys(self, *keys):
-        subprocess.run([*self.tmux, 'send-keys', '-t', self.target, *keys], check=True)
+        """Presses `keys`. Escape goes in its unambiguous form, `CSI 27 u`: a chooser busy drawing
+        reads a bare ESC together with the next key, as Alt with that key."""
+        for key in keys:
+            pressed = ['-H', *(f'{byte:02x}' for byte in b'\x1b[27u')] if key == 'Escape' else [key]
+            subprocess.run([*self.tmux, 'send-keys', '-t', self.target, *pressed], check=True)
 
     def type(self, text):
         subprocess.run([*self.tmux, 'send-keys', '-t', self.target, '-l', '--', text], check=True)
@@ -751,9 +755,8 @@ def main():
         digit = next(re.search(r'\b(\d)\b', line).group(1) for line in lines
                      if 'Planner' in line and re.search(r'\b\d\b', line))
         pane.keys(digit)
-        opened = pane.until(lambda text: re.search(r'Planner\s+Ready', text) and 'Enter to write a message' in text,
-                            'Opening the row did not open the Planner\'s chat')
-        assert 'No messages yet' in opened, f'The empty chat said nothing:\n{opened}'
+        opened = pane.until(lambda text: re.search(r'Planner\s+Ready', text) and 'Enter to write a message' in text
+                            and 'No messages yet' in text, 'Opening the row did not open the Planner\'s empty chat')
         assert 'No chat open' in listed, f'Nothing beside the list said how to open a chat:\n{listed}'
         hint = next(line for line in opened.splitlines() if 'Enter to write a message' in line)
         assert hint.rstrip().endswith('Enter to write a message'), f'The hint line kept other text: {hint!r}'
@@ -853,7 +856,7 @@ def main():
         pane.keys('Escape')
         pane.until(lambda text: 'SENT IN ORDER' not in text, 'Esc did not close the queue')
         hook(hooks, planner['pid'], 'idle')
-        pane.until(lambda text: 'Answered: feed the worms' in text and 'Queued ·' not in text,
+        pane.until(lambda text: 'Answered: feed the worms' in chat_of(text) and 'Queued ·' not in text,
                    lambda: f'The rest of the queue did not go once the turn ended: {worker_log()}')
         assert b'thin the carrots' not in inputs.read_bytes(), 'A removed queued message went'
         print('PASS Q lists the queue in order, d removes a message, and only the rest go once the turn ends')
@@ -861,11 +864,14 @@ def main():
         # ↑ in an empty box brings back the last message sent; Alt+Enter starts a new line in a
         # tmux reporting keys as xterm does; @ names another chat and the send carries its reference.
         pane.keys('Enter')
-        before = pane.screen().count('feed the worms')
+        def said(text):
+            # The chat's own: its row in the list shows its last message later.
+            return chat_of(text).count('feed the worms')
+        before = said(pane.until(lambda text: 'Esc leave' in text, 'Enter did not open the message box'))
         pane.keys('Up')
-        pane.until(lambda text: text.count('feed the worms') == before + 1, '↑ did not bring back the last message')
+        pane.until(lambda text: said(text) == before + 1, '↑ did not bring back the last message')
         pane.keys('C-u')
-        pane.until(lambda text: text.count('feed the worms') == before, 'Ctrl+U did not clear the recalled text')
+        pane.until(lambda text: said(text) == before, 'Ctrl+U did not clear the recalled text')
         pane.type('line one')
         pane.keys('S-Enter')
         pane.type('and a half')
@@ -940,8 +946,6 @@ def main():
         # An unsent draft is kept: its row says so, it is in tui-drafts.json (0600), and it comes back.
         pane.type('half a thought')
         pane.keys('Escape')
-        # One Escape at a time: two in one read come as Alt+Esc.
-        pane.until(lambda text: 'Esc close' in text, 'Esc did not leave the message box')
         pane.keys('Escape')
         listed = pane.until(lambda text: 'Draft: half a thought' in list_of(text),
                             'The row did not show the chat\'s draft')
@@ -974,8 +978,8 @@ def main():
         pane.keys('Tab')
         pane.shows(f'{temp}/notes.txt', description='Tab did not complete the file\'s name')
         pane.keys('Enter')
-        chips = pane.shows('shot.png · PNG ·', 'notes.txt · TXT ·', description='The picked file did not become a chip')
-        assert 'Attach a file' not in chips, chips
+        pane.until(lambda text: 'shot.png · PNG ·' in text and 'notes.txt · TXT ·' in text
+                   and 'Attach a file' not in text, 'The picked file did not become a chip')
         # ↑ picks the last chip, ← the one before, and Del removes it.
         pane.keys('Up')
         pane.shows('Del removes', description='↑ did not pick a chip')
@@ -1001,14 +1005,18 @@ def main():
                          typed, re.S)
         assert kept and Path(kept.group(1)).read_bytes() == notes.read_bytes(), typed[-600:]
         assert 'Caption (quoted): "see attached"' in typed and typed.count('see attached') == 2, typed[-600:]
-        sent = pane.shows('📄 notes.txt', description='The sent file did not show by kind')
-        assert 'notes.txt · TXT' not in sent, f'The chip stayed after the send:\n{sent}'
+        pane.until(lambda text: '📄 notes.txt' in text and 'notes.txt · TXT' not in text,
+                   'The sent file did not show by kind, its chip gone')
 
         def open_message(pane, name, count):
             """Selects the message whose file line `name` is (its kind's icon and file name:
             the agent's echo of the message names the file too) and opens its files with Enter."""
+            def marked(text):
+                """The selected message's lines."""
+                return [line for line in chat_of(text).splitlines() if '▌' in line]
+
             def selected(text):
-                return any('▌' in line and name in line for line in text.splitlines())
+                return any(name in line for line in marked(text))
             pane.keys('Escape')
             pane.until(lambda text: 'Enter to write' in text, 'Esc did not leave the message box')
             for _ in range(10):
@@ -1016,8 +1024,8 @@ def main():
                 if selected(before):
                     break
                 pane.keys('Up')
-                # Each move draws before the next is read.
-                pane.until(lambda text: text != before, 'Up did not move the selection')
+                # Each move draws before the next is read: a reply or receipt arriving is not one.
+                pane.until(lambda text: marked(text) != marked(before), 'Up did not move the selection')
             # Settled: a half-drawn screen can show the marker on a line it is leaving.
             pane.settled(selected, f'{name} was never selected')
             pane.keys('Enter')
@@ -1509,17 +1517,15 @@ def main():
                         f'The long chat did not draw its newest message within {OPEN_MS} ms', OPEN_MS)
             first_open = (time.monotonic() - started) * 1000
             deadline = time.monotonic() + SCREEN_MS / 1000
-            while 'Note 001' not in chat_of(asker.screen()):
-                assert time.monotonic() < deadline, f'Paging up never reached Note 001:\n{asker.screen()}'
-                before = asker.screen()
+            while 'Note 001' not in chat_of(before := asker.screen()):
+                assert time.monotonic() < deadline, f'Paging up never reached Note 001:\n{before}'
                 asker.keys('Home')
                 asker.until(lambda text: text != before and 'Loading earlier messages' not in text,
                             'Home past the top changed nothing')
             # The first message's day opens the chat; the marker says the newest is below.
             day = time.strftime('%A %-d %B %Y', time.localtime(1_700_000_001))
-            top = asker.screen()
-            assert day in chat_of(top) and '↓ Newest · End' in top, f'No day or marker:\n{top}'
-            assert f'Note {NOTES:03}' not in chat_of(asker.screen())
+            asker.until(lambda text: day in chat_of(text) and '↓ Newest · End' in text
+                        and f'Note {NOTES:03}' not in chat_of(text), 'The first message shows no day or marker')
             asker.keys('End')
             asker.until(lambda text: f'Note {NOTES:03}' in chat_of(text) and 'Note 001' not in chat_of(text)
                         and '· End' not in text, 'End did not jump to the newest message')
@@ -1586,16 +1592,12 @@ def main():
                         'The message that went still read Not sent')
             again = stand_in.called('send_message')[sent:]
             assert [(p['id'], p['text']) for p in again] == [('asker-1', 'Rake the paths')], again
-            asker.keys('Escape')
             print('PASS a message written offline waits; Cancel removes one, and the other goes once by itself')
 
             # A shared chat: @ offers its other people; naming one makes a note for them, never the agent.
-            for _ in range(3):
-                if not re.search(r'Asker\s+(Working|Ready)', chat_of(asker.screen())):
-                    break
-                before = asker.screen()
-                asker.keys('Escape')
-                asker.until(lambda text: text != before, 'Esc changed nothing')
+            asker.keys('Escape')
+            asker.until(lambda text: 'Enter to write' in text, 'Esc did not leave the message box')
+            asker.keys('Escape')
             listed = asker.until(lambda text: 'Garden' in list_of(text)
                                  and not re.search(r'Asker\s+(Working|Ready)', chat_of(text)), 'Esc did not close the chat')
             open_chat('Garden', listed)
@@ -1630,6 +1632,7 @@ def main():
                 lines = list_of(text).splitlines()
                 return [name for line in lines for name in names if re.search(rf'\b{name}\b', line)]
             asker.keys('Escape')
+            asker.until(lambda text: 'Enter to write' in text, 'Esc did not leave the message box')
             asker.keys('Escape')
             before = order(asker.until(lambda text: 'Archive' in list_of(text) and 'Enter to write' not in text,
                                        'Esc did not go back to the list'))
