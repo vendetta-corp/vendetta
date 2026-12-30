@@ -53,7 +53,9 @@ The owner's rules: change only when asked; add new ones here.
 - With `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` set, register no PermissionRequest
   handler: one turns it off. `session.state` waiting on a permission prompt tells of dialogs
   instead, until it waits on nobody. A plan is then rejected by ending its call and approved by one key in its
-  dialog (`dialogs::approve_plan`), never into a looser mode than the one before planning.
+  dialog (`dialogs::approve_plan`), never into a looser mode than the one before planning. Claude reads the
+  plan's file again after that key, so the call returns only with the text approved; another one is asked about
+  anew, in the same call and back in plan mode (`plansOn`).
 - A turn ending while background work it started runs reads running until that work ends; the
   owner hears it finished only then, managers at once (naming what runs) and not again. It
   still takes prompts. What a turn left running, and its end, the helper reads in the

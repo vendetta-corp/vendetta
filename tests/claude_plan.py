@@ -18,6 +18,8 @@ With Claude's own variable that turns every prompt off, where the Mod hears no d
 
 - Rejected with words, the model reads them; approved, the dialog's key is typed and Claude goes on
   without prompts, as before planning.
+- A plan whose file changes between the owner's approval and that key is asked about anew, and Claude
+  goes on only once that one is approved.
 - The owner alone interrupts a turn that waits on a plan, which approves nothing; the agent then stops.
 """
 import json
@@ -300,11 +302,27 @@ def main():
         assert 'SYNTHETIC WORDS NOT TOLD' not in screen(), screen()
         wait(lambda: PLAN_DIALOG in screen(), lambda: f'The dialog did not open:\n{screen()}')
         assert not (project / 'owned-after-plan.txt').exists(), screen()
-        told = answer(second, True)
+        # The plan's file changes once the Mod has found it unchanged, before the key: a dialog on
+        # the option that takes words is not typed into, so the test presses it.
+        tmux('send-keys', '-t', 'plan', 'Down', 'Down')
+        wait(lambda: re.search(r'❯ 3\.', screen()), lambda: f'The cursor did not move:\n{screen()}')
+        held = answer(second, True)
+        assert held.get('rejected') is True and not held.get('answered'), f'{held}\n{screen()}'
+        [file] = [path for path in (config / 'plans').glob('*.md') if path.read_text() == SECOND]
+        tmux('send-keys', '-t', 'plan', 'Up', 'Up')
+        wait(lambda: re.search(r'❯ 1\.', screen()), lambda: f'The cursor did not move back:\n{screen()}')
+        file.write_text(EDITED)
+        tmux('send-keys', '-t', 'plan', '1')
+        wait(lambda: PLAN_DIALOG in screen() and 'Second plan, changed' in screen(),
+             lambda: f'The changed plan was not asked about:\n{screen()}', timeout=30)
+        edited = plan(EDITED)
+        assert edited != second and DONE not in screen(), screen()
+        assert not (project / 'owned-after-plan.txt').exists(), screen()
+        told = answer(edited, True)
         assert told.get('answered') is True, f'{told}\n{screen()}'
         wait(lambda: DONE in screen(), lambda: f'The turn did not end:\n{screen()}', timeout=60)
         assert (project / 'owned-after-plan.txt').exists(), screen()
-        print('PASS with every prompt off, a plan is rejected with words, and approved into the mode before planning')
+        print('PASS with every prompt off, a plan is rejected with words, asked about anew once changed, and approved into the mode before planning')
 
         send(TERMINAL_PROMPT)
         third = plan(THIRD)

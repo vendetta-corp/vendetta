@@ -1,6 +1,6 @@
 import { describeQuestion, nativeAnswer, sameNativeAnswer, sameValue, questionRace } from './questions.js';
 import { Approved } from './approvals.js';
-import { answersPlan, awaitPlan, planOf, tookAnswer } from './plans.js';
+import { answersPlan, awaitPlan, PLAN_CHANGED, planOf, tookAnswer } from './plans.js';
 import { TaskSnapshots } from './tasks.js';
 import { executable, version as modVersion } from './host.js';
 import { generateTitle } from './titles.js';
@@ -852,7 +852,7 @@ export class NativeBridge {
     // A tool that needs the person, or a ceiling, stays the terminal's.
     const named = e.input !== null && typeof e.input === 'object';
     const remote = !PERSON_TOOLS.has(e.tool) && e.ceiling === undefined && result.ceiling === undefined && named;
-    const shown = this.dialogsByState && this.waitingOn === PERMISSION_PROMPT;
+    const shown = this.dialogsByState && (this.waitingOn === PERMISSION_PROMPT || this.tools.get(e.tool_use_id)?.approved === null);
     this.asks.set(e.tool_use_id, {
       agent: e.agentId ?? null, tool: e.tool, input: JSON.stringify(e.input ?? null), shown,
       remote, plans: e.tool === 'ExitPlanMode' && e.agentId === undefined && e.ceiling === undefined && result.ceiling === undefined,
@@ -955,7 +955,10 @@ export class NativeBridge {
         void this.publish(api);
       },
       given: answer => { ask.answer = null; entry.planned = { answer, plan: plan.text }; },
-      ...(this.dialogsByState ? { typed: answer => this.settlePlan(api, answer, 'terminal') } : {}),
+      ...(this.dialogsByState ? { typed: answer => {
+        entry.approved = plan.text;
+        return this.settlePlan(api, answer, 'terminal');
+      } } : {}),
     };
     try { return await awaitPlan(api, ask, held, argumentText); } catch {
       // Claude can't be held: the terminal's alone, as without Vendetta.
@@ -963,6 +966,29 @@ export class NativeBridge {
       if (ask.answer) await held.refuse(ask.answer);
       return undefined;
     }
+  }
+  // Whether a call ended with another plan than the one the owner approved for
+  // its dialog's key (`approved`; null once looked at): Claude reads the plan's
+  // file again after the key, and says here which text it goes on with.
+  planDiffers(api, id, entry, result) {
+    const { approved } = entry;
+    if (typeof approved !== 'string') return false;
+    entry.approved = null;
+    if (result?.deny !== undefined || result?.isError) return false;
+    if (result?.result?.plan !== approved) return true;
+    this.askRuns(api, id);
+    return false;
+  }
+  // Plans on, for the call to ask about its plan as it is now: Claude left plan
+  // mode at the key, and is back in it when the call ends other than approved.
+  // Where it can't be, the turn ends here.
+  async plansOn(api) {
+    const turnId = this.currentTurn;
+    try {
+      if ((await api.tool.call({ tool: 'EnterPlanMode' })).result) return null;
+    } catch { /* As refused. */ }
+    if (turnId !== null) void api.turn.abort({ turnId }).catch(() => {});
+    return { deny: PLAN_CHANGED };
   }
   answerPlan(api, command, socket, ask) {
     if (ask.answer || !answersPlan(command)) return this.settle(api, command, 'rejected', socket);
@@ -974,8 +1000,10 @@ export class NativeBridge {
     return this.settle(api, command, status, socket);
   }
   // A call that runs was allowed in the terminal: an answer from Vendetta now
-  // would end it midway. True when its dialog was shown.
+  // would end it midway. True when its dialog was shown. A plan approved for its
+  // dialog's key stays told until Claude says which one it took.
   askRuns(api, id) {
+    if (typeof this.tools.get(id)?.approved === 'string') return false;
     const ask = this.asks.get(id);
     this.asks.delete(id);
     if (ask?.shown) void this.tellDecision(api, id, ask, true);
@@ -2390,7 +2418,7 @@ export class NativeBridge {
       for (const ask of opened) ask.shown = true;
       if (opened.length) this.dialogShown(api, opened.map(ask => ask.agent).filter(agent => agent !== null));
     } else if (waitingOn === null && this.asking()) {
-      for (const ask of this.asks.values()) ask.shown = false;
+      for (const [id, ask] of this.asks) ask.shown = this.tools.get(id)?.approved !== undefined;
       void this.publish(api);
     }
   }
