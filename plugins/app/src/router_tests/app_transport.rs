@@ -1432,7 +1432,6 @@ fn app_message_that_waits_does_not_name_an_older_row() {
         let (_directory, harness, hub, mut router) = app_fixture("running");
         router.tick().unwrap();
         let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
-        app_log_is(&hub, 1);
         let mut sent = before.clone();
         sent.push(text);
         for prompt in &sent {
@@ -1512,6 +1511,21 @@ fn app_same_words_sent_again_after_a_restart_are_two() {
         assert_eq!(app_shows(&hub, &topic, &[first, second]).len(), 2);
         assert_eq!(app_rows(&hub), ["record/2"]);
     }
+}
+
+/// Nor is one its agent was given and has not read, which has no place in the log yet.
+#[test]
+fn app_same_words_sent_again_are_not_the_row_of_a_message_not_read_yet() {
+    let (_directory, _harness, hub, mut router) = app_fixture("running");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    app_log_is(&hub, 1);
+    let mut given = log_row(2, now_ms(), "continue", Value::Null);
+    given.n = None;
+    app_text(&hub, &topic, "continue");
+    router.tick().unwrap();
+    assert_eq!(app_shows(&hub, &topic, &[given]).len(), 2);
+    assert_eq!(app_rows(&hub), [Value::Null]);
 }
 
 /// What the core sends for the app's progress content, which always selects

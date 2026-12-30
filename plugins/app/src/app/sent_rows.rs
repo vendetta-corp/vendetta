@@ -46,7 +46,9 @@ fn became(
 ) -> Vec<(String, GivenRow)> {
     let messages = || state.messages.get(topic).into_iter().flatten();
     let is_free = |message: &wire::Message| is_own(message) && message.sources.is_empty();
-    let Some(source) = row.source.as_ref().filter(|_| messages().any(is_free)) else {
+    // A row without a place yet is of a send, whose own answer names it.
+    let named = row.source.as_ref().filter(|_| row.n.is_some());
+    let Some(source) = named.filter(|_| messages().any(is_free)) else {
         return Vec::new();
     };
     if messages().any(|message| message.sources.contains(source)) {
@@ -55,10 +57,12 @@ fn became(
     let Some(said) = hub.log_message(state, topic, row).filter(is_own) else {
         return Vec::new();
     };
-    // Not one the log had before: the same words sent earlier, or typed in the terminal.
+    // Not one there before: the same words sent earlier, or typed in the terminal. While a message
+    // waits its row is surely later; else the log's order says so where it is known.
     let may = |message: &wire::Message| {
         is_free(message)
             && (-EARLY_MS..=TURN_MS).contains(&(row.at_ms - message.ts))
+            && (message.receipt != Some(wire::Receipt::Waiting) || row.at_ms >= message.ts)
             && !state.is_before(row, &message.id)
     };
     let same = messages()
