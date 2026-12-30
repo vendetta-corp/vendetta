@@ -665,3 +665,44 @@ fn bind_reclaims_alive_superseded_binding_instead_of_starting_new() {
     assert_eq!(store.agents[0].session_id.as_deref(), Some("s1"));
     assert_eq!(store.agents[0].conversation_key.as_deref(), Some("c1"));
 }
+
+#[test]
+fn only_a_file_that_is_gone_takes_its_workflows_along() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let output = vendetta_instance::command("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let main = root.join(".git/refs/heads/main");
+    let folder = root.to_str().unwrap().to_owned();
+    let mut reconciler = Reconciler::new(root.join("unused.sock"), Arc::new(|_, _| {}), None);
+    reconciler.roots.insert(folder.clone());
+    let mut applied = checked_one(&folder, "a", "fixture");
+    applied.workflows.push("careful".into());
+    let seen = reconciler.files.entry(folder.clone()).or_default();
+    seen.applied = Some(applied);
+    let mut workflows = || {
+        reconciler.read_files();
+        let seen = &reconciler.files[&folder];
+        let applied = seen.applied.as_ref().unwrap();
+        (applied.workflows.clone(), seen.error.is_some())
+    };
+    let careful = vec!["careful".to_owned()];
+    // No commit is there yet, then one that can't be read.
+    assert_eq!(workflows(), (careful.clone(), false));
+    std::fs::write(&main, format!("{}\n", "1".repeat(40))).unwrap();
+    assert_eq!(workflows(), (careful, true));
+    std::fs::remove_file(&main).unwrap();
+    git(&["commit", "-q", "--allow-empty", "-m", "no file"]);
+    assert_eq!(workflows(), (Vec::new(), false));
+}

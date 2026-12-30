@@ -12,7 +12,7 @@
 
 - Nothing from a repository applies before the owner saw that commit's text: install and update name the commit and are refused (`changed`) if the source moved. Local folders are the owner's and read live.
 - Only the owner installs, updates, sets, or removes (`require_owner_decision`); anyone may list, review, and read what applies.
-- A project file's `workflows` are approved as its agents are (`workflow:NAME`); only approved ones apply, the last applied while the file does not check. The owner's `enabled = false` and `skip_projects` win over a file. An uninstalled name goes in the file's `note`.
+- A project file's `workflows` are approved as its agents are (`workflow:NAME`); only approved ones apply, the last applied while the file does not check or can't be read, none once it is gone from the default branch. The owner's `enabled = false` and `skip_projects` win over a file. An uninstalled name goes in the file's `note`.
 - Stacking: every-project workflows, then the file's in its order, then the owner's for the project; by `order` then name; each under a heading naming it and its commit, its text then the owner's `add`, params filled. Never merged. Several get a line to ask on conflicts.
 - With a coordinator, the worker that runs a file (`runs_declared`) sends its applied names; others take them from the sync, their own files first.
 - A format-2 workflow's agents and schedules apply only in a trusted file's project, checked as the file's own, ids `NAME.ID` (a file's own ids have no `.`); project trust approves them. One that does not check is skipped and noted. A changed workflow re-applies the files.

@@ -94,6 +94,20 @@ pub(in crate::projects) struct Checked {
     pub(in crate::projects) workflows: Vec<String>,
 }
 
+impl Checked {
+    /// What applies of a file that is gone.
+    pub(in crate::projects) fn none(folder: &str) -> Self {
+        Self {
+            folder: folder.into(),
+            project: String::new(),
+            note: None,
+            agents: Vec::new(),
+            schedules: Vec::new(),
+            workflows: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::projects) struct Agent {
     pub(in crate::projects) id: String,

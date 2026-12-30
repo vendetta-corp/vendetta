@@ -259,8 +259,8 @@ in the project, as `NAME.ID`, once you trust the file.
 
 A file that does not parse or check changes nothing: running agents and schedules
 stay as they were, and the chooser, apps, and `status` show why. Neither does a file
-that is gone or empty on the default branch: it shows as missing, and what it declared
-runs on. To stop managing a project, untrust
+that is gone or empty on the default branch: it shows as missing, and the agents and
+schedules it declared run on, but its workflows stop applying. To stop managing a project, untrust
 it, or take the agents out of a valid file. Unknown keys are
 errors. Limits: 64 KiB, 32 agents, 64 schedules; IDs are 1–64 of `a-z0-9_-`;
 `cwd` must be a folder inside the project; a `manager = "ID"` must name a declared

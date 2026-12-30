@@ -176,7 +176,8 @@ pub(super) struct Seen {
     /// The schedules last synced, so an unchanged file syncs nothing.
     pub(super) synced: Option<Vec<vendetta_scheduler::Schedule>>,
     /// The file is gone or empty, as a branch switch or an editor writing in
-    /// place leaves it: no change to what it declared.
+    /// place leaves it: no change to the agents and schedules it declared,
+    /// but its workflows are gone from `applied`.
     pub(super) missing: bool,
     /// Why a workflow that applies declares nothing here.
     pub(super) workflow_note: Option<String>,
