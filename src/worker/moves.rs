@@ -118,7 +118,7 @@ pub fn start(
                     );
                 }
                 for home in homes::coming() {
-                    go_on(home, cur_seen, &under_way);
+                    go_on(home, cur_seen, &under_way, &tmux_socket, scans.clone());
                 }
                 let rests = vendetta_protocol::timer("CHAT_MOVES_AGAIN", AGAIN);
                 let rests = earliest_retry
@@ -250,15 +250,13 @@ fn leave(
     }
 }
 
-fn try_leave(
-    home: &ChatHome,
-    heartbeat: &Heartbeat,
+/// This worker's own agents, no other's.
+fn control(
     tmux_socket: &Path,
     scans: Option<vendetta_agents::agents::handle::SharedScan>,
-) -> Result<()> {
-    heartbeat.beat();
+) -> Result<crate::control::methods::Control> {
     let terminals = vendetta_agents::terminals::terminal::open(Some(tmux_socket.to_path_buf()))?;
-    let mut control = crate::control::methods::Control::opened(
+    Ok(crate::control::methods::Control::opened(
         terminals,
         vendetta_agents::agents::handle::Open {
             local_only: true,
@@ -266,7 +264,17 @@ fn try_leave(
             scans,
             ..Default::default()
         },
-    );
+    ))
+}
+
+fn try_leave(
+    home: &ChatHome,
+    heartbeat: &Heartbeat,
+    tmux_socket: &Path,
+    scans: Option<vendetta_agents::agents::handle::SharedScan>,
+) -> Result<()> {
+    heartbeat.beat();
+    let mut control = control(tmux_socket, scans)?;
     let stop = if home.now {
         MoveStop::Now
     } else {
@@ -315,18 +323,25 @@ fn try_leave(
 }
 
 /// Goes on with one move, unless that is under way.
-fn go_on(mut home: ChatHome, start_seen: u64, under_way: &Arc<Mutex<BTreeSet<String>>>) {
+fn go_on(
+    mut home: ChatHome,
+    start_seen: u64,
+    under_way: &Arc<Mutex<BTreeSet<String>>>,
+    tmux_socket: &Path,
+    scans: Option<vendetta_agents::agents::handle::SharedScan>,
+) {
     let key = home.conversation.clone();
     if !under_way.lock().unwrap().insert(key.clone()) {
         return;
     }
     let done = Done(key, start_seen, under_way.clone());
+    let tmux_socket = tmux_socket.to_path_buf();
     let spawned = vendetta_instance::Builder::new()
         .name("moving chat".into())
         .spawn(move || {
             let _done = done;
             let heartbeat = Heartbeat::new("Moving a chat", Duration::from_secs(180));
-            while let Err(error) = come(&home, &heartbeat) {
+            while let Err(error) = come(&home, &heartbeat, &tmux_socket, scans.clone()) {
                 let newer = homes::coming().into_iter();
                 let mut newer = newer.filter(|one| one.conversation == home.conversation);
                 // Given up and begun again meanwhile.
@@ -462,7 +477,12 @@ pub fn moves(provider: &str) -> bool {
     harness::capabilities(provider).moves
 }
 
-fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
+fn come(
+    home: &ChatHome,
+    heartbeat: &Heartbeat,
+    tmux_socket: &Path,
+    scans: Option<vendetta_agents::agents::handle::SharedScan>,
+) -> Result<()> {
     #[cfg(test)]
     stays_broken()?;
     let key = &home.conversation;
@@ -514,6 +534,8 @@ fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
             .unwrap_or_else(|| PathBuf::from(&cwd)),
         state,
     };
+    heartbeat.beat();
+    crate::control::methods::end_outdated(&mut control(tmux_socket, scans)?, key)?;
     heartbeat.beat();
     if history::recorded(key).is_empty()
         && harness::sessions::locate(provider, session, None)?.is_none()

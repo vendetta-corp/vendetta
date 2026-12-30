@@ -7,6 +7,7 @@ mod blocker;
 mod commands;
 mod composer;
 mod models;
+pub mod open;
 mod quiet;
 pub mod reload;
 mod titles;
@@ -18,7 +19,7 @@ pub use usage::{EFFORTS, Switch, compacted_since, effort_of, switch_said, switch
 
 pub use usage::{cached_account, config_root, live_limits, merge_limits};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use std::{
@@ -38,7 +39,7 @@ use vendetta_harness::{
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
-    PaneTitle, ProviderId, Refusals, Runtime, Script, TitleStep,
+    PaneTitle, ProviderId, Refusals, Runtime, Script, TitleStep, rpc::homes::ChatState,
 };
 
 /// How the Mod's refusals begin that say the owner's answer from Vendetta (`bridge.js`, `plans.js`).
@@ -690,6 +691,15 @@ impl Plugin for Claude {
 
     fn project_folder(&self, transcript: &Path, project: &Path) -> Option<PathBuf> {
         beside::memory(&usage::config_root(transcript)?, project)
+    }
+
+    fn takes_session(&self, id: &str, _state: Option<&ChatState>) -> Result<()> {
+        match open::open_in(id) {
+            Some(pid) => bail!(
+                "Claude Code (process {pid}) has this chat open on the computer it is to go to. Close it there, then try again"
+            ),
+            None => Ok(()),
+        }
     }
 
     fn session_place(&self, root: &Path, name: &Path, id: &str) -> Option<PathBuf> {

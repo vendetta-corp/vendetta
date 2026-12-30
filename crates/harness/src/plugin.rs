@@ -1001,9 +1001,10 @@ pub trait Plugin: Send + Sync {
         None
     }
 
-    /// Refuses the files of a conversation whose copy says this of what it goes on from, when the
-    /// harness here can't, naming what is to be done first.
-    fn takes_session(&self, _state: Option<&ChatState>) -> Result<()> {
+    /// Refuses the files of conversation `id` whose copy says this of what it goes on from, when the
+    /// harness here can't, or has it open and would write on beside them, naming what is to be done
+    /// first.
+    fn takes_session(&self, _id: &str, _state: Option<&ChatState>) -> Result<()> {
         Ok(())
     }
 

@@ -119,13 +119,15 @@ pub(super) fn chat_takes(control: &mut Control, _name: &str, arguments: Value) -
         "chat_takes is the coordinator's link's"
     );
     let ChatTakes { agent, state } = serde_json::from_value(arguments)?;
-    let (provider, _) = conversation_identity(&agent).context("It names no conversation")?;
+    let (provider, session) = conversation_identity(&agent).context("It names no conversation")?;
     ensure!(
         crate::worker::moves::moves(provider),
         "unsupported: a {provider} chat can't go on on another computer yet"
     );
     vendetta_agents::agents::harnesses::launchable(Some(provider))?;
-    (vendetta_agents::agents::harness_link::held(provider)?.get()).takes_session(Some(&state))?;
+    end_outdated(control, &agent)?;
+    (vendetta_agents::agents::harness_link::held(provider)?.get())
+        .takes_session(session, Some(&state))?;
     Ok(serde_json::to_value(ChatTaken { takes: true })?)
 }
 
@@ -212,6 +214,46 @@ pub(crate) fn chat_stands_local(
         runs,
         waiting: if runs { waiting } else { None },
     })
+}
+
+/// Has no agent of `conversation` run here before it comes to this computer: one that stayed while
+/// its chat went on elsewhere would write on beside what is put here. One that Vendetta started is
+/// ended when it rests. One that works, or that someone opened in a terminal, is its owner's to
+/// close, by the command, as the apps show the chat where it lives.
+pub(crate) fn end_outdated(control: &mut Control, conversation: &str) -> Result<()> {
+    // An agent missing from a list that is not whole yet would pass for one that ended.
+    crate::control::server::ensure_listed()?;
+    let here = vendetta_projects::projects::registry::me();
+    let refuses = |entry: &Value, does: &str, first: &str| {
+        let key = entry["process_key"].as_str().unwrap_or_default();
+        anyhow::anyhow!(
+            "chat_runs: An agent of this chat {does} on {here}, from before the chat went on elsewhere. \
+             {first} there (`vendetta agent close {key}`), then try again"
+        )
+    };
+    let (waiting, running) = live_waiting(control, conversation)?;
+    for entry in &running {
+        let Some(id) = entry["id"].as_str() else {
+            continue;
+        };
+        let by_hand = control.controllable(id).is_ok_and(|(pane, agent)| {
+            !agent.headless && !pane.is_some_and(|pane| pane.managed_project.is_some())
+        });
+        if by_hand {
+            return Err(refuses(entry, "is open in a terminal", "Close it"));
+        }
+    }
+    if let Some(entry) = running.first() {
+        if waiting.is_some() || vendetta_agents::agents::homes::elsewhere(conversation).is_none() {
+            return Err(refuses(entry, "still works", "Let it finish, or stop it"));
+        }
+        stop_running_for_move(control, conversation, &running, false)?;
+    }
+    ensure!(
+        !control.runs_now(conversation)?,
+        "chat_runs: An agent of this chat still runs on {here}. Stop it there, then try again"
+    );
+    Ok(())
 }
 
 /// What a live agent of `conversation` is doing right now, using the same rules as `restart.rs`

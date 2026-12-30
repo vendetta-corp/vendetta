@@ -6,7 +6,7 @@
 //! conversation open. The database itself is only ever read.
 
 use crate::{TRANSCRIPT, cached::Cached, index, keep::start};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{
     Connection, OpenFlags,
     backup::{Backup, StepResult},
@@ -176,13 +176,20 @@ fn back_up(database: &Path, copy: &Path, written: SystemTime) -> Result<()> {
     fs::rename(&part, copy).context("Its copy can't be put in place")
 }
 
-/// Refuses a database that agy here can't read: it opens none of a later form than its own.
-pub(crate) fn takes(state: Option<&ChatState>) -> Result<()> {
+/// Refuses a database that agy here can't read, as it opens none of a later form than its own, and
+/// any while one has conversation `id` open: it would write on in the one that is replaced.
+pub(crate) fn takes(id: &str, state: Option<&ChatState>) -> Result<()> {
     let state = state.context(
         "The copy has no database of this Antigravity chat, which it goes on from: open it where it is, then try again",
     )?;
     let own = index::data_dir(None).map(|data| data.join(FOLDER));
-    readable(state, &version(&READS), own.as_deref())
+    readable(state, &version(&READS), own.as_deref())?;
+    match start::holder(id) {
+        Some(pid) => bail!(
+            "Antigravity (process {pid}) has this chat open on the computer it is to go to. Close it there, then try again"
+        ),
+        None => Ok(()),
+    }
 }
 
 /// Whether the agy `here`, whose own databases are in the folder `own`, reads one of that `state`.
@@ -330,7 +337,7 @@ mod tests {
             let refused = takes(from, format, here, own).unwrap_err();
             assert!(refused.contains(said), "{refused}");
         }
-        assert!(super::takes(None).is_err());
+        assert!(super::takes(ID, None).is_err());
     }
 
     #[test]

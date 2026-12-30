@@ -55,35 +55,74 @@ pub enum Request {
     SessionFiles(SessionRef),
     ProjectFiles(ProjectRef),
     PlaceSession(SessionPlaced),
-    TakesSession { state: Option<ChatState> },
+    TakesSession {
+        session: String,
+        state: Option<ChatState>,
+    },
     SaidSince(SaidSince),
     Peek(SessionRef),
-    FinalText { reference: FinalReference },
+    FinalText {
+        reference: FinalReference,
+    },
     UserInputSince(InputWatch),
     Usage(SessionRef),
-    Titles { sessions: Vec<TitleQuery> },
-    Account { transcript: PathBuf },
+    Titles {
+        sessions: Vec<TitleQuery>,
+    },
+    Account {
+        transcript: PathBuf,
+    },
     LiveLimits(LiveLimits),
-    Composer { screen: String },
-    Blocker { screen: String },
-    ScreenStatus { screen: String },
-    InterruptStep { screen: String },
-    ClearKey { screen: String },
-    Typed { screen: String, text: String },
-    Standing { screen: String },
-    Holds { screen: Drawn, text: String },
-    Watch { agents: Vec<Watched> },
+    Composer {
+        screen: String,
+    },
+    Blocker {
+        screen: String,
+    },
+    ScreenStatus {
+        screen: String,
+    },
+    InterruptStep {
+        screen: String,
+    },
+    ClearKey {
+        screen: String,
+    },
+    Typed {
+        screen: String,
+        text: String,
+    },
+    Standing {
+        screen: String,
+    },
+    Holds {
+        screen: Drawn,
+        text: String,
+    },
+    Watch {
+        agents: Vec<Watched>,
+    },
     Clients(ClientsQuery),
     EndTurn(SharedTurn),
     Prompt(SharedPrompt),
     Launch(LaunchRequest),
-    VerifyResume { target: ResumeTarget },
-    Resume { target: ResumeTarget },
-    LiveCommands { choice: Choice },
+    VerifyResume {
+        target: ResumeTarget,
+    },
+    Resume {
+        target: ResumeTarget,
+    },
+    LiveCommands {
+        choice: Choice,
+    },
     Models(ModelsRequest),
     SignIn(ModelsRequest),
-    CheckProfile { profile: Profile },
-    Prepare { cwd: PathBuf },
+    CheckProfile {
+        profile: Profile,
+    },
+    Prepare {
+        cwd: PathBuf,
+    },
     Commands(CommandsRequest),
     CompleteCommand(CompleteRequest),
     TalkCommand(TalkRequest),
@@ -436,7 +475,9 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::SessionFiles(session) => json(harness.session_files(&session)?),
         Request::ProjectFiles(project) => json(harness.project_files(&project)?),
         Request::PlaceSession(placed) => json(harness.place_session(&placed)?),
-        Request::TakesSession { state } => json(harness.takes_session(state.as_ref())?),
+        Request::TakesSession { session, state } => {
+            json(harness.takes_session(&session, state.as_ref())?)
+        }
         Request::SaidSince(since) => json(harness.said_since(&since)?),
         Request::Peek(session) => json(harness.peek(&session)?),
         Request::FinalText { reference } => json(harness.final_text(&reference)?),
@@ -704,8 +745,9 @@ macro_rules! by_requests {
         fn place_session(&self, placed: &SessionPlaced) -> Result<PathBuf> {
             self.call(&Request::PlaceSession(placed.clone()))
         }
-        fn takes_session(&self, state: Option<&ChatState>) -> Result<()> {
+        fn takes_session(&self, session: &str, state: Option<&ChatState>) -> Result<()> {
             self.call(&Request::TakesSession {
+                session: session.to_owned(),
                 state: state.cloned(),
             })
         }

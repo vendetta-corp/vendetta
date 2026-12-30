@@ -285,6 +285,7 @@ impl Plugin for Carried {
     }
     fn takes_session(
         &self,
+        _: &str,
         state: Option<&vendetta_protocol::rpc::homes::ChatState>,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(

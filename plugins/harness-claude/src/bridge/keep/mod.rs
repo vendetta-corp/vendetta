@@ -8,7 +8,6 @@
 //! its work. What Claude still waits on is asked again after that, through [`Keeper::requested`],
 //! as if it had just come.
 
-mod adopt;
 mod asks;
 mod forms;
 mod hooks;
@@ -292,7 +291,7 @@ impl Speaker for Keeper {
         is_claude(name, args)
     }
     fn alone(session: &str) -> Result<()> {
-        adopt::alone(session)
+        vendetta_harness_claude::open::alone(session)
     }
     fn before(session: &str) -> HashSet<u128> {
         turns::earlier(session)

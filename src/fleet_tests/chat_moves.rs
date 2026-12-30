@@ -1191,6 +1191,31 @@ while True:
         std::fs::rename(&tmp, &self.record).unwrap();
     }
 
+    /// Has its tmux pane be one that Vendetta started, not one opened by hand.
+    fn managed(&self, desk: &Desk) {
+        let tmux = |args: &[&str]| {
+            let done = vendetta_instance::command("tmux")
+                .arg("-S")
+                .arg(desk.a.tmux_socket())
+                .args(args)
+                .env_remove("TMUX")
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{args:?}: {done:?}");
+            String::from_utf8(done.stdout).unwrap()
+        };
+        let panes = tmux(&["list-panes", "-a", "-F", "#{pane_pid} #{pane_id}"]);
+        let its = format!("{} ", self.pid);
+        let pane = panes.lines().find_map(|pane| pane.strip_prefix(&its));
+        let pane = pane.unwrap();
+        let owner = "v1-00000000-0000-4000-8000-000000000000";
+        let launch = json!({"owner": owner, "project": "Work", "pid": self.pid,
+            "start": self.start});
+        let launch = launch.to_string();
+        tmux(&["set-option", "-w", "-t", pane, "@vendetta_agents", owner]);
+        tmux(&["set-option", "-p", "-t", pane, "@vendetta_launch", &launch]);
+    }
+
     fn exited(&self, desk: &Desk) -> bool {
         desk.a
             .0
@@ -1222,6 +1247,79 @@ fn an_idle_agent_is_stopped_and_moved_in_one_step() {
     );
     desk.settled_at_b();
     assert!(agent.exited(&desk), "idle agent was stopped before moving");
+}
+
+/// An agent that stayed at a, as while its worker was off, would write on in the file that comes back
+/// there. One opened by hand or at work is only told of, before anything is stopped at b; one of
+/// Vendetta's own that rests is ended.
+#[test]
+fn a_chat_does_not_come_back_under_an_agent_that_stayed() {
+    let desk = desk_with(None, &[SESSION], false);
+    let file = format!("work-at-a/{SESSION}.db");
+    std::fs::write(carried(&desk.a).join(file), "1 as this one reads it").unwrap();
+    desk.move_to("b");
+    desk.settled_at_b();
+    let agent = LiveCarried::start(&desk, "idle", json!([]));
+    let refused = |why: &str| {
+        let back = json!({"agent": key(), "to": "a", "knowing": "copy_unclear"});
+        let said = Mutex::new(String::new());
+        wait(
+            || format!("not {why:?}: {}", said.lock().unwrap()),
+            || {
+                let error = desk.a.try_owner("move_agent", back.clone());
+                let error = format!("{:#}", error.expect_err("it moves under the agent"));
+                let is = error.contains(why) && error.contains("chat_runs: ");
+                *said.lock().unwrap() = error;
+                is.then_some(())
+            },
+        );
+        let said = said.into_inner().unwrap();
+        assert!(said.contains("vendetta agent close "), "{said}");
+        assert!(!agent.exited(&desk), "it is not ended");
+        let home = desk.stands().home.unwrap();
+        assert_eq!(
+            (home.home, home.state),
+            (desk.b_id.clone(), HomeState::Settled)
+        );
+        assert!(Desk::writes(&desk.b));
+    };
+    refused("is open in a terminal on a");
+    agent.managed(&desk);
+    agent.set("running", json!([]));
+    refused("still works on a");
+    agent.set("idle", json!([]));
+    desk.move_to("a");
+    settled_at_a(&desk);
+    assert!(agent.exited(&desk), "the outdated agent is ended");
+}
+
+/// Its computer is asked again as the files are put there: the move waits, says why, and goes on.
+#[test]
+fn a_chat_waits_to_come_back_until_an_agent_by_hand_is_closed() {
+    let desk = desk_with(None, &[SESSION], false);
+    desk.move_to("b");
+    desk.settled_at_b();
+    let mut agent = LiveCarried::start(&desk, "idle", json!([]));
+    desk.move_to("a");
+    let trouble = wait(
+        || format!("it says why: {:?}", desk.stands()),
+        || desk.stands().trouble,
+    );
+    assert!(trouble.contains("is open in a terminal on a"), "{trouble}");
+    assert!(!agent.exited(&desk) && !Desk::writes(&desk.a));
+    agent.stop();
+    settled_at_a(&desk);
+}
+
+fn settled_at_a(desk: &Desk) {
+    wait(
+        || format!("it lives at a: {:?}", desk.stands()),
+        || {
+            let home = desk.stands().home?;
+            let there = home.home != desk.b_id && home.state == HomeState::Settled;
+            (there && Desk::writes(&desk.a) && !Desk::writes(&desk.b)).then_some(())
+        },
+    );
 }
 
 /// An agent in a turn takes the move as `waiting`, holds messages sent meanwhile, and once the

@@ -748,20 +748,6 @@ fn an_old_claude_is_not_kept() {
 }
 
 #[test]
-fn one_claude_has_a_conversation() {
-    let folder = tempfile::tempdir().unwrap();
-    let write = |name: &str, said: &str| std::fs::write(folder.path().join(name), said).unwrap();
-    write("7.json", r#"{"pid":7,"sessionId":"one"}"#);
-    write("8.json", r#"{"pid":8,"sessionId":"two"}"#);
-    write("9.json", "half");
-    let holder = |session, runs: fn(u32, i64) -> bool| adopt::holder(folder.path(), session, runs);
-    assert_eq!(holder("one", |_, _| true), Some(7));
-    // A file its Claude left behind holds nothing.
-    assert_eq!(holder("one", |_, _| false), None);
-    assert_eq!(holder("three", |_, _| true), None);
-}
-
-#[test]
 fn a_launch_names_its_conversation() {
     let launch = |words: &[&str]| {
         read_launch::<Keeper>(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>())

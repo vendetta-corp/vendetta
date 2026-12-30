@@ -630,8 +630,8 @@ impl Plugin for Agy {
     fn session_state(&self, transcript: &Path, id: &str) -> Option<SessionState> {
         saved::state(transcript, id)
     }
-    fn takes_session(&self, state: Option<&ChatState>) -> Result<()> {
-        saved::takes(state)
+    fn takes_session(&self, id: &str, state: Option<&ChatState>) -> Result<()> {
+        saved::takes(id, state)
     }
     fn session_place(&self, root: &Path, name: &Path, id: &str) -> Option<PathBuf> {
         saved::place(root, name, id)

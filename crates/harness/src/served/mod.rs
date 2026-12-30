@@ -340,8 +340,8 @@ impl Harness for Served {
         transcripts::place_session(self.transcripts()?, placed)
     }
 
-    fn takes_session(&self, state: Option<&ChatState>) -> Result<()> {
-        self.kit.takes_session(state)
+    fn takes_session(&self, session: &str, state: Option<&ChatState>) -> Result<()> {
+        self.kit.takes_session(session, state)
     }
 
     fn said_since(&self, since: &SaidSince) -> Result<bool> {

@@ -5,14 +5,18 @@
 Two owned workers, `a` and `b`, as in claude_move.py. An agy at b older than the chat's refuses it
 while its agent runs on at a. With an agy as new it goes there, though all of the chat is still in the
 log beside the database: the coordinator got SQLite's own copy. A turn is stopped for it to go back,
-over the database a had. With a's worker gone it goes on at b from the coordinator's copy alone.
+over the database a had. With a's worker gone it goes on at b from the coordinator's copy alone, while
+its agent at a stays: that one is ended before the chat comes back over its database. One opened there
+by hand is not: the move is refused until it is closed.
 
 Run after the itest build: python3 tests/agy_move.py"""
 import contextlib
 import json
 from pathlib import Path
+import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 
@@ -46,6 +50,12 @@ class Agy(claude_move.Side):
     def log_beside(self):
         log = self.database().with_name(f'{self.database().name}-wal')
         return log.stat().st_size if log.exists() else 0
+
+    def holds(self, key):
+        """The agys here that have the conversation open."""
+        lock = self.data / 'presence' / f'{key.rsplit(":", 1)[1]}.lock'
+        found = subprocess.run(['lsof', '-t', str(lock)], capture_output=True, text=True).stdout
+        return set(found.split())
 
     def heard(self, method):
         path = self.home / 'heard.jsonl'
@@ -123,7 +133,8 @@ def main():
             print('PASS a turn waits or is stopped, and it comes back over the database a had')
 
             wait(lambda: a.agent()['state'] == 'idle', a.why, SOON)
-            a.close()
+            stays = a.holds(key)
+            assert stays, a.why()
             listed = json.loads(b.cli('agent', 'list'))
             there = wait(lambda: next((one['conversation_key'] for one in json.loads(b.cli('agent', 'history'))['entries']
                                        if one['conversation_key'].endswith(key)), None),
@@ -137,8 +148,38 @@ def main():
                  lambda: f'It does not go on from the copy\n{b.why()}', SOON)
             a.start()
             wait(lambda: a.tried('agent', 'list')[0] == 0, a.why, SOON)
-            assert a.agent() is None, a.agent()
+            assert a.holds(key) == stays, 'Its agent at a ended by itself'
             print('PASS with its computer off it goes on from the copy')
+
+            wait(lambda: b.agent()['state'] == 'idle', b.why, SOON)
+            moved(b, key, 'a')
+            wait(lambda: json.loads(b.cli('agent', 'move', key))['state'] == 'settled', a.why, SOON)
+            b.cli('agent', 'send', key, 'WORD KNOWN')
+            wait(lambda: ('assistant', 'SYNTHETIC REPLY FIRST KNOWN HOLD KNOWN KNOWN KNOWN MOVED 4') in a.said(),
+                 lambda: f'It does not come back\n{a.why()}\n{b.why()}', SOON)
+            assert not stays & a.holds(key), 'The outdated agent still has it open'
+            print('PASS an agent that stayed there is ended before it comes back, and nothing is lost')
+
+            wait(lambda: a.agent()['state'] == 'idle', a.why, SOON)
+            moved(a, key, 'b')
+            wait(lambda: json.loads(a.cli('agent', 'move', key))['state'] == 'settled', b.why, SOON)
+            wait(lambda: (b.agent() or {}).get('state') == 'idle', b.why, SOON)
+            there = b.agent()['process_key']
+            subprocess.run(['tmux', '-S', a.socket, 'new-window', '-d', '-t', 'fixtures', '-c', str(a.root),
+                            'agy', '--conversation', key.rsplit(':', 1)[1]], check=True, env=a.env)
+            by_hand = wait(lambda: a.holds(key), 'None is open by hand', SOON)
+
+            def names_it():
+                refused[:] = b.tried('agent', 'move', key, 'a')
+                assert refused[0] != 0, 'It comes under the agy opened by hand'
+                return re.search(r'is open in a terminal on a.*`vendetta (agent close \S+)`', refused[2])
+            close = wait(names_it, lambda: f'It is not refused: {refused}\n{a.why()}', SOON)[1]
+            assert a.holds(key) == by_hand and b.agent()['process_key'] == there, b.why()
+            a.cli(*close.split())
+            wait(lambda: not a.holds(key), a.why, SOON)
+            moved(b, key, 'a')
+            wait(lambda: json.loads(b.cli('agent', 'move', key))['state'] == 'settled', a.why, SOON)
+            print('PASS one opened there by hand is named, and closed by its command it lets the chat come')
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

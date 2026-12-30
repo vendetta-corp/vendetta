@@ -20,7 +20,6 @@ pub(crate) fn place_session(provider: &Kit, placed: &SessionPlaced) -> Result<Pa
     let id = &placed.session_id;
     ensure!(!id.is_empty(), "invalid: it names no conversation");
     let state = placed.state.as_ref();
-    provider.takes_session(state)?;
     let root = provider.session_roots(std::env::home_dir().as_deref());
     let root = root.first().context("Its harness has no folder here")?;
     let (mut transcript, mut beside, mut goes_on) = (None, Vec::new(), state.is_none());
@@ -53,6 +52,8 @@ pub(crate) fn place_session(provider: &Kit, placed: &SessionPlaced) -> Result<Pa
         );
         to.clone_from(there);
     }
+    // Asked last, so that nothing begins to write there while the copy is read.
+    provider.takes_session(id, state)?;
     for (path, to, its) in beside {
         // It is this one's when what it said here before speaks of it.
         if its || there.as_deref().is_some_and(|there| speaks_of(there, &to)) {

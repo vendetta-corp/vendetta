@@ -2972,7 +2972,8 @@ coordinator's link alone, answered `{runs, waiting?, kept, declared, master, lau
 others}`: its model and effort as its harness's arguments, and whether it was started with others too; `state` is
 `{name, format, version, too_large?}` where the harness goes on from another file than the transcript: which of `files`, in what form, written by which version). Such a chat's
 `state` is shown to the worker it is to go to (`chat_takes {agent, state}`, for that link alone, answered `{takes}`), whose harness refuses one it can't go on from,
-as its own version is older. All of that comes before anything waits or is stopped; that worker must be linked then, and one whose file is `too_large` stays. When `runs` is true,
+as its own version is older. An agent of the chat that stayed there is ended when Vendetta started it and it rests, else `chat_takes` is refused
+`chat_runs`, saying how to close it; this is asked again before the files are put there. All of that comes before anything waits or is stopped; that worker must be linked then, and one whose file is `too_large` stays. When `runs` is true,
 the move begins as `waiting` and is told to the source worker first, which from then on holds incoming messages and refuses
 resumes; the source worker stops the agent when it may (at once if safely idle or `stop` is `now`, else once its turn and
 background work end, updating `home_waiting {conversation, term, waiting?}`), brings the message log up to date, and calls
