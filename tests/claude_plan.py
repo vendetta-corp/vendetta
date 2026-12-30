@@ -215,21 +215,22 @@ def main():
         def answer(id, allow, words=None):
             return as_owner('answer_agent_approval', {'approval_id': id, 'allow': allow, **({'words': words} if words else {})})
 
-        def as_owner(method, asked):
+        def as_owner(method, asked, fails=False):
             (approver / 'request.tmp').write_text(json.dumps({'process_key': keys['plan'], 'method': method, 'answer': asked}))
             (approver / 'request.tmp').replace(approver / 'request.json')
             response = wait(lambda: (approver / 'response.json').exists()
                             and json.loads((approver / 'response.json').read_text()),
                             'The approver did not answer', timeout=30)
             (approver / 'response.json').unlink()
-            assert 'result' in response, response
-            return response['result']
+            assert ('error' if fails else 'result') in response, response
+            return response['error' if fails else 'result']
 
-        def change_as_taken(id, before, after):
-            """Approves a plan whose file another Mod changes between that and Claude reading it."""
+        def change_as_taken(id, before, after, typed=False):
+            """Approves a plan whose file another Mod changes between that and Claude reading it. `typed`
+            is by its dialog's key, after which the worker sees the plan still open."""
             [file] = [file for file in (config / 'plans').glob('*.md') if file.read_text() == before]
             change.write_text(json.dumps({'path': str(file), 'text': after}))
-            told = answer(id, True)
+            told = as_owner('answer_agent_approval', {'approval_id': id, 'allow': True}, fails=typed)
             assert file.read_text() == after, f'The plan was not taken: {told}\n{screen()}'
             return told
 
@@ -345,8 +346,8 @@ def main():
         assert 'SYNTHETIC WORDS NOT TOLD' not in screen(), screen()
         wait(lambda: PLAN_DIALOG in screen(), lambda: f'The dialog did not open:\n{screen()}')
         assert not (project / 'owned-after-plan.txt').exists(), screen()
-        changed = change_as_taken(second, SECOND, EDITED)
-        assert not changed.get('answered'), changed
+        changed = change_as_taken(second, SECOND, EDITED, typed=True)
+        assert 'not seen closing' in changed, changed
         wait(lambda: PLAN_DIALOG in screen(), lambda: f'The dialog did not open anew:\n{screen()}')
         edited = plan(EDITED)
         assert edited != second and DONE not in screen(), screen()
