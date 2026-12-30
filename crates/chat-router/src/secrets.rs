@@ -54,13 +54,15 @@ pub(super) struct Secrets {
     pub(super) enabled: bool,
     /// The worker reported a change since the last read.
     pub(super) due: bool,
+    /// The worker refused the last read: this platform's cards are off there.
+    off: bool,
     /// Requests were read at least once, at `read_ms`.
     read: bool,
     read_ms: u64,
     /// Each open request as last read, by ID: what its card shows.
     open: HashMap<String, SecretRequest>,
     pub(super) retry_at: Option<Instant>,
-    /// A worker asked did not answer the last read, or a card may not have arrived:
+    /// A worker asked did not answer the last read, a card was not shown or may not have arrived:
     /// read again then, though nothing is reported. A change meanwhile is read at once, as is a worker linked again.
     again_at: Option<Instant>,
 }
@@ -171,18 +173,29 @@ impl Router {
         let args = contract::RequestsArgs {
             request: only.map(str::to_owned),
         };
-        match self.control.call(contract::SECRET_REQUESTS, json!(args)) {
-            Ok(value) => serde_json::from_value(value)
-                .map(Read::Requests)
-                .unwrap_or(Read::Failed),
-            Err(error)
-                if error
-                    .chain()
-                    .any(|cause| cause.to_string().starts_with("owner_only")) =>
-            {
+        let answer = self.control.call(contract::SECRET_REQUESTS, json!(args));
+        let refused = |error: &anyhow::Error| {
+            (error.chain()).any(|cause| cause.to_string().starts_with("owner_only"))
+        };
+        let was_off = std::mem::take(&mut self.secrets.off);
+        let parsed = answer.and_then(|value| serde_json::from_value(value).context("Not readable"));
+        match parsed {
+            Ok(answer) => Read::Requests(answer),
+            Err(error) if refused(&error) => {
+                self.secrets.off = true;
+                if !was_off {
+                    eprintln!("Secret requests are refused to this platform: no cards");
+                }
                 Read::Off
             }
-            Err(_) => Read::Failed,
+            Err(error) => {
+                // Once, not at each retry; the worker's words may name a secret.
+                if self.secrets.retry_at.is_none() {
+                    let kind = super::delivery_diagnostics::ControlFailure::new(&error);
+                    eprintln!("Secret requests not read ({})", kind.described());
+                }
+                Read::Failed
+            }
         }
     }
 
@@ -249,21 +262,25 @@ impl Router {
                 continue;
             }
             if let Some(request) = request {
-                // A card the transport lost, as the app's after a restart, comes again.
-                if self
-                    .transport
-                    .shows_message(&card.destination, &card.message)
-                    == Some(false)
-                {
-                    self.state
-                        .secret_cards
-                        .retain(|kept| kept.token != card.token);
-                    // The devices that hold the lost one are told that it ended.
+                // A card the transport lost, as the app's after a restart, comes back
+                // in its place: an edit alerts nobody again.
+                let lost = |router: &Self| {
+                    let transport = &router.transport;
+                    transport.shows_message(&card.destination, &card.message) == Some(false)
+                };
+                let was_lost = lost(self);
+                if was_lost || card.now != Shows::Card || !ids(request).eq(card.ids()) {
+                    self.restate_secret(&card, request);
+                }
+                // One that can't come back is sent anew, and the devices that hold it
+                // are told that it ended.
+                if was_lost && lost(self) {
+                    (self.state.secret_cards).retain(|kept| {
+                        (&kept.destination, &kept.message) != (&card.destination, &card.message)
+                    });
                     if let Some(transport) = self.effect_or_skip() {
                         let _ = transport.clear_keyboard(&card.destination, &card.message);
                     }
-                } else if card.now != Shows::Card || !ids(request).eq(card.ids()) {
-                    self.restate_secret(&card, request);
                 }
                 continue;
             }
@@ -282,6 +299,7 @@ impl Router {
             requests.iter().any(|request| request.id == id) || answer.silent(id).is_some()
         });
         let _ = self.save();
+        let mut failed = false;
         for request in requests {
             if self
                 .state
@@ -291,11 +309,10 @@ impl Router {
             {
                 continue;
             }
-            if self.show_secret(request).is_err() {
-                // Tried again at the next change.
-                self.secrets.due = true;
-                self.secrets.retry_at = Some(Instant::now() + retry());
-                break;
+            // Tried again after a while: the others are shown meanwhile.
+            if let Err(error) = self.show_secret(request) {
+                eprintln!("A secret card not shown ({})", crate::diagnostic(&error));
+                failed = true;
             }
         }
         // One whose card may not have arrived is shown again. A time already past
@@ -303,7 +320,9 @@ impl Router {
         let now = Instant::now();
         let again = self.next_again(Ask::Secret);
         let again = again.map(|at| if at <= now { now + retry() } else { at });
-        self.secrets.again_at = self.secrets.again_at.into_iter().chain(again).min();
+        let failed = failed.then(|| now + retry());
+        let earlier = self.secrets.again_at.into_iter();
+        self.secrets.again_at = earlier.chain(again).chain(failed).min();
     }
 
     /// How a request this card showed ended elsewhere: allowed as a grant

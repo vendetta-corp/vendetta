@@ -256,7 +256,7 @@ pub(crate) fn setup() -> Setup {
     unconfirmed
 }
 
-fn unconfirmed() -> Setup {
+pub(crate) fn unconfirmed() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let calls = Arc::new(Mutex::new(Calls::default()));
     let state = Arc::new(Mutex::new(ProviderState::Ready));
@@ -881,7 +881,7 @@ fn the_apps_part_is_edited_in_place_by_the_owner_or_the_app_plugin() {
         })
         .unwrap();
     assert!(both.yolo && !both.approvals["telegram"]);
-    assert!(!setup.secrets.approvals_on("telegram"));
+    assert!(!setup.secrets.approvals_on("telegram").unwrap());
     let telegram = Who::Plugin {
         name: "telegram".into(),
         approves: true,

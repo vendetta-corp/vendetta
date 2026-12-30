@@ -730,8 +730,33 @@ vendetta_instance::instance_local! {
     /// the fleet again only [`ALONE_FOR`] later, or at once when another worker's
     /// event comes. Each listing asked it, a round trip of hundreds of
     /// milliseconds through the coordinator, when this worker was the fleet.
-    static ALONE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    static ALONE: Mutex<Alone> = Mutex::new(Alone { since: None, heard: 0 });
 }
+
+/// Whether this worker is the whole fleet, as last said.
+struct Alone {
+    since: Option<std::time::Instant>,
+    /// Counts other workers' events: an answer asked for before one is no word on now.
+    heard: u64,
+}
+
+impl Alone {
+    fn now(&self) -> bool {
+        self.since.is_some_and(|since| since.elapsed() < ALONE_FOR)
+    }
+
+    /// Another worker is there.
+    fn hear(&mut self) {
+        self.since = None;
+        self.heard += 1;
+    }
+
+    /// The coordinator named no other worker, or did, asked when `heard` was as given.
+    fn told(&mut self, alone: bool, heard: u64) {
+        self.since = (alone && self.heard == heard).then(std::time::Instant::now);
+    }
+}
+
 const ALONE_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The listings whose fleet answers are kept until another worker's event
@@ -896,11 +921,7 @@ pub(super) type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
 /// whose call failed. None while the coordinator last said this worker is
 /// alone.
 pub(super) fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
-    if ALONE
-        .lock()
-        .unwrap()
-        .is_some_and(|since| since.elapsed() < ALONE_FOR)
-    {
+    if ALONE.lock().unwrap().now() {
         return Ok(Default::default());
     }
     use crate::control::load;
@@ -966,12 +987,13 @@ fn ask_fleet(link: &Arc<Link>, method: &str, args: &Value, most: Duration) -> Re
     if !most.is_zero() {
         asked["wait_ms"] = json!(most.as_millis() as u64);
     }
+    let heard = ALONE.lock().unwrap().heard;
     let answer = ask(link, "fleet_list", asked, LISTING_TIME)
         .inspect_err(|error| eprintln!("Coordinator: {method} of the fleet: {error:#}"))?;
     let workers = answer["workers"].as_array().cloned().unwrap_or_default();
     // Not every worker has a part in these, so an empty answer is no word on the others.
     if ![HARNESS_LIMITS, "harnesses"].contains(&method) {
-        *ALONE.lock().unwrap() = workers.is_empty().then(std::time::Instant::now);
+        ALONE.lock().unwrap().told(workers.is_empty(), heard);
     }
     let (mut answered, mut failed) = (Vec::new(), Vec::new());
     for worker in workers {
@@ -2372,11 +2394,7 @@ pub(crate) fn plugin_offers() -> Option<Vec<vendetta_base::link::offers::WorkerO
         enrolled_ms: 0,
         plugins: crate::control::server::local_plugin_offers().plugins,
     }];
-    if ALONE
-        .lock()
-        .unwrap()
-        .is_some_and(|since| since.elapsed() < ALONE_FOR)
-    {
+    if ALONE.lock().unwrap().now() {
         return Some(workers);
     }
     let generation = KEPT_ANSWERS
@@ -2770,7 +2788,7 @@ pub fn schedule_call(worker: &str, method: &str, params: Value) -> Result<Value>
 /// The fleet's change, told to this worker's subscribers.
 pub fn delivered(hooks: &Hooks, event: Event) {
     // Another worker is there: listings ask the fleet again.
-    *ALONE.lock().unwrap() = None;
+    ALONE.lock().unwrap().hear();
     forget_kept(Some(&event));
     // Another worker's projects changed, or the coordinator's: synced again.
     if event == Event::Projects {
@@ -2785,16 +2803,10 @@ pub fn delivered(hooks: &Hooks, event: Event) {
     }
 }
 
-/// A worker left the fleet for good: its timers, prompts, and cards are read
-/// again, and are nobody's now. While it was only away they were kept.
+/// A worker left the fleet for good: its timers and prompts are read again, and
+/// are nobody's now. While it was only away they were kept.
 pub fn left(hooks: &Hooks) {
-    for event in [
-        Event::Alerts,
-        Event::Prompts,
-        Event::Secrets {
-            changed: vec![Changed::Requests],
-        },
-    ] {
+    for event in [Event::Alerts, Event::Prompts] {
         delivered(hooks, event);
     }
 }
@@ -2822,6 +2834,24 @@ pub fn changed(hooks: &Hooks) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker's event overtakes the answer that still names none: what the event is
+    /// about is asked for, and not passed over.
+    #[test]
+    fn an_answer_older_than_another_workers_event_leaves_no_worker_alone() {
+        let mut alone = Alone {
+            since: None,
+            heard: 0,
+        };
+        let asked = alone.heard;
+        alone.hear();
+        alone.told(true, asked);
+        assert!(!alone.now());
+        alone.told(true, alone.heard);
+        assert!(alone.now());
+        alone.hear();
+        assert!(!alone.now());
+    }
 
     #[test]
     fn a_fleet_answer_is_kept_until_another_workers_event_changes_it() {

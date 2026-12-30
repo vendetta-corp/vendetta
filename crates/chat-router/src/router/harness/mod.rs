@@ -306,6 +306,8 @@ pub struct Harness {
     pub fail_edit_at: Option<usize>,
     /// Edits fail as Telegram's do: "gone", "refused" (429), or "uncertain".
     pub edit_failure: Option<&'static str>,
+    /// No message that holds this can be made.
+    pub fail_render_of: Option<&'static str>,
     pub paginate_plain: bool,
     pub cleared_keyboards: Vec<(Destination, String)>,
     pub calls: Vec<(String, Value)>,

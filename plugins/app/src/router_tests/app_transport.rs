@@ -4904,8 +4904,8 @@ fn a_press_names_the_computers_of_the_card_it_did_not_reach() {
     );
 }
 
-/// A card open as the app service restarts ends on every device, whether it still waits then,
-/// and so comes as a new card, or was decided meanwhile.
+/// A card open as the app service restarts is the same card on every device while it still
+/// waits, and no phone is told of it again; one decided meanwhile ends on them all.
 #[test]
 fn a_card_open_at_a_restart_leaves_no_dead_copy() {
     for still_waits in [true, false] {
@@ -4929,6 +4929,8 @@ fn a_card_open_at_a_restart_leaves_no_dead_copy() {
         drop(router);
 
         let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+        let (sender, pushes) = std::sync::mpsc::sync_channel(64);
+        hub.lock().push = vec![sender];
         let stop = Arc::new(AtomicBool::new(false));
         let mut router = open_with(
             directory.path().join(super::ROUTER_STATE),
@@ -4948,16 +4950,65 @@ fn a_card_open_at_a_restart_leaves_no_dead_copy() {
         let cleared = events_since(&hub, 0)
             .iter()
             .any(|event| event["type"] == "buttons_cleared" && event["id"] == old["id"]);
-        assert!(cleared, "still waits: {still_waits}");
+        assert_eq!(cleared, !still_waits);
+        let told = pushes.try_iter().filter(|notice| !notice.body.is_empty());
+        assert_eq!(told.count(), 0);
         // One that connects later has it from the snapshot.
         phone.apply(&hub.lock().snapshot_json());
         let now: Vec<String> = secret_cards(&hub)
             .iter()
             .map(|card| card["id"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(now.len(), usize::from(still_waits));
+        let open: Vec<&str> = still_waits
+            .then(|| old["id"].as_str().unwrap())
+            .into_iter()
+            .collect();
+        assert_eq!(now, open);
         assert_eq!(waiting(&phone), now);
     }
+}
+
+/// The app and the coordinator start again before the computer whose card is open links:
+/// the card is there once it does, and no phone is told of it a second time.
+#[test]
+fn a_card_open_at_a_restart_comes_back_once_its_computer_links() {
+    const WORKER: &str = "00112233aabbccdd";
+    let (directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let mut own = own_card(&[]);
+    own["id"] = json!(vendetta_protocol::worker_prompt(WORKER, "r-own"));
+    harness.lock().secret_requests = vec![own.clone()];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(secret_cards(&hub).len(), 1);
+    drop((router, hub));
+
+    let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+    let (sender, pushes) = std::sync::mpsc::sync_channel(64);
+    hub.lock().push = vec![sender];
+    let mut router = app_router(directory.path(), &harness, &hub);
+    router.configure_secret_approvals(true);
+    router.set_inbox(inbox.clone());
+    let mut links = |linked: bool| {
+        {
+            let mut worker = harness.lock();
+            worker.secret_requests = linked.then(|| own.clone()).into_iter().collect();
+            worker.secrets_unanswered = (!linked).then(|| WORKER.into()).into_iter().collect();
+            worker.secrets_unlinked = !linked;
+        }
+        inbox.push(secrets_changed());
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let cards = secret_cards(&hub);
+        let open = cards.iter().filter(|card| card.get("buttons").is_some());
+        open.count()
+    };
+    assert_eq!([false, true, false, true].map(&mut links), [0, 1, 0, 1]);
+    let told = pushes.try_iter().filter(|notice| !notice.body.is_empty());
+    assert_eq!(told.count(), 0);
 }
 
 /// A snapshot reaches back to the root chat's oldest open card, with nothing left out between.

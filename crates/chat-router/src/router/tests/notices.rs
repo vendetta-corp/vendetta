@@ -534,6 +534,40 @@ fn a_lost_secret_card_of_a_silent_computer_is_not_read_for_each_tick() {
     assert_eq!(told(&harness, text), (1, 1));
 }
 
+/// A card that can't be made holds back neither the ones asked after it nor a later
+/// one, and comes once it can.
+#[test]
+fn a_secret_card_that_fails_holds_back_no_other() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.configure_secret_approvals(true);
+    router.tick().unwrap();
+    let request = |id: &str, title: &str| {
+        let request = secrets::tests::request(id, "Release", "publish", title);
+        let mut request = serde_json::to_value(request).unwrap();
+        request["expires_ms"] = json!(4_000_000_000_000_u64);
+        request
+    };
+    harness.lock().fail_render_of = Some("first item");
+    harness.lock().secret_requests =
+        vec![request("r1", "first item"), request("r2", "second item")];
+    router.secrets.due = true;
+    router.tick().unwrap();
+    assert_eq!(told(&harness, "second item"), (1, 0));
+    harness
+        .lock()
+        .secret_requests
+        .push(request("r3", "third item"));
+    router.secrets.due = true;
+    router.tick().unwrap();
+    assert_eq!(told(&harness, "third item"), (1, 0));
+    assert_eq!(told(&harness, "first item").0, 0);
+    harness.lock().fail_render_of = None;
+    router.all_due_again();
+    router.tick().unwrap();
+    let texts = ["first item", "second item", "third item"];
+    assert_eq!(texts.map(|text| told(&harness, text).0), [1; 3]);
+}
+
 /// In a chat service the card's message says that its computer is away, without
 /// buttons, and is the card again once that is back.
 #[test]

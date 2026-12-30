@@ -11,6 +11,7 @@ mod app_delete;
 mod app_relay;
 mod auto;
 mod cards;
+mod cards_linking;
 mod chat_log;
 mod chat_moves;
 mod close_elsewhere;
