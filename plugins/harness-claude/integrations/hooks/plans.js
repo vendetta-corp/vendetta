@@ -15,6 +15,9 @@ const MAX_PLAN_BYTES = 49152;
 const MAX_WORDS = 4000;
 const REJECTED = 'The owner rejected this plan from Vendetta. Stay in plan mode, change the plan, and ask for its approval again.';
 
+// What Claude reads where the plan it took is not the one approved, and it can't plan on.
+export const PLAN_CHANGED = 'The plan changed after the owner approved it from Vendetta, so it is not approved. Ask for its approval again.';
+
 const encoder = new TextEncoder();
 
 /** The plan an ask holds as Claude's dialog opens on it, `said` as the owner
@@ -41,7 +44,7 @@ export function answersPlan({ allow, words }) {
  * answer did nothing, `held.changed()` that the plan is another one now, and
  * `held.given(answer)` that the decision goes to Claude. `held.typed(answer)`,
  * where there is one, takes an approval of the plan as shown, and the dialog
- * stays open for it. Each wait is Claude's
+ * stays open for its key. Each wait is Claude's
  * own clock: a hook that waits on anything else is dropped after 40 s. */
 export async function awaitPlan(api, ask, held, said) {
   for (let look = 1; ; look++) {
@@ -76,6 +79,7 @@ export async function awaitPlan(api, ask, held, said) {
     held.given(answer);
     if (!allow) return { behavior: 'deny', message: answer.message };
     // The commands it asks to run unasked are not on the card, so not approved.
+    // Claude may still take the plan from its file: its call's end says so.
     const { allowedPrompts: _, ...input } = ask.plan.input;
     return { behavior: 'allow', updatedInput: { ...input, plan: ask.plan.text } };
   }

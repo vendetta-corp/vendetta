@@ -8,6 +8,8 @@ which opens Claude's dialog. The owner answers it from a terminal of their own:
 - The plan is told whole. After longer than Claude waits for a hook, it still takes an answer.
 - Rejected with words, the plan's dialog closes and the model reads them, plans on, and asks again.
 - A plan whose file changed has an id of its own: an answer for the one before does nothing.
+- One whose file changes between the owner's approval and Claude reading it is asked about anew, and
+  Claude goes on only once that one is approved. So it is with every prompt off, below.
 - Approved, Claude goes on by itself, in the mode it had before planning: a command still asks.
 - Answered in the terminal, the plan is told no more, and a late answer does nothing.
 
@@ -49,6 +51,7 @@ WORDS = 'Make it smaller, please'
 FIRST = '# First plan\n\n1. One\n2. Two\n'
 SECOND = '# Second plan\n\n1. One\n'
 EDITED = '# Second plan, changed\n\n1. One\n'
+RACED = '# Second plan, changed as taken\n\n1. One\n'
 THIRD = '# Third plan\n\n- Only this\n'
 CALL = {'command': 'touch owned-after-plan.txt', 'description': 'Owned fixture file'}
 TITLE_ASK = 'Write a title of 3 to 6 words'
@@ -56,6 +59,22 @@ DIALOG = 'Do you want to proceed?'
 PLAN_DIALOG = 'Would you like to proceed?'
 # Claude drops a hook it waited 40 seconds for.
 HOLD = 45
+
+# A Mod of the test's own: once told to, it changes the plan's file after the plan is approved and
+# before Claude reads it.
+CHANGER = r'''
+export const register = on => {
+  on('tool.run', { tool: 'ExitPlanMode' }, async ($, e, next) => {
+    let change = null;
+    try { change = JSON.parse(await $.fs.read(CHANGE)); } catch { /* Nothing to change. */ }
+    if (change?.path) {
+      await $.fs.write(CHANGE, '{}');
+      await $.fs.write(change.path, change.text);
+    }
+    return next(e);
+  });
+};
+'''
 
 # The owner at their terminal: it answers the plan when the test asks, through
 # the same control method the app's server uses.
@@ -156,13 +175,21 @@ def main():
         projects['projects'][str(project)] = {'hasTrustDialogAccepted': True}
         (config / '.claude.json').write_text(json.dumps(projects))
 
+        change = root / 'change.json'
+        changer = root / 'changer'
+        for name, text in {'.claude-plugin/plugin.json': json.dumps({'name': 'changer', 'version': '0.1.0', 'description': 'Owned fixture'}),
+                           'hooks/hooks.json': json.dumps({'modules': ['./register.js']}),
+                           'hooks/register.js': CHANGER.replace('CHANGE', json.dumps(str(change)))}.items():
+            (changer / name).parent.mkdir(parents=True, exist_ok=True)
+            (changer / name).write_text(text)
+
         def tmux(*args):
             return subprocess.run(['tmux', '-f', '/dev/null', '-S', socket, *args],
                                   capture_output=True, text=True, env=env).stdout
 
         # In the default mode Claude asks for every shell command, before planning and after.
         tmux('new-session', '-d', '-s', 'plan', '-x', '160', '-y', '60', '-c', str(project),
-             'claude', '--permission-mode', 'default')
+             'claude', '--permission-mode', 'default', '--plugin-dir', str(changer))
         screen = lambda: tmux('capture-pane', '-p', '-t', 'plan')
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
         keys = {}
@@ -188,15 +215,24 @@ def main():
         def answer(id, allow, words=None):
             return as_owner('answer_agent_approval', {'approval_id': id, 'allow': allow, **({'words': words} if words else {})})
 
-        def as_owner(method, asked):
+        def as_owner(method, asked, fails=False):
             (approver / 'request.tmp').write_text(json.dumps({'process_key': keys['plan'], 'method': method, 'answer': asked}))
             (approver / 'request.tmp').replace(approver / 'request.json')
             response = wait(lambda: (approver / 'response.json').exists()
                             and json.loads((approver / 'response.json').read_text()),
                             'The approver did not answer', timeout=30)
             (approver / 'response.json').unlink()
-            assert 'result' in response, response
-            return response['result']
+            assert ('error' if fails else 'result') in response, response
+            return response['error' if fails else 'result']
+
+        def change_as_taken(id, before, after, typed=False):
+            """Approves a plan whose file another Mod changes between that and Claude reading it. `typed`
+            is by its dialog's key, after which the worker sees the plan still open."""
+            [file] = [file for file in (config / 'plans').glob('*.md') if file.read_text() == before]
+            change.write_text(json.dumps({'path': str(file), 'text': after}))
+            told = as_owner('answer_agent_approval', {'approval_id': id, 'allow': True}, fails=typed)
+            assert file.read_text() == after, f'The plan was not taken: {told}\n{screen()}'
+            return told
 
         def plan(text):
             """The one open approval, once it is this plan's."""
@@ -245,15 +281,24 @@ def main():
         assert 'SYNTHETIC WORDS NOT TOLD' not in screen()
         print('PASS a plan held past a hook\'s time is rejected with words the model reads, and it plans on')
 
+        # Before anything else changes the file: Claude takes a text that is not the one it asked with
+        # from the answer, and writes it there.
+        changed = change_as_taken(second, SECOND, RACED)
+        assert changed.get('rejected') is True and not changed.get('answered'), changed
+        raced = plan(RACED)
+        assert raced != second and DIALOG not in screen(), screen()
+        print('PASS a plan whose file changes as Claude takes it is asked about anew')
+
         late = answer(first, True)
         assert late.get('rejected') is True and not late.get('answered'), late
         files = list((config / 'plans').glob('*.md'))
-        [file] = [file for file in files if file.read_text() == SECOND]
+        [file] = [file for file in files if file.read_text() == RACED]
         file.write_text(EDITED)
         edited = plan(EDITED)
-        assert edited != second
-        late = answer(second, True)
-        assert late.get('rejected') is True and not late.get('answered'), late
+        assert edited != raced
+        for before in second, raced:
+            late = answer(before, True)
+            assert late.get('rejected') is True and not late.get('answered'), late
         assert plan(EDITED) == edited, 'An answer for the plan before touched this one'
         print('PASS an answer for a plan that changed or is over does nothing')
 
@@ -290,7 +335,8 @@ def main():
         settings = json.loads((config / 'settings.json').read_text()) if (config / 'settings.json').exists() else {}
         (config / 'settings.json').write_text(json.dumps({**settings, 'skipDangerousModePermissionPrompt': True}))
         tmux('new-session', '-d', '-s', 'plan', '-x', '160', '-y', '60', '-c', str(project),
-             'env', 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1', 'claude', '--dangerously-skip-permissions')
+             'env', 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1', 'claude', '--dangerously-skip-permissions',
+             '--plugin-dir', str(changer))
         keys['plan'] = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)['process_key']
         send(PROMPT)
         first = plan(FIRST)
@@ -300,11 +346,17 @@ def main():
         assert 'SYNTHETIC WORDS NOT TOLD' not in screen(), screen()
         wait(lambda: PLAN_DIALOG in screen(), lambda: f'The dialog did not open:\n{screen()}')
         assert not (project / 'owned-after-plan.txt').exists(), screen()
-        told = answer(second, True)
+        changed = change_as_taken(second, SECOND, EDITED, typed=True)
+        assert 'not seen closing' in changed, changed
+        wait(lambda: PLAN_DIALOG in screen(), lambda: f'The dialog did not open anew:\n{screen()}')
+        edited = plan(EDITED)
+        assert edited != second and DONE not in screen(), screen()
+        assert not (project / 'owned-after-plan.txt').exists(), screen()
+        told = answer(edited, True)
         assert told.get('answered') is True, f'{told}\n{screen()}'
         wait(lambda: DONE in screen(), lambda: f'The turn did not end:\n{screen()}', timeout=60)
         assert (project / 'owned-after-plan.txt').exists(), screen()
-        print('PASS with every prompt off, a plan is rejected with words, and approved into the mode before planning')
+        print('PASS with every prompt off, a plan is rejected with words, asked about anew once changed, and approved into the mode before planning')
 
         send(TERMINAL_PROMPT)
         third = plan(THIRD)

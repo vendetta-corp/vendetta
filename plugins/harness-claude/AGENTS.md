@@ -119,7 +119,9 @@ plan or other dialog, or close a panel.
   its id (`answer_agent_approval`, the owner's apps and the chooser): the call ends refused, or
   unrun, its identical repeat approved once in the same loop, where Claude would ask, for
   a short time (`approvals.js`). A second one moves the record (`approval_ms`), so it is read and alerts.
-- A plan (`plans.js`) is answered in its hook; a changed one has a new id; Claude sets the mode.
+- A plan (`plans.js`) is answered in its hook; a changed one has a new id; Claude sets the mode. Claude reads the
+  plan's file again once it is approved, either way, so the call returns only with the text approved: another one
+  is asked about anew, in the same call and back in plan mode (`plansOn`).
   Person-only and capped dialogs are only told (`terminal`).
 - Never answer trust dialogs. Managed launches pre-accept trust for the git root (or
   directory) via `hasTrustDialogAccepted` under Claude's config lock and set

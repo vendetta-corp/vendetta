@@ -37,6 +37,7 @@ function nativeApi($) {
     },
     prompt: { submit: input => $.prompt.submit(input), fill: input => $.prompt.fill(input), read: () => $.prompt.read() },
     turn: { abort: input => $.turn.abort(input) },
+    tool: { call: input => $.tool.call(input) },
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     // The plugin folders Claude loads, among them the admin's shared one.
     pluginDirs: () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS'),
@@ -521,7 +522,14 @@ export const register = on => {
     void bridge.publish(api);
     let result;
     let failed = true;
-    try { result = await Promise.race([next(e), interrupted]); failed = false; return result; }
+    try {
+      result = await Promise.race([next(e), interrupted]);
+      while (bridge.planDiffers(api, e.tool_use_id, entry, result)) {
+        result = await bridge.plansOn(api) ?? await Promise.race([next(e), interrupted]);
+      }
+      failed = false;
+      return result;
+    }
     finally { await bridge.finishTool(api, e, result, failed, epoch); }
   });
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
