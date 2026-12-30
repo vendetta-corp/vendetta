@@ -29,6 +29,15 @@ const BUSY: &[&str] = &[
     "temporarily disabled",
 ];
 
+/// `said` only warns of a quota that is not used up yet: `quota reached 80%`.
+pub(crate) fn warns(said: &str) -> bool {
+    let lower = said.to_lowercase();
+    let share = lower.split_once("quota reached ").map(|(_, rest)| rest);
+    share
+        .and_then(|rest| rest.split_once('%')?.0.parse::<f64>().ok())
+        .is_some_and(|share| share < 100.0)
+}
+
 /// What `said` means, a notice in a reply or an error's text.
 pub(crate) fn fault(said: &str) -> Fault {
     let lower = said.to_lowercase();
@@ -197,6 +206,11 @@ mod tests {
             assert_eq!(fault(said), Fault::Limit(resets), "{said}");
         }
         assert_eq!(limit("write /x: disk quota exceeded"), None);
+        assert!(warns(
+            "Your third-party quota reached 80%; it resets in 2h."
+        ));
+        assert!(!warns("Your quota reached 100%; it resets in 2h."));
+        assert!(!warns("Individual quota reached. Resets in 2h30m0s."));
     }
 
     #[test]

@@ -14,6 +14,8 @@ owner's.
   told to begin again.
 - Model and effort change as it runs, and a command of agy's holds up no message; what needs a
   terminal, or no agy knows, is refused.
+- A compaction shows while it runs. After a passing fault of the provider's it goes on by itself; a
+  used-up quota reads as a limit with its reset.
 - A failing or a dead agy says so in the chat, not in agy's words, and the next message goes on.
 - It changes to a terminal and back, or is stopped and resumed, in one conversation; no second one
   opens it.
@@ -29,6 +31,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -71,6 +74,7 @@ def main():
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith(('TMUX', 'VENDETTA_AGENT', 'VENDETTA_CHAT', 'VENDETTA_SESSION'))}
             env.update(PATH=f'{programs}:{env["PATH"]}', VENDETTA_TEST_AGY_HOME=str(home), VENDETTA_TEST_AGY_GONE_MS='500',
+                       VENDETTA_TEST_CONTINUE_MS='300',
                        XDG_STATE_HOME=str(root / 'state'), XDG_RUNTIME_DIR=str(root / 'run'),
                        VENDETTA_CONFIG=str(worker_config))
             owned_worker.own_data(env)
@@ -349,9 +353,24 @@ def main():
                 assert got.get('submitted') is not True, (text, got)
             assert not any('/clear' in row for row in said()), said()
             send('/compact')
+            wait(lambda: (agent() or {}).get('compacting_ms'), now)
+            (go / 'COMPACT').touch()
+            wait(lambda: agent('idle') and not agent().get('compacting_ms'), now)
+            usage = rpc.call('agent_info', {'id': agent()['id']}).get('context')
+            assert not usage or usage['used'] != 77, usage
             send('WORD COMPACTED')
             answered('COMPACTED')
-            print('PASS its model and effort change as it runs; what it cannot take is refused', flush=True)
+            print('PASS its model and effort change as it runs, a compaction shows; what it cannot take is refused', flush=True)
+
+            send('WORD PASSING')
+            wait(lambda: any('SYNTHETIC REPLY NONE' in row for row in said()) and agent('idle'), now)
+            assert 'error' not in agent()['detail'].lower(), agent()
+            send('WORD LIMIT')
+            left = wait(lambda: agent('limited'), now)['limit_resets_ms'] / 1000 - time.time()
+            assert 2.4 * 3600 < left < 2.5 * 3600 + 1, left
+            send('WORD UNLIMITED', 'limited')
+            answered('UNLIMITED')
+            print('PASS it goes on after a passing fault; a used-up quota is a limit with its reset', flush=True)
 
             send('WORD FAULT')
             wait(lambda: (agent('idle') or {}).get('detail') == 'Agent error · Antigravity could not go on', now)

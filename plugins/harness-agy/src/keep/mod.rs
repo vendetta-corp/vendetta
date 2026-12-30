@@ -398,7 +398,9 @@ impl Keeper {
         let message = kind == "agent_message_chunk";
         if let Some(said) = live::notice(text).filter(|_| message) {
             self.turns.works(&mut self.desk);
-            self.fault = Some(said.to_owned());
+            if !faults::warns(said) {
+                self.fault = Some(said.to_owned());
+            }
             return true;
         }
         let (was, unheard) = (self.desk.running, self.turns.unread().len());

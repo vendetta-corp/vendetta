@@ -265,7 +265,7 @@ it, or take the agents out of a valid file. Unknown keys are
 errors. Limits: 64 KiB, 32 agents, 64 schedules; IDs are 1–64 of `a-z0-9_-`;
 `cwd` must be a folder inside the project; a `manager = "ID"` must name a declared
 agent, with no cycles. A file in Chats is refused: Vendetta keeps that project itself.
-An agent in Claude Code or omp that writes a `vendetta.toml` is told its error with
+An agent in Claude Code, omp, or Antigravity that writes a `vendetta.toml` is told its error with
 the write's result, before it commits; `vendetta project check PATH` checks one the
 same way, trust aside.
 

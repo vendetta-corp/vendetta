@@ -1,6 +1,6 @@
 # Usage limits
 
-An agent whose turn ended on its provider's usage limit: `State::Limited` and `limit_resets_ms`, from each harness (the Claude helper's `src/bridge/limit.rs`, Codex's `src/status.rs`, omp's `usageLimited`) to every client. Resuming: `agents::limit_resume`.
+An agent whose turn ended on its provider's usage limit: `State::Limited` and `limit_resets_ms`, from each harness (the Claude helper's `src/bridge/limit.rs`, Codex's `src/status.rs`, omp's `usageLimited`, Antigravity's `src/faults.rs`) to every client. Resuming: `agents::limit_resume`.
 
 ## Behavior to preserve
 
