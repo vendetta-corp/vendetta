@@ -3919,7 +3919,7 @@ const planning = async ({ plan = '# Ship it\n\n- one\n- two\n', check = {}, more
     const { decision } = await Promise.race([decided.then(said => said.decision ? said : new Promise(() => {})), it.local.promise]);
     if (decision.behavior === 'deny') return { result: `Error: ${decision.message}`, text: decision.message, isError: true };
     it.approved = decision.updatedInput;
-    return harness.invoke('tool.run', { tool: 'ExitPlanMode', tool_use_id: 'plan' }, async () => ({ result: { plan: decision.updatedInput.plan }, text: 'User has approved your plan.' }));
+    return harness.invoke('tool.run', { tool: 'ExitPlanMode', tool_use_id: 'plan' }, async () => ({ result: { plan: it.taken ?? decision.updatedInput.plan }, text: 'User has approved your plan.' }));
   });
   it.asking = matches => harness.stateWhere(state => state.approvals?.[0] && (matches ?? (() => true))(state.approvals[0]));
   it.close = async () => {
@@ -4042,6 +4042,27 @@ test('a plan approved for its dialog\'s key goes on as the one shown, and anothe
       assert.deepEqual(it.harness.decisions.map(({ tool, allowed }) => [tool, allowed]), [['ExitPlanMode', true]]);
     } finally { await it.close(); }
   }
+});
+
+test('a plan answered in its hook that Claude took from its changed file is asked about anew', { timeout: 2000 }, async () => {
+  const it = await planning();
+  const entered = [];
+  it.harness.$.tool = { call: async args => { entered.push(args); return { result: { message: 'Entered plan mode.' } }; } };
+  try {
+    const { approvals: [open] } = await it.asking(ask => ask.plan);
+    // The hook has read the file as shown; Claude reads it changed.
+    it.taken = '# Another plan\n';
+    it.harness.poll(approve(open.id, true));
+    assert.equal((await settledWhere(it.harness, 1)).status, 'rejected');
+    it.file = it.taken;
+    const { approvals: [again] } = await it.asking(ask => ask.plan === it.taken);
+    assert.notEqual(again.id, open.id);
+    assert.deepEqual(entered, [{ tool: 'EnterPlanMode' }]);
+    assert.deepEqual(it.harness.decisions, []);
+    it.harness.poll(approve(again.id, true));
+    assert.equal((await it.call).result.plan, it.taken);
+    assert.equal((await settledWhere(it.harness, 2)).status, 'accepted');
+  } finally { await it.close(); }
 });
 
 test('a plan that changed is rejected as any other, or by ending the turn where Claude can\'t plan on', { timeout: 4000 }, async () => {

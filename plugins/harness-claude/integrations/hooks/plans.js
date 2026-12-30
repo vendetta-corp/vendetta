@@ -79,6 +79,7 @@ export async function awaitPlan(api, ask, held, said) {
     held.given(answer);
     if (!allow) return { behavior: 'deny', message: answer.message };
     // The commands it asks to run unasked are not on the card, so not approved.
+    // Claude may still take the plan from its file: its call's end says so.
     const { allowedPrompts: _, ...input } = ask.plan.input;
     return { behavior: 'allow', updatedInput: { ...input, plan: ask.plan.text } };
   }

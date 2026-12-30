@@ -954,7 +954,11 @@ export class NativeBridge {
         Object.assign(ask, approvalText(ask.tool, { plan: plan.text ?? '' }));
         void this.publish(api);
       },
-      given: answer => { ask.answer = null; entry.planned = { answer, plan: plan.text }; },
+      given: answer => {
+        ask.answer = null;
+        entry.planned = { answer, plan: plan.text };
+        if (answer.command.allow) entry.approved = plan.text;
+      },
       ...(this.dialogsByState ? { typed: answer => {
         entry.approved = plan.text;
         return this.settlePlan(api, answer, 'terminal');
@@ -967,20 +971,24 @@ export class NativeBridge {
       return undefined;
     }
   }
-  // Whether a call ended with another plan than the one the owner approved for
-  // its dialog's key (`approved`; null once looked at): Claude reads the plan's
-  // file again after the key, and says here which text it goes on with.
+  // Whether a call ended with another plan than the one the owner approved from
+  // Vendetta (`approved`; null once looked at): Claude reads the plan's file
+  // again once it is approved, and says here which text it goes on with.
   planDiffers(api, id, entry, result) {
     const { approved } = entry;
     if (typeof approved !== 'string') return false;
     entry.approved = null;
     if (result?.deny !== undefined || result?.isError) return false;
-    if (result?.result?.plan !== approved) return true;
-    this.askRuns(api, id);
-    return false;
+    if (result?.result?.plan === approved) {
+      this.askRuns(api, id);
+      return false;
+    }
+    if (entry.planned) void this.settlePlan(api, entry.planned.answer, 'rejected');
+    entry.planned = undefined;
+    return true;
   }
   // Plans on, for the call to ask about its plan as it is now: Claude left plan
-  // mode at the key, and is back in it when the call ends other than approved.
+  // mode as it was approved, and is back in it when the call ends other than approved.
   // Where it can't be, the turn ends here.
   async plansOn(api) {
     const turnId = this.currentTurn;
@@ -1000,8 +1008,8 @@ export class NativeBridge {
     return this.settle(api, command, status, socket);
   }
   // A call that runs was allowed in the terminal: an answer from Vendetta now
-  // would end it midway. True when its dialog was shown. A plan approved for its
-  // dialog's key stays told until Claude says which one it took.
+  // would end it midway. True when its dialog was shown. A plan approved from
+  // Vendetta stays open until Claude says which one it took.
   askRuns(api, id) {
     if (typeof this.tools.get(id)?.approved === 'string') return false;
     const ask = this.asks.get(id);

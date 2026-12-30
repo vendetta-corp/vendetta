@@ -8,6 +8,8 @@ which opens Claude's dialog. The owner answers it from a terminal of their own:
 - The plan is told whole. After longer than Claude waits for a hook, it still takes an answer.
 - Rejected with words, the plan's dialog closes and the model reads them, plans on, and asks again.
 - A plan whose file changed has an id of its own: an answer for the one before does nothing.
+- One whose file changes between the owner's approval and Claude reading it is asked about anew, and
+  Claude goes on only once that one is approved. So it is with every prompt off, below.
 - Approved, Claude goes on by itself, in the mode it had before planning: a command still asks.
 - Answered in the terminal, the plan is told no more, and a late answer does nothing.
 
@@ -18,8 +20,6 @@ With Claude's own variable that turns every prompt off, where the Mod hears no d
 
 - Rejected with words, the model reads them; approved, the dialog's key is typed and Claude goes on
   without prompts, as before planning.
-- A plan whose file changes between the owner's approval and that key is asked about anew, and Claude
-  goes on only once that one is approved.
 - The owner alone interrupts a turn that waits on a plan, which approves nothing; the agent then stops.
 """
 import json
@@ -51,6 +51,7 @@ WORDS = 'Make it smaller, please'
 FIRST = '# First plan\n\n1. One\n2. Two\n'
 SECOND = '# Second plan\n\n1. One\n'
 EDITED = '# Second plan, changed\n\n1. One\n'
+RACED = '# Second plan, changed again\n\n1. One\n'
 THIRD = '# Third plan\n\n- Only this\n'
 CALL = {'command': 'touch owned-after-plan.txt', 'description': 'Owned fixture file'}
 TITLE_ASK = 'Write a title of 3 to 6 words'
@@ -58,6 +59,22 @@ DIALOG = 'Do you want to proceed?'
 PLAN_DIALOG = 'Would you like to proceed?'
 # Claude drops a hook it waited 40 seconds for.
 HOLD = 45
+
+# A Mod of the test's own: once told to, it changes the plan's file after the plan is approved and
+# before Claude reads it.
+CHANGER = r'''
+export const register = on => {
+  on('tool.run', { tool: 'ExitPlanMode' }, async ($, e, next) => {
+    let change = null;
+    try { change = JSON.parse(await $.fs.read(CHANGE)); } catch { /* Nothing to change. */ }
+    if (change?.path) {
+      await $.fs.write(CHANGE, '{}');
+      await $.fs.write(change.path, change.text);
+    }
+    return next(e);
+  });
+};
+'''
 
 # The owner at their terminal: it answers the plan when the test asks, through
 # the same control method the app's server uses.
@@ -158,13 +175,21 @@ def main():
         projects['projects'][str(project)] = {'hasTrustDialogAccepted': True}
         (config / '.claude.json').write_text(json.dumps(projects))
 
+        change = root / 'change.json'
+        changer = root / 'changer'
+        for name, text in {'.claude-plugin/plugin.json': json.dumps({'name': 'changer', 'version': '0.1.0', 'description': 'Owned fixture'}),
+                           'hooks/hooks.json': json.dumps({'modules': ['./register.js']}),
+                           'hooks/register.js': CHANGER.replace('CHANGE', json.dumps(str(change)))}.items():
+            (changer / name).parent.mkdir(parents=True, exist_ok=True)
+            (changer / name).write_text(text)
+
         def tmux(*args):
             return subprocess.run(['tmux', '-f', '/dev/null', '-S', socket, *args],
                                   capture_output=True, text=True, env=env).stdout
 
         # In the default mode Claude asks for every shell command, before planning and after.
         tmux('new-session', '-d', '-s', 'plan', '-x', '160', '-y', '60', '-c', str(project),
-             'claude', '--permission-mode', 'default')
+             'claude', '--permission-mode', 'default', '--plugin-dir', str(changer))
         screen = lambda: tmux('capture-pane', '-p', '-t', 'plan')
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
         keys = {}
@@ -199,6 +224,14 @@ def main():
             (approver / 'response.json').unlink()
             assert 'result' in response, response
             return response['result']
+
+        def change_as_taken(id, before, after):
+            """Approves a plan whose file another Mod changes between that and Claude reading it."""
+            [file] = [file for file in (config / 'plans').glob('*.md') if file.read_text() == before]
+            change.write_text(json.dumps({'path': str(file), 'text': after}))
+            told = answer(id, True)
+            assert file.read_text() == after, f'The plan was not taken: {told}\n{screen()}'
+            return told
 
         def plan(text):
             """The one open approval, once it is this plan's."""
@@ -259,7 +292,13 @@ def main():
         assert plan(EDITED) == edited, 'An answer for the plan before touched this one'
         print('PASS an answer for a plan that changed or is over does nothing')
 
-        assert answer(edited, True).get('answered') is True
+        changed = change_as_taken(edited, EDITED, RACED)
+        assert changed.get('rejected') is True and not changed.get('answered'), changed
+        raced = plan(RACED)
+        assert raced != edited and DIALOG not in screen(), screen()
+        print('PASS a plan whose file changes as Claude takes it is asked about anew')
+
+        assert answer(raced, True).get('answered') is True
         # As before planning, a command asks: Claude went on, and in no wider mode.
         wait(lambda: DIALOG in screen(), lambda: f'The command after the plan did not ask:\n{screen()}', timeout=60)
         [asks] = wait(approvals, lambda: f'{claude()}\n{screen()}')
@@ -292,7 +331,8 @@ def main():
         settings = json.loads((config / 'settings.json').read_text()) if (config / 'settings.json').exists() else {}
         (config / 'settings.json').write_text(json.dumps({**settings, 'skipDangerousModePermissionPrompt': True}))
         tmux('new-session', '-d', '-s', 'plan', '-x', '160', '-y', '60', '-c', str(project),
-             'env', 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1', 'claude', '--dangerously-skip-permissions')
+             'env', 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1', 'claude', '--dangerously-skip-permissions',
+             '--plugin-dir', str(changer))
         keys['plan'] = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)['process_key']
         send(PROMPT)
         first = plan(FIRST)
@@ -302,19 +342,9 @@ def main():
         assert 'SYNTHETIC WORDS NOT TOLD' not in screen(), screen()
         wait(lambda: PLAN_DIALOG in screen(), lambda: f'The dialog did not open:\n{screen()}')
         assert not (project / 'owned-after-plan.txt').exists(), screen()
-        # The plan's file changes once the Mod has found it unchanged, before the key: a dialog on
-        # the option that takes words is not typed into, so the test presses it.
-        tmux('send-keys', '-t', 'plan', 'Down', 'Down')
-        wait(lambda: re.search(r'❯ 3\.', screen()), lambda: f'The cursor did not move:\n{screen()}')
-        held = answer(second, True)
-        assert held.get('rejected') is True and not held.get('answered'), f'{held}\n{screen()}'
-        [file] = [path for path in (config / 'plans').glob('*.md') if path.read_text() == SECOND]
-        tmux('send-keys', '-t', 'plan', 'Up', 'Up')
-        wait(lambda: re.search(r'❯ 1\.', screen()), lambda: f'The cursor did not move back:\n{screen()}')
-        file.write_text(EDITED)
-        tmux('send-keys', '-t', 'plan', '1')
-        wait(lambda: PLAN_DIALOG in screen() and 'Second plan, changed' in screen(),
-             lambda: f'The changed plan was not asked about:\n{screen()}', timeout=30)
+        changed = change_as_taken(second, SECOND, EDITED)
+        assert not changed.get('answered'), changed
+        wait(lambda: PLAN_DIALOG in screen(), lambda: f'The dialog did not open anew:\n{screen()}')
         edited = plan(EDITED)
         assert edited != second and DONE not in screen(), screen()
         assert not (project / 'owned-after-plan.txt').exists(), screen()

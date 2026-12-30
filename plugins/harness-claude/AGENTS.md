@@ -53,9 +53,7 @@ The owner's rules: change only when asked; add new ones here.
 - With `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` set, register no PermissionRequest
   handler: one turns it off. `session.state` waiting on a permission prompt tells of dialogs
   instead, until it waits on nobody. A plan is then rejected by ending its call and approved by one key in its
-  dialog (`dialogs::approve_plan`), never into a looser mode than the one before planning. Claude reads the
-  plan's file again after that key, so the call returns only with the text approved; another one is asked about
-  anew, in the same call and back in plan mode (`plansOn`).
+  dialog (`dialogs::approve_plan`), never into a looser mode than the one before planning.
 - A turn ending while background work it started runs reads running until that work ends; the
   owner hears it finished only then, managers at once (naming what runs) and not again. It
   still takes prompts. What a turn left running, and its end, the helper reads in the
@@ -121,7 +119,9 @@ plan or other dialog, or close a panel.
   its id (`answer_agent_approval`, the owner's apps and the chooser): the call ends refused, or
   unrun, its identical repeat approved once in the same loop, where Claude would ask, for
   a short time (`approvals.js`). A second one moves the record (`approval_ms`), so it is read and alerts.
-- A plan (`plans.js`) is answered in its hook; a changed one has a new id; Claude sets the mode.
+- A plan (`plans.js`) is answered in its hook; a changed one has a new id; Claude sets the mode. Claude reads the
+  plan's file again once it is approved, either way, so the call returns only with the text approved: another one
+  is asked about anew, in the same call and back in plan mode (`plansOn`).
   Person-only and capped dialogs are only told (`terminal`).
 - Never answer trust dialogs. Managed launches pre-accept trust for the git root (or
   directory) via `hasTrustDialogAccepted` under Claude's config lock and set
