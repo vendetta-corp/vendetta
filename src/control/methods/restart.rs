@@ -432,9 +432,16 @@ impl Control {
         headless: Option<bool>,
         stopped: impl Fn() -> bool,
     ) -> Result<Option<String>> {
-        if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
-            process.kill()?;
-            process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
+        let exit = vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT);
+        let ended = process.exited(exit).and_then(|exited| match exited {
+            true => Ok(()),
+            false => process.kill().and_then(|()| process.wait_for_exit(exit)),
+        });
+        if let Err(error) = ended {
+            if let Some(to) = headless {
+                let _ = vendetta_agents::agents::launch::set_headless(&entry, !to);
+            }
+            return Err(error);
         }
         // Its exit is seen before its parent reaps it: a resume, whose fence
         // counts a process until then, waits for that and for the roots.

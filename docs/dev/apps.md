@@ -13,7 +13,7 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 - `crates/list-order`: the list order and its client views (`fixtures/list-order/`), wrapped by the kit's `chat_list.rs`.
 - The kit's chat engine (`chat.rs`) takes frames carrying chat state and reports which chats, topics, and messages changed; others pass through. Snapshots hold 20 messages per chat; apps call `load_older` at a chat's top, and as one that draws no message opens.
 - iOS: `ChatState` is a copy of the one `ChatEngine` the app owns and takes each report in place; a copy that changes on its own copies the engine first. `AppModel` changes its state only in place.
-- Web (`src/kit/chatState.ts`): each change returns a new state replacing only what the report names; an engine changes only from the newest state it made.
+- Web (`src/kit/chatState.ts`): each change returns a new state replacing only what the report names; an engine changes only from the newest state it made, which is the one `AppStore.state` reads. A frame that fails at some step costs that step alone (`AppStore.handle`); a failure is said by its frame, step and error's name, never its message, which may quote a chat.
 - After changing the kit's exported API, doc comments too, run `ios/scripts/kit.sh bindings` and commit what it writes (the gate's `kit.sh check`). `crates/kit/src/ffi_c.rs` is declared by hand in `VendettaKitC.h`: change both together.
 - Web takes plain `ws://` to loopback always; iOS only when a DEBUG build allows it.
 - Message row looks (`row_look.rs`, using each app's calendar day starts via `row_look::day_of`), work views (`transcript.rs`), and chat bars (`plan_bar.rs`, `queued.rs`, `question.rs`) are decided in the kit; apps draw them and never decide per row.

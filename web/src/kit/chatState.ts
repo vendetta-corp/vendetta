@@ -4,6 +4,7 @@
 // engine's report of what each call changed.
 export {
   type ChatState,
+  EngineLost,
   type MessageQueue,
   type Pinned,
   type QueueItem,
@@ -12,6 +13,7 @@ export {
   emptyState,
   engineReading,
   key,
+  newest,
   restoreState,
   sameMeta,
   saveChat,

@@ -2,8 +2,10 @@
 import { soundFor } from "../../kit/alerts";
 import * as chat from "../../kit/chatState";
 import { Endpoints, type WorkerAddress } from "../../kit/connect";
+import { type Fault, faultName, faultPlaces, frameName, kindOf } from "../../kit/faults";
 import { setKnownHarnesses } from "../../kit/harnesses";
 import { parseHarnesses, withHarnesses } from "../../kit/launch";
+import { arr, obj } from "../../kit/models";
 import { parseProjectFiles } from "../../kit/projectFiles";
 import * as kit from "../../kit/rust";
 import { historyMoved } from "../../kit/support";
@@ -20,6 +22,11 @@ import { FETCH_PREFIX, PAGE_SEND_DROPPED, REQUESTS, currentPath } from "./types"
 
 /** How long unpairing waits for the browser to end its push subscription. */
 const UNSUBSCRIBE_MS = 5000;
+/** The least time between two toasts about frames that failed, and between two times the server is asked for everything over them. */
+const FAULT_MS = 60_000;
+
+/** Runs one step of taking a frame and notes its failure, which costs the other steps nothing. */
+type Attempt = (step: string, act: () => void) => void;
 
 export class ConnectionSlice {
   /** Reads the history held again shortly, once for a burst of chat changes. */
@@ -85,7 +92,7 @@ export class ConnectionSlice {
       liveDiffs: () => this.showLiveDiffs,
       onFrame: (frame, text) => this.handle(frame, text),
       onState: (state) => this.linkChanged(state),
-      onFrameError: (error, frame) => this.frameFailed(error, frame),
+      onFrameError: (error, frame) => this.frameFailed({ step: "link", error }, frame),
     });
     this.session = session;
     session.start();
@@ -168,6 +175,8 @@ export class ConnectionSlice {
     this.pushEnabled = false;
     this.session?.stop();
     this.session = undefined;
+    clearTimeout(this.askAgainTimer);
+    this.askAgainTimer = undefined;
     credentials.clear();
     this.recorded.clear();
     await heldSends.clear();
@@ -332,44 +341,49 @@ export class ConnectionSlice {
   }
 
   /**
-   * A frame this client could not apply, most likely onto a state saved by an
-   * older build: that state is dropped, here and in storage, and the server sends
-   * everything again on the same link. Once more soon after, it is said, and
-   * the link stays as it is, never closed and reopened in a loop.
+   * Says that a frame failed somewhere: each in the console, one in a while in a toast. A page left
+   * open across an update runs the old client against the new server: it loads the new one.
    */
-  frameFailed(this: AppStore, error: unknown, frame?: Record<string, unknown>) {
-    const what = frame?.type ? `a ${String(frame.type)} update` : "an update";
+  frameFailed(this: AppStore, fault: Fault, frame?: Record<string, unknown>) {
+    const said = `${frameName(frame)}, ${faultName(fault)}`;
+    console.error(`Vendetta: a frame from the server failed: ${said}${faultPlaces(fault)}`);
     const now = Date.now();
-    if (now - this.startedOver < 60_000) {
-      this.showToast(`Couldn't read ${what} from Vendetta: ${error instanceof Error ? error.message : String(error)}`, true);
-      return;
-    }
-    this.startedOver = now;
-    // A page left open across an update runs the old client against the new server: it loads the new one.
+    if (now - this.faultSaid < FAULT_MS) return;
+    this.faultSaid = now;
     void newBuild()
       .catch(() => false)
-      .then((newer) => {
-        if (newer) location.reload();
-        else this.startOver(error);
-      });
+      .then((newer) => newer && location.reload());
+    this.showToast(`Couldn't read an update from Vendetta: ${said}`, true);
   }
 
-  /** Drops the state held, here and in storage, and has the server send everything again. */
-  startOver(this: AppStore, error: unknown) {
-    console.warn("Vendetta: starting over from the server's state", error);
+  /** Has the server send everything again: soon, as a frame that fails each time must not make a loop, and once for all that ask meanwhile. */
+  askAgain(this: AppStore) {
+    if (this.askAgainTimer) return;
+    const ask = () => {
+      this.askAgainTimer = undefined;
+      this.askedAgain = Date.now();
+      this.session?.resync();
+    };
+    const wait = this.askedAgain + FAULT_MS - Date.now();
+    if (wait > 0) this.askAgainTimer = setTimeout(ask, wait);
+    else ask();
+  }
+
+  /** Drops the state held, here and in storage, as its engine can't be read any more, and has the server send everything again. */
+  startOver(this: AppStore) {
+    console.warn("Vendetta: starting over from the server's state");
     this.cancelSave();
     this.clearMoving();
     void persistence.clear();
     this.state = chat.emptyState();
-    this.changed();
     // What only this browser has comes back before what the server says.
     void heldSends
       .load()
       .then((held) => this.loadHeld(held))
       .catch(() => {})
       .then(() => {
+        this.askAgain();
         this.changed();
-        this.session?.resync();
       });
   }
 
@@ -383,38 +397,71 @@ export class ConnectionSlice {
   }
 
   handle(this: AppStore, frame: Record<string, unknown>, text?: string) {
-    if (frame.type === "reply_text") {
-      const changed = chat.applyLiveText(this.state, frame, text);
-      if (changed.length) this.notifyLiveText(changed);
-      return;
+    const faults: Fault[] = [];
+    const attempt: Attempt = (step, act) => {
+      try {
+        act();
+      } catch (error) {
+        faults.push({ step, error });
+      }
+    };
+    try {
+      if (frame.type === "reply_text") this.takeLiveText(frame, text, faults);
+      else this.takeFrame(frame, text, faults, attempt);
+    } catch (error) {
+      // Nothing goes on from an engine that can't be read.
+      faults.push(error instanceof chat.EngineLost ? error.fault : { step: "state", error });
+      attempt("starting over", () => this.startOver());
+      this.changed();
     }
-    // A batch's events are applied in one pass, so views redraw once.
-    const events = frame.type === "events" && Array.isArray(frame.events) ? (frame.events as Record<string, unknown>[]) : [frame];
-    for (const event of events) this.observeInspection(event);
-    const stateBefore = this.state;
-    const topicsBefore = this.state.topics;
-    const [next, effects] = chat.apply(this.state, frame, text);
+    // The first is the cause, if they have one: the toast names it.
+    for (const fault of faults) this.frameFailed(fault, frame);
+  }
+
+  takeLiveText(this: AppStore, frame: Record<string, unknown>, text: string | undefined, faults: Fault[]) {
+    const before = this.state;
+    const [next, written, lost] = chat.applyLiveText(before, frame, text);
     this.state = next;
-    // A chat that moved project ends the hand fold made under its old one.
-    if (next !== stateBefore) this.syncOverride();
-    if (this.state.topics !== topicsBefore) {
-      this.openPendingPush();
-      this.noteRunning();
-    }
-    if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
-    for (const event of events) {
-      if (this.takeUi(event)) continue;
+    faults.push(...lost);
+    this.notifyLiveText(written);
+    if (next === before) return;
+    this.scheduleSave(3000, 15_000);
+    this.changed();
+  }
+
+  /** The state is taken first; then every step is its own `attempt`. */
+  takeFrame(this: AppStore, frame: Record<string, unknown>, text: string | undefined, faults: Fault[], attempt: Attempt) {
+    const stateBefore = this.state;
+    const topicsBefore = stateBefore.topics;
+    const [next, effects, failed] = chat.apply(stateBefore, frame, text);
+    this.state = next;
+    faults.push(...failed);
+    if (failed.some((fault) => fault.lost)) attempt("asking again", () => this.askAgain());
+    // A batch's events are applied in one pass, so views redraw once.
+    const events = frame.type === "events" ? arr(frame.events).map(obj) : [frame];
+    for (const event of events) attempt("inspection", () => this.observeInspection(event));
+    attempt("chats", () => {
+      // A chat that moved project ends the hand fold made under its old one.
+      if (next !== stateBefore) this.syncOverride();
+      if (next.topics !== topicsBefore) {
+        this.openPendingPush();
+        this.noteRunning();
+      }
+      if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
+    });
+    for (const event of events) attempt(`event ${kindOf(event.type)}`, () => {
+      if (this.takeUi(event)) return;
       if (event.type === "log") {
         this.log.told(typeof event.worker === "string" ? event.worker : undefined);
-        continue;
+        return;
       }
       if (event.type === "page_state") {
         this.pageStateHeard(event);
-        continue;
+        return;
       }
       if (event.type === "ui_action_result" && typeof event.request === "string") {
         this.settle(event.request, event.ok === true ? { kind: "done", value: event } : { kind: "failed", message: typeof event.message === "string" ? event.message : "The plugin refused" });
-        continue;
+        return;
       }
       // Pushed whenever a file is found, edited, or trusted, or a declared agent's state changes.
       if (event.type === "project_files") this.projectFiles = parseProjectFiles(event.files);
@@ -432,11 +479,11 @@ export class ConnectionSlice {
       if (event.type === "voice_started") {
         const started = event as unknown as Wire.VoiceCallStarted;
         this.settle(started.request, started.ok ? { kind: "done", value: started } : { kind: "failed", message: started.message ?? "Vendetta didn't start the conversation." });
-        continue;
+        return;
       }
       if (event.type === "voice") this.voiceCall?.voice(event as unknown as Wire.VoiceCall);
       if (event.type === "voice_provider") this.voiceCall?.provider(event as unknown as Wire.VoiceCallProvider);
-      if (event.type !== "message") continue;
+      if (event.type !== "message") return;
       const message = event.message as Record<string, unknown>;
       const client = typeof message?.client_id === "string" ? message.client_id : undefined;
       const uploads = client ? this.localUploads.get(client) : undefined;
@@ -459,25 +506,31 @@ export class ConnectionSlice {
         note.blobs = ids;
         this.saveKept();
       }
-    }
+    });
     // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
-    if (frame.type === "welcome") this.fetchAgain();
-    const named = events.some((event) => event.type === "topic" && !!(event.topic as Wire.Topic).fleet_key && !stateBefore.topics[(event.topic as Wire.Topic).id]?.fleetKey);
-    // What was written to a starting chat waited here for its agent.
-    const ready = events.some((event) => event.type === "topic" && !(event.topic as Wire.Topic).start && !!stateBefore.topics[(event.topic as Wire.Topic).id]?.start);
-    const lost = events.some((event) => event.type === "lost");
-    if (frame.type === "welcome" || frame.type === "snapshot" || named || ready || lost) this.sendAllWaiting();
-    this.settleHeld();
-    const deleted = new Set(events.flatMap((event) => (event.type === "topic_deleted" ? [String(event.topic)] : [])));
-    for (const id of deleted) this.clearMoving(id);
-    if (deleted.size || frame.type === "snapshot") this.forgetGone(stateBefore, deleted);
-    this.reconcileKept();
-    this.marks.settle();
-    if (frame.type === "snapshot") this.marks.prune();
-    if (deleted.size) this.marks.prune(deleted);
-    if (this.inspection?.topic && this.state.topics[this.inspection.topic]?.headless) this.closeInspection();
-    this.rememberVoiceLimit();
-    for (const effect of effects) {
+    if (frame.type === "welcome") attempt("fetches", () => this.fetchAgain());
+    attempt("waiting messages", () => {
+      const named = events.some((event) => event.type === "topic" && !!(event.topic as Wire.Topic).fleet_key && !stateBefore.topics[(event.topic as Wire.Topic).id]?.fleetKey);
+      // What was written to a starting chat waited here for its agent.
+      const ready = events.some((event) => event.type === "topic" && !(event.topic as Wire.Topic).start && !!stateBefore.topics[(event.topic as Wire.Topic).id]?.start);
+      const lost = events.some((event) => event.type === "lost");
+      if (frame.type === "welcome" || frame.type === "snapshot" || named || ready || lost) this.sendAllWaiting();
+    });
+    attempt("kept messages", () => {
+      this.settleHeld();
+      const deleted = new Set(events.flatMap((event) => (event.type === "topic_deleted" ? [String(event.topic)] : [])));
+      for (const id of deleted) this.clearMoving(id);
+      if (deleted.size || frame.type === "snapshot") this.forgetGone(stateBefore, deleted);
+      this.reconcileKept();
+      this.marks.settle();
+      if (frame.type === "snapshot") this.marks.prune();
+      if (deleted.size) this.marks.prune(deleted);
+    });
+    attempt("inspection", () => {
+      if (this.inspection?.topic && this.state.topics[this.inspection.topic]?.headless) this.closeInspection();
+    });
+    attempt("voice limit", () => this.rememberVoiceLimit());
+    for (const effect of effects) attempt(`effect ${effect.type}`, () => {
       switch (effect.type) {
         case "connected":
           // Each connection names this browser's subscription again, as the iPhone app sends its token.
@@ -587,28 +640,32 @@ export class ConnectionSlice {
         default:
           break;
       }
-    }
-    this.settleStarting();
-    // A resumed conversation without a chat shows live only in history.
-    if ([...this.resuming.values()].some((r) => !r.topic) && events.some((e) => e.type === "topic" || e.type === "snapshot")) {
-      clearTimeout(this.historyRecheck);
-      this.historyRecheck = setTimeout(() => this.refreshHistory(), 500);
-    }
-    // Voice mode reads the chat as this frame left it.
-    this.voiceMode?.update();
-    this.commandLine?.update();
-    this.startAsked();
-    // Read here or anywhere, or answered: those notices are done.
-    const clears = events.flatMap((e): webPush.Cleared[] => {
-      const topic = typeof e.topic === "string" ? e.topic : null;
-      if (e.type === "read" && typeof e.upto === "string") return [{ topic, upto: e.upto }];
-      if (e.type === "buttons_cleared" && typeof e.id === "string") return [{ topic, message: e.id }];
-      return [];
     });
-    // Another server's notices name other chats by the same ids.
-    if (this.pushEnabled && pushesFromHere()) webPush.closeShown(clears).catch(() => {});
-    this.updateBadge();
-    this.syncLiveText();
+    attempt("starting chats", () => {
+      this.settleStarting();
+      // A resumed conversation without a chat shows live only in history.
+      if ([...this.resuming.values()].some((r) => !r.topic) && events.some((e) => e.type === "topic" || e.type === "snapshot")) {
+        clearTimeout(this.historyRecheck);
+        this.historyRecheck = setTimeout(() => this.refreshHistory(), 500);
+      }
+    });
+    // Voice mode reads the chat as this frame left it.
+    attempt("voice mode", () => this.voiceMode?.update());
+    attempt("command line", () => this.commandLine?.update());
+    attempt("asked start", () => this.startAsked());
+    attempt("notices", () => {
+      // Read here or anywhere, or answered: those notices are done.
+      const clears = events.flatMap((e): webPush.Cleared[] => {
+        const topic = typeof e.topic === "string" ? e.topic : null;
+        if (e.type === "read" && typeof e.upto === "string") return [{ topic, upto: e.upto }];
+        if (e.type === "buttons_cleared" && typeof e.id === "string") return [{ topic, message: e.id }];
+        return [];
+      });
+      // Another server's notices name other chats by the same ids.
+      if (this.pushEnabled && pushesFromHere()) webPush.closeShown(clears).catch(() => {});
+      this.updateBadge();
+    });
+    attempt("live text", () => this.syncLiveText());
     if (this.state !== stateBefore) this.scheduleSave(3000, 15_000);
     this.changed();
   }

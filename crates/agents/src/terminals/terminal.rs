@@ -275,7 +275,11 @@ impl Terminal for Terminals {
     fn restore(&self, entry: &Entry) -> Result<LaunchReceipt> {
         // Back in the kind of terminal it ran in, wherever new launches go now.
         if crate::agents::launch::is_headless(entry) {
-            return crate::agents::launch::restore(&super::headless::Headless(self), entry);
+            let without = super::headless::Headless {
+                terminals: self,
+                provider: &entry.provider,
+            };
+            return crate::agents::launch::restore(&without, entry);
         }
         let kind = vendetta_terminal::server_kind(&entry.server)
             .filter(|kind| *kind != super::headless::KIND)
@@ -317,10 +321,11 @@ impl Terminal for Terminals {
         destination: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
-        vendetta_base::settings::person::refuse_host("a launch")?;
-        vendetta_base::settings::sandboxes::refuse_clone(cwd)?;
-        self.destination_terminal(&destination)?
-            .place(cwd, destination, command)
+        let terminal = vendetta_base::settings::person::refuse_host("a launch")
+            .and_then(|()| vendetta_base::settings::sandboxes::refuse_clone(cwd))
+            .and_then(|()| self.destination_terminal(&destination))
+            .map_err(|error| crate::agents::launch::NothingStarted(format!("{error:#}")))?;
+        terminal.place(cwd, destination, command)
     }
 
     fn master_receipt(&self, location: &TerminalRef) -> Result<Receipt> {
