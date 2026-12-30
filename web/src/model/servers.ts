@@ -3,7 +3,7 @@
 import { type UseStore, createStore } from "idb-keyval";
 import type { PairingLink } from "../kit/support";
 import { type ServerLink, hostOf, serverLink } from "../kit/serverLink";
-import { dropLocal, hasRoom, readLocal, writeEntry, writeLocal } from "./local";
+import { dropLocal, hasRoom, localNames, readLocal, writeEntry, writeLocal } from "./local";
 
 export interface StoredCredentials {
   server: string;
@@ -148,6 +148,8 @@ const pairedBy = placeHere()?.pairing.key;
 /** A small value kept for this page's server alone. */
 export const readHere = <T>(name: string, fallback: T): T => readLocal(named(here, name), fallback);
 export const writeHere = (name: string, value: unknown) => writeLocal(named(here, name), value);
+/** The names of this server's values that start with `start`. */
+export const namesHere = (start: string): string[] => localNames(named(here, start)).map((name) => name.slice(named(here, "").length));
 export const writeEntryHere = (name: string, key: string, value: unknown) => writeEntry(named(here, name), key, value);
 
 /** The IndexedDB store `name` of this page's server. */

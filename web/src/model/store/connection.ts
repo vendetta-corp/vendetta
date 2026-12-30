@@ -179,7 +179,6 @@ export class ConnectionSlice {
     this.askAgainTimer = undefined;
     credentials.clear();
     this.recorded.clear();
-    await heldSends.clear();
     this.cancelSave();
     await persistence.clear();
     await this.blobs.clear();
@@ -191,6 +190,8 @@ export class ConnectionSlice {
     await keptVoice.save([]);
     await this.log.clear();
     this.state = chat.emptyState();
+    // One still on its way may have been kept again meanwhile.
+    heldSends.drop(Object.keys(heldSends.load()));
     // Nothing on its way to this server goes to the next one paired. Their
     // messages went with the state, so none is saved again as failed.
     for (const clientId of [...this.uploading.keys()]) this.stopUpload(clientId);
@@ -377,14 +378,13 @@ export class ConnectionSlice {
     void persistence.clear();
     this.state = chat.emptyState();
     // What only this browser has comes back before what the server says.
-    void heldSends
-      .load()
-      .then((held) => this.loadHeld(held))
-      .catch(() => {})
-      .then(() => {
-        this.askAgain();
-        this.changed();
-      });
+    try {
+      this.loadHeld(heldSends.load());
+    } catch (error) {
+      console.error("Vendetta: what is unsent could not be put back", error);
+    }
+    this.askAgain();
+    this.changed();
   }
 
   /** Keeps when each chat's turn was first seen running here. */

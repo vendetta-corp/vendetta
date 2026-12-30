@@ -58,8 +58,8 @@ struct Composer: View {
         if let note {
             return note.blocked == nil && !model.notesSending.contains(topic ?? "")
         }
-        // A video still preparing goes with the message, so it waits for it.
-        return drafted && model.preparing == 0
+        // A video still preparing goes with the message, so it waits for it; a draft on its way to the queue goes once.
+        return drafted && model.preparing == 0 && model.queueing[topic ?? ""] == nil
     }
 
     /// Which of Stop, Queue, Send, and the voice button show now.
@@ -286,6 +286,7 @@ struct Composer: View {
             if shared && text.contains("@") { askPeople() }
         }
         .onChange(of: model.draftForward?.id) { _, _ in takeForward() }
+        .onChange(of: model.queuedDraft) { _, taken in if let taken, taken.topic == topic { queued(taken.text) } }
         .onChange(of: attachments) { _, attachments in model.setDraftAttachments(attachments, for: topic) }
         .editsPhotos($attachments, editing: $editing)
         .onChange(of: text) { _, text in
@@ -411,17 +412,20 @@ struct Composer: View {
     private func enqueue() {
         guard let topic else { return }
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !typed.isEmpty else { return }
+        guard !typed.isEmpty, model.queueing[topic] == nil else { return }
         let mentions = Mention.references(typed, mentions: mentioned)
         Haptics.send()
+        drafting?.cancel()
+        Task { await model.queueDraft(text, topic: topic, mentions: mentions) }
+    }
+
+    /// The server took the draft into the queue: it leaves the box, unless the owner changed it since.
+    private func queued(_ typed: String) {
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines) == typed else { return }
+        drafting?.cancel()
         text = ""
+        model.setDraft("", for: topic)
         mentioned = []
-        Task {
-            if await model.queue("add", topic: topic, text: typed, mentions: mentions) == false {
-                // Before what was typed since.
-                text = text.isEmpty ? typed : "\(typed)\n\n\(text)"
-            }
-        }
     }
 
     /// The attachments that are photos, by their number from 1 as `@Photo N`
@@ -453,6 +457,8 @@ struct Composer: View {
             sendNote(note)
             return
         }
+        // The full-screen editor's Send too: the draft is on its way to the queue.
+        guard model.queueing[topic ?? ""] == nil else { return }
         let mentions = Mention.references(text, mentions: mentioned)
         let pictures = Mention.photoReferences(text, photos: photos.map(\.number))
         model.send(

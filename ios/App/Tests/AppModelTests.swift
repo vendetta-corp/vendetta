@@ -718,6 +718,94 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.draft("t-running"), "the last letters")
     }
 
+    /// Queue keeps the words in the box and as the draft until the server took them: a refusal
+    /// changes nothing, and what the owner typed meanwhile stays either way.
+    func testQueuedWordsStayInTheBoxUntilTheServerTookThem() async throws {
+        let saved = MockSocket.queues
+        defer { (MockSocket.queues, MockSocket.heldQueued) = (saved, nil) }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        func field(_ view: UIView) -> UITextView? {
+            (view as? UITextView) ?? view.subviews.lazy.compactMap(field).first
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        func composer() -> AnyView {
+            AnyView(Composer(topic: "t-running", replyTo: .constant(nil), replyItem: .constant(nil), running: true)
+                .environment(model).environment(AudioPlayback()))
+        }
+        var host = UIHostingController(rootView: composer())
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        _ = await wait { host.view.layoutIfNeeded(); return field(host.view) != nil }
+        func shows(_ text: String) async -> Bool {
+            await wait { host.view.layoutIfNeeded(); return field(host.view)?.text == text }
+        }
+        /// Queues `text` and waits until the server has it, unanswered.
+        func queue(_ text: String) async -> Task<Void, Never> {
+            MockSocket.heldQueued = []
+            let queued = Task { await model.queueDraft(text, topic: "t-running") }
+            let asked = await wait { MockSocket.heldQueued?.count == 1 }
+            XCTAssertTrue(asked)
+            return queued
+        }
+
+        // Refused, with more typed since: all of it stays.
+        let box = try XCTUnwrap(field(host.view))
+        box.becomeFirstResponder()
+        box.insertText("after this")
+        var queued = await queue("after this")
+        XCTAssertEqual(box.text, "after this", "not answered yet")
+        XCTAssertEqual(model.draft("t-running"), "after this", "kept if the app ends now")
+        box.insertText(" and that")
+        MockSocket.live?.answerQueued(refusal: "The queue is full")
+        await queued.value
+        XCTAssertEqual(model.toast?.text, "The queue is full")
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(box.text, "after this and that")
+
+        // Refused while the saved draft lags behind the box, as after a cut and a paste: still there.
+        queued = await queue("after this and that")
+        model.setDraft("", for: "t-running")
+        MockSocket.live?.answerQueued(refusal: "The queue is full")
+        await queued.value
+        try await Task.sleep(nanoseconds: 100_000_000)
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(box.text, "after this and that")
+
+        // Taken, with more typed since: that stays too.
+        queued = await queue("after this and that")
+        box.insertText("!")
+        MockSocket.live?.answerQueued()
+        await queued.value
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(box.text, "after this and that!")
+
+        // Taken as it stands: the box empties.
+        queued = await queue("after this and that!")
+        MockSocket.live?.answerQueued()
+        await queued.value
+        let emptied = await shows("")
+        XCTAssertTrue(emptied)
+        XCTAssertEqual(model.draft("t-running"), "")
+
+        // The same where the chat was left and opened again before the answer.
+        box.insertText("then this")
+        queued = await queue("then this")
+        host = UIHostingController(rootView: composer())
+        window.rootViewController = host
+        let again = await shows("then this")
+        XCTAssertTrue(again)
+        MockSocket.live?.answerQueued()
+        await queued.value
+        let emptiedAgain = await shows("")
+        XCTAssertTrue(emptiedAgain)
+        XCTAssertEqual(model.draft("t-running"), "")
+        XCTAssertEqual(
+            MockSocket.queues["t-running"]?.suffix(3).map { $0["text"]?.string },
+            ["after this and that", "after this and that!", "then this"], "each once")
+    }
+
     /// Keeping a chat or a history entry goes through the worker; the chat's
     /// topic event and the next history read bring it, and a kept stopped
     /// conversation no longer counts down to its deletion.
