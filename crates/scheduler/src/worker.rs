@@ -1,6 +1,6 @@
 //! Background singleton scheduler daemon lifecycle (`start`, `stop`, `run`, and worker identity).
 
-use crate::dispatch::execute;
+use crate::dispatch::{Passes, execute};
 use crate::state::{Paths, nonce};
 use crate::sync::prune;
 use crate::{Agents, Running, Worker};
@@ -90,7 +90,7 @@ pub(crate) fn run(
     };
     paths.save("worker.json", &worker)?;
     let mut last_second = None;
-    let mut last_minute = None;
+    let mut passes = Passes::default();
     // Dispatch launches agents and waits for them, so allow several in one pass.
     let heartbeat =
         vendetta_protocol_rt::Heartbeat::new("Schedule worker", Duration::from_secs(600));
@@ -105,8 +105,8 @@ pub(crate) fn run(
         }
         let now = Utc::now().timestamp();
         if last_second != Some(now) {
-            // Check additions each second without replaying intervening cron minutes.
-            let minute = now.div_euclid(60);
+            // Additions are checked each second, cron only for minutes not yet looked at.
+            let new_minute = passes.begin(now, Instant::now());
             execute(
                 agents,
                 &|schedule| {
@@ -120,17 +120,16 @@ pub(crate) fn run(
                     trigger: None,
                     now,
                     expected: None,
-                    evaluate_cron: last_minute != Some(minute),
+                    passes: Some(&mut passes),
                 },
             )?;
-            if last_minute != Some(minute) {
+            if new_minute {
                 // Plugins' harnesses as they last declared themselves.
                 match agents.keep_finished() {
                     Ok(keep) => prune(agents, paths, keep)?,
                     Err(error) => eprintln!("Schedule cleanup skipped: {error:#}"),
                 }
             }
-            last_minute = Some(minute);
             last_second = Some(now);
         }
         // To the next second, which is all a pass looks at.

@@ -139,7 +139,7 @@ fn run(agents: &Coordinated, paths: &Paths, minute: i64) -> Vec<serde_json::Valu
             trigger: None,
             now: minute * 60,
             expected: None,
-            evaluate_cron: true,
+            passes: None,
         },
         |_| Ok(serde_json::json!({})),
     )
@@ -163,7 +163,7 @@ fn only_the_target_fires_and_the_coordinator_hears_each_claim() {
             trigger: None,
             now: 102 * 60,
             expected: None,
-            evaluate_cron: true,
+            passes: None,
         },
         |_| panic!("ran on a worker that is not the target"),
     )
@@ -340,7 +340,7 @@ fn a_stale_claim_never_runs_and_an_offline_one_runs_and_is_told_on_relink() {
             trigger: None,
             now: 101 * 60,
             expected: None,
-            evaluate_cron: true,
+            passes: None,
         },
         |_| panic!("a stale claim ran"),
     )
