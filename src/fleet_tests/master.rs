@@ -42,6 +42,54 @@ fn elsewhere(worker: &Worker) -> Option<String> {
         .run(vendetta_agents::agents::master_start::elsewhere)
 }
 
+/// #473: the coordinator picks by what the Master starts on now, not by what it
+/// started on as its worker linked.
+#[test]
+fn another_master_harness_or_login_is_told_on_the_same_link() {
+    timers(&[("COORDINATOR_POLL", "50"), ("HARNESSES", "600000")]);
+    let coordinator = Coordinator::start("");
+    let config = |harness: &str, login: &str| {
+        format!(
+            "[master.start]\nharness = \"{harness}\"\n[harnesses.routed]\n\
+             command = [\"/usr/bin/true\"]\nlogin = \"{login}\"\n"
+        )
+    };
+    let worker = Worker::start("w", &config("fixture", "codex"));
+    let id = worker.join(&coordinator, "w");
+    let joined = std::fs::read_to_string(worker.0.config()).unwrap();
+    let said = || {
+        let path = coordinator
+            .world
+            .run(vendetta_coordinator::coordinator::state_directory)
+            .join("workers.json");
+        let kept: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        let workers = kept["workers"].as_array()?;
+        let record = workers.iter().find(|record| record["id"] == id.as_str())?;
+        Some((
+            record["master_harness"].as_str()?.to_owned(),
+            record["master_logins"]["pick"].as_str().map(str::to_owned),
+        ))
+    };
+    let expect = |harness: &str, login: Option<&str>| {
+        let wanted = (harness.to_owned(), login.map(str::to_owned));
+        wait(
+            || format!("the coordinator has {:?}, not {wanted:?}", said()),
+            || (said().as_ref() == Some(&wanted)).then_some(()),
+        );
+    };
+    expect("fixture", None);
+    let since = worker.status()["since_ms"].clone();
+    for login in ["codex", "google"] {
+        let text = joined.replace(&config("fixture", "codex"), &config("routed", login));
+        assert_ne!(text, joined);
+        std::fs::write(worker.0.config(), text).unwrap();
+        worker.call("config_reload", json!({}));
+        expect("routed", Some(login));
+    }
+    assert_eq!(worker.status()["state"], "linked");
+    assert_eq!(worker.status()["since_ms"], since, "it linked again");
+}
+
 #[test]
 fn the_master_runs_on_one_worker_and_moves_where_the_coordinator_names() {
     timers(&[

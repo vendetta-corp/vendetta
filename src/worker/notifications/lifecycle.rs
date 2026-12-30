@@ -289,6 +289,7 @@ pub(super) fn reload(
         }
     }
     *current = new;
+    crate::worker::harnesses::reloaded();
     Ok(outcome)
 }
 
