@@ -189,7 +189,7 @@ impl Speaker for Talker {
     }
     fn heard(&mut self, line: &Value) -> bool {
         if let Some(session) = line["session"].as_str() {
-            self.desk.host.identity.session_id = session.to_owned();
+            self.desk.host.named(session);
             self.desk.snapshot().can_submit = true;
             self.desk.snapshot().state = vendetta_protocol::State::Idle;
         }
@@ -275,9 +275,6 @@ fn a_conversation_named_after_the_start_is_in_the_record_and_the_notes() {
     let noted = |held: &Held| -> native::Kept {
         serde_json::from_slice(&std::fs::read(held.pipes.notes()).unwrap()).unwrap()
     };
-    held.note(&talker).unwrap();
-    assert_eq!(noted(&held).session, "");
-
     assert!(talker.heard(&json!({"session": "given"})));
     assert!(talker.opened());
     held.note(&talker).unwrap();
@@ -289,7 +286,8 @@ fn a_conversation_named_after_the_start_is_in_the_record_and_the_notes() {
     talker.desk.host.persist().unwrap();
     let record: Value =
         serde_json::from_slice(&std::fs::read(folder.join("record.json")).unwrap()).unwrap();
-    assert!(record.to_string().contains("\"given\""), "{record}");
+    assert_eq!(record["session_id"], "given");
+    assert_eq!(record["first_session"], "given", "{record}");
 
     // Nothing new to note writes no file.
     use std::os::unix::fs::MetadataExt;

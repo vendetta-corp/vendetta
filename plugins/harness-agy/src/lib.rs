@@ -11,6 +11,7 @@ mod commands;
 pub mod hook;
 pub mod index;
 mod install;
+pub mod keep;
 mod log;
 
 /// What `tools_register` answers once the links are as asked.
@@ -157,6 +158,7 @@ impl Plugin for Agy {
             },
             capabilities: vec![
                 Launch,
+                Headless,
                 Transcripts,
                 UsageLimits,
                 Sandboxes,
@@ -388,20 +390,18 @@ impl Plugin for Agy {
             .unwrap_or_default()
     }
 
+    /// In a terminal its built-ins, which are typed; without one what its server said it takes.
     fn commands(
         &self,
-        _reported: Option<Vec<Reported>>,
+        reported: Option<Vec<Reported>>,
         terminal: bool,
         _cwd: &str,
     ) -> (bool, Vec<Command>) {
-        (
-            false,
-            if terminal {
-                commands::list()
-            } else {
-                Vec::new()
-            },
-        )
+        match reported {
+            _ if terminal => (false, commands::list()),
+            Some(reported) => (true, commands::reported(reported)),
+            None => (false, Vec::new()),
+        }
     }
 
     fn usage(&self) -> Option<Box<dyn UsageRecords>> {
@@ -628,9 +628,7 @@ impl Plugin for Agy {
             return Ok(None);
         }
         let text = value["content"].as_str().unwrap_or_default().to_owned();
-        let id = value["step_index"]
-            .as_u64()
-            .map(|step| format!("agy-step-{step}"))
+        let id = log::reply_id(value)
             .filter(|id| id.len() <= MAX_MESSAGE_ID_BYTES)
             .unwrap_or_else(|| {
                 vendetta_harness::fallback_id("agy", context.line_start, context.line_hash)
@@ -656,7 +654,6 @@ pub fn transcript(data: &Path, id: &str) -> PathBuf {
         .join(TRANSCRIPT)
 }
 
-/// A conversation id as agy writes them: a UUID.
 /// The working folder the newest hook record of conversation `id` names, in
 /// the status `directory` (`PID-ID.json`).
 pub fn hooked_cwd(directory: &Path, id: &str) -> Option<String> {
@@ -682,6 +679,7 @@ pub fn hooked_cwd(directory: &Path, id: &str) -> Option<String> {
         .map(|(_, cwd)| cwd)
 }
 
+/// A conversation id as agy writes them: a UUID.
 pub fn valid_id(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(index, byte)| match index {
@@ -707,10 +705,25 @@ const ID_EFFORTS: &[&str] = &["none", "low", "medium", "high", "xhigh", "max"];
 
 /// `model` without the effort its id ends in, for one that names it.
 fn without_effort(model: &str) -> Option<&str> {
+    let (base, effort) = split_choice(model);
+    effort.map(|_| base)
+}
+
+/// A model as `agy models` lists it (`gemini-4-neon-medium`), as agy's server takes it: the model
+/// and the effort its id ends in, where it names one.
+fn split_choice(model: &str) -> (&str, Option<&str>) {
     model
         .rsplit_once('-')
         .filter(|(base, effort)| !base.is_empty() && ID_EFFORTS.contains(effort))
-        .map(|(base, _)| base)
+        .map_or((model, None), |(base, effort)| (base, Some(effort)))
+}
+
+/// The other way round: as the list, and the transcript, has what the server runs.
+fn joined_choice(model: &str, effort: Option<&str>) -> String {
+    match effort {
+        Some(effort) => format!("{model}-{effort}"),
+        None => model.to_owned(),
+    }
 }
 
 /// `--model` and `--effort` for a launch, the effort folded into a model id

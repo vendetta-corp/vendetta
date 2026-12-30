@@ -206,7 +206,7 @@ pub(crate) fn tell_lost(kept: &Kept) -> bool {
     if message_log::inbox::hidden() {
         return false;
     }
-    // Claude says of each when it reads it, so these it never did.
+    // It says of each when it reads it, so these it never did.
     let chat = (id.to_owned(), kept.session.clone());
     let again = |unread: &String| message_log::waits_again(chat.clone(), unread.clone());
     let heard = kept.unread.iter().all(again);
@@ -217,16 +217,17 @@ pub(crate) fn tell_lost(kept: &Kept) -> bool {
         return true;
     }
     let lost = match (kept.half, kept.running) {
-        (true, _) => "Claude ended while a message was being handed over.",
-        (_, true) => "Claude ended in the middle of its turn.",
+        (true, _) => "ended while a message was being handed over.",
+        (_, true) => "ended in the middle of its turn.",
         _ => return true,
     };
+    let name = vendetta_base::harnesses::get(id).map_or(id, |its| &its.declaration.name);
     let waits = match heard && !kept.unread.is_empty() || waits_here(kept) {
         true => " What waited for it goes with your next message.",
         false => "",
     };
     let chat = vendetta_protocol::conversation_key(boot, id, pid, start, &kept.session);
-    crate::agents::annotations::worker_note(&chat, &format!("{lost}{waits}"));
+    crate::agents::annotations::worker_note(&chat, &format!("{name} {lost}{waits}"));
     true
 }
 
@@ -357,11 +358,11 @@ mod tests {
         };
         assert_eq!(
             said(kept(11, true, false, &[])),
-            ["Claude ended in the middle of its turn."]
+            ["claude ended in the middle of its turn."]
         );
         assert_eq!(
             said(kept(12, true, true, &["one"])),
-            ["Claude ended while a message was being handed over."],
+            ["claude ended while a message was being handed over."],
             "with no log, nothing waits"
         );
         assert!(said(kept(13, false, false, &[])).is_empty(), "at rest");

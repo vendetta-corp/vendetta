@@ -13,6 +13,31 @@ mod registry_tests;
 
 pub use registry::capabilities;
 
+/// What `agent` can do: one without a terminal does what its keeper does for it.
+pub fn of(agent: &crate::agents::discovery::Agent) -> vendetta_harness::Capabilities {
+    let its = capabilities(agent.provider.as_str());
+    if agent.headless { its.kept() } else { its }
+}
+
+/// What the agent of `entry`, which history has, could do.
+pub fn of_entry(entry: &crate::agents::history::Entry) -> vendetta_harness::Capabilities {
+    let its = capabilities(&entry.provider);
+    if its.headless && its != its.kept() && super::launch::is_headless(entry) {
+        return its.kept();
+    }
+    its
+}
+
+/// What the agents of the conversation `session` can do, by how it last ran.
+pub fn of_conversation(provider: &str, session: &str) -> vendetta_harness::Capabilities {
+    let its = capabilities(provider);
+    // One that does the same in a terminal needs no look at the disk.
+    if its.headless && its != its.kept() && super::launch::ran_headless(provider, session) {
+        return its.kept();
+    }
+    its
+}
+
 pub use sessions::{at_home, recover_metadata, resolve_session_file};
 pub use vendetta_harness::safe_session_id;
 

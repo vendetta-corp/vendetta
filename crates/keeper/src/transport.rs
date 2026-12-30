@@ -173,9 +173,9 @@ pub fn reclaim_owned_socket(
         helper.is_none_or(|(pid, start)| owner.helper == pid && owner.helper_start == start),
         "Companion socket helper mismatch"
     );
-    // Only what the program runs now starts a helper: a live one before it is a
-    // reloaded Mod's, whose reports have stopped. It goes, so the session's
-    // state keeps coming without waiting for the program to drop the old Mod.
+    // Only what the program runs now starts a helper: a live one before it belongs
+    // to a part of the harness that was reloaded, whose reports have stopped. It goes, so
+    // the session's state keeps coming without waiting for the program to drop that part.
     // A helper retired here is proven gone by its pinned exit: asked again
     // at once, macOS knows nothing of a process between its exit and its
     // zombie, yet still finds its pid.

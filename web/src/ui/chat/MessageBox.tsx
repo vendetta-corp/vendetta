@@ -28,6 +28,8 @@ function useWaiting(topic: string, running: boolean) {
   const waitingKey = useApp((s) => (s.state.messages[chat.key(topic)] ?? []).map((m) => (m.from === "owner" ? `${m.id}${m.receipt ?? ""}${m.reason ?? ""}${m.cancellable ? "c" : ""}${m.text}` : "")).join("|"));
   const deliversNow = useApp((s) => {
     if (s.link.kind !== "online") return false;
+    // Without a terminal every agent takes it, through what keeps it.
+    if (s.state.topics[topic]?.headless) return true;
     const provider = s.state.topics[topic]?.provider ?? s.history?.find((e) => e.topic === topic)?.provider;
     return !!provider && !!s.harnesses.find((h) => h.id === provider)?.capabilities.includes("delivers_now");
   });

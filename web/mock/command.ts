@@ -108,7 +108,7 @@ const CALLS: Record<string, J> = {
   },
   /** More than its harness can say. */
   partial: { tool: "Bash", title: "Import the customer list", code: numbered(8, (n) => `psql shop -c "insert into customers values (${n})" &&`), partial: true, reason: "Writing to the database needs approval." },
-  /** Headless Claude: Always allow with its rules, and Deny taking the owner's words. */
+  /** A headless agent: Always allow with its rules, and Deny taking the owner's words. */
   always: { tool: "Bash", title: "Run the test suite", code: "cargo test", reason: "Running shell commands needs approval." },
   /** Both partial and Always allow. */
   partial_always: { tool: "Bash", title: "Import the customer list", code: numbered(8, (n) => `psql shop -c "insert into customers values (${n})" &&`), partial: true, reason: "Writing to the database needs approval." },

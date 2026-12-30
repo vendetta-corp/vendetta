@@ -551,7 +551,8 @@ pub fn arguments(provider: &str, choice: &Choice) -> Result<Vec<String>> {
 /// model, then its effort, as typed; checked as a launch's are.
 pub fn live_commands(provider: &str, choice: &Choice) -> Result<Vec<String>> {
     anyhow::ensure!(
-        crate::agents::harness::capabilities(provider).changes_model_live,
+        crate::agents::harness::capabilities(provider).changes_model_live
+            || crate::agents::harness::capabilities(provider).headless,
         "{provider} cannot change a running agent's model or effort"
     );
     anyhow::ensure!(

@@ -511,6 +511,24 @@ fn question_buttons_bind_to_topic_and_never_become_terminal_input() {
     assert!(router.state.topics[0].pending.is_none());
 }
 
+/// Its keeper asks and takes the answer, though its harness has no native questions in a terminal.
+#[test]
+fn an_agent_without_a_terminal_asks_and_is_answered_through_its_keeper() {
+    let (_directory, harness, mut router) = fixture("input");
+    harness.lock().agents[0]["provider"] = json!("agy");
+    harness.lock().agents[0]["headless"] = json!(true);
+    pending_question(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let data = button(&harness, "2");
+    click(&harness, 1, destination, &data);
+    router.tick().unwrap();
+    assert_eq!(
+        native_answers(&harness)[0]["answers"][0]["selected_options"],
+        json!(["Choice B sentinel"])
+    );
+}
+
 #[test]
 fn custom_question_replies_require_exact_prompt_and_never_fall_through() {
     let (directory, harness, mut router) = fixture("input");

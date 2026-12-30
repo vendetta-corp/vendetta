@@ -119,7 +119,7 @@ pub fn apply(pane: &mut Pane, host: &dyn Terminal, unseen: &HashMap<u32, Dialog>
             }
             continue;
         }
-        let its = crate::agents::harness::capabilities(agent.provider.as_str());
+        let its = crate::agents::harness::of(agent);
         if its.terminal_holds {
             if let Some(pace) = may_ask(agent, pane, now) {
                 let read = || asked(pane, agent, host);

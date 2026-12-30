@@ -57,11 +57,13 @@ pub fn verify_helper(id: &str, helper: u32, root: u32, start: &str) -> Result<()
     Ok(())
 }
 
-/// Root `root`, started at `start`, runs harness `id` with its Mod.
+/// Root `root`, started at `start`, runs harness `id` with a bridge of ours: its Mod, or its keeper.
 fn verify_root(id: &str, root: u32, start: &str) -> Result<()> {
     native::verify_root(root, start, |name, args| {
-        detect::harness(name, args)
-            .is_some_and(|harness| harness.id().as_str() == id && harness.capabilities.has_mod)
+        detect::agent(name, args, root).is_some_and(|harness| {
+            harness.id().as_str() == id
+                && (harness.capabilities.has_mod || detect::kept(name, root).is_some())
+        })
     })
 }
 
@@ -74,7 +76,8 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
     let name = path.file_name()?.to_str()?;
     // Named for the harness whose helper keeps it.
     let (id, _) = name.split_once("-native-")?;
-    if !registry::capabilities(id).has_mod {
+    let its = registry::capabilities(id);
+    if !its.has_mod && !(its.headless && hook.headless) {
         return None;
     }
     let valid = || -> Result<()> {
@@ -114,12 +117,7 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
                 && meta.permissions().mode() & 0o777 == 0o600,
             "Unsafe native marker"
         );
-        ensure!(
-            native::STATES
-                .iter()
-                .any(|state| hook.detail == native::detail(id, state)),
-            "Invalid native detail"
-        );
+        ensure!(native::is_detail(id, &hook.detail), "Invalid native detail");
         let age = chrono::Utc::now()
             .timestamp_millis()
             .checked_sub(hook.heartbeat_ms)

@@ -510,10 +510,9 @@ extension AppModel {
     /// its harness sends what waits once that turn is interrupted.
     func canSendNow(_ message: Message) -> Bool {
         guard message.isOwn, message.receipt == .waiting, isOnline, let topic = message.topic,
-            feed(topic).topic?.state == .running,
-            let provider = providerByTopic[topic]
+            feed(topic).topic?.state == .running
         else { return false }
-        return harnesses.has(provider, "delivers_now")
+        return deliversNow(topic)
     }
 
     /// Stops the agent's turn so this waiting prompt goes next; a toast says how it went.

@@ -358,7 +358,7 @@ impl Router {
             {
                 return self.rejected_input(update, Refusal::AgentChanged, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
-            let native = self.has(current.provider.as_str(), Capability::NativeImages);
+            let native = self.can(&current, Capability::NativeImages);
             // A message that is saved names a file that lasts as long as it waits.
             let saves = current.saves_messages && current.sandbox.is_none();
             let away = !native && !saves && self.files_unreachable(&current);

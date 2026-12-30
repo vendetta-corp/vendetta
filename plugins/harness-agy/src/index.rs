@@ -20,8 +20,14 @@ pub const INDEX_LOG: &str = "conversation_summaries.db-wal";
 /// The longest a read waits on agy's lock.
 const BUSY: Duration = Duration::from_millis(200);
 
+/// Where a check's stand-in agy keeps its `.gemini`: the owner's own is never written by one.
+const TEST_HOME: &str = "VENDETTA_TEST_AGY_HOME";
+
 /// `~/.gemini`, agy's folder.
 pub fn gemini_home(home: Option<&Path>) -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os(TEST_HOME).filter(|home| !home.is_empty()) {
+        return Some(PathBuf::from(home).join(".gemini"));
+    }
     let home = match home {
         Some(home) => home.to_owned(),
         None => PathBuf::from(vendetta_protocol_rt::dirs::var_os("HOME")?),
