@@ -166,6 +166,7 @@ impl Router {
                 Event::Harnesses => self.harnesses_read = false,
                 Event::Alerts => self.alerts.due = true,
                 Event::Secrets { changed } => self.secrets.changed(&changed),
+                Event::Workers => self.secret_workers_changed(),
                 Event::Live => self.live.due = true,
                 Event::Notes => self.notes.due = true,
                 Event::Prompts => self.receipts.due = true,
@@ -198,7 +199,6 @@ impl Router {
                 | Event::Notifications
                 | Event::Activity { .. }
                 | Event::Coordinator
-                | Event::Workers
                 | Event::ChatLog { .. }
                 | Event::Canvas
                 | Event::Projects
@@ -630,13 +630,9 @@ impl Router {
         self.apply_events();
         self.observed.inbox.is_none()
             || !self.observed.bindings_checked
-            || agents.iter().any(|agent| {
-                !self
-                    .state
-                    .topics
-                    .iter()
-                    .any(|topic| topic.conversation_key == agent.conversation_key)
-            })
+            || agents
+                .iter()
+                .any(|agent| !self.has_topic(&agent.conversation_key))
     }
 
     pub(super) fn bindings_checked(&mut self) {

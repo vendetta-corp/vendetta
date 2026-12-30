@@ -18,6 +18,9 @@ The owner's rules: change only when asked; add new ones here.
 - Claude keeps a running Mod until its turn ends: the helper reads a Mod one release older or
   newer, ignoring unknown fields. A reloaded Mod's helper ends the one before it.
 - A Mod that lost the loop's state asks Claude (`askState`): only idle takes prompts.
+- Claude begins watching a Mod's files moments after it read them, so a change in between goes unseen:
+  an install puts a version's modules in a folder of their own and switches `hooks.json` to it last.
+  The Mod names its version, and the helper marks a session that stays on another one.
 - A reloaded Mod takes up the idle loop its predecessor settled in the same process, and its open
   dialog, unless activity came since; never at startup or resume. There, the band drawn before
   the start settled counts, unless anything came since.

@@ -37,7 +37,8 @@ const SWITCH_LOOK: Duration = Duration::from_millis(50);
 /// How long, and how often, a line that took longer is still looked for.
 const SWITCH_LATE: Duration = Duration::from_secs(60);
 const SWITCH_LATE_LOOK: Duration = Duration::from_secs(1);
-/// How often a helper removes records its root's gone helpers left;
+/// How often a helper removes records its root's gone helpers left, and looks whether
+/// its Mod is the installed one;
 /// `VENDETTA_TEST_CLAUDE_PRUNE_MS` in a test.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 const COMMAND_TIME: Duration = Duration::from_secs(2);
@@ -376,6 +377,11 @@ pub(crate) fn run() -> Result<()> {
             // A helper this one replaced may still have been exiting at start.
             if Instant::now() >= prune_deadline {
                 prune(&earlier(&records, ID, root, &start, &host.hook));
+                host.look_installed(
+                    (crate::install::claude_folder().ok())
+                        .and_then(|config| crate::install::installed_version(&config))
+                        .as_deref(),
+                )?;
                 prune_deadline = Instant::now() + prune_every;
             }
         }

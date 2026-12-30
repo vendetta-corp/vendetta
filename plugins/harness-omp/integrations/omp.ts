@@ -968,10 +968,10 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   }
   // A compaction the session file's next write may be of.
   let compacted = false;
-  /** What `agent_info` reads of the session has changed. */
-  function choiceMoved(at?: number) {
+  /** What `agent_info` reads of the session has changed; the turn it was told of has not. */
+  function choiceMoved() {
     choiceMs = Math.max(Date.now(), (choiceMs ?? 0) + 1);
-    publish(at);
+    publish(published || Date.now());
   }
   /** Looks at each write of the session file, in memory alone; again after omp replaced it. */
   function watchChoice() {
@@ -985,7 +985,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
         const now = readChoice();
         if (!session) return;
         if (now !== choice) { choice = now; choiceMoved(); }
-        else if (compacted) choiceMoved(published || Date.now());
+        else if (compacted) choiceMoved();
         compacted = false;
       });
       watcher.on("error", () => { watcher.close(); if (choiceWatch?.watcher === watcher) choiceWatch = undefined; });
@@ -1851,7 +1851,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   // and once more should omp write it only later.
   pi.on("session_compact", (_event, ctx) => {
     if (!root(ctx)) return;
-    choiceMoved(published || Date.now());
+    choiceMoved();
     compacted = true;
   });
   pi.on("session_shutdown", async (_event, ctx) => {

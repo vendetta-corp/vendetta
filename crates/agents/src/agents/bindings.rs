@@ -117,6 +117,9 @@ pub struct Declared {
     /// A start in flight: its outcome is unknown until it clears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starting: Option<i64>,
+    /// Whether that start resumes its conversation; says nothing without one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resuming: bool,
     /// Where it runs, and the checkout `cwd` is in there; none from before
     /// agents were placed, in `folder`, or while no place matches its `on`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -510,6 +513,7 @@ pub(crate) fn wake_in(store: &mut Store, keys: &[&str], now: i64) -> Option<(Str
     }
     agent.idle_stopped = false;
     agent.starting = Some(now);
+    agent.resuming = true;
     Some((agent.folder.clone(), agent.id.clone(), now))
 }
 
@@ -678,6 +682,7 @@ pub fn claim_resume(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
         agent.idle_stopped = false;
         agent.failed = None;
         agent.starting = Some(now);
+        agent.resuming = true;
         Ok(Some((agent.folder.clone(), agent.id.clone(), now)))
     })
     .inspect(|claim| {
@@ -822,6 +827,7 @@ mod tests {
             superseded: false,
             untrusted: false,
             starting: None,
+            resuming: false,
             place: None,
             spec: Spec {
                 idle_stop,
@@ -872,6 +878,7 @@ mod tests {
             superseded: false,
             untrusted: false,
             starting: None,
+            resuming: false,
             place: None,
             spec: Spec::default(),
         };
@@ -914,6 +921,7 @@ mod tests {
             superseded: false,
             untrusted: false,
             starting: None,
+            resuming: false,
             place: None,
             spec: Spec::default(),
         };

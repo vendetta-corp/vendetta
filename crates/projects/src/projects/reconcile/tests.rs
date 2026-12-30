@@ -4,7 +4,7 @@ use super::agents::{listed, listed_run};
 use super::files::fetch_change;
 use super::fleet::{shared_binding, taken_binding};
 use super::launch::{Failed, await_listed, brief_note, closed_since, never_showed};
-use super::state::{bind, claim_of, claim_start, cwd_in, record_seen, stopped_in};
+use super::state::{bind, claim_of, claim_start, cwd_in, record_seen, settle_in, stopped_in};
 use super::*;
 use vendetta_protocol::prompt_lines::Own;
 
@@ -62,6 +62,7 @@ fn bound(folder: &str, session: Option<&str>) -> Declared {
         superseded: false,
         untrusted: false,
         starting: None,
+        resuming: false,
         place: None,
         spec: bindings::Spec::default(),
     }
@@ -96,7 +97,13 @@ fn a_start_is_claimed_only_while_the_binding_is_as_seen() {
     assert!(claim_start(&mut store, &seen, 6, &file::Trust::default()).is_none());
     assert!(claim_start(&mut store, &seen, 6, &trusted(&[])).is_none());
     let claimed = claim_start(&mut store, &seen, 7, &trust).unwrap();
-    assert_eq!(claimed.starting, Some(7));
+    assert_eq!((claimed.starting, claimed.resuming), (Some(7), true));
+    let fresh = bound(&folder, None);
+    let mut unstarted = bindings::Store {
+        agents: vec![fresh.clone()],
+    };
+    let claimed_fresh = claim_start(&mut unstarted, &fresh, 7, &trust).unwrap();
+    assert!(!claimed_fresh.resuming);
     assert!(
         claim_start(&mut store, &seen, 8, &trust).is_none(),
         "already starting"
@@ -196,6 +203,29 @@ fn a_resume_that_never_showed_is_retried_but_a_fresh_start_never_is() {
         never_showed(false, anyhow::anyhow!("late")),
         Failed::Uncertain(_)
     ));
+}
+
+#[test]
+fn a_resume_its_worker_ended_during_goes_again_but_a_fresh_start_never_does() {
+    let settled = |resuming: bool, process: Option<&str>| {
+        // A fresh start names its process and conversation before its brief is sent.
+        let mut agent = bound("/r/shop", Some("s1"));
+        agent.process_key = process.map(str::to_owned);
+        agent.starting = Some(7);
+        agent.resuming = resuming;
+        let mut store = bindings::Store {
+            agents: vec![agent],
+        };
+        settle_in(&mut store, |key| key == "over");
+        let agent = store.agents.remove(0);
+        assert_eq!(agent.starting, None);
+        agent.failed.map(|failed| failed.reason)
+    };
+    let uncertain = Some("start_uncertain".to_owned());
+    assert_eq!(settled(true, Some("over")), None);
+    assert_eq!(settled(true, Some("runs")), uncertain);
+    assert_eq!(settled(true, None), uncertain);
+    assert_eq!(settled(false, Some("over")), uncertain);
 }
 
 #[test]

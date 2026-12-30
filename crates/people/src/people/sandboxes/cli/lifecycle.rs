@@ -506,6 +506,7 @@ fn finish(context: &Sandboxes, sandbox: &Sandbox) -> Result<bool> {
 
 /// Starts its container when it does not run, with what it needs inside.
 fn run_again(context: &Sandboxes, sandbox: &Sandbox, container: &Container) -> Result<()> {
+    not_stopped(sandbox)?;
     if container.status != Status::Running {
         proxies_ready(sandbox)?;
         context.on(sandbox)?.start(&sandbox.container)?;
@@ -572,6 +573,46 @@ pub fn start(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
     let _held = Held::take(&context.state, &sandbox.name)?;
     let container = there(context, sandbox)?;
     run_again(context, sandbox, &container)
+}
+
+/// The file saying when its owner asked that a sandbox stop, until something starts it.
+fn stopped_file(directory: &Path) -> PathBuf {
+    directory.join(".stopped")
+}
+
+/// When its owner stopped the sandbox `name`, which nothing started since.
+pub fn stopped_ms(name: &str) -> Option<i64> {
+    let directory = vendetta_protocol_rt::state_directory()
+        .join("sandboxes")
+        .join(name);
+    let text = std::fs::read_to_string(stopped_file(&directory)).ok()?;
+    text.trim().parse().ok()
+}
+
+/// Forgets that its owner stopped it: it is started, or removed.
+pub(super) fn not_stopped(sandbox: &Sandbox) -> Result<()> {
+    match std::fs::remove_file(stopped_file(&sandbox.directory)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(error).with_context(|| format!("Forgetting that {} was stopped", sandbox.name))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Stops it for its owner. That is noted first: its agents end before it does, and a message that
+/// waits for one must not start it again.
+pub(super) fn stop(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
+    // An attached sandbox's host says whether there is one, and notes it.
+    if sandbox.attached {
+        return context.on(sandbox)?.stop(&sandbox.container);
+    }
+    context.owned(sandbox)?.context("No such sandbox")?;
+    private_directory(&sandbox.directory)?;
+    let now = vendetta_protocol::now_ms_i64().to_string();
+    vendetta_safe_fs::write_private(&stopped_file(&sandbox.directory), now.as_bytes())?;
+    halt(context, sandbox).inspect_err(|_| {
+        let _ = not_stopped(sandbox);
+    })
 }
 
 /// Its container; without one, the command that makes it.
@@ -989,6 +1030,7 @@ pub(super) fn remove(
         if context.owned(sandbox)?.is_some() {
             context.on(sandbox)?.remove(&sandbox.container, true)?;
         }
+        not_stopped(sandbox)?;
     }
     println!(
         "Removed {}{}",

@@ -13,7 +13,7 @@ mod tests;
 
 use agents::listed;
 use files::fetch_loop;
-use state::settle_uncertain_starts;
+use state::settle_starts;
 
 #[cfg(test)]
 use {
@@ -359,7 +359,7 @@ impl Reconciler {
     fn pass(&mut self, heartbeat: &vendetta_protocol_rt::Heartbeat) -> Result<()> {
         let now = Instant::now();
         if self.first {
-            settle_uncertain_starts()?;
+            settle_starts()?;
             self.first = false;
         }
         let trust = file::trust()?;

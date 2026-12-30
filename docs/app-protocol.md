@@ -1028,7 +1028,10 @@ When an agent asks for a password manager's secret (`vendetta secret request`, `
 what agents may do in the owner's place, and what they launch with. Clients show that one, while open,
 at the top of Notices and Needs you, in their list where they have no home page beside it, and count it there
 (`crates/kit/src/secret_card.rs` `waiting`). Computers that wait for the same share one card; as one comes or goes the card is
-edited, its buttons new. A card
+edited, its buttons new. While every computer it is of is out of reach the card is hidden: at once
+when they are not linked, else once a `press` finds it so, which decides nothing. An `edit` without content
+empties its message, so clients drop it and count it nowhere, and another `edit` brings the card back, its
+buttons new and without a push, once a computer that still waits is linked. A card
 pushes as an approval does, in a muted chat too; the push says only who asks and for
 what ("Agent “Release” asks for GitHub PAT", "Agent “Release” asks to save
 Cloudflare deploy", "Agent “Release” asks you for “GitHub 2FA code”", "Agent “Release”
@@ -1079,7 +1082,8 @@ allowed, cleared once sent or settled): Send is enabled once it
 holds something, and its `press` carries `value`, the text as typed; a choice's press on
 an ask without `value`, or `value` on any other press, is refused. The value goes to the
 worker's `secret_decide` and nowhere else: never into a message, `text`, a log, or the
-checkpoint. Telegram and Discord never show asks or confirmations. A `press` of a choice or of Deny answers the request once
+checkpoint. Telegram and Discord never show asks or confirmations; there a hidden card's message says instead that the
+computer can't be reached. A `press` of a choice or of Deny answers the request once
 (`secret_decide`), then a `toast` says how, and an `edit` sets `decision`, takes the
 buttons away, and drops `command`, from `text` too. When the request ends anywhere else
 (the owner's terminal, another device, Telegram, Discord, the chooser) or expires, an

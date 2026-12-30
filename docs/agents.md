@@ -215,6 +215,9 @@ note in its chat, once its last turn is over, its background work has ended, and
 empty; at most once in 30 minutes. Messages wait meanwhile. One you started by hand in a terminal
 is left alone: a note in its chat says so, and **Restart agent** brings it back.
 
+Claude Code loads an update of Vendetta's Mod by itself. A session that still runs an earlier
+version is not restarted: a note in its chat says so once, and **Restart agent** loads the new one.
+
 ## A folder that moved
 
 A Claude Code conversation goes on in the folder it began in. After you renamed or moved that

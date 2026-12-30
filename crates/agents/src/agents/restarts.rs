@@ -2,7 +2,8 @@
 //! turn ended on its login refused while the login its harness keeps was
 //! renewed since it started, once, its failed prompt sent again; an agent
 //! whose bridge says a deploy replaced its integration, once idle a minute,
-//! so it loads the new one; an agent its bridge has long lost sight of, at
+//! so it loads the new one, or only told of in its chat where a Mod should have
+//! reloaded itself; an agent its bridge has long lost sight of, at
 //! rest by its transcript and screen; the first and the last only where
 //! Vendetta launched it, else its chat is told once; with `[harnesses] restart_stale_when_idle`, an
 //! agent long idle on an older build.
@@ -47,8 +48,8 @@ struct Seen {
     recovered: HashMap<String, (i64, bool)>,
     /// The build each was restarted onto while idle: never twice for one.
     refreshed: HashMap<String, String>,
-    /// The process each was restarted from for a replaced integration: never
-    /// twice for one.
+    /// The process each was restarted from for a replaced integration, or its chat
+    /// told of: never twice for one.
     replaced: HashMap<String, u64>,
     /// When to try restarting each that reads unknown; never again once
     /// restarted, until its state was known.
@@ -81,6 +82,8 @@ enum Due {
     Refresh { installed: String },
     /// Restart it, so it loads the integration a deploy replaced.
     Reload,
+    /// Its Mod is older than the installed one and did not reload: say so, once.
+    Outdated,
     /// Restart it, its bridge having lost sight of it, if it is at rest.
     Heal,
 }
@@ -121,11 +124,16 @@ impl Seen {
         }
         if agent["integration_replaced"] == true {
             let pid = agent["pid"].as_u64()?;
-            if self.replaced.get(key) == Some(&pid) || !replaced_due(agent, now_ms) {
+            let provider = agent["provider"].as_str().unwrap_or_default();
+            let has_mod = crate::agents::harness::capabilities(provider).has_mod;
+            if self.replaced.get(key) != Some(&pid) && replaced_due(agent, now_ms) {
+                self.replaced.insert(key.to_owned(), pid);
+                return Some(if has_mod { Due::Outdated } else { Due::Reload });
+            }
+            // One only told of may still be due for its older build.
+            if !has_mod {
                 return None;
             }
-            self.replaced.insert(key.to_owned(), pid);
-            return Some(Due::Reload);
         }
         let stale = agent.get("stale_build").filter(|_| stale_when_idle)?;
         let idle_for = i64::try_from(STALE_IDLE.as_millis()).unwrap_or(i64::MAX);
@@ -299,6 +307,15 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
     };
     let mut left = false;
     let text = match &due {
+        Due::Outdated => {
+            // Nothing is wrong with it, so its managers are not woken for it.
+            crate::agents::annotations::worker_note(
+                key,
+                "This session still runs an earlier version of Vendetta's integration: \
+                 Restart agent in this chat's menu loads the installed one.",
+            );
+            return Acted::Told;
+        }
         Due::TooSoon => {
             "Login expired again soon after a restart: not restarted. Sign in with /login, \
              then restart it."
@@ -589,6 +606,32 @@ mod tests {
             busy["question_pending"] = json!(question);
             assert_eq!(seen.due(&busy, idle_for * 2, false), None, "{state}");
         }
+    }
+
+    #[test]
+    fn a_session_that_kept_an_older_mod_is_told_of_once_and_not_restarted() {
+        vendetta_layers_testing::serve();
+        let mut seen = Seen::default();
+        let idle_for = i64::try_from(REPLACED_IDLE.as_millis()).unwrap();
+        let mut kept = agent("a", "idle", 0);
+        kept["provider"] = json!(vendetta_layers_testing::BRIDGED);
+        kept["integration_replaced"] = json!(true);
+        assert_eq!(seen.due(&kept, idle_for - 1, false), None);
+        assert_eq!(seen.due(&kept, idle_for, false), Some(Due::Outdated));
+        assert_eq!(seen.due(&kept, idle_for * 2, false), None);
+        kept["pid"] = json!(8);
+        assert_eq!(seen.due(&kept, idle_for * 2, false), Some(Due::Outdated));
+        // On an older build too, it is restarted for that as any other.
+        kept["stale_build"] = json!({"installed": "2.1.330"});
+        let stale_for = i64::try_from(STALE_IDLE.as_millis()).unwrap();
+        assert_eq!(seen.due(&kept, stale_for - 1, true), None);
+        assert_eq!(
+            seen.due(&kept, stale_for, true),
+            Some(Due::Refresh {
+                installed: "2.1.330".into()
+            })
+        );
+        assert_eq!(seen.due(&kept, stale_for * 2, true), None);
     }
 
     #[test]

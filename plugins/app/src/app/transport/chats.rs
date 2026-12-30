@@ -149,6 +149,7 @@ impl App {
             chat: None,
             launch: None,
             fleet_key: None,
+            made_for: agent.map(|agent| agent.conversation_key.clone()),
             worker: None,
             place: None,
             picture: None,

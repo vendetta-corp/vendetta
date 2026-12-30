@@ -446,7 +446,8 @@ fn run<T>(
             .partition(|(_, _, due)| now >= *due);
         held = waiting;
         for (manager, told, _) in due {
-            first_telling(&told.event.member, &told.event.anchor, &told.event.text);
+            let event = &told.event;
+            first_telling(&event.member, event.at_ms, &event.anchor, &event.text);
             match batches.iter_mut().find(|batch| batch.manager == manager) {
                 Some(batch) => batch.events.push(told),
                 None => batches.push(Batch {
@@ -895,41 +896,50 @@ fn idle(control: &mut dyn crate::agents::handle::Handle) -> HashSet<String> {
 }
 
 vendetta_instance::instance_local! {
-    /// The last finished turn relayed of each member: a hash of its reply.
-    static TOLD: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+    /// The last finished turn relayed of each member.
+    static TOLD: Mutex<Option<HashMap<String, Heard>>> = Mutex::new(None);
 }
+/// A relayed turn: a hash of its reply, and when it ended (0 when unknown).
+pub type Heard = (u64, i64);
+/// How far apart a hook and a listing may date one event that is no failure.
+pub const SAME_EVENT: Duration = Duration::from_secs(2);
 /// The most members whose last relayed turn is remembered.
 const TOLD_MEMBERS: usize = 1024;
 
-/// Whether `member`'s finished turn with this reply is new to its managers,
-/// now taken as told: a turn they heard of while its background work ran is
-/// not told again when that work ends.
-pub fn first_telling(member: &str, anchor: &str, text: &str) -> bool {
+/// Whether `member`'s turn that ended at `at_ms` with this reply is new to its
+/// managers, now taken as told: a turn they heard of while its background work
+/// ran is not told again when that work ends. The next one is news with the
+/// same reply too, or with one that could not be read either.
+pub fn first_telling(member: &str, at_ms: i64, anchor: &str, text: &str) -> bool {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (anchor, text).hash(&mut hasher);
     let reply = hasher.finish();
     let mut told = TOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let told = told.get_or_insert_with(HashMap::new);
-    if told.get(member) == Some(&reply) {
+    let same = |&(known, ended): &Heard| {
+        known == reply
+            && (ended == 0 || at_ms == 0 || ended.abs_diff(at_ms) < SAME_EVENT.as_millis() as u64)
+    };
+    if told.get(member).is_some_and(same) {
         return false;
     }
     if told.len() >= TOLD_MEMBERS && !told.contains_key(member) {
         told.clear();
     }
-    told.insert(member.to_owned(), reply);
+    told.insert(member.to_owned(), (reply, at_ms));
     true
 }
 
 /// The turn `member`'s managers last heard of, for the next worker's
 /// [`resume_told`].
-pub fn last_told(member: &str) -> Option<u64> {
+pub fn last_told(member: &str) -> Option<Heard> {
     let told = TOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     told.as_ref()?.get(member).copied()
 }
 
 /// Takes the turns the last worker's managers heard of as told.
-pub fn resume_told(kept: &BTreeMap<String, u64>) {
+pub fn resume_told(kept: &BTreeMap<String, Heard>) {
     let mut told = TOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let told = told.get_or_insert_with(HashMap::new);
     told.extend(kept.iter().map(|(member, turn)| (member.clone(), *turn)));

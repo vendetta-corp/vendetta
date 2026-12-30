@@ -315,8 +315,9 @@ pub fn decide(args: DecideArgs, who: &Who, over_ssh: impl FnOnce() -> bool) -> R
 
 /// `secret_decide` on a card that stands for several workers' requests: each is
 /// decided by its own worker, by its own rules and of what waits there then, this
-/// one's by `own`, and none waits for another. Failed only when all are; else the
-/// ones that failed are `missed`, and as open as they were.
+/// one's by `own`, and none waits for another. Failed only when all are, and then as
+/// uncertain when one may have been decided; else the ones that failed are `missed`,
+/// and as open as they were.
 pub fn decide_each(
     args: DecideArgs,
     who: &Who,
@@ -359,7 +360,17 @@ pub fn decide_each(
             .collect()
     });
     if answers.iter().all(Result::is_err) {
-        return answers.into_iter().next().context("No request")?;
+        let uncertain = |answer: &Result<Value>| {
+            let causes = answer
+                .as_ref()
+                .err()
+                .into_iter()
+                .flat_map(|error| error.chain());
+            let mut said = causes.map(ToString::to_string);
+            said.any(|cause| cause.starts_with(WORKER_UNCERTAIN))
+        };
+        let said = answers.iter().position(uncertain).unwrap_or(0);
+        return answers.into_iter().nth(said).context("No request")?;
     }
     let missed = ids
         .into_iter()
@@ -485,6 +496,18 @@ mod tests {
 
     fn read(request: Value) -> Vec<SecretRequest> {
         theirs(WORKER, "b", json!({"requests": [request]})).collect()
+    }
+
+    #[test]
+    fn a_card_none_decided_is_uncertain_when_one_may_have_been() {
+        let args = json!({"request": "r-1", "allow": true, "also": ["r-2", "r-3"]});
+        let args = serde_json::from_value(args).unwrap();
+        let own = |args: DecideArgs| match args.request.as_str() {
+            "r-2" => Err(anyhow!("{WORKER_UNCERTAIN}: it may have been decided")),
+            _ => Err(anyhow!("worker_unreachable: not linked")),
+        };
+        let error = decide_each(args, &Who::Owner, || false, own).unwrap_err();
+        assert!(error.to_string().starts_with(WORKER_UNCERTAIN), "{error:#}");
     }
 
     /// A card a worker raised itself, as it lists it, of `rows`.

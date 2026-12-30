@@ -194,7 +194,7 @@ project already has it, which the refusal names.
 | `vendetta sandbox update-all [--wait]` | [Moves every sandbox onto this install's image](#updates): what the worker does by itself after an install. |
 | `vendetta sandbox image refresh` | Gets it again when this install's differs from the last one (keeping a pinned Claude), and recreates stopped sandboxes onto it, counting one whose runtime calls it running as stopped when this host proves its process gone (never for a runtime on another host or in a VM); running ones are named, never stopped. On a person's worker, it waits up to 15 minutes for that worker to move its running sandboxes itself as their agents finish. One whose agents are busy longer is named, and moves later the same way; it fails, and `people update` with it, when a stopped one could not be recreated, or when that worker's own update failed or it does not answer. |
 | `vendetta sandbox create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container, or whichever of these is missing after one that failed. |
-| `vendetta sandbox start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
+| `vendetta sandbox start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. It stays stopped, with [messages that wait](#its-chats), until you start it, resume a chat, or send another message, or an [update](#updates) recreates it. |
 | `vendetta sandbox recreate NAME [--stop]` | Moves a stopped sandbox onto the current image, keeping its login, history, and clone. The image, the volumes, and room for the new container are there before the old one goes; if the new one then fails, `create` makes it. With `--stop`, a running one is stopped first, and every conversation that was running in it resumes after, on the same conversation; an agent that had no turn yet has nothing to resume and is named as not resumed. A person's Master that ran starts again, turn or not. |
 | `vendetta sandbox remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, its own transcripts and history, `~/projects`) and the clone. [What the history already has of its chats](#its-chats) stays. [Work that is nowhere else](#what-a-removal-would-lose) needs `--force`. A running sandbox is read before it stops, and goes on running when refused; and again after, for work that came meanwhile. |
 | `vendetta sandbox status [NAME] [--json]` | State (as your worker reads it while it runs, with why a sandbox cannot be reached), image (current only when it is what this install builds), memory, link, agents, and unfetched branches, or why they could not be read (`unfetched` is `null` then). |
@@ -352,7 +352,8 @@ can't be deleted: start it first. With a
 
 A message you write to a Claude in a sandbox is saved on this computer first. It waits there while the
 sandbox is busy, stopped, or not reachable, and goes once. One you write to a chat that ended starts the
-sandbox and its Claude. Photos and files go at once or not at all.
+sandbox and its Claude. One that waited already when you stopped the sandbox doesn't: it goes once its
+Claude runs again. Photos and files go at once or not at all.
 
 ## Branches
 

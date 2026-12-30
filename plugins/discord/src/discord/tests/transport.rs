@@ -174,6 +174,8 @@ fn transport_routes_exact_mutations_and_never_copies_route_overrides() {
             &client.render_progress("literal *progress*").unwrap(),
         )
         .unwrap();
+    // A secret card that was hidden comes back with its buttons.
+    client.edit(&target, "400", &rendered).unwrap();
     client.clear_keyboard(&target, "400").unwrap();
     assert_eq!(
         client
@@ -222,6 +224,15 @@ fn transport_routes_exact_mutations_and_never_copies_route_overrides() {
         "q:nonce:0:pick-0:0",
         "q:nonce:0:pick-0:0"
     ));
+    let edited: Vec<bool> = requests
+        .iter()
+        .filter(|request| request.method == "PATCH" && request.path.ends_with("/messages/400"))
+        .map(|request| {
+            let edit = request.json();
+            has_control(&edit, "q:nonce:0:pick-0:0", "q:nonce:0:pick-0:0")
+        })
+        .collect();
+    assert_eq!(edited, [false, true, false]);
     let renamed = requests
         .iter()
         .find(|request| request.method == "PATCH" && request.path == "/channels/300")

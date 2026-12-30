@@ -312,6 +312,29 @@ public_url = "wss://example.invalid:{port}/v1"
             assert len(heard(transcript())[number]) == 1, number
         print('PASS a closed chat goes on with a message, also where its sandbox was stopped', flush=True)
 
+        # Stopped while a message waits, the sandbox stays so until the next one, which takes both there.
+        assert ask(key, 'close_agent', {})[1]['terminated']
+        held, after = str(uuid.uuid4()), str(uuid.uuid4())
+        say(key, held, f'SAVEDMSG {FIRST + 9}')
+        # No worker is there to give it to the Claude it may have started.
+        workers[-1][1].send_signal(signal.SIGKILL)
+        workers[-1][1].wait()
+        assert kill('stop'), boxes.state(container)
+        start_worker()
+
+        def stands(request):
+            rows = log_rows(state, scratch / 'log-stopped') or ()
+            return next((row[2:4] for row in rows if row[0] == request), (None, None))
+        wait(lambda: stands(held) == ('waiting', 'sandbox_stopped'), lambda: f'{stands(held)}\n{told()}', timeout=90)
+        time.sleep(5)  # sleep-ok: nothing is to happen
+        assert not running() and stands(held)[0] == 'waiting', f'{stands(held)}\n{told()}'
+        say(key, after, f'SAVEDMSG {FIRST + 10}')
+        wait(lambda: stands(held)[0] == stands(after)[0] == 'read', lambda: f'{stands(held)}\n{told()}', timeout=240,
+             step=1)
+        taken = heard(transcript())
+        assert len(taken[FIRST + 9]) == len(taken[FIRST + 10]) == 1, taken
+        print('PASS a stopped sandbox stays stopped until the next message, which brings the one that waited', flush=True)
+
         # Taken back before it went, it reaches none.
         assert ask(key, 'close_agent', {})[1]['terminated']
         request = str(uuid.uuid4())

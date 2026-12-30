@@ -272,5 +272,19 @@ fn work_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<Vec<String>> 
     Some(ids)
 }
 
+/// Whether the helper of harness `id`'s root `root`, started at `start`, says its
+/// session keeps an older Mod than is installed.
+pub fn outdated(id: &str, root: u32, start: &str) -> bool {
+    outdated_in(&vendetta_protocol_rt::records_directory(), id, root, start)
+}
+
+fn outdated_in(dir: &Path, id: &str, root: u32, start: &str) -> bool {
+    native::earlier_records(dir, id, root, start, Path::new(""))
+        .iter()
+        .filter(|(_, gone)| !gone)
+        .filter_map(|(path, _)| NativeRecord::read(path))
+        .any(|record| record.outdated)
+}
+
 #[cfg(test)]
 mod tests;

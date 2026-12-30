@@ -17,6 +17,7 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 - Preserve topic IDs, cursors, owner pinning, private metadata, uncertain-delivery checkpoints, existing bindings, and process-only provider promotion. Never merge distinct conversations by project/title.
 - A state that can't load alerts the owner.
 - Create OMP/Codex/Claude topics only once a conversation ID is known: no orphan or duplicate topics.
+- A creation nobody confirmed is never repeated on Telegram and Discord. The app finds the chat or group it made, so there it is made good: the chat it has, else a new one, never a second.
 - Private-chat topic archive/resume is local routing state: never call Telegram's supergroup-only close/reopen.
 - Telegram topic names lead with a status symbol from observed state, not terminal titles; completion changes it with no extra message. Discord channel names never change after creation.
 - Discord status: pinned cards and a project-grouped dashboard, every entry kept across bounded pages. Display receipts stay apart from input/reply checkpoints; reconcile by exact bot-message ID; never replay uncertain message creation.

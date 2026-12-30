@@ -363,6 +363,7 @@ impl State {
             chat: Some(chat),
             launch: Some(launch),
             fleet_key: None,
+            made_for: None,
             worker: None,
             place: None,
             picture: None,
@@ -443,11 +444,15 @@ impl State {
             && meta.group == self.group_of(project)
     }
 
-    /// Chats the router bound: their launch has done its work, but one still
-    /// starting keeps it, for Retry to find what it began.
+    /// Chats the router bound: what they were made for is known by that, and
+    /// their launch has done its work, but one still starting keeps it, for
+    /// Retry to find what it began.
     pub(crate) fn launches_bound(&mut self, chats: &[BoundChat]) {
         let mut changed = false;
         for chat in chats {
+            if let Some(meta) = self.persisted.topics.get_mut(&chat.topic) {
+                changed |= meta.made_for.take().is_some();
+            }
             if let Some(meta) = self.persisted.topics.get_mut(&chat.topic)
                 && meta.start.is_none()
                 && meta
@@ -460,7 +465,7 @@ impl State {
             }
         }
         if changed && let Err(error) = self.save() {
-            eprintln!("app: a bound chat's launch was not saved: {error:#}");
+            eprintln!("app: a bound chat was not saved: {error:#}");
         }
     }
 

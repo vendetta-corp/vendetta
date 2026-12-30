@@ -65,6 +65,7 @@ fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat
         known,
         replaced: false,
         first_session: String::new(),
+        outdated: false,
     };
     fs::write(
         dir.join(format!("bridged-native-1-1-{helper}-1.json")),
@@ -171,4 +172,23 @@ fn the_worker_says_each_new_helper_failure_once_and_never_an_old_one() {
     // Started over: read from its start.
     std::fs::write(&path, "fresh\n").unwrap();
     assert_eq!(super::new_failures(&path, &mut read), ["fresh"]);
+}
+
+#[test]
+fn only_a_running_helper_says_its_session_keeps_an_older_mod() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let start = vendetta_protocol_rt::process::process_start(std::process::id());
+    let mark = |helper: &str| {
+        record(dir.path(), 4_000_000, State::Idle, None, 1);
+        let gone = dir.path().join("bridged-native-1-1-4000000-1.json");
+        let mut told = NativeRecord::read(&gone).unwrap();
+        told.outdated = true;
+        fs::write(&gone, serde_json::to_vec(&told).unwrap()).unwrap();
+        let path = dir.path().join(format!("bridged-native-1-1-{helper}.json"));
+        fs::rename(gone, path).unwrap();
+        super::outdated_in(dir.path(), "bridged", 1, "1")
+    };
+    assert!(!mark("4000000-1"));
+    assert!(mark(&format!("{}-{start}", std::process::id())));
+    assert!(!super::outdated_in(dir.path(), "bridged", 1, "2"));
 }

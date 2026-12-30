@@ -2,7 +2,7 @@ import { describeQuestion, nativeAnswer, sameNativeAnswer, sameValue, questionRa
 import { Approved } from './approvals.js';
 import { answersPlan, awaitPlan, planOf, tookAnswer } from './plans.js';
 import { TaskSnapshots } from './tasks.js';
-import { executable } from './host.js';
+import { executable, version as modVersion } from './host.js';
 import { generateTitle } from './titles.js';
 import { localCommand, answerCommand, refusal } from './answers.js';
 import { LiveReply } from './live.js';
@@ -1257,7 +1257,7 @@ export class NativeBridge {
     // A root question open too shows first: the helper takes an approval only as one.
     const approvals = state === 'approval' ? this.approvals() : [];
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state,
-      can_submit: this.canSubmit(), keeps_ids: true, live: true, question, ...(question ? { question_call: this.asked()[0] } : {}), todos: this.tasks.snapshot(), todos_supported: true,
+      can_submit: this.canSubmit(), mod: modVersion, keeps_ids: true, live: true, question, ...(question ? { question_call: this.asked()[0] } : {}), todos: this.tasks.snapshot(), todos_supported: true,
       tools: this.suspended || !(this.state === 'running' || (this.state === 'idle' && this.working.size)) ? [] : this.subagentTools(), 
       subagents: this.suspended ? [] : this.subagents(), usage: this.usage,
       ...(this.effort ? { effort: this.effort } : {}),

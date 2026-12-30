@@ -184,6 +184,12 @@ fn auto_is_offered_with_several_computers_until_the_owner_sets_a_place() {
     assert_eq!(shows(&b, true, true)["default_place"], "host");
     b.owner("project_set", json!({"id": "chats", "default_place": AUTO}));
     assert_eq!(shows(&a, true, false)["default_place"], "b");
+    // By A's own name, as the coordinator's app relayed through A names it.
+    a.owner("project_set", json!({"id": "chats", "default_place": "a"}));
+    assert_eq!(shows(&a, true, true)["default_place"], "host");
+    let gone = json!({"id": "chats", "default_place": "gone"});
+    let refused = format!("{:#}", a.try_owner("project_set", gone).unwrap_err());
+    assert!(refused.contains("place_unknown"), "{refused}");
 }
 
 /// From a folder that only A's checkout has, as the chooser starts it: each

@@ -168,7 +168,8 @@ pub(crate) const RELAY_LAG_MS: u64 = 2_000;
 /// Whether a message counts as unread once past its chat's read marker, as
 /// the apps count it: an agent's, not a history copy, a worker's note, a
 /// Progress card or update, a turn's running Progress copy, or its in-between
-/// responses. A timer is news as it starts, as the apps show it.
+/// responses, nor one emptied to hide it. A timer is news as it starts, as the
+/// apps show it.
 pub(super) fn counts_unread(message: &wire::Message) -> bool {
     message.from == Sender::Agent
         && !message.history
@@ -176,6 +177,8 @@ pub(super) fn counts_unread(message: &wire::Message) -> bool {
         && !is_progress(message)
         && message.format != TextFormat::Progress
         && message.responses.is_empty()
+        && !(message.text.trim().is_empty()
+            && vendetta_kit::models::Message::from_wire(message.clone()).is_blank())
 }
 
 /// A Progress card or update: it notifies no one and counts as read.

@@ -110,13 +110,7 @@ impl Runtime {
                             vendetta_protocol_rt::Client::connect(&control, name)?
                         );
                         // Subscribe before the first full read so no change is missed.
-                        let mut topics = vec![Topic::Agents, Topic::Transcripts,
-                            Topic::History, Topic::Deletions, Topic::Alerts, Topic::Live, Topic::Prompts,
-                            Topic::Shares, Topic::Notes, Topic::People, Topic::Harnesses];
-                        if secret_approvals {
-                            topics.push(Topic::Secrets);
-                        }
-                        client.subscribe(&topics)?;
+                        client.subscribe(&topics(secret_approvals))?;
                         let backend = Backend::client(client.clone());
                         let transcriber = vendetta_transcription::Worker::offered(&client, control.clone(), name)?
                             .map(|worker| Box::new(worker) as Box<dyn vendetta_transcription::Transcriber>);
@@ -354,4 +348,41 @@ fn spawn_pump(
             }
             inbox.notify();
         })
+}
+
+/// What the router hears of: each topic whose events change what it shows.
+fn topics(secret_approvals: bool) -> Vec<Topic> {
+    let mut topics = vec![
+        Topic::Agents,
+        Topic::Transcripts,
+        Topic::History,
+        Topic::Deletions,
+        Topic::Alerts,
+        Topic::Live,
+        Topic::Prompts,
+        Topic::Shares,
+        Topic::Notes,
+        Topic::People,
+        Topic::Harnesses,
+    ];
+    if secret_approvals {
+        // A card is hidden while its workers are not linked.
+        topics.extend([Topic::Secrets, Topic::Workers]);
+    }
+    topics
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vendetta_protocol::{Event, secrets::Changed};
+
+    #[test]
+    fn a_router_that_shows_secret_cards_hears_what_changes_them() {
+        let changed = vec![Changed::Requests];
+        for event in [Event::Secrets { changed }, Event::Workers] {
+            assert!(topics(true).contains(&event.topic()));
+            assert!(!topics(false).contains(&event.topic()));
+        }
+    }
 }

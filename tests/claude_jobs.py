@@ -25,7 +25,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from fixtures import anthropic_model, build, git_env, tmux_end  # noqa: E402
+from fixtures import anthropic_model, build, claude_mod, git_env, tmux_end  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
 PROGRAMS = ('vendetta', 'vendetta-harness-claude', 'vendetta-terminal-tmux')
@@ -206,7 +206,7 @@ def check(headless):
             before = helpers()
             if not headless:
                 # Claude reloads a changed Mod as the turn ends.
-                for script in (config / 'skills/vendetta/hooks').glob('*.js'):
+                for script in claude_mod.modules(config).glob('*.js'):
                     with script.open('a') as mod:
                         mod.write('\n// A deploy changed the Mod.\n')
             stopped = rpc.call('interrupt_agent', {'id': agent()['id']})
