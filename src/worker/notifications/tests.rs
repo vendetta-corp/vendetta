@@ -712,6 +712,46 @@ fn an_approval_question_or_limit_soon_after_another_event_is_told() {
     }
 }
 
+/// agy's permission prompt, which only its screen shows, is listed as `input`
+/// with no question pending: a wait, not the end of a turn.
+#[test]
+fn a_prompt_only_the_screen_shows_is_told_as_a_wait() {
+    vendetta_layers_testing::serve();
+    let at = |state: &str, detail: &str, at_ms: i64| {
+        let mut agents = waiting_at(state, false, at_ms);
+        agents[0]["detail"] = detail.into();
+        agents
+    };
+    let told = |transitions: &mut Transitions, listings: &[(&str, &str, i64)]| {
+        let start = Instant::now();
+        for (state, detail, at_ms) in listings {
+            transitions.observe(&at(state, detail, *at_ms), start);
+        }
+        let due = transitions.due(start + HOLD);
+        due.iter()
+            .map(|alert| (alert.activity, alert.managers_only))
+            .collect::<Vec<_>>()
+    };
+    let tool = "Tool: run_command";
+    let mut transitions = Transitions::default();
+    let end = [
+        ("running", "Working", 1_000),
+        ("input", "Turn complete · ready for you", 10_000),
+    ];
+    assert_eq!(told(&mut transitions, &end), [(Activity::Completed, false)]);
+    // The next turn asks for a permission, dated by the call that needs it,
+    // and once allowed for another.
+    for at_ms in [15_000, 19_000] {
+        let asks = [
+            ("running", tool, at_ms),
+            ("input", "Permission needed", at_ms),
+        ];
+        assert_eq!(told(&mut transitions, &asks), [(Activity::Input, false)]);
+        // The allowed command still runs, and one reading takes it for a prompt.
+        assert_eq!(told(&mut transitions, &asks), []);
+    }
+}
+
 /// One event a hook and a listing tell, or the listing shows again, alerts once.
 #[test]
 fn one_wait_shown_twice_is_told_once() {
@@ -729,7 +769,7 @@ fn one_wait_shown_twice_is_told_once() {
     let mut transitions = hook(Activity::Approval, 9_000);
     let copy = [("running", false, 9_010), ("approval", false, 9_020)];
     assert_eq!(told_of(&mut transitions, &copy), []);
-    // agy's question is listed as an end, by the same record.
+    // agy's question is listed with none pending, by the same record.
     let mut transitions = hook(Activity::Input, 9_000);
     let asked = [("input", false, 9_000)];
     assert_eq!(told_of(&mut transitions, &asked), []);

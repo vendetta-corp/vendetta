@@ -80,15 +80,9 @@ impl Alerted {
     fn is(&self, observed: &Observed, apart: Duration) -> bool {
         let dated = self.at_ms > 0 && observed.updated_ms > 0;
         let between = self.at_ms.abs_diff(observed.updated_ms);
-        match (self.activity, observed.activity) {
-            // A listing may show the very record of a wait as a turn's end: agy's
-            // questions are asked on its screen, so its record names none.
-            (Activity::Input | Activity::Approval, Activity::Completed) => dated && between == 0,
-            (told, seen) => {
-                (told == seen || told == Activity::Error && seen == Activity::Completed)
-                    && (!dated || between < apart.as_millis() as u64)
-            }
-        }
+        let (told, seen) = (self.activity, observed.activity);
+        (told == seen || told == Activity::Error && seen == Activity::Completed)
+            && (!dated || between < apart.as_millis() as u64)
     }
 }
 
@@ -543,9 +537,15 @@ impl Transitions {
                     let seen = self.opened.insert(process.to_owned(), at);
                     seen.is_some_and(|seen| at > seen)
                 });
+            let detail = agent["detail"].as_str().unwrap_or("");
+            let refused = !agent["auth_failed"].is_null();
+            // A prompt read off its screen, agy's, is no pending question.
+            let prompted = state == "input"
+                && !refused
+                && Activity::of(vendetta_protocol::State::Input, detail) == Activity::Input;
             let waits = match state.as_str() {
                 "approval" => !another,
-                "input" => question,
+                "input" => question || prompted,
                 state => matches!(state, "limited" | "unknown"),
             };
             if !waits {
@@ -559,7 +559,6 @@ impl Transitions {
             {
                 states.insert(process.to_owned(), previous.clone());
             } else if let Some((was, asked)) = previous {
-                let detail = agent["detail"].as_str().unwrap_or("");
                 let activity = match state.as_str() {
                     "approval" if was != "approval" || another => Some(Activity::Approval),
                     "limited" if was != "limited" => Some(Activity::Limited),
@@ -568,8 +567,9 @@ impl Transitions {
                     "idle" | "input"
                         if (was == "running" || was == BACKGROUND) && detail != "Interrupted" =>
                     {
-                        let refused = !agent["auth_failed"].is_null();
-                        Some(if refused || detail.starts_with("Agent error") {
+                        Some(if prompted {
+                            Activity::Input
+                        } else if refused || detail.starts_with("Agent error") {
                             Activity::Error
                         } else {
                             Activity::Completed
