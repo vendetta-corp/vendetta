@@ -869,6 +869,10 @@ extension MockSocket {
                 self.push(["type": "narration_result", "request": request, "ok": true, "parts": .number(Double(pieces.count))])
             }
         case "queue":
+            if frame["action"].string == "add", Self.heldQueued != nil {
+                Self.heldQueued?.append(frame)
+                return
+            }
             let topic = frame["topic"].string ?? ""
             var items = MockSocket.queues[topic] ?? []
             switch frame["action"].string {

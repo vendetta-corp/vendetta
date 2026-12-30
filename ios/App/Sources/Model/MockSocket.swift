@@ -93,6 +93,21 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         ]
     ]
     nonisolated(unsafe) static var queueId = 2
+    /// Messages added to a queue wait here, unanswered, until `answerQueued`; nil answers at once.
+    nonisolated(unsafe) static var heldQueued: [JSON]?
+
+    /// Answers the messages held in `heldQueued`: takes them, or refuses them with `refusal`.
+    func answerQueued(refusal: String? = nil) {
+        let held = Self.heldQueued ?? []
+        Self.heldQueued = nil
+        for frame in held {
+            if let refusal {
+                push(["type": "queue_result", "request": frame["request"], "ok": false, "message": .string(refusal)])
+            } else {
+                handle(frame)
+            }
+        }
+    }
     /// The owner's uploads, as the server holds them.
     nonisolated(unsafe) static var uploads = MockUploads()
     /// The sends this server took, by client ID, with the message each made, as

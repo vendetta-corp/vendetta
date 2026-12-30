@@ -274,6 +274,20 @@ extension AppModel {
         }
     }
 
+    /// Queues a chat's draft for after the turn. It stays the draft until the server took it,
+    /// and past that where the owner has changed it since.
+    func queueDraft(_ text: String, topic: String, mentions: JSON = []) async {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty, queueing[topic] == nil else { return }
+        queueing[topic] = typed
+        setDraft(text, for: topic)
+        if await queue("add", topic: topic, text: typed, mentions: mentions),
+           draft(topic).trimmingCharacters(in: .whitespacesAndNewlines) == typed {
+            setDraft("", for: topic)
+        }
+        queueing[topic] = nil
+    }
+
     // MARK: Push
 
 }
