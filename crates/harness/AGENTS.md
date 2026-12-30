@@ -13,9 +13,7 @@
 - Where `tools_register` and `tools_import` write is one home per harness plugin: the user's, or
   `VENDETTA_TEST_HARNESS_HOME` (`tools_import::test_home`, set for every owned worker by
   `tests/fixtures/own_folders.py`, which first asks each plugin binary `tools-home` and refuses a
-  stale one). `tests/run.py` hashes the real configs before and after a run
-  (`tests/fixtures/real_harness.py`) and fails it naming a changed file; what the owner's own
-  worker registers there (into `$HOME/.local/state/vendetta/tools/host/`) is left out.
+  stale one). A run that changes a real config fails (`tests/fixtures/real_harness.py`).
 - `Served` (`real_home.rs`) refuses `tools_register` and `tools_import` removal unless the worker's state
   folder is exactly `$HOME/.local/state/vendetta` (never a person's worker, `VENDETTA_PERSON`) or the test
   home is set; the refusal shows in `vendetta tools status`. New config writes stay behind it.

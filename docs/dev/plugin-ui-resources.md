@@ -6,20 +6,17 @@ sandboxes as a [plugin page](plugin-ui.md). Worker side: `src/control/methods/re
 
 ## Sampling
 
-- This host every 2 s from `/proc` and `statvfs` (`/`, `/home`, container storage, once
-  per filesystem); network counts physical interfaces only. History: 10 s averages, 15 min.
-- Agents every 10 s: this worker's own (`list_agents {local: true}`), measured by their
-  `vendetta-agent-*` scope's cgroup; an agent outside a scope is left out.
-- Sandboxes: `sandbox_stats` every 10 s, disk every 10 min.
-- Fleet: other workers' `snapshot`s via `fleet_resources` every 10 s; an enrolled worker
-  that doesn't answer is `unreachable`: its figures are held 10 min, "As of" their time.
-- macOS (`macos.rs`): kernel calls only, never a spawned tool; it gives CPU and memory
-  for this user's processes only, and an agent is its process tree, not a scope.
-- Every read is bounded (files ≤ 256 KiB, call deadlines). Sampling runs in the watched
+The intervals are `main.rs`'s constants.
+
+- This host: `/proc` and `statvfs`, once per filesystem; network counts physical interfaces only.
+- Agents: this worker's own, measured by their `vendetta-agent-*` scope's cgroup; one outside
+  a scope is left out.
+- Fleet: other workers' `snapshot`s via `fleet_resources`; an enrolled worker that doesn't
+  answer is `unreachable`: its figures are held a while, "As of" their time.
+- macOS (`macos.rs`): kernel calls only, never a spawned tool; an agent is its process tree.
+- Every read is bounded. Sampling runs in the watched
   main loop with the service; worker calls run on a second connection in their own
   watched loop, so a slow answer never holds up the page.
-- Test timers: `VENDETTA_TEST_RESOURCES_SLOW_MS`, `…_RESOURCES_HOLD_MS`,
-  `…_DASHBOARD_RESOURCES_MS`.
 
 ## Page and nav
 
@@ -28,8 +25,7 @@ sandboxes as a [plugin page](plugin-ui.md). Worker side: `src/control/methods/re
 
 - A host's section is `collapsed` only when there is more than one host.
 - `nav` `status` is the busiest host's CPU, `tone: ask` on any warning. Each change resends
-  the whole contributions list to every app, so it is republished only on a tone change,
-  a 5-point move, or a minute after a smaller one (`page::Nav`).
+  the whole contributions list to every app, so `page::Nav` holds small moves back.
 - A warning is tone `ask` on host and gauge, and a notice (`HostView::warnings`).
 
 ## Figures
@@ -45,8 +41,7 @@ How `meter`, `sparkline`, and `table` draw on every client:
   never shifts its neighbours.
 - Colour only carries meaning: no tone is the usage colour, `ask` a warning, `alarm` past
   it, `muted` off or stopped.
-- `meter`: title, figure at the line's end, thin bar to `value`, `caption` beneath.
-  `compact` (a section's `trailing`) is a fixed width so a row of them lines up.
-- `sparkline`: no axes, oldest first, scaled to `max` (else the largest point), faint fill,
-  `null` a gap; `bars` one bar per point. `caption` sits beside the title.
-- `table`: `align: end` columns are figures; a `muted` row is dimmed.
+- `meter`: figure at the line's end, thin bar, `caption` beneath. `compact` (a section's
+  `trailing`) is a fixed width so a row of them lines up.
+- `sparkline`: no axes, faint fill; `caption` sits beside the title.
+- `table`: `align: end` columns are figures.

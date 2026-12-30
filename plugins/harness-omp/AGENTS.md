@@ -17,9 +17,9 @@
 - A root session's system prompt gets the `vendetta` skill line and the owner's workflows
   (`vendetta workflow mine`, at most every 30 s, last text kept on failure) in
   `before_agent_start`; a task agent's gets neither.
-- The message log names the owner's message by omp's own stamp, never by its words: omp stamps a
-  message inside the send, so the record stamped in that send's window alone is it (`storedRows`).
-  A stamp that fits two sends, or none, names nothing.
+- The message log names the owner's message by omp's own stamp, never by its words: the record
+  stamped in that send's window alone is it (`storedRows`). A stamp that fits two sends, or none,
+  names nothing.
 - Its rows stay as first written: omp cuts old records short in place (`/shake`, pruning).
 - `dialog_ends` tells how the root's permission dialogs and plan reviews ended; what the owner
   neither allowed nor denied is not told.
@@ -33,10 +33,10 @@
   that final. A written `vendetta.toml`'s error (`vendetta project check`, 3 s, failure silent)
   joins the tool's result.
 - Every async job (tasks, bash, eval) but a server (`vendetta_harness::serving`) keeps a finished
-  turn running until it ends, published as `background`. A shell job names the processes
-  of the commands it runs (`commands`, from omp's own `AsyncJobManager`, imported by a literal
-  specifier: omp resolves no other); the worker judges them. One that names none counts.
-  omp makes a job's id of its command: write only its hash.
+  turn running until it ends, published as `background`. A shell job names its commands' processes
+  (`commands`, from omp's own `AsyncJobManager`, imported by a literal specifier: omp resolves no
+  other) for the worker to judge; one that names none counts. omp makes a job's id of its command:
+  write only its hash.
 - omp awaiting its jobs (`awaitingAsyncWork`) has ended its turn, `willContinue` or not.
 - A selector or view in omp's terminal never holds a message (it goes natively); a slash
   command (typed) is refused while one covers the editor (`/tree`'s Enter switches session).
@@ -62,16 +62,14 @@
   even mid-turn and outside tmux; refused while a question or approval is open.
 - omp tells extensions of no model or effort change, but writes each to its session file: a watch
   on that file compares the two in memory and moves `choice_ms`. A session with no file yet has none.
-- Titles: in tmux the pane title stands. Outside, the worker asks the harness for the title of
-  the transcript omp holds open (`<time>_<id>.jsonl`), else of the conversation by its id (omp
-  also holds a lock named for it open), at most every 5 s: omp rewrites an empty title slot in
-  place once it names the conversation.
+- Titles: in tmux the pane title stands. Outside, the worker asks the harness, at most every 5 s,
+  for the title of the transcript omp holds open (`<time>_<id>.jsonl`), else of the conversation by
+  its id (from the lock omp holds open): omp fills an empty title slot in place once it names it.
 - `--vendetta-name=NAME` (one token) is given to a new root session once with
   `setSessionName`, unless it has a name.
 - The model picker: `ctx.models.list()` once per process, after omp's refresh behind its start,
   and from `omp models refresh` (`src/models.rs`, hourly; only that sets `as_of_ms`).
-  Kept per login and source in `omp-models.json`; `anthropic` is Claude, `openai-codex`
-  ChatGPT, `google-*` Google, the rest `native`. A routed provider's list is the
+  Kept per login and source in `omp-models.json`. A routed provider's list is the
   coordinator's. A session replaces only its own logins' lists, an empty one too. Each names
   omp's default, run by a start with no model.
 

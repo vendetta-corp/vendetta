@@ -2,13 +2,9 @@
 
 The gate's own costs: [gate.md](gate.md).
 
-## Where time goes
-
-- An edit in `protocol` or `app-wire` rebuilds most other crates, in each of several profiles: keep churn in those crates low.
-- Every rebuild of a large crate expands its heavy macros again (`anyhow::ensure!`, `json!`, derives).
-
 ## Rules
 
+- An edit in `protocol` or `app-wire` rebuilds most other crates, in several profiles: keep churn there low.
 - One feature set for `cargo build` and `cargo test`, else `protocol` and its dependents compile twice:
   no behaviour depends on a feature, and JsonSchema stays unconditional. The one exception is
   chat-router's `testing` (timings).
@@ -36,6 +32,4 @@ plugin, one test binary, nightly-only flags.
 ## Scripts
 
 `scripts/build-speed/`: `scc.py DIR DEPTH` (module cycles), `items.py DEPTH` (items per edge),
-`timings.py HTML` (cargo `--timings` summary and critical path), `edits.sh WT PROFILE OUT FILE...`
-(one-line edit rebuild times). Expansion sizes: `RUSTC_BOOTSTRAP=1 cargo rustc -p CRATE --lib
--- -Zmacro-stats`; passes: `-Ztime-passes`.
+`timings.py HTML` (cargo `--timings`), `edits.sh WT PROFILE OUT FILE...` (one-line edit rebuild times).

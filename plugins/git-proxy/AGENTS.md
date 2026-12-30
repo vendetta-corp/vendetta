@@ -25,6 +25,5 @@ before the container starts.
 - On a coordinator (`docs/dev/coordinator-proxies.md`) it serves each worker's targets as that
   worker gives them, the token on the coordinator's host only; a joined worker mirrors each
   `git.sock` and `gitconfig` as bytes over its link and runs no git proxy of its own.
-- The git and Claude proxies are independent: each runs, and targets get its folder and
-  socket, without the other. A person's sandbox never fails to start because the git proxy is
+- It runs without the Claude proxy (`plugins/claude-proxy/AGENTS.md`, "Independence"). A person's sandbox never fails to start because the git proxy is
   off: its folder is made empty and served once the plugin runs.

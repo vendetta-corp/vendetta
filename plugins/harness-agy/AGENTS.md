@@ -9,9 +9,9 @@
   (`conversation_summaries.db`), read-only, waiting at most 200 ms on agy's lock. A title
   lands after the last transcript write, hence `index_titles`.
 - `src/log.rs`: what the message log takes. A step names no call, so `placed` finds its reply by looking
-  back; a call is `agy-CREATED_AT-STEP-INDEX`, as `/rewind` goes on in the same file with step numbers
-  it used. The conversation's index entry is written to `scratch/.vendetta-index.json` for the coordinator's
-  copy. agy resumes from `conversations/ID.db`, which is not copied: without it the copy only reads.
+  back; a call is `agy-CREATED_AT-STEP-INDEX`, as `/rewind` reuses step numbers in the same file.
+  The conversation's index entry goes to `scratch/.vendetta-index.json` for the coordinator's copy, which
+  only reads: agy resumes from `conversations/ID.db`, not copied.
 - `src/install.rs`: `~/.gemini/config/plugins/vendetta/` (hooks, links to a target's tools);
   in agy's `settings.json`, `trustedWorkspaces` and no survey.
 - `src/screen.rs` reads agy's screen for what hooks never say; `src/blocker.rs` reads pickers;
@@ -24,7 +24,7 @@
 
 ## Behavior to preserve
 
-- A hook never fails agy: on failure it prints nothing. PreToolUse never prints: agy reads
+- A failing hook prints nothing, so it never fails agy. PreToolUse never prints: agy reads
   any JSON there without a `decision` as a refusal.
 - A subagent's events (`conversationId` ≠ `rootConversationId`) record and get nothing. A
   status names agy's tool at most, never a prompt, answer or argument.
@@ -33,7 +33,7 @@
   `scratch/.vendetta-workflows`).
 - A Stop with `fullyIdle` false ends the turn, what still runs as background work; agy wakes it as
   each ends.
-- What runs beside a reply is read by `src/jobs.rs` alone: the hook's count, the keeper's and the lists go by it.
+- What runs beside a reply is read by `src/jobs.rs` alone, for the hook, the keeper and the lists.
 - Dead `vendetta://` links go back once (`executionNum` 0; `continuationActive` stays false
   across agy's blocks); the reader skips the final for the `SYSTEM_MESSAGE` agy writes.
 - A written `vendetta.toml` is checked (`check_project_file`, 3 s); its error replaces the
@@ -58,21 +58,21 @@
 - An interrupt runs no hook: one mid-step leaves a `CANCELED` record; otherwise the pane read
   makes it idle once the footer shows no turn or task. agy may end a turn idle with a task
   running, so a quiet idle or waiting agent's pane is read every 10 s too.
-- A terminal says that it compacts by its spinner alone ("Compacting conversation…").
-- Stopped in a terminal, agy puts what is queued back in its prompt, beside what the owner types: no Send
+- A terminal shows compacting by its spinner alone ("Compacting conversation…").
+- Stopped in a terminal, agy puts what is queued back in its prompt, beside the owner's typing: no Send
   now and no take back there.
 - Never type Ctrl+C: agy then waits for a second one to exit. Interrupt keys go one at a time,
   the screen read after each (`interrupt_step`): Esc, then `/tasks`, `k` per running task, Esc.
   The call answers after the first key, the rest on their own thread; none typed refuses it.
 - A typed prompt is confirmed on the screen (`typed`: the newest `>` prompt, a line of a
   joined one, or a `▸` queued one, cut with `...` in a narrow pane, counted against those
-  before), or by its row in the transcript, which also has what the screen can't show: a long
-  one, or one behind what Esc put back, whose row is both together. That proves it only where the
-  prompt showed those words for sure (`standing`: one row, not cut). Still in the prompt it gets
-  Enter once more; else the send is an error, never `submitted`. Queued prompts run joined line by line (`joins_queued`): each
-  reads delivered; the apps show no extra bubble.
-- The reply under way is only in the conversation's own database (`src/live.rs`), in a format of
-  agy's: read while a read waits, read-only, and what doesn't fit is no text, never an error.
+  before), or by its row in the transcript, for what the screen can't show: a long one, or one
+  behind what Esc put back, whose row is both together. That proves it only where the prompt surely
+  showed those words (`standing`: one row, not cut). Still in the prompt, it gets Enter once more;
+  else the send is an error, never `submitted`. Queued prompts run joined line by line
+  (`joins_queued`): each reads delivered; the apps show no extra bubble.
+- The reply under way is only in the conversation's own database (`src/live.rs`), in agy's own
+  format: read only while a read waits, never written, and what doesn't fit is no text, never an error.
 - A command (`/model`, `/effort`) shows its name, agy's answer under it: "Invalid …" makes it
   an error with agy's words, never `changed`. A model id naming its effort
   (`gemini-4-neon-medium`) takes no `--effort`.
@@ -95,7 +95,7 @@
 - A provider's fault comes as a reply's words, then `end_turn`: `faults.rs` says it in fixed sentences.
   agy's own words go to no record or error. A server's fault is gone on after, by every keeper's rule
   (`again.rs`); a failed connection is not.
-- `/compact` tells no more than its end, and the usage it sends is the summary's own, never shown. agy
+- `/compact` tells only its end; the usage it sends is the summary's own, never shown. agy
   gives no sign of one it makes by itself.
 - **Always allow** stands only where its text quotes all it allows, agy's warning under it.
 - A plan is a file and the turn ends: approving or changing it sends the next prompt.

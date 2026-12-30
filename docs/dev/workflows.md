@@ -6,7 +6,7 @@
 
 - `workflows/default/` is the built-in `default`, compiled in and always loaded; `[workflows.default]` holds only its settings.
 - Delivery by harness capability: `system_instructions` harnesses read `agent_instructions` themselves (root sessions only, 30 s cache, last text kept on a failed read); `launch_instructions` (Codex) gets them as launch arguments at create and each restore (at most 8 KiB, never in the launch journal); others, or any whose text changed, get `workflows::preamble` ahead of the first send, once per process and digest.
-- A sandbox's asks go to its host (`host.rs`); the host takes only the agent's key and named role and finds it in the sandbox's listing.
+- Of a sandbox's ask the host takes only the agent's key and named role, and finds it in the sandbox's listing.
 
 ## Behavior to preserve
 
@@ -20,7 +20,3 @@
 - Composed text lives in memory only; state keeps names, commits, and digests.
 - A harness's own subagents and teammates get no workflow text.
 - Fetches run in a method's connection thread or a page job, never a watched loop; `agent_instructions` and `team_settings` read only what the worker holds.
-
-## Validation
-
-Delivery changes run the extensions' tests (`tests/omp.test.ts`, `tests/opencode.test.ts`, the Mod's `bridge.test.mjs`).
