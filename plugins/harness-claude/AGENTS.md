@@ -122,6 +122,9 @@ plan or other dialog, or close a panel.
 - A plan (`plans.js`) is answered in its hook; a changed one has a new id; Claude sets the mode. Claude reads the
   plan's file again once it is approved, either way, so the call returns only with the text approved: another one
   is asked about anew, in the same call and back in plan mode (`plansOn`).
+  Headless (`keep/asks.rs`), the file is read as the approval comes, and a changed plan is asked about under a new
+  id. The answer carries the text shown, never the very text Claude asked with: only then does Claude leave its
+  file unread. The mark it then puts on the result, that the owner edited the plan, is taken off (`keep/hooks.rs`).
   Person-only and capped dialogs are only told (`terminal`).
 - Never answer trust dialogs. Managed launches pre-accept trust for the git root (or
   directory) via `hasTrustDialogAccepted` under Claude's config lock and set

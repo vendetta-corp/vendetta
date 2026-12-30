@@ -394,7 +394,7 @@ fn a_plan_is_shown_whole_and_approved_without_what_its_card_leaves_out() {
     let answer = replied(&mut keeper);
     assert_eq!(
         answer["updatedInput"],
-        json!({"plan": "# the plan", "planFilePath": "/p/plans/hello.md"})
+        json!({"plan": "# the plan\n", "planFilePath": "/p/plans/hello.md"})
     );
     hears(&mut keeper, PLAN);
     let words = json!({"op": "approve", "approval_id": id, "allow": false, "words": "Smaller"});
@@ -402,6 +402,134 @@ fn a_plan_is_shown_whole_and_approved_without_what_its_card_leaves_out() {
     let answer = replied(&mut keeper);
     assert_eq!(answer["behavior"], "deny");
     assert!(answer["message"].as_str().unwrap().ends_with("\n\nSmaller"));
+}
+
+#[test]
+fn a_plan_whose_file_changed_is_asked_about_again_and_goes_on_as_shown() {
+    let (mut keeper, folder) = keeper();
+    let file = folder.path().join("hello.md");
+    let mut asked: Value = serde_json::from_str(PLAN).unwrap();
+    let first = "# the plan\r\n";
+    asked["request"]["input"]["plan"] = json!(first);
+    asked["request"]["input"]["planFilePath"] = json!(file);
+    let approves = |keeper: &mut Keeper| {
+        let id = snapshot(keeper).approvals[0].id.clone();
+        let command = json!({"op": "approve", "approval_id": id, "allow": true});
+        let said = answered(ask(keeper, command)).unwrap();
+        (
+            id,
+            serde_json::from_str::<Value>(&said).unwrap()["ok"] == true,
+        )
+    };
+    std::fs::write(&file, first).unwrap();
+    keeper.heard(&asked);
+    let mut ids = Vec::new();
+    // Each change since the card is a card of its own; one back to what Claude asked with too.
+    for now in ["# another\n", "# the plan\n", "# the plan"] {
+        std::fs::write(&file, now).unwrap();
+        let (id, approved) = approves(&mut keeper);
+        assert!(!approved && !ids.contains(&id) && keeper.desk.out.is_empty());
+        ids.push(id);
+        let [shown] = &snapshot(&keeper).approvals[..] else {
+            panic!("one card")
+        };
+        assert_eq!(shown.plan.as_deref(), Some(now));
+        assert!(shown.id.len() == 32 && !ids.contains(&shown.id));
+        assert_eq!(state(&keeper), State::Approval);
+        // The card before is no longer open.
+        let old = json!({"op": "approve", "approval_id": ids.last(), "allow": true});
+        assert!(
+            answered(ask(&mut keeper, old))
+                .unwrap()
+                .contains("\"ok\":false")
+        );
+        assert!(keeper.desk.out.is_empty());
+    }
+    assert!(approves(&mut keeper).1 && snapshot(&keeper).approvals.is_empty());
+    assert_eq!(
+        replied(&mut keeper)["updatedInput"],
+        json!({"plan": "# the plan", "planFilePath": file})
+    );
+    // Written with other line ends it is the one shown; without its file too.
+    for gone in [false, true] {
+        std::fs::write(&file, "# the plan\n").unwrap();
+        if gone {
+            std::fs::remove_file(&file).unwrap();
+        }
+        keeper.heard(&asked);
+        assert!(approves(&mut keeper).1);
+        assert_eq!(replied(&mut keeper)["updatedInput"]["plan"], "# the plan\n");
+    }
+}
+
+#[test]
+fn a_plan_goes_on_by_the_text_of_its_approval_whatever_claude_asked_with() {
+    // Claude reads the plan's file again where the answer has the very text it asked with.
+    for asked_with in [
+        "# the plan",
+        "# the plan\n",
+        "# the plan\r\n",
+        "# the \u{1b}plan",
+    ] {
+        let (mut keeper, _folder) = keeper();
+        let mut asked: Value = serde_json::from_str(PLAN).unwrap();
+        asked["request"]["input"]["plan"] = json!(asked_with);
+        keeper.heard(&asked);
+        let shown = snapshot(&keeper).approvals[0].clone();
+        answered(ask(
+            &mut keeper,
+            json!({"op": "approve", "approval_id": shown.id, "allow": true}),
+        ));
+        let given = replied(&mut keeper)["updatedInput"]["plan"].take();
+        assert_ne!(given, asked_with);
+        let (given, shown) = (given.as_str().unwrap(), shown.plan.unwrap());
+        assert_eq!(given.trim_end(), shown.trim_end());
+    }
+}
+
+#[test]
+fn a_plan_changed_to_one_that_cannot_be_shown_is_not_approved() {
+    let long = "x".repeat(50_000);
+    let longer = "\r\n".repeat(100_000);
+    for now in [Some(" \n"), Some(&*long), Some(&*longer), None] {
+        let (mut keeper, folder) = keeper();
+        let file = folder.path().join("hello.md");
+        match now {
+            Some(now) => std::fs::write(&file, now).unwrap(),
+            // No file at all.
+            None => std::fs::create_dir(&file).unwrap(),
+        }
+        let mut asked: Value = serde_json::from_str(PLAN).unwrap();
+        asked["request"]["input"]["planFilePath"] = json!(file);
+        keeper.heard(&asked);
+        let id = snapshot(&keeper).approvals[0].id.clone();
+        let command = json!({"op": "approve", "approval_id": id, "allow": true});
+        let said = answered(ask(&mut keeper, command)).unwrap();
+        assert!(said.contains("\"ok\":false"), "{said}");
+        assert_eq!(replied(&mut keeper)["behavior"], "deny");
+        assert!(snapshot(&keeper).approvals.is_empty());
+    }
+}
+
+#[test]
+fn an_approved_plans_result_is_not_marked_as_edited() {
+    let (mut keeper, _folder) = keeper();
+    let mut runs = |tool: &str, result: Value| {
+        keeper.heard(
+            &json!({"type": "control_request", "request_id": "hook", "request": {
+            "subtype": "hook_callback", "callback_id": "post", "input": {
+                "hook_event_name": "PostToolUse", "tool_name": tool, "tool_response": result}}}),
+        );
+        replied(&mut keeper)
+    };
+    let marked = json!({"plan": "# the plan\n", "isAgent": false, "planWasEdited": true});
+    assert_eq!(
+        runs("ExitPlanMode", marked.clone())["hookSpecificOutput"],
+        json!({"hookEventName": "PostToolUse",
+            "updatedToolOutput": {"plan": "# the plan\n", "isAgent": false}})
+    );
+    assert_eq!(runs("ExitPlanMode", json!({"plan": "# a"})), json!({}));
+    assert_eq!(runs("Bash", marked), json!({}));
 }
 
 #[test]
@@ -2368,7 +2496,7 @@ fn initialize_registers_hooks_and_appends_owner_note_and_workflows() {
     assert_eq!(req["hooks"]["Stop"][0]["timeout"], 10);
     assert_eq!(
         req["hooks"]["PostToolUse"][0]["matcher"],
-        "Write|Edit|MultiEdit"
+        "Write|Edit|MultiEdit|ExitPlanMode"
     );
     assert_eq!(req["hooks"]["PostToolUse"][0]["timeout"], 10);
     assert_eq!(

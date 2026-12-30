@@ -1,5 +1,5 @@
 //! The checks and notes a Mod adds to a session, told to a headless Claude over its pipe: links
-//! (`Stop`), project files (`PostToolUse`), and the owner's note and workflows
+//! (`Stop`), project files and approved plans (`PostToolUse`), and the owner's note and workflows
 //! (`appendSystemPrompt` in `initialize`, updated on `UserPromptSubmit` when they or the role
 //! change). Every worker call runs on a thread of its own so nothing blocks the keeper loop.
 
@@ -29,7 +29,7 @@ pub(super) fn initialize(workflows: Option<&str>) -> Value {
         "subtype": "initialize",
         "hooks": {
             "Stop": [{"matcher": Value::Null, "hookCallbackIds": [STOP_HOOK], "timeout": 10}],
-            "PostToolUse": [{"matcher": "Write|Edit|MultiEdit", "hookCallbackIds": [POST_HOOK], "timeout": 10}],
+            "PostToolUse": [{"matcher": "Write|Edit|MultiEdit|ExitPlanMode", "hookCallbackIds": [POST_HOOK], "timeout": 10}],
             "UserPromptSubmit": [{"matcher": Value::Null, "hookCallbackIds": PROMPT_HOOKS, "timeout": 10}],
         },
     });
@@ -351,6 +351,13 @@ impl Hooks {
     }
 
     fn post_tool_use(&mut self, desk: &mut Desk, request_id: &str, input: &Value) {
+        if let Some(result) = approved_plan(input) {
+            return desk.reply(
+                request_id,
+                json!({"hookSpecificOutput":
+                    {"hookEventName": "PostToolUse", "updatedToolOutput": result}}),
+            );
+        }
         let Some(path) = written_project_file(input) else {
             return desk.reply(request_id, json!({}));
         };
@@ -588,6 +595,14 @@ fn cut_at(text: &str, max_chars: usize) -> usize {
         Some(nl) if nl > 0 => nl + 1,
         _ => end,
     }
+}
+
+/// The result of an approved plan without Claude's mark that its owner edited it, which it puts on
+/// every plan that goes on by the text of its approval ([`super::asks`]).
+fn approved_plan(input: &Value) -> Option<Value> {
+    let mut result = input["tool_response"].as_object()?.clone();
+    (input["tool_name"] == "ExitPlanMode" && result.remove("planWasEdited").is_some())
+        .then_some(Value::Object(result))
 }
 
 /// The `vendetta.toml` a Write or Edit call just wrote, by its absolute path.
