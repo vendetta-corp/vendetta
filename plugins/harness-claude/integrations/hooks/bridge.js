@@ -2607,7 +2607,12 @@ export class NativeBridge {
   }
   completeTurn(api, e, epoch) {
     if (e.agentId !== undefined || epoch !== this.epoch) return Promise.resolve();
-    if (this.currentTurn === e.turnId) this.currentTurn = null;
+    if (this.currentTurn === e.turnId) {
+      this.currentTurn = null;
+      // Ended with no Stop to name what is left, as an aborted one: the helper
+      // sees which commands still run, but nothing tells it of a watcher's end.
+      this.started = this.started.filter(task => task.type === 'shell');
+    }
     if (this.interruption?.turnId === e.turnId) {
       this.interruption.ended(true);
       this.interruption = null;

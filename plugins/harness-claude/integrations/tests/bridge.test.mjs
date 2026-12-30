@@ -1129,6 +1129,25 @@ const settledWhere = async (harness, count) => {
   return harness.settles.at(count - 1);
 };
 
+test('an aborted turn leaves the next its commands, which the helper judges, and not its watchers', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'render' }, async () => ({ turnId: 'turn' }));
+    await harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'serve', command: 'npm run dev', run_in_background: true },
+      async () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b-serve' } }));
+    await harness.invoke('tool.call', { tool: 'Monitor', tool_use_id: 'watch', description: 'until ready', timeout_ms: 60000, command: 'until x; do sleep 1; done' },
+      async () => ({ result: { taskId: 'b-watch', timeoutMs: 60000 } }));
+    assert.equal(harness.states.at(-1).background.length, 2);
+    // Claude sends no Stop for it.
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
+    const before = harness.states.at(-1).seq;
+    await harness.invoke('turn.start', { turnId: 'turn-2', text: 'again' }, async () => ({ turnId: 'turn-2' }));
+    const next = await harness.stateWhere(state => state.seq > before && state.state === 'running');
+    assert.deepEqual(next.background, [{ id: 'b-serve', kind: 'shell' }]);
+  } finally {
+    await harness.close();
+  }
+});
 test('a turn that ends while background work runs names it for the worker and takes prompts', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   let agents = [];
