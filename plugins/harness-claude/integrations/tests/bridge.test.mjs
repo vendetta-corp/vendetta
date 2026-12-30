@@ -3996,19 +3996,22 @@ test('with dialogs read from Claude\'s state, the owner rejects a plan, and appr
   }
 });
 
-test('an interrupt ends the call whose dialog is open, a plan\'s or a subagent\'s, and Send now does not', { timeout: 4000 }, async () => {
+test('an interrupt ends the call whose dialog is open, a plan\'s or a subagent\'s, for the owner alone', { timeout: 4000 }, async () => {
   const stop = (more = {}) => ({ id: [...webcrypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join(''), session_id: 'session', op: 'interrupt', ...more });
   for (const byState of [true, false]) {
     const it = await planning({ byState });
     try {
       await it.asking(ask => ask.plan);
-      it.harness.poll(stop({ held: true }));
-      assert.equal((await settledWhere(it.harness, 1)).status, 'rejected');
-      it.harness.poll(stop());
+      // A plain one, as an agent's sent before the dialog opened, and Send now's close none.
+      for (const [nth, more] of [{}, { held: true }, { held: true, approval: true }].entries()) {
+        it.harness.poll(stop(more));
+        assert.equal((await settledWhere(it.harness, nth + 1)).status, 'rejected');
+      }
+      it.harness.poll(stop({ approval: true }));
       assert.match((await it.call).deny, /interrupted this turn/);
       assert.equal(it.approved, undefined);
       await it.harness.invoke('turn.complete', { turnId: 'turn', reason: 'completed', isAborted: false }, async () => ({ text: '' }));
-      assert.equal((await settledWhere(it.harness, 2)).status, 'accepted');
+      assert.equal((await settledWhere(it.harness, 4)).status, 'accepted');
       assert.equal((await it.harness.stateWhere(state => state.state !== 'approval')).approvals, undefined);
     } finally { await it.close(); }
   }
@@ -4018,7 +4021,7 @@ test('an interrupt ends the call whose dialog is open, a plan\'s or a subagent\'
   bridge.state = 'idle';
   bridge.asks.set('child-bash', { shown: true, agent: 'child' });
   bridge.agentCalls.set('child-bash', { interrupt: result => ended.push(result) });
-  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'interrupt' }, bridge.socket);
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'interrupt', approval: true }, bridge.socket);
   assert.deepEqual(ended, [{ deny: 'The owner interrupted this turn from Vendetta.' }]);
   assert.deepEqual(calls.filter(call => call.url.endsWith('/settle')).map(call => call.body.status), ['accepted']);
 });

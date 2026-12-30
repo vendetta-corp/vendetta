@@ -782,22 +782,24 @@ fn plan_option(read: &Blocker, mode: &str) -> Option<usize> {
     let Blocker::Choice {
         question: Some(question),
         options,
+        cursor,
         ..
     } = read
     else {
         return None;
     };
-    if !words(question).ends_with("Would you like to proceed?") {
+    let yes = |at: usize| {
+        let label = options.get(at).map(|option| words(&option.label));
+        label.is_some_and(|label| label.to_lowercase().starts_with("yes"))
+    };
+    // On the option that takes words, the key would be one of them.
+    if !words(question).ends_with("Would you like to proceed?") || !cursor.is_none_or(yes) {
         return None;
     }
     let named = |what: &str| {
         let label = |at: usize| words(&options[at].label).to_lowercase();
         (0..options.len())
-            .find(|&at| {
-                label(at).starts_with("yes")
-                    && label(at).contains(what)
-                    && !label(at).contains("clear")
-            })
+            .find(|&at| yes(at) && label(at).contains(what) && !label(at).contains("clear"))
             .map(|at| at + 1)
     };
     match mode {
@@ -858,7 +860,8 @@ pub(super) fn approve_plan(
     })?;
     if closes(
         || match crate::agents::interactive::read_approvals(agent, start) {
-            Ok(open) => open.iter().all(|open| open.id != approval),
+            // The plan edited meanwhile has another id, and its dialog is still open.
+            Ok(open) => open.iter().all(|open| open.typed.is_none()),
             Err(_) => crate::agents::discovery::process_start(agent.pid) != start,
         },
     ) {
@@ -1086,6 +1089,11 @@ mod tests {
             plan_option(&shown(asked, &options[2..]), "bypassPermissions"),
             None
         );
+        let mut writing = plan;
+        if let Blocker::Choice { cursor, .. } = &mut writing {
+            *cursor = Some(3);
+        }
+        assert_eq!(plan_option(&writing, "bypassPermissions"), None);
         let other = shown("Do you want to proceed?", &options);
         assert_eq!(plan_option(&other, "bypassPermissions"), None);
     }

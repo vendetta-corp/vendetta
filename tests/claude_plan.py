@@ -286,7 +286,7 @@ def main():
         wait(lambda: not any(agent['provider'] == 'claude' for agent in rpc.call('list_agents')['agents']),
              'The sessions before did not end', timeout=30)
         keys.clear()
-        settings = json.loads((config / 'settings.json').read_text())
+        settings = json.loads((config / 'settings.json').read_text()) if (config / 'settings.json').exists() else {}
         (config / 'settings.json').write_text(json.dumps({**settings, 'skipDangerousModePermissionPrompt': True}))
         tmux('new-session', '-d', '-s', 'plan', '-x', '160', '-y', '60', '-c', str(project),
              'env', 'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1', 'claude', '--dangerously-skip-permissions')

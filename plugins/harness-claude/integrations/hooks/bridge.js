@@ -2078,7 +2078,7 @@ export class NativeBridge {
     } catch { /* Tried again while it is kept. */ }
   }
   // The owner's interrupt, as local Escape, of the main loop's running turn;
-  // never while a question or permission dialog is open. Aborting the turn
+  // never while a question is open. Aborting the turn
   // would move a running shell command to the background, so running tools
   // are refused instead, which stops them as Escape does. The interrupt holds
   // until the turn ends: a call Claude queued behind them, or one the model
@@ -2086,14 +2086,15 @@ export class NativeBridge {
   // step. Acceptance is that turn's completion; a turn still streaming when
   // no tool runs any more is aborted, as one without a running tool is at once.
   // A call whose permission dialog is open ends so too, unanswered, which closes
-  // the dialog: a subagent's as well, with or without a main turn. Send now
-  // closes none.
+  // the dialog: a subagent's as well, with or without a main turn. Only for a
+  // command that says so (`approval`): any other may have met a dialog on its way.
   async interrupt(api, command, socket) {
     const turnId = this.currentTurn;
     const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion');
     const asking = this.asking();
     const running = turnId !== null && this.state === 'running';
-    if (!(running || asking) || blocking || (asking && command.held === true) || this.cancellation) return this.settle(api, command, 'rejected', socket);
+    const overApproval = command.approval === true && command.held !== true;
+    if (!(running || asking) || blocking || (asking && !overApproval) || this.cancellation) return this.settle(api, command, 'rejected', socket);
     const asked = [...this.asks].filter(([, ask]) => ask.shown && ask.agent !== null).map(([id]) => this.agentCalls.get(id)).filter(Boolean);
     for (const entry of asked) entry.interrupt({ deny: INTERRUPTED });
     if (!running) return this.settle(api, command, asked.length ? 'accepted' : 'rejected', socket);
@@ -2102,7 +2103,7 @@ export class NativeBridge {
     // Send now stops the turn only for prompts still held, and never a turn
     // that took one: stopping it would leave that prompt unanswered, so the
     // turn goes on with it, and what is still held goes once it ends.
-    const refused = command.held === true ? await this.sendNowRefused(api, turnId, command.prompt) : null;
+    const refused = command.held === true ? await this.sendNowRefused(api, turnId, command.prompt) ?? (this.asking() ? 'rejected' : null) : null;
     if (refused) {
       if (this.keepHeld === turnId) this.keepHeld = null;
       if (this.pending === command) this.pending = null;

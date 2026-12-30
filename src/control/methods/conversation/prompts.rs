@@ -1213,7 +1213,7 @@ pub(super) fn interrupt_agent(
             }
         }
         let send_now = send_now(args.held.is_some(), waits, command.as_deref());
-        match interactive::interrupt(&agent, start, send_now) {
+        match interactive::interrupt(&agent, start, send_now, approval) {
             Ok(()) => {}
             Err(error) if error.is::<interactive::Taken>() => {
                 return reject(InputBlockReason::Taken);

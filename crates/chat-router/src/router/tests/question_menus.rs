@@ -2328,7 +2328,7 @@ fn an_approval_whose_answer_alone_was_refused_keeps_its_buttons() {
             .lock()
             .refusals
             .iter()
-            .any(|text| text.contains("not on the agent's screen"))
+            .any(|text| text.contains("this is still open"))
     );
     harness.lock().approval_receipt = None;
     click(&harness, 2, destination, &allow);

@@ -259,8 +259,7 @@ pub(super) fn answer_agent_approval(
     match vendetta_agents::agents::interactive::approve(
         &agent,
         &start,
-        pane.as_ref(),
-        &*control.terminals,
+        (pane.as_ref(), &*control.terminals),
         &args.approval_id,
         args.allow,
         args.words.as_deref(),

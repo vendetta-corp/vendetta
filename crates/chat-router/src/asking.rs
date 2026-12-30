@@ -1412,7 +1412,7 @@ impl Router {
             self.save()?;
             self.callback_refusal(
                 update,
-                "The dialog is not on the agent's screen right now. Nothing was answered.",
+                "The agent could not take that answer right now. Nothing was answered, and this is still open.",
             );
             return Ok(());
         }
