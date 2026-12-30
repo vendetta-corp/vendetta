@@ -4,7 +4,7 @@
 //! a command in a pane and reports which process started there.
 use crate::agents::harness::{resume_arguments, safe_session_id};
 use crate::terminals::terminal::{LaunchDestination, LaunchReceipt, Pane, Terminal};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use flags::ChoiceFlags;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -559,53 +559,177 @@ fn conversation_launch_path(provider: &str, session: &str) -> Result<PathBuf> {
     )))
 }
 
+/// The variable a fenced launch's processes carry its mark in ([`Claim`]).
+const START: &str = "VENDETTA_START";
+/// How long after its claim a launch may still bring up its process: longer than a terminal or a
+/// keeper is given for one, shorter than what waits between two starts for the same message.
+const SETTLES: std::time::Duration = std::time::Duration::from_secs(45);
+
 /// Shared by TUI restore and scheduler resume. Unknown launch outcomes remain
-/// fenced across restarts; only an exact recorded pane root exit permits retry.
+/// fenced across restarts, until what they started exited or surely never ran.
 struct ResumeGuard {
     _lock: File,
     path: PathBuf,
     session: String,
+    /// What this launch's processes carry.
+    mark: String,
     /// Whether this launch may have started something.
     claimed: std::cell::Cell<bool>,
+    known: Known,
 }
 
 #[derive(Deserialize, Serialize)]
 struct ResumeIntent {
+    /// What the launch started; none while that is not known.
     receipt: Option<crate::agents::master_start::Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claim: Option<Claim>,
+}
+
+/// A launch about to be made, by which its processes are found should its outcome stay unknown.
+#[derive(Deserialize, Serialize)]
+struct Claim {
+    boot: String,
+    at_ms: i64,
+    mark: String,
+}
+
+/// What runs and is known not to be the start in question.
+#[derive(Default)]
+struct Known {
+    /// The terminals' servers: one a launch brought up keeps that launch's arguments.
+    servers: Vec<u32>,
+    /// The agents of another conversation.
+    others: Vec<u32>,
+}
+
+impl Claim {
+    /// Refuses while a process of this launch of `provider` runs, or may still come up.
+    fn over(&self, provider: &str, known: &Known) -> Result<()> {
+        use vendetta_protocol_rt::process;
+        let boot = process::boot_id();
+        if !boot.is_empty() && !self.boot.is_empty() && boot != self.boot {
+            return Ok(());
+        }
+        let settles = vendetta_protocol::deadline("RESUME_SETTLES", SETTLES);
+        ensure!(
+            vendetta_protocol::now_ms_i64() >= self.at_ms + settles.as_millis() as i64,
+            "This conversation was being started a moment ago and may still come up; try again in a minute"
+        );
+        let processes = crate::agents::discovery::processes();
+        ensure!(
+            processes.contains_key(&std::process::id()),
+            "Whether this conversation still runs can't be read; try again"
+        );
+        let runs = processes.iter().find(|(pid, (parent, name))| {
+            **pid != std::process::id()
+                && !known.servers.contains(pid)
+                && !process::zombie(**pid)
+                && self.may_run(provider, **pid, name, || {
+                    // What an agent of this harness started itself is judged by that agent.
+                    known.others.contains(pid)
+                        || processes
+                            .get(parent)
+                            .is_some_and(|(_, name)| is_agent(provider, *parent, name))
+                })
+                && !shared(**pid, &processes)
+        });
+        if let Some((pid, (_, name))) = runs {
+            bail!(
+                "Process {pid} ({name}), from an earlier start of this conversation, may still run it; end it, then resume again"
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether process `pid` carries this launch's mark, or hides what it carries and may be the
+    /// agent of `provider` it started: one begun since, and not `another`'s.
+    fn may_run(
+        &self,
+        provider: &str,
+        pid: u32,
+        name: &str,
+        another: impl FnOnce() -> bool,
+    ) -> bool {
+        use vendetta_protocol_rt::process;
+        let line = process::command_line(pid).unwrap_or_default();
+        // A command still to start the agent has the mark among its arguments, or within one.
+        let mark = format!("{START}={}", self.mark);
+        let marked = |text: &[u8]| text.windows(mark.len()).any(|at| at == mark.as_bytes());
+        if marked(&line) {
+            return true;
+        }
+        // A Mac gives an empty one for a program it protects.
+        if let Some(environment) = process::environment(pid).filter(|it| !it.is_empty()) {
+            return marked(&environment);
+        }
+        is_agent(provider, pid, name)
+            // One that hides itself reads as root's.
+            && process::owner(pid).is_none_or(|owner| owner == 0 || owner == process::uid())
+            && process::started_ms(&process::process_start(pid))
+                .is_none_or(|started| started + 1_000 >= self.at_ms)
+            && !another()
+    }
+}
+
+/// Whether `pid` is the server a harness's agents share, or runs under it. That one outlives the
+/// agent that started it, and a resume is its client; the like that a keeper holds is an agent.
+fn shared(pid: u32, processes: &std::collections::HashMap<u32, (u32, String)>) -> bool {
+    use crate::agents::harness::detect;
+    std::iter::successors(Some(pid), |at| processes.get(at).map(|(parent, _)| *parent))
+        .take_while(|at| *at > 1)
+        .take(32)
+        .any(|at| {
+            let line = vendetta_protocol_rt::process::command_line(at).unwrap_or_default();
+            processes.get(&at).is_some_and(|(_, name)| {
+                detect::shared_server(name, &line).is_some() && detect::kept(name, at).is_none()
+            })
+        })
+}
+
+fn is_agent(provider: &str, pid: u32, name: &str) -> bool {
+    let line = vendetta_protocol_rt::process::command_line(pid).unwrap_or_default();
+    crate::agents::harness::detect::agent(name, &line, pid)
+        .is_some_and(|harness| harness.id().as_str() == provider)
 }
 
 impl ResumeGuard {
     fn acquire<H: Terminal + ?Sized>(host: &H, provider: &str, session: &str) -> Result<Self> {
-        Self::found(host, (provider, session), Self::at)
+        let guard = Self::first(host, provider, session)?;
+        // After the terminals answered: what they were asked before is done.
+        guard.settled(provider)?;
+        Ok(guard)
     }
 
     /// For a launch that gives the conversation its id. The agent it starts carries that as its
     /// chat's, so one an unknown launch left is found by it, and none found means none runs.
     fn first<H: Terminal + ?Sized>(host: &H, provider: &str, session: &str) -> Result<Self> {
-        Self::found(host, (provider, session), Self::lock)
-    }
-
-    fn found<H: Terminal + ?Sized>(
-        host: &H,
-        (provider, session): (&str, &str),
-        lock: impl FnOnce(&Path, &str) -> Result<Self>,
-    ) -> Result<Self> {
         ensure!(safe_session_id(session), "Missing safe resume conversation");
         // A conversation runs once, wherever it is shown.
-        let mut guard = lock(&resume_store()?, &launch_key(&[provider, session]))?;
+        let mut guard = Self::lock(&resume_store()?, &launch_key(&[provider, session]))?;
         guard.session = session.into();
         let mut panes = host.panes()?;
         let unplaced = crate::agents::discovery::Monitor::default().refresh(&mut panes);
+        let agents = || {
+            let placed = panes.iter().flat_map(|pane| &pane.agents);
+            placed.chain(unplaced.iter().map(|found| &found.agent))
+        };
         ensure!(
-            !panes
-                .iter()
-                .flat_map(|pane| &pane.agents)
-                .chain(unplaced.iter().map(|found| &found.agent))
-                .any(|agent| agent.provider == provider
-                    && (agent.session_id == session
-                        || agent.session_id.is_empty() && carries(agent.pid, session))),
+            !agents().any(|agent| agent.provider == provider
+                && (agent.session_id == session
+                    || agent.session_id.is_empty() && carries(agent.pid, session))),
             "Conversation is already running"
         );
+        let servers = panes
+            .iter()
+            .filter_map(|pane| crate::agents::history::server_parts(&pane.server));
+        guard.known = Known {
+            servers: servers.map(|(_, pid, ..)| pid).collect(),
+            others: agents()
+                .filter(|agent| !agent.session_id.is_empty())
+                .map(|agent| agent.pid)
+                .collect(),
+        };
         // One without a terminal is listed with no conversation while it has no keeper.
         ensure!(
             !vendetta_harness::native::Kept::all()
@@ -618,19 +742,16 @@ impl ResumeGuard {
         Ok(guard)
     }
 
-    /// The lock, with no launch before it live or uncertain.
-    fn at(dir: &Path, key: &str) -> Result<Self> {
-        let guard = Self::lock(dir, key)?;
-        if let Some(intent) = read_private_json::<ResumeIntent>(&guard.path)? {
-            ensure!(
-                intent
-                    .receipt
-                    .as_ref()
-                    .is_some_and(crate::agents::master_start::Receipt::exited),
-                "Conversation launch is live or uncertain; refusing duplicate resume"
-            );
+    /// Refuses while the launch before this one is live or uncertain.
+    fn settled(&self, provider: &str) -> Result<()> {
+        let Some(intent) = read_private_json::<ResumeIntent>(&self.path)? else {
+            return Ok(());
+        };
+        match (&intent.receipt, &intent.claim) {
+            (Some(receipt), _) if receipt.exited() => Ok(()),
+            (None, Some(claim)) => claim.over(provider, &self.known),
+            _ => bail!("Conversation launch is live or uncertain; refusing duplicate resume"),
         }
-        Ok(guard)
     }
 
     fn lock(dir: &Path, key: &str) -> Result<Self> {
@@ -654,14 +775,27 @@ impl ResumeGuard {
             _lock: lock,
             path: dir.join(format!("{key}.json")),
             session: String::new(),
+            mark: vendetta_protocol_rt::process::uuid()?,
             claimed: false.into(),
+            known: Known::default(),
         })
     }
 
     /// Fences the conversation until its launch is known, and gives what [`Self::unclaim`] takes.
     fn claim(&self) -> Result<Option<ResumeIntent>> {
         let before = read_private_json(&self.path)?;
-        save_launch_value(&self.path, &ResumeIntent { receipt: None })?;
+        let claim = Claim {
+            boot: vendetta_protocol_rt::process::boot_id().to_owned(),
+            at_ms: vendetta_protocol::now_ms_i64(),
+            mark: self.mark.clone(),
+        };
+        save_launch_value(
+            &self.path,
+            &ResumeIntent {
+                receipt: None,
+                claim: Some(claim),
+            },
+        )?;
         self.claimed.set(true);
         Ok(before)
     }
@@ -681,6 +815,7 @@ impl ResumeGuard {
             &self.path,
             &ResumeIntent {
                 receipt: Some(receipt),
+                claim: None,
             },
         )
     }
@@ -776,6 +911,7 @@ fn remember_launch<H: Terminal + ?Sized>(
     let mut environment = crate::agents::above::above().launch_environment(provider, logins);
     environment.extend(crate::agents::logins::pick_marker(&taken));
     environment.extend(crate::agents::session_profiles::chat_marker());
+    environment.extend(resume.map(|guard| format!("{START}={}", guard.mark)));
     let shared = crate::agents::above::above().launch_arguments(provider, logins);
     let mut launched = crate::agents::launch::launch_command(&environment, command);
     launched.extend(shared.iter().map(String::as_str));
